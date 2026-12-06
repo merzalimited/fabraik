@@ -1,0 +1,329 @@
+name: Windows pre-push temporary-path diagnostic
+on:
+  push:
+    branches: ['job/72']
+permissions:
+  contents: read
+
+jobs:
+  temporary_path:
+    if: github.repository == 'merzalimited/fabraik'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - name: Compare fixture paths across Git Bash temporary roots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $probe = $null
+          $probeExit = 0
+          try {
+            $probe = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "fabraik-short-temp-$([guid]::NewGuid().ToString('N'))")
+            $folder = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($probe.FullName)
+            if ($folder.ShortName -eq $probe.Name) {
+              $output = 'verdict=inconclusive reason=runner-temp-has-no-short-name'
+            } else {
+              $env:TEMP = $folder.ShortPath
+              $env:TMP = $folder.ShortPath
+              $source = @'
+          import { spawn, spawnSync } from 'node:child_process';
+          import { randomUUID } from 'node:crypto';
+          import { once } from 'node:events';
+          import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { win32 as path } from 'node:path';
+          import { createInterface } from 'node:readline';
+          import { longRealpath } from './scripts/lib/factory-sync.mjs';
+          import { fixtureShell, gitExecutable } from './scripts/lib/posix-shell.mjs';
+          import { runFolderPrefix } from './scripts/lib/run-folder.mjs';
+
+          const run = (file, args, options) => spawnSync(file, args, {
+            encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], ...options,
+          });
+          const output = (result) => result.status === 0 ? result.stdout.trimEnd() : '';
+          const sameSpelling = (left, right) => left.toLowerCase() === right.toLowerCase();
+          const descendant = (child, parent) => child.toLowerCase().startsWith(parent.toLowerCase() + '\\');
+
+          function nativeSpelling(value) {
+            const native = value?.replaceAll('/', '\\');
+            if (!native || !/^[a-z]:\\/i.test(native)) return null;
+            const parts = native.slice(3).split('\\');
+            return parts.every((part) => part && !/[<>:"|?*\x00-\x1f]|[. ]$/.test(part)) ? native : null;
+          }
+
+          function ownedIdentity(value, root) {
+            const native = nativeSpelling(value);
+            if (!native || ![root.short, root.physical].some((prefix) =>
+              sameSpelling(native, prefix) || descendant(native, prefix))) return null;
+            try {
+              const physical = longRealpath(native);
+              return sameSpelling(physical, root.physical) || descendant(physical, root.physical) ? physical : null;
+            } catch (error) {
+              if (error.code === 'ENOENT') return null;
+              throw error;
+            }
+          }
+
+          function isIdentity(value, root, expected = root.physical) {
+            const physical = ownedIdentity(value, root);
+            return physical !== null && sameSpelling(physical, expected);
+          }
+
+          function missing(file) {
+            try {
+              lstatSync(file);
+              return false;
+            } catch (error) {
+              if (error.code === 'ENOENT') return true;
+              throw error;
+            }
+          }
+
+          class SeedCleanupError extends Error {}
+
+          async function withSeed(shell, root, observe) {
+            const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(TMPDIR|TMP|TEMP)$/i.test(key)));
+            const child = spawn(shell, ['-c', '/usr/bin/cygpath -w /tmp && IFS= read -r release && [ "$release" = done ]'], {
+              env: { ...env, TMPDIR: root.short, TMP: root.short, TEMP: root.short },
+              stdio: ['pipe', 'pipe', 'ignore'],
+              signal: AbortSignal.timeout(90_000),
+            });
+            const closed = new Promise((resolve) => child.once('close', resolve));
+            child.on('error', () => {}); // The close status is reported without child arguments or environment.
+            child.stdin.on('error', () => {}); // A premature exit prevents the release handshake.
+            const lines = createInterface({ input: child.stdout });
+            try {
+              const [observed] = await Promise.race([once(lines, 'line'), closed.then(() => [])]);
+              if (!isIdentity(observed, root)) return false;
+              await observe();
+              return true;
+            } finally {
+              child.stdin.end('done\n');
+              if (await closed !== 0) throw new SeedCleanupError();
+            }
+          }
+
+          const gitVersion = (result) => output(result).match(/^git version (\d+\.\d+\.\d+\.windows\.\d+)$/)?.[1] ?? 'unverified';
+          const names = ['original', 'driveAbsolute', 'msysDrive'];
+          const facts = {
+            seedA: false,
+            convertersA: false,
+            sameRoot: false,
+            seedB: false,
+            invokersB: false,
+            repositoryCwd: null,
+            originalDirectoryEnoent: null,
+            originalSentinelEnoent: null,
+            candidates: Object.fromEntries(names.map((name) => [name, { observed: false, identity: false, sentinel: false, pass: false }])),
+          };
+          let phase = 'runtime';
+
+          async function probe() {
+            const shell = fixtureShell();
+            const git = gitExecutable();
+            const gitOnPath = git ? gitVersion(run(git, ['--version'])) : 'unverified';
+            const bundledGit = shell ? gitVersion(run(shell, ['-c', '/mingw64/bin/git.exe --version'])) : 'unverified';
+            console.log(JSON.stringify({ node: process.versions.node, gitOnPath, bundledGit }));
+            if (process.versions.node !== '26.13.1' || gitOnPath !== '2.56.1.windows.1' || bundledGit !== gitOnPath) {
+              return { verdict: 'inconclusive', reason: 'runtime-version' };
+            }
+
+            phase = 'fixture';
+            const parent = longRealpath(process.argv[2]);
+            if (!sameSpelling(longRealpath(tmpdir()), parent)) return { verdict: 'inconclusive', reason: 'short-temp-identity' };
+            const prefix = path.join(tmpdir(), runFolderPrefix(longRealpath(process.cwd())));
+            function createRoot() {
+              const short = mkdtempSync(prefix);
+              const physical = longRealpath(short);
+              if (!descendant(physical, parent)) throw new Error();
+              return { short, physical };
+            }
+            const rootA = createRoot();
+            const rootB = createRoot();
+            const scratch = mkdtempSync(path.join(rootA.short, 'workflow-prepush-'));
+            const repo = path.join(scratch, 'repo lane');
+            const cwd = path.join(repo, 'nested');
+            const bin = path.join(scratch, 'bin');
+            const temporary = path.join(scratch, 'tmp');
+            mkdirSync(cwd, { recursive: true });
+            mkdirSync(bin);
+            mkdirSync(temporary);
+            const intended = longRealpath(temporary);
+            const intendedCwd = longRealpath(cwd);
+            const marker = randomUUID();
+            const sentinel = 'sentinel.txt';
+            const committedMarker = 'committed-marker.txt';
+            writeFileSync(path.join(temporary, sentinel), marker);
+            writeFileSync(path.join(repo, committedMarker), marker);
+
+            // Match the fixture's private PATH while reaching the checked Git for Windows tools.
+            for (const [name, binary] of Object.entries({
+              git: '/mingw64/bin/git.exe', cygpath: '/usr/bin/cygpath.exe',
+              mktemp: '/usr/bin/mktemp.exe', mkdir: '/usr/bin/mkdir.exe', tar: '/usr/bin/tar.exe',
+            })) {
+              const wrapper = path.join(bin, name);
+              writeFileSync(wrapper, `#!/bin/sh\nexec "${binary}" "$@"\n`);
+              chmodSync(wrapper, 0o755);
+            }
+
+            const isolation = {
+              HOME: scratch, XDG_CONFIG_HOME: path.join(scratch, 'xdg'),
+              GIT_CONFIG_GLOBAL: path.join(scratch, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+            };
+            const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+            for (const args of [
+              ['init', '-q', '-b', 'main', '.'],
+              ['add', '--', committedMarker],
+              ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'marker'],
+            ]) {
+              if (run(git, args, { cwd: repo, env: { ...gitEnv, ...isolation } }).status !== 0) throw new Error();
+            }
+            const remoteSha = output(run(git, ['rev-parse', 'HEAD'], { cwd: repo, env: { ...gitEnv, ...isolation } }));
+            if (!/^[0-9a-f]{40}$/.test(remoteSha)) throw new Error();
+
+            function matchesMarker(file) {
+              return isIdentity(file, rootA, file) && lstatSync(file).isFile() && readFileSync(file, 'utf8') === marker;
+            }
+
+            // The first line is shellForm's result. The second witnesses /tmp in that exact converter.
+            const convert = (dir) => output(run(shell, ['-c', 'cd "$DIR" && printf %s "$PWD" && printf "\\n" && /usr/bin/cygpath -w /tmp'], {
+              env: { DIR: dir },
+            })).split(/\r?\n/);
+
+            const invoke = (candidate, script, ...args) => run(shell, ['-c', script, 'diagnostic', ...args], {
+              cwd,
+              env: { PATH: bin, TMPDIR: candidate, ...isolation },
+            });
+
+            const observe = (candidate, convertedRepo) => output(invoke(candidate, [
+              'cygpath -w /tmp', 'cygpath -w "$PWD"', 'cygpath -w "$TMPDIR"', 'cygpath -w "$1/nested"',
+            ].join(' && '), convertedRepo)).split(/\r?\n/);
+
+            let original;
+            let convertedRepo;
+            phase = 'root-a';
+            facts.seedA = await withSeed(shell, rootA, () => {
+              const [tempAlias, tempRoot] = convert(temporary);
+              const [repoAlias, repoRoot] = convert(repo);
+              original = tempAlias;
+              convertedRepo = repoAlias;
+              facts.convertersA = Boolean(original && convertedRepo) &&
+                isIdentity(tempRoot, rootA) && isIdentity(repoRoot, rootA);
+              if (!facts.convertersA) return;
+              const [observedRoot, observedCwd, observedTemp, observedRepo] = observe(original, convertedRepo);
+              facts.sameRoot = isIdentity(observedRoot, rootA) && isIdentity(observedCwd, rootA, intendedCwd) &&
+                isIdentity(observedRepo, rootA, intendedCwd) && isIdentity(observedTemp, rootA, intended) &&
+                matchesMarker(path.join(intended, sentinel));
+            });
+            if (!facts.seedA || !facts.sameRoot) {
+              return { verdict: 'inconclusive', reason: 'root-a-control' };
+            }
+
+            phase = 'root-b';
+            const driveAbsolute = temporary.replaceAll('\\', '/');
+            const msysDrive = '/' + driveAbsolute[0].toLowerCase() + driveAbsolute.slice(2);
+            const candidates = { original, driveAbsolute, msysDrive };
+            const correspondingTemp = path.relative(rootA.short, temporary);
+            let originalUnderB = false;
+
+            facts.seedB = await withSeed(shell, rootB, () => {
+              const observations = names.map((name) => observe(candidates[name], convertedRepo));
+              facts.invokersB = observations.every(([observedRoot, observedCwd]) =>
+                isIdentity(observedRoot, rootB) && isIdentity(observedCwd, rootA, intendedCwd));
+              if (!facts.invokersB) return;
+              facts.repositoryCwd = observations.every(([, , , observedRepo]) => isIdentity(observedRepo, rootA, intendedCwd));
+
+              for (const [index, name] of names.entries()) {
+                const [observedRoot, observedCwd, observedTemp] = observations[index];
+                const result = facts.candidates[name];
+                result.observed = nativeSpelling(observedTemp) !== null;
+                result.identity = isIdentity(observedTemp, rootA, intended);
+                result.sentinel = result.identity && matchesMarker(path.join(intended, sentinel));
+
+                if (name === 'original') {
+                  const native = nativeSpelling(observedTemp);
+                  originalUnderB = native !== null && [rootB.short, rootB.physical].some((root) =>
+                    sameSpelling(native, path.join(root, correspondingTemp)));
+                  if (originalUnderB) {
+                    const wrong = path.join(rootB.physical, correspondingTemp);
+                    facts.originalDirectoryEnoent = missing(wrong);
+                    facts.originalSentinelEnoent = missing(path.join(wrong, sentinel));
+                  }
+                }
+                if (!result.sentinel) continue;
+
+                // Recheck the mapping within the writing invoker while the B seed still holds it.
+                const attempt = invoke(candidates[name], `
+                  [ "$(cygpath -w /tmp)" = "$1" ] &&
+                  [ "$(cygpath -w "$PWD")" = "$2" ] &&
+                  [ "$(cygpath -w "$TMPDIR")" = "$3" ] || exit 10
+                  remote_sha=$4
+                  repo_root=$(git rev-parse --show-toplevel) && cd "$repo_root" || exit 11
+                  export GIT_NO_REPLACE_OBJECTS=1
+                  copy=$(mktemp -d "\${TMPDIR:-/tmp}/pre-push-main.XXXXXX") || exit 12
+                  case "$copy" in "$TMPDIR"/pre-push-main.??????) ;; *) exit 13 ;; esac
+                  git archive --format=tar "$remote_sha" >"$copy/main.tar" || exit 14
+                  mkdir "$copy/main" && tar -xf "$copy/main.tar" -C "$copy/main" || exit 15
+                  cygpath -w "$copy"
+                `, observedRoot, observedCwd, observedTemp, remoteSha);
+                const child = ownedIdentity(output(attempt), rootA);
+                result.pass = child !== null && sameSpelling(path.dirname(child), intended) &&
+                  /^pre-push-main\.[A-Za-z0-9]{6}$/.test(path.basename(child)) &&
+                  matchesMarker(path.join(child, 'main', committedMarker));
+                result.archiveStatus = attempt.status;
+              }
+            });
+
+            facts.originalUnderB = originalUnderB;
+            if (!facts.seedB || !facts.invokersB) return { verdict: 'inconclusive', reason: 'root-b-control' };
+            if (facts.candidates.original.sentinel) return { verdict: 'negative', reason: 'original-retained-identity' };
+            if (originalUnderB && facts.originalDirectoryEnoent && facts.originalSentinelEnoent &&
+              (facts.candidates.driveAbsolute.pass || facts.candidates.msysDrive.pass)) {
+              return { verdict: 'positive', reason: 'original-missing-under-b-and-stable-candidate-passed' };
+            }
+            return { verdict: 'inconclusive', reason: 'candidate-evidence' };
+          }
+
+          let verdict;
+          try {
+            verdict = await probe();
+          } catch (error) {
+            verdict = { verdict: 'inconclusive', reason: phase };
+            if (error instanceof SeedCleanupError) {
+              verdict.reason = 'owned-shell-release-failed';
+              process.exitCode = 1;
+            }
+          }
+          console.log(JSON.stringify({ ...verdict, ...facts }));
+          console.log('Control limit: Git Bash can reuse a live MSYS shared region. The probe controls only its own shells.');
+          console.log('The historical mktemp failure did not record native directory identities.');
+          '@
+              $output = $source | node --input-type=module - $probe.FullName 2>$null
+              $probeExit = $LASTEXITCODE
+              if (-not $output) {
+                $output = 'verdict=inconclusive reason=node-probe-exited-without-output'
+                $probeExit = 1
+              }
+            }
+          } catch {
+            $output = 'verdict=inconclusive reason=windows-probe-setup'
+            $probeExit = 1
+          } finally {
+            if ($null -ne $probe) {
+              try {
+                Remove-Item -LiteralPath $probe.FullName -Recurse -Force
+              } catch {
+                Write-Output 'verdict=inconclusive reason=owned-root-cleanup-failed'
+                exit 1
+              }
+            }
+          }
+          Write-Output $output
+          exit $probeExit
