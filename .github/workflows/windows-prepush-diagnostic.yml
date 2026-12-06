@@ -196,8 +196,9 @@ jobs:
             const nativeGit = probeReceipt(git && run(git, ['--version']), gitVersion);
             const discovery = shell && run(shell, ['-c', 'command -v git']);
             const gitDiscovery = probeReceipt(discovery, shellGitPath);
-            const shellGit = probeReceipt(gitDiscovery.value && run(
-              shell, ['-c', '"$1" --version', 'diagnostic', output(discovery).trim()],
+            const shellGitCommand = gitDiscovery.value ? output(discovery).trim() : null;
+            const shellGit = probeReceipt(shellGitCommand && run(
+              shell, ['-c', '"$1" --version', 'diagnostic', shellGitCommand],
             ), gitVersion);
 
             const runtime = probeReceipt(shell && run(shell, ['-c', '/usr/bin/uname -r']), msysRelease);
@@ -247,11 +248,12 @@ jobs:
 
             // Match the fixture's private PATH while reaching the checked Git for Windows tools.
             for (const [name, binary] of Object.entries({
-              git: '/mingw64/bin/git.exe', cygpath: '/usr/bin/cygpath.exe',
+              git: shellGitCommand, cygpath: '/usr/bin/cygpath.exe',
               mktemp: '/usr/bin/mktemp.exe', mkdir: '/usr/bin/mkdir.exe', tar: '/usr/bin/tar.exe',
             })) {
               const wrapper = path.join(bin, name);
-              writeFileSync(wrapper, `#!/bin/sh\nexec "${binary}" "$@"\n`);
+              const quoted = "'" + binary.replaceAll("'", "'\\''") + "'";
+              writeFileSync(wrapper, `#!/bin/sh\nexec ${quoted} "$@"\n`);
               chmodSync(wrapper, 0o755);
             }
 
