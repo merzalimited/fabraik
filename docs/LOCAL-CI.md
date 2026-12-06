@@ -47,7 +47,7 @@ Values are not trimmed. The invalid-value hosted route lets validation report th
 On that same route, `reach` also validates `WINDOWS_TEST_RUNNER` and `MACOS_TEST_RUNNER`. The `installed_windows` job
 and the macOS entry in `installed_factory` use its runner outputs. On either route, the Windows job runs the
 hook-test step when the change reaches the hooks. When the base is `main` and every changed path is on the Windows
-skip list, `reach` reports `windows=false` and `installed_windows` starts no runner.
+skip list, `reach` reports `windows=false` and `installed_windows` starts no Windows runner.
 
 | Variable value | Windows route | Result |
 |---|---|---|
