@@ -1,0 +1,26 @@
+Card 701: live proof that marking a draft pull request ready does not cancel the first test check
+
+Private repository and execution identifiers are redacted.
+
+Repository: private trial repository. Each trial follows the getting-started tutorial: a branch with the
+starter workflow as fabraik init writes it, a draft pull request, then gh pr ready at once.
+Pass: the test check on the head commit is success, quality is success, ci-control-no-test is success and no run
+of that commit is cancelled.
+
+Trial fixed-1: PASS
+  pull request trial-1-pr, head trial-1-head, workflow sha256 recorded-workflow
+  test check on the head commit: success
+  run trial-1-run-1 (pull_request): success; quality=success, test=success
+  run trial-1-run-2 (pull_request): success; ci-control-no-test=success, quality=skipped
+
+Trial fixed-2: PASS
+  pull request trial-2-pr, head trial-2-head, workflow sha256 recorded-workflow
+  test check on the head commit: success
+  run trial-2-run-1 (pull_request): success; ci-control-no-test=success, quality=skipped
+  run trial-2-run-2 (pull_request): success; quality=success, test=success
+
+Trial fixed-3: PASS
+  pull request trial-3-pr, head trial-3-head, workflow sha256 recorded-workflow
+  test check on the head commit: success
+  run trial-3-run-1 (pull_request): success; ci-control-no-test=success, quality=skipped
+  run trial-3-run-2 (pull_request): success; quality=success, test=success

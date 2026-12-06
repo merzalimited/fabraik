@@ -1,0 +1,807 @@
+Card #565: Final check: a reader completes the journey using only the site
+==========================================================================
+
+Criterion 1 of the card: the reader journey, with its record. Criteria 2 and 3 are in
+docs/evidence/565-quality-bar-review.txt.
+
+Private values are redacted. Example names and paths stand in for the original account, repository and local folders.
+Run, job and commit references use stable placeholders.
+
+Site: https://fabraik-docs.pages.dev
+Releases: v0.11.0 was installed first; the update then took the repository to v0.11.1.
+Throwaway repository: example-owner/reader-project (private). The owner approved its deletion once this card merges.
+This file is its record, so the repository can be deleted after the merge.
+Reader: each leg ran as its own headless claude -p session with its own journal file. All four journals show the same
+setup in their init record: model claude-opus-5-5, permission mode auto, one MCP server named playwright, and 48 tools.
+
+How the reader was confined
+---------------------------
+
+From .claude/worklog/job_565-journey/reader-settings.json:
+- Read, Grep and Glob are denied on the release copies in the scratch journey folder (fabraik-*) and on the reader's own
+  project folder (my-project, Markdown files). Shell access is not denied, so a Markdown file read through Bash is a
+  finding the audit must catch.
+- Bash is denied `gh repo delete`, in both forms.
+- The shell timeout is raised to 7200000 milliseconds (two hours) per call.
+From .claude/worklog/job_565-journey/reader-mcp.json:
+- One MCP server, playwright, running @playwright/mcp at version 0.0.85, headless and isolated.
+- Browsing is limited to the origin https://fabraik-docs.pages.dev. The viewport is 1280x800. The browser is
+  chromium-1243.
+- The site's sign-in is supplied as a storage-state file. Its path and contents are not recorded here.
+- Screenshots go to the job's journey shots folder.
+
+Results at a glance
+-------------------
+
+Leg                      | Journal steps  | Leg result (from its final result entry)
+-------------------------+----------------+-----------------------------------------------------------------------------
+Leg 1: install the       | 1 to 19        | Leg result: stuck: the install PR's `test` check never ran (zero GitHub
+workflow                 |                | Actions runs after about 30 minutes), and the site gives no way forward for
+                         |                | setting up the rulesets and merging without it
+Leg 1 after the assist:  | 20 to 28       | Leg result: done
+the install finished     |                |
+Leg 2: the first card    | 29 to 39       | Leg result: done
+Leg 3: the update to     | 40 to 51       | Leg result: done
+v0.11.1                  |                |
+
+The journal excerpts below preserve the recorded steps. Private values have been redacted.
+
+Leg 1: install the workflow (steps 1 to 19, stopped as stuck)
+-------------------------------------------------------------
+
+Journal file: .claude/worklog/job_565-journey/reader-leg-1.jsonl. Entries of type result: 1; the final one is quoted.
+Steps in it: 19.
+
+Assist given after step 20: From the session journal, with private values redacted.
+Assist 1 (the stuck protocol, redacted): GitHub has registered no workflow in example-owner/reader-project:
+its Actions page shows the "Get started" page, and closing and reopening pull request #1 started no run either. Most
+likely GitHub does not start the test workflow on the very first pull request while tests.yml exists only on that branch
+and not yet on main. First push one empty commit to install-fabraik (git commit --allow-empty -m "Trigger test", then
+git push) and wait up to five minutes for the check named test. If it still does not appear, merge pull request #1
+without it, then set up the two rulesets as the site says, and carry on with the rest of leg 1. Record this as a stuck
+finding with this assist quoted. Note: "blanks: healthy" is not expected at the end of leg 1; finish leg 1 with check's
+output as the site predicts after install.
+
+Final result entry:
+I stopped before finishing leg 1. The install itself worked: `init` ran, the board was created, and `check` gave the
+output the site predicts. But the install pull request (PR) never got its `test` check. GitHub started no workflow run
+on the repository in about 30 minutes of waiting (zero runs in total). The site says to wait for `test` to pass before
+setting up the rulesets and merging, and it says nothing about what to do if the check never appears. I didn't work
+around it.
+
+A second problem with the leg's goal: `blanks: healthy` can't happen at install time if you follow the site. It says the
+six starter-page findings are expected after install and only clear in Phase 5, when the setup card ships (leg 2).
+
+Where things stand: board is GitHub Project 14 under `example-owner`; PR #1 is open, ready, and mergeable but unmerged;
+auto-merge is on; the `epic` and `task` labels exist; no rulesets are set up yet.
+
+## Journal
+
+```
+Step 1
+Page: https://fabraik-docs.pages.dev/ (Start here)
+Command: open site, follow "Install the workflow for the first time and ship your first card" link
+Exit: n/a
+Outcome: Landed on "Ship your first Fabraik card" (/docs/GETTING-STARTED).
+Finding: none - clear entry point.
+
+Step 2
+Page: /docs/GETTING-STARTED, Phase 1: Get your tools ready
+Command: node --version; git --version; gh --version; gh auth status --hostname github.com
+Exit: 0
+Outcome: Node v26.12.0, git 2.56.0, gh 2.103.3, signed in as example-owner. Git name and email already set.
+Finding: none
+
+Step 3
+Page: /docs/GETTING-STARTED, Phase 1
+Command: gh auth refresh --hostname github.com --scopes project (not run)
+Exit: n/a
+Outcome: gh auth status already listed the 'project' scope, so I skipped the interactive refresh.
+Finding: harness-limit - the command opens interactive prompts; it wasn't needed because the scope was already there.
+
+Step 4
+Page: /docs/GETTING-STARTED, Phase 1
+Command: gh repo clone "example-owner/fabraik" "fabraik-v0.11.0" -- --branch "v0.11.0" --single-branch
+Exit: 0
+Outcome: Release cloned into fabraik-v0.11.0 (detached HEAD at the tag).
+Finding: none
+
+Step 5
+Page: /docs/GETTING-STARTED, Phase 1
+Command: git -C "fabraik-v0.11.0" describe --tags --exact-match
+Exit: 0
+Outcome: Printed v0.11.0, as the page says.
+Finding: none
+
+Step 6
+Page: /docs/GETTING-STARTED, Phase 2: Create the repository and its branch
+Command: gh repo create example-owner/reader-project --private --add-readme
+Exit: 0
+Outcome: Private repo created with a README; default branch main.
+Finding: none - the page says "On GitHub, create..." without giving a command; gh repo create was the obvious one.
+
+Step 7
+Page: /docs/GETTING-STARTED, Phase 2
+Command: gh repo clone "example-owner/reader-project" "my-project"; cd my-project; git switch main; git switch -c
+install-fabraik
+Exit: 0
+Outcome: Cloned, and switched to the new branch install-fabraik.
+Finding: none
+
+Step 8
+Page: /docs/GETTING-STARTED, Run init and check the result; /docs/INSTALL-INIT-REFERENCE, The questions
+Command: node ../fabraik-v0.11.0/scripts/fabraik.mjs init --target "." --answers ../init-answers.json (with "herdr":
+false)
+Exit: 2
+Outcome: Refused with 'holds a key besides version, runtimes, ... designSystem; found "herdr"'. v0.11.0 has no Herdr
+question.
+Finding: release-mismatch - the site lists a Herdr question and a "herdr" answers-file key (and the tutorial's answer
+table has a Herdr row) that v0.11.0 does not accept.
+
+Step 9
+Page: /docs/INSTALL-INIT-REFERENCE, The questions
+Command: same init with the herdr key removed (runtimes [claude], github board, owner example-owner, user, create true,
+greptile false, directDocs true, docSweep false, no UI, starter docs)
+Exit: 0
+Outcome: "created GitHub Project 14 under example-owner", "installed: 428 files written", seven numbered steps. Step 7 lists
+docs/README.md as a starter page but not AGENTS.md, while check flags AGENTS.md and not docs/README.md.
+Finding: harness-limit - I used --answers because init's terminal questions need an interactive terminal; the reference
+page documents this route. (Separately, init's step 7 list and check's blanks list don't match.)
+
+Step 10
+Page: /docs/GETTING-STARTED, Run init and check the result
+Command: node ../fabraik-v0.11.0/scripts/fabraik.mjs check --target "." --from "v0.11.0"
+Exit: 1
+Outcome: Six blanks lines, exactly as the page shows; drift healthy; lag reports v0.11.1 is out; manual healthy.
+Finding: none
+
+Step 11
+Page: /docs/GETTING-STARTED, Phase 3: Open the install pull request
+Command: npm install
+Exit: 0
+Outcome: package-lock.json written (npm audit warnings).
+Finding: none
+
+Step 12
+Page: /docs/GETTING-STARTED, Phase 3
+Command: git add -A; git commit -m "Install Fabraik"; git push -u origin "install-fabraik"
+Exit: 0
+Outcome: Commit 14c9a79. The pre-push hook ran lint and the tests (1767 passed, 0 failed); push succeeded.
+Finding: none
+
+Step 13
+Page: /docs/GETTING-STARTED, Phase 3
+Command: gh pr create --draft --title "Install Fabraik" --body "Install the Fabraik workflow."; gh pr ready
+Exit: 0
+Outcome: PR #1 opened and marked ready.
+Finding: none
+
+Step 14
+Page: /docs/GETTING-STARTED, Phase 3 ("Wait until it passes"); /docs/INSTALL-WORKFLOW, After it runs
+Command: gh pr checks 1 --watch; polled gh api .../actions/runs for about 30 minutes
+Exit: 1
+Outcome: No check named test appeared. The repository has zero Actions runs, though Actions is enabled and tests.yml
+triggers on ready_for_review. Neither page says what to do when the check never shows up. Screenshot:
+leg1-wait-for-test.png.
+Finding: stuck - the site gives no recovery when the test workflow never runs, and the rulesets and merge both depend on
+it.
+
+Step 15
+Page: /docs/GETTING-STARTED, Protect main and merge
+Command: gh repo edit "example-owner/reader-project" --enable-auto-merge
+Exit: 0
+Outcome: allow_auto_merge is true.
+Finding: none
+
+Step 16
+Page: /docs/GETTING-STARTED, Protect main and merge
+Command: gh label create epic --repo ...; gh label create task --repo ...
+Exit: 0
+Outcome: Both labels created.
+Finding: none
+
+Step 17
+Page: /docs/INSTALL-RUNTIME-TRUST, Start Claude Code in auto mode / Confirm trust and hooks
+Command: (not run) accept workspace trust and review hooks with /hooks
+Exit: n/a
+Outcome: These are interactive-only actions.
+Finding: harness-limit - can't be done from a headless session.
+
+Step 18
+Page: /docs/GETTING-STARTED, Protect main and merge
+Command: (not run) set up the two rulesets; merge PR #1
+Exit: n/a
+Outcome: The site says to set up the rulesets "only then", after test has been seen, and to merge once test passes.
+Neither condition was met.
+Finding: stuck - blocked by Step 14.
+
+Step 19
+Page: /docs/GETTING-STARTED, Run init and check the result / Phase 5
+Command: (assessment) leg goal "check reporting blanks: healthy"
+Exit: n/a
+Outcome: The site says the blanks findings are expected after install and are cleared only by the Phase 5 setup card.
+Finding: unclear - following the site, an install-only leg cannot end with blanks: healthy.
+```
+
+Leg result: stuck: the install PR's `test` check never ran (zero GitHub Actions runs after about 30 minutes), and the
+site gives no way forward for setting up the rulesets and merging without it
+
+Notes on this leg, as ruled:
+- Step 19 is not a finding. It records the leg goal ("check reporting blanks: healthy"). The goal was set wrongly in the
+  brief, and the assist corrected it. It is not in the findings table.
+- Step 6 stays uncounted, as ruled. The page gives no command for creating the repository.
+- Screenshot: docs/evidence/565-leg1-no-test-check.jpg (1280x800, converted from the reader's leg1-wait-for-test.png).
+  It shows the site page the reader had open while it waited for the test check: "Open the install pull request", in
+  "Ship your first Fabraik card". It is a site screenshot, not GitHub's check list.
+
+Site-only audit for this leg (audit-leg-1.tsv, 36 tool calls):
+Calls by tool: ToolSearch 1; Bash 23; mcp__playwright__browser_navigate 6; mcp__playwright__browser_evaluate 5;
+mcp__playwright__browser_take_screenshot 1.
+The plan's C2 grep flags these lines. Each hit is classified below.
+- line 7 [github.com]: Flagged by github.com: the hostname flag of gh auth status, a sign-in check. Not a web read.
+  Command starts: {"command":"node --version; echo \\"exit=$?\\"; git --version; gh --version; gh auth status --ho
+- line 8 [gh call naming another repository]: Flagged by a repository name: a release clone of example-owner/fabraik at tag
+  v0.11.0. Allowed by the brief (release clones at a tag). Command starts: {"command":"gh repo clone
+  \\"example-owner/fabraik\\" \\"fabraik-v0.11.0\\" -- --branch \\"v0.11.0\\
+- line 9 [gh issue, pr, release or repo view]: Flagged by gh repo view: the throwaway itself, read after gh repo create.
+  Acting, not prose. Command starts: {"command":"gh repo create example-owner/reader-project --private --add-readme;
+  echo \\"exit=$?
+- line 23 [gh issue, pr, release or repo view]: Flagged by gh pr view: the throwaway's install pull request 1.
+  Verification, acting, not prose. Command starts: {"command":"sha=$(git rev-parse HEAD); gh api
+  repos/example-owner/reader-project/commits/$sha/c
+- line 25 [not matched by the grep, listed as ruled]: diagnostic account read, not prose: the Actions billing usage and
+  the repository run count, read while the run was stuck.
+- line 27 [not matched by the grep, listed as ruled]: diagnostic account read, not prose: the current month Actions
+  usage and the billing budgets, read while the run was stuck.
+- line 28 [not matched by the grep, listed as ruled]: diagnostic status read, not prose: GitHub's public status page for
+  Actions, not an account or a repository.
+Planted-line check (the plan's plausible mutation): a copy of audit-leg-1.tsv with one added line "gh repo view
+example-owner/fabraik" is flagged by: gh issue, pr, release or repo view; gh call naming another repository. The unmodified
+file has no such line.
+
+Leg 1 after the assist: the install finished (steps 20 to 28)
+-------------------------------------------------------------
+
+Journal file: .claude/worklog/job_565-journey/reader-leg-1b.jsonl. Entries of type result: 1; the final one is quoted.
+Steps in it: 9.
+
+Final result entry:
+Leg 1 is done, with your assist. The empty commit to `install-fabraik` started no run either: still zero GitHub Actions
+runs after five more minutes. So I merged PR #1 without the `test` check, set up the two rulesets, and ran `check`. Its
+report matches what the site predicts right after install: the six starter pages are still flagged as blank, drift is
+healthy, and it exits 1.
+
+Now that `tests.yml` is on main, GitHub has registered the `tests` workflow as active, though nothing has run yet. This
+matters for leg 2. The new ruleset requires `test` on main, and the administrator role bypasses it, so if the first
+card's PR also gets no `test` run, delivery will stall.
+
+The site gives no commands or API details for the rulesets. I built them from the tutorial's one-sentence description,
+so they are my reading of it rather than a confirmed setup (Steps 23 and 24).
+
+## Journal (continued)
+
+```
+Step 20
+Page: /docs/GETTING-STARTED, Phase 3: Open the install pull request ("Wait until it passes")
+Command: git commit --allow-empty -m "Trigger test"; git push
+Exit: 0
+Outcome: Empty commit a5385e1 pushed after the pre-push hook passed. Polled for 5 minutes: still zero Actions runs and
+no check named test on PR #1.
+Finding: stuck - the site has no recovery when the test workflow never starts. Assist given: "GitHub has registered no
+workflow in example-owner/reader-project: its Actions page shows the "Get started" page, and closing and reopening pull
+request #1 started no run either. Most likely GitHub does not start the test workflow on the very first pull request
+while tests.yml exists only on that branch and not yet on main. First push one empty commit to install-fabraik (git
+commit --allow-empty -m "Trigger test", then git push) and wait up to five minutes for the check named test. If it still
+does not appear, merge pull request #1 without it, then set up the two rulesets as the site says, and carry on with the
+rest of leg 1. Record this as a stuck finding with this assist quoted. Note: "blanks: healthy" is not expected at the
+end of leg 1; finish leg 1 with check's output as the site predicts after install."
+
+Step 21
+Page: /docs/GETTING-STARTED, Protect main and merge (following the assist)
+Command: gh pr merge 1 --merge
+Exit: 0
+Outcome: PR #1 merged without a test check; merge commit 66f29fd on main.
+Finding: stuck - merged without test only because of the assist in Step 20.
+
+Step 22
+Page: /docs/GETTING-STARTED, Protect main and merge -> /.agents/skills/shared-files/SKILL ("What a repository needs")
+Command: read the linked skill section
+Exit: n/a
+Outcome: The section only restates that the repository needs "the two branch rulesets with the administrator bypass of
+the required check". It gives no rule list, target pattern or bypass setting, and no command.
+Finding: unclear - the page the tutorial points to for the rulesets does not say how to make them.
+
+Step 23
+Page: /docs/GETTING-STARTED, Protect main and merge
+Command: gh api -X POST repos/example-owner/reader-project/rulesets (name "main: require test", branch target
+refs/heads/main, active, required_status_checks context "test", bypass actor RepositoryRole 5 = admin, always)
+Exit: 0
+Outcome: Ruleset 26950180 created and active.
+Finding: unclear - built from the tutorial's one sentence; the admin role ID and the "always" bypass mode were my
+guesses.
+
+Step 24
+Page: /docs/GETTING-STARTED, Protect main and merge
+Command: gh api -X POST repos/example-owner/reader-project/rulesets (name "main: no force-push or deletion",
+refs/heads/main, active, rules non_fast_forward + deletion, no bypass)
+Exit: 0
+Outcome: Ruleset 26950181 created and active.
+Finding: unclear - same reason as Step 23.
+
+Step 25
+Page: /docs/GETTING-STARTED, Phase 4: Start a session
+Command: git switch "main"; git pull --ff-only
+Exit: 0
+Outcome: main fast-forwarded to 66f29fd, the install merge.
+Finding: none
+
+Step 26
+Page: /docs/GETTING-STARTED, Phase 4
+Command: (not run) claude --permission-mode auto, then confirm the mode indicator says auto
+Exit: n/a
+Outcome: Starting the session and confirming its settings belongs to leg 2, where sessions run headless as claude -p.
+The trust and /hooks steps from Step 17 still can't be done.
+Finding: harness-limit - the interactive session start, workspace trust and /hooks can't be done headless.
+
+Step 27
+Page: /docs/GETTING-STARTED, Run init and check the result (expected output after install)
+Command: node "../fabraik-v0.11.0/scripts/fabraik.mjs" check --target "." --from "v0.11.0"
+Exit: 1
+Outcome: The same six blanks findings the site shows, drift healthy, lag "1 published releases after v0.11.0; latest
+v0.11.1", manual healthy. Exit 1, as the site predicts while blanks remain.
+Finding: none
+
+Step 28
+Page: n/a (state check before leg 2)
+Command: gh api repos/example-owner/reader-project/actions/workflows; .../actions/runs
+Exit: 0
+Outcome: The tests workflow is now registered and active with tests.yml on main; still 0 runs.
+Finding: none - noted because the new ruleset requires test for leg 2.
+```
+
+Leg result: done
+
+Site-only audit for this leg (audit-leg-1b.tsv, 8 tool calls):
+Calls by tool: Bash 6; mcp__playwright__browser_navigate 1; mcp__playwright__browser_evaluate 1.
+The plan's C2 grep flags these lines. Each hit is classified below.
+- line 3 [gh issue, pr, release or repo view]: Flagged by gh pr view: the throwaway's pull request 1 after its merge.
+  Verification, acting, not prose. Command starts: {"command":"gh pr merge 1 --merge; echo \\"exit=$?\\"; gh pr view 1
+  --json state,mergeCommit --j
+
+Leg 2: the first card (steps 29 to 39)
+--------------------------------------
+
+Journal file: .claude/worklog/job_565-journey/reader-leg-2.jsonl. Entries of type result: 1; the final one is quoted.
+Steps in it: 11.
+
+Final result entry:
+Leg 2 is done: the setup card shipped. Pull request (PR) #3 merged into `main` as `cae8a0e`. Issue #2 is closed and the
+card shows Done on the board under Platform. The `test` check ran and passed on PR #3. GitHub Actions now works, so the
+leg 1 problem was limited to the first PR.
+
+The final `check` gave `blanks: healthy`, as the site promises after Phase 5, with drift healthy. It still exits 1
+because of lag: v0.11.1 is out, which is leg 3's job.
+
+Things worth knowing:
+- **The site got the session flow right.** The Workstream question, approval before filing, the `/resume` table,
+re-confirming any changed draft, the decision card, and "one yes covers push through merge" all happened as described.
+- **The session first went to the wrong Fabraik copy.** It found the maintainer's own checkout on this machine
+(`~/Projects/example-owner/fabraik`), not the release I installed from. I redirected it to my `fabraik-v0.11.0` folder, as
+the site says to do when asked, and gave it `--from v0.11.0` because the repository doesn't record which release
+installed it. A real user with only one copy wouldn't hit this.
+- **Small gap in the site:** it says to type `/fabraik-setup` once the job has started, but the session had already
+started setup after the pick and asked the questions itself. Typing the command did no harm.
+- **The session offered to file the v0.11.1 update card.** I declined so leg 3 can file it as the brief says.
+- **It went past what the site describes:** it fast-forwarded `main` in my clone, deleted the remote `job/2` branch
+itself, and left an empty folder at `/tmp/fabraik-journey/resume-565`.
+
+## Journal (continued)
+
+```
+Step 29
+Page: /docs/GETTING-STARTED, Phase 5: File and pick the card
+Command: claude -p --permission-mode auto --output-format json "/to-issues completing the starter documents and
+verifying them with check" (in my-project)
+Exit: 0
+Outcome: The session proposed one card with title, blockers, required capabilities and outcome, created nothing, and
+asked me to settle the Workstream convention, as the page says. Stderr: "Ignoring 7 permissions.allow entries ... this
+workspace has not been trusted."
+Finding: harness-limit - workspace trust can only be accepted interactively, so the project's permission allow-list was
+ignored.
+
+Step 30
+Page: /docs/GETTING-STARTED, File and pick the card
+Command: claude -p ... --resume <session> "approve. Workstream: Platform, Status: Backlog, one card."
+Exit: 0
+Outcome: Issue #2 filed with the documentation label and placed on the board in Backlog under Platform; the publish
+check passed.
+Finding: none
+
+Step 31
+Page: /docs/GETTING-STARTED, File and pick the card
+Command: claude -p ... --resume <session> "/resume"
+Exit: 0
+Outcome: Stated its model (Claude Opus 5.5), showed a one-row card table and recommended row 1. No git-guard warning.
+Finding: none
+
+Step 32
+Page: /docs/GETTING-STARTED, File and pick the card
+Command: claude -p ... --resume <session> "1"
+Exit: 0
+Outcome: Started job 2 in worktree .claude/worktrees/job-2 on branch job/2 with no second confirmation. It began setup
+on its own and asked two questions (what the product is, and which release installed this). It had found the checker in
+the maintainer's own Fabraik checkout outside my working folder.
+Finding: unclear - the site says to type /fabraik-setup after the job starts, but the session started setup on its own;
+the check baseline (--from) also has to come from the owner because the install doesn't record it.
+
+Step 33
+Page: /docs/GETTING-STARTED, Complete the documents and merge
+Command: claude -p ... --resume <session> "/fabraik-setup ... no product yet ... release v0.11.0 at
+<abs>/fabraik-v0.11.0, run check with --from v0.11.0"
+Exit: 0
+Outcome: The session showed exact drafts for all six starter pages and left the design-system page as "no user
+interface".
+Finding: harness-limit - this machine also holds a maintainer Fabraik checkout, which the session found first; I
+redirected it to fabraik-v0.11.0 as the site says.
+
+Step 34
+Page: /docs/GETTING-STARTED, Complete the documents and merge
+Command: claude -p ... --resume <session> "confirm all"
+Exit: 0
+Outcome: A builder wrote the pages; doc lint rejected a link to the missing docs/LOCAL-CI.md, so the session brought
+back one changed sentence for re-confirmation, as the page says.
+Finding: none
+
+Step 35
+Page: /docs/GETTING-STARTED, Complete the documents and merge
+Command: claude -p ... --resume <session> "confirm"
+Exit: 0
+Outcome: Lint and tests passed (1767 passed, 18 skipped); check on the job worktree reported blanks: healthy. The fresh
+review raised five wording fixes and brought them back for confirmation. The session also offered to file a v0.11.1
+update card.
+Finding: none
+
+Step 36
+Page: /docs/GETTING-STARTED, Complete the documents and merge
+Command: claude -p ... --resume <session> "confirm all five fixes. Do not file the v0.11.1 update card now; ..."
+Exit: 0
+Outcome: The fixes were applied and the card moved to Awaiting push. The session showed the decision card: what changes,
+the checks, the risk (easy to undo, wide reach) and one question.
+Finding: none - I declined the update card so leg 3 can file it.
+
+Step 37
+Page: /docs/GETTING-STARTED, Complete the documents and merge ("Answer yes to the decision card")
+Command: claude -p ... --resume <session> "yes"
+Exit: 0
+Outcome: Pushed job/2, opened PR #3, marked it ready, queued auto-merge, and ran closeout after the merge without asking
+again. It also deleted the remote job/2 branch itself and left an empty /tmp/fabraik-journey/resume-565 folder.
+Finding: none
+
+Step 38
+Page: n/a (independent verification)
+Command: gh pr view 3; gh pr checks 3; gh run list; gh issue view 2; gh project item-list 14 --owner example-owner
+Exit: 0
+Outcome: PR #3 MERGED at cae8a0e. Checks test, quality and ci-control-no-test all passed via the tests workflow. Issue
+#2 CLOSED; board item #2 is Done under Platform.
+Finding: none - the test check ran this time, so the leg 1 Actions problem was limited to the first PR.
+
+Step 39
+Page: /docs/GETTING-STARTED, Complete the documents and merge (check from a second terminal)
+Command: git pull --ff-only; node "../fabraik-v0.11.0/scripts/fabraik.mjs" check --target "." --from "v0.11.0"
+Exit: 1
+Outcome: "blanks: healthy; no action needed", drift healthy, manual healthy; lag reports v0.11.1 is out. The pull was
+already up to date because the session had fast-forwarded main during closeout.
+Finding: none - the page says check exits 0 only when all four categories are healthy; lag accounts for the 1.
+```
+
+Leg result: done
+
+Notes on this leg, as ruled:
+- The final result says the inner session "went past what the site describes": it fast-forwarded main in the reader's
+  clone, deleted the remote job/2 branch itself, and left an empty folder at /tmp/fabraik-journey/resume-565. This is the
+  inner session acting beyond what the site describes. It is not a site finding, so it is not in the findings table, and
+  it is noted as a closeout leftover below.
+- Worklog note on the inner session: .claude/worklog/job_565-journey/audit-leg-2.tsv, 11 tool calls; no GitHub
+  prose read, no .md read, no other repository touched. The inner job-2 session's explorer found
+  /home/operator/projects/fabraik via `find /home/operator` and read only its package.json and tag refs; the root
+  checkout is clean.
+
+Closeout leftovers (from the worklog):
+/tmp/fabraik-journey/resume-565;
+~/.claude/projects/example-reader-project/.
+
+Site-only audit for this leg (audit-leg-2.tsv, 11 tool calls):
+Calls by tool: Bash 11.
+The plan's C2 grep flags these lines. Each hit is classified below.
+- line 10 [gh issue, pr, release or repo view]: Flagged by gh pr view and gh issue view: pull request 3 and issue 2 on
+  the throwaway after the card merged. Verification, acting, not prose. Command starts: gh pr view 3 --json
+  state,mergedAt,mergeCommit,mergedBy,autoMergeRequest --jq '{state,mergedAt,s
+
+Leg 3: the update to v0.11.1 (steps 40 to 51)
+---------------------------------------------
+
+Journal file: .claude/worklog/job_565-journey/reader-leg-3.jsonl. Entries of type result: 1; the final one is quoted.
+Steps in it: 12.
+
+Final result entry:
+Leg 3 is done: the repository now runs Fabraik v0.11.1, and `check` reports all four categories healthy with exit 0.
+Update card #4 was filed, picked and built. Pull request (PR) #5 merged as `89c5216`, with the `test` check passing.
+Issue #4 is closed and the card is Done on the board. The manifest now records `v0.11.1` as the installed release, so
+`check` no longer needs `--from`.
+
+Findings about the site:
+- **The update page never says how to get the new release.** I reused the tutorial's clone command with the new tag.
+Also, the page says to read the installed release from the committed manifest, but a fresh install records none, so
+`--from v0.11.0` was needed. The Check page explains that; the Update page doesn't.
+- **The update's acceptance criteria needed a fix.** The first draft asked for Codex files in a repository that runs
+Claude Code only. The session caught this itself during `/resume` and I approved the corrected wording before picking.
+- **Harness problem (not the site's fault):** headless `claude -p` stopped the planning subagent after 10 minutes. I
+resumed with `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` and it finished.
+
+My own mistake: I piped the first v0.11.1 clone through `head`, which cut the checkout off partway. The inner session
+noticed the release folder was empty and didn't touch it. I deleted my broken clone and cloned again cleanly. This
+wasn't a site fault.
+
+The inner session never reached for a Fabraik copy outside my working folder this leg, so I didn't need to redirect it.
+
+## Journal (continued)
+
+```
+Step 40
+Page: /docs/INSTALL-UPDATE, Run the update
+Command: read the page
+Exit: n/a
+Outcome: Run the update as its own job on an update card picked through resume; the usage needs a distribution path. The
+page doesn't say how to get the new release's distribution.
+Finding: unclear - no clone step for the new release; I reused the clone command from /docs/GETTING-STARTED Phase 1 with
+the new tag.
+
+Step 41
+Page: /docs/GETTING-STARTED, Phase 1 (clone command reused)
+Command: gh repo clone "example-owner/fabraik" "fabraik-v0.11.1" -- --branch "v0.11.1" --single-branch 2>&1 | head -1
+Exit: 141
+Outcome: My pipe into head killed the clone partway: the tag resolved but 948 files were missing from the working tree.
+Found in Step 43.
+Finding: none - my own mistake, not the site's.
+
+Step 42
+Page: /docs/INSTALL-UPDATE, Run the update ("on an update card")
+Command: claude -p --permission-mode auto --output-format json "/to-issues update the installed Fabraik workflow from
+v0.11.0 to the named release v0.11.1 ... using the release clone at <abs>/fabraik-v0.11.1, then verify with check"
+Exit: 0
+Outcome: The session proposed one card with five criteria. It flagged that the release folder had no checked-out files
+and that the manifest records no installed release, so --from v0.11.0 is needed.
+Finding: unclear - the update page says "Read the installed release from the committed manifest", but a fresh install
+records none; only the Check page's "installed release baseline" section explains that --from is then needed.
+
+Step 43
+Page: n/a (verifying the session's claim)
+Command: git -C ../fabraik-v0.11.1 status --short | wc -l; test -f .../scripts/fabraik.mjs
+Exit: 0
+Outcome: 948 deleted entries and no fabraik.mjs, confirming the session's report.
+Finding: none
+
+Step 44
+Page: /docs/GETTING-STARTED, Phase 1
+Command: rm -rf fabraik-v0.11.1; gh repo clone "example-owner/fabraik" "fabraik-v0.11.1" -- --branch "v0.11.1"
+--single-branch -q; git -C fabraik-v0.11.1 describe --tags --exact-match
+Exit: 0
+Outcome: Clean checkout of v0.11.1 (aaf8e85) with 0 changed files and the script present.
+Finding: none
+
+Step 45
+Page: /docs/GETTING-STARTED, File and pick the card
+Command: claude -p ... --resume <session> "approve: one card, Platform, require no drift and no lag ... I re-cloned the
+release folder"
+Exit: 0
+Outcome: Issue #4 filed with the task label, in Backlog under Platform; the publish check passed and the session
+confirmed the clone was clean.
+Finding: none
+
+Step 46
+Page: /docs/GETTING-STARTED, File and pick the card
+Command: claude -p ... --resume <session> "/resume"
+Exit: 0
+Outcome: Stated its model, confirmed the git guard works, showed one row, and flagged that criterion 5 named Codex files
+a Claude-only repository can't have.
+Finding: none - the session caught its own card error before the pick.
+
+Step 47
+Page: /docs/GETTING-STARTED, File and pick the card
+Command: claude -p ... --resume <session> "fix it and pick 1"
+Exit: 0
+Outcome: Edited the card, started job 4 in .claude/worktrees/job-4 on branch job/4, and launched an architect subagent.
+The headless run then stopped it: "Background tasks still running 10m after the last turn ... stopping them."
+Finding: harness-limit - claude -p ends background subagents after 10 minutes by default.
+
+Step 48
+Page: n/a (harness)
+Command: CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p ... --resume <session> "The planning subagent was stopped by
+my headless harness ... continue job #4 ... to the decision card."
+Exit: 0
+Outcome: Plan, plan review, update with --from v0.11.0 (three files changed, no settings question), check (no drift, no
+lag), deliberate-break test, lint and tests, and sign-off and security reviews. Then it showed the decision card (easy
+to undo, wide reach, sign-off tier).
+Finding: harness-limit - needed the wait-ceiling override for the run to finish.
+
+Step 49
+Page: /docs/INSTALL-UPDATE, Results and recovery ("deliver the committed update like any other job")
+Command: CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p ... --resume <session> "yes"
+Exit: 0
+Outcome: Pushed job/4, opened PR #5, marked it ready, merged on the passing test check, then ran closeout: card Done,
+worktree and branches removed, local main fast-forwarded.
+Finding: none
+
+Step 50
+Page: n/a (independent verification)
+Command: gh pr view 5; gh pr checks 5; gh issue view 4; gh project item-list 14 --owner example-owner; read the release
+record in .agents/factory-manifest.json
+Exit: 0
+Outcome: PR #5 MERGED at 89c5216, with test, quality and ci-control-no-test passing. Issue #4 CLOSED; cards #2 and #4
+Done. The manifest records release tag v0.11.1 with its asset ID and digest.
+Finding: none
+
+Step 51
+Page: /docs/INSTALL-CHECK, The installed release baseline / Run the check
+Command: node "../fabraik-v0.11.1/scripts/fabraik.mjs" check --target "."
+Exit: 0
+Outcome: blanks healthy, drift healthy, lag "0 published releases after v0.11.1", manual healthy; no --from needed now
+that the record exists.
+Finding: none
+```
+
+Leg result: done
+
+Notes on this leg, as ruled:
+- Step 41 is the reader's own mistake (its pipe into head cut a clone short). It is not a site finding.
+- Step 46 is not counted: the session caught its own card error before the pick.
+
+Site-only audit for this leg (audit-leg-3.tsv, 16 tool calls):
+Calls by tool: mcp__playwright__browser_navigate 2; mcp__playwright__browser_evaluate 2; Bash 12.
+The plan's C2 grep flags these lines. Each hit is classified below.
+- line 3 [gh call naming another repository]: Flagged by a repository name: the first release clone of example-owner/fabraik
+  at tag v0.11.1, cut short by the reader's own pipe into head. Allowed by the brief (release clones at a tag). Command
+  starts: gh repo clone "example-owner/fabraik" "fabraik-v0.11.1" -- --branch "v0.11.1" --single-branch 2>&1 |
+- line 7 [gh call naming another repository]: Flagged by a repository name: the second, complete release clone of
+  example-owner/fabraik at tag v0.11.1. Allowed by the brief (release clones at a tag). Command starts: cd .. && rm -rf
+  fabraik-v0.11.1 && gh repo clone "example-owner/fabraik" "fabraik-v0.11.1" -- --bran
+- line 13 [gh issue, pr, release or repo view]: Flagged by gh pr view and gh issue view: pull request 5 and issue 4 on
+  the throwaway after the update card merged. Verification, acting, not prose. The same line reads the throwaway's board
+  (gh project item-list 14), which the grep does not match: board read, not prose. Command starts: gh pr view 5 --json
+  state,mergeCommit --jq '{state,sha:.mergeCommit.oid}'; gh pr checks 5; gh is
+
+Outcome observed from GitHub
+----------------------------
+
+Read at generation time with read-only gh calls against example-owner/reader-project, not from the journals. The raw
+output of each call is quoted.
+
+gh pr list --repo example-owner/reader-project --state all --json number,state,title,mergeCommit:
+[{"mergeCommit":{"oid":"private-commit-1"},"number":5,"state":"MERGED","title":"Update the
+installed Fabraik workflow to
+v0.11.1"},{"mergeCommit":{"oid":"private-commit-2"},"number":3,"state":"MERGED","title":"Complet
+e the starter documents and verify them with the Fabraik
+checker"},{"mergeCommit":{"oid":"private-commit-3"},"number":1,"state":"MERGED","title":"Install
+Fabraik"}]
+
+gh pr view 1 --repo example-owner/reader-project --json number,state,mergeCommit,statusCheckRollup:
+{"mergeCommit":{"oid":"private-commit-3"},"number":1,"state":"MERGED","statusCheckRollup":[]}
+
+gh pr view 3 --repo example-owner/reader-project --json number,state,mergeCommit,statusCheckRollup:
+{"mergeCommit":{"oid":"private-commit-2"},"number":3,"state":"MERGED","statusCheckRollup":[{"__t
+ypename":"CheckRun","completedAt":"2026-11-10T15:03:28Z","conclusion":"SKIPPED","detailsUrl":"run-1/job-1 (private link redacted)","name":"quality","startedAt":"2026-11-10T15:03:28Z","s
+tatus":"COMPLETED","workflowName":"tests"},{"__typename":"CheckRun","completedAt":"2026-11-10T15:04:55Z","conclusion":"S
+UCCESS","detailsUrl":"run-2/job-2 (private link redacted)","name"
+:"quality","startedAt":"2026-11-10T15:04:00Z","status":"COMPLETED","workflowName":"tests"},{"__typename":"CheckRun","com
+pletedAt":"2026-11-10T15:03:33Z","conclusion":"SUCCESS","detailsUrl":"run-1/job-3 (private link redacted)","name":"ci-control-no-test","startedAt":"2026-11-10T15:03:30Z","status":"COMPL
+ETED","workflowName":"tests"},{"__typename":"CheckRun","completedAt":"2026-11-10T15:04:59Z","conclusion":"SUCCESS","deta
+ilsUrl":"run-2/job-4 (private link redacted)","name":"test","star
+tedAt":"2026-11-10T15:04:57Z","status":"COMPLETED","workflowName":"tests"}]}
+
+gh pr view 5 --repo example-owner/reader-project --json number,state,mergeCommit,statusCheckRollup:
+{"mergeCommit":{"oid":"private-commit-1"},"number":5,"state":"MERGED","statusCheckRollup":[{"__t
+ypename":"CheckRun","completedAt":"2026-11-10T15:52:50Z","conclusion":"SKIPPED","detailsUrl":"run-3/job-5 (private link redacted)","name":"quality","startedAt":"2026-11-10T15:52:50Z","s
+tatus":"COMPLETED","workflowName":"tests"},{"__typename":"CheckRun","completedAt":"2026-11-10T15:53:56Z","conclusion":"S
+UCCESS","detailsUrl":"run-4/job-6 (private link redacted)","name"
+:"quality","startedAt":"2026-11-10T15:53:10Z","status":"COMPLETED","workflowName":"tests"},{"__typename":"CheckRun","com
+pletedAt":"2026-11-10T15:52:56Z","conclusion":"SUCCESS","detailsUrl":"run-3/job-7 (private link redacted)","name":"ci-control-no-test","startedAt":"2026-11-10T15:52:52Z","status":"COMPL
+ETED","workflowName":"tests"},{"__typename":"CheckRun","completedAt":"2026-11-10T15:54:03Z","conclusion":"SUCCESS","deta
+ilsUrl":"run-4/job-8 (private link redacted)","name":"test","star
+tedAt":"2026-11-10T15:53:59Z","status":"COMPLETED","workflowName":"tests"}]}
+
+Check runs, one line each, from the statusCheckRollup above:
+- PR 1: no check runs (statusCheckRollup is empty)
+- PR 3: check quality (workflow tests), status COMPLETED, conclusion SKIPPED, started 2026-11-10T15:03:28Z, completed
+  2026-11-10T15:03:28Z, run run-1
+- PR 3: check quality (workflow tests), status COMPLETED, conclusion SUCCESS, started 2026-11-10T15:04:00Z, completed
+  2026-11-10T15:04:55Z, run run-2
+- PR 3: check ci-control-no-test (workflow tests), status COMPLETED, conclusion SUCCESS, started 2026-11-10T15:03:30Z,
+  completed 2026-11-10T15:03:33Z, run run-1
+- PR 3: check test (workflow tests), status COMPLETED, conclusion SUCCESS, started 2026-11-10T15:04:57Z, completed
+  2026-11-10T15:04:59Z, run run-2
+- PR 5: check quality (workflow tests), status COMPLETED, conclusion SKIPPED, started 2026-11-10T15:52:50Z, completed
+  2026-11-10T15:52:50Z, run run-3
+- PR 5: check quality (workflow tests), status COMPLETED, conclusion SUCCESS, started 2026-11-10T15:53:10Z, completed
+  2026-11-10T15:53:56Z, run run-4
+- PR 5: check ci-control-no-test (workflow tests), status COMPLETED, conclusion SUCCESS, started 2026-11-10T15:52:52Z,
+  completed 2026-11-10T15:52:56Z, run run-3
+- PR 5: check test (workflow tests), status COMPLETED, conclusion SUCCESS, started 2026-11-10T15:53:59Z, completed
+  2026-11-10T15:54:03Z, run run-4
+The Actions run count (gh api repos/example-owner/reader-project/actions/runs, total_count) is 4. The 4 distinct run
+references in the check details above account for it.
+Two runs of the job named quality appear on each of PRs 3 and 5: one SKIPPED, started first, and one SUCCESS. Both are
+quoted here. The reader's final result for leg 2 says the checks "all passed", which does not mention the SKIPPED run,
+so the run lines above are the record.
+
+gh issue view 2 --repo example-owner/reader-project --json number,state:
+{"number":2,"state":"CLOSED"}
+gh issue view 4 --repo example-owner/reader-project --json number,state:
+{"number":4,"state":"CLOSED"}
+
+Board items (gh project item-list 14 --owner example-owner, filtered to the two cards):
+{"number":2,"status":"Done","title":"Complete the starter documents and verify them with the Fabraik checker"}
+{"number":4,"status":"Done","title":"Update the installed Fabraik workflow from v0.11.0 to v0.11.1"}
+
+Findings, with the card that covers each
+----------------------------------------
+
+Type: stuck, unclear, release-mismatch, or harness-limit (a limit of the headless harness, not of the site). The card
+column is the one ruled in the handoff; a harness-limit row names the card that reruns the step by hand.
+
+Finding                                  | Leg and step           | Type          | Card
+-----------------------------------------+------------------------+---------------+-------------------------------------
+The site lists a Herdr question and a    | Leg 1, step 8          | release-misma | #623
+herdr answers-file key. Release v0.11.0  |                        | tch           |
+refuses the key.                         |                        |               |
+init's starter-page list in step 7 names | Leg 1, step 9          | unclear       | #626
+docs/README.md and not AGENTS.md. check  |                        |               |
+flags AGENTS.md and not docs/README.md.  |                        |               |
+A fresh install's first pull request     | Leg 1, steps 14, 18,   | stuck         | #621
+never got a test check. The site gives   | 20 and 21              |               |
+no recovery, and the rulesets and the    |                        |               |
+merge both depend on it. The reader was  |                        |               |
+assisted at step 20 (quoted above).      |                        |               |
+The ruleset pages do not say how to      | Leg 1, steps 22, 23    | unclear       | #622
+create the rulesets. The reader guessed  | and 24                 |               |
+the admin role ID and the "always"       |                        |               |
+bypass mode.                             |                        |               |
+init's questions need an interactive     | Leg 1, step 9          | harness-limit | harness-limit (rerun by hand under
+terminal, so the reader used --answers.  |                        |               | #631)
+gh auth refresh opens interactive        | Leg 1, step 3          | harness-limit | harness-limit (rerun: #631)
+prompts.                                 |                        |               |
+Workspace trust and /hooks can only be   | Leg 1, steps 17 and    | harness-limit | harness-limit (rerun: #631)
+done interactively.                      | 26; leg 2, step 29     |               |
+The site says to type /fabraik-setup     | Leg 2, step 32         | unclear       | #628
+once the job starts. The setup started   |                        |               |
+on its own.                              |                        |               |
+A fresh install records no release, so   | Leg 2, step 32; leg 3, | unclear       | #626 and #622
+check needs --from v0.11.0, and the      | step 42                |               |
+owner must supply it. The update page    |                        |               |
+reads the release from the manifest but  |                        |               |
+does not say a fresh install records     |                        |               |
+none.                                    |                        |               |
+The inner session found a maintainer     | Leg 2, step 33         | harness-limit | harness-limit (rerun: #631)
+Fabraik checkout on the machine before   |                        |               |
+the release the reader installed.        |                        |               |
+The update page has no step for getting  | Leg 3, step 40         | unclear       | #622
+the new release's distribution.          |                        |               |
+Headless claude -p stops background      | Leg 3, steps 47 and 48 | harness-limit | harness-limit (rerun: #631)
+subagents after 10 minutes. The run      |                        |               |
+needed                                   |                        |               |
+CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0.  |                        |               |
+
+Not in the findings table, with the reason:
+- Leg 1, step 19: the goal was set wrongly in the brief, and the assist corrected it (ruling 1a).
+- Leg 1, step 6: uncounted, as ruled.
+- Leg 2, closeout: the inner session acted beyond the site; not a site finding (ruling 1c). Its leftovers are listed in
+  the leg 2 section.
+- Leg 3, step 41: the reader's own pipe mistake. Leg 3, step 46: the session's own card error, caught before the pick.
+
+Closeout leftovers
+------------------
+
+Left for the closeout step; none is deleted by this file:
+- /tmp/fabraik-journey/resume-565: an empty folder left by the leg 2 inner session.
+- The Claude Code project memory folder for the reader's my-project path, under ~/.claude/projects/ (worklog line:
+  ~/.claude/projects/example-reader-project/.).
+

@@ -1,0 +1,1 @@
+{"fabraik-git-guard":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"node ../../../scripts/antigravity-guard.mjs","timeout":10}]}]},"fabraik-owner-menu":{"PreToolUse":[{"matcher":"ask_question","hooks":[{"type":"command","command":"node ../../../scripts/antigravity-owner-menu.mjs","timeout":86400}]}]}}

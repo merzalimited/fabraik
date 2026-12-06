@@ -1,0 +1,95 @@
+# Exceptions
+
+This file is part of the `resume` skill: a section number or quoted heading in it names a section of
+[its SKILL.md](../SKILL.md).
+
+## 3. Start the job: the card is not free
+
+The claim command's exit 3 is **Not free** and its exit 2 is **Could not confirm**, both before any write. The facts
+below come from its output: `before:` lines give the card read and the board read, `intake:` lines give the column,
+assignees and latest claim the intake showed, and the last `outcome:` line gives the reason. A hand free check under
+[claim-reads.md](claim-reads.md) reaches the same two cases, with its own reads in place of those lines. "Those" below
+are the Free criteria there.
+
+A named GitHub card already shown occupied stops here before the claim command. For that case and exit 3, use the
+incumbent claim's address, account, machine and runtime when supported by the reads. Compare claims in GitHub order
+against trustworthy earlier pickable evidence. If the available read cannot identify the holder, run the standalone
+card read in [claim-reads.md](claim-reads.md) once, passing `--repo` for the exact GitHub repository bound by the
+original intake, including when the status moved after the earlier card read. Never substitute the current default
+repository. An incomplete read, partial move or ambiguous candidate is reported with the visible evidence and
+ownership unconfirmed.
+
+  - **Not free**, when complete reads fail any of those. Start nothing and write nothing to the card: no worktree, no
+    branch, no board move, no assignee, no comment. Tell the owner in plain language which card it is and that it is no
+    longer free; the state, the matching project and column, the assignees and the newest claim the reads show, beside
+    the board, column, assignees and claim the intake document showed; and who holds it and since when: the machine and
+    runtime and address named by a claim trustworthy prior pickable evidence did not show, the account that posted it and the time GitHub recorded, and any
+    account in `assignees` that the document did not list, assigned since intake at a time the reads do not give. When
+    the reads do not identify a holder, say that ownership is unconfirmed and the card does not show who holds it or since when, and
+    fill neither in. Say that this session started nothing and wrote nothing, and that the owner can pick another card;
+    where a pick had already moved the card to the top of `Ready`, say instead that this session moved it there and
+    started and wrote nothing else, and that the owner can pick another card.
+  - **Could not confirm**, when either read failed or is incomplete. The card is never treated as free. Start
+    nothing and write nothing to the card. Tell the owner that the session could not confirm the card is free;
+    what failed or what the output lacked, with the error printed; that nothing was started or written, or, where a
+    pick had already moved the card to the top of `Ready`, that this session moved it there and started and wrote
+    nothing else; and that the session reads again on the owner's say, or the owner can pick another card.
+
+## 3. Start the job: another claim or an unconfirmed claim
+
+The claim command's exit 4 is **Another claim is first** and its exit 5 is **Could not confirm** after the writing
+began. Its `wrote:` lines give what it wrote to the card, with the session's own claim and its address once posted;
+its `before:` lines are the read before the claim and its `after:` lines the card read after it. The command is never
+run again, because a second run posts a second claim. After exit 5, the read again that **Could not confirm** allows is
+the card read of [claim-reads.md](claim-reads.md) by hand, judged against the `before:` lines as that file's check after
+the claim does.
+
+  - **Another claim is first:** withdraw and build nothing. Rewrite the session's own claim by its number, the
+    digits that end its address, so that it no longer reads as a claim:
+    `gh api -X PATCH "repos/{owner}/{repo}/issues/comments/<comment-id>" -f body="Withdrawn: <machine>, <runtime>, <time>: an earlier claim holds this card."`,
+    with the three values the claim carried. Leave the card in `In progress`, which is now the holder's column.
+    Run `gh issue edit <issue> --remove-assignee @me` only when the account on the session's own `claim` line
+    is not in `assignees` in the read before the claim and is not the account on the holder's `claim` line: one
+    owner's machines share the assignee, and removing it would take it from the holder. Where no read shows
+    both `claim` lines, leave the assignee and report it. Remove the worktree and branch this session created
+    for the job as [closeout step 5](../../closeout/SKILL.md) says for a job's worktree and branch, under closeout's
+    [Disposable job cleanup](../../closeout/SKILL.md#disposable-job-cleanup) authority; a worktree the runtime manages is left to the runtime. A
+    withdrawal step that fails is reported with its error and what it left behind, never forced. Tell the owner
+    in plain language that another session claimed the card first; the holder's machine, runtime and account
+    with the time GitHub recorded, beside this session's own; what this session changed on the card and what it
+    put back; what it removed locally; that nothing was built; and that the owner can pick another card.
+  - **Could not confirm**, when the read failed or is incomplete. The card is never treated as held. Build
+    nothing and change nothing more: the claim, the assignee and the column stay as they are. Tell the owner
+    that the session could not confirm the card is free of an earlier claim; what failed or what the output
+    lacked, with the error printed; and what the session has already written to the card. Read again on the
+    owner's say, without posting a second claim, and withdraw as above when a complete read shows another
+    claim first.
+
+## 4. Plan: capped seats
+
+Follow the unplanned-return rule under "4. Plan" in [`resume`](../SKILL.md#4-plan) before handling a cap.
+Never resume a capped seat. Use only partial work from this attempt that the runtime returned directly in the
+seat's reply or that the seat identified as written to its result file. An authorized writer can save a Codex
+partial reply outside the read-only boundary and mark it partial. If neither source is available, every point
+is open. Start with the original completed discovery when available. If the original dispatch supplied only a bounded
+lookup and it remains unresolved, carry that lookup into the fresh specialist dispatch or complete it before
+any inline judgment.
+
+- **Capped architect.** For a mockup-led card, dispatch one fresh `architect` for the same deliverable, narrowed
+  to the open points, with any usable partial result in `Discovery:`. If it caps again, report the missing
+  deliverable and hold so the build cannot proceed without the architect's visual judgment. For other cards,
+  either dispatch one fresh `architect` narrowed to the open points, with any partial plan in `Discovery:`, or
+  finish the plan inline. If the fresh dispatch caps too, finish the plan inline. A split proposal goes to the
+  owner as "4. Plan" says. A cap alone is no reason to dispatch `oracle`.
+- **Capped oracle or security reviewer.** Either dispatch one fresh seat of the same name narrowed to the
+  open points, with any partial result supplied, or finish the result inline. If the fresh dispatch caps
+  too, finish the result inline. Declare an inline security review in the pull request body's Review section.
+
+## Parking
+
+`handoff` when the work is genuinely unfinished: commit what exists and prepare the draft pull-request body
+locally. A bare `handoff` or `park` request does not authorize remote publication. Follow the handoff skill's
+explicit publication-authorization gate before pushing the branch or creating or updating a draft pull request.
+After authorized publication, keep **Not done** current and return the card to `Ready`; a card whose newest claim
+names `Claude Code cloud` instead stays in its column under that claim, as step 4 of "Cloud build" says. The next
+session finds it in step 1.

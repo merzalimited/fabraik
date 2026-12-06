@@ -1,0 +1,33 @@
+# Claude Code: track the SHARED harness — subagent + rule .md files, the skills directory
+# (copies of .agents/skills/, the one source of truth for both runtimes), the committed
+# settings.json (hooks), the hook scripts; keep machine-local config
+# (settings.local.json, launch.json), worktrees, work logs, and any *.local / logs / tokens out.
+.claude/*
+!.claude/agents/
+.claude/agents/*
+!.claude/agents/*.md
+.claude/agents/*.local.md
+!.claude/rules/
+.claude/rules/*
+!.claude/rules/*.md
+.claude/rules/*.local.md
+!.claude/skills/
+!.claude/settings.json
+!.claude/hooks/
+
+# Node
+node_modules
+
+# OS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+
+# Env
+.env
+.env.local
+
+# Disposable documentation build
+/_releases/

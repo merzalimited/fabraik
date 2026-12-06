@@ -1,0 +1,82 @@
+// Native resolution avoids a child process. EISDIR uses one fixed Windows bridge for both paths because RAM
+// drivers can lack the volume mapping native realpath needs. Compiler files stay in one owned temporary directory.
+
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, win32 } from 'node:path';
+
+const BRIDGE_SCRIPT = String.raw`$PSModuleAutoLoadingPreference = 'None'
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+try {
+    Import-Module -Name "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
+    $reader = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+    try { $paths = Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject $reader.ReadToEnd() } finally { $reader.Dispose() }
+    Microsoft.PowerShell.Utility\Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class FabraikDirectoryIdentity {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint capacity, uint flags);
+    public static string Resolve(string path) {
+        using (SafeFileHandle handle = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            int capacity = 256;
+            while (true) {
+                StringBuilder buffer = new StringBuilder(capacity);
+                uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)capacity, 2);
+                if (length == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (length < capacity) return buffer.ToString();
+                capacity = checked((int)length + 1);
+            }
+        }
+    }
+}
+'@
+    $left = [FabraikDirectoryIdentity]::Resolve($paths[0])
+    $right = [FabraikDirectoryIdentity]::Resolve($paths[1])
+    if ([string]::Equals($left, $right, [StringComparison]::Ordinal)) { [Console]::Write('same') } else { [Console]::Write('different') }
+    exit 0
+} catch {
+    exit 1
+}`;
+const BRIDGE_COMMAND = Buffer.from(BRIDGE_SCRIPT, 'utf16le').toString('base64');
+
+export function sameWindowsDirectory(left, right) {
+  try {
+    return fs.realpathSync.native(left) === fs.realpathSync.native(right);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EISDIR') throw error;
+  }
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot || !win32.isAbsolute(systemRoot)) throw new Error('Windows SystemRoot is unavailable.');
+  const system32 = win32.join(systemRoot, 'System32');
+  const powershell = win32.join(system32, 'WindowsPowerShell', 'v1.0');
+  const temporary = fs.mkdtempSync(join(tmpdir(), 'fabraik-init-identity-'));
+  try {
+    const executed = spawnSync(win32.join(powershell, 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', BRIDGE_COMMAND], {
+      encoding: 'utf8', input: JSON.stringify([resolve(left), resolve(right)]), shell: false, cwd: temporary, timeout: 30_000,
+      env: {
+        SystemRoot: systemRoot, WINDIR: systemRoot, ComSpec: win32.join(system32, 'cmd.exe'),
+        PATH: `${system32};${systemRoot}`, PSModulePath: win32.join(powershell, 'Modules'), TEMP: temporary, TMP: temporary,
+      },
+    });
+    if (executed.error || executed.signal || executed.status !== 0 || !['same', 'different'].includes(executed.stdout)) {
+      throw new Error('Windows directory identity could not be verified.');
+    }
+    return executed.stdout === 'same';
+  } finally {
+    try {
+      fs.rmSync(temporary, { recursive: true, force: true });
+    } catch {
+      // eslint-disable-next-line no-unsafe-finally -- A retained compiler directory must refuse and name its owned path.
+      throw Object.assign(new Error('Directory identity temporary cleanup failed.'), { identityTemp: temporary });
+    }
+  }
+}

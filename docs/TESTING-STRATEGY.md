@@ -1,0 +1,313 @@
+# Fabraik testing strategy
+
+This document owns two questions: which evidence a claim needs, and the executed bar that evidence must clear.
+The `tdd` skill owns the shared evidence rules every repository keeps (test labels, the declared-failure route, the
+discrimination proof and receipts), and this document adds Fabraik's modes, observers, subject floors and suites.
+The `resume` skill owns the mechanics (when each check runs and how its result is recorded),
+[CODING-STANDARDS.md](CODING-STANDARDS.md) owns how the code itself is written, and
+[AI-WORKFLOW.md](../workflow/AI-WORKFLOW.md) owns the teaching narrative. On a conflict, the mechanics authorities and
+the `tdd` skill win on their own rules, and this document wins on evidence selection and subject floors. This
+document is the one authority for the fail-loud invocation rule.
+
+## 1. The decision path
+
+1. **Name the claim.** A test protects one observable behaviour or invariant; "production code was added" is
+   not a claim. Test count and coverage percentage are not correctness targets, because every test is
+   recurring cost.
+2. **Choose the cheapest valid observer.** Take the route in section 2 that can actually observe the named
+   claim, not the most impressive one available.
+3. **Add a real-boundary proof only for distinct boundary risk.** The risk being retired is that the wiring is
+   dishonest, not that a quota is unmet.
+4. **Keep the oracle independent.** Expected values come from requirements, canon, a hand-worked example, or
+   a known-good fixture, never a copy of the production calculation. The implementing agent's own new test
+   is never the sole oracle for its own implementation; independence concerns the expected-value source, supported
+   by the discrimination proof selected below and fresh review, not a different actor for every run.
+5. **Prove discrimination, not activity.** Valid evidence accepts the intended behaviour, rejects a plausible
+   wrong behaviour, and still accepts an equivalent correct implementation. Select the discrimination proof the
+   `tdd` skill sets: qualifying ordinary pre-fix red/unchanged-test green, an executed mutation, or a declared alternative.
+   A list of inputs the code handles the same way is one behaviour, not one proof per input. Preservation uses
+   existing evidence for an unchanged protected contract and invents no new test or mutation ceremony.
+6. **Bound the feedback.** Focused evidence during construction; the applicable integrated evidence once at
+   convergence; a further broad rerun needs a named reason — changed evidence, an invalidated environment, or
+   an investigated flake. A commit added after convergence is changed evidence only for the checks section 6 reruns
+   for it, by its table or by the recorded investigation of a path the table does not cover; an invalidated
+   environment stays a reason of its own. The mechanics live in the `resume` skill.
+7. **Stop or escalate.** When retries stop producing new information, stop. An automated-judge
+   failure fails loudly and is diagnosed first as a possible test-oracle defect (wording, timing,
+   stale fixture) before it is treated as an implementation defect; an unavailable observation is unavailable
+   evidence, never a pass. Before fresh review, log each new or strengthened test's focused evidence through
+   `node scripts/run-log.mjs`. Use the runner's native exact selection for one or several explicitly named tests
+   that support one coherent claim; grouping is optional. Record the intended full test identities, including
+   their files, in the handoff before the run. Report each intended test’s actual result and the executed count
+   against that list; for a receipt the coordinator checks, its `tests=` counts report the executed set. For name patterns, anchor each whole title at both ends, `^<full title>$`, escaping
+   regular-expression characters and combining exact alternatives where needed. Inspect actual execution and each
+   result against the intended selection: zero, missing, skipped, or unintended tests make the evidence incomplete
+   and fail verification. Whether a `strict-tdd` red run that selected unintended tests still shows its red came
+   first is a question for the chronology audit in `resume`, never a discrimination proof. Keep individual
+   diagnostic runs where needed. Grouped evidence follows the per-claim red-then-green cycle in `strict-tdd`: use
+   the smallest focused set of cases needed to expose one coherent claim, which may contain related material
+   behaviours or cases, as the `tdd` skill defines. Invoke fail-loud scripts directly: their own exit status is
+   authoritative, never a filtered pipeline's status.
+
+## 2. Evidence routes
+
+Prefer interaction tests at the real interface.
+
+| Concern | Cheapest valid observer | What it does not prove |
+|---|---|---|
+| Pure calculation or policy | A direct `node --test` unit test on the extracted function | Nothing about whether any caller is wired to it |
+| Command or subprocess wrapper | A unit test on the extracted logic plus the smallest representative positive and negative wire proof, per the Test economics standard in [CODING-STANDARDS.md](CODING-STANDARDS.md) | Nothing about a caller's real environment, credentials, or platform |
+| Repository or storage boundary | A real temporary repository or fixture whose isolation is demonstrated by a contaminating scenario rather than asserted | Nothing about product behaviour built on top of the stored state |
+| Structural, generated-artifact, documentation, privacy, or forbidden-pattern invariant | A deterministic mechanical guard over the committed bytes | Nothing about whether the guarded behaviour is correct |
+| Honesty (output) | An explicit unavailable or refused state, asserted by a test on the command's exit status and message | Nothing about the accuracy of the data the command accepted |
+
+A security, privacy, or honesty invariant needs a named anti-regression test in the same change.
+
+A test that reads a file as text follows three rules. Behaviour is tested by running the command or hook, never
+by reading source. A rule about the source itself reads it through a real parser where one is installed, never through a
+hand-written pattern. A test over a document or an agent instruction pins mechanical facts only: a hash,
+identical copies, an exact set, an exact command or setting, a path that exists, or a value another file must
+match. It never pins wording or step order, which prove that a sentence exists and not that anyone follows it.
+The one exception is a privacy or security disclosure sentence: its exact wording is the promise made to the
+user, so its named anti-regression test keeps pinning it.
+
+## 3. Evidence classes stay distinct
+
+Functional green never substitutes for structural, lint, generated-artifact, documentation, accessibility,
+privacy, security, or honesty evidence. These are separate classes of claim with separate observers. Each
+change applies the classes its claims actually touch, and no more.
+
+## Construction modes
+
+Each coherent verifiable claim receives exactly one mode. A single claim is first-class when no useful split
+exists; do not manufacture another claim to satisfy a quota. Subject matter sets the minimum mode; change shape
+cannot lower that floor. File and test counts are advisory signals, not quotas. If acceptance is unresolved or
+there is no meaningful observer, stop and resolve the uncertainty or name an explicit alternative.
+
+Fabraik's local subject floor requires `strict-tdd` for changes to executable trust-perimeter, security, privacy
+or honesty invariants. The absent-baseline alternative never lowers that floor: a claim on it stays `strict-tdd`, as
+"When no runnable baseline exists" says. Text-only instruction meaning retains its semantic-review route below.
+
+| Mode | Admission and obligation |
+|---|---|
+| `strict-tdd` | Require meaningful logged failure before implementation for a reproducible defect, or a consequential executable rule whose missing safeguard is observable on the runnable existing system, including privacy, permissions, payments, integrity and destructive transitions. Applicable trust-perimeter, security, privacy and honesty subject floors still apply. Use an independent oracle and the same evidence returning green after the change. The staged dispatch in `resume` validates red before implementation begins; its chronology audit settles a slip in that record, settles implementation built before its red on an executed mutation of that code, and asks the owner only to accept such implementation when no mutation can be made, its discrimination proof still owed under this strategy. |
+| `evidence-required` | Default for ordinary new or changed observable behaviour or policy when no higher subject floor applies and every new test is labelled `existing behaviour`, or the claim adds none. Construction order may vary, including a voluntary red-first sequence. New or strengthened evidence and the selected discrimination proof remain required at convergence. The no-baseline alternative below requires its acceptance examples before implementation. |
+| `preservation` | Admit only for unchanged behaviour already present at the job base with adequate existing evidence and an unchanged protected contract, including relevant assertions and policy outcomes. Use declared regression, identity, lint, link, generation or structural evidence without a new test or mutation ceremony. Needed extra coverage is a separate `evidence-required` claim completed before the refactor; implementation introduced earlier in the same job never becomes base behaviour. |
+
+Each new test in a plan's claim record carries the `new behaviour` or `existing behaviour` label the `tdd` skill
+defines, with the construction mode and route that label sets.
+
+Difficulty, environment cost and model reputation cannot lower the evidence bar. Trivial changes need only the
+proportionate evidence their actual claim requires, not a universal testing ceremony.
+
+Meaningful red observes the claimed defect or missing safeguard through the existing public interface. Unrelated
+harness, setup or test-collection errors, including collection-time references to not-yet-created implementation
+modules or exported symbols, and permissive scaffolding created to manufacture red do not qualify. A genuine
+production import defect at an existing public interface can qualify when an independently grounded assertion
+observes the promised symptom; a collection failure by itself is not that behavioural observation.
+
+### When no runnable baseline exists
+
+A genuinely absent runnable baseline cannot supply meaningful red. Before implementation, fix acceptance examples
+and their independently sourced expectations, and justify a named sufficient alternative in the plan: its observer,
+bounded implementation increments and discrimination proof. For an `evidence-required` claim that is the whole
+route. A `strict-tdd` claim whose test can only fail because its code does not exist yet takes the declared-failure route
+in the `tdd` skill's "Test labels", whose admission conditions match this section's. Preserve every other stricter local requirement.
+Review alone cannot prove important executable behaviour. An unavailable observer stops work unless a named
+sufficient alternative applies; difficulty running an existing system does not establish an absent baseline.
+
+A text-only claim, a documentation or agent-instruction change, has no executable observer for its meaning. One
+that changes what a reader or agent must do is `evidence-required`: `npm run lint:docs` is its mechanical check,
+and the fresh review of the final tree is the named alternative to the executed mutation. One that only rewords or
+moves text is `preservation`, and `npm run lint:docs` staying green is its protected contract.
+
+### Discrimination proof
+
+The `tdd` skill's "Discrimination proof" and "Receipts" sections own the shared rules: when pre-fix red discharges a
+mutation, the executed wrong-behaviour check, the protected-invariant mutation, the claim record, the receipt fields,
+the mutation-proof comparison and the `npx` rule for package binaries. Fabraik adds the local rules below.
+
+Within one claim, a list of inputs the code handles the same way stays one behaviour, as section 1 says, and takes
+one mutation. A spelling an accident-catcher does not read, which the first standing security guarantee in
+`AGENTS.md` calls a known limit, is no protected invariant and takes no such mutation.
+
+A `tester` run discharges an ordinary behaviour's required mutation in the orchestrator's place only when all of these
+hold. The dispatch marked the behaviour `reusable` and the tester reported it `red`. Its baseline, break and restore
+receipts, saved in the worklog word for word, select the claim's focused test and pass the three-receipt check of the `tdd` skill's "Receipts".
+The break the tester reported is the plausible mutation the plan records for the claim, so the proof is the one the
+orchestrator's own run of that mutation would give. The tester ran as a seat the session dispatched, on the session's
+own machine and environment, so the runtime the session knows is the one the tester used. A reuse check run with no path
+argument at the head the review covers, `node scripts/run-log.mjs tester reuse -- git diff --quiet <tester head> HEAD`,
+where `<tester head>` is those receipts' `head=`, reads `exit 0` and `tree=clean`, so every tracked file, the lockfile
+included, is as the tester ran it. Any later change to a tracked file fails that check. The check cannot see the runtime
+or the installed dependencies, so a change the session knows of after the tester run, such as another Node version, a
+reinstall or an edit under `node_modules`, voids the reuse as it voids a receipt under section 6, at the same head as at
+another; the orchestrator then executes and logs that mutation itself. The reuse check is never carried to another head:
+when the head moves after review, it runs again at the head to be delivered and each mutation whose check then fails is
+executed and logged before delivery, while a head the final rebase left unchanged keeps it. An exit-1 comparison
+means tracked files differ. Execute and log each owed mutation, then pass
+`--tester-recovery '{"comparison":12,"mutations":[[13,14,15]]}'` when reading and rendering the settled evidence.
+Replace these example line numbers with the comparison and each fresh baseline, break and restore receipt. Keep the
+comparison in the log. Diagnose any other nonzero result and rerun the comparison before settling reuse.
+A protected invariant's adversarial convergence mutation is never discharged by a tester run. The reviewer refuses as an unexecuted mutation a reused tester mutation that lacks a passing reuse check at the reviewed head, or whose break is not the plausible mutation the plan records.
+
+The architect fixes the observer, independent expectations and acceptance examples before implementation, then
+proposes the mode per claim; the orchestrator validates the proposal and applies the subject floor.
+The builder follows the handed-off mode and cannot reinterpret or downgrade it. The reviewer independently derives
+the claims and classifications from the issue and final diff before reading the recorded selection; a mismatch or
+downgrade is a finding the orchestrator resolves with a new selection, fresh evidence, and a fresh review.
+
+## 5. Economics
+
+An expensive test or piece of machinery declares the distinct risk it covers and its recurring cost under the Test
+economics standard in [CODING-STANDARDS.md](CODING-STANDARDS.md), cited rather than copied; how machinery enters and
+leaves, including when a job deletes it, is the machinery rule in the `resume` skill under "4. Plan" and is
+not restated here.
+Performance budgets stay advisory and labelled with the environment they were measured on.
+
+## 6. Which suites run where
+
+Locally, focused evidence runs during construction and the applicable integrated evidence once at convergence: `npm run
+lint` and `npm run test:scripts`. Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
+`node scripts/job-evidence.mjs --checks-only` as exact vectors under the [receipt reuse rule](../.agents/skills/resume/references/deliver.md#receipt-reuse).
+The shared `node scripts/job-evidence.mjs` command defines pull request Evidence formatting. Use the [publication instructions](../.agents/skills/resume/references/deliver.md#evidence-for-publication).
+For a documentation job on the pull request route, the vectors are:
+
+```sh title="Terminal"
+node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"]}' --check '{"argv":["npm","run","test:scripts"]}' --check '{"argv":["npm","run","lint:docs"]}'
+```
+
+Run each owed command through `node scripts/run-log.mjs <label> -- <command> <args>` and reassess. A passing
+read confirms usable receipts for the selected commands and no unresolved current-state failures in the log.
+A passing command receipt records the executed command's exit code and starting Git state. Review, hosted
+checks and Run-before-merge checks retain their own evidence and timing.
+
+The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worker limits, separation from occupied CI slots
+and representative resource verification. Changes to the installer, manifest-listed shared files, Git-hook wiring or
+installed-proof fixtures run applicable focused installed evidence locally before review. The required matrix supplies
+the configured per-platform installed proof; a pull request based on `main` and wholly on the Windows skip list gets
+none for Windows. Continuous integration (CI) runs on a pull request only once it is no longer a draft. Its `reach` job
+classifies the base-to-head change set by path: a change to the hook directories and settings, the handoff templates,
+`scripts/lib/`, `scripts/gates/`, `scripts/run-log.mjs`, `scripts/child-dispatch-archive.mjs`, `.gitattributes`, or the
+workflow itself runs the Windows hook step. A hook test that reads a repository path outside that pattern extends the
+pattern. `reach` also skips Windows when the base is `main` and every changed path is on the skip list in its
+`Classify the base-to-head change set` step (documents and runner files that cannot affect hooks, installing or
+Windows); any other base, because changing a pull request's base starts no new run, any other path, an empty list or a
+classifier error keeps Windows on, and neither a hook-surface path nor a PowerShell file is ever on the list. Lint and
+the script suite are unconditional. `quality` waits for `reach`, so on a single Linux runner `reach` never queues
+behind it. `quality` skips the site package install and `npm run lint:site`, and says so in a notice, only when `reach`
+reports `site=false`. `reach` reports it only when the base is `main` and its comparison of that base with the merge
+result finds no change to `docs-site/`, `tsconfig.json`, `tsconfig.site.json`, `package.json`, `package-lock.json`,
+`npm-shrinkwrap.json`, `.npmrc` or the workflow itself; a site comparison that fails after the rest of the
+classification succeeded reports `site=true`.
+The workflow sets `cache-mode: none`, so no job restores or saves an Actions cache, because measured restores saved
+less than uploads cost. The required `test` check passes
+only when reach classification, quality and the Linux and macOS `installed_factory` jobs succeeded and the
+`installed_windows` job either succeeded or, with `reach` saying Windows was not reached, was skipped, which the check
+reports in a notice. The Windows job runs the Windows hook step exactly when the change reaches the
+hooks, so a failing hook step fails that job; the hook test files the `existing-manual` profile
+receives run in its installed suite instead, as described below. The `installed_factory` matrix on Linux and macOS and the
+`installed_windows` job use Node.js 26.13.1 and run `npm run test:installed` on each. All five samples per platform
+retain fresh init and installation acceptance; full child suites run in the selected profiles and the separate real
+Git-hook observer. The [installation matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured
+platform coverage and proof limits; source-specific run diagnostics and receipts establish observed results.
+`LINUX_TEST_RUNNER` selects `reach`, `quality`, the Linux installed leg and final `test` directly; the Windows and macOS
+installed jobs each consume one validated selection, `WINDOWS_TEST_RUNNER` and `MACOS_TEST_RUNNER`. The [route selection
+contract](LOCAL-CI.md#select-a-route) owns accepted values, Linux case handling, the case-sensitive Windows and macOS
+selections and exact runner labels. Invalid selections fail `reach`. These variables do not change documentation
+deployment or sweep-scope routing. The Windows laptop route replaces hosted Windows Server coverage with Windows 11
+coverage for that run, and the Mac route replaces hosted macOS coverage with the guest's macOS release. It is
+conditional configuration, not evidence of an activated runner or passing guest. [Local CI operations](LOCAL-CI.md) owns
+activation gates, isolation, independent golden/image maintenance and hosted recovery. For the `resume` skill's deliver
+step, the required `test` check therefore covers `npm run lint`, `npm run test:scripts` and `npm run test:installed`,
+and `npm run lint:site` unless `reach` reports `site=false`; no workflow job runs `npm run lint:docs`, which reruns locally on a new head. The `sweep-scope`
+workflow also starts from `main` on every pull request and is the second required check: off a sweep or triage branch
+its job is skipped, which starts no runner and which GitHub reports as passing, and on one it holds the branch to the
+scope [DOC-SWEEP.md](DOC-SWEEP.md) and [SWEEP-TRIAGE.md](SWEEP-TRIAGE.md) set out.
+
+Before a push leaves the machine, the pre-push hook runs the gates its header names, and the push step of the `resume` skill's [deliver reference](../.agents/skills/resume/references/deliver.md) owns its lint receipt reuse. A push whose every ref goes to `main`, and which the gate on the remote's `main` admits and marks as a setting-only seat change, commit by commit and as a whole, skips lint as the hook's header says: its classifier runs the agent check and the seat policy on each changed seat and requires the pushed manifest to record the seat's new bytes, and requires each changed seat to keep every setting it carried, each once in its plain form. On the `resume` skill's direct route, after a final rebase that moved the head, with `git config core.hooksPath` printing `.githooks` and `test -x .githooks/pre-push` exiting 0 just before the squash, the hook's run is the delivery's run of `npm run lint`. The session leaves it to the hook, and the commit message carries the line `Pushed checks: npm run lint (pre-push hook on the pushed commit)` in place of its receipt. The session runs `npm run test:scripts` through run-log itself. Where the push output does not show the hook running lint, that line is unproven: the session at once runs lint through run-log on the pushed commit, names the gap in its report and keeps the job's logs, and closeout treats the record as unverified. A change touching a seat file keeps lint on the receipt path, because the gate may mark its squash setting-only so that the hook runs none. A documentation change still settles `npm run lint:docs`, which no hook runs. The convergence checks below are otherwise unchanged.
+
+Receipt reuse at push, its `scope=root` qualification and its fallbacks are the deliver reference's. The bounded trust limit of writable local receipts belongs in `.agents/GUARD-LOOSENINGS.md`.
+
+Construction keeps focused evidence. When Stop requires lint, it reuses a successful root-execution lint receipt only for the same head and exact current working-tree fingerprint; otherwise its existing lint checks and fallback apply. Its product gate still runs. Convergence runs once on the clean review head. Required GitHub and native checks gate the protected-branch merge route; they do not cover every draft or tag push.
+
+A commit added on top of one whose checks passed reruns a convergence check where this table names it for the commit,
+or where the investigation of a path the table does not cover finds it affected; the `resume` skill's Receipt reuse
+rule under "8. Deliver" owns how a receipt is carried.
+
+| Convergence check | What reruns it |
+|---|---|
+| `npm run lint` | A path under `scripts/`, `.claude/hooks/`, `.codex/hooks/`, `docs-site/` or `.agents/herdr/`; a shell script, PowerShell script or GitHub workflow file anywhere in the tree, or actionlint's configuration file `actionlint.yaml` or `actionlint.yml` in `.github/`; an ESLint configuration file at the repository root (`eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts`); `tsconfig.json` at the repository root; or `package.json`, `package-lock.json` or `.npmrc` |
+| `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself |
+| `npm run lint:docs`, in a job that changes documentation | Any path: it resolves every cited path and link against the whole tracked tree |
+
+No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
+per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four
+installations from synthetic predecessors, as [the install evidence](INSTALL-EVIDENCE.md#release-upgrades-from-real-tags)
+describes. Real release and adopter replay is separate operator evidence. Linux and macOS run all five dependency-free generated npm suites and two upgraded suites; the hook install runs
+no suite. The Herdr-enabled sample's full suite runs the "cap lock: " tests of
+`scripts/lib/coordinator.test.mjs` on Linux and macOS and reports each one's result, and that of the Codex off-Linux bind
+refusal, as a diagnostic; Windows, whose full suite uses a Herdr-off sample, runs the cap lock tests in the
+`installed_windows` step `Run the cap lock tests`. Windows runs one full
+suite, the generated dependency-free npm command in `existing-manual`, and the dependency-installed `both-greptile`
+hook install, with the documentation sweep on. On Windows that install runs the profile-dependent tests of
+`workflow-contract.test.mjs` and `doc-lint-links.test.mjs`, and `sweep-scope.test.mjs`, on their own, because the
+`existing-manual` suite has run the rest of the set. The installed suite runs two outer test files
+at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite: with the outer limit at two throughout, that command at four measured slower on the stand-in Windows machine (median 210 s against 187 s), so two stays. All five Windows samples retain fresh init, settings and manifest
+witnesses and repeated-init refusal; the empty and existing-manual samples run the isolation proof. All samples validate the
+generated package command before any full-suite omission diagnostic. The `codex-only` sample selects Azure Boards
+and checks its generated mappings, command/manual copies, absent direct-route files and repeated-init refusal. On
+Windows it also runs exactly `Azure commands route native card identities without GitHub issue writes` from installed
+`scripts/lib/azure-workflow.test.mjs` after omitting its full child suite. This is native command composition with
+synthetic provider responses, not live Azure acceptance. It adds no application-suite run.
+For `npm run lint`, a changed Markdown file, a
+`.codex/agents/` seat file, a file under `src/`, `docs/`, `.github/` or `.agents/` outside `.agents/herdr/` that is not a shell script, PowerShell script, workflow file or actionlint's configuration file cannot affect it; any other path the lint row does not name is not covered by this table and is settled by finding out, as the Receipt reuse rule says.
+The other inputs of `npm run lint` show in no path: the installed packages, which an unchanged `package-lock.json`
+shows unchanged, the pinned tool archives, which `scripts/static-checks.mjs` checks against their digests on every run, and the Node version, which holds for the life of a job; installing packages again or changing the
+Node version after the receipt was written is a known invalidation and runs it again.
+
+Inside a Claude Code job worktree, a focused run names its test file through a quoted pattern when the file's path
+contains the letters `git`:
+`node scripts/run-log.mjs <label> -- node --test --test-name-pattern="^<full title>$" "scripts/lib/unsafe-g*.test.mjs"`,
+where `node --test` expands the pattern itself and the title is written with its regular-expression characters, such as
+parentheses, escaped. Claude Code's worktree check can read those letters in the plain path
+`scripts/lib/unsafe-git.test.mjs` and refuse the command as git it cannot verify; `CLAUDE.md` owns that rule. The pattern matches the intended file and no other, and the reported test count is checked as
+for any focused run. The test-output hook runs that command as one plain command, so a focused run adds no pipe or
+redirect of its own.
+
+On the selected native Windows runner, continuous integration runs the five installed samples and real Git-hook observer
+through `installed_windows`, unless the base is `main` and every changed path is on the skip list, plus, in the same job, the test files
+its `Run the hook tests` step lists when the change reaches the hooks. That step lists only
+`child-dispatch-hook.test.mjs` and `docs-route.test.mjs`, which the `existing-manual` profile does not receive. The other Windows hook test files, `checkout-context`, `codex-hook-adapters`,
+`codex-hooks-windows`, `handoff-check`, `posix-shell`, `precommit`, `prepush`, `run-log`, `settings-policy`,
+`test-output-filter`, `unsafe-git` and `verify-green`, are delivered to that profile and run in its installed
+child suite when that suite runs, with the same capability skips as anywhere else on Windows; a failure before
+that suite starts fails the job without their results. `scripts/lib/ci-gate.test.mjs` holds each of these files
+to exactly one of the two routes. Full child-suite behaviour with a runtime absent, in the
+empty-repository sample, or with Greptile enabled without dependencies is not exercised on Windows; Linux and macOS
+retain those contexts. A successful installed run covers only its observed Windows version, account and actual
+symbolic-link capability. Every `installed_windows` run reaches its temporary files through an 8.3 short name, as
+hosted Windows does: before any test the job creates a fresh long-named folder in the runner's temporary folder, points
+`TEMP` and `TMP` at its short path, and fails, running no further test step, when that folder gets no short name of its
+own. The job also sets `FABRAIK_REQUIRE_8DOT3=1`, under which the short-name test in `scripts/lib/board.test.mjs` fails
+where it would otherwise skip. The volume holding the runner's temporary folder must therefore make 8.3 short names;
+[the guest's setup](LOCAL-CI.md#install-and-seal-one-fabraik-machine) checks that on the laptop. The laptop guest's
+account/capability results and same-candidate comparison remain unverified
+until executed; source checks and another repository's results cannot establish them. Full canonical script-suite runs
+and installed-suite runs under both accounts with and without permission to create symbolic links remain manual checks;
+their evidence applies only to the exact head tested. Track full canonical Windows coverage separately from the
+installed matrix. A test skips on `process.platform === 'win32'`,
+naming its reason, only where Windows lacks the facility its claim is about, and the Linux run keeps every assertion:
+the executable bit on disk (`verify-green` and `precommit`, the non-executable gate tests), and the file owner and mode
+checks the child archive needs (`child-dispatch-hook`, the tests that need the archive, which skip wherever
+`process.getuid` is absent). A skip never stands in for a script defect: where a checkout's `core.fileMode` is false,
+the update records the executable bit through git's
+index. The PowerShell cases in `scripts/lib/static-checks.test.mjs` run only on Windows, the one place PSScriptAnalyzer runs, so `installed_windows` runs that file and the static checks on every run, and the macOS `installed_factory` leg runs the static checks.
+
+Repository-specific choices are adopted from local measurement, not from external publication, and local evidence
+wins on conflict.
+
+## 7. What this authority does not do
+
+It sets no coverage target and no test quota, imposes no universal red-green-refactor sequence, and adds no hard
+wall-clock gate.

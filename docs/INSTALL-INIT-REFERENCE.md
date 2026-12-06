@@ -1,0 +1,465 @@
+---
+description: "`node scripts/fabraik.mjs init` installs the shared workflow into one repository and writes the files that belong to the project."
+---
+
+# Init command reference
+
+`node scripts/fabraik.mjs init` installs the shared workflow into one repository and writes the files that belong to
+the project.
+
+```sh title="Terminal"
+node "../fabraik-{{TAG}}/scripts/fabraik.mjs" init --target "."
+```
+
+Replace `{{TAG}}` with the release tag. Run the command from the target repository's root, with the distribution
+beside it as [Install the workflow](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution) sets up. It asks
+[the questions](#the-questions) at the terminal and exits 0 when it writes something. [Exit codes](#exit-codes) lists
+every result.
+
+| Entry | What it gives |
+|---|---|
+| [The command](#the-command) | Options, defaults and the fixed order of work |
+| [The questions](#the-questions) | Each question, its answers-file key, whether it is required, accepted values and where the answer is recorded |
+| [What it writes](#what-it-writes) | The shared files, the carried files and the files that belong to the project |
+| [Codex compaction configuration](#codex-compaction-configuration) | The two Codex settings init and update merge, and how the merge treats an existing file |
+| [Documentation lint ownership and delivery](#documentation-lint-ownership-and-delivery) | Which lint files are shared, which belong to the project, and how an update treats them |
+| [Board configuration format](#board-configuration-format) | The rules an existing `scripts/lib/board-config.mjs` must meet |
+| [The documentation sweep add-on](#the-documentation-sweep-add-on) | What a yes to the sweep question installs |
+| [What it keeps](#what-it-keeps) | The notice for each kept file |
+| [What it refuses](#what-it-refuses) | Each refusal and its way out |
+| [The closing feature list](#the-closing-feature-list) | Each optional feature's state and how to turn it on, then the gate and any warning |
+| [Exit codes](#exit-codes) | Each exit code and its meaning |
+
+The command asks questions, or reads the answers from a file. It checks the repository and the GitHub Project board
+without writing anything. It then writes the shared files and the files that belong to the project, and turns the git
+hooks on. For files already present, it keeps differing bytes or refuses the run, except for the merges in
+[What it writes](#what-it-writes).
+
+The install pages own `init` and the other install commands, their questions and the
+[named-release protocol](INSTALL-RELEASE-REFERENCE.md). [Guided setup](INSTALL-SETUP.md) fills the project documents,
+[`check`](INSTALL-CHECK.md) shows what needs attention, and [`update {{TAG}}`](INSTALL-UPDATE.md) moves an installed copy
+to a named release. [`move-cards`](INSTALL-MOVE-CARDS.md) moves a markdown-card install onto a GitHub Project board.
+[`herdr {{TAG}}`](INSTALL-QUEUE-PANEL.md) installs the Herdr add-on's queue panel on a machine. The `herdr-setup` and `herdr-check` commands set up and check a
+machine's panel entry and coordinator for one repository. For an existing install,
+go directly to [checking](INSTALL-CHECK.md) or [updating](INSTALL-UPDATE.md). Shared files reach an installed copy only
+through `init` or an update to a named release. [AGENTS.md](../AGENTS.md) holds the rules init
+installs, and [the repository profile](../.agents/REPOSITORY.md#product) holds the product boundary.
+
+## The command
+
+```text title="Usage"
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" init [--target "{{TARGET}}"] [--answers "{{ANSWERS_FILE}}"]
+```
+
+Replace `{{FABRAIK_DISTRIBUTION}}` with the path of the Fabraik distribution. The options table describes `{{TARGET}}`
+and `{{ANSWERS_FILE}}`.
+
+| Option | Value | Required | Default |
+|---|---|---|---|
+| `--target {{TARGET}}` | The repository to install into | No | The current directory |
+| `--answers {{ANSWERS_FILE}}` | An answers file, as [The questions](#the-questions) describes | No | None: the command asks the questions at the terminal. With no terminal and no answers file, it exits 2 without asking |
+
+`init` works in a fixed order. It first checks the arguments. Unknown or repeated options, extra arguments,
+or no answers file where standard input is no terminal are usage errors. It reports them before it looks at the
+target. It then checks the target: it must be the root of a git work tree, and not the copy the command installs
+from.
+
+The command then proves its own copy. Every file the manifest lists must hold the bytes the manifest records, and the
+command refuses a damaged copy before any question. It then reads the answers and checks the target by reading only.
+After those two target checks, it reports its refusals as [What it refuses](#what-it-refuses) says. For a fresh
+install, where the target holds no manifest, it then reads the release the copy is at. A copy at a release tag must
+load as that published release from the canonical repository, whatever the tracker. The release's manifest entries
+must also equal the copy's. A failed read refuses with nothing written: retry once read access to the canonical
+releases works, or install from the copy again. Init then checks or creates the board, writes, and last requires the
+installed manifest check to find nothing. Before the write, the command loads no file of the target as code and
+invokes none of its hooks. Git reads the target's own configuration as any git command does, a program that
+configuration names included.
+
+On Windows, the fallback for folder identity on a random-access memory (RAM) disk uses system Windows PowerShell to
+compare the directories. Before it asks questions, it writes compiler files into a temporary directory it owns. It
+removes the directory during normal cleanup. If it cannot verify identity, it refuses with this message:
+
+`Directory identity could not be verified, so nothing was installed. Check that the source and target folders exist and are accessible and that Windows PowerShell is available, then run again.`
+
+If cleanup fails, it reports this message:
+
+`The temporary directory "<path>" could not be removed after checking directory identity, so nothing was installed. Remove that directory when no check is running, then run again.`
+
+## The questions
+
+An answers file is one JavaScript Object Notation (JSON) object with these keys. The terminal asks the same questions
+in the order shown. The command refuses a key that is not listed.
+
+| Question | Key | Required | Accepted values | Where the answer is recorded |
+|---|---|---|---|---|
+| Which runtimes will this repository run? | `runtimes` | Yes | An array naming `claude`, `codex` or both, each once. At the terminal: `claude`, `codex` or `both` | `runtimes` in `.agents/factory-settings.json`; it decides which shared files init writes |
+| Authorize cross-family review? Asked after `both` | `crossFamilyReview` | Where `runtimes` names both; refused where it names one | `true` or `false`. At the terminal: `yes` or `no`, to a question that says what the other model family's provider receives and that the answer is no push authorisation or other approval | `"crossFamilyReview": true` in `.agents/factory-settings.json`, written only for `true`; `false` records nothing, and each job then asks before its first cross-family review |
+| Where should cards live: a GitHub Project board (teams), Markdown files in this repository (one person), a Linear team, a Jira Cloud project, or an Azure Boards project? (github/markdown/linear/jira/azure) | `board.tracker` | No | `github` (default where omitted), `markdown`, `linear`, `jira` or `azure`. All hold GitHub `owner`, `ownerType` and `repository` for pull requests. Markdown is for one person; Linear adds `team`; Jira adds only `jira`; Azure adds only `azure`, the nonsecret configurations in the Jira and Azure rows. Non-GitHub trackers refuse GitHub `project`, `create` and `docSweep: true`; Jira and Azure also refuse `team`. Other trackers refuse provider-only settings | `scripts/lib/board-config.mjs` records `TRACKER`. Non-GitHub trackers create or verify no GitHub Project and ask no sweep question. Markdown holds one card per repository file ([manual](MARKDOWN-CARDS.md)); Linear records `LINEAR_TEAM` and starter `LINEAR_STATES` without a Linear request ([manual](LINEAR-CARDS.md)); Jira records validated `JIRA_CONFIG` without a Jira request ([manual](JIRA-CARDS.md)); Azure records validated `AZURE_CONFIG` without an Azure request ([manual](AZURE-CARDS.md)) |
+| GitHub login that owns the board | `board.owner` | Yes | 1 to 39 letters, digits or hyphens, with no hyphen first, last or doubled | `scripts/lib/board-config.mjs` |
+| Is it a personal account or an organisation? | `board.ownerType` | Yes | `user` or `organization`. At the terminal: `personal`, `organisation` or `organization` | `scripts/lib/board-config.mjs`; it chooses how init asks GitHub about the board |
+| The name of this repository on GitHub | `board.repository` | Yes | 1 to 100 letters, digits, dots, hyphens or underscores, and neither `.` nor `..` | `scripts/lib/board-config.mjs`; it also heads a new `AGENTS.md`, names a new `package.json` and is the title of a created board. Init does not compare it with the git remote |
+| The key of the Linear team that will hold the cards, the prefix of its issue IDs such as ENG. Asked after the repository, only where cards are Linear, and asked again until the reply is capital letters and digits starting with a letter | `board.team` | Where `board.tracker` is `linear`; refused otherwise | The team key, matching `^[A-Z][A-Z0-9]*$` | `LINEAR_TEAM` in `scripts/lib/board-config.mjs`. Init never asks for the Linear application programming interface (API) key; [the Linear manual](LINEAR-CARDS.md#the-key) says where to save it |
+| Jira site origin and project key, then a status ID for each of the six columns, an issue-type ID for each of the five kinds, and the blocking-link type ID. Asked only for Jira | `board.jira`: exactly `site`, `project`, `states`, `issueTypes`, `blockLinkType` | Where `board.tracker` is `jira`; refused otherwise | The exact keys, canonical IDs, site restrictions and native compatibility rules are in [Jira configuration](JIRA-CARDS.md#configuration). Init refuses unknown keys at every mapping level | `JIRA_CONFIG` in `scripts/lib/board-config.mjs`. Init asks for and stores no email, token or credential, and performs no Jira administrative operation |
+| Azure organization slug, existing project universally unique identifier (UUID), then work-item types and states as JSON objects. Asked only for Azure | `board.azure`: exactly `organization`, `project`, `workItemTypes`, `states` | Where `board.tracker` is `azure`; refused otherwise | The exact keys, bounds, per-type six-column mapping and native compatibility rules are in [Azure configuration](AZURE-CARDS.md#configuration). Init refuses unknown keys at every level | `AZURE_CONFIG` in `scripts/lib/board-config.mjs`. Init asks for and stores no credential, makes no Azure request and creates no native resource |
+| Number of the existing GitHub Project, or `create` | `board.project` (a whole number of 1 or more) or `board.create` (`true`) | Exactly one of them where cards are on GitHub. Not asked, and refused in an answers file, where cards are markdown, Linear, Jira or Azure | Init accepts `create` only for a personal account. At the terminal, a yes or no to the question "Create a GitHub Project named ... with the Status and Workstream fields the workflow reads?" follows a `create` reply; no ends the run with nothing written | `scripts/lib/board-config.mjs` holds the project number |
+| Turn on the Greptile external review add-on? | `greptile` | Yes | `true` or `false`. At the terminal: `yes` or `no`. Connect the repository in the Greptile dashboard first | `greptile` in `.agents/factory-settings.json`; init writes the add-on's files only for `true` |
+| Install the default documentation gate? Asked after Greptile, except for Azure | `directDocs` | No | Boolean: `true` when omitted from a version-1 answers file, except Azure, which defaults to `false` and refuses `true`; `false` declines creation. At the terminal: an explicit `yes` or `no`, with no blank default | No settings key; controls creation of the customer-owned gate and helper [The documentation route](INSTALL-DOC-ROUTE.md) describes. Init preserves existing files, so declining does not disable an existing gate. A later run answering `true` adds a missing gate, as [Add the gate after install](INSTALL-WORKFLOW.md#add-the-gate-after-install) says. |
+| Turn on the documentation sweep? Asked after the documentation gate | `docSweep` | No | Boolean: `true` when omitted where cards are on GitHub, the sweep state a settings file without the key gives, or `false`. At the terminal: `yes` or `no`. Not asked where cards are markdown, Linear, Jira or Azure, which records `false`; those trackers refuse `true` | `docSweep` in `.agents/factory-settings.json`, always written; `true` writes everything [the documentation sweep add-on](#the-documentation-sweep-add-on) lists |
+| Turn on the Herdr add-on, which runs this repository's work in the Herdr terminal app? Asked after the documentation sweep | `herdr` | No | Boolean: `false` when omitted, or `true`. At the terminal: `yes` or `no`. Asked for every tracker | `herdr` in `.agents/factory-settings.json`, always written; `true` writes the queue panel under `.agents/herdr/`, the queue reader, the coordinator and its cap lock, the weekly local retro, the `herdr-setup` skill with its `.claude/skills/` copy, and their tests, which each machine then follows once, running `herdr-setup` and `herdr-check` |
+| Legacy answers file only | `workflowGuides` | No | Boolean if supplied | Accepted for compatibility; init does not write it or install the guides |
+| None: no terminal question asks it, so only an answers file sets it | `docsSite` | No | `off` when omitted, `local` or `online` | `docsSite` in `.agents/factory-settings.json`, written only for `local` or `online`; `local` writes the docs site's files under `docs-site/`, and `online` also its build workflow `.github/workflows/docs-site-build.yml`; [Open or publish your docs site](INSTALL-DOCS-SITE.md) gives the steps that follow |
+| Does the project have a user interface? | `userInterface` | Yes | `true` or `false` | `docs/DESIGN-SYSTEM.md` is a starter page for `true` and a page recording that there is none for `false`; also the `visual verification` row of the profile |
+| Is it a web interface, driven in a browser? | `webInterface` | Yes, in an answers file even where `userInterface` is `false` | `true` or `false`; `false` where `userInterface` is `false`. Asked only where there is a user interface | The `visual verification` row of the profile and, where Codex runs, `.codex/rules/playwright.rules`. No program reads this answer back |
+| Coding standards, testing strategy and (with a user interface) design system: the path of your existing document, or `starter` | `codingStandards`, `testingStrategy`, `designSystem` | `codingStandards` and `testingStrategy`: yes. `designSystem`: where `userInterface` is `true`; refused where it is `false` | `starter` or a repository-relative path of letters, digits, dots, hyphens, underscores and forward slashes, with no empty, `.`, `..` or `.git` segment, `.git` in any letter case | The page at `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` or `docs/DESIGN-SYSTEM.md`: a starter page, a page that points to the named document, or the named document itself where the answer is that fixed path |
+
+Every answers file holds `version`, which must be `1`. At the terminal, the command asks yes or no, runtimes, tracker, kind-of-owner and Linear
+team-key questions again on a reply outside their set. It judges every other reply once, and an answer outside its
+rule ends the run with exit 2.
+
+An example answers file, for a personal account that has the command make the board:
+
+```json title="JSON"
+{
+  "version": 1,
+  "runtimes": ["claude", "codex"],
+  "crossFamilyReview": false,
+  "board": { "owner": "octocat", "ownerType": "user", "repository": "hello-world", "create": true },
+  "greptile": false,
+  "directDocs": true,
+  "userInterface": true,
+  "webInterface": true,
+  "codingStandards": "starter",
+  "testingStrategy": "docs/testing.md",
+  "designSystem": "starter"
+}
+```
+
+These answers install both runtimes' files and the default documentation gate, and create a personal board titled
+`hello-world`. They write starter coding standards and design system pages, and a testing strategy page that points
+to the named document.
+
+Other trackers change the `board` key and the keys that go with it:
+
+| Tracker | `board` value | Other keys |
+|---|---|---|
+| Markdown cards | `{ "tracker": "markdown", "owner": "octocat", "ownerType": "user", "repository": "hello-world" }` | `docSweep` left out or `false` |
+| Linear team | `{ "tracker": "linear", "owner": "octocat", "ownerType": "user", "repository": "hello-world", "team": "ENG" }` | `docSweep` left out or `false` as well |
+| Jira | `tracker: "jira"`, the GitHub identity keys and `jira` with the object shown in [Jira configuration](JIRA-CARDS.md#configuration). Jira refuses GitHub `project`, `create` and Linear `team` | `docSweep` omitted or `false` |
+| Azure | `tracker: "azure"`, the GitHub identity keys and `azure` with the complete object in [Azure configuration](AZURE-CARDS.md#configuration) | `directDocs` and `docSweep` omitted or `false` |
+
+Other trackers refuse `board.azure`, and only Jira accepts `board.jira`.
+
+Except for Azure, which skips it, the terminal documentation-gate question explains the
+[GitHub bypass boundary](INSTALL-DOC-ROUTE.md) before it asks for an explicit choice. It repeats until the answer is
+`yes` or `no`.
+
+In an answers file, `"create": true` is the confirmation to make the board. `"crossFamilyReview": true` records the
+standing authorization the terminal question asks for. With it, each cross-family review sends the other model
+family's provider the code it reads, the diff, the plan, and the card with its comments. So both the Claude Code and
+the Codex subscriptions receive them. A document path must name a regular file the target already holds and its ignore
+rules do not hide, as the example's `testingStrategy` answer does.
+
+## What it writes
+
+The shared files are the entries of `.agents/factory-manifest.json` that the answers install. The answers leave out a
+runtime they do not name, and the Greptile add-on, the Herdr add-on and the documentation sweep without a yes.
+The workflow explanation guides and Fabraik reference pages remain on Fabraik’s own site.
+Init writes each shared file only where its path holds nothing, with the mode the manifest gives it. The manifest and
+`.agents/factory-settings.json` follow. Then come the four files that the installed checks run or import:
+`scripts/doc-lint.mjs`, `scripts/lib/doc-lint.mjs`, `scripts/lib/doc-lint.test.mjs` and `scripts/lib/lint-config.mjs`.
+None of these four is in the manifest.
+
+A fresh install from a copy at a release tag writes the manifest with that release's
+[record](INSTALL-RELEASE-REFERENCE.md#the-installed-release-record). A copy at no release tag writes no record.
+Neither does a copy that is not the top folder of its own git work tree. Both print this line before `installed:`:
+
+```text title="Output"
+Release record: none, because this copy of the workflow is not at a release tag, so check and update need --from TAG.
+```
+
+Installation and the installed contract test use the same heading, table-row and manual-size policy in
+[`scripts/lib/repository-shape.mjs`](../src/scripts/lib/repository-shape.mjs).
+
+These files belong to the project, and the manifest never lists them. Updates leave them untouched except for the
+bounded Codex configuration merge and exact stock index-row retirement in their rows.
+
+| File | Where it is absent | Where it is present |
+|---|---|---|
+| `scripts/lib/board-config.mjs` | Written first, with the project number, so a second run never makes a second board. For markdown cards it holds `BOARD_PROJECT_NUMBER = null` and `export const TRACKER = "markdown";`; for a Linear team it holds `BOARD_PROJECT_NUMBER = null`, null routing, `export const TRACKER = "linear";`, `LINEAR_TEAM` and `LINEAR_STATES`; for Jira it holds `TRACKER = "jira"` and `JIRA_CONFIG`; for Azure it holds `TRACKER = "azure"` and `AZURE_CONFIG`. Both have null project/routing/parked lane and empty routing options | For GitHub, must be the default generated configuration or the supported generated-format profile in [Board configuration format](#board-configuration-format), for the same owner, kind of owner and repository; init keeps its bytes, and its project number selects the board. Init verifies its actual configured schema read-only before writes. For markdown cards, a Linear team, a Jira project or an Azure project, init accepts only the exact text it writes for them. Init refuses anything else |
+| `AGENTS.md` | Written with the title `# <repository>`, the shared section and starter product, constraints, seams and surfaces | With no shared-section markers: init adds the shared section and the starter part at the end, and not a byte before them changes. With the identical shared section: not rewritten, and the part after it must pass the installed test. Init refuses a different shared section |
+| `.agents/REPOSITORY.md` | Starter profile | Kept, with a notice; refused if it lacks the headings or the Conventions rows the installed test reads |
+| `GLOSSARY.md`, `docs/ISSUE-TRACKER.md` | Starter pages | Kept, with a notice |
+| `docs/README.md` | The document index | Kept, with a notice. An update retiring the guides may remove the exact stock guide row, as [the recovery procedure](INSTALL-UPDATE.md#change-the-workflow-guide-selection) bounds |
+| `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `docs/DESIGN-SYSTEM.md` | A starter page, a page pointing to the document the answer names, or the no-interface page | Kept, with a notice, unless it contradicts the answers; [What it refuses](#what-it-refuses) says which do |
+| `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` | Written only with the documentation sweep on, from the distribution's templates | Kept, with the manual notice |
+| docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md | Starter pages, written only with the documentation sweep on | Kept, with a notice |
+| `package.json` | Written with the `lint`, `lint:docs`, `prepare`, `test` and `test:scripts` scripts, the Node version, and `eslint`, `@eslint/js` and `globals`, and, with the documentation sweep on, the five parser packages under `dependencies` | Init adds each missing script, version and package and leaves the rest as it is. It adds a missing `@eslint/js` at the version of the kept `eslint`, and keeps a value that differs, with a notice. The sweep's parser packages follow [The documentation sweep add-on](#the-documentation-sweep-add-on) |
+| `.github/workflows/tests.yml` | The starter workflow, which reports the check named `test` | Kept, with a notice |
+| `.gitignore` | Written with the ignore block of the workflow | Init adds the block at the end, once |
+| `.gitattributes` | The one line `* text=auto eol=lf` | Kept, with a notice |
+| `.codex/config.toml` | With Codex selected, written with the two root settings in [Codex compaction configuration](#codex-compaction-configuration) | Owner-controlled. Init and named-release update apply only the bounded merge in that section. Claude-only runs neither inspect nor alter it |
+| `.codex/rules/playwright.rules` | Written only for a web interface where Codex runs | Must hold, whole, the two rules this command writes; init refuses anything else |
+| `scripts/gates/pre-push-main` | With `directDocs` enabled, written last as an executable shell wrapper, mode `0755`, after its helper | Init preserves an existing regular gate, along with any helper, without executing either; its behavior is unverified |
+| `scripts/lib/docs-route.mjs` | With `directDocs` enabled and no gate present, copied whole from the distribution's `scripts/lib/init-docs-route.mjs`, before the wrapper | With no gate present and `directDocs` enabled, accepted only if identical to the distribution helper; otherwise refused. With a gate present or the default declined, preserved |
+
+The starter pages hold the marker `<!-- fabraik-starter:blank -->` and sentences that begin "Starter:". Where no hooks
+path is in effect, the command also sets `core.hooksPath` to `.githooks` in the repository's own git configuration.
+
+### Codex compaction configuration
+
+For Codex, init and update merge two root settings into the owner-controlled `.codex/config.toml`:
+
+```toml title="Compaction defaults"
+model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit_scope = "total"
+```
+
+The [merge implementation](../scripts/lib/init-project-files.mjs) changes these settings' parsed values; normalization may also change an unrelated negative-zero float to positive zero.
+The threshold must be a positive integer in Tom's Obvious, Minimal Language (TOML), no greater than 9007199254740991.
+That number is the safe-integer maximum.
+TOML floats, including `200000.0`, are invalid thresholds.
+
+| Root threshold before the run | Threshold after the run | Scope after the run |
+|---|---|---|
+| Absent | 200000 | `total` |
+| Positive integer at or below 200000 | Preserved, including a stricter limit such as 150000 | `total` |
+| Integer above 200000 within the safe-integer bound | 200000 | `total` |
+| Zero, negative, unsafe integer, float or non-number | Refused before writes | Unchanged |
+
+If neither present setting needs replacement, the merge inserts missing root keys at the beginning, after any leading byte-order mark.
+Every original byte remains intact.
+If both settings already satisfy the contract, the whole file stays byte-identical.
+If either present setting needs replacement, the distribution's vendored parser and stringifier normalize the file.
+Unrelated parsed settings remain except that `-0.0` may serialize as `0.0` during normalization.
+TOML integers and floats retain their numeric kinds, including integral floats.
+Comments and formatting may disappear, and number spelling, date spelling and date-time representations may change.
+Normalization may drop a leading byte-order mark.
+The command reports normalization without printing configuration contents.
+
+Invalid Unicode Transformation Format (UTF-8), malformed TOML or an invalid threshold refuses the run before writes or external mutation.
+Diagnostics identify the path and repair action without quoting configuration values or parser excerpts.
+Init and update refuse linked files or parents, and refuse a file with multiple hard links when it needs a write.
+Repair the encoding, TOML, threshold or linked path named by the refusal, then retry.
+
+For update, the working `runtimes` settings select this merge, including an uncommitted change that turns Codex on.
+Turning Codex off leaves the file in place. Claude-only runs leave even malformed configuration unread and unchanged.
+An update accepts dirty owner configuration, preserves its file mode and rechecks captured bytes and links before writing.
+You may edit the entire file afterwards; a later Codex init or update reapplies this bound without raising a stricter threshold.
+The file has no source twin or manifest entry.
+[Native compaction](../workflow/AI-WORKFLOW-runtimes.md#native-early-compaction) explains trusted fresh sessions, configuration overrides and the trigger's limits.
+
+### Documentation lint ownership and delivery
+
+The shared [`docLintVerdict`](../src/scripts/lib/doc-lint-verdict.mjs) module at `scripts/lib/doc-lint-verdict.mjs`
+composes the blocking scans and date advisories. Its synchronous interface is
+`docLintVerdict({ files, read, settings, resolutionFiles = files, vendoredFiles = files, allowEmpty = false })`. It
+takes repository-relative scan paths, a text reader and validated tree settings, and returns `{ errors, advisories }`,
+two ordered string arrays. Resolution targets and indexed vendored metadata may use separate path lists. Reader
+failures and missing cited manuals throw, and the command reports failure.
+
+The command `scripts/doc-lint.mjs`, policy core `scripts/lib/doc-lint.mjs` and customer test
+`scripts/lib/doc-lint.test.mjs` are project-owned, alongside `scripts/lib/lint-config.mjs`, as
+[`CARRIED_PATHS`](../scripts/lib/init.mjs) defines. The project-owned command may call the shared verdict. When it
+calls that module, its customer test's command fixture must copy every module the command imports, including
+`scripts/lib/doc-lint-verdict.mjs`. A release update delivers the shared verdict module and shared tests, and leaves
+those four project-owned files byte-identical. An existing command and customer test keep working after a release
+update.
+
+Adopting the verdict call is optional and manual. Only after the shared dependency arrives, adapt or copy the paired
+command and customer test in one project change. Take them from the matching canonical source revision or verified
+release, and preserve project customizations. Keep the project's policy core unchanged. Changing the command alone can
+leave its test fixture without an imported dependency.
+
+A completed fresh `init` writes the matching carried command and test and the shared dependency together. A
+[named-release update](INSTALL-UPDATE.md) preserves the carried lint files; adopting the command and customer test is a
+separate project change. `init` [refuses a differing carried file](#what-it-refuses), so rerunning it does not adopt
+the pair for an existing install.
+
+### Board configuration format
+
+An existing GitHub board may use a supported generated-format `scripts/lib/board-config.mjs`, present before init
+starts. The [constructor](../scripts/lib/init-project-files.mjs) defines its exact layout, comments, exports and JSON
+literal formatting. The file must also meet these rules:
+
+| Value | Rule |
+|---|---|
+| Owner, owner type and repository | Must match the answers |
+| Project | A safe positive decimal integer that matches any answered project number |
+| Status values and subsets | Remain canonical |
+| Routing | Either the default Workstream/options pair, or `ROUTING_FIELD = null` with `ROUTING_OPTIONS = []` |
+| `PARKED_LANE` | Null, or exactly a field/option pair whose field differs from Status and routing |
+| `KIND_LABELS` | Exactly the five supported kind keys, with unique labels |
+| Lane names, options and labels | Nonempty strings without surrounding whitespace, control characters, double quotes or backslashes |
+
+Init preserves those configuration bytes and verifies the actual configured fields with one read-only query. It
+changes no existing board fields or items. It refuses arbitrary JavaScript formatting, changed comments, changed line
+endings, legacy exports and executable configurations without executing them.
+
+## The documentation sweep add-on
+
+Answering yes to the sweep question installs the add-on. It records `"docSweep": true`, or keeps a held settings file
+that already leaves the sweep on by holding no `docSweep` key. An answers file for a GitHub board that leaves the key
+out does the same. An answer of no records `"docSweep": false` and installs none of it. Because of that, init refuses an answers file that leaves the key out where the target already holds a settings file with `"docSweep": false`. It refuses one too where the target holds a `package.json` that either parser refusal in [What it refuses](#what-it-refuses) names. Give `"docSweep": false` to install without the sweep, as such a file did before.
+
+- **Shared files.** The six files of the `sweep-scope` check: `.github/workflows/sweep-scope.yml`,
+  `scripts/sweep-scope-check.mjs` and four modules under `scripts/lib/`. Also the
+  [documentation standard](DOCUMENTATION-STANDARD.md), `docs/DOCUMENTATION-STANDARD.md`. A later update keeps them
+  current. Init refuses a file left at one of these paths with the sweep off.
+- **The project's own files.** The two manuals, `docs/DOC-SWEEP.md` and `docs/SWEEP-TRIAGE.md`, written from the distribution's
+  templates. Three starter pages hold the format: docs/ARCHITECTURE.md, docs/TOURS.md and docs/DIAGRAMS.md. Init
+  writes the six matching rows of the document index and the documentation routines row of the profile with them.
+  Init writes the `AGENTS.md` product tail only where the file held no shared section. Where it does, the security
+  review row of that tail also names the two manuals' scope table, landing rule, stop rules and permitted-actions
+  lists. Once written, the manuals and pages belong to the project, and no update touches them.
+- **Parser packages.** Five packages go under `dependencies` of `package.json`: `htmlparser2`,
+  `mdast-util-from-markdown`, `mdast-util-gfm`, `micromark-extension-gfm` and `nunjucks`. The `sweep-scope` workflow
+  installs only `dependencies`. This copy pins the check's four parsers at the versions the check was tested with.
+  The check loads `nunjucks` only for a Content-only Markdown table and version-checks it there, so init keeps a
+  differing `nunjucks`, with a notice. [What it refuses](#what-it-refuses) lists the two parser refusals.
+- **The format pages.** The `fabraik-setup` skill fills the three starter pages from the product sources. Only where
+  the sweep is on and the page exists, `fabraik check` reports one that still holds the starter marker as a blank.
+- **Steps after the install.** Once the install has merged, require the check named `sweep-scope`, as
+  [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) in the `shared-files` skill says. Create the
+  sweep and its day-after triage as weekly cloud routines on a Claude account, each as its manual says under "Routine
+  configuration". Record the schedule in the documentation routines row of `.agents/REPOSITORY.md`. The command
+  prints this as one of the steps after it runs.
+
+No routine runs until someone creates it. To turn the sweep on or off later, follow
+[Settings chosen at install](INSTALL-UPDATE.md#settings-chosen-at-install).
+
+## What it keeps
+
+Init names each kept file on its own line, `<path>: <notice>`, and does not touch the file. The notices are:
+
+- `kept, it is your own file.` for a page or file the target already holds. A profile adds that its
+  `visual verification` row was left as it is, and prints the row the answers call for.
+- `kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.`
+  for a sweep manual the target already holds.
+- A kept custom gate says its behavior is unverified and that any helper is preserved without execution. A declined
+  default reports that declining does not disable an existing gate.
+- A kept workflow file says that the command cannot tell whether it reports a check named `test`. It also says
+  `Require test in a ruleset only after you have seen a check of exactly that name reported.`
+- A kept `.gitattributes` says that the command cannot tell whether its rules keep line-feed endings for the workflow
+  files. A Windows clone commonly checks out a workflow file with carriage-return endings. That file stops matching its
+  fingerprint, and the installed manifest check fails. So keep `* text=auto eol=lf` in it, with no later rule that sets
+  `eol` for a workflow path.
+- A kept value in `package.json` reads `package.json: <key> is kept as <value>; the workflow expects <value>.`. A kept
+  `lint` script reads "your lint script is kept. The stop gate, the pre-push hook and the tests workflow run it". It
+  also names the folders this install adds code to. If the kept lint reads them by rules that do not fit them, it
+  fails, so leave those folders out of what it reads.
+
+Every run that can measure the manual prints this message, whether it installs, refuses or finds nothing to do:
+
+> AGENTS.md is `<n>` bytes of the 32768 the installed test and Codex allow (the shared section is `<m>`). Keep your
+> own part a short index that points to other documents.
+
+This is the install's message. The root-file measurement does not establish Codex's configured allowance or all the
+project instructions it loads. [The check's manual report](INSTALL-CHECK.md) makes that limit explicit.
+
+## What it refuses
+
+A refusal exits 1 with nothing written; before it, init asks GitHub nothing but reads. Init prints the refusals of the
+target together, except two. A target that is the copy itself stops the run alone, with its own line, before init
+checks anything else. So does a target that is not the root of a git work tree. Init judges a path the target's ignore rules hide, written or named
+by an answer, only where nothing else refused. So it can appear on the run after you put the others right.
+
+| Refusal | Way out |
+|---|---|
+| This copy of the workflow differs from its own manifest | Take a fresh copy and run again |
+| The target is the Fabraik copy itself, or not the root of a git work tree | Name the root of another repository with `--target` |
+| A file that differs from the shared file belongs at a shared path. `CLAUDE.md` is the usual one | Move or remove what is there and run again. For `CLAUDE.md`, move its content into `AGENTS.md` first: the `CLAUDE.md` this install writes loads `AGENTS.md`, and an install without Claude Code holds none |
+| A link or folder stands where a file is written or kept (`AGENTS.md`, the manifest, the settings file or a file of the table in [What it writes](#what-it-writes)), or a parent folder of such a path, a document path included, is a link or a file | Move it aside, or put a real folder there, and run again |
+| This copy is at several release tags | Install from a copy at exactly one release tag |
+| This copy is at a release tag, and init cannot prove it is that release: the release cannot be read, or its manifest names another canonical repository or differs from the one published with that release. Init also refuses where git cannot read the copy's tag | Take a fresh copy of that release and run again; for a failed read, restore access to the canonical releases |
+| The manifest already differs from the one this copy installs, or cannot be read | For an existing install, use [named-release update](INSTALL-UPDATE.md). Restore an unreadable installed manifest from its committed baseline |
+| The settings file names other runtimes, a different Greptile setting, a different Herdr setting, a different cross-family review authorization, a different documentation sweep setting, or seat settings while no manifest is installed | It is the record, and init never rewrites it: change it or the answer and run again |
+| `AGENTS.md` already holds a different shared section, or a marker string where it cannot be read as the section | For a different shared section, use [named-release update](INSTALL-UPDATE.md); repair misplaced markers before retrying |
+| `AGENTS.md` holds the shared section and the part after it would fail the installed test (its headings, its Surfaces section or rows, or its security review links) | Init changes nothing in the file; put that part right and run again |
+| Init cannot read the Surfaces or Conventions heading because its line ends with a carriage return or ends the file | Give the heading a line-feed ending and put its table beneath it; installation leaves the customer file unchanged |
+| The manual would reach 32768 bytes | Shorten the part before the shared section, or move text of it into a linked document |
+| A document answer names a path with no regular file, or the fixed path holds another file than the pointer page | Answer with the right path or `starter`, or the fixed path itself, which keeps that file as the document, or move the file aside |
+| The design system page contradicts the user interface answer | Remove the page, or change the answer |
+| `scripts/doc-lint.mjs`, `scripts/lib/doc-lint.mjs`, `scripts/lib/doc-lint.test.mjs` or `scripts/lib/lint-config.mjs` exists and is not, byte for byte, the file this copy installs | Move the file aside, run again and make the changes in the file the command writes |
+| `scripts/lib/board-config.mjs` has an unsupported format, invalid profile, mismatched identity/project or a board whose schema does not match | Use the exact supported generated format in [Board configuration format](#board-configuration-format), preserving the intended board semantics. Correct the configuration or identity/schema mismatch the refusal names, or answer with the project number the file holds. Legacy formatting and exports need deliberate normalization before init; init never executes the file or changes the live board to make it pass |
+| A non-GitHub board answer holds `project`, `create` or `docSweep: true`; a tracker has another tracker's settings; Jira or Azure mappings are invalid; or `board.tracker` is outside `github`, `markdown`, `linear`, `jira`, `azure` | Use the tracker's closed schema: only Linear takes `team`, only Jira takes required `jira`; only Azure takes required `azure`. Supply the nonsecret [Jira configuration](JIRA-CARDS.md#configuration) or [Azure configuration](AZURE-CARDS.md#configuration), without credentials or extra keys. Azure also refuses `directDocs: true`. The run exits 2 with nothing written |
+| `package.json` is not valid JSON, or its `prepare` script is neither `git config core.hooksPath .githooks` nor that line followed by ` \|\| true`, or it holds an `eslint` that names a source (such as `npm:eslint@^9.0.0`, `file:../eslint` or `github:eslint/eslint`) and no `@eslint/js` | Make `prepare` one of the two lines and move other work to a script of another name; add `@eslint/js` to `devDependencies` at the version of that `eslint` |
+| With the documentation sweep on, a parser package (`htmlparser2`, `mdast-util-from-markdown`, `mdast-util-gfm`, `micromark-extension-gfm` or `nunjucks`) is under `devDependencies` of `package.json` and not under `dependencies`: the message reads `package.json: "<name>" is under "devDependencies", and the sweep-scope workflow installs only "dependencies" with npm ci --omit=dev, so nothing was written. Move it to "dependencies" and run again.` | Move the package to `dependencies` and run again |
+| With the documentation sweep on, `package.json` holds a value under `dependencies` for `htmlparser2`, `mdast-util-from-markdown`, `mdast-util-gfm` or `micromark-extension-gfm` that differs from the pin of this copy: the message reads `package.json: "<name>" is "<held>", and the sweep-scope check's four parsers are pinned at the versions it was tested with, so nothing was written. Set "<name>" to "<pin>" under "dependencies" and run again.` | Set the package to the pin the message names and run again |
+| `directDocs` is enabled, no gate exists, and `scripts/lib/docs-route.mjs` differs from the distribution helper | Keep the existing helper and decline the default, or move it aside and run again; init never overwrites it |
+| A hooks path other than `.githooks` is in effect, set in the repository, the user or the system configuration | Unset it there, or move those hooks into `.githooks`, and run again |
+| The ignore rules of the target hide a path this install writes | Take that rule out, or narrow it, and run again |
+| The ignore rules of the target hide a document an answer names, so it would stay out of every commit | Take that rule out, or narrow it, or answer with a document the repository commits, and run again |
+| An answer names a document under `.claude/` that git does not track, and the ignore rules this install adds for `.claude/` can hide it | Commit the document, or move it out of `.claude/`, and run again |
+| The check does not accept the board, or the project does not exist | Fix the board, or answer with another project number |
+
+These exit 2, with nothing written:
+
+- answers outside their rules
+- a `create` under an organisation
+- an answers file that cannot be read; the line names the file and the cause, such as `ENOENT`
+- questions at the terminal cut short before every answer is given
+- an unknown argument
+
+Declining the creation at the terminal exits 1 with nothing written.
+
+## The closing feature list
+
+After the steps that follow a successful install, the command lists the optional features. It lists each feature with a settings key in settings-key order, then the documentation gate, which has none. Each keyed line gives the feature's key, its state as the settings file reads it and the change that turns it on.
+
+The table gives the wording for a repository whose cards are on GitHub.
+
+| Feature | Key | Turned on by |
+|---|---|---|
+| Plan approval | `planApproval` | add `"planApproval": true` in a commit of its own that reaches `main` |
+| Greptile external review | `greptile` | connect the repository in the Greptile dashboard, then set `"greptile": true` and run a release update with that change uncommitted |
+| Herdr add-on | `herdr` | set `"herdr": true`, run a release update with that change uncommitted, then follow the `herdr-setup` skill on each machine |
+| Documentation sweep | `docSweep` | set `"docSweep": true`, run a release update with that change uncommitted, then follow "The sweep turned on" in the distribution's `docs/INSTALL-UPDATE.md` |
+| Docs site | `docsSite` | set `"docsSite": "local"`, or `"online"` to build it on each push to `main` as the build output `docs-site`, run a release update with that change uncommitted. Then write the site profile, and for `online` publish that output with a workflow of your own, as the distribution's `docs/INSTALL-DOCS-SITE.md` says. Turn the documentation sweep on too, so it keeps the documents in its scope current |
+| Cross-family review | `crossFamilyReview` | where both runtimes run, as they do when `runtimes` is left out, add `"crossFamilyReview": true` in a commit of its own that reaches `main`; that records your standing authorization for every review the tiers call cross-family to send the code it reads, the diff, the plan and the card with its comments to the other runtime's provider |
+| Merging on evidence | `waitForOwner` | add `"waitForOwner": "when-needed"`, or `"on-screen"` to hold work on screen, in a commit of its own that reaches `main`, as the `resume` skill's merge-on-evidence reference says. Either value also lets a pre-approved run take `Ready` cards; jobs a Herdr coordinator starts ignore it |
+| Documentation gate | none | run the `init` command again with an answers file, from a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from, as [Add the gate after install](INSTALL-WORKFLOW.md#add-the-gate-after-install) says |
+
+The gate's line says installed where this run wrote the gate, kept and unverified where a gate was already there, and not installed otherwise. Under Azure Boards it says that setup does not install the default gate. Elsewhere a kept gate's line says to review its policy before anyone relies on it.
+
+A warning line follows the list when the docs site is on and the sweep is off. It recommends the sweep only where cards
+are on a GitHub Project.
+
+A run that finds the repository already installed exits 3 and prints no list.
+
+For the values each key accepts, see the [Keys section of the settings file reference](INSTALL-SETTINGS-REFERENCE.md#keys).
+For the settings an install chooses, see [Settings chosen at install](INSTALL-UPDATE.md#settings-chosen-at-install).
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Installed; something was written |
+| 3 | Already installed; `already installed: nothing written` |
+| 1 | Refused; nothing written and nothing asked of GitHub but reads. That includes a copy at several release tags and a copy at a release tag that cannot be proven to be that release |
+| 2 | Usage error, answers that are invalid or cannot be read, or questions cut short; nothing written |
+| 4 | Incomplete; the install stopped part way |
+
+Exit 4 has four causes:
+
+- GitHub does not confirm whether init created a board.
+- Init creates a board and does not finish it.
+- A write fails part way, or meets a file that appears or changes after init reads it; init never overwrites such a
+  file.
+- The installed manifest check still finds a difference or cannot run.
+
+Every exit 4 after init created a board prints the project number twice. The first is
+`created GitHub Project <number> under <owner>` when init makes the board. The second is its own last line:
+
+```text title="Output"
+This run created GitHub Project <number> under <owner>. The board exists. Run again with "project": <number> in place of "create": true.
+```
+
+A board whose creation failed part way or went unconfirmed gets neither line; its own message says what to do.
+[After exit 4](INSTALL-WORKFLOW.md#after-exit-4) gives the recovery for each cause.
+
+## Next steps
+
+- [Install the workflow](INSTALL-WORKFLOW.md#after-it-runs) lists the steps after init runs, among them turning on
+  auto-merge. Its last step names the starter pages that check reports blank.
+- [Check an install](INSTALL-CHECK.md) reports what an installed copy still needs.
+- [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) lists every settings key with its default and what it does.

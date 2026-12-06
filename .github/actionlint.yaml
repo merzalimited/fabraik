@@ -1,0 +1,17 @@
+# actionlint 1.7.12 does not know two keys GitHub accepts: concurrency `queue`, which both copies of the
+# documentation build workflow use to queue pending runs instead of replacing them, and workflow-level
+# `cache-mode`, which both copies of the sweep-scope workflow and the release candidate workflow use to deny their
+# token any Actions cache, and the test workflow uses so no job restores or saves one.
+paths:
+  '**/docs-site-build.yml':
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  '**/sweep-scope.yml':
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'
+  '**/release-candidate-windows.yml':
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'
+  '**/tests.yml':
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'

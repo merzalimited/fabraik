@@ -1,0 +1,272 @@
+#!/bin/sh
+# pre-push — run the gates that must not leave the machine unchecked.
+#
+#   * the product gate — a push to main is judged first by `scripts/gates/pre-push-main <remote sha>
+#     <local sha>` as the remote's main has it, never by the pushed checkout's copy: the hook exports that
+#     commit's tree to a temporary directory and runs the gate from inside it, with replacement
+#     references off, so every file the gate loads by relative path is the one on main. A gate that is
+#     missing or not executable there, or that refuses, blocks the push. Other branches never consult it.
+#     A gate that admits may print exactly `setting-only` on stdout, having itself checked the push as a
+#     setting-only seat change; when every pushed ref goes to main and its gate prints that, the ESLint
+#     check and lint below are skipped. Any other gate output is shown and changes nothing.
+#   * eslint — undefined reference, typo'd name, duplicate key.
+#   * lint — `npm run lint`, reusing applicable clean-head evidence on non-main pushes. The script suite is not run here.
+#   * the Git LFS upload — last, so a push any gate above refuses uploads nothing: a pushed ref whose commits use Git LFS
+#     goes to git lfs pre-push, because core.hooksPath displaces the hook Git LFS installs. Without git-lfs
+#     that push is refused before lint.
+#
+# Install dependencies at the repository root before pushing: npm install for a first install
+# without a lockfile, or npm ci with an existing lockfile. Missing installed ESLint fails
+# before reuse or lint. Without applicable lint evidence, missing npm refuses the push.
+#
+# Use ordinary git push: runtime guards refuse hook-bypass options.
+set -e
+
+# Git EXPORTS its plumbing env into every hook, and the programs this hook runs can `git init`
+# throwaway repos. An inherited GIT_DIR points that init at the
+# REAL repository and writes `core.bare = true` into the shared config, breaking every
+# checkout that shares it. `--local-env-vars` is git's own authoritative list of the
+# repository-scoped variables. GIT_NAMESPACE is not in that set, and NODE_TEST_CONTEXT is not
+# git's at all but carries the same hazard: an inner `node --test` that inherits it exits 0
+# EVEN ON RED. The trace family is scrubbed by prefix because its sub-keys are open-ended.
+git_trace_vars=$(
+  LC_ALL=C
+  set -f
+  IFS='
+'
+  for assignment in $(set); do
+    case $assignment in
+      (GIT_TRACE*=*)
+        name=${assignment%%=*}
+        case $name in
+          (*[!A-Za-z0-9_]*) ;;
+          (*) printf '%s\n' "$name" ;;
+        esac
+        ;;
+    esac
+  done
+)
+# shellcheck disable=SC2046,SC2086 # Both expand to lists of variable names that must split into separate words for unset.
+unset $(git rev-parse --local-env-vars) $git_trace_vars GIT_NAMESPACE NODE_TEST_CONTEXT \
+  GIT_CURL_VERBOSE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+# Git writes one "<local ref> <local sha> <remote ref> <remote sha>" line per pushed ref to stdin.
+main_gate=scripts/gates/pre-push-main
+
+# judge_main <remote sha> <local sha>: a subshell, so its export ends with it and its trap removes the
+# copy as soon as the push is judged. Every step is checked by hand, because `set -e` is off in a
+# function called on the left of `||`.
+judge_main() (
+  remote_sha=$1
+  local_sha=$2
+  # The scrub above removed this with the rest. Replacement refs are local: without it the repository
+  # could answer for the remote's commit, or for a pushed one, with another object.
+  export GIT_NO_REPLACE_OBJECTS=1
+  # Git's all-zero object name stands for a ref the remote lacks.
+  case $remote_sha in
+    (*[!0]*) ;;
+    (*)
+      echo "pre-push: the remote has no main yet, so there is no gate on main to judge this push; creating main is never a direct push." >&2
+      exit 1
+      ;;
+  esac
+  git_dir=$(git rev-parse --absolute-git-dir) || exit 1
+  copy=$(mktemp -d "${TMPDIR:-/tmp}/pre-push-main.XXXXXX") || exit 1
+  trap 'rm -rf "$copy"' EXIT
+  trap 'exit 1' HUP INT TERM
+  # A redirect, not a pipe into tar: POSIX sh has no pipefail, so a failed export would go unseen.
+  if ! git archive --format=tar "$remote_sha" >"$copy/main.tar"; then
+    echo "pre-push: cannot read the remote's main ($remote_sha) from this repository, so its gate cannot judge this push; fetch, rebase onto it and push again, or use a pull request." >&2
+    exit 1
+  fi
+  if ! { mkdir "$copy/main" && tar -xf "$copy/main.tar" -C "$copy/main"; }; then
+    echo "pre-push: cannot unpack the remote's main ($remote_sha), so its gate cannot judge this push; push to main through a pull request instead." >&2
+    exit 1
+  fi
+  if [ ! -x "$copy/main/$main_gate" ]; then
+    echo "pre-push: $main_gate is missing or not executable on the remote's main ($remote_sha); push to main through a pull request instead." >&2
+    exit 1
+  fi
+  # The gate starts inside the copy, so each file it loads by relative path is main's, and reaches the
+  # pushing repository only through git. The two variables sit on this one command: exported, they would
+  # send any repository a program in the gate creates to the real one. The inner subshell keeps this one out
+  # of the copy, which Windows cannot remove while it is a running process's current directory.
+  if ! ( cd "$copy/main" && GIT_DIR=$git_dir GIT_WORK_TREE=$repo_root "$main_gate" "$remote_sha" "$local_sha" ); then
+    echo "pre-push: the gate as it stands on the remote's main ($remote_sha) refused this push or could not be run; this checkout's copy of $main_gate was not consulted." >&2
+    exit 1
+  fi
+)
+
+# An attributes line giving a path Git LFS's filter, as `git lfs track` writes it. A comment does not count.
+lfs_attribute='^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)'
+
+lfs_unreadable() {
+  echo "pre-push: cannot read the attributes files for the pushed commit $1, so whether this push uses Git LFS is unknown; repair them and push again." >&2
+  exit 1
+}
+
+# carries_lfs <remote> <local sha>: whether the pushed commits use Git LFS, judged from attributes files
+# because this machine's config is absent exactly where git-lfs is. This repository's and this user's own
+# files, the tip's committed files, or a tracking line the range changed, so a tip that dropped tracking
+# still uploads what the range added. A deletion's all-zero name and a tag of a non-commit have no commits to scan.
+carries_lfs() {
+  git rev-parse -q --verify "$2^{commit}" >/dev/null || return 1
+  info_file=$(git rev-parse --git-path info/attributes) || lfs_unreadable "$2"
+  # core.attributesFile replaces the per-user default, as it does for Git itself. Status 1 means unset.
+  user_file=$(git config --path --get core.attributesFile) || {
+    [ $? -eq 1 ] || lfs_unreadable "$2"
+    user_file=${XDG_CONFIG_HOME:-$HOME/.config}/git/attributes
+  }
+  for file in "$info_file" "$user_file"; do
+    [ -e "$file" ] || continue
+    if grep -qE "$lfs_attribute" "$file"; then
+      return 0
+    elif [ $? -ne 1 ]; then
+      lfs_unreadable "$2"
+    fi
+  done
+  if GIT_NO_REPLACE_OBJECTS=1 git grep -qE "$lfs_attribute" "$2" -- .gitattributes '*/.gitattributes'; then
+    return 0
+  elif [ $? -ne 1 ]; then
+    lfs_unreadable "$2"
+  fi
+  # --text and --no-textconv: a pushed attribute must not hide a line or run a converter. --full-history
+  # and -m: a side branch or a merge may be the only place tracking changed. Git's transfer
+  # ignores replacements, so the check and the upload must too.
+  changed=$(GIT_NO_REPLACE_OBJECTS=1 git log -1 --format=%H -m --full-history --text --no-textconv -G"$lfs_attribute" "$2" --not --remotes="$1" -- .gitattributes '*/.gitattributes') || lfs_unreadable "$2"
+  [ -n "$changed" ]
+}
+
+# Empty until a ref is read, so a push with no refs runs every check. Any ref the gate on main does not
+# mark, or that goes elsewhere, sets it to no for good.
+seat_settings_only=
+contains_main=no
+pushed_shas=
+lfs_refs=
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in
+    *[!0]*) pushed_shas="$pushed_shas $local_sha" ;;
+  esac
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    contains_main=yes
+    # The gate's stdout is its verdict; its stderr reaches the pusher as it is written.
+    if ! verdict=$(judge_main "$remote_sha" "$local_sha" </dev/null); then
+      [ -z "$verdict" ] || printf '%s\n' "$verdict"
+      exit 1
+    fi
+    if [ "$verdict" = setting-only ]; then
+      [ "$seat_settings_only" = no ] || seat_settings_only=yes
+    else
+      seat_settings_only=no
+      [ -z "$verdict" ] || printf '%s\n' "$verdict"
+    fi
+  else
+    seat_settings_only=no
+  fi
+  if carries_lfs "$1" "$local_sha" </dev/null; then
+    lfs_refs="$lfs_refs$local_ref $local_sha $remote_ref $remote_sha
+"
+  fi
+done
+
+if [ -n "$lfs_refs" ] && ! git lfs version >/dev/null 2>&1; then
+  echo "pre-push: this push uses Git LFS (its .gitattributes files or this machine's attributes files set filter=lfs) but git-lfs is not installed on this machine, so its files cannot be uploaded; install Git LFS, run \`git lfs install --skip-repo\` rather than a plain \`git lfs install\`, which conflicts with this hook, and push again." >&2
+  exit 1
+fi
+
+# The skip branch only reports: the Git LFS upload below still runs, and still refuses, after it.
+if [ "$seat_settings_only" = yes ]; then
+  echo "pre-push: the gate on the remote's main marks this push a setting-only seat change, so lint is skipped."
+else
+  # Walk the ANCESTOR directories exactly as npm resolves bins: a git worktree under
+  # .claude/worktrees/ has no node_modules of its own, but `npm run lint` works there via the
+  # main checkout's.
+  eslint_bin=""
+  dir=$repo_root
+  while :; do
+    if [ -x "$dir/node_modules/.bin/eslint" ]; then eslint_bin="$dir/node_modules/.bin/eslint"; break; fi
+    parent=$(dirname "$dir")
+    [ "$parent" = "$dir" ] && break
+    dir=$parent
+  done
+  if [ -z "$eslint_bin" ]; then
+    printf 'pre-push: eslint is not installed for %s; run npm install there for a first install without a lockfile, or npm ci with an existing lockfile, before pushing.\n' "$repo_root" >&2
+    exit 1
+  fi
+
+  if [ "$contains_main" = no ] && [ -n "$pushed_shas" ]; then
+    reuse_root=$repo_root
+    reuse_mode=clean
+    reuse_head=unknown
+    reuse_lint=no
+    # Self-contained hooks repeat this bridge; reusableLocalChecks owns receipt policy.
+    # shellcheck disable=SC2016 # The single-quoted text is a Node script; its $ and backticks are JavaScript, not shell.
+    if reuse_probe=$(node --input-type=module -e '
+  import { pathToFileURL } from "node:url";
+  const { reusableLocalChecks } = await import(pathToFileURL(process.argv[2]).href);
+  const value = reusableLocalChecks({ allowDirty: process.argv[3] === "dirty" });
+  if (!(value.head === null || (typeof value.head === "string" && /^[0-9a-f]{40}$/.test(value.head))) ||
+      typeof value.lint !== "boolean") process.exit(2);
+  console.log(`${value.head ?? "unknown"} ${value.lint ? "yes" : "no"}`);
+' -- . "$reuse_root/scripts/run-log.mjs" "$reuse_mode" </dev/null 2>/dev/null); then
+      case "$reuse_probe" in
+        *'
+'*) ;;
+        *)
+          if IFS=' ' read -r probe_head probe_lint probe_extra <<REUSE
+$reuse_probe
+REUSE
+          then
+            case "$probe_head" in
+              ''|*[!0-9a-f]*) ;;
+              *)
+                if [ "${#probe_head}" -eq 40 ] && [ -z "$probe_extra" ]; then
+                  case "$probe_lint" in
+                    yes|no)
+                      reuse_head=$probe_head
+                      reuse_lint=$probe_lint
+                      ;;
+                  esac
+                fi
+                ;;
+            esac
+          fi
+          ;;
+      esac
+    fi
+    for pushed_sha in $pushed_shas; do
+      if [ "$pushed_sha" != "$reuse_head" ]; then
+        reuse_lint=no
+        break
+      fi
+    done
+  else
+    reuse_lint=no
+  fi
+
+  if [ "$reuse_lint" = yes ]; then
+    echo "pre-push: reusing applicable local lint evidence."
+  else
+    if ! command -v npm >/dev/null 2>&1; then
+      echo "pre-push: npm not found, so required lint is unavailable; install npm before pushing." >&2
+      exit 1
+    fi
+    echo "pre-push: npm run lint…"
+    npm run lint --silent
+  fi
+fi
+
+# Last, so a push any gate above refuses uploads nothing. Git runs this hook on --dry-run with no signal,
+# so a dry run uploads, as Git LFS's own hook does.
+if [ -n "$lfs_refs" ]; then
+  echo "pre-push: git lfs pre-push…"
+  if ! printf '%s' "$lfs_refs" | GIT_NO_REPLACE_OBJECTS=1 git lfs pre-push "$@"; then
+    echo "pre-push: git lfs pre-push failed, so this push's Git LFS objects did not all reach the remote and the push is refused; fix the cause above and push again." >&2
+    exit 1
+  fi
+fi
+
+exit 0

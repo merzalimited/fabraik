@@ -1,0 +1,70 @@
+name: documentation build
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Runs one at a time in push order, and keeps every pending run instead of replacing it, so each push builds once and
+# builds finish in the order they were pushed.
+concurrency:
+  group: docs-site-build
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  catalog:
+    # Reads the published releases with the run token, which only this step is handed as GH_TOKEN; it runs only the
+    # pushed commit's own modules.
+    # Independently reject unintended events if a future edit broadens the trigger.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      published: ${{ steps.catalog.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - id: catalog
+        run: node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  build:
+    # Builds the pushed commit's site with no secret and no environment and keeps it as the build output docs-site;
+    # whatever publishes it is the repository's own.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          # Every release tag, so the build can name the newest release.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+          cache: npm
+          # Only the site's own lockfile, so a repository without a root lockfile still restores the cache.
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci --ignore-scripts --prefix docs-site
+      - run: npm --prefix docs-site run docs:build
+        env:
+          FABRAIK_DOCS_PUBLISHED: ${{ needs.catalog.outputs.published }}
+          FABRAIK_DOCS_RELEASE_SITES: none
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site
+          path: docs-site/build
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

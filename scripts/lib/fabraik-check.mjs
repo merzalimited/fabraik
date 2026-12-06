@@ -1,0 +1,115 @@
+// Check is read-only and proves the installed baseline against a supported canonical release repository.
+import { spawnSync } from 'node:child_process';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from './factory-sync.mjs';
+import { listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { STARTER_MARKER, starterPages } from './init-documents.mjs';
+import { sameDirectory, sameEntries } from './init.mjs';
+import { MANUAL_LIMIT } from './repository-shape.mjs';
+import { SETTINGS_PATH, checkContained, kindOf, readSettingsFile, treeSettings } from './runtimes.mjs';
+
+function readRegular(target, path) {
+  checkContained(target, path);
+  const full = join(target, path);
+  const stat = lstatSync(full);
+  if (!stat.isFile()) throw new Error(`${path} is not a regular file (${kindOf(stat)})`);
+  return readFileSync(full);
+}
+
+function trustedDrift(target, local, previous) {
+  const findings = [];
+  const entriesEqual = sameEntries(local.entries, previous.manifest.entries);
+  if (!entriesEqual) findings.push('local manifest differs from the trusted release; restore the manifest from that release');
+  const settingsText = readSettingsFile(target);
+  const defaults = new Map();
+  for (const [path, values] of settingsWithSeats(settingsText, previous.manifest).seats) defaults.set(path, renderSeat(path, previous.files.get(path), values).replaced);
+  if (!isDeepStrictEqual(local.seatDefaults, defaults)) findings.push('local seatDefaults differs from trusted rendering witnesses; run node scripts/factory-sync.mjs --render and check again');
+  for (const entry of previous.manifest.entries) checkContained(target, entry.path);
+  for (const { path, actual } of verifyManifest(target, { ...previous.manifest, seatDefaults: defaults }, settingsText)) findings.push(`${quote(path)} differs (${quote(actual)}); review and restore its expected shared bytes, or render seat settings`);
+  return findings;
+}
+
+/** @param {{ target: string, from?: string, exec: (args: string[]) => string, log: (line: string) => void }} options */
+export async function runCheck({ target, from, exec, log }) {
+  if (from !== undefined && !validReleaseTag(from)) { log('usage: --from must name a numbered release tag'); return 2; }
+  let root;
+  try {
+    // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, the typed root goes to Git -C and sameDirectory and anchors later file reads
+    root = realpathSync(resolve(target));
+    const git = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: '0' } });
+    if (git.status !== 0 || !sameDirectory(git.stdout.trim(), root)) throw new Error('target is not a git-worktree root');
+  } catch (error) {
+    log(`check unavailable: ${quote(/** @type {Error} */ (error).message)}; name the top folder of an accessible git worktree with --target DIR`);
+    return 4;
+  }
+  let local;
+  let previous;
+  let baselineProblem;
+  try {
+    local = parseManifest(readRegular(root, MANIFEST_PATH).toString('utf8'), MANIFEST_PATH);
+    requireReleaseRepository(local.canonical);
+    const receipt = local.release === undefined ? undefined : validateReceipt(local.release);
+    if (receipt && from !== undefined && from !== receipt.tag) throw new Error('--from disagrees with the recorded release tag');
+    const tag = receipt?.tag ?? from;
+    if (!tag) throw new Error('no installed release baseline; supply --from TAG for the release originally installed');
+    previous = await loadRelease({ tag, exec, canonical: local.canonical });
+    if (receipt && !isDeepStrictEqual(receipt, previous.metadata)) { previous = undefined; throw new Error('release record differs from canonical release metadata; restore the release record'); }
+  } catch (error) { baselineProblem = /** @type {Error} */ (error).message; }
+
+  let actionable = false;
+  let unavailable = false;
+  const report = (category, findings) => {
+    if (findings.length) { actionable = true; for (const finding of findings) log(`${category}: ${finding}`); }
+    else log(`${category}: healthy; no action needed`);
+  };
+  const blanks = [];
+  let settings;
+  try { settings = treeSettings(root); } catch (error) {
+    unavailable = true;
+    blanks.push(`${quote(SETTINGS_PATH)} unreadable (${quote(/** @type {Error} */ (error).message)}), so the documentation format pages could not be judged; put the settings file right`);
+  }
+  for (const path of starterPages(root, settings?.docSweep)) {
+    try {
+      if (readRegular(root, path).toString('utf8').includes(STARTER_MARKER)) blanks.push(`${quote(path)} is still a blank starter; complete its repository-specific instructions and remove the starter marker`);
+    } catch (error) { unavailable = true; blanks.push(`${quote(path)} missing or unreadable (${quote(/** @type {Error} */ (error).message)}); restore or complete this customer-owned document`); }
+  }
+  report('blanks', blanks);
+  try {
+    if (previous && local) report('drift', trustedDrift(root, local, previous));
+    else {
+      unavailable = true;
+      log(`drift: release-relative state unavailable (${quote(baselineProblem)}); supply or restore the trusted baseline and check again`);
+      if (local) {
+        for (const entry of local.entries) checkContained(root, entry.path);
+        const differences = verifyManifest(root, local);
+        log(`drift: local manifest-relative observations only, ${differences.length} differences; this does not verify release bytes`);
+        for (const { path, actual } of differences) log(`drift: local observation ${quote(path)} ${quote(actual)}; restore or review against the installed release`);
+      }
+    }
+  } catch (error) { unavailable = true; log(`drift: unavailable (${quote(/** @type {Error} */ (error).message)}); restore accessible regular shared files and validated settings, then check again`); }
+
+  if (!previous) {
+    unavailable = true;
+    log(`lag: unavailable (${quote(baselineProblem)}); supply --from TAG when no record exists, or restore the recorded baseline and retry`);
+  } else {
+    try {
+      const catalog = await listReleases({ exec, canonical: previous.manifest.canonical });
+      const at = catalog.findIndex((release) => release.id === previous.metadata.id && release.tag === previous.metadata.tag && release.publishedAt === previous.publishedAt);
+      if (at < 0) throw new Error('installed release is absent from the complete eligible catalog');
+      const count = catalog.length - at - 1;
+      if (count > 0) actionable = true;
+      log(`lag: ${count} published releases after ${previous.metadata.tag}; latest ${catalog.at(-1).tag} (publication count, including prereleases); ${count ? 'review release decisions and run fabraik update TAG on your decision' : 'no action needed'}`);
+    } catch (error) { unavailable = true; log(`lag: unavailable (${quote(/** @type {Error} */ (error).message)}); restore GitHub read access or the complete canonical catalog and retry`); }
+  }
+  try {
+    const manual = readRegular(root, 'AGENTS.md');
+    const shared = Buffer.byteLength(regionText(manual.toString('utf8'), 'AGENTS.md'));
+    const near = manual.length >= Math.ceil(0.9 * MANUAL_LIMIT);
+    if (near) actionable = true;
+    const state = manual.length >= MANUAL_LIMIT ? 'at or above' : near ? 'near' : 'below warning for';
+    log(`manual: root AGENTS.md ${manual.length} bytes, shared region ${shared} bytes; ${state} ${MANUAL_LIMIT} bytes, Codex default combined allowance; ${near ? 'shorten the root manual and link supporting documents' : 'no action needed'}. This root measurement does not establish the configured allowance or the complete loaded context.`);
+  } catch (error) { unavailable = true; log(`manual: unavailable (${quote(/** @type {Error} */ (error).message)}); restore readable AGENTS.md with its shared-region markers and check again`); }
+  return unavailable ? 4 : actionable ? 1 : 0;
+}

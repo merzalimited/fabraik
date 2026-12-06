@@ -1,0 +1,16 @@
+# BEGIN FABRAIK CI FENCE
+# Raw-table drops keep later Docker, Tailscale and ufw FORWARD rules from opening private access.
+*raw
+:fabraik-ci-fence - [0:0]
+-F fabraik-ci-fence
+-A fabraik-ci-fence -d 172.17.0.1 -p udp --dport 53 -j ACCEPT
+-A fabraik-ci-fence -d 10.0.0.0/8 -j DROP
+-A fabraik-ci-fence -d 172.16.0.0/12 -j DROP
+-A fabraik-ci-fence -d 192.168.0.0/16 -j DROP
+-A fabraik-ci-fence -d 100.64.0.0/10 -j DROP
+-A fabraik-ci-fence -d 169.254.0.0/16 -j DROP
+-A fabraik-ci-fence -d 224.0.0.0/4 -j DROP
+-A fabraik-ci-fence -d 255.255.255.255 -j DROP
+-A PREROUTING -i br-fbci -j fabraik-ci-fence
+COMMIT
+# END FABRAIK CI FENCE

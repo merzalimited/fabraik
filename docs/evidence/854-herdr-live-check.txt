@@ -1,0 +1,722 @@
+FIELD: `hc get {t} --json` field `foreground.name` tells a running Claude from a shell: "claude" while Claude runs, "bash" once a kept terminal's Claude is lost and Herdr has put a shell in its place, and absent once the terminal has finished; read it only where `state` is "live".
+
+Card 854, slice S1: what Herdr reports at a question menu and at a plain-text turn end, private-core recovery, and a failed kept resume
+
+Private values are redacted. The operator name, local paths and opaque identifiers use stable examples.
+
+Drive: 2026-11-19, 12:02Z to 12:09Z, hc 0.1.21, Claude Code 2.1.328. Test sessions ran on Haiku (`--model haiku`).
+Owner's core: only throwaway terminals in a throwaway tab "lc854 check" of the fabraik space were made on it.
+Its own status before and during the drive (blocks iv-owner-core-before and iv-owner-core-mid) shows the same core
+pid 5542 and holder pid 6158; nothing on it was stopped, restarted or signalled.
+Stand-in coordinator: t71, `claude --permission-mode auto --model haiku`, folder the root checkout, started in the
+throwaway tab by `herdr-app do tab.new`, told to answer each hc note with the single word "noted" and run no tools.
+Children: `hc run --bg --keep --parent t71 --outlive-parent` with the labels herdr.space and herdr.tab of that tab.
+
+Field choice, from the records below:
+- `foreground.name` is "claude" for every live Claude (i, ii, iii and iv before), including during a working turn that
+  runs tools (the job session's own t70, block field-working-claude); "bash" for the kept shell after both private recoveries
+  (iv); absent on the finished record after the failed resume (v).
+- `hc ls --json` field `agent` is NOT that field: it reads "claude" at launch and on the finished failed-resume record
+  (v), where no Claude runs, and "claude-code" only once Claude has reported a status.
+- `status.app` is NOT that field: it is null until Claude's first report, so a Claude still starting would read as a
+  shell.
+
+(i) A Claude session showing its AskUserQuestion menu. Expected (card): blocked, needs you, a note to the parent.
+Observed: met. `hc get` status {"app":"claude-code","kind":"question","msg":"answer: Pick a colour (Red · Blue)",
+"state":"blocked"}; `hc ls` entry status "blocked", agent "claude-code"; `herdr-app ls` entry status "blocked", app
+"claude-code". The parent t71 received, typed into its input: `<hc>t72 lc854-menu is blocked (question). See: hc
+read t72</hc>`. Herdr's own word in these reports is "blocked"; the app guide (~/.config/herdr-app/AGENTS.md) gives no
+separate "needs you" field, and the window's drawing of that status was not looked at in this drive.
+
+(ii) The same after answers. Expected: the same terminal and session carry on.
+Observed: met. After `hc keys t72 down enter` picked "Blue", t72 reported done (turn 2); a second menu
+(Pick a shape) reported blocked again (turn 3) and the parent received a second identical blocked note; after the
+own-answer choice was typed ("Type something.", `hc keys t72 down down`, then t r i a n g l e, then enter) t72
+reported done (turn 4). Every record is address t72, pid 3649331 and argv `--session-id
+00000000-0000-4000-8000-000000000001`; the one transcript of that id holds both answers ({"Pick a colour":"Blue"} and
+{"Pick a shape":"triangle"}). No note reached the parent for a done turn. The app reported "idle" where hc reported
+"done": its guide defines done as "finished while the user wasn't looking (it becomes idle once they look)", and the
+`herdr.seen` label had advanced to the turn.
+
+(iii) A session ending its turn on a plain-text question. Expected: done, with no needs-you.
+Observed: met. t73 answered "Should I go ahead, yes or no?" as text; `hc get` status {"app":"claude-code",
+"state":"done"} with no kind; `hc ls` status "done"; `herdr-app ls` status "idle" (seen, as in ii). The parent's screen
+shows no note about t73.
+
+(iv) Private core (HC_SESSION=lc854, XDG_RUNTIME_DIR=/run/user/1000/lc854, own socket; HC_TERMINAL_ID,
+HC_TERMINAL_SOCKET and HC_SCOPE dropped by the `phc` wrapper). Kept Claude terminal t2 "lc854-pjob", parent t1
+"lc854-pcoord" (a plain shell), labels fabraik.role=job, fabraik.card=9854, fabraik.session, fabraik.runstart,
+herdr.space and herdr.tab. Expected: labels, name, parent and the kept terminal survive both recoveries.
+Observed: met, three times.
+- Before: live, foreground.name "claude", status done, all labels, name and parent t1.
+- After `hc server stop` and a fresh `hc server start`: the Claude process was gone; t2 is live with argv and
+  foreground "/usr/bin/bash" (foreground.name "bash"), status null, `hc ls` agent "bash", and the same address,
+  name, parent, created_ms and all six labels; `hc ls --label fabraik.role=job --all --json` finds it.
+- After the simulated reboot: SIGKILL of the private core (3809748), its holder (3809757) and both terminal programs
+  (3809781, 3809788); the private runtime folder deleted and made again empty; a fresh private core started and
+  15 s allowed (recorded restart_delay_ms 3000). t2 came back live with a new shell (pid 3853863) and the same
+  address, name, parent, created_ms and all six labels; the label filter still finds it.
+- Deviation from the plan, stated plainly: the plan said to take the process ids from the private core's state
+  folder. That folder (terminals.json) holds only the terminal programs' pids and a holder instance id, not the core
+  or holder pids. Those two came from the private core's own `server status` over its private socket, and before the
+  signal `/proc/{pid}/environ` of all four showed HC_SESSION=lc854 and XDG_RUNTIME_DIR=/run/user/1000/lc854 (block
+  iv-reboot-whose). The owner's core was not signalled.
+- Also seen (for S4): after `hc kill` the finished record keeps all its labels (block cleanup-private-kill).
+- Still unproven: a real new boot, which Herdr tracks by boot_id; the owner's one reboot check covers it later.
+
+(v) A kept launch of `claude --resume {random v4 uuid}` (00000000-0000-4000-8000-000000000002, no transcript of that id
+exists). Expected: Claude fails rather than starting a fresh session.
+Observed: met. The screen reads "No conversation found with session ID: 00000000-0000-4000-8000-000000000002", exit code
+1. With `--keep` this ordinary exit stayed final: no shell replaced it; `hc get` state "finished", reason "exited",
+exit_code 1, status null, no foreground; `hc ls --all` entry agent "claude", exit_code 1. The parent received an exit
+note quoting those last lines.
+
+Stop conditions in the plan: none met.
+
+Cleanup: private terminals t1 and t2 killed and removed, private core stopped, /run/user/1000/lc854 and
+~/.local/state/herdr-core/lc854 deleted; owner-core terminals t72 and t73 killed and removed, t74 removed, t71 killed
+and removed, after which the "lc854 check" tab was already gone. Only the first cleanup steps are in the record
+below: `hc rm` takes one terminal, so the logged `phc rm t2 t1` failed with a usage error and each removal and the
+later steps ran unlogged; their own replies showed each terminal removed, an empty private list and the private core
+stopped, and afterwards `pgrep` found only the owner's core and holder. Left in place: the Claude transcripts the
+test sessions wrote under ~/.claude/projects.
+
+Recorded output. Each block is headed `=== [item-step] {UTC time} $ {command}` and ends with the command's exit code.
+Helpers: `phc` is hc with the private-core environment above; `lsentry.sh {t}` prints only that terminal's entries of
+`hc ls --json`; `appentry.sh {t}` prints only that terminal's entry of `herdr-app ls`; `whose.sh {pid}...` prints
+each process's command line and its HC_SESSION, XDG_RUNTIME_DIR and HC_TERMINAL_SOCKET. Trailing spaces are stripped
+and runs of blank screen lines are squeezed to one.
+
+=== [i-launch] 2026-11-19T12:02:41Z $ hc run --bg --keep --parent t71 --outlive-parent --name lc854-menu --cwd /home/operator/projects/fabraik --label herdr.space=example-id-1 --label herdr.tab=example-id-2 --label fabraik.role=lc854test -- claude --model haiku --session-id 00000000-0000-4000-8000-000000000001 Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool.
+{"address":"t72","agent":"claude","cwd":"/home/operator/projects/fabraik","name":"lc854-menu","parent":"t71","state":"live","turn":0}
+[exit 0]
+
+=== [i-get] 2026-11-19T12:02:53Z $ hc get t72 --json
+{"address":"t72","argv":["claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cols":200,"created_ms":1795089761266,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/home/operator/.local/share/mise/installs/claude/latest/claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cwd":"/home/operator/projects/fabraik","name":"claude","pid":3649331},"identity":"ghostty","keep":true,"labels":{"fabraik.role":"lc854test","herdr.space":"example-id-1","herdr.tab":"example-id-2","where":"fabraik / lc854 check"},"name":"lc854-menu","notify":true,"parent":"t71","pid":3649331,"reason":null,"reported":true,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","kind":"question","msg":"answer: Pick a colour (Red · Blue)","state":"blocked"},"status_ms":1795089764787,"template":null,"title":"AskUserQuestion colour picker test","turn":1}
+[exit 0]
+
+=== [i-ls] 2026-11-19T12:02:53Z $ lsentry.sh t72
+[{"address":"t72","agent":"claude-code","cwd":"/home/operator/projects/fabraik","name":"lc854-menu","parent":"t71","state":"live","status":"blocked","turn":1,"where":"fabraik / lc854 check"}]
+[exit 0]
+
+=== [i-app] 2026-11-19T12:02:53Z $ appentry.sh t72
+{"space":"fabraik","tab":"lc854 check","terminal":"t72","pane":"pd8aea7d18ca1dff094cd2779268b6161","status":"blocked","app":"claude-code","name":"lc854-menu","sub_agents":[]}
+[exit 0]
+
+=== [i-childscreen] 2026-11-19T12:02:54Z $ hc read t72 --lines 0
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Colour
+
+Pick a colour
+
+❯ 1. Red
+     Choose red
+  2. Blue
+     Choose blue
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+[exit 0]
+
+=== [i-parent] 2026-11-19T12:03:01Z $ hc read t71 --lines 40
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ You are a passive stand-in for a Herdr live test. Messages from hc about other terminals will be typed to you. For
+  each one reply with the single word noted. Run no tools, read nothing, change nothing.
+
+● noted
+
+✻ Worked for 3s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Baked for 2s · done 12:02 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [ii-pick] 2026-11-19T12:03:11Z $ hc keys t72 down enter
+{"status":"blocked","turn":1}
+[exit 0]
+
+=== [ii-pick-get] 2026-11-19T12:03:22Z $ hc get t72 --json
+{"address":"t72","argv":["claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cols":96,"created_ms":1795089761266,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/home/operator/.local/share/mise/installs/claude/latest/claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cwd":"/home/operator/projects/fabraik","name":"claude","pid":3649331},"identity":"ghostty","keep":true,"labels":{"fabraik.role":"lc854test","herdr.seen":"2","herdr.space":"example-id-1","herdr.tab":"example-id-2","where":"fabraik / lc854 check"},"name":"lc854-menu","notify":true,"parent":"t71","pid":3649331,"reason":null,"reported":true,"rm":false,"rows":56,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","state":"done"},"status_ms":1795089792870,"template":null,"title":"AskUserQuestion colour picker test","turn":2}
+[exit 0]
+
+=== [ii-pick-ls] 2026-11-19T12:03:22Z $ lsentry.sh t72
+[{"address":"t72","agent":"claude-code","cwd":"/home/operator/projects/fabraik","name":"lc854-menu","parent":"t71","state":"live","status":"done","turn":2,"where":"fabraik / lc854 check"}]
+[exit 0]
+
+=== [ii-pick-app] 2026-11-19T12:03:22Z $ appentry.sh t72
+{"space":"fabraik","tab":"lc854 check","terminal":"t72","pane":"pd8aea7d18ca1dff094cd2779268b6161","status":"idle","app":"claude-code","name":"lc854-menu","sub_agents":[]}
+[exit 0]
+
+=== [ii-pick-childscreen] 2026-11-19T12:03:22Z $ hc read t72 --lines 40
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two
+  options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use
+  no other tool.
+
+● Answered Claude's questions:
+  ⎿  · Pick a colour → Blue
+
+● Blue
+
+✻ Cogitated for 3s · done 12:03 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [ii-pick-parent] 2026-11-19T12:03:31Z $ hc read t71 --lines 40
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ You are a passive stand-in for a Herdr live test. Messages from hc about other terminals will
+  be typed to you. For each one reply with the single word noted. Run no tools, read nothing,
+  change nothing.
+
+● noted
+
+✻ Worked for 3s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Baked for 2s · done 12:02 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [ii-send2] 2026-11-19T12:03:37Z $ hc send t72 Call the AskUserQuestion tool exactly once more with the question 'Pick a shape' and the two options 'Circle' and 'Square'. After you get the answer, reply with only the answer you got. Use no other tool.
+{"started":true,"status":"done","turn":2}
+[exit 0]
+
+=== [ii-menu2-screen] 2026-11-19T12:03:43Z $ hc read t72 --lines 0
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two
+  options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use
+  no other tool.
+
+● Answered Claude's questions:
+  ⎿  · Pick a colour → Blue
+
+● Blue
+
+✻ Cogitated for 3s · done 12:03 PM
+
+❯ <hc from="t70 fabraik-job-854">Call the AskUserQuestion tool exactly once more with the
+  question 'Pick a shape' and the two options 'Circle' and 'Square'. After you get the answer,
+  reply with only the answer you got. Use no other tool.</hc>
+────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Shape
+
+Pick a shape
+
+❯ 1. Circle
+     Choose circle
+  2. Square
+     Choose square
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+[exit 0]
+
+=== [ii-menu2-get] 2026-11-19T12:03:50Z $ hc get t72 --json
+{"address":"t72","argv":["claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cols":96,"created_ms":1795089761266,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/home/operator/.local/share/mise/installs/claude/latest/claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cwd":"/home/operator/projects/fabraik","name":"claude","pid":3649331},"identity":"ghostty","keep":true,"labels":{"fabraik.role":"lc854test","herdr.seen":"3","herdr.space":"example-id-1","herdr.tab":"example-id-2","where":"fabraik / lc854 check"},"name":"lc854-menu","notify":true,"parent":"t71","pid":3649331,"reason":null,"reported":true,"rm":false,"rows":56,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","kind":"question","msg":"answer: Pick a shape (Circle · Square)","state":"blocked"},"status_ms":1795089820970,"template":null,"title":"AskUserQuestion colour picker test","turn":3}
+[exit 0]
+
+=== [ii-menu2-ls] 2026-11-19T12:03:50Z $ lsentry.sh t72
+[{"address":"t72","agent":"claude-code","cwd":"/home/operator/projects/fabraik","name":"lc854-menu","parent":"t71","state":"live","status":"blocked","turn":3,"where":"fabraik / lc854 check"}]
+[exit 0]
+
+=== [ii-menu2-app] 2026-11-19T12:03:50Z $ appentry.sh t72
+{"space":"fabraik","tab":"lc854 check","terminal":"t72","pane":"pd8aea7d18ca1dff094cd2779268b6161","status":"blocked","app":"claude-code","name":"lc854-menu","sub_agents":[]}
+[exit 0]
+
+=== [ii-menu2-parent] 2026-11-19T12:03:54Z $ hc read t71 --lines 40
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ You are a passive stand-in for a Herdr live test. Messages from hc about other terminals will
+  be typed to you. For each one reply with the single word noted. Run no tools, read nothing,
+  change nothing.
+
+● noted
+
+✻ Worked for 3s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Baked for 2s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Brewed for 1s · done 12:03 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [ii-type-nav] 2026-11-19T12:04:05Z $ hc keys t72 down down
+{"status":"blocked","turn":3}
+[exit 0]
+
+=== [ii-type-text] 2026-11-19T12:04:05Z $ hc keys t72 t r i a n g l e
+{"status":"blocked","turn":3}
+[exit 0]
+
+=== [ii-type-before-enter] 2026-11-19T12:04:07Z $ hc read t72 --lines 0
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two
+  options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use
+  no other tool.
+
+● Answered Claude's questions:
+  ⎿  · Pick a colour → Blue
+
+● Blue
+
+✻ Cogitated for 3s · done 12:03 PM
+
+❯ <hc from="t70 fabraik-job-854">Call the AskUserQuestion tool exactly once more with the
+  question 'Pick a shape' and the two options 'Circle' and 'Square'. After you get the answer,
+  reply with only the answer you got. Use no other tool.</hc>
+────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Shape
+
+Pick a shape
+
+  1. Circle
+     Choose circle
+  2. Square
+     Choose square
+❯ 3. triangle
+────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · ctrl+g to edit in Omarchy-launch-editor · Esc to cancel
+[exit 0]
+
+=== [ii-type-enter] 2026-11-19T12:04:10Z $ hc keys t72 enter
+{"status":"blocked","turn":3}
+[exit 0]
+
+=== [ii-type-get] 2026-11-19T12:04:19Z $ hc get t72 --json
+{"address":"t72","argv":["claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cols":96,"created_ms":1795089761266,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/home/operator/.local/share/mise/installs/claude/latest/claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000001","Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use no other tool."],"cwd":"/home/operator/projects/fabraik","name":"claude","pid":3649331},"identity":"ghostty","keep":true,"labels":{"fabraik.role":"lc854test","herdr.seen":"4","herdr.space":"example-id-1","herdr.tab":"example-id-2","where":"fabraik / lc854 check"},"name":"lc854-menu","notify":true,"parent":"t71","pid":3649331,"reason":null,"reported":true,"rm":false,"rows":56,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","state":"done"},"status_ms":1795089851840,"template":null,"title":"AskUserQuestion colour picker test","turn":4}
+[exit 0]
+
+=== [ii-type-ls] 2026-11-19T12:04:20Z $ lsentry.sh t72
+[{"address":"t72","agent":"claude-code","cwd":"/home/operator/projects/fabraik","name":"lc854-menu","parent":"t71","state":"live","status":"done","turn":4,"where":"fabraik / lc854 check"}]
+[exit 0]
+
+=== [ii-type-app] 2026-11-19T12:04:20Z $ appentry.sh t72
+{"space":"fabraik","tab":"lc854 check","terminal":"t72","pane":"pd8aea7d18ca1dff094cd2779268b6161","status":"idle","app":"claude-code","name":"lc854-menu","sub_agents":[]}
+[exit 0]
+
+=== [ii-type-childscreen] 2026-11-19T12:04:20Z $ hc read t72 --lines 12
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ Call the AskUserQuestion tool exactly once with the question 'Pick a colour' and the two
+  options 'Red' and 'Blue'. After you get the answer, reply with only the answer you got. Use
+  no other tool.
+
+● Answered Claude's questions:
+  ⎿  · Pick a colour → Blue
+
+● Blue
+
+✻ Cogitated for 3s · done 12:03 PM
+
+❯ <hc from="t70 fabraik-job-854">Call the AskUserQuestion tool exactly once more with the
+  question 'Pick a shape' and the two options 'Circle' and 'Square'. After you get the answer,
+  reply with only the answer you got. Use no other tool.</hc>
+
+● Answered Claude's questions:
+  ⎿  · Pick a shape → triangle
+
+● triangle
+
+✻ Churned for 4s · done 12:04 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [ii-transcript] 2026-11-19T12:04:29Z $ grep -c -E Pick a colour|Pick a shape|triangle /home/operator/.claude/projects/-home-operator-projects-fabraik/00000000-0000-4000-8000-000000000001.jsonl
+12
+[exit 0]
+
+=== [ii-transcript-answers] 2026-11-19T12:04:29Z $ grep -o -E "answers":\{[^}]*\} /home/operator/.claude/projects/-home-operator-projects-fabraik/00000000-0000-4000-8000-000000000001.jsonl
+"answers":{"description":"User answers collected by the permission component","type":"object","propertyNames":{"type":"string"}
+"answers":{"Pick a colour":"Blue"}
+"answers":{"description":"User answers collected by the permission component","type":"object","propertyNames":{"type":"string"}
+"answers":{"Pick a shape":"triangle"}
+[exit 0]
+
+=== [iii-launch] 2026-11-19T12:04:33Z $ hc run --bg --keep --parent t71 --outlive-parent --name lc854-plain --cwd /home/operator/projects/fabraik --label herdr.space=example-id-1 --label herdr.tab=example-id-2 --label fabraik.role=lc854test -- claude --model haiku Reply with exactly this text and nothing else: Should I go ahead, yes or no? Use no tool and do not use the AskUserQuestion tool.
+{"address":"t73","agent":"claude","cwd":"/home/operator/projects/fabraik","name":"lc854-plain","parent":"t71","state":"live","turn":0}
+[exit 0]
+
+=== [iii-get] 2026-11-19T12:04:45Z $ hc get t73 --json
+{"address":"t73","argv":["claude","--model","haiku","Reply with exactly this text and nothing else: Should I go ahead, yes or no? Use no tool and do not use the AskUserQuestion tool."],"cols":46,"created_ms":1795089873987,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/home/operator/.local/share/mise/installs/claude/latest/claude","--model","haiku","Reply with exactly this text and nothing else: Should I go ahead, yes or no? Use no tool and do not use the AskUserQuestion tool."],"cwd":"/home/operator/projects/fabraik","name":"claude","pid":3717086},"identity":"ghostty","keep":true,"labels":{"fabraik.role":"lc854test","herdr.seen":"1","herdr.space":"example-id-1","herdr.tab":"example-id-2","where":"fabraik / lc854 check"},"name":"lc854-plain","notify":true,"parent":"t71","pid":3717086,"reason":null,"reported":true,"rm":false,"rows":56,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","state":"done"},"status_ms":1795089877296,"template":null,"title":"Go-ahead yes or no","turn":1}
+[exit 0]
+
+=== [iii-ls] 2026-11-19T12:04:45Z $ lsentry.sh t73
+[{"address":"t73","agent":"claude-code","cwd":"/home/operator/projects/fabraik","name":"lc854-plain","parent":"t71","state":"live","status":"done","turn":1,"where":"fabraik / lc854 check"}]
+[exit 0]
+
+=== [iii-app] 2026-11-19T12:04:45Z $ appentry.sh t73
+{"space":"fabraik","tab":"lc854 check","terminal":"t73","pane":"p3e6170b703cb4260391144565411c458","status":"idle","app":"claude-code","name":"lc854-plain","sub_agents":[]}
+[exit 0]
+
+=== [iii-childscreen] 2026-11-19T12:04:46Z $ hc read t73 --lines 0
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ Reply with exactly this text and nothing
+  else: Should I go ahead, yes or no? Use no
+  tool and do not use the AskUserQuestion
+  tool.
+
+● Should I go ahead, yes or no?
+
+✻ Sautéed for 2s · done 12:04 PM
+
+──────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [iii-parent] 2026-11-19T12:04:50Z $ hc read t71 --lines 40
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ You are a passive stand-in for a Herdr live test. Messages from hc about other terminals
+  will be typed to you. For each one reply with the single word noted. Run no tools, read
+  nothing, change nothing.
+
+● noted
+
+✻ Worked for 3s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Baked for 2s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Brewed for 1s · done 12:03 PM
+
+───────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [v-precheck] 2026-11-19T12:05:09Z $ find /home/operator/.claude/projects -name 00000000-0000-4000-8000-000000000002.jsonl
+[exit 0]
+
+=== [v-launch] 2026-11-19T12:05:09Z $ hc run --bg --keep --parent t71 --outlive-parent --name lc854-resume --cwd /home/operator/projects/fabraik --label herdr.space=example-id-1 --label herdr.tab=example-id-2 --label fabraik.role=lc854test -- claude --model haiku --resume 00000000-0000-4000-8000-000000000002
+{"address":"t74","agent":"claude","cwd":"/home/operator/projects/fabraik","name":"lc854-resume","parent":"t71","state":"live","turn":0}
+[exit 0]
+
+=== [v-screen] 2026-11-19T12:05:19Z $ hc read t74 --lines 40
+No conversation found
+with session ID:
+1ca0feba-8537-4d1c-81
+34-b0d81c0ec842
+[exit 0]
+
+=== [v-get] 2026-11-19T12:05:20Z $ hc get t74 --json
+{"address":"t74","argv":["claude","--model","haiku","--resume","00000000-0000-4000-8000-000000000002"],"cols":21,"created_ms":1795089909960,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":1,"finished_ms":1795089911239,"identity":"ghostty","keep":true,"labels":{"fabraik.role":"lc854test","herdr.space":"example-id-1","herdr.tab":"example-id-2","where":"fabraik / lc854 check"},"name":"lc854-resume","notify":true,"parent":"t71","pid":3736801,"reason":"exited","reported":false,"rm":false,"rows":56,"screen":"exact","signal":null,"state":"finished","status":null,"status_ms":null,"template":null,"title":"","turn":0}
+[exit 0]
+
+=== [v-ls] 2026-11-19T12:05:20Z $ lsentry.sh t74 --all
+[{"address":"t74","agent":"claude","cwd":"/home/operator/projects/fabraik","exit_code":1,"name":"lc854-resume","parent":"t71","reason":"exited","state":"finished","turn":0,"where":"fabraik / lc854 check"}]
+[exit 0]
+
+=== [v-app] 2026-11-19T12:05:21Z $ appentry.sh t74
+[exit 0]
+
+=== [v-parent] 2026-11-19T12:05:29Z $ hc read t71 --lines 12
+
+ ▐▛███▛█   Claude Code v2.1.328
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/Projects/fabraik
+
+❯ You are a passive stand-in for a Herdr live test. Messages from hc about other terminals
+  will be typed to you. For each one reply with the single word noted. Run no tools, read
+  nothing, change nothing.
+
+● noted
+
+✻ Worked for 3s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Baked for 2s · done 12:02 PM
+
+❯ <hc>t72 lc854-menu is blocked (question). See: hc read t72</hc>
+
+● noted
+
+✻ Brewed for 1s · done 12:03 PM
+
+❯ <hc>t74 lc854-resume exited (exit 1). Last lines:
+  No conversation found
+  with session ID:
+  1ca0feba-8537-4d1c-81
+  34-b0d81c0ec842
+  Read: hc read t74</hc>
+
+● noted
+
+✻ Worked for 1s · done 12:05 PM
+
+───────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+[exit 0]
+
+=== [iv-owner-core-before] 2026-11-19T12:06:06Z $ hc server status --json
+{"core":{"id":"example-id-3","name":"example-host"},"finished":25,"holder":{"current":true,"instance":"example-id-4","pid":6158,"terminals":7},"holders":[{"current":true,"instance":"example-id-4","pid":6158,"terminals":7}],"installed_by":"system package manager","keeps_running_after_logout":true,"live":7,"logout_linger_user":"operator","pid":5542,"uptime_ms":54636529,"version":"0.1.21"}
+[exit 0]
+
+=== [iv-start1] 2026-11-19T12:06:06Z $ phc server start --json
+{"core":{"id":"example-id-5","name":"example-host"},"finished":0,"holder":null,"holders":[],"installed_by":"system package manager","keeps_running_after_logout":null,"live":0,"logout_linger_user":null,"pid":3782246,"uptime_ms":7,"version":"0.1.21"}
+[exit 0]
+
+=== [iv-status1] 2026-11-19T12:06:06Z $ phc server status --json
+{"core":{"id":"example-id-5","name":"example-host"},"finished":0,"holder":null,"holders":[],"installed_by":"system package manager","keeps_running_after_logout":null,"live":0,"logout_linger_user":null,"pid":3782246,"uptime_ms":165,"version":"0.1.21"}
+[exit 0]
+
+=== [iv-parent-launch] 2026-11-19T12:06:13Z $ phc run --bg --keep --no-parent --name lc854-pcoord --cwd /home/operator/projects/fabraik
+{"address":"t1","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pcoord","state":"live","turn":0}
+[exit 0]
+
+=== [iv-launch] 2026-11-19T12:06:22Z $ phc run --bg --keep --parent lc854-pcoord --outlive-parent --name lc854-pjob --cwd /home/operator/projects/fabraik --label herdr.space=example-id-1 --label herdr.tab=example-id-2 --label fabraik.role=job --label fabraik.card=9854 --label fabraik.session=00000000-0000-4000-8000-000000000003 --label fabraik.runstart=2026-11-19T12:06:00Z -- claude --model haiku --session-id 00000000-0000-4000-8000-000000000003 Reply with only the word ready. Use no tool.
+{"address":"t2","agent":"claude","cwd":"/home/operator/projects/fabraik","name":"lc854-pjob","parent":"t1","state":"live","turn":0}
+[exit 0]
+
+=== [iv-before-get] 2026-11-19T12:06:34Z $ phc get t2 --json
+{"address":"t2","argv":["claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000003","Reply with only the word ready. Use no tool."],"cols":200,"created_ms":1795089982434,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/home/operator/.local/share/mise/installs/claude/latest/claude","--model","haiku","--session-id","00000000-0000-4000-8000-000000000003","Reply with only the word ready. Use no tool."],"cwd":"/home/operator/projects/fabraik","name":"claude","pid":3794069},"identity":"ghostty","keep":true,"labels":{"fabraik.card":"9854","fabraik.role":"job","fabraik.runstart":"2026-11-19T12:06:00Z","fabraik.session":"00000000-0000-4000-8000-000000000003","herdr.space":"example-id-1","herdr.tab":"example-id-2"},"name":"lc854-pjob","notify":true,"parent":"t1","pid":3794069,"reason":null,"reported":true,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","state":"done"},"status_ms":1795089986435,"template":null,"title":"Ready response","turn":1}
+[exit 0]
+
+=== [iv-before-ls] 2026-11-19T12:06:34Z $ phc ls --all --json
+{"hidden_finished":0,"terminals":[{"address":"t1","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pcoord","state":"live","turn":0},{"address":"t2","agent":"claude-code","cwd":"/home/operator/projects/fabraik","name":"lc854-pjob","parent":"t1","state":"live","status":"done","turn":1}]}
+[exit 0]
+
+=== [iv-before-parent-get] 2026-11-19T12:06:34Z $ phc get t1 --json
+{"address":"t1","argv":["/usr/bin/bash"],"cols":200,"created_ms":1795089973297,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/usr/bin/bash"],"cwd":"/home/operator/projects/fabraik","name":"bash","pid":3787721},"identity":"ghostty","keep":true,"labels":{},"name":"lc854-pcoord","notify":true,"parent":null,"pid":3787721,"reason":null,"reported":false,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":null,"status_ms":null,"template":null,"title":"example-host","turn":0}
+[exit 0]
+
+=== [iv-stop] 2026-11-19T12:06:39Z $ phc server stop --json
+{"stopped":true}
+[exit 0]
+
+=== [iv-after-stop-procs] 2026-11-19T12:06:45Z $ pgrep -a -f 00000000-0000-4000-8000-000000000003
+3809144 /usr/bin/bash -c source /home/operator/.claude/shell-snapshots/snapshot-bash-1795087484373-ydmahg.sh 2>/dev/null || true && \builtin shopt -u extglob 2>/dev/null || true && { \builtin unalias -- 'which'; \builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'obs.sh iv-after-stop-procs pgrep -a -f 00000000-0000-4000-8000-000000000003' < /dev/null && pwd -P >| /tmp/claude-3946-cwd
+3809155 bash obs.sh iv-after-stop-procs pgrep -a -f 00000000-0000-4000-8000-000000000003
+3809158 bash obs.sh iv-after-stop-procs pgrep -a -f 00000000-0000-4000-8000-000000000003
+[exit 0]
+
+=== [iv-start2] 2026-11-19T12:06:46Z $ phc server start --json
+{"core":{"id":"example-id-5","name":"example-host"},"finished":0,"holder":null,"holders":[],"installed_by":"system package manager","keeps_running_after_logout":null,"live":2,"logout_linger_user":null,"pid":3809748,"uptime_ms":9,"version":"0.1.21"}
+[exit 0]
+
+=== [iv-afterstop-get] 2026-11-19T12:07:10Z $ phc get t2 --json
+{"address":"t2","argv":["/usr/bin/bash"],"cols":200,"created_ms":1795089982434,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/usr/bin/bash"],"cwd":"/home/operator/projects/fabraik","name":"bash","pid":3809788},"identity":"ghostty","keep":true,"labels":{"fabraik.card":"9854","fabraik.role":"job","fabraik.runstart":"2026-11-19T12:06:00Z","fabraik.session":"00000000-0000-4000-8000-000000000003","herdr.space":"example-id-1","herdr.tab":"example-id-2"},"name":"lc854-pjob","notify":true,"parent":"t1","pid":3809788,"reason":null,"reported":false,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":null,"status_ms":1795089999871,"template":null,"title":"example-host","turn":1}
+[exit 0]
+
+=== [iv-afterstop-ls] 2026-11-19T12:07:10Z $ phc ls --all --json
+{"hidden_finished":0,"terminals":[{"address":"t1","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pcoord","state":"live","turn":0},{"address":"t2","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pjob","parent":"t1","state":"live","turn":1}]}
+[exit 0]
+
+=== [iv-afterstop-screen] 2026-11-19T12:07:11Z $ phc read t2 --lines 0
+
+fabraik main ❯
+[exit 0]
+
+=== [iv-afterstop-labelfilter] 2026-11-19T12:07:11Z $ phc ls --label fabraik.role=job --all --json
+{"hidden_finished":0,"terminals":[{"address":"t2","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pjob","parent":"t1","state":"live","turn":1}]}
+[exit 0]
+
+=== [iv-reboot-whose] 2026-11-19T12:07:36Z $ whose.sh 3809748 3809757 3809781 3809788
+pid 3809748: /usr/bin/herdr-core serve
+    HC_SESSION=lc854
+    XDG_RUNTIME_DIR=/run/user/1000/lc854
+pid 3809757: /usr/bin/herdr-core hold --socket /run/user/1000/lc854/herdr-core/lc854.holder.fe9d7872.sock
+    HC_SESSION=lc854
+    XDG_RUNTIME_DIR=/run/user/1000/lc854
+pid 3809781: /usr/bin/bash
+    HC_SESSION=lc854
+    HC_TERMINAL_SOCKET=/run/user/1000/lc854/herdr-core/lc854.sock
+    XDG_RUNTIME_DIR=/run/user/1000/lc854
+pid 3809788: /usr/bin/bash
+    HC_SESSION=lc854
+    HC_TERMINAL_SOCKET=/run/user/1000/lc854/herdr-core/lc854.sock
+    XDG_RUNTIME_DIR=/run/user/1000/lc854
+[exit 0]
+
+=== [iv-reboot-kill] 2026-11-19T12:07:40Z $ kill -KILL 3809748 3809757 3809781 3809788
+[exit 0]
+
+=== [iv-reboot-gone] 2026-11-19T12:07:46Z $ whose.sh 3809748 3809757 3809781 3809788
+whose.sh: line 4: /proc/3809748/cmdline: No such file or directory
+pid 3809748: gone
+whose.sh: line 5: /proc/3809748/environ: No such file or directory
+whose.sh: line 4: /proc/3809757/cmdline: No such file or directory
+pid 3809757: gone
+whose.sh: line 5: /proc/3809757/environ: No such file or directory
+whose.sh: line 4: /proc/3809781/cmdline: No such file or directory
+pid 3809781: gone
+whose.sh: line 5: /proc/3809781/environ: No such file or directory
+whose.sh: line 4: /proc/3809788/cmdline: No such file or directory
+pid 3809788: gone
+whose.sh: line 5: /proc/3809788/environ: No such file or directory
+[exit 0]
+
+=== [iv-owner-core-mid] 2026-11-19T12:07:46Z $ hc server status --json
+{"core":{"id":"example-id-3","name":"example-host"},"finished":25,"holder":{"current":true,"instance":"example-id-4","pid":6158,"terminals":7},"holders":[{"current":true,"instance":"example-id-4","pid":6158,"terminals":7}],"installed_by":"system package manager","keeps_running_after_logout":true,"live":7,"logout_linger_user":"operator","pid":5542,"uptime_ms":54736620,"version":"0.1.21"}
+[exit 0]
+
+=== [iv-reboot-runtime-remade] 2026-11-19T12:07:54Z $ ls -la /run/user/1000/lc854
+total 0
+drwx------  2 operator operator   40 Nov 19 12:07 .
+drwx------ 33 operator operator 1120 Nov 19 12:07 ..
+[exit 0]
+
+=== [iv-start3] 2026-11-19T12:07:54Z $ phc server start --json
+{"core":{"id":"example-id-5","name":"example-host"},"finished":0,"holder":null,"holders":[],"installed_by":"system package manager","keeps_running_after_logout":null,"live":2,"logout_linger_user":null,"pid":3852383,"uptime_ms":9,"version":"0.1.21"}
+[exit 0]
+
+=== [iv-afterreboot-get] 2026-11-19T12:08:23Z $ phc get t2 --json
+{"address":"t2","argv":["/usr/bin/bash"],"cols":200,"created_ms":1795089982434,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/usr/bin/bash"],"cwd":"/home/operator/projects/fabraik","name":"bash","pid":3853863},"identity":"ghostty","keep":true,"labels":{"fabraik.card":"9854","fabraik.role":"job","fabraik.runstart":"2026-11-19T12:06:00Z","fabraik.session":"00000000-0000-4000-8000-000000000003","herdr.space":"example-id-1","herdr.tab":"example-id-2"},"name":"lc854-pjob","notify":true,"parent":"t1","pid":3853863,"reason":null,"reported":false,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":null,"status_ms":1795089999871,"template":null,"title":"example-host","turn":1}
+[exit 0]
+
+=== [iv-afterreboot-ls] 2026-11-19T12:08:23Z $ phc ls --all --json
+{"hidden_finished":0,"terminals":[{"address":"t1","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pcoord","state":"live","turn":0},{"address":"t2","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pjob","parent":"t1","state":"live","turn":1}]}
+[exit 0]
+
+=== [iv-afterreboot-labelfilter] 2026-11-19T12:08:23Z $ phc ls --label fabraik.role=job --all --json
+{"hidden_finished":0,"terminals":[{"address":"t2","agent":"bash","cwd":"/home/operator/projects/fabraik","name":"lc854-pjob","parent":"t1","state":"live","turn":1}]}
+[exit 0]
+
+=== [iv-afterreboot-screen] 2026-11-19T12:08:23Z $ phc read t2 --lines 0
+
+fabraik main ❯
+[exit 0]
+
+=== [iv-afterreboot-logs] 2026-11-19T12:08:27Z $ cat /home/operator/.local/state/herdr-core/lc854/core.log /home/operator/.local/state/herdr-core/lc854/holder.log
+[exit 0]
+
+=== [cleanup-private-kill] 2026-11-19T12:08:42Z $ phc kill t2
+{"address":"t2","argv":["/usr/bin/bash"],"cols":200,"created_ms":1795089982434,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":1795090122648,"identity":"ghostty","keep":true,"labels":{"fabraik.card":"9854","fabraik.role":"job","fabraik.runstart":"2026-11-19T12:06:00Z","fabraik.session":"00000000-0000-4000-8000-000000000003","herdr.space":"example-id-1","herdr.tab":"example-id-2"},"name":"lc854-pjob","notify":true,"parent":"t1","pid":3853863,"reason":"killed","reported":false,"rm":false,"rows":120,"screen":"exact","signal":1,"state":"finished","status":null,"status_ms":1795089999871,"template":null,"title":"example-host","turn":1}
+[exit 0]
+
+=== [cleanup-private-kill1] 2026-11-19T12:08:42Z $ phc kill t1
+{"address":"t1","argv":["/usr/bin/bash"],"cols":200,"created_ms":1795089973297,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":1795090122811,"identity":"ghostty","keep":true,"labels":{},"name":"lc854-pcoord","notify":true,"parent":null,"pid":3853858,"reason":"killed","reported":false,"rm":false,"rows":120,"screen":"exact","signal":1,"state":"finished","status":null,"status_ms":null,"template":null,"title":"example-host","turn":0}
+[exit 0]
+
+=== [cleanup-private-rm] 2026-11-19T12:08:47Z $ phc rm t2 t1
+{"error":{"hint":"see `hc --help`","kind":"usage","message":"unexpected argument 't1' found"}}
+[exit 2]
+
+=== [field-working-claude] 2026-11-19T12:09:59Z $ hc get t70 --json
+{"address":"t70","argv":["bash","-lic","exec \"$@\"","bash","env","ANTHROPIC_MODEL=opus","CLAUDE_CODE_EFFORT_LEVEL=medium","claude","--permission-mode","auto","/resume Continue card 854 on its existing branch job/854 and its work folder. You replace the old lead program that was running this job, as a plain session. If you need the owner, ask through your question menu and stay open."],"cols":197,"created_ms":1795087477886,"cwd":"/home/operator/projects/fabraik","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/home/operator/.local/share/mise/installs/claude/latest/claude","--permission-mode","auto","/resume Continue card 854 on its existing branch job/854 and its work folder. You replace the old lead program that was running this job, as a plain session. If you need the owner, ask through your question menu and stay open."],"cwd":"/home/operator/projects/fabraik/.claude/worktrees/job-854","name":"claude","pid":2755816},"identity":"ghostty","keep":true,"labels":{"fabraik.card":"854","fabraik.space":"example-id-1","herdr.seen":"1","herdr.space":"example-id-1","herdr.tab":"example-id-6","where":"fabraik / job 854"},"name":"fabraik-job-854","notify":true,"parent":"t69","pid":2755816,"reason":null,"records":{"a2095b4e9e5f30a9a":{"app":"claude-code","state":"working","title":"S1 live Herdr check for card 854"}},"reported":true,"rm":false,"rows":56,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","msg":"S1 live Herdr check for card 854","state":"working"},"status_ms":1795089625555,"template":null,"title":"Card 854 on branch job/854","turn":1}
+[exit 0]
+
+
+=== [field-reboot-boottime] 2026-11-19T13:26:21Z $ uptime -s
+2026-11-19 13:23:31
+
+[exit 0]
+
+=== [field-reboot-probe-ls] 2026-11-19T13:26:21Z $ hc ls --label fabraik.probe=854-reboot --all --json
+{"hidden_finished":0,"terminals":[{"address":"t77","agent":"bash","cwd":"/home/operator/projects/fabraik/.claude/worktrees/job-854","name":"zz854-reboot-probe","state":"live","turn":1}]}
+
+[exit 0]
+
+=== [field-reboot-job-ls] 2026-11-19T13:26:21Z $ hc ls --label fabraik.role=job --all --json
+{"hidden_finished":0,"terminals":[{"address":"t77","agent":"bash","cwd":"/home/operator/projects/fabraik/.claude/worktrees/job-854","name":"zz854-reboot-probe","state":"live","turn":1}]}
+
+[exit 0]
+
+=== [field-reboot-probe-get] 2026-11-19T13:26:22Z $ hc get t77 --json
+{"address":"t77","argv":["/usr/bin/bash"],"cols":200,"created_ms":1795094151154,"cwd":"/home/operator/projects/fabraik/.claude/worktrees/job-854","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["/usr/bin/bash"],"cwd":"/home/operator/projects/fabraik/.claude/worktrees/job-854","name":"bash","pid":6783},"identity":"ghostty","keep":true,"labels":{"fabraik.probe":"854-reboot","fabraik.role":"job","fabraik.session":"00000000-0000-4000-8000-000000000004"},"name":"zz854-reboot-probe","notify":false,"parent":null,"pid":6783,"reason":null,"reported":false,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":null,"status_ms":1795094633318,"template":null,"title":"example-host","turn":1}
+
+[exit 0]
+
+=== [field-reboot-cleanup-kill] 2026-11-19T13:26:22Z $ hc kill t77
+{"address":"t77","argv":["/usr/bin/bash"],"cols":200,"created_ms":1795094151154,"cwd":"/home/operator/projects/fabraik/.claude/worktrees/job-854","die_with_parent":false,"exit_code":null,"finished_ms":1795094782003,"identity":"ghostty","keep":true,"labels":{"fabraik.probe":"854-reboot","fabraik.role":"job","fabraik.session":"00000000-0000-4000-8000-000000000004"},"name":"zz854-reboot-probe","notify":false,"parent":null,"pid":6783,"reason":"killed","reported":false,"rm":false,"rows":120,"screen":"exact","signal":1,"state":"finished","status":null,"status_ms":1795094633318,"template":null,"title":"example-host","turn":1}
+
+[exit 0]
+
+=== [field-reboot-cleanup-rm] 2026-11-19T13:26:22Z $ hc rm t77
+{"removed":"t77"}
+
+[exit 0]

@@ -1,0 +1,46 @@
+{
+  "name": "fabraik-site",
+  "private": true,
+  "fabraikProductDocs": 1,
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "scripts": {
+    "build": "docusaurus build",
+    "docs:build": "node build.mjs",
+    "docs:open": "node open.mjs",
+    "serve": "node preview.mjs"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@docusaurus/theme-mermaid": "3.10.2",
+    "@docusaurus/utils": "3.10.2",
+    "@fontsource-variable/instrument-sans": "5.3.0",
+    "htmlparser2": "10.1.0",
+    "pagefind": "1.6.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "serve-handler": "6.1.8"
+  },
+  "overrides": {
+    "@docusaurus/core": {
+      "tinypool": "2.1.2"
+    },
+    "@docusaurus/bundler": {
+      "serialize-javascript": "7.1.3"
+    }
+  },
+  "browserslist": {
+    "production": [
+      ">0.5%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 3 chrome version",
+      "last 3 firefox version",
+      "last 5 safari version"
+    ]
+  }
+}

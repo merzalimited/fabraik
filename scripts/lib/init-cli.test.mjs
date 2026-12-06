@@ -1,0 +1,534 @@
+// init-cli.test.mjs — the wire proofs of the install command, scripts/fabraik.mjs.
+// Run: node --test scripts/lib/init-cli.test.mjs   (or `npm run test:scripts`)
+//
+// runInit, the validator and the board check are each proven in process elsewhere; nothing there proves the command
+// is WIRED to them. It could ask a question beside an answers file, replace an answers file it cannot read with
+// answers of its own, or drop the exit code, and every other test would stay green. Only the real process can show
+// that, so these start it, with standard input closed, against this repository as the copy installed from, a scratch
+// repository as the target and a stand-in `gh` reached through `BOARD_TOOLKIT_GH`. The oracles are the installed
+// manifest check (verifyManifest of factory-sync.mjs), the size on disk of the manual the install left, and the tree
+// of the target before and after a run. The environment's home folder is a seeded fake one holding a sentinel line in
+// its instruction files: an install must leave that folder as it was and copy the sentinel into no file of the target.
+//
+// Price tag: real CLI starts against scratch repositories, including fresh installs of every shared file.
+// Repeated runs reuse their target to observe preservation. No test reaches GitHub.
+
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
+import { validReleaseTag } from './fabraik-release.mjs';
+import { gitEnvironment, parseManifest, regionText, verifyManifest } from './factory-sync.mjs';
+import { releaseFetchPreload } from '../integration/init-fixture.mjs';
+import { installFakeGh } from './fake-gh.mjs';
+
+const CANONICAL = 'zaingulel/fabraik';
+const PUBLIC = 'merzalimited/fabraik';
+const MANIFEST = '.agents/factory-manifest.json';
+const SOURCE_TAG = 'v0.0.0-fixture.1';
+const SOURCE = fileURLToPath(new URL('../..', import.meta.url));
+const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 };
+const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: BOARD, greptile: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+const MEASUREMENT = /^AGENTS\.md is (\d+) bytes of the 32768 the installed test and Codex allow \(the shared section is \d+\)\. Keep your own part a short index that points to other documents\.$/m;
+const USAGE = /^usage: /m;
+// What the first question at the terminal begins with.
+const QUESTION = /Which runtimes/;
+// A line seeded into the instruction files of the fake home; it must reach no file of an install.
+const SENTINEL = 'SENTINEL-PERSONAL-INSTRUCTION-7f3a91c2 never belongs in a repository';
+// The files each runtime owns in an install, which exist exactly where that runtime is named.
+const RUNTIME_FILES = { claude: ['CLAUDE.md', '.claude/agents/reviewer.md'], codex: ['.codex/agents/reviewer.toml'] };
+
+// Only the read of the board is answered, with the project the answers name, and the read of the release a tagged
+// source is proven through, from the replies file FAKE_RELEASE names, keyed by the whole call line and served only
+// for that exact line, so an extra or repeated argument is refused. Anything else fails the stand-in loud, and every
+// call is logged, so a test can say how often GitHub was asked.
+const fakeGh = installFakeGh('fabraik-init-cli-', `#!/usr/bin/env node
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(process.env.FAKE_RELEASE_CALLS, JSON.stringify({ gh: args.join(' ') }) + '\\n');
+const replies = process.env.FAKE_RELEASE && existsSync(process.env.FAKE_RELEASE) ? JSON.parse(readFileSync(process.env.FAKE_RELEASE, 'utf8')) : {};
+if (args[0] === 'api' && args[1] === 'graphql') {
+  process.stdout.write(process.env.FAKE_BOARD);
+} else if (Object.hasOwn(replies, args.join(' '))) {
+  process.stdout.write(replies[args.join(' ')]);
+} else {
+  process.stderr.write('unexpected gh invocation: ' + args.join(' '));
+  process.exitCode = 2;
+}
+`);
+after(() => fakeGh.cleanup());
+
+const boardField = (id, name, options) => ({ id, name, dataType: 'SINGLE_SELECT', options: options.map((option, at) => ({ id: `${id}_${at}`, name: option })) });
+const BOARD_FIELDS = [boardField('PVTSSF_status', 'Status', STATUS_OPTIONS), boardField('PVTSSF_routing', ROUTING_FIELD, ROUTING_OPTIONS)];
+const FAKE_BOARD = JSON.stringify({
+  data: { user: { login: BOARD.owner, projectV2: { id: 'PVT_board', number: BOARD.project, closed: false, fields: { totalCount: BOARD_FIELDS.length, nodes: BOARD_FIELDS } } } },
+});
+
+// The exact gh call lines the release contract makes (scripts/lib/fabraik-release.mjs), restated here as the oracle.
+const releaseCallLine = (endpoint, ...headers) => ['api', `repos/${CANONICAL}/releases${endpoint.startsWith('?') ? '' : '/'}${endpoint}`, '--hostname', 'github.com', '--method', 'GET', '-H', 'X-GitHub-Api-Version: 2026-03-10', ...headers.flatMap((header) => ['-H', header])].join(' ');
+const tagCall = (tag) => releaseCallLine(`tags/${tag}`);
+const assetCall = (id) => releaseCallLine(`assets/${id}`, 'Accept: application/octet-stream');
+const ASSET_CALL = assetCall(100);
+const PUBLIC_API = 'https://api.github.com/repos/merzalimited/fabraik/releases';
+const catalogPage = (page) => `${PUBLIC_API}?per_page=100&page=${page}`;
+
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+// The public and legacy transports have distinct immutable release and asset identifiers.
+function releaseFixture(manifest, files, tag, id, assetId, publishedAt = '2026-01-01T00:00:00Z') {
+  const { canonical } = manifest;
+  const api = `https://api.github.com/repos/${canonical}/releases`;
+  const bytes = JSON.stringify({ format: 1, tag, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [], manifest, files });
+  const receipt = { tag, id, assetId, digest: `sha256:${hash(bytes)}` };
+  const metadata = {
+    id, url: `${api}/${id}`, tag_name: tag, draft: false, prerelease: tag.includes('-'), immutable: true, published_at: publishedAt,
+    assets: [{ id: assetId, url: `${api}/assets/${assetId}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(bytes), digest: receipt.digest }],
+  };
+  return { tag, manifest, files, bytes, metadata, receipt };
+}
+
+function legacyReplies(release) {
+  return { [tagCall(release.tag)]: JSON.stringify(release.metadata), [assetCall(release.receipt.assetId)]: release.bytes };
+}
+const publicTag = (tag) => `${PUBLIC_API}/tags/${tag}`;
+const publicAsset = (id) => `${PUBLIC_API}/assets/${id}`;
+function publicReplies(release) {
+  return { [publicTag(release.tag)]: { body: JSON.stringify(release.metadata) }, [publicAsset(release.receipt.assetId)]: { body: release.bytes } };
+}
+const gh = (call) => ({ gh: call });
+const publicGet = (url, asset = false) => ({
+  fetch: { url, method: 'GET', credentials: 'omit', redirect: asset ? 'manual' : 'error',
+    headers: { accept: asset ? 'application/octet-stream' : 'application/vnd.github+json', 'x-github-api-version': '2026-03-10' } },
+});
+const legacyProof = (release) => [gh(tagCall(release.tag)), gh(assetCall(release.receipt.assetId))];
+const publicProof = (release) => [publicGet(publicTag(release.tag)), publicGet(publicAsset(release.receipt.assetId), true)];
+
+// Build synthetic payloads from the tagged fixture's manifest and tracked bytes. The identity of an ordinary
+// checkout comes from that same tagged manifest, including after the public distribution acquires its first tag.
+function sourceRelease(source, env) {
+  /** @param {string[]} args */
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', source, ...args], { encoding: 'utf8', env });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const tags = git('tag', '--no-column', '--points-at', 'HEAD').split('\n').filter(validReleaseTag);
+  if (tags.length !== 1) return undefined;
+  const [tag] = tags;
+  const { canonical, entries } = parseManifest(git('show', `${tag}:${MANIFEST}`), 'tagged manifest');
+  const files = entries.map(({ path, region }) => {
+    const data = readFileSync(join(source, path));
+    return { path, base64: (region === undefined ? data : Buffer.from(regionText(data.toString('utf8'), path))).toString('base64') };
+  });
+  const [id, assetId] = canonical === PUBLIC ? [31, 310] : [10, 100];
+  return releaseFixture({ canonical, entries }, files, tag, id, assetId);
+}
+
+// An empty repository to install into, and a way to start the command against it with standard input closed. The
+// environment keeps the Git configuration of the machine and of its user out, drops the variables git sets for a hook,
+// which would point every git call of the command at the repository the suite runs in, and points the home folder at
+// a seeded one.
+/** @typedef {{ body?: string, status?: number, headers?: Record<string, string> }} PublicReply */
+/** @param {{ source?: string } & ({ legacy?: undefined, public?: undefined } | { legacy: Record<string, string>, public: Record<string, PublicReply> })} [options] */
+function scratch(t, options = {}) {
+  const { source = SOURCE } = options;
+  const base = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const target = join(base, 'target');
+  const home = join(base, 'home');
+  const releaseFile = join(base, 'release-replies.json');
+  const publicFile = join(base, 'public-replies.json');
+  for (const folder of ['.claude', '.codex']) mkdirSync(join(home, folder), { recursive: true });
+  writeFileSync(join(home, '.claude/CLAUDE.md'), `${SENTINEL}\n`);
+  writeFileSync(join(home, '.codex/AGENTS.md'), `${SENTINEL}\n`);
+  const globalConfig = join(base, 'gitconfig');
+  writeFileSync(globalConfig, '');
+  const kept = gitEnvironment();
+  const env = fakeGh.env(
+    { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config'), HOME: home, USERPROFILE: home, FAKE_BOARD, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, GIT_OPTIONAL_LOCKS: '0' },
+    Object.keys(process.env).filter((name) => !(name in kept)),
+  );
+  const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env });
+  assert.equal(init.status, 0, init.stderr);
+  const release = options.legacy === undefined ? sourceRelease(source, env) : undefined;
+  writeFileSync(releaseFile, JSON.stringify(options.legacy ?? (release?.manifest.canonical === CANONICAL ? legacyReplies(release) : {})));
+  writeFileSync(publicFile, JSON.stringify(options.public ?? (release?.manifest.canonical === PUBLIC ? publicReplies(release) : {})));
+
+  let runCount = 0;
+  const run = (...args) => {
+    const callsFile = join(base, `calls-${runCount++}.jsonl`);
+    writeFileSync(callsFile, '');
+    const result = spawnSync(process.execPath, [releaseFetchPreload, join(source, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, FAKE_RELEASE_CALLS: callsFile } });
+    const transcript = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    return { ...result, transcript };
+  };
+  const answersFile = (name, answers) => {
+    const path = join(base, name);
+    writeFileSync(path, JSON.stringify(answers));
+    return path;
+  };
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', target, ...args], { encoding: 'utf8', env });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  git('config', 'maintenance.auto', 'false');
+  const commit = () => {
+    git('add', '--all');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=.git/disabled-hooks', 'commit', '--quiet', '-m', 'Fixture');
+  };
+  const index = () => git('ls-files', '--stage', '-z');
+  const receipt = () => JSON.parse(readFileSync(join(target, MANIFEST), 'utf8')).release;
+  return { base, target, home, run, answersFile, release, commit, index, receipt };
+}
+
+// Every folder, file and link beneath `root`, the `.git` folder included: each file as its mode and the fingerprint of
+// its bytes, and each link as where it points.
+function treeDigest(root) {
+  const digest = {};
+  const walk = (folder, prefix) => {
+    for (const name of readdirSync(folder).sort()) {
+      const full = join(folder, name);
+      const stat = lstatSync(full);
+      if (stat.isDirectory()) {
+        digest[`${prefix}${name}/`] = 'a folder';
+        walk(full, `${prefix}${name}/`);
+      } else if (stat.isSymbolicLink()) {
+        digest[`${prefix}${name}`] = `a link to ${readlinkSync(full)}`;
+      } else {
+        digest[`${prefix}${name}`] = `${stat.mode.toString(8)} ${createHash('sha256').update(readFileSync(full)).digest('hex')}`;
+      }
+    }
+  };
+  walk(root, '');
+  return digest;
+}
+
+// What an install for `runtimes` must leave in `target`: every shared file verified against the manifest, the settings
+// naming those runtimes and holding crossFamilyReview only for both, the runtimes' own files present exactly where
+// that runtime is named, and the sentinel in no file outside `.git/`.
+function assertInstalledFor(target, runtimes) {
+  assert.deepEqual(verifyManifest(target), []);
+  const settings = JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8'));
+  assert.deepEqual(settings.runtimes, runtimes);
+  assert.equal(settings.crossFamilyReview, runtimes.length === 2 ? true : undefined);
+  for (const [runtime, files] of Object.entries(RUNTIME_FILES)) {
+    for (const file of files) assert.equal(existsSync(join(target, file)), runtimes.includes(runtime), file);
+  }
+  const files = Object.keys(treeDigest(target)).filter((path) => !path.startsWith('.git/') && !path.endsWith('/'));
+  assert.ok(files.length > 0);
+  for (const file of files) assert.ok(!readFileSync(join(target, file)).includes(SENTINEL), `${file} holds the sentinel`);
+}
+
+// Commit the selected identity and root-only command overlay before tagging the synthetic source.
+const taggedBases = [];
+/** @type {Map<string, string>} */
+const tagged = new Map();
+function taggedClone(canonical = CANONICAL) {
+  const cached = tagged.get(canonical);
+  if (cached !== undefined) return cached;
+  const taggedBase = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-tagged-'));
+  taggedBases.push(taggedBase);
+  const globalConfig = join(taggedBase, '.gitconfig-empty');
+  writeFileSync(globalConfig, '');
+  const env = { ...gitEnvironment(), GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (cwd, ...args) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', env });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const dir = join(taggedBase, 'copy');
+  git(SOURCE, '-c', 'core.autocrlf=false', 'clone', '--quiet', '--shared', '--no-tags', '--template=', SOURCE, dir);
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), git(SOURCE, 'rev-parse', 'HEAD'));
+  const manifest = JSON.parse(readFileSync(join(dir, MANIFEST), 'utf8'));
+  writeFileSync(join(dir, MANIFEST), `${JSON.stringify({ ...manifest, canonical }, null, 2)}\n`);
+  const overlay = ['scripts/fabraik.mjs', 'scripts/lib/init.mjs', 'scripts/lib/fabraik-check.mjs', 'scripts/lib/fabraik-update.mjs', 'scripts/lib/fabraik-release.mjs'];
+  for (const path of overlay) writeFileSync(join(dir, path), readFileSync(join(SOURCE, path)));
+  git(dir, 'add', '--', MANIFEST, ...overlay);
+  git(dir, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'Tag synthetic distribution');
+  git(dir, 'tag', SOURCE_TAG);
+  tagged.set(canonical, dir);
+  return dir;
+}
+after(() => {
+  for (const base of taggedBases) rmSync(base, { recursive: true, force: true });
+});
+
+function assertFreshCalls(run, release) {
+  const proof = release === undefined ? [] : release.manifest.canonical === PUBLIC ? publicProof(release) : legacyProof(release);
+  assert.deepEqual(run.transcript.slice(0, -1), proof);
+  assert.match(run.transcript.at(-1)?.gh ?? '', /^api graphql /);
+}
+
+const report = (run) => `exit ${run.status}\n${run.stdout}${run.stderr}`;
+
+test('fabraik init installs from an answers file without a prompt, exits 0, turns the documentation sweep on where the answers leave it out, passes the installed manifest check, and on a second run exits 3 with every file as it was', (t) => {
+  const { target, home, run, answersFile, release } = scratch(t);
+  const answers = answersFile('answers.json', ANSWERS);
+  const homeBefore = treeDigest(home);
+
+  const first = run('init', '--target', target, '--answers', answers);
+  assert.equal(first.status, 0, report(first));
+  assert.doesNotMatch(first.stdout, QUESTION);
+  assert.match(first.stdout, /^installed: \d+ files written$/m);
+  assertInstalledFor(target, ['claude', 'codex']);
+  assert.equal(JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8')).docSweep, true);
+  assert.equal(existsSync(join(target, '.github/workflows/sweep-scope.yml')), true);
+  assert.deepEqual(treeDigest(home), homeBefore);
+  // The measurement is of the manual the install leaves, so the file now on disk is what it must give.
+  const manualBytes = String(statSync(join(target, 'AGENTS.md')).size);
+  assert.equal(first.stdout.match(MEASUREMENT)?.[1], manualBytes, report(first));
+  // The board the answers name is read once and none is made.
+  assertFreshCalls(first, release);
+
+  const installed = treeDigest(target);
+  const second = run('init', '--target', target, '--answers', answers);
+  assert.equal(second.status, 3, report(second));
+  assert.doesNotMatch(second.stdout, QUESTION);
+  assert.match(second.stdout, /^already installed: nothing written$/m);
+  assert.equal(second.stdout.match(MEASUREMENT)?.[1], manualBytes, report(second));
+  assert.deepEqual(treeDigest(target), installed);
+});
+
+test('fabraik init with only claude and then only codex, from a seeded home, exits 0, passes the installed manifest check, writes that runtime files only and no crossFamilyReview, leaves the home files unchanged and copies none of their text', (t) => {
+  const { crossFamilyReview, ...bothAnswers } = ANSWERS;
+  assert.equal(crossFamilyReview, true);
+  for (const runtime of ['claude', 'codex']) {
+    const { target, home, run, answersFile, release } = scratch(t);
+    const homeBefore = treeDigest(home);
+
+    const installed = run('init', '--target', target, '--answers', answersFile('answers.json', { ...bothAnswers, runtimes: [runtime], docSweep: false }));
+    assert.equal(installed.status, 0, `${runtime}: ${report(installed)}`);
+    assertInstalledFor(target, [runtime]);
+    assertFreshCalls(installed, release);
+    assert.deepEqual(treeDigest(home), homeBefore, runtime);
+  }
+});
+
+test('fabraik init exits 2 and writes nothing for an unknown argument, an answers file with an unknown key, an answers file that cannot be read, and no answers file with no terminal', (t) => {
+  const { base, target, run, answersFile } = scratch(t);
+  const before = treeDigest(target);
+  const answers = answersFile('answers.json', ANSWERS);
+  const unknownKey = answersFile('unknown-key.json', { ...ANSWERS, docsweep: false });
+  const absent = join(base, 'absent.json');
+
+  // Each case with what its output must hold, which shows the refusal came from where the case aims.
+  const cases = [
+    { what: 'an unknown argument', args: ['init', '--target', target, '--answers', answers, '--force'], stream: 'stderr', says: USAGE },
+    { what: 'an answers file with an unknown key', args: ['init', '--target', target, '--answers', unknownKey], stream: 'stdout', says: /docsweep/ },
+    { what: 'no answers file with no terminal', args: ['init', '--target', target], stream: 'stderr', says: USAGE },
+    { what: 'an answers file that does not exist', args: ['init', '--target', target, '--answers', absent], stream: 'stdout', says: /^The answers file .*absent\.json could not be read \(ENOENT\)\. Nothing was written\.$/m },
+  ];
+  for (const { what, args, stream, says } of cases) {
+    const refused = run(...args);
+    assert.equal(refused.status, 2, `${what}: ${report(refused)}`);
+    assert.match(refused[stream], says, what);
+    assert.doesNotMatch(refused.stdout, QUESTION, what);
+    assert.deepEqual(refused.transcript, [], what);
+    assert.deepEqual(treeDigest(target), before, what);
+  }
+});
+
+
+test('init reports the direct docs boundary without claiming GitHub readiness', (t) => {
+  const fx = scratch(t);
+  const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
+  const run = (name, changes) => fx.run('init', '--target', fx.target, '--answers', fx.answersFile(name, { ...ANSWERS, ...changes }));
+  const installed = run('default.json', {});
+  assert.equal(installed.status, 0, report(installed));
+  assert.ok(installed.stdout.includes(disclosure), report(installed));
+  assert.match(installed.stdout, /Local documentation gate: installed/);
+  assert.match(installed.stdout, /GitHub bypass readiness: unverified/);
+  assertFreshCalls(installed, fx.release);
+  const settings = JSON.parse(readFileSync(join(fx.target, '.agents/factory-settings.json'), 'utf8'));
+  assert.ok(!('directDocs' in settings));
+  const malformedBefore = treeDigest(fx.target);
+  const malformed = run('malformed.json', { directDocs: 'yes' });
+  assert.equal(malformed.status, 2, report(malformed));
+  assert.match(malformed.stdout, /directDocs: must be true or false/);
+  assert.deepEqual(malformed.transcript, []);
+  assert.deepEqual(treeDigest(fx.target), malformedBefore);
+  const declined = run('decline.json', { directDocs: false });
+  assert.equal(declined.status, 3, report(declined));
+  assert.ok(declined.stdout.includes(disclosure));
+  assert.match(declined.stdout, /Declining does not disable an existing gate/);
+  assert.deepEqual(treeDigest(fx.target), malformedBefore);
+  writeFileSync(join(fx.target, 'scripts/gates/pre-push-main'), '#!/bin/sh\nexit 99\n');
+  const customBefore = treeDigest(fx.target);
+  const custom = run('custom.json', { directDocs: true });
+  assert.equal(custom.status, 3, report(custom));
+  assert.match(custom.stdout, /Local documentation gate: existing gate preserved; behavior is unverified/);
+  assert.match(custom.stdout, /GitHub bypass readiness: unverified/);
+  assert.deepEqual(treeDigest(fx.target), customBefore);
+});
+
+test('fabraik init from a copy at a release tag proves that release through the stand-in, exits 0, passes the installed manifest check and records that release', (t) => {
+  const { target, run, answersFile, release } = scratch(t, { source: taggedClone() });
+  const first = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  assert.equal(first.status, 0, report(first));
+  assert.match(first.stdout, /^installed: \d+ files written$/m);
+  assertInstalledFor(target, ['claude', 'codex']);
+  const { release: recorded } = JSON.parse(readFileSync(join(target, '.agents/factory-manifest.json'), 'utf8'));
+  assert.ok(release, 'the tagged clone carries one release tag');
+  const published = release.metadata.assets[0].digest;
+  assert.match(recorded.digest, /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(recorded, { tag: 'v0.0.0-fixture.1', id: 10, assetId: 100, digest: published });
+  assertFreshCalls(first, release);
+});
+
+test('fabraik init from a copy at a release tag whose published asset digest differs exits 1, names the tag, asks no board and writes nothing', (t) => {
+  const source = taggedClone();
+  const release = sourceRelease(source, gitEnvironment());
+  assert.ok(release, 'the tagged clone carries one release tag');
+  const replies = legacyReplies(release);
+  const key = tagCall(release.tag);
+  const metadata = JSON.parse(replies[key]);
+  metadata.assets[0].digest = `sha256:${'0'.repeat(64)}`;
+  const { target, run, answersFile } = scratch(t, { source, legacy: { ...replies, [key]: JSON.stringify(metadata) }, public: {} });
+  const before = treeDigest(target);
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, /release tag v0\.0\.0-fixture\.1, and it cannot be proven to be that release \(release asset size or SHA-256 digest differs from canonical metadata\)/, report(refused));
+  assert.deepEqual(treeDigest(target), before);
+  assert.deepEqual(refused.transcript, [gh(tagCall(release.tag)), gh(ASSET_CALL)]);
+});
+
+const BAD_DIGEST = `sha256:${'0'.repeat(64)}`;
+const DIGEST_REFUSAL = /release asset size or SHA-256 digest differs from canonical metadata/;
+const image = (fx) => ({ tree: treeDigest(fx.target), index: fx.index() });
+
+test('ANTI-REGRESSION: a public install and check use only public release proofs', (t) => {
+  const source = taggedClone(PUBLIC);
+  const release = sourceRelease(source, gitEnvironment());
+  assert.ok(release);
+  assert.equal(release.manifest.canonical, PUBLIC);
+  const decoy = releaseFixture({ ...release.manifest, canonical: CANONICAL }, release.files, SOURCE_TAG, 10, 100);
+  const legacy = {
+    ...legacyReplies(decoy),
+    [releaseCallLine('?per_page=100', '--paginate', '--slurp')]: JSON.stringify([[decoy.metadata]]),
+  };
+  const earlier = { id: 30, url: `${PUBLIC_API}/30`, tag_name: 'v0.0.0-fixture.0', draft: false, prerelease: true, immutable: true, published_at: '2025-12-31T00:00:00Z' };
+  const replies = {
+    ...publicReplies(release),
+    [catalogPage(1)]: { body: JSON.stringify([earlier]), headers: { Link: `<${catalogPage(2)}>; rel="next"` } },
+    [catalogPage(2)]: { body: JSON.stringify([release.metadata]) },
+  };
+  const fx = scratch(t, { source, legacy, public: replies });
+  const init = (sample) => sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', { ...ANSWERS, docSweep: false }));
+  const installed = init(fx);
+  assert.equal(installed.status, 0, report(installed));
+  assertFreshCalls(installed, release);
+  assertInstalledFor(fx.target, ['claude', 'codex']);
+  const installedManifest = JSON.parse(readFileSync(join(fx.target, MANIFEST), 'utf8'));
+  assert.equal(installedManifest.canonical, PUBLIC);
+  assert.deepEqual(installedManifest.release, release.receipt);
+
+  for (const path of ['AGENTS.md', '.agents/REPOSITORY.md', 'GLOSSARY.md', 'docs/ISSUE-TRACKER.md', 'docs/CODING-STANDARDS.md', 'docs/TESTING-STRATEGY.md', 'docs/DESIGN-SYSTEM.md']) {
+    const file = join(fx.target, path);
+    writeFileSync(file, readFileSync(file, 'utf8').replace('<!-- fabraik-starter:blank -->', 'Completed consumer instructions.'));
+  }
+  fx.commit();
+  const beforeCheck = image(fx);
+  const check = (sample) => sample.run('check', '--target', fx.target);
+  const checkCalls = [...publicProof(release), publicGet(catalogPage(1)), publicGet(catalogPage(2))];
+  const healthy = check(fx);
+  assert.equal(healthy.status, 0, report(healthy));
+  assert.match(healthy.stdout, /^blanks: healthy/m);
+  assert.match(healthy.stdout, /^drift: healthy/m);
+  assert.match(healthy.stdout, /lag: 0 published releases after v0\.0\.0-fixture\.1;/);
+  assert.deepEqual(healthy.transcript, checkCalls);
+  assert.deepEqual(image(fx), beforeCheck);
+
+  const incomplete = scratch(t, { source, legacy, public: { ...replies, [catalogPage(2)]: { status: 503, body: 'Unavailable' } } });
+  const unavailable = check(incomplete);
+  assert.equal(unavailable.status, 4, report(unavailable));
+  assert.match(unavailable.stdout, /^lag: unavailable .*HTTP 503/m);
+  assert.doesNotMatch(unavailable.stdout, /^lag: \d+ published releases/m);
+  assert.deepEqual(unavailable.transcript, checkCalls);
+  assert.deepEqual(image(fx), beforeCheck);
+
+  const corruptMetadata = { ...release.metadata, assets: [{ ...release.metadata.assets[0], digest: BAD_DIGEST }] };
+  const corrupt = scratch(t, { source, legacy, public: { ...replies, [publicTag(SOURCE_TAG)]: { body: JSON.stringify(corruptMetadata) } } });
+  const beforeInit = image(corrupt);
+  const refused = init(corrupt);
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, DIGEST_REFUSAL);
+  assert.deepEqual(refused.transcript, publicProof(release), 'only the release proof may run before digest refusal');
+  assert.deepEqual(image(corrupt), beforeInit);
+});
+
+test('ANTI-REGRESSION: a canonical migration proves both releases before writing', (t) => {
+  const legacySource = taggedClone();
+  const publicSource = taggedClone(PUBLIC);
+  const previous = sourceRelease(legacySource, gitEnvironment());
+  assert.ok(previous);
+  const baseline = scratch(t, { source: legacySource });
+  const installed = baseline.run('init', '--target', baseline.target, '--answers', baseline.answersFile('answers.json', ANSWERS));
+  assert.equal(installed.status, 0, report(installed));
+  assertFreshCalls(installed, previous);
+  assert.deepEqual(baseline.receipt(), previous.receipt);
+  baseline.commit();
+
+  const nextTag = 'v0.0.0-fixture.2';
+  const file = 'shared/migration-proof.txt';
+  const nextRelease = (canonical, data, id, assetId) => releaseFixture(
+    { canonical, entries: [...previous.manifest.entries, { path: file, sha256: hash(data) }] },
+    [...previous.files, { path: file, base64: Buffer.from(data).toString('base64') }],
+    nextTag, id, assetId, '2026-01-02T00:00:00Z',
+  );
+  const publicBytes = 'Public canonical candidate bytes.\n';
+  const next = nextRelease(PUBLIC, publicBytes, 32, 320);
+  const decoy = nextRelease(CANONICAL, 'Same-tag legacy decoy bytes.\n', 20, 200);
+  const legacy = { ...legacyReplies(previous), ...legacyReplies(decoy) };
+  const replies = publicReplies(next);
+  const update = (sample) => sample.run('update', nextTag, '--target', baseline.target);
+  const migration = scratch(t, { source: publicSource, legacy, public: replies });
+
+  const corruptedOld = { ...previous.metadata, assets: [{ ...previous.metadata.assets[0], digest: BAD_DIGEST }] };
+  const corruptedNew = { ...next.metadata, assets: [{ ...next.metadata.assets[0], digest: BAD_DIGEST }] };
+  const refusals = [
+    { label: 'legacy baseline', legacy: { ...legacy, [tagCall(previous.tag)]: JSON.stringify(corruptedOld) }, public: replies, calls: legacyProof(previous) },
+    { label: 'public candidate', legacy, public: { ...replies, [publicTag(nextTag)]: { body: JSON.stringify(corruptedNew) } }, calls: [...legacyProof(previous), ...publicProof(next)] },
+  ];
+  const migrated = update(migration);
+  assert.equal(migrated.status, 0, report(migrated));
+  assert.deepEqual(baseline.receipt(), next.receipt, 'migration must record the public receipt');
+  assert.equal(JSON.parse(readFileSync(join(baseline.target, MANIFEST), 'utf8')).canonical, PUBLIC);
+  assert.equal(readFileSync(join(baseline.target, file), 'utf8'), publicBytes);
+  assert.deepEqual(migrated.transcript, [...legacyProof(previous), ...publicProof(next)]);
+  baseline.commit();
+  const migratedImage = image(baseline);
+  const repeat = update(migration);
+  assert.equal(repeat.status, 3, report(repeat));
+  assert.deepEqual(repeat.transcript, [...publicProof(next), ...publicProof(next)]);
+  assert.deepEqual(baseline.receipt(), next.receipt);
+  assert.deepEqual(image(baseline), migratedImage);
+
+  const reverse = scratch(t, { source: legacySource, legacy, public: replies }).run('update', previous.tag, '--target', baseline.target);
+  assert.equal(reverse.status, 1, report(reverse));
+  assert.match(reverse.stdout, /migrat.*(legacy|zaingulel\/fabraik)|public.*(legacy|zaingulel\/fabraik)/i);
+  assert.deepEqual(reverse.transcript, []);
+  assert.deepEqual(image(baseline), migratedImage);
+
+  // Reuse one committed legacy target for the refusal attempts, including under a routing mutation.
+  const held = scratch(t, { source: legacySource });
+  const heldInit = held.run('init', '--target', held.target, '--answers', held.answersFile('answers.json', ANSWERS));
+  assert.equal(heldInit.status, 0, report(heldInit));
+  assertFreshCalls(heldInit, previous);
+  held.commit();
+  const before = image(held);
+  assert.deepEqual(held.receipt(), previous.receipt);
+  for (const refusal of refusals) {
+    const sample = scratch(t, { source: publicSource, legacy: refusal.legacy, public: refusal.public });
+    const result = sample.run('update', nextTag, '--target', held.target);
+    assert.equal(result.status, 1, `${refusal.label}: ${report(result)}`);
+    assert.match(result.stdout, DIGEST_REFUSAL, refusal.label);
+    assert.deepEqual(result.transcript, refusal.calls, refusal.label);
+    assert.deepEqual(held.receipt(), previous.receipt, refusal.label);
+    assert.deepEqual(image(held), before, refusal.label);
+  }
+});

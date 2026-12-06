@@ -1,0 +1,65 @@
+# Fabraik repository profile
+
+What is true of this repository alone. `AGENTS.md` holds the rules every session needs and points here; skills
+and seats read the Conventions table below by row name.
+
+## Product
+
+`src/` is the authored source; the same files at the repository root are the installed copy this repository's own
+sessions run. The public canonical repository is `merzalimited/fabraik`. `scripts/fabraik.mjs` installs the workflow,
+checks an installed copy and updates it to a named release. [docs/INSTALL.md](../docs/INSTALL.md) owns these commands
+and their ownership boundary.
+
+### Adopters and release updates
+
+Keep the adopter inventory and each repository's last verified release in private records. Ask the release operator
+for the inventory before preparing update cards.
+
+For each published Fabraik release, first search installed `.agents/factory-manifest.json` files in every repository
+the owner's GitHub access can search, excluding both canonical repositories, and keep manifests whose `canonical` is
+`zaingulel/fabraik` or `merzalimited/fabraik`. Read each adopter's default-branch manifest, refresh the release in the private inventory for
+every listed repository, and add missing adopters before filing cards. Treat unavailable or truncated search results
+as incomplete.
+File a release update card in every listed repository using the existing [to-tickets](skills/to-tickets/SKILL.md)
+checks, reusing a matching card. Each adopter's own workflow governs applying it; the named-release procedure is in
+[docs/INSTALL.md](../docs/INSTALL.md#update-to-a-named-release).
+
+The installed upgrade tests use synthetic predecessors. [Operator replay](../docs/INSTALL-EVIDENCE.md#release-upgrades-from-real-tags) covers real release proofs and adopter baselines.
+
+## Architecture seams
+
+Fabraik's own facts live outside the manifest and outside `src/`: `scripts/lib/board-config.mjs` (board), the
+constants in `scripts/lib/doc-lint.mjs` (document lint policy), `package.json` (commands),
+`.github/workflows/tests.yml` (required check), the tail of `AGENTS.md`, this file, and the documents `docs/README.md`
+indexes.
+
+The optional gates under `scripts/gates/` are a seam a consumer may fill. This repository fills
+`scripts/gates/pre-commit` with `scripts/lib/factory-commit.mjs`, and `scripts/gates/pre-push-main` with
+`scripts/lib/docs-route.mjs`, all outside the manifest. A release's notes under `docs/releases/` take the pull request
+route although that gate admits them, as [the release step](../docs/INSTALL-RELEASE-REFERENCE.md#release-notes-template)
+says. Those notes are the release notes the one-pass admission under `resume`'s "6. Verify and review" reads: a change
+that touches only them takes one primary pass. There is no turn-end gate. The local commit gate records
+canonical fingerprints; [shared-files](skills/shared-files/SKILL.md#canonical-recording) owns staging, commit order and recovery.
+
+## Grounding
+
+Authorities: official Claude Code and Codex documentation for runtime behaviour; GitHub documentation for rulesets,
+Actions and Projects; the vendored upstream source and its licence for vendored skills; the private capture record
+referenced in [the extraction record](../docs/EXTRACTION-RECORD.md) for what the workflow must keep doing;
+`GLOSSARY.md` for terms.
+
+## Conventions
+
+| Convention | Fabraik |
+|---|---|
+| generated artifacts | The installed copy of each shared file and `.agents/factory-manifest.json`, derived from `src/` as Hard constraints in `AGENTS.md` says and committed with the `src/` change; the suite refuses a difference |
+| visual verification | The documentation rendering pilot uses the native preview at desktop and narrow widths, with changed interactions driven and current screenshots displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification) and [resume](skills/resume/SKILL.md#6-verify-and-review), including its accessibility review. No browser rule file is installed |
+| fixtures | None beyond the synthetic fixtures its tests build for themselves |
+| documentation routines | Active: the documentation sweep, its day-after triage and the weekly retro are each a cloud routine on the owner's account with a weekly schedule: the sweep on Monday, the triage on Tuesday and the retro on Friday, each at 10:07 UTC. The sweep and the triage share the environment `fabraik-doc-sweep`; the retro runs in `fabraik-weekly-retro`. Their manuals are `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` and `docs/WEEKLY-RETRO.md` |
+| before ready | None |
+
+On Claude Code a job worktree lives in the root checkout's gitignored `.claude/worktrees/`, created by `git worktree
+add`; on Codex it is the Codex-managed worktree or a sibling worktree beside the repository. A Fabraik job started
+from the home keeps its worktree at the home's `worktrees/fabraik/<job>` on Claude Code or at
+`projects/fabraik/.claude/worktrees/<job>` on Codex. Fabraik is the canonical repository and the only place a shared
+file is authored; each consumer records its installed release in its own manifest.

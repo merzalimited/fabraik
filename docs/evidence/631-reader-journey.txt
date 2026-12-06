@@ -1,0 +1,225 @@
+Card #631: After the fixes, an agent completes the journey again, doing the hands-on steps itself on the owner's desktop
+========================================================================================================================
+
+Private values have been redacted.
+
+Site: https://fabraik-docs.pages.dev, then the release site https://v0-12-0.fabraik-docs.pages.dev from step 8 on.
+Releases: v0.12.0 was installed first; the update then took the repository to v0.12.1.
+Throwaway repository: example-owner/reader-project (private), Actions minutes on example-owner. It is kept until the owner
+says to delete it, with the leftovers listed at the end of this file.
+Reader: the coordinating Claude Code session of this card (model claude-opus-5-5). It drove an ordinary terminal
+window (tmux session example-session) on its own desktop workspace of the owner's machine and a browser where the owner was signed
+in to the site and to GitHub. The interactive Claude Code session inside the throwaway repository ran in that terminal,
+so workspace trust, /hooks, the permission prompts and the installer's questions were the real prompts, answered there.
+Before step 1 the owner signed in once in the browser, when the reader asked; no other owner action was taken during
+the journey.
+
+Bias: the reader knows Fabraik. Every step where it leaned on knowledge the site does not give is named a finding.
+
+Results at a glance
+-------------------
+
+Leg                            | Steps     | Result
+-------------------------------+-----------+----------------------------------------------------------------------------
+1. Install the workflow        | 1 to 19   | Done. PR #1 merged. Three steps needed knowledge the site does not
+                               |           | give: step 8 (switching to the release's own site), step 14 (rerun of a
+                               |           | cancelled test run) and step 15 (ruleset commands from the newer main
+                               |           | site after GitHub asked for the owner's passkey).
+2. The first card (setup)      | 20 to 26  | Done. PR #3 merged 10:05:01Z; check exit 1 with only lag (v0.12.1 out).
+3. Update to v0.12.1           | 27 to 30  | Done. PR #5 merged 11:14:43Z; final check exit 0, all four healthy.
+                               |           | Step 28 needed a judgement the site does not equip a newcomer for.
+
+No assist was given by the owner or anyone else. The outside-knowledge steps above are findings, not assists.
+
+Hands-on steps (what the site said, what was done, what happened)
+-----------------------------------------------------------------
+
+Sign-in scope (step 3)
+  Site: run gh auth refresh --hostname github.com --scopes project; it "finishes once you complete the prompts".
+  Did: ran it.
+  Happened: a browser device sign-in started, printing a one-time code and copying it to the clipboard. The scope was
+  already granted, and approving that sign-in is the owner's own act, so the reader cancelled it with Ctrl-C.
+
+The installer's questions (step 7)
+  Site: the answer table on the getting-started page.
+  Did: answered claude, github, example-owner, personal, reader-project, create, yes, no (Greptile), yes (docs gate),
+  no (sweep), no (Herdr), no (user interface), starter, starter.
+  Happened: every question appeared in the table's order and wording; "created GitHub Project 15 under example-owner",
+  "installed: 455 files written", seven numbered next steps; exit 0.
+
+Rulesets before the first merge (step 15)
+  Site (v0.12.0): set up the two branch rulesets on main as the shared-files skill says under "What a repository
+  needs". That release's skill describes them but gives no commands or screen steps.
+  Did: the GitHub web screens, Settings > Rules > New branch ruleset, as a newcomer would.
+  Happened: on Create, GitHub opened "Confirm access" and asked for the owner's passkey. The reader cannot and must not
+  answer that, so it closed the dialog; nothing was saved (the rulesets API returned an empty list). It then ran the
+  two gh api commands the newer main site's shared-files skill gives: rulesets 27102662 "main: required checks" and
+  27102676 "main: no force-push or deletion", both active, exit 0.
+
+Workspace trust and /hooks (step 17)
+  Site: review the repository, accept workspace trust, then /hooks lists the active hooks.
+  Did: started claude --permission-mode auto in the repository, with no review of the repository first beyond what
+  the reader already knew of Fabraik.
+  Happened: the "Accessing workspace" prompt warned that the folder pre-approves 7 tool permissions (the board
+  script, board-move, board-add, merge-watch, gh pr ready, gh pr merge --auto --squash --delete-branch and git
+  worktree add under .claude/worktrees). Chose "Yes, I trust this folder"; the mode line read "auto mode on". /hooks
+  listed four project hooks (three on PreToolUse, one on Stop) plus the owner's own user hook. Claude Code showed no
+  separate hook-trust prompt.
+
+Merging the install (step 18)
+  Site: merge the pull request once test passes.
+  Did: clicked Merge pull request, then Confirm merge, on GitHub, with the default merge commit (the page names no
+  method).
+  Happened: merged.
+
+Permission prompts (steps 20 to 29)
+  Site: none named beyond auto mode.
+  Did: answered no permission prompt; none appeared.
+  Happened: at step 21 the git guard hook refused /resume's guard check, as designed, shown as "1 action not run". At
+  step 24 auto mode left three actions "not run" (its check had no usable answer), and the session reissued them one
+  by one.
+
+Journal
+-------
+
+Step 1. Start here. Followed "Ship your first Fabraik card" to the getting-started page. Finding: none.
+Step 2. Phase 1 tool versions and gh auth status: Node v26.13.0, git 2.56.0, gh 2.103.3, signed in as example-owner with
+the project scope. Exit 0. Finding: none.
+Step 3. Phase 1 gh auth refresh (hands-on, above). Finding: the page runs a browser sign-in unconditionally, does not
+say to skip it when the scope is already listed, and does not say it opens a device login and overwrites the
+clipboard. (#702)
+Step 4. Phase 1 clone v0.12.0 and describe: printed v0.12.0. Exit 0. Finding: none.
+Step 5. Phase 2 "create a private repository with a README": the page gives no command; used gh repo create
+example-owner/reader-project --private --add-readme. Exit 0. Finding: no command given. (#702)
+Step 6. Phase 2 clone as reader-project, switch to main, create install-fabraik. Exit 0. Finding: none.
+Step 7. Phase 2 init and its questions (hands-on, above). Init also printed an AGENTS.md size note, "Local
+documentation gate: installed." and "GitHub bypass readiness: unverified.", which the page does not mention. Exit 0.
+Finding: none; these lines are informational and needed no action.
+Step 8. The main site said init ends with eight steps and check needs no --from; v0.12.0 printed seven. The banner says
+the main site is newer than the release, but the page never tells a reader holding a tag to switch to that release's
+site; the mismatch shows only once init's output differs. Switched to the v0.12.0 site for the rest of the install.
+Finding: no pointer to the release's own site. (#702) The step count itself is fixed in v0.12.1.
+Step 9. Phase 2 check --from v0.12.0: six lines in the blanks category exactly as the page shows, drift healthy,
+lag 1 (v0.12.1), manual line. Exit 1, as the page says. Finding: init's step 7 names docs/README.md as a starter page
+and not AGENTS.md, while check and the page name AGENTS.md; fixed in v0.12.1 (#648), where init lists the pages check
+reports.
+Step 10. Phase 3 npm install, git add without tests.yml, commit 28a344f. Exit 0. npm printed an audit vulnerabilities
+notice, and the pre-commit hook printed 11 date-stamp lint warnings, all on the vendored
+supabase-postgres-best-practices skill. Finding: a newcomer's first install and commit warn about things they did not
+write, and the page does not say this is expected. (#702)
+Step 11. Phase 3 push: the pre-push hook ran lint and the suite (1915 tests, 0 failed, 18 skipped, about 57 s). Exit 0.
+Finding: none.
+Step 12. Phase 3 commit and push tests.yml alone, gh pr create --draft, gh pr ready. Exit 0. PR #1 opened and ready.
+Finding: none at this step.
+Step 13. Phase 3 "wait until it passes". Two test runs started at 08:58:20Z, one for the draft opening and one for
+ready. The workflow's concurrency group, which cancels the run in progress for the same pull request, cancelled the
+ready run (43187337107), which held the real suite; the draft run (43187337008) finished green without it. The test
+check showed failed after 2 s, with quality cancelled. Finding (stuck-level): following the page exactly leaves the
+required check failed, and the page gives no recovery. (#701)
+Step 14. Recovery, not on the page: gh run rerun 43187337107; the rerun ran the suite and test passed. Finding: as
+step 13; a newcomer has no way to know a rerun fixes it. (#701)
+Step 15. Phase 3 rulesets (hands-on, above). Findings: v0.12.0 gives no commands (fixed in v0.12.1); the web
+screens ask for the owner's passkey, which the site does not mention; and the screens' defaults leave out "up to date
+with main", which the commands set, so a reader using the screens gets a different ruleset. (#702)
+Step 16. Phase 3 auto-merge and labels. gh repo edit --enable-auto-merge printed "✓ Edited repository
+example-owner/reader-project", where the page says it prints nothing; allow_auto_merge read back true. Both labels
+created. Exit 0. Finding: the page's "prints nothing" is wrong for current gh. (#702)
+Step 17. Phase 3 workspace trust and /hooks (hands-on, above). Finding: the page does not say the trust prompt lists
+seven pre-approved permissions or what they are for. (#702)
+Step 18. Phase 3 merge on GitHub (hands-on, above). Finding: none beyond step 13.
+Step 19. Phase 4 git switch main, git pull --ff-only (main at 4266508), claude --permission-mode auto: no trust prompt
+again, auto mode on. Finding: none.
+Step 20. Phase 5 /to-issues for the starter documents: one card proposed, Workstream and granularity asked, as the
+page says. Approved; #2 filed in Backlog with its publish check passed. Finding: none.
+Step 21. /resume. The guard check reached the reader as "1 action not run · permission denied ... Blocked: git commit
+in the integration checkout" before "Guard is running". One-row table, recommendation and model, as the page says.
+Picked 1; job worktree job/2 entered. Finding: the first thing /resume shows a newcomer reads like an error. (#702)
+Step 22. The page said to type /fabraik-setup once the job starts; the session began setup by itself straight after
+the pick (an explorer, then four questions). Answered with the recommended options. Finding: the page's step was
+redundant; fixed on main ("normally begins setup by itself").
+Step 23. Drafts for six documents after about 14 min. Confirmed all six and kept the customer-owned scripts. A
+builder applied them; lint, documentation lint and the suite (1897 passed, 18 skipped) ran through the run log.
+Check ran without --from, because init recorded no release, so drift and lag were unavailable (exit 4, blanks
+healthy). Finding: init recorded no release; fixed in v0.12.1, which records it.
+Step 24. The review found seven points; the session asked to confirm six corrected wordings, then one more after a
+second scoped review. Confirmed. The session showed "6% until auto-compact". Finding: the setup card took about 55
+minutes, nearly filled one session's context and asked for two confirmation rounds the page does not mention. (#702)
+Step 25. Decision card with one accepted limit worth noting: a broken link in the shared workflow guide to a testing
+strategy anchor the starter page does not have. Answered yes. Pushed, PR #3 opened, marked ready 9 s later (no
+cancelled run this time), auto-merged 10:05:01Z. Closeout removed the worktree and the branch, deleting the remote
+branch itself. Finding: the broken link is in every fresh install. (#703)
+Step 26. "Check the merged install from a second terminal": git pull (already up to date), check --from v0.12.0:
+blanks and drift healthy, lag 1 (v0.12.1), manual line; exit 1, as the page says. First card shipped.
+Step 27. Update to a named release, as its own card. The v0.12.0 page did not say how to get the new release (fixed in
+v0.12.1); cloned v0.12.1 as in Phase 1. Fresh session, /to-issues proposed #4 as plan-first and sign-off, flagging that
+v0.12.1 is a prerelease with one release file while the page says the update checks "both release assets". Approved.
+/resume, picked 1: an architect plan (13 min), plan review, the update itself (exit 0, 47 paths), check exit 0 on the
+job head, the suite (1924 tests, 1905 passed, 19 skipped), a final review (four findings) and a security review
+(22 min). Finding: the update loads the installed and the new release, one asset each, so "both" is right but reads as
+two files per release, which misled the session. (#702)
+Step 28. The security review blocked for proof that the two trust rules v0.12.1 changes are caught when broken, and
+the session asked the reader to choose between breaking a shared file temporarily, citing the upstream pull requests
+(#662, #663), or accepting the gap. Chose citing upstream. Finding: a plain release update asks an adopter for proof
+only the canonical repository can give, and puts a choice to a newcomer that a newcomer cannot judge. (#704) The
+session also named two possible flaws in shared code: the commit hash pattern written twice in the product manager
+run script, which is true (#705); and no test pinning the edge of v0.12.1's rule that skips the approval read for a
+job settled at Awaiting push (#662). That second one was not verified here and no card is filed for it: it is a test
+edge of a guard, which by the owner's standing preference is noted and not carded.
+Step 29. Decision card with five accepted points. Answered yes. PR #5 merged 11:14:43Z. Closeout removed the worktree
+and branch and deleted the remote branch. Its activation steps checked out: /hooks lists block-unsafe-git under
+PreToolUse, and no settings file carries a closeout-cleanup allow rule. Finding: the update leg took about 70
+minutes and the session reached "8% until auto-compact". (#702, #704) The pull request's own body also records that
+the final reviewer once tried to get past the worktree guard by spelling a command name backwards; auto mode blocked
+it and nothing was written. Observation only: the guard held.
+Step 30. Final check with the v0.12.1 distribution and no --from: blanks, drift and lag healthy (lag 0), manual line;
+exit 0. The manifest records release v0.12.1. Journey complete.
+
+Findings, with the card that covers each
+----------------------------------------
+
+Checked against main at 5139a815. Fixed findings are listed with what fixed them and filed nowhere. One unverified
+possible flaw (step 28) is noted and not filed, as that step says.
+
+Finding                                             | Steps          | Card
+----------------------------------------------------+----------------+--------------------------------------------
+Draft then ready straight away cancels the real     | 13, 14         | #701
+test run; the required check fails, no recovery     |                |
+Sign-in refresh told unconditionally; device login  | 3              | #702
+and clipboard not mentioned                         |                |
+No command to create the repository                 | 5              | #702
+No pointer to the installed release's own site      | 8              | #702
+First-install audit notice and first-commit lint    | 10             | #702
+warnings not called expected                        |                |
+Web ruleset screens ask for a passkey; their        | 15             | #702
+defaults differ from the commands                   |                |
+"Prints nothing" is wrong for current gh            | 16             | #702
+The trust prompt's seven pre-approved permissions   | 17             | #702
+are not explained                                   |                |
+/resume's first output, the guard check, reads like | 21             | #702
+an error                                            |                |
+The starter testing strategy heading breaks the     | 25             | #703
+workflow guide's link in every fresh install        |                |
+"Both release assets" reads as two files per        | 27             | #702
+release                                             |                |
+Setup and update take about 55 and 70 minutes and   | 24, 29         | #702 (timing); #704 (update review)
+nearly fill a session; extra confirmation rounds    |                |
+A release update demands upstream proof from the    | 28             | #704
+adopter and asks a newcomer to choose               |                |
+Commit hash pattern written twice in shared code    | 28             | #705
+No test pins the edge of the approval-skip rule for | 28             | Not filed: a guard test edge, noted only
+a job settled at Awaiting push (not verified)       |                |
+Init's step count and starter list differ from the  | 8, 9           | Fixed in v0.12.1 (#648)
+main site                                           |                |
+Init records no release, so check needs --from      | 23             | Fixed in v0.12.1 (#648)
+/fabraik-setup told as a manual step                | 22             | Fixed on main
+The update page does not say how to get the new     | 27             | Fixed in v0.12.1
+release                                             |                |
+v0.12.0's ruleset step gives no commands            | 15             | Fixed in v0.12.1
+
+Leftovers
+---------
+
+Kept with the throwaway repository until the owner says to delete it; none is deleted by this file:
+- GitHub Project 15 "reader-project" under example-owner, which survives a repository delete.
+- The local folder ~/reader-project: the v0.12.0 and v0.12.1 release clones and reader-project.
+- The Claude Code project folders for reader-project and its job-4 worktree under ~/.claude/projects/.

@@ -1,0 +1,84 @@
+---
+description: What the Fabraik Queue panel shows and gathers, where its data comes from and its limits.
+---
+
+# The queue panel
+
+Fabraik Queue is the Herdr add-on's panel of the work waiting on you. This page explains what it shows and why, for when
+you read it or wonder why a card is missing. To install it, follow [Install the queue panel](INSTALL-QUEUE-PANEL.md).
+
+## What the panel shows
+
+The panel is the Inbox. The install adds an Inbox button beside Files in Herdr's tab bar. It switches the window to the
+`fabraik` layout it derives from your own. The Inbox then opens in the panel area beside Herdr's Files and Changes, which
+stay as they are. The Inbox reads Herdr's live agent list. Needs you shows blocked sessions and each working Codex session or Antigravity Coordinator
+with a verified pending question, with the waiting menu and its answers. The remaining working sessions appear under
+Running. Every entry has an Open button that takes you to its space, tab and pane. A blocked session with no queue menu
+reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
+`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It never reads the tracker and never runs on a timer.
+
+For a coordinated delivery, the job's Agents row shows **Open** in green or confirmed **Merged** in purple. Activate
+either label to open that pull request on GitHub. A waiting or stopped delivery shows the reason on the row or in
+the compact rail's tooltip. Activate the reason to see it in a Herdr notification. From the terminal pane, use Herdr's
+left pane navigation to reach Agents. There, press Up or Down to select a delivery control and Enter or Space to
+activate it. Press Escape to return to the pane.
+
+A deliver menu offers its Yes only where the saved queue holds the decision card of the version its job asked about.
+Where it holds none or an older one, the menu offers "No, put aside" and the control "Read it in Decisions". That
+control opens Decisions to make the read.
+
+Decisions, Floor and Board open over the window and close with Esc or Close. Each view's header shows when it read, as
+"Read at 14:02", with Refresh and Close. A view reads the tracker as it opens and at each press of Refresh. It
+reads it again when a card's sheet opens, and after an answer or a move made in it.
+
+Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "card 12, waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "wait time not recorded". A menu whose ask time cannot be read says "wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
+
+Each waiting card in Decisions also shows the agent that holds its card, Claude Code or Codex, as that agent's icon and name before the title. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown".
+
+The project line shows its Coordinator from Herdr's live layout. The
+coordinator status reads "Coordinator working", "Coordinator waiting on you",
+"Coordinator done", "Coordinator idle" or "Coordinator starting", or why there is none: "No Herdr space for this
+project", "No Coordinator tab in this project's space" or "Coordinator not running". Where Herdr cannot say, it reads
+"Coordinator state unread: <cause>". A Board shows its own project's problem lines and the lines that belong to the whole
+machine, never another project's. Where the read holds no board for the project, it says "No board read for this
+project".
+
+## What the panel gathers
+
+The `boards` list in the panel's `queue.json` cache holds an entry for each repository with a queue reader.
+
+- **Open cards.** Each open card on the board, in the order the board gives them. For each card the panel records its
+  column, which is the board's Status, and its place in that column. It also records its open blockers and the machine
+  and runtime of its newest claim. Last, it records the kind of item the card waits on, such as a merge or a question.
+  A Done card is left out.
+
+## Where it comes from
+
+- **The board.** The board read that each repository's collector, `scripts/owner-queue.mjs`, already makes for the queue.
+- **Card claims.** The newest comment on a card that begins with `Claim:`. It names the machine and runtime that took the
+  card.
+
+## Limits
+
+- **Unreadable is never left out or empty.** The panel records a repository's board as unreadable, with its cause, when the
+  board read fails. The same holds when a GitHub read lists no cards, or when a card's content does not resolve. No
+  partial list stands in for it.
+- **Unread details.** A card whose details were not read keeps its column, place and blockers. It records its cause in
+  place of its claim and what it waits on, so its claim is not known.
+- **Unnamed sources.** When a queue source such as worktrees fails, the board names that source. A card with no
+  named wait may still be waiting.
+- **Place in the column.** Only a GitHub board read that left no card out gives a card its place. Other trackers, and a
+  read that recovered omitted cards, give no place, and the board says why.
+- **Repositories without a queue reader.** A repository with no queue reader has no entry, and its problem line says
+  why.
+- **Logos.** Only a space on this machine shows its logo. A space on another machine keeps Herdr's letter tile, as does
+  a repository with no logo. The narrow rail keeps its index numbers. A change to a logo, a repository added through
+  `herdr-setup` or an upgrade of Herdr waits for the next run of `fabraik.mjs herdr`, which [the queue panel install
+  guide](INSTALL-QUEUE-PANEL.md) explains. That run derives the spaces list again.
+- **Size.** When the cache would be over one mebibyte (1 MiB), the panel's read limit, the panel records every board as too
+  large to show.
+
+## Where to go next
+
+- [Install the queue panel](INSTALL-QUEUE-PANEL.md) gives the install steps.
+- [The life of one change](../workflow/AI-WORKFLOW-job.md) follows one card from approval to a commit on main.

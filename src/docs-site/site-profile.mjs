@@ -1,0 +1,229 @@
+// The one reader of a repository's documentation-site profile: the site's name and address, its brand files, the documents
+// it renders and its sidebar. Workflow profiles also name the groups whose pages carry notes for agents.
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { validReleaseTag } from './releases.mjs';
+
+export const PROFILE_PATH = '.agents/docs-site.json';
+const PRODUCT_PROFILE_PATH = 'docs-site.json';
+
+const PRODUCT_KEYS = ['title', 'url', 'repository', 'brand', 'documents', 'sidebar'];
+const WORKFLOW_KEYS = [...PRODUCT_KEYS, 'agentsNoteGroups'];
+const ICON_RELS = ['icon', 'apple-touch-icon'];
+
+export function isProductSite(siteDir) {
+  const folder = path.basename(siteDir);
+  const prefix = 'fabraik-docs-';
+  return folder.startsWith(prefix) && validReleaseTag(folder.slice(prefix.length));
+}
+
+function profileRefusal(profilePath) {
+  return (field, reason) => {
+    throw new Error(`Cannot read ${profilePath}: ${field} ${reason}`);
+  };
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isText = (value) => typeof value === 'string' && value !== '';
+
+function checkKeys(refuse, value, field, keys, optional = []) {
+  if (!isObject(value)) refuse(field, 'is not an object');
+  const prefix = field === 'file' ? '' : `${field}.`;
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key) && !optional.includes(key)) refuse(`${prefix}${key}`, 'is not a key this file holds');
+  }
+  for (const key of keys) {
+    if (!Object.hasOwn(value, key)) refuse(`${prefix}${key}`, 'is missing');
+  }
+}
+
+// A relative folder of plain segments: no empty, `.` or `..` segment, no backslash and no leading slash.
+function checkFolder(refuse, value, field) {
+  if (!isText(value) || value.includes('\\') || value.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    refuse(field, 'is not a relative folder of plain segments such as assets/brand');
+  }
+}
+
+function checkFileName(refuse, value, field) {
+  if (!isText(value) || /[\\/]/.test(value) || value === '.' || value === '..') refuse(field, 'is not a plain file name');
+  if (/[#?]/.test(value)) refuse(field, 'is not a file name the site can serve (it holds # or ?)');
+}
+
+function checkGlob(refuse, value, field) {
+  if (!isText(value) || value.startsWith('/') || value.includes('\\') || value.split('/').includes('..')) {
+    refuse(field, 'is not a relative glob without a leading slash, backslash or .. segment');
+  }
+}
+
+function checkDistinctList(refuse, value, field, check) {
+  if (!Array.isArray(value)) refuse(field, 'is not a list');
+  value.forEach((entry, index) => check(entry, `${field}[${index}]`));
+  if (new Set(value).size !== value.length) refuse(field, 'names the same entry twice');
+}
+
+function checkUrl(refuse, value) {
+  /** @type {string | null} */
+  let origin = null;
+  try {
+    ({ origin } = new URL(value));
+  } catch {
+    // A value that is not a URL fails the comparison below like any other.
+  }
+  if (typeof value !== 'string' || !value.startsWith('https://') || origin !== value) {
+    refuse('url', 'is not an https origin such as https://docs.example.org, with no path, query or credentials');
+  }
+}
+
+function checkRepository(refuse, value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(value) || /\/\.\.?$/.test(value)) {
+    refuse('repository', 'is not an owner/name such as example-org/example');
+  }
+}
+
+function checkIcon(refuse, icon, field) {
+  checkKeys(refuse, icon, field, ['rel', 'file'], ['type', 'sizes']);
+  if (!ICON_RELS.includes(icon.rel)) refuse(`${field}.rel`, `is not ${ICON_RELS.join(' or ')}`);
+  checkFileName(refuse, icon.file, `${field}.file`);
+  if (icon.type !== undefined && !(typeof icon.type === 'string' && /^image\/[a-z0-9.+-]+$/.test(icon.type))) {
+    refuse(`${field}.type`, 'is not an image media type such as image/png');
+  }
+  if (icon.sizes !== undefined && !(typeof icon.sizes === 'string' && /^\d+x\d+$/.test(icon.sizes))) {
+    refuse(`${field}.sizes`, 'is not a size such as 32x32');
+  }
+}
+
+function checkBrand(refuse, brand) {
+  checkKeys(refuse, brand, 'brand', ['folder', 'logo', 'icons']);
+  checkFolder(refuse, brand.folder, 'brand.folder');
+  checkKeys(refuse, brand.logo, 'brand.logo', ['light', 'dark']);
+  checkFileName(refuse, brand.logo.light, 'brand.logo.light');
+  checkFileName(refuse, brand.logo.dark, 'brand.logo.dark');
+  if (!Array.isArray(brand.icons)) refuse('brand.icons', 'is not a list');
+  brand.icons.forEach((icon, index) => checkIcon(refuse, icon, `brand.icons[${index}]`));
+}
+
+// Calls `visit(item, field)` for each sidebar item that is an object, at any depth, and refuses an entry that is
+// neither a document id nor an item with a type. The generator checks the rest of its own items.
+function walkSidebar(refuse, items, field, visit) {
+  if (!Array.isArray(items)) refuse(field, 'is not a list');
+  items.forEach((item, index) => {
+    const at = `${field}[${index}]`;
+    if (typeof item === 'string') {
+      if (item === '') refuse(at, 'is an empty document id');
+      return;
+    }
+    if (!isObject(item) || !isText(item.type)) refuse(at, 'is neither a document id nor an item with a type');
+    visit(item, at);
+    if (item.type === 'category') walkSidebar(refuse, item.items, `${at}.items`, visit);
+  });
+}
+
+function checkSidebarItem(refuse, item, at) {
+  if (item.type !== 'releaseNotes' && item.type !== 'unplaced') return;
+  checkFolder(refuse, item.dirName, `${at}.dirName`);
+  if (item.type === 'unplaced' && !isText(item.label)) refuse(`${at}.label`, 'is not a non-empty string');
+}
+
+export function parseSiteProfile(text, { product = false } = {}) {
+  const refuse = profileRefusal(product ? PRODUCT_PROFILE_PATH : PROFILE_PATH);
+  let profile;
+  try {
+    profile = JSON.parse(text);
+  } catch (error) {
+    refuse('file', `is not JSON: ${/** @type {Error} */ (error).message}`);
+  }
+  if (!isObject(profile)) refuse('file', 'is not one JSON object');
+  checkKeys(refuse, profile, 'file', product ? PRODUCT_KEYS : WORKFLOW_KEYS);
+  if (!isText(profile.title)) refuse('title', 'is not a non-empty string');
+  checkUrl(refuse, profile.url);
+  checkRepository(refuse, profile.repository);
+  checkBrand(refuse, profile.brand);
+  if (Array.isArray(profile.documents) && profile.documents.length === 0) refuse('documents', 'is empty');
+  checkDistinctList(refuse, profile.documents, 'documents', (glob, field) => checkGlob(refuse, glob, field));
+  walkSidebar(refuse, profile.sidebar, 'sidebar', (item, at) => checkSidebarItem(refuse, item, at));
+  if (product) return profile;
+  const topLabels = profile.sidebar.filter((item) => isObject(item) && item.type === 'category').map((item) => item.label);
+  checkDistinctList(refuse, profile.agentsNoteGroups, 'agentsNoteGroups', (group, field) => {
+    if (!topLabels.includes(group)) refuse(field, 'is not the label of a top-level category of the sidebar');
+  });
+  return profile;
+}
+
+// The real path of `relative` under `realParent` when it exists as the kind `isKind` accepts and stays inside
+// `realParent` after links are followed, else null.
+function resolveInside(realParent, relative, isKind) {
+  try {
+    // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, containment of the profile file under the plain-resolved root
+    const real = realpathSync(path.join(realParent, relative));
+    const inside = path.relative(realParent, real);
+    if (inside === '' || inside.split(path.sep)[0] === '..' || path.isAbsolute(inside)) return null;
+    return isKind(statSync(real)) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+const isDirectory = (stats) => stats.isDirectory();
+const isFile = (stats) => stats.isFile();
+
+export function checkProductDocuments(root, matchedPaths) {
+  const refuse = profileRefusal(PRODUCT_PROFILE_PATH);
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, the root the profile containment check resolves under
+  const realRoot = realpathSync(root);
+  for (const matchedPath of matchedPaths) {
+    if (resolveInside(realRoot, matchedPath, isFile) === null) {
+      refuse('documents', `matched "${matchedPath}", which does not resolve to a regular file inside the product worktree`);
+    }
+  }
+}
+
+// The generator follows aliases when it copies the whole brand directory into public output.
+function checkProductBrandEntries(refuse, brandFolder, configuredFolder, relativeFolder = '') {
+  for (const entry of readdirSync(path.join(brandFolder, relativeFolder), { withFileTypes: true })) {
+    if (entry.isFile()) continue;
+    const relativeEntry = path.posix.join(relativeFolder, entry.name);
+    if (entry.isDirectory()) {
+      checkProductBrandEntries(refuse, brandFolder, configuredFolder, relativeEntry);
+    } else if (!entry.isSymbolicLink() || resolveInside(brandFolder, relativeEntry, isFile) === null) {
+      refuse('brand.folder', `contains a linked or special entry that cannot be published: ${configuredFolder}/${relativeEntry}`);
+    }
+  }
+}
+
+export function readSiteProfile(root, { product = false } = {}) {
+  const profilePath = product ? PRODUCT_PROFILE_PATH : PROFILE_PATH;
+  const refuse = profileRefusal(profilePath);
+  let text;
+  try {
+    text = readFileSync(path.join(root, profilePath), 'utf8');
+  } catch (error) {
+    refuse('file', `cannot be read (${/** @type {NodeJS.ErrnoException} */ (error).code})`);
+  }
+  const profile = parseSiteProfile(text, { product });
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, the root the profile containment check resolves under
+  const realRoot = realpathSync(root);
+
+  const brandFolder = resolveInside(realRoot, profile.brand.folder, isDirectory);
+  if (brandFolder === null) refuse('brand.folder', `is not a folder inside the repository: ${profile.brand.folder}`);
+  if (product) checkProductBrandEntries(refuse, brandFolder, profile.brand.folder);
+  const brandFiles = [
+    ['brand.logo.light', profile.brand.logo.light],
+    ['brand.logo.dark', profile.brand.logo.dark],
+    ...profile.brand.icons.map((icon, index) => [`brand.icons[${index}].file`, icon.file]),
+  ];
+  for (const [field, file] of brandFiles) {
+    if (resolveInside(brandFolder, file, isFile) === null) refuse(field, `is not a file inside ${profile.brand.folder}: ${file}`);
+  }
+
+  walkSidebar(refuse, profile.sidebar, 'sidebar', (item, at) => {
+    if ((item.type === 'releaseNotes' || item.type === 'unplaced') && resolveInside(realRoot, item.dirName, isDirectory) === null) {
+      refuse(`${at}.dirName`, `is not a folder inside the repository: ${item.dirName}`);
+    }
+  });
+  return profile;
+}
+
+// The root address of a brand file: its name encoded as one path segment, so a name such as mark 1.svg keeps its space as %20.
+export function brandHref(file) {
+  return `/${encodeURIComponent(file)}`;
+}

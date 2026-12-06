@@ -1,0 +1,21 @@
+# One job per fresh golden-disk copy; host authentication never enters the guest.
+[Unit]
+Description=Fabraik CI Windows machine: one job per fresh machine
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Environment=PATH=%h/.local/share/mise/shims:/usr/bin
+Environment=GH_PROMPT_DISABLED=1
+RuntimeDirectory=fabraik-ci-windows
+RuntimeDirectoryMode=0700
+TimeoutStartSec=infinity
+TimeoutStopSec=150
+ExecStartPre=-/usr/bin/docker rm --force fabraik-ci-windows
+ExecStartPre=/usr/bin/rm -f %t/fabraik-ci-windows/jit %t/fabraik-ci-windows/jit.new
+ExecStartPre=/usr/bin/docker run --rm --network none --volume %h/.local/share/fabraik-ci-windows:/data --entrypoint /bin/sh sha256:bbd29496d458242d704b03bf9712212d45ad858d5745bb24be1a7f9c85d97392 -c 'rm -rf /data/job && cp -a --reflink=always /data/golden /data/job'
+ExecStartPre=/usr/bin/sh -c 'umask 077; if timeout 60 gh api --method POST /repos/zaingulel/fabraik/actions/runners/generate-jitconfig -f "name=fabraik-laptop-windows-$$(cat /proc/sys/kernel/random/uuid)" -F runner_group_id=1 -f labels[]=self-hosted -f labels[]=Windows -f labels[]=X64 -f labels[]=fabraik-laptop-windows --jq ".encoded_jit_config | strings | select(length > 0)" > "$$RUNTIME_DIRECTORY/jit.new" && test -s "$$RUNTIME_DIRECTORY/jit.new" && mv "$$RUNTIME_DIRECTORY/jit.new" "$$RUNTIME_DIRECTORY/jit"; then :; else rm -f "$$RUNTIME_DIRECTORY/jit" "$$RUNTIME_DIRECTORY/jit.new"; exit 1; fi'
+ExecStart=/usr/bin/docker run --rm --cpus=4 --name fabraik-ci-windows --network fabraik-ci --device /dev/kvm --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID --cap-add NET_BIND_SERVICE --security-opt no-new-privileges --pids-limit 2048 --memory 10g --memory-swap 10g --env VERSION=11 --env RAM_SIZE=8G --env CPU_CORES=4 --env DISK_SIZE=64G --env NETWORK=passt --env MAC=02:FA:B0:00:02:09 --env UUID=89045be6-2fe9-4cbd-a9a5-93c61f9c0209 --volume %h/.local/share/fabraik-ci-windows/job:/storage --volume %t/fabraik-ci-windows:/shared:ro sha256:bbd29496d458242d704b03bf9712212d45ad858d5745bb24be1a7f9c85d97392
+ExecStop=-/usr/bin/docker stop -t 120 fabraik-ci-windows
+Restart=always
+RestartSec=10

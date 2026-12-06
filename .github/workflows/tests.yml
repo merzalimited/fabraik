@@ -1,0 +1,338 @@
+# The required `test` check covers ready pull requests and synthetic merge groups. Both check the
+# proposed merge result so the required check catches failures introduced by combining changes.
+# Windows is skipped when the base is main and every changed path is on the `reach` skip list.
+#
+# A draft runs only the two-second gate job under its control name (see `test` below), so
+# marking the pull request ready (or pushing to a ready pull request) is what starts the suite;
+# no label, admission job, or evidence marker is involved.
+name: tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+
+permissions:
+  contents: read
+# Measured restores saved less than uploads cost, so no job restores or saves a cache.
+cache-mode: none
+
+# Keep pull request runs separate from each synthetic merge group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'merge_group' && format('merge-group-{0}', github.sha) || format('pr-{0}', github.event.pull_request.number) }}
+  cancel-in-progress: true
+
+jobs:
+  # Which suites the change can reach, with validated Linux, Windows and macOS runner selections.
+  reach:
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    # Scope runner variables at scheduling and validation to same-repository pull requests on the private launch repository.
+    runs-on: &linux_test_runner >-
+      ${{ github.event_name == 'pull_request' && github.repository == 'zaingulel/fabraik' &&
+      github.event.repository.private == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.LINUX_TEST_RUNNER == 'laptop' &&
+      fromJSON('["self-hosted","Linux","X64","fabraik-laptop-linux"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    outputs:
+      hooks: ${{ steps.classify.outputs.hooks }}
+      windows: ${{ steps.classify.outputs.windows }}
+      site: ${{ steps.classify.outputs.site }}
+      windows_runner: ${{ steps.windows_runner.outputs.windows_runner }}
+      macos_runner: ${{ steps.macos_runner.outputs.macos_runner }}
+    steps:
+      - name: Validate the Linux runner selection
+        id: linux_runner
+        env:
+          LINUX_TEST_RUNNER: >-
+            ${{ github.event_name == 'pull_request' && github.repository == 'zaingulel/fabraik' &&
+            github.event.repository.private == true &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            vars.LINUX_TEST_RUNNER || '' }}
+        run: |
+          set -euo pipefail
+          case "${LINUX_TEST_RUNNER:-}" in
+            ''|[hH][oO][sS][tT][eE][dD]|[lL][aA][pP][tT][oO][pP]) ;;
+            *)
+              echo '::error::LINUX_TEST_RUNNER must be unset, hosted, or laptop.' >&2
+              exit 1
+              ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the base-to-head change set
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref || github.base_ref }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME:-}" == "merge_group" ]]; then
+            if [[ ! "${BASE_SHA:-}" =~ ^[[:xdigit:]]{40}$ || ! "${HEAD_SHA:-}" =~ ^[[:xdigit:]]{40}$ || ! "${MERGE_SHA:-}" =~ ^[[:xdigit:]]{40}$ ]]; then
+              echo '::error::Merge group requires valid base, head and workflow commit SHAs.' >&2
+              exit 1
+            fi
+            if [[ "${BASE_REF:-}" != "refs/heads/main" ]]; then
+              echo '::error::Merge group must target refs/heads/main.' >&2
+              exit 1
+            fi
+            # shellcheck disable=SC2055 # Both dynamic values must match the event head.
+            if [[ "$HEAD_SHA" != "$MERGE_SHA" || "$HEAD_SHA" != "$(git rev-parse HEAD)" ]]; then
+              echo '::error::Merge group head must match the workflow SHA and checked-out commit.' >&2
+              exit 1
+            fi
+            if [[ "$(git cat-file -t "$BASE_SHA" 2>/dev/null)" != "commit" ]]; then
+              echo '::error::Merge group base commit is unavailable in the checkout.' >&2
+              exit 1
+            fi
+            if [[ "${BASE_SHA,,}" == "$HEAD_SHA" ]] || ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+              echo '::error::Merge group base must be a strict ancestor of the checked-out commit to classify changed paths.' >&2
+              exit 1
+            fi
+            BASE_REF=main
+          fi
+          # core.quotePath=false: a path with a non-ASCII byte is otherwise printed C-quoted with a
+          # leading double quote, which the anchored pattern below would never match.
+          # --no-renames: rename detection lists only the new path, hiding the path a file left.
+          changed=$(git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA")
+          printf '%s\n' "$changed"
+          hooks=false
+          if grep -qE '^(\.codex/hooks/|\.codex/hooks\.json$|\.claude/hooks/|\.claude/settings\.json$|\.claude/templates/|\.agents/templates/|\.githooks/|scripts/lib/|scripts/gates/|scripts/run-log\.mjs$|scripts/child-dispatch-archive\.mjs$|\.gitattributes$|\.github/workflows/tests\.yml$)' <<<"$changed"; then
+            hooks=true
+          fi
+          echo "hooks=$hooks" >> "$GITHUB_OUTPUT"
+          echo "hooks=$hooks"
+          windows=true
+          status=0
+          grep -qvE '^(README\.md$|GLOSSARY\.md$|docs/(CODING-STANDARDS|DESIGN-SYSTEM|EXTRACTION-RECORD|HTML-RENDERING|INSTALL|ISSUE-TRACKER|LOCAL-CI|README|RELEASE-NOTES-TEMPLATE|TESTING-STRATEGY)\.md$|\.agents/REPOSITORY\.md$|\.github/ci-runner/macos/(lifecycle\.sh|provision\.sh|run-macos\.sh|com\.fabraik\.ci-macos\.plist)$|\.github/ci-runner/run-linux\.sh$|\.github/ci-runner/fabraik-ci-linux\.service$)' <<<"$changed" || status=$?
+          # 1 means every path matched; 0, or a grep error, keeps Windows on. A base other than main also
+          # keeps it on, because changing a pull request's base starts no new run: a skip decided against
+          # another base would otherwise carry over to main.
+          if [ "$status" -eq 1 ] && [ "$BASE_REF" = "main" ]; then windows=false; fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows"
+          # Against the merge result quality checks, through pathspecs so no quoted path display can hide a site file.
+          site=true
+          if [ "$BASE_REF" = "main" ]; then
+            status=0
+            git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- docs-site tsconfig.json tsconfig.site.json package.json package-lock.json npm-shrinkwrap.json .npmrc .github/workflows/tests.yml || status=$?
+            # 0 means no site input changed; 1 (a change) or an error keeps the site check on.
+            if [ "$status" -eq 0 ]; then site=false; fi
+          fi
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          echo "site=$site"
+      - name: Select the native Windows runner
+        id: windows_runner
+        env:
+          WINDOWS_TEST_RUNNER: >-
+            ${{ github.event_name == 'pull_request' && github.repository == 'zaingulel/fabraik' &&
+            github.event.repository.private == true &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            vars.WINDOWS_TEST_RUNNER || '' }}
+        run: |
+          set -euo pipefail
+          case "${WINDOWS_TEST_RUNNER:-}" in
+            ''|hosted) runner='["windows-latest"]' ;;
+            laptop) runner='["self-hosted","Windows","X64","fabraik-laptop-windows"]' ;;
+            *)
+              echo '::error::WINDOWS_TEST_RUNNER must be unset, hosted, or laptop.' >&2
+              exit 1
+              ;;
+          esac
+          echo "windows_runner=$runner" >> "$GITHUB_OUTPUT"
+      - name: Select the native macOS runner
+        id: macos_runner
+        env:
+          MACOS_TEST_RUNNER: >-
+            ${{ github.event_name == 'pull_request' && github.repository == 'zaingulel/fabraik' &&
+            github.event.repository.private == true &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            vars.MACOS_TEST_RUNNER || '' }}
+        run: |
+          set -euo pipefail
+          case "${MACOS_TEST_RUNNER:-}" in
+            ''|hosted) runner='["macos-latest"]' ;;
+            mac) runner='["self-hosted","macOS","ARM64","fabraik-mac-macos"]' ;;
+            *)
+              echo '::error::MACOS_TEST_RUNNER must be unset, hosted, or mac.' >&2
+              exit 1
+              ;;
+          esac
+          echo "macos_runner=$runner" >> "$GITHUB_OUTPUT"
+
+  quality:
+    needs: reach
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    runs-on: *linux_test_runner
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - run: npm ci
+      - run: npm run lint
+      - name: Install verified jq for local quality
+        if: runner.environment == 'self-hosted'
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -u
+          jq_dir=$(mktemp -d "$RUNNER_TEMP/fabraik-jq.XXXXXX")
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 60 --output "$jq_dir/jq" https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
+          printf '%s  %s\n' 'b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f' "$jq_dir/jq" | sha256sum --check --status
+          chmod 700 "$jq_dir/jq"
+          printf '%s\n' "$jq_dir" >> "$GITHUB_PATH"
+      - run: node scripts/run-log.mjs suite scripts -- npm run test:scripts
+        env:
+          RUN_LOG_TEMP: strict
+      - name: Report the skipped site type check
+        if: needs.reach.outputs.site == 'false'
+        run: 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."'
+      # After the script suite: site packages would start its site-build tests, which skip without them.
+      - if: needs.reach.outputs.site != 'false'
+        run: npm ci --ignore-scripts --prefix docs-site
+      - if: needs.reach.outputs.site != 'false'
+        run: npm run lint:site
+
+  installed_factory:
+    needs: reach
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: *linux_test_runner
+          - platform: macos
+            runner: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - &installed_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-tags: true
+          persist-credentials: false
+      - &installed_node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - &installed_suite
+        run: node scripts/run-log.mjs suite installed -- npm run test:installed
+        env:
+          RUN_LOG_TEMP: strict
+      - name: Run the static checks
+        if: ${{ !cancelled() && matrix.platform == 'macos' }}
+        run: node scripts/static-checks.mjs
+
+  # Its own job, not a matrix leg, because a job `if` cannot read `matrix` and the gate cannot see one
+  # leg's result. A skipped job starts no runner and reports `skipped` to the gate.
+  installed_windows:
+    needs: reach
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false'
+    runs-on: ${{ fromJSON(needs.reach.outputs.windows_runner) }}
+    timeout-minutes: 30
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      FABRAIK_REQUIRE_8DOT3: '1'
+    steps:
+      - *installed_checkout
+      - *installed_node
+      # Hosted Windows reaches its temporary folder through an 8.3 short name and the laptop guest's `ci` account
+      # does not, so every run routes TEMP and TMP through one; a volume that makes none fails here.
+      - name: Route the temporary folder through an 8.3 short name
+        id: short_temp
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $probe = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "fabraik-short-temp-$([guid]::NewGuid().ToString('N'))")
+          $folder = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($probe.FullName)
+          if ($folder.ShortName -eq $probe.Name) {
+            Write-Output "::error::The volume holding $($probe.FullName) gave it no 8.3 short name; see docs/LOCAL-CI.md#install-and-seal-one-fabraik-machine."
+            exit 1
+          }
+          Write-Output "TEMP and TMP now $($folder.ShortPath) (long path $($probe.FullName))"
+          "TEMP=$($folder.ShortPath)" >> $env:GITHUB_ENV
+          "TMP=$($folder.ShortPath)" >> $env:GITHUB_ENV
+      - *installed_suite
+      # The hooks must run on native Windows (Codex under PowerShell, Claude under Git Bash), which no
+      # macOS or Linux job observes, so this runs when the change can reach the hooks. A hook test that
+      # reads a repository path outside the hooks pattern extends the pattern.
+      # Hook test files the existing-manual profile receives are not listed here: they run in its
+      # installed child suite above, with the same capability skips, when that suite runs.
+      # scripts/lib/ci-gate.test.mjs holds each Windows hook test file to one of the two.
+      # The child dispatch hook test rides here: the other jobs can only imitate a platform without the
+      # owner and mode checks the archive needs. Here those checks are really absent, so this run shows
+      # the handoff guard keeps its answer and stores nothing on native Windows.
+      # `!cancelled()` keeps the hook result visible when the installed suite fails. The
+      # short-path step's success keeps every test on the short temporary path.
+      - name: Run the hook tests
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' }}
+        env:
+          RUN_LOG_TEMP: strict
+        run: >-
+          node scripts/run-log.mjs hook tests -- node --test
+          scripts/lib/child-dispatch-hook.test.mjs
+          scripts/lib/docs-route.test.mjs
+      # PSScriptAnalyzer runs only here; two steps because the step wrapper reports only the last command's exit.
+      - name: Run the static checks
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        run: node scripts/static-checks.mjs
+      - name: Run the static-check tests
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        run: node --test scripts/lib/static-checks.test.mjs
+      - name: Run the cap lock tests
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        env:
+          RUN_LOG_TEMP: strict
+        run: >-
+          node scripts/run-log.mjs cap lock -- node --test --test-name-pattern="^cap lock: "
+          scripts/lib/coordinator.test.mjs
+      - name: Run the short-name tests
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        env:
+          RUN_LOG_TEMP: strict
+        run: >-
+          node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: "
+          scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs
+
+  # Branch protection requires the stable `test` check. It passes only when reach, quality and
+  # every installed_factory leg succeeded and installed_windows either succeeded or, with `reach`
+  # saying Windows was not reached, was skipped; that job's hook step runs exactly when `reach`
+  # says the change can touch the hooks, so a failing hook suite fails that job. GitHub reports
+  # a SKIPPED required job as success, so this job never skips: on a draft it runs under the name
+  # `ci-control-no-test`, emitting no check named `test` at all, and `always()` keeps a
+  # cancelled or failed dependency from turning into a skip.
+  test:
+    name: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && 'test' || 'ci-control-no-test' }}
+    needs: [reach, quality, installed_factory, installed_windows]
+    if: ${{ always() }}
+    runs-on: *linux_test_runner
+    timeout-minutes: 2
+    steps:
+      - name: Record a draft event without exposing the required check
+        if: github.event.pull_request.draft == true
+        run: echo "Draft pull request; no suite runs and no check named test is emitted."
+      - name: Confirm every CI lane passed
+        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+        env:
+          REACH: ${{ needs.reach.result }}
+          QUALITY: ${{ needs.quality.result }}
+          INSTALLED_FACTORY: ${{ needs.installed_factory.result }}
+          INSTALLED_WINDOWS: ${{ needs.installed_windows.result }}
+          WINDOWS_REACHED: ${{ needs.reach.outputs.windows }}
+        run: |
+          echo "reach=$REACH quality=$QUALITY installed_factory=$INSTALLED_FACTORY installed_windows=$INSTALLED_WINDOWS windows_reached=$WINDOWS_REACHED"
+          if [[ "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
+          [[ "$REACH" == "success" && "$QUALITY" == "success" && "$INSTALLED_FACTORY" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS" == "success" ) || ( "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS" == "skipped" ) ) ]]

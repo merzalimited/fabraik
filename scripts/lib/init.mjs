@@ -1,0 +1,955 @@
+// init.mjs — what `fabraik init` reads before it installs the workflow into a customer repository, and the writes it
+// plans from what it read, and the order it does all of it in.
+//
+// proveSource(source): the manifest of the copy being installed from, once every file it lists holds the bytes it
+// records. A copy that differs from its own manifest installs nothing.
+// readConfiguredBoard(target, board): the board a target is already configured for, or undefined where it holds no
+// board configuration. The file is read as text and never imported or run: a file of the target is the customer's, and
+// no code of the target runs here. For a non-GitHub tracker, only the exact text this command
+// writes for it is recognised.
+// preflight({ source, manifest, target, answers, env }): { refusals, state }. It reads and never writes, loads no file
+// of the target as code and invokes none of its hooks (git reads the target's own configuration, as any git command
+// does), and collects every refusal, so one run shows them all; the one exception is a path the ignore rules of the
+// target hide, a document the answers link included, which is judged only where nothing else refused. `state` carries
+// `manualBytes`, the size of the manual the install would leave; `configuredBoard`, what readConfiguredBoard returned;
+// `sharedWrites`, the manifest entries of the shared files the target lacks, which renderInstall writes without
+// judging the target again; `hooksPath`, the hooks path in effect, or undefined where none is; and
+// `directDocsGateHeld` and `directDocsHelperHeld`, whether each customer path held a regular file; and
+// `codexConfig`, its held text, rendered data and normalization flag for a selected Codex runtime.
+// That config is decoded and parsed using the distribution parser before any external mutation.
+// renderInstall({ source, manifest, target, answers, board, state, release }): { writes, kept }, for a target the
+// preflight accepted. `writes` are { path, data } in the order to write them, a shared file also carrying the `mode`
+// its manifest entry gives it, the customer gate carrying executable mode 0755, and a manifest written where none is
+// recording `release`, the proven release metadata, where one is given. Existing customer files are preserved except
+// the manual's shared section, package.json and ignore additions, and the owner Codex configuration merge.
+// If a retained helper changed or disappeared since preflight, renderInstall throws an incomplete-install error
+// before planning the default gate. Only a regular file counts as
+// existing: a write is still planned where something else stands, which can only have appeared since the preflight,
+// and that write fails in applyInstall. `kept` holds one line for each existing file or
+// package.json key that differs from what this command writes, and an existing gate when the default is declined.
+// applyInstall({ target, manifest, writes, state, env }): puts `writes` on disk in order, turns the hooks on where no
+// hooks path is in effect, records the modes of shared files and the customer gate written, and requires
+// the installed manifest check to find nothing. A path where a symlink stands is refused, since a write would follow
+// it. Anything else throws an error whose `incomplete` is true, carrying `written`, the paths put on disk, and
+// `differences`, what the installed check still finds.
+// modeAdvice(paths): the one refusal for executable files whose mode a checkout that takes no mode from the disk has
+// not recorded yet.
+// runInit({ source, target, readAnswers, exec, log, env }): the exit code, and the one place the order of work is
+// written: the target and the copy are judged, `readAnswers` is awaited for the validated answers, the preflight runs,
+// for a target with no manifest the copy's release is proven, the board is verified or created (other trackers have no
+// GitHub Project), and only then is anything written. A copy at one release tag must load as that published release
+// with the same manifest entries, and its manifest then records that release; a copy at several refuses; a copy at
+// none, or not the top folder of its own git work tree, records none and says so. Every line for the customer goes to
+// `log` and every GitHub call through `exec`. 0 is an install, 1 a refusal with nothing written, 2 answers that could
+// not be read, 3 a target already installed, with nothing written, and 4 an incomplete run: a board whose creation
+// failed or was not confirmed, an install that stopped part way, or any failure after this run created a board, which
+// then ends on a line giving the project number to run again with. An install ends on the numbered steps left to the
+// customer, which follow what was kept and list the starter pages the target still holds blank (the ones `fabraik check`
+// reports, a kept page included).
+//
+// A refusal is a sentence saying what to change; proveSource and readConfiguredBoard throw theirs. preflight and
+// applyInstall make their git calls with the `env` they are handed (default process.env). runInit hands them, and
+// uses itself, the environment it was handed without the repository-scoped variables git lists (GIT_DIR,
+// GIT_INDEX_FILE and the rest), so a variable its caller exported never points a call at another repository; it is
+// the rule gitEnvironment (factory-sync.mjs) applies to process.env.
+
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { MANIFEST_PATH, entryState, honoursFileModes, readManifest, recordIndexModes, regionText, verifyManifest } from './factory-sync.mjs';
+import {
+  FORMAT_DOCUMENTS, FORMAT_PAGES, manualTail, noInterfacePage, pointerPage, starterCodingStandards, starterDesignSystem,
+  starterGlossary, starterIndex, starterPages, starterProfile, starterTestingStrategy, starterTracker, STARTER_MARKER,
+} from './init-documents.mjs';
+import { createBoard, verifyBoard } from './init-board.mjs';
+import { loadRelease, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
+import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS } from './board-config.mjs';
+import { DIRECT_DOCS_DISCLOSURE } from './init-answers.mjs';
+import { sameWindowsDirectory } from './init-paths.mjs';
+import { insertSharedRegion, manualTailProblem } from './init-manual.mjs';
+import { MANUAL_LIMIT, profileShapeProblem } from './repository-shape.mjs';
+import {
+  ATTRIBUTES_LINE, BROWSER_RULES, CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, STARTER_WORKFLOW, boardConfigParts, mergeCodexCompaction, mergeIgnore,
+  mergePackage, starterBoardConfig, starterBrowserRule, starterDirectDocsGate, starterIgnore, starterPackage, starterSettings,
+} from './init-project-files.mjs';
+import { featureSummary } from './init-features.mjs';
+import { SETTINGS_PATH, checkContained, isRecord, kindOf, leftOutCause, readSettingsFile, readSettingsHeader, treeSettings } from './runtimes.mjs';
+import { parseSettings } from './seat-settings.mjs';
+
+/** @typedef {Error & { identityTemp?: string, declined?: boolean, incomplete?: boolean }} InstallError */
+
+const MANUAL = 'AGENTS.md';
+const CLAUDE_FILE = 'CLAUDE.md';
+const PROFILE_PATH = '.agents/REPOSITORY.md';
+const GLOSSARY_PATH = 'GLOSSARY.md';
+const INDEX_PATH = 'docs/README.md';
+const TRACKER_PATH = 'docs/ISSUE-TRACKER.md';
+const BOARD_CONFIG_PATH = 'scripts/lib/board-config.mjs';
+const PACKAGE_PATH = 'package.json';
+const WORKFLOW_PATH = '.github/workflows/tests.yml';
+const IGNORE_PATH = '.gitignore';
+const ATTRIBUTES_PATH = '.gitattributes';
+const DIRECT_DOCS_GATE = 'scripts/gates/pre-push-main';
+const DIRECT_DOCS_HELPER = 'scripts/lib/docs-route.mjs';
+const DIRECT_DOCS_SOURCE = 'scripts/lib/init-docs-route.mjs';
+const CUSTOMER_GATE_ENTRY = { path: DIRECT_DOCS_GATE, executable: true };
+const BROWSER_RULE_PATH = '.codex/rules/playwright.rules';
+export const CARRIED_PATHS = ['scripts/doc-lint.mjs', 'scripts/lib/doc-lint.mjs', 'scripts/lib/doc-lint.test.mjs', 'scripts/lib/lint-config.mjs'];
+
+// The three documents an answer may link instead of taking the starter; `path` is where the workflow reads each.
+const STANDARDS = [
+  { key: 'codingStandards', path: 'docs/CODING-STANDARDS.md', title: 'Coding standards', starter: starterCodingStandards },
+  { key: 'testingStrategy', path: 'docs/TESTING-STRATEGY.md', title: 'Testing strategy', starter: starterTestingStrategy },
+  { key: 'designSystem', path: 'docs/DESIGN-SYSTEM.md', title: 'Design system', starter: starterDesignSystem },
+];
+const DESIGN_SYSTEM_PATH = STANDARDS[2].path;
+const STARTER = 'starter';
+
+// Customer copies of Fabraik's own two manuals: a repair to either manual is judged for its template in the same job.
+const SWEEP_TEMPLATES = [{ path: 'docs/DOC-SWEEP.md', template: 'scripts/lib/init-doc-sweep.md' }, { path: 'docs/SWEEP-TRIAGE.md', template: 'scripts/lib/init-sweep-triage.md' }];
+// The documents written only where the answers turn the documentation sweep on.
+const SWEEP_DOCUMENTS = [...SWEEP_TEMPLATES.map(({ path }) => path), ...FORMAT_PAGES];
+
+export const CUSTOMER_PATHS = [
+  PROFILE_PATH, GLOSSARY_PATH, INDEX_PATH, ...STANDARDS.map((document) => document.path), TRACKER_PATH, BOARD_CONFIG_PATH, PACKAGE_PATH,
+  WORKFLOW_PATH, IGNORE_PATH, ATTRIBUTES_PATH, BROWSER_RULE_PATH, CODEX_CONFIG_PATH, DIRECT_DOCS_GATE, DIRECT_DOCS_HELPER, ...SWEEP_DOCUMENTS,
+];
+
+const PROJECT_NUMBER = /^[1-9]\d*$/;
+const OWNER_KINDS = { user: 'a personal account', organization: 'an organisation' };
+const CODE_FILE = /\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx)$/;
+const HOOKS_KEY = 'core.hooksPath';
+const HOOKS_PATH = '.githooks';
+
+// Only the bytes are held to the manifest. Whether a file is executable is the manifest entry's to say, never the
+// disk's, so a copy on a file system that keeps no modes still proves.
+export function proveSource(source) {
+  const manifest = readManifest(source);
+  const differing = manifest.entries.flatMap((entry) => {
+    const { value, problem } = entryState(source, entry, null);
+    return value === entry.sha256 ? [] : [`${entry.path} (${problem ?? 'changed'})`];
+  });
+  if (differing.length > 0) {
+    throw new Error(`This copy of the workflow differs from its own manifest, ${MANIFEST_PATH}, so nothing was installed from it: ${differing.join(', ')}. Take a fresh copy and run again.`);
+  }
+  return manifest;
+}
+
+export function readConfiguredBoard(target, board) {
+  const { owner, ownerType, repository } = board;
+  const full = join(target, BOARD_CONFIG_PATH);
+  if (!existsSync(full)) return undefined;
+  const text = readFileSync(full, 'utf8');
+  if (board.tracker !== undefined) {
+    if (text !== starterBoardConfig(board)) {
+      const tracker = board.tracker === 'linear' ? `the linear tracker for the team ${board.team}` : board.tracker === 'jira' ? `the Jira tracker for project ${board.jira.project} at ${board.jira.site}` : board.tracker === 'azure' ? `the Azure tracker for project ${board.azure.project} in ${board.azure.organization}` : 'the markdown tracker';
+      throw new Error(`${BOARD_CONFIG_PATH}: the repository already holds a board configuration this command did not write for ${owner}/${repository} as ${OWNER_KINDS[ownerType]} on ${tracker}. Nothing was run and nothing was written. Move the file aside and run again.`);
+    }
+    return { ...board };
+  }
+  const { before, after } = boardConfigParts({ owner, ownerType, repository });
+  const digits = text.startsWith(before) && text.endsWith(after) ? text.slice(before.length, text.length - after.length) : '';
+  const project = Number(digits);
+  if (PROJECT_NUMBER.test(digits) && Number.isSafeInteger(project)) return { owner, ownerType, repository, project };
+  try {
+    const projectLine = text.startsWith(before) ? text.slice(before.length).split('\n')[0] : '';
+    const configuredDigits = projectLine.endsWith(';') ? projectLine.slice(0, -1) : '';
+    const configuredProject = Number(configuredDigits);
+    if (!PROJECT_NUMBER.test(configuredDigits) || !Number.isSafeInteger(configuredProject)) {
+      throw new Error('the file does not match the supported generated header, identity and project-number format');
+    }
+    const exports = { routingField: 'ROUTING_FIELD', routingOptions: 'ROUTING_OPTIONS', parkedLane: 'PARKED_LANE', kindLabels: 'KIND_LABELS' };
+    const lines = text.split('\n');
+    const configuration = Object.fromEntries(Object.entries(exports).map(([key, name]) => {
+      const prefix = `export const ${name} = `;
+      const matches = lines.filter((line) => line.startsWith(prefix));
+      if (matches.length !== 1 || !matches[0].endsWith(';')) throw new Error(`expected one complete ${name} export line`);
+      return [key, JSON.parse(matches[0].slice(prefix.length, -1))];
+    }));
+    const { routingField, routingOptions, parkedLane, kindLabels } = configuration;
+    if (!(routingField === null && isDeepStrictEqual(routingOptions, []))
+      && !(routingField === ROUTING_FIELD && isDeepStrictEqual(routingOptions, ROUTING_OPTIONS))) {
+      throw new Error('ROUTING_FIELD and ROUTING_OPTIONS must be the canonical pair or null and []');
+    }
+    const exactKeys = (value, keys) => isRecord(value) && isDeepStrictEqual(Object.keys(value).sort(), [...keys].sort());
+    // eslint-disable-next-line no-control-regex -- Profile names must reject control characters before rendering literal slots.
+    const name = (value) => typeof value === 'string' && value !== '' && value.trim() === value && !/[\x00-\x1f\x7f-\x9f"\\]/.test(value);
+    if (parkedLane !== null && (!exactKeys(parkedLane, ['field', 'option']) || !Object.values(parkedLane).every(name)
+      || parkedLane.field === 'Status' || parkedLane.field === routingField)) {
+      throw new Error('PARKED_LANE must be null or a valid field/option pair distinct from Status and routing');
+    }
+    if (!exactKeys(kindLabels, Object.keys(KIND_LABELS)) || !Object.values(kindLabels).every(name)
+      || new Set(Object.values(kindLabels)).size !== Object.keys(KIND_LABELS).length) {
+      throw new Error('KIND_LABELS must map exactly the supported kind keys to unique valid label names');
+    }
+    if (text !== starterBoardConfig({ ...board, project: configuredProject }, configuration)) {
+      throw new Error('the bytes differ from the supported generated format');
+    }
+    return { owner, ownerType, repository, project: configuredProject, configuration };
+  } catch (cause) {
+    throw new Error(`${BOARD_CONFIG_PATH}: the repository already holds a board configuration this command did not write for ${owner}/${repository} as ${OWNER_KINDS[ownerType]}: ${/** @type {Error} */ (cause).message}. Nothing was run and nothing was written. Use the supported generated format with the correct identity and configuration, or use this alternative: Move the file aside and run again naming its project number.`, { cause });
+  }
+}
+
+export function modeAdvice(paths) {
+  return `These files hold the bytes of this install and are not recorded as executable: ${paths.join(', ')}. This checkout takes no file mode from the disk (core.fileMode is false). Record their mode, which stages them and changes no byte of them, then run again: git update-index --add --chmod=+x -- ${paths.map((path) => `"${path}"`).join(' ')}`;
+}
+
+const sharedEntries = (manifest) => manifest.entries.filter((entry) => !('region' in entry));
+
+// Only a regular file counts as held. The preflight refuses anything else at a path this command keeps or writes, so
+// something else found there later appeared after it: its write is planned, and fails when it is made.
+const holdsFile = (root, path) => lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
+
+const textAt = (root, path) => (holdsFile(root, path) ? readFileSync(join(root, path), 'utf8') : undefined);
+
+const sourcePackage = (source) => JSON.parse(readFileSync(join(source, PACKAGE_PATH), 'utf8'));
+
+const writesBrowserRule = (answers) => answers.webInterface && answers.runtimes.includes('codex');
+
+// What this command writes at the fixed path of a standards document: nothing where the answer is that path itself,
+// since the document already sits where the workflow reads it. No design system answer means no user interface.
+function documentText({ key, path, title, starter }, answers) {
+  const answer = answers[key];
+  if (answer === undefined) return noInterfacePage();
+  if (answer === STARTER) return starter();
+  return answer === path ? undefined : pointerPage(title, path, answer);
+}
+
+const sharedSection = (source) => regionText(readFileSync(join(source, MANUAL), 'utf8'), MANUAL);
+
+// The manual the install would leave, with the text the target holds now, returned as `held`: the one read the manual
+// is merged from, so a write is held against the text it was built from.
+function plannedManual(source, target, answers) {
+  const held = textAt(target, MANUAL);
+  return { ...insertSharedRegion(held, sharedSection(source), manualTail(answers), answers.board.repository), held };
+}
+
+// The paths the answers name as documents the target already holds.
+const linkedDocuments = (answers) => STANDARDS.map(({ key }) => answers[key]).filter((answer) => answer !== undefined && answer !== STARTER);
+
+// Steps 1 and 2: the paths nothing later may read or plan a write at. A parent folder that is a link would take a
+// write away from its path, possibly outside the repository; verifyManifest reports a shared file beneath one as
+// missing, which would plan that write. A link standing at the path itself would do the same to a file written
+// there, and verifyManifest refuses one at a shared path. A sweep-off install judges nothing at the sweep documents;
+// a Claude-only install does not inspect the owner Codex config.
+function blockedPaths(target, manifest, answers, refusals) {
+  const blocked = new Set();
+  const customerPaths = CUSTOMER_PATHS.filter((path) =>
+    (answers.docSweep || !SWEEP_DOCUMENTS.includes(path)) && (path !== CODEX_CONFIG_PATH || answers.runtimes.includes('codex')));
+  const writable = [...sharedEntries(manifest).map((entry) => entry.path), MANUAL, MANIFEST_PATH, SETTINGS_PATH, ...CARRIED_PATHS, ...customerPaths];
+  for (const path of new Set([...writable, ...linkedDocuments(answers)])) {
+    try {
+      checkContained(target, path);
+    } catch {
+      blocked.add(path);
+      const advice = path === CODEX_CONFIG_PATH ? 'Replace the linked or non-directory parent with a real folder' : 'Put a real folder there';
+      refusals.push(`${path}: a parent folder of this path is a link or a file, so nothing is read or written there. ${advice} and run again.`);
+    }
+  }
+  for (const path of [MANUAL, MANIFEST_PATH, SETTINGS_PATH, ...customerPaths]) {
+    const stat = blocked.has(path) ? undefined : lstatSync(join(target, path), { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) {
+      blocked.add(path);
+      const advice = path === CODEX_CONFIG_PATH ? 'Replace it with a regular file' : 'Move it aside';
+      refusals.push(`${path}: this command keeps or writes a regular file at this path, and it holds ${kindOf(stat)}. ${advice} and run again.`);
+    }
+  }
+  return blocked;
+}
+
+// Step 3. Returns whether the target holds a manifest at all, and the seat defaults a manifest it can read records.
+function judgeManifest(target, manifest, blocked, refusals) {
+  if (blocked.has(MANIFEST_PATH) || !existsSync(join(target, MANIFEST_PATH))) return { installed: false };
+  let held;
+  try {
+    held = readManifest(target);
+    if (!isDeepStrictEqual([held.canonical, held.entries], [manifest.canonical, manifest.entries])) {
+      refusals.push(`${MANIFEST_PATH}: the repository already holds a manifest, and it differs from the one this copy installs. It was left as it is. Updating an install is not what this command does: a repository that already carries the workflow is brought up to date with \`fabraik update\`, as docs/INSTALL.md says.`);
+    }
+  } catch (error) {
+    refusals.push(`${MANIFEST_PATH}: the repository already holds a manifest this command cannot read (${/** @type {Error} */ (error).message}). It was left as it is. Move it aside and run again.`);
+  }
+  return { installed: true, seatDefaults: held?.seatDefaults };
+}
+
+// Step 4. An existing settings file is the record and is never rewritten, so it must agree with the answers that govern installation.
+// Returns whether the target holds a settings file that can be read.
+function judgeSettings(target, answers, installed, blocked, refusals) {
+  if (blocked.has(SETTINGS_PATH)) return false;
+  try {
+    const text = readSettingsFile(target);
+    if (text === undefined) return false;
+    const { runtimes, greptile, herdr, docSweep, docsSite, seats } = parseSettings(text, SETTINGS_PATH);
+    const way = 'An existing settings file is the record and is never rewritten: change it or the answer and run again.';
+    if (seats.size > 0 && !installed) {
+      refusals.push(`${SETTINGS_PATH}: it names seat settings while the repository holds no manifest, so they are settings for seats that are not installed. Take them out and run again; they can be named once the workflow is installed.`);
+    }
+    if (!isDeepStrictEqual([...runtimes], [...answers.runtimes])) {
+      refusals.push(`${SETTINGS_PATH}: it names the runtimes ${runtimes.join(' and ')}, and the answers name ${answers.runtimes.join(' and ')}. ${way}`);
+    }
+    if (greptile !== answers.greptile) {
+      refusals.push(`${SETTINGS_PATH}: it turns the Greptile add-on ${greptile ? 'on' : 'off'}, and the answers turn it ${answers.greptile ? 'on' : 'off'}. ${way}`);
+    }
+    if (herdr !== answers.herdr) {
+      refusals.push(`${SETTINGS_PATH}: it turns the Herdr add-on ${herdr ? 'on' : 'off'}, and the answers turn it ${answers.herdr ? 'on' : 'off'}. ${way}`);
+    }
+    const held = readSettingsHeader(text, SETTINGS_PATH).crossFamilyReview;
+    const given = answers.crossFamilyReview === true;
+    if (held !== given) {
+      refusals.push(`${SETTINGS_PATH}: it ${held ? 'records' : 'does not record'} the authorization of cross-family review, and the answers ${given ? 'give' : 'do not give'} it. ${way}`);
+    }
+    if (docSweep !== answers.docSweep) {
+      refusals.push(`${SETTINGS_PATH}: it turns the documentation sweep ${docSweep ? 'on' : 'off'}, and the answers turn it ${answers.docSweep ? 'on' : 'off'}. ${way}`);
+    }
+    if (docsSite !== answers.docsSite) {
+      refusals.push(`${SETTINGS_PATH}: it turns the docs site ${docsSite}, and the answers turn it ${answers.docsSite}. ${way}`);
+    }
+    return true;
+  } catch (error) {
+    refusals.push(`${/** @type {Error} */ (error).message}. Nothing was written. Put the settings file right, or move it aside, and run again.`);
+    return false;
+  }
+}
+
+function sharedRefusal({ path, expected, actual }, answers) {
+  const found = `${path}: a shared file of this install belongs at this path: expected ${expected}, found ${actual}.`;
+  if (path !== CLAUDE_FILE) return `${found} No file is overwritten: move or remove what is there and run again.`;
+  const why = answers.runtimes.includes('claude') ? 'The CLAUDE.md this install writes loads AGENTS.md.' : 'An install without Claude Code holds no CLAUDE.md.';
+  return `${found} Move the content of that file into AGENTS.md, remove the file and run again. ${why}`;
+}
+
+// Step 5. A target with no readable settings file is judged by the settings this install would write for the answers.
+// `seatDefaults` is what the manifest of the target records, so a seat the customer overrode and rendered is judged
+// as the installed manifest check judges it: the record is a witness the hash of the entry checks, never trusted.
+// Returns the entries of the shared files to write.
+function judgeSharedPaths(target, manifest, answers, hasSettings, seatDefaults, blocked, refusals) {
+  const entries = sharedEntries(manifest);
+  let differences;
+  try {
+    differences = verifyManifest(target, { canonical: manifest.canonical, entries, seatDefaults }, hasSettings ? undefined : starterSettings(answers)).filter(({ path }) => !blocked.has(path));
+  } catch (error) {
+    refusals.push(`The shared files of the repository could not be checked, so nothing was written: ${/** @type {Error} */ (error).message}`);
+    return [];
+  }
+  const unset = ({ expected, actual }) => expected === 'executable' && actual === 'not executable';
+  // The state a stopped install leaves in a checkout that takes no file mode from the disk: written, not yet indexed.
+  const unrecorded = differences.some(unset) && !honoursFileModes(target) ? differences.filter(unset) : [];
+  const sharedWrites = [];
+  for (const difference of differences) {
+    const entry = entries.find(({ path }) => path === difference.path);
+    if (difference.actual === 'missing' && difference.expected === entry.sha256) sharedWrites.push(entry);
+    else if (!unrecorded.includes(difference)) refusals.push(sharedRefusal(difference, answers));
+  }
+  if (unrecorded.length > 0) refusals.push(modeAdvice(unrecorded.map(({ path }) => path)));
+  return sharedWrites;
+}
+
+// Step 6. A manual that already holds the same shared section is never rewritten, so the part after that section,
+// which is the customer's, is judged here. Returns the size in bytes of the manual the install would leave.
+function judgeManual(source, target, answers, sharedWrites, blocked, refusals) {
+  if (blocked.has(MANUAL)) return undefined;
+  try {
+    const { text, changed } = plannedManual(source, target, answers);
+    const exists = (path) => existsSync(join(target, path)) || sharedWrites.some((entry) => entry.path === path);
+    const fault = changed ? undefined : manualTailProblem(text, exists);
+    if (fault) {
+      refusals.push(`${MANUAL} already holds the shared section, and the part after it would fail the installed test: ${fault} Nothing in the file was changed. Put that part right and run again.`);
+    }
+    const bytes = Buffer.byteLength(text);
+    if (bytes >= MANUAL_LIMIT) {
+      refusals.push(`${MANUAL}: the manual this install would leave is ${bytes} bytes, and it must stay under ${MANUAL_LIMIT}, the size the installed test and Codex allow. Shorten the part of the manual above the shared section, or move text of it into a linked document, and run again.`);
+    }
+    return bytes;
+  } catch (error) {
+    refusals.push(/** @type {Error} */ (error).message);
+    return undefined;
+  }
+}
+
+function judgeDocument(target, document, answers, blocked, refusals) {
+  const { key, path, title } = document;
+  const answer = answers[key];
+  if (blocked.has(path) || blocked.has(answer)) return;
+  const held = textAt(target, path);
+  if (path === DESIGN_SYSTEM_PATH && held !== undefined && answers.userInterface === (held === noInterfacePage())) {
+    refusals.push(answers.userInterface
+      ? `${path}: this page records that the project has no user interface, and the answers say it has one. Remove the page, or answer that the project has no user interface, and run again.`
+      : `${path}: the answers say the project has no user interface, and this file is not the page that records that. Move it aside, or answer that the project has a user interface, and run again.`);
+    return;
+  }
+  if (answer === undefined || answer === STARTER) return;
+  if (!lstatSync(join(target, answer), { throwIfNoEntry: false })?.isFile()) {
+    refusals.push(`${answer}: the answer for the document "${title}" names this path, and the repository holds no regular file there. Nothing was written. Answer with the path of the document, or with "starter".`);
+    return;
+  }
+  if (answer !== path && held !== undefined && held !== pointerPage(title, path, answer)) {
+    refusals.push(`${path}: the answer for the document "${title}" links ${answer}, and this path already holds a file that is not the pointer page to it. Either answer with the fixed path itself, ${path}, which keeps that file as the document, or move that file aside, and run again.`);
+  }
+}
+
+// Step 7. An existing customer-owned file is kept only where it is compatible with the answers and cannot fail an
+// installed check, whether or not the target is already installed. Every judgement compares text. Returns the board
+// the target is already configured for.
+function judgeCustomerFiles(source, target, answers, blocked, refusals) {
+  const profile = blocked.has(PROFILE_PATH) ? undefined : textAt(target, PROFILE_PATH);
+  const shapeFault = profile === undefined ? undefined : profileShapeProblem(profile);
+  if (shapeFault) refusals.push(`${PROFILE_PATH}: ${shapeFault} The installed test would fail on this file. Put it right, or move it aside, and run again.`);
+
+  for (const document of STANDARDS) judgeDocument(target, document, answers, blocked, refusals);
+
+  if (writesBrowserRule(answers) && !blocked.has(BROWSER_RULE_PATH) && textAt(target, BROWSER_RULE_PATH)?.includes(BROWSER_RULES) === false) {
+    refusals.push(`${BROWSER_RULE_PATH}: it does not hold, whole, the two rules this command writes, which make Codex ask before a browser run. Move it aside, run again, and add the rules of the project beneath the two this command writes.`);
+  }
+
+  for (const path of CARRIED_PATHS) {
+    const stat = blocked.has(path) ? undefined : lstatSync(join(target, path), { throwIfNoEntry: false });
+    if (stat && !(stat.isFile() && readFileSync(join(target, path)).equals(readFileSync(join(source, path))))) {
+      refusals.push(`${path}: the repository already holds this file, and it is not, byte for byte, the one this copy installs. The installed checks run or import it, so a different one can fail them. Move the file aside, run again, and make the changes of the project in the file this command writes.`);
+    }
+  }
+
+  if (blocked.has(BOARD_CONFIG_PATH)) return undefined;
+  try {
+    const configured = readConfiguredBoard(target, answers.board);
+    if (configured && answers.board.project !== undefined && configured.project !== answers.board.project) {
+      refusals.push(`${BOARD_CONFIG_PATH}: it names project ${configured.project}, and the answers name project ${answers.board.project}. Nothing was written. Answer with the number the file holds, or move the file aside, and run again.`);
+    }
+    return configured;
+  } catch (error) {
+    refusals.push(/** @type {Error} */ (error).message);
+    return undefined;
+  }
+}
+
+// Step 8.
+function judgePackage(source, target, answers, blocked, refusals) {
+  const text = blocked.has(PACKAGE_PATH) ? undefined : textAt(target, PACKAGE_PATH);
+  if (text === undefined) return;
+  try {
+    mergePackage(text, sourcePackage(source), answers.runtimes, answers.docSweep);
+  } catch (error) {
+    refusals.push(/** @type {Error} */ (error).message);
+  }
+}
+
+function judgeCodexConfig(target, answers, blocked, refusals) {
+  if (!answers.runtimes.includes('codex') || blocked.has(CODEX_CONFIG_PATH)) return undefined;
+  const stat = lstatSync(join(target, CODEX_CONFIG_PATH), { throwIfNoEntry: false });
+  let held;
+  if (stat !== undefined) {
+    try {
+      held = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(join(target, CODEX_CONFIG_PATH)));
+    } catch {
+      refusals.push(`${CODEX_CONFIG_PATH}: the configuration could not be read as UTF-8, so nothing was written. Repair or replace it with valid UTF-8 and run again.`);
+      return undefined;
+    }
+  }
+  try {
+    const { text: data, normalized } = mergeCodexCompaction(held);
+    if (held !== data && (stat?.nlink ?? 0) > 1) {
+      refusals.push(`${CODEX_CONFIG_PATH}: the configuration is hard-linked and needs a change, so nothing was written. Replace the link with an independent file and run again.`);
+      return undefined;
+    }
+    return { held, data, normalized };
+  } catch (error) {
+    refusals.push(/** @type {Error} */ (error).message);
+    return undefined;
+  }
+}
+
+const gitConfig = (target, env, ...args) => spawnSync('git', ['-C', target, 'config', ...args], { encoding: 'utf8', env });
+
+// Step 9. Read with no scope flag, so a value set for the system, the user, the repository or the worktree is seen: a
+// local value this command set would silently override one of the others. Returns the value in effect.
+function judgeHooksPath(target, env, refusals) {
+  const run = gitConfig(target, env, '--show-origin', '-z', '--get', HOOKS_KEY);
+  if (run.status === 1) return undefined;
+  if (run.status !== 0) {
+    refusals.push(`${HOOKS_KEY}: the hooks path in effect could not be read (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? run.stderr.trim().split('\n')[0]}), so nothing was written.`);
+    return undefined;
+  }
+  // With -z git prints the origin, a NUL, the value and a NUL, and leaves the origin's path unquoted.
+  const [origin, value] = run.stdout.split('\0');
+  if (value !== HOOKS_PATH) {
+    refusals.push(`${HOOKS_KEY}: the hooks path in effect is "${value}", set in ${origin}, and the hooks of this install run from ${HOOKS_PATH}. Nothing was written. Unset it there, or move those hooks into ${HOOKS_PATH}, and run again.`);
+  }
+  return value;
+}
+
+// Step 10. The paths are the ones renderInstall plans, so what an install writes is decided in one place, and the
+// documents the answers link, which a pointer page or the workflow itself reads and which must therefore reach a
+// commit; only the paths are read, so the project number, which may not be known yet, is not needed. git answers by
+// the rules as they stand, before this install adds its own to the ignore file, and it leaves out a path the
+// repository tracks. A rule that begins with "!" shows a path again, and git reports it like one that hides. The
+// rules this install adds begin with ".claude/*", so a linked document there that git does not track is judged too,
+// once nothing is hidden by the rules as they stand; where git ignores case, a rule also hides the other spellings of
+// its folder.
+function judgeIgnored({ source, manifest, target, answers, state, env }, refusals) {
+  const linked = linkedDocuments(answers);
+  const written = renderInstall({ source, manifest, target, answers, board: answers.board, state }).writes.map(({ path }) => path);
+  judgeHidden(target, env, [...new Set([...written, ...linked])], linked, refusals);
+  if (refusals.length === 0) judgeUntracked(target, env, linked, refusals);
+}
+
+function judgeHidden(target, env, paths, linked, refusals) {
+  if (paths.length === 0) return;
+  const run = spawnSync('git', ['-C', target, 'check-ignore', '-v', '-z', '--stdin'], { encoding: 'utf8', env, input: paths.map((path) => `${path}\0`).join('') });
+  if (run.status === 1) return;
+  if (run.status !== 0) {
+    refusals.push(`The ignore rules of the repository could not be read (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? run.stderr.trim().split('\n')[0]}), so nothing was written.`);
+    return;
+  }
+  const fields = run.stdout.split('\0');
+  for (let at = 0; at + 3 < fields.length; at += 4) {
+    const [origin, line, rule, path] = fields.slice(at, at + 4);
+    if (rule.startsWith('!')) continue;
+    const hidden = `${path}: the ignore rules of the repository hide this path (${origin} line ${line}: ${rule})`;
+    refusals.push(linked.includes(path)
+      ? `${hidden}, so the document the answers name there would stay out of every commit. Nothing was written. Take that rule out, or narrow it, or answer with a document the repository commits, and run again.`
+      : `${hidden}, so a file written there would stay out of every commit. Nothing was written. Take that rule out, or narrow it, and run again.`);
+  }
+}
+
+function judgeUntracked(target, env, linked, refusals) {
+  const foldsCase = gitConfig(target, env, '--type=bool', '--get', 'core.ignorecase').stdout.trim() === 'true';
+  const underClaude = (document) => (foldsCase ? document.toLowerCase() : document).startsWith('.claude/');
+  for (const path of new Set(linked.filter(underClaude))) {
+    const run = spawnSync('git', ['--literal-pathspecs', '-C', target, 'ls-files', '--error-unmatch', '--', path], { encoding: 'utf8', env });
+    if (run.status === 0) continue;
+    if (run.status !== 1) {
+      refusals.push(`The index of the repository could not be read (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? run.stderr.trim().split('\n')[0]}), so nothing was written.`);
+      return;
+    }
+    refusals.push(`${path}: the answer names this document, git does not track it, and the ignore rules this install adds for .claude/ can hide it, so it could stay out of every commit. Nothing was written. Commit the document, or move it out of .claude/, and run again.`);
+  }
+}
+
+export function preflight({ source, manifest, target, answers, env = process.env }) {
+  const refusals = [];
+  const blocked = blockedPaths(target, manifest, answers, refusals);
+  const { installed, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
+  const hasSettings = judgeSettings(target, answers, installed, blocked, refusals);
+  const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings, seatDefaults, blocked, refusals);
+  const manualBytes = judgeManual(source, target, answers, sharedWrites, blocked, refusals);
+  const configuredBoard = judgeCustomerFiles(source, target, answers, blocked, refusals);
+  judgePackage(source, target, answers, blocked, refusals);
+  const codexConfig = judgeCodexConfig(target, answers, blocked, refusals);
+  if (answers.directDocs !== false && !blocked.has(DIRECT_DOCS_GATE) && !blocked.has(DIRECT_DOCS_HELPER)) {
+    const gate = textAt(target, DIRECT_DOCS_GATE);
+    if (gate === undefined) {
+      const helper = textAt(target, DIRECT_DOCS_HELPER);
+      if (helper !== undefined && helper !== readFileSync(join(source, DIRECT_DOCS_SOURCE), 'utf8')) {
+        refusals.push(`${DIRECT_DOCS_HELPER}: this path already holds a different helper, so no default gate was installed. Keep it and decline the default gate, or move it aside and run again.`);
+      }
+    } else if (gate === starterDirectDocsGate(linkedDocuments(answers)) && !honoursFileModes(target)) {
+      const indexed = spawnSync('git', ['-C', target, 'ls-files', '--stage', '-z', '--', DIRECT_DOCS_GATE], { encoding: 'utf8', env });
+      if (indexed.status !== 0) refusals.push(`${DIRECT_DOCS_GATE}: its index mode could not be read, so nothing was written.`);
+      else if (!indexed.stdout.startsWith('100755 ')) refusals.push(modeAdvice([DIRECT_DOCS_GATE]));
+    }
+  }
+  const hooksPath = judgeHooksPath(target, env, refusals);
+  const state = {
+    manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig,
+    directDocsGateHeld: !blocked.has(DIRECT_DOCS_GATE) && holdsFile(target, DIRECT_DOCS_GATE),
+    directDocsHelperHeld: !blocked.has(DIRECT_DOCS_HELPER) && holdsFile(target, DIRECT_DOCS_HELPER),
+  };
+  // renderInstall is for a target nothing above refused, so only then is there a list of writes to judge.
+  if (refusals.length === 0) judgeIgnored({ source, manifest, target, answers, state, env }, refusals);
+  return { refusals, state };
+}
+
+// The first path segment of every code file this install holds: the shared files the answers install, by the rule
+// verifyManifest leaves a path out by, and the four carried files.
+function codeFolders(manifest, answers) {
+  const settings = parseSettings(starterSettings(answers), SETTINGS_PATH);
+  const installed = sharedEntries(manifest)
+    .map((entry) => entry.path)
+    .filter((path) => leftOutCause(settings, path) === null);
+  return [...new Set([...installed, ...CARRIED_PATHS].filter((path) => CODE_FILE.test(path)).map((path) => `${path.split('/')[0]}/`))];
+}
+
+/** @param {{ key: string, value?: unknown, expected?: unknown }} difference */
+function packageNotice({ key, value, expected }, manifest, answers) {
+  if (key !== 'scripts.lint') return `${PACKAGE_PATH}: ${key} is kept as ${JSON.stringify(value)}; the workflow expects ${JSON.stringify(expected)}.`;
+  return `${PACKAGE_PATH}: your lint script is kept. The stop gate, the pre-push hook and the tests workflow run it. This install adds code files under ${codeFolders(manifest, answers).join(', ')}; if your lint reads them by rules that do not fit them it fails, so leave those folders out of what it reads.`;
+}
+
+const OWN_FILE = 'kept, it is your own file.';
+const MANUAL_NOTICE = 'kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.';
+const WORKFLOW_NOTICE = 'kept, it is your own workflow. This command cannot tell whether it reports a check named test, which the deliver steps wait for on a ready pull request. Require test in a ruleset only after you have seen a check of exactly that name reported.';
+const ATTRIBUTES_NOTICE = `kept, it is your own file. This command cannot tell whether it keeps line-feed line endings for the workflow files: in an attributes file a later rule overrides an earlier one, so the default "${ATTRIBUTES_LINE}" can be missing from it or undone by another of its rules. A workflow file checked out with carriage-return line endings, as a Windows clone commonly does, stops matching its fingerprint and the installed manifest check fails. Keep that line in the file, with no rule after it that sets eol for a workflow path.`;
+
+/** @param {{ source: string, manifest: ReturnType<typeof readManifest>, target: string, answers: ReturnType<typeof import('./init-answers.mjs').validateAnswers>, board: ReturnType<typeof import('./init-answers.mjs').validateBoard>, state: ReturnType<typeof preflight>['state'], release?: unknown }} install */
+export function renderInstall({ source, manifest, target, answers, board, state, release }) {
+  const writes = [];
+  const kept = [];
+  const absent = (path) => !holdsFile(target, path);
+  // A file this command writes whole: written where absent, and named with `notice` where one that differs is kept.
+  const whole = (path, data, notice = OWN_FILE) => {
+    const held = textAt(target, path);
+    if (held === undefined) writes.push({ path, data });
+    else if (held !== data) kept.push(`${path}: ${notice}`);
+  };
+  // A file this command adds to: written only where the merge changed it, and only over the text it was read as.
+  const merged = (path, held, data) => {
+    if (held !== data) writes.push({ path, data, held });
+  };
+
+  // First, because it is the record that stops a second board being created.
+  if (absent(BOARD_CONFIG_PATH)) writes.push({ path: BOARD_CONFIG_PATH, data: starterBoardConfig(board) });
+  for (const { path, executable } of state.sharedWrites) {
+    writes.push({ path, data: readFileSync(join(source, path)), mode: executable ? 0o755 : 0o644 });
+  }
+  const manual = plannedManual(source, target, answers);
+  if (manual.changed) writes.push({ path: MANUAL, data: manual.text, held: manual.held });
+  if (absent(MANIFEST_PATH)) writes.push({ path: MANIFEST_PATH, data: `${JSON.stringify({ canonical: manifest.canonical, ...(release === undefined ? {} : { release }), entries: manifest.entries }, null, 2)}\n` });
+  if (absent(SETTINGS_PATH)) writes.push({ path: SETTINGS_PATH, data: starterSettings(answers) });
+  for (const path of CARRIED_PATHS) {
+    if (absent(path)) writes.push({ path, data: readFileSync(join(source, path)) });
+  }
+
+  const profile = starterProfile(answers);
+  whole(PROFILE_PATH, profile, `kept. Its visual verification row was left as it is. For the answers given, this command writes there: ${/** @type {RegExpMatchArray} */ (profile.match(/^\| visual verification \| (.*) \|$/m))[1]}`);
+  whole(GLOSSARY_PATH, starterGlossary());
+  whole(INDEX_PATH, starterIndex(answers));
+  for (const document of STANDARDS) {
+    const text = documentText(document, answers);
+    if (text === undefined) kept.push(`${document.path}: ${OWN_FILE}`);
+    else whole(document.path, text);
+  }
+  whole(TRACKER_PATH, starterTracker(board, state.configuredBoard?.configuration));
+  if (answers.docSweep) {
+    for (const { path, template } of SWEEP_TEMPLATES) whole(path, readFileSync(join(source, template), 'utf8'), MANUAL_NOTICE);
+    for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter());
+  }
+
+  const heldPackage = textAt(target, PACKAGE_PATH);
+  if (heldPackage === undefined) {
+    writes.push({ path: PACKAGE_PATH, data: starterPackage(sourcePackage(source), { repository: board.repository, runtimes: answers.runtimes, docSweep: answers.docSweep }) });
+  } else {
+    const result = mergePackage(heldPackage, sourcePackage(source), answers.runtimes, answers.docSweep);
+    merged(PACKAGE_PATH, heldPackage, result.text);
+    kept.push(...result.kept.map((key) => packageNotice(key, manifest, answers)));
+  }
+  whole(WORKFLOW_PATH, STARTER_WORKFLOW, WORKFLOW_NOTICE);
+  const heldIgnore = textAt(target, IGNORE_PATH);
+  merged(IGNORE_PATH, heldIgnore, heldIgnore === undefined ? starterIgnore() : mergeIgnore(heldIgnore));
+  whole(ATTRIBUTES_PATH, `${ATTRIBUTES_LINE}\n`, ATTRIBUTES_NOTICE);
+  if (writesBrowserRule(answers)) whole(BROWSER_RULE_PATH, starterBrowserRule());
+  if (state.codexConfig !== undefined) {
+    const { held, data, normalized } = state.codexConfig;
+    merged(CODEX_CONFIG_PATH, held, data);
+    if (normalized) kept.push(CODEX_CONFIG_NORMALIZATION_NOTICE);
+  }
+  const gate = state.directDocsGateHeld ? textAt(target, DIRECT_DOCS_GATE) : undefined;
+  if (state.directDocsGateHeld) {
+    if (gate !== starterDirectDocsGate(linkedDocuments(answers)) || answers.directDocs === false) {
+      kept.push(`${DIRECT_DOCS_GATE}: kept, it is your own gate; its behavior is unverified. Any helper is preserved without execution.`);
+    }
+  } else if (answers.directDocs !== false) {
+    const helper = readFileSync(join(source, DIRECT_DOCS_SOURCE), 'utf8');
+    if (state.directDocsHelperHeld && textAt(target, DIRECT_DOCS_HELPER) !== helper) {
+      throw incompleteInstall(`${DIRECT_DOCS_HELPER}: the helper changed or disappeared since the preflight, so no default gate was installed. Keep your helper and decline the default gate, or restore the distribution helper and run again.`, [], []);
+    }
+    if (!state.directDocsHelperHeld) writes.push({ path: DIRECT_DOCS_HELPER, data: helper });
+    writes.push({ path: DIRECT_DOCS_GATE, data: starterDirectDocsGate(linkedDocuments(answers)), mode: 0o755 });
+  }
+  return { writes, kept };
+}
+
+const incompleteInstall = (message, written, differences) => Object.assign(new Error(message), { incomplete: true, written, differences });
+
+// A file planned as absent is created exclusively, so one that appeared since the preflight is never replaced; a file
+// planned as replaced carries the text it was read as, `held`, and is replaced only while it still holds it.
+function writeFile(target, full, path, data, held) {
+  if (held === undefined) {
+    try {
+      writeFileSync(full, data, { flag: 'wx' });
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') throw new Error(`${path} appeared since the preflight, so it was not overwritten; move it aside`);
+      throw error;
+    }
+    return;
+  }
+  if (textAt(target, path) !== held) throw new Error(`${path} changed since it was read, so it was not overwritten`);
+  writeFileSync(full, data);
+}
+
+export function applyInstall({ target, manifest, writes, state, env = process.env }) {
+  const written = [];
+  const modeWritten = () => writes.filter(({ path, mode }) => mode !== undefined && written.includes(path));
+  const stopped = (reason, advice = '') => {
+    const wrote = written.length > 0 ? `These files were written: ${written.join(', ')}.` : 'No file was written.';
+    return incompleteInstall(`The install stopped before it was complete: ${reason}. ${wrote} Put that right and run again; a second run writes only what is missing.${advice}`, written, []);
+  };
+  try {
+    for (const { path, data, mode, held } of writes) {
+      const full = join(target, path);
+      checkContained(target, path);
+      if (lstatSync(full, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} is a symlink that appeared since the preflight, so nothing was written through it; remove the link`);
+      if (path === CODEX_CONFIG_PATH && (lstatSync(full, { throwIfNoEntry: false })?.nlink ?? 0) > 1) {
+        throw new Error(`${path} is hard-linked, so it was not overwritten; replace the link with an independent file`);
+      }
+      mkdirSync(dirname(full), { recursive: true });
+      writeFile(target, full, path, data, held);
+      written.push(path);
+      if (mode !== undefined) chmodSync(full, mode);
+    }
+    if (state.hooksPath === undefined) {
+      const run = gitConfig(target, env, '--local', HOOKS_KEY, HOOKS_PATH);
+      if (run.status !== 0) throw new Error(`${HOOKS_KEY} could not be set to ${HOOKS_PATH} (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? run.stderr.trim().split('\n')[0]})`);
+    }
+    const paths = modeWritten().map(({ path }) => path);
+    recordIndexModes(target, [...manifest.entries, CUSTOMER_GATE_ENTRY].filter((entry) => paths.includes(entry.path)));
+  } catch (error) {
+    // Modes are recorded only after the last write, so a second run would refuse these files.
+    const unrecorded = honoursFileModes(target) ? [] : modeWritten().filter(({ mode }) => mode === 0o755).map(({ path }) => path);
+    throw stopped(/** @type {Error} */ (error).message, unrecorded.length > 0 ? ` ${modeAdvice(unrecorded)}` : '');
+  }
+  let differences;
+  try {
+    differences = verifyManifest(target);
+  } catch (error) {
+    throw stopped(`the installed manifest check could not be run (${/** @type {Error} */ (error).message})`);
+  }
+  if (differences.length > 0) {
+    const found = differences.map(({ path, expected, actual }) => `${path}: expected ${expected}, found ${actual}`).join('; ');
+    throw incompleteInstall(`The install is incomplete: the installed manifest check still finds a difference. ${found}. Put that right and run again.`, written, differences);
+  }
+}
+
+const NEXT = {
+  install: 'Run `npm install` and commit `package-lock.json`, which the `tests` workflow needs.',
+  lint: 'Run `npm run lint`, and if it reports files this install wrote, leave those folders out of what your lint reads.',
+  pullRequest: 'Commit the install on a branch and open it as a pull request: the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.',
+  ourPullRequest: 'Commit the install on a branch without `.github/workflows/tests.yml` and push it, then commit that workflow alone and push again, and open the pull request: a repository that has never run a workflow can miss one that first arrives in a push of more than 300 files, the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.',
+  ourCheck: 'Mark the pull request ready and see the `tests` workflow report the check named `test`.',
+  theirCheck: 'Mark the pull request ready and look for a check named `test` from your own workflow; if none is reported, add a job named `test` to it before any ruleset requires `test`.',
+  rulesets: 'Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".',
+  autoMerge: 'Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
+  sweep: 'Require the check named `sweep-scope` beside `test`, then create the documentation sweep and its day-after triage as weekly cloud routines on your Claude account, each as its manual says under "Routine configuration", and record their schedule in the documentation routines row of `.agents/REPOSITORY.md`.',
+  hooks: 'Have each runtime trust the hooks.',
+  labels: 'Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
+  linear: 'Set up the Linear team and the key file as the "Team setup" section of `docs/LINEAR-CARDS.md` says, then run `node scripts/board.mjs` to check them.',
+  jira: 'Validate the Jira project mappings and set up the private credential file as `docs/JIRA-CARDS.md` says, then run `node scripts/board.mjs` to check them.',
+  azure: 'Validate the existing Azure Boards project mappings and set up the private credential file as `docs/AZURE-CARDS.md` says, then run `node scripts/board.mjs` to check them.',
+};
+
+const posixQuoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+
+// The line that says this machine still owes Herdr setup and names the command, which targets the integration
+// checkout: the first entry of the worktree list, never the linked worktree `target` may be.
+export function herdrSetupLine({ source, target, env }) {
+  const listing = spawnSync('git', ['-C', target, 'worktree', 'list', '--porcelain', '-z'], { encoding: 'utf8', env });
+  if (listing.status !== 0) throw new Error(`The integration checkout could not be read (${gitFailure(listing)}), so the Herdr setup command could not be named.`);
+  const checkout = listing.stdout.split('\0')[0].slice('worktree '.length);
+  return `This machine still owes Herdr setup unless herdr-check reports every step done: install Herdr and start its core as steps 1 and 2 of the herdr-setup skill say, where not done; then, once this change is on main, run node ${posixQuoted(join(source, 'scripts/fabraik.mjs'))} herdr-setup --target ${posixQuoted(checkout)}; herdr-check the same way reports each step.`;
+}
+
+// What is left to the customer after an install, one numbered line a step. The check named `test` is named as ready to
+// require only where the workflow that reports it is the starter one, and the two-push step is for a starter workflow
+// the last commit does not yet hold. What was kept is read from `kept` as the whole notice renderInstall gives for it.
+// `pages` are the starter pages the target still holds blank, the ones `fabraik check` reports.
+function nextSteps({ pages, kept, manifest, answers, workflowCommitted, herdrLine }) {
+  // Markdown has no label setup; Linear, Jira and Azure have provider mappings and a private credential file to set up.
+  const trackerSteps = { markdown: [], linear: [NEXT.linear], jira: [NEXT.jira], azure: [NEXT.azure] }[answers.board.tracker] ?? [NEXT.labels];
+  const workflowKept = kept.includes(`${WORKFLOW_PATH}: ${WORKFLOW_NOTICE}`);
+  const steps = [
+    NEXT.install,
+    ...(kept.includes(packageNotice({ key: 'scripts.lint' }, manifest, answers)) ? [NEXT.lint] : []),
+    workflowKept || workflowCommitted ? NEXT.pullRequest : NEXT.ourPullRequest,
+    workflowKept ? NEXT.theirCheck : NEXT.ourCheck,
+    NEXT.rulesets,
+    NEXT.autoMerge,
+    ...(answers.docSweep ? [NEXT.sweep] : []),
+    NEXT.hooks,
+    ...trackerSteps,
+    ...(pages.length > 0 ? [`Fill the starter pages: ${pages.join(', ')}.`] : []),
+    ...(answers.herdr ? [herdrLine] : []),
+  ];
+  return steps.map((step, at) => `${at + 1}. ${step}`);
+}
+
+// Whether two spellings name one directory; on Windows a folder's 8.3 short name and its long name are the same one.
+export function sameDirectory(left, right) {
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: not-windows, the POSIX branch of sameDirectory
+  return process.platform === 'win32' ? sameWindowsDirectory(left, right) : realpathSync(left) === realpathSync(right);
+}
+
+// Whether `target` is the top folder of a git work tree. git names that folder by its real path.
+export function isWorkTreeRoot(target, env) {
+  const run = spawnSync('git', ['-C', target, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env });
+  return run.status === 0 && sameDirectory(run.stdout.replace(/\n$/, ''), target);
+}
+
+// `env` without the repository-scoped variables git lists, or undefined where git cannot be asked for them.
+function withoutRepositoryVariables(env) {
+  const list = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env });
+  if (list.status !== 0) return undefined;
+  const scoped = list.stdout.split('\n').filter(Boolean);
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !scoped.includes(name)));
+}
+
+const gitFailure = (run) => run.error?.code ?? (run.stderr.trim().split('\n')[0] || `exit ${run.status}`);
+
+// The one release tag at the HEAD of `source`, or undefined where no release tag points there, HEAD has no commit yet,
+// or `source` is not the top folder of its own git work tree, so a copy inside another repository never borrows its
+// tags. A folder with no `.git` entry is never that top folder; where one stands, a git call that fails refuses
+// instead of reading as no tag.
+function sourceTag(source, env) {
+  if (lstatSync(join(source, '.git'), { throwIfNoEntry: false }) === undefined) return undefined;
+  const unread = (run) => new Error(`The release tag of this copy of the workflow could not be read (${gitFailure(run)}), so nothing was installed. Check that git can read ${source} and run again.`);
+  const top = spawnSync('git', ['-C', source, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env });
+  if (top.status !== 0) throw unread(top);
+  if (!sameDirectory(top.stdout.replace(/\n$/, ''), source)) return undefined;
+  const head = spawnSync('git', ['-C', source, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env });
+  if (head.status === 1) return undefined;
+  if (head.status !== 0) throw unread(head);
+  const listed = spawnSync('git', ['-C', source, 'tag', '--no-column', '--points-at', head.stdout.trim()], { encoding: 'utf8', env });
+  if (listed.status !== 0) throw unread(listed);
+  const tags = listed.stdout.split('\n').filter(validReleaseTag);
+  if (tags.length > 1) throw new Error(`This copy of the workflow is at several release tags (${tags.join(', ')}), so nothing was installed. Install from a copy at exactly one release tag.`);
+  return tags[0];
+}
+
+// Whether two manifest entry lists hold the same entries, compared deeply, whatever their order. Relies on parseManifest having rejected duplicate paths.
+export const sameEntries = (left, right) => left.length === right.length && right.every((entry) => left.some((other) => isDeepStrictEqual(entry, other)));
+
+// The metadata of the published release this copy of the workflow is, or undefined for a copy at no release tag. A
+// copy at a release tag is that release only where the release loads and its manifest entries are the copy's own;
+// anything else throws the refusal.
+async function provenRelease({ source, manifest, exec, env }) {
+  const tag = sourceTag(source, env);
+  if (tag === undefined) return undefined;
+  try {
+    const { canonical } = manifest;
+    try {
+      requireReleaseRepository(canonical);
+    } catch (error) {
+      throw new Error(`its manifest names ${quote(canonical)}, an unsupported canonical release repository`, { cause: error });
+    }
+    const release = await loadRelease({ tag, exec, canonical });
+    if (!sameEntries(manifest.entries, release.manifest.entries)) throw new Error('its manifest differs from the one published with that release');
+    return release.metadata;
+  } catch (error) {
+    throw new Error(`This copy of the workflow is at release tag ${tag}, and it cannot be proven to be that release (${/** @type {Error} */ (error).message}), so nothing was installed. Take a fresh copy of that release and run again.`);
+  }
+}
+
+export async function runInit({ source, target, readAnswers, exec, log, env: handed = process.env }) {
+  const env = withoutRepositoryVariables(handed);
+  let atRoot;
+  let atSource;
+  try {
+    atRoot = env !== undefined && isWorkTreeRoot(target, env);
+    atSource = atRoot && sameDirectory(target, source);
+  } catch (error) {
+    if (/** @type {InstallError} */ (error).identityTemp !== undefined) {
+      log(`The temporary directory ${JSON.stringify(/** @type {InstallError} */ (error).identityTemp)} could not be removed after checking directory identity, so nothing was installed. Remove that directory when no check is running, then run again.`);
+    } else {
+      const interpreter = process.platform === 'win32' ? ' and that Windows PowerShell is available' : '';
+      log(`Directory identity could not be verified, so nothing was installed. Check that the source and target folders exist and are accessible${interpreter}, then run again.`);
+    }
+    return 1;
+  }
+
+  if (!atRoot) {
+    log(`${target} is not the top folder of a git repository, so nothing was installed. Run \`git init\` there, or name the top folder of the repository, and run again.`);
+    return 1;
+  }
+  if (atSource) {
+    log(`${target} is the copy of the workflow this command installs from, so nothing was installed. Name the repository to install into and run again.`);
+    return 1;
+  }
+
+  let manifest;
+  try {
+    manifest = proveSource(source);
+  } catch (error) {
+    log(/** @type {Error} */ (error).message);
+    return 1;
+  }
+  let answers;
+  try {
+    answers = await readAnswers();
+  } catch (error) {
+    log(/** @type {Error} */ (error).message);
+    return /** @type {InstallError} */ (error).declined === true ? 1 : 2;
+  }
+
+  const { refusals, state } = preflight({ source, manifest, target, answers, env });
+  if (state.manualBytes !== undefined) {
+    log(`${MANUAL} is ${state.manualBytes} bytes of the ${MANUAL_LIMIT} the installed test and Codex allow (the shared section is ${Buffer.byteLength(sharedSection(source))}). Keep your own part a short index that points to other documents.`);
+  }
+  if (refusals.length > 0) {
+    refusals.forEach((refusal) => log(refusal));
+    return 1;
+  }
+  // Only a target with no manifest gets one from this run, so only then is the release it records looked up.
+  const fresh = !holdsFile(target, MANIFEST_PATH);
+  let release;
+  try {
+    if (fresh) release = await provenRelease({ source, manifest, exec, env });
+  } catch (error) {
+    log(/** @type {Error} */ (error).message);
+    return 1;
+  }
+
+  const { owner, ownerType, repository } = answers.board;
+  // A Markdown, Linear, Jira or Azure install has no GitHub Project to create or verify.
+  const projectless = answers.board.tracker !== undefined;
+  let project = state.configuredBoard?.project ?? answers.board.project;
+  const created = !projectless && project === undefined;
+  try {
+    if (created) project = createBoard(exec, { owner, ownerType, title: repository });
+    else if (!projectless) verifyBoard(exec, { owner, ownerType, project }, state.configuredBoard?.configuration);
+  } catch (error) {
+    log(/** @type {Error} */ (error).message);
+    // A creation that failed may have left a project on GitHub; a failed check of a board found there left nothing.
+    return created ? 4 : 1;
+  }
+  if (created) log(`created GitHub Project ${project} under ${owner}`);
+
+  let installed;
+  let alreadyInstalled;
+  try {
+    installed = renderInstall({ source, manifest, target, answers, board: projectless ? answers.board : { owner, ownerType, repository, project }, state, release });
+    installed.kept.forEach((notice) => log(notice));
+    alreadyInstalled = installed.writes.length === 0 && state.hooksPath === HOOKS_PATH;
+    if (!alreadyInstalled) applyInstall({ target, manifest, writes: installed.writes, state, env });
+  } catch (error) {
+    if (!created && /** @type {InstallError} */ (error).incomplete !== true) throw error;
+    log(/** @type {Error} */ (error).message);
+    // Last, so the command a stopped install may end on stays at the end of its own line.
+    if (created) log(`This run created GitHub Project ${project} under ${owner}. The board exists. Run again with "project": ${project} in place of "create": true.`);
+    return 4;
+  }
+  const gateWritten = installed.writes.some(({ path }) => path === DIRECT_DOCS_GATE);
+  log(DIRECT_DOCS_DISCLOSURE);
+  if (answers.board.tracker === 'azure') log('Local documentation gate: Azure setup does not install this gate. Existing gates are preserved.');
+  else if (answers.directDocs === false) log('Local documentation gate: default installation declined. Declining does not disable an existing gate.');
+  else if (gateWritten) log('Local documentation gate: installed.');
+  else log('Local documentation gate: existing gate preserved; behavior is unverified.');
+  log('GitHub bypass readiness: unverified.');
+  if (alreadyInstalled) {
+    log('already installed: nothing written');
+    if (answers.herdr) log(herdrSetupLine({ source, target, env }));
+    return 3;
+  }
+  if (fresh && release === undefined) log('Release record: none, because this copy of the workflow is not at a release tag, so check and update need --from TAG.');
+  log(`installed: ${installed.writes.length} files written`);
+  const committed = spawnSync('git', ['-C', target, 'rev-parse', '--verify', '--quiet', `HEAD:${WORKFLOW_PATH}`], { encoding: 'utf8', env });
+  if (committed.status !== 0 && committed.status !== 1) {
+    throw new Error(`The last commit of the repository could not be read (${gitFailure(committed)}), so the next steps could not be chosen.`);
+  }
+  const blank = (path) => {
+    const stat = lstatSync(join(target, path), { throwIfNoEntry: false });
+    return stat?.isFile() === true && readFileSync(join(target, path), 'utf8').includes(STARTER_MARKER);
+  };
+  const pages = starterPages(target, answers.docSweep).filter(blank);
+  nextSteps({ ...installed, pages, manifest, answers, workflowCommitted: committed.status === 0, herdrLine: answers.herdr ? herdrSetupLine({ source, target, env }) : undefined }).forEach((step) => log(step));
+  featureSummary({ settings: treeSettings(target), github: !projectless, azure: answers.board.tracker === 'azure', gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
+  return 0;
+}

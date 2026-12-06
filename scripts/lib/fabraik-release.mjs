@@ -1,0 +1,239 @@
+// The requested GitHub repository's release metadata supplies the asset identity and digest.
+import { createHash } from 'node:crypto';
+import { TextDecoder } from 'node:util';
+import { parseManifest, MANIFEST_PATH, REGION_START, REGION_END } from './factory-sync.mjs';
+import { CUSTOMER_PATHS, CARRIED_PATHS } from './init.mjs';
+import { SETTINGS_PATH, isRecord } from './runtimes.mjs';
+
+export const CANONICAL = 'zaingulel/fabraik';
+const PUBLIC_CANONICAL = 'merzalimited/fabraik';
+export const quote = (value) => JSON.stringify(String(value)).replace(/[\u007f-\u009f\u2028\u2029]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const ASSET = 'fabraik-release.json';
+const API_VERSION = '2026-03-10';
+const ASSET_MEDIA = 'application/octet-stream';
+const PAGE_SIZE = 100;
+const NEXT_PAGE = /<[^>]*>\s*;\s*rel="next"\s*(?=[,;]|$)/i;
+const DEADLINE_MS = 60_000;
+export const MAX_BYTES = 64 * 1024 * 1024;
+const TAG = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+export const REQUIRABLE_SETTINGS = ['runtimes', 'greptile', 'docSweep', 'planApproval'];
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const fold = (path) => path.normalize('NFC').toLowerCase();
+const sameKeys = (value, keys) => isRecord(value) && Object.keys(value).sort().join(',') === keys.sort().join(',');
+const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
+
+export function validReleaseTag(tag) {
+  return typeof tag === 'string' && TAG.test(tag);
+}
+
+function api(exec, endpoint, extra = []) {
+  return exec(['api', `repos/${CANONICAL}/${endpoint}`, '--hostname', 'github.com', '--method', 'GET', '-H', `X-GitHub-Api-Version: ${API_VERSION}`, ...extra]);
+}
+
+export function requireReleaseRepository(canonical) {
+  if (canonical !== CANONICAL && canonical !== PUBLIC_CANONICAL) throw new Error('unsupported canonical release repository');
+}
+
+const releasesUrl = (canonical) => `https://api.github.com/repos/${canonical}/releases`;
+
+/** @param {string | URL} url @param {RequestInit} options */
+async function fetchPublic(url, options) {
+  let response;
+  try {
+    response = await fetch(url, { ...options, method: 'GET', credentials: 'omit' });
+  } catch {
+    // A fetch error may include the asset's signed URL.
+    throw new Error(options.signal?.aborted ? 'public release request timed out' : 'public release request failed');
+  }
+  if (response.status === 200) return response;
+  await response.body?.cancel().catch(() => {});
+  if (response.status === 302 && options.redirect === 'manual') return response;
+  throw new Error(`public release request returned HTTP ${response.status}`);
+}
+
+function publicApi(url, signal, asset = false) {
+  return fetchPublic(url, {
+    signal,
+    redirect: asset ? 'manual' : 'error',
+    headers: { Accept: asset ? ASSET_MEDIA : 'application/vnd.github+json', 'X-GitHub-Api-Version': API_VERSION },
+  });
+}
+
+/** @param {Response} response */
+async function readPublicBody(response, limit, label) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error(`${label} has no body`);
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => { throw new Error(`${label} body could not be read`); });
+      if (done) return Buffer.concat(chunks, size);
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`${label} exceeds its size limit`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function readPublicAsset(url, size, signal) {
+  let response = await publicApi(url, signal, true);
+  if (response.status === 302) {
+    const target = URL.parse(response.headers.get('location') ?? '');
+    // The numeric asset endpoint may hand off once to a known GitHub asset host.
+    if (!target || target.protocol !== 'https:' || target.port || target.username || target.password ||
+        !['release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname)) {
+      throw new Error('public release asset redirected outside the allowed GitHub asset hosts');
+    }
+    response = await fetchPublic(target, { signal, redirect: 'error' });
+  }
+  return readPublicBody(response, size, 'public release asset');
+}
+
+function parseJson(bytes, label) {
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error(`${label} is not valid UTF-8 JSON`);
+  }
+}
+
+async function publicPages(releases, signal) {
+  const pages = [];
+  let remaining = MAX_BYTES;
+  for (let page = 1; ; page += 1) {
+    const response = await publicApi(`${releases}?per_page=${PAGE_SIZE}&page=${page}`, signal);
+    const body = await readPublicBody(response, remaining, 'public release catalog');
+    remaining -= body.length;
+    const rows = parseJson(body, 'public release catalog page');
+    if (!Array.isArray(rows) || rows.length > PAGE_SIZE) throw new Error('release catalog is malformed or incomplete');
+    pages.push(rows);
+    // Link advertises pagination; the request address always comes from the pinned repository.
+    if (rows.length < PAGE_SIZE && !NEXT_PAGE.test(response.headers.get('link') ?? '')) return pages;
+  }
+}
+
+function metadataProblem(release, releases) {
+  if (!isRecord(release) || !positiveId(release.id) || typeof release.tag_name !== 'string' ||
+      typeof release.draft !== 'boolean' || typeof release.immutable !== 'boolean' || typeof release.prerelease !== 'boolean') return 'malformed release metadata';
+  if (!release.draft && (typeof release.published_at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(release.published_at) || !Number.isFinite(Date.parse(release.published_at)))) return 'missing or invalid publication time';
+  if (release.url !== `${releases}/${release.id}`) return 'release self-URL differs from its repository or ID';
+  return null;
+}
+
+function eligible(release) {
+  return !release.draft && release.immutable && validReleaseTag(release.tag_name);
+}
+
+export function validateReceipt(receipt) {
+  if (!sameKeys(receipt, ['tag', 'id', 'assetId', 'digest']) || !validReleaseTag(receipt.tag) || !positiveId(receipt.id) || !positiveId(receipt.assetId) || typeof receipt.digest !== 'string' || !DIGEST.test(receipt.digest)) {
+    throw new Error('invalid release record; restore the manifest release record or supply --from TAG when no record exists');
+  }
+  return receipt;
+}
+
+function checkOwnership(manifest) {
+  const owned = [...CUSTOMER_PATHS, ...CARRIED_PATHS, SETTINGS_PATH, MANIFEST_PATH].map(fold);
+  for (const entry of manifest.entries) {
+    const key = fold(entry.path);
+    const parts = entry.path.split('/');
+    if (parts.some((part) => [...part].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || /[<>:"|?*]/.test(part) || /[ .]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
+      throw new Error(`reserved release path ${JSON.stringify(entry.path)}`);
+    }
+    if (owned.some((path) => key === path || key.startsWith(`${path}/`) || path.startsWith(`${key}/`))) throw new Error(`customer-owned release path ${JSON.stringify(entry.path)}`);
+    if (key === 'agents.md' ? entry.path !== 'AGENTS.md' || entry.region !== 'factory-shared' : 'region' in entry) throw new Error('AGENTS.md may only carry its shared region; no other region kind is supported');
+  }
+}
+
+function parsePayload(bytes, tag, canonical) {
+  const payload = parseJson(bytes, 'release payload');
+  if (!sameKeys(payload, ['format', 'tag', 'renderer', 'decisions', 'requiredSettings', 'manifest', 'files']) || payload.format !== 1 || payload.renderer !== 1) throw new Error('unsupported release format or renderer; use a newer Fabraik distribution');
+  if (payload.tag !== tag || !Array.isArray(payload.decisions) || !payload.decisions.every((value) => typeof value === 'string' && value.trim().length > 0) || !Array.isArray(payload.requiredSettings) || new Set(payload.requiredSettings).size !== payload.requiredSettings.length || !payload.requiredSettings.every((value) => REQUIRABLE_SETTINGS.includes(value))) throw new Error('invalid release tag, decisions or required settings; use a newer Fabraik distribution');
+  if (!sameKeys(payload.manifest, ['canonical', 'entries']) || payload.manifest.canonical !== canonical) throw new Error('release manifest must name the requested canonical repository and entries');
+  const manifest = parseManifest(JSON.stringify(payload.manifest), 'release manifest');
+  checkOwnership(manifest);
+  if (!Array.isArray(payload.files) || payload.files.length !== manifest.entries.length) throw new Error('release file set differs from its manifest');
+  const files = new Map();
+  let decodedSize = 0;
+  for (const file of payload.files) {
+    if (!sameKeys(file, ['path', 'base64']) || typeof file.path !== 'string' || typeof file.base64 !== 'string' || files.has(file.path) || !manifest.entries.some((entry) => entry.path === file.path)) throw new Error('invalid or duplicate release file');
+    const data = Buffer.from(file.base64, 'base64');
+    if (data.toString('base64') !== file.base64) throw new Error('release file is not canonical base64');
+    decodedSize += data.length;
+    if (decodedSize > MAX_BYTES) throw new Error('release payload exceeds the 64 MiB read limit');
+    const entry = manifest.entries.find((candidate) => candidate.path === file.path);
+    if (hash(data) !== entry.sha256) throw new Error(`release hash differs for ${JSON.stringify(file.path)}`);
+    if ('region' in entry) {
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(data); } catch { throw new Error('release shared region is not UTF-8'); }
+      if ((text !== '' && !text.endsWith('\n')) || text.includes(REGION_START) || text.includes(REGION_END)) throw new Error('release region must contain only shared-region bytes, ending on a line boundary');
+    }
+    files.set(file.path, data);
+  }
+  return { manifest, files, decisions: payload.decisions, requiredSettings: payload.requiredSettings };
+}
+
+export function validAssetSize(size) {
+  return Number.isSafeInteger(size) && size >= 1 && size <= MAX_BYTES;
+}
+
+export function parseReleaseAsset(bytes, tag, canonical = CANONICAL) {
+  if (!validAssetSize(bytes.length)) throw new Error('release asset size is outside 1 byte to 64 MiB');
+  requireReleaseRepository(canonical);
+  return parsePayload(bytes, tag, canonical);
+}
+
+export async function loadRelease({ tag, exec, canonical = CANONICAL }) {
+  if (!validReleaseTag(tag)) throw new Error('invalid numbered release tag');
+  requireReleaseRepository(canonical);
+  const releases = releasesUrl(canonical);
+  const signal = canonical === PUBLIC_CANONICAL ? AbortSignal.timeout(DEADLINE_MS) : undefined;
+  const tagPath = `tags/${encodeURIComponent(tag)}`;
+  const label = 'public release metadata';
+  const release = signal
+    ? parseJson(await readPublicBody(await publicApi(`${releases}/${tagPath}`, signal), MAX_BYTES, label), label)
+    : JSON.parse(await api(exec, `releases/${tagPath}`));
+  const problem = metadataProblem(release, releases);
+  if (problem || !eligible(release) || release.tag_name !== tag) throw new Error(problem ?? 'release must be named, published, immutable and non-draft');
+  if (!Array.isArray(release.assets)) throw new Error('release has no asset catalog');
+  const assets = release.assets.filter((asset) => asset?.name === ASSET);
+  const asset = assets[0];
+  if (assets.length !== 1 || !positiveId(asset.id) || asset.state !== 'uploaded' || typeof asset.digest !== 'string' || !DIGEST.test(asset.digest) || !validAssetSize(asset.size)) throw new Error('release requires one uploaded fabraik-release.json with a SHA-256 digest and bounded size');
+  const assetPath = `assets/${asset.id}`;
+  const assetUrl = `${releases}/${assetPath}`;
+  if (asset.url !== assetUrl) throw new Error('release asset self-URL differs from its repository or ID');
+  const bytes = signal
+    ? await readPublicAsset(assetUrl, asset.size, signal)
+    : Buffer.from(await api(exec, `releases/${assetPath}`, ['-H', `Accept: ${ASSET_MEDIA}`]));
+  if (bytes.length !== asset.size || bytes.length > MAX_BYTES || `sha256:${hash(bytes)}` !== asset.digest) throw new Error('release asset size or SHA-256 digest differs from canonical metadata');
+  return { metadata: validateReceipt({ tag, id: release.id, assetId: asset.id, digest: asset.digest }), publishedAt: release.published_at, ...parsePayload(bytes, tag, canonical) };
+}
+
+export async function listReleases({ exec, canonical = CANONICAL }) {
+  requireReleaseRepository(canonical);
+  const releases = releasesUrl(canonical);
+  const pages = canonical === PUBLIC_CANONICAL
+    ? await publicPages(releases, AbortSignal.timeout(DEADLINE_MS))
+    : JSON.parse(await api(exec, `releases?per_page=${PAGE_SIZE}`, ['--paginate', '--slurp']));
+  if (!Array.isArray(pages) || pages.length === 0 || !pages.every(Array.isArray)) throw new Error('release catalog is malformed or incomplete');
+  const ids = new Set();
+  const tags = new Set();
+  const catalog = [];
+  for (const release of pages.flat()) {
+    const problem = metadataProblem(release, releases);
+    if (problem) throw new Error(`release catalog: ${problem}`);
+    if (ids.has(release.id)) throw new Error('release catalog has duplicate IDs');
+    ids.add(release.id);
+    if (!eligible(release)) continue;
+    if (tags.has(release.tag_name)) throw new Error('release catalog has duplicate eligible tags');
+    tags.add(release.tag_name);
+    catalog.push({ tag: release.tag_name, id: release.id, publishedAt: release.published_at });
+  }
+  return catalog.sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt) || a.id - b.id);
+}

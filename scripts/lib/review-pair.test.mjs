@@ -1,0 +1,2648 @@
+// Tests for the shared review-pair command (`scripts/review-pair.mjs`, `scripts/lib/review-pair.mjs`),
+// covering Codex primary/supplemental, Claude seats (`--writer codex`), and optional Antigravity supplemental
+// (`supplementalReviewer` in `.agents/factory-settings.json`, with fallback when `agy` is unavailable).
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  antigravityArgs, antigravitySettings, buildAntigravityPrompt, buildPrompt, buildReviewDispatch, claudeArgs,
+  launcherSettings, launchArgs, parseReviewVerdict, seatSettings, validateAntigravityResult, validateClaudeResult, validateRelay,
+} from './review-pair.mjs';
+import * as nativeReview from './review-pair-native.mjs';
+import { longRealpath } from './factory-sync.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../review-pair.mjs', import.meta.url));
+const scratch = mkdtempSync(join(tmpdir(), 'review-pair-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const DONE = 'review delivered in full';
+const verdict = (failureTrace) => JSON.stringify({ findings: [], dismissed: [], failure_trace: failureTrace });
+const receipt = (seat) => JSON.stringify({ type: 'item.completed', item: { type: 'agent_message',
+  text: `Named Codex seat completed: ${seat} (/home/x/.codex/sessions/child.jsonl)` } });
+const failure = (seat) => JSON.stringify({ type: 'item.completed', item: { type: 'agent_message',
+  text: `Named Codex seat failed: ${seat}: capped` } });
+const started = (id) => JSON.stringify({ type: 'thread.started', thread_id: id });
+
+test('review pair: each seat\'s prompt carries the frozen base, head, card, plan, pending list and settled list and excludes the peer folder', () => {
+  const input = {
+    seat: 'reviewer',
+    issue: 1190,
+    base: '1111111111111111111111111111111111111111',
+    head: '2222222222222222222222222222222222222222',
+    outDir: '/w/out',
+    peerDir: '/w/out/supplemental',
+    plan: '/w/plan.md',
+    pending: 'full suite and security-reviewer',
+  };
+  const prompt = buildPrompt(input);
+  for (const wanted of [input.base, input.head, '#1190', 'reviewer', '/w/out/card.md', '/w/out/settled.md', '/w/plan.md',
+    'full suite and security-reviewer', 'failure_trace', DONE, 'Named Codex seat completed: reviewer (',
+    'Named Codex seat failed']) {
+    assert.ok(prompt.includes(wanted), `prompt lacks ${wanted}`);
+  }
+  assert.match(prompt, /only on evidence that changed after (its|the) settlement/);
+  const peerLines = prompt.split('\n').filter((line) => line.includes(input.peerDir));
+  assert.ok(peerLines.length > 0, 'the peer folder is named only to forbid it');
+  for (const line of peerLines) assert.match(line, /Do not read/);
+  assert.ok(!prompt.includes('Extra context.'));
+  assert.ok(buildPrompt({ ...input, context: 'Extra context.\nSecond line.' }).includes('Extra context.\nSecond line.'));
+});
+
+test('review pair: named launcher args keep the primary reviewer settings and disable approval', () => {
+  const primary = seatSettings('name = "reviewer"\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n', 'reviewer.toml');
+  const astra = seatSettings('model = "gpt-6.2-astra"\nmodel_reasoning_effort = "xhigh"\n', 'oracle.toml');
+  const terra = seatSettings('model = "gpt-6.1-terra"\nmodel_reasoning_effort = "medium"\n', 'reviewer-supplemental.toml');
+  assert.deepEqual(primary, { model: 'gpt-6.2-sol', effort: 'high' });
+  assert.deepEqual(launcherSettings(astra, primary), { model: 'gpt-6.2-sol', effort: 'high' });
+  assert.deepEqual(launcherSettings(terra, primary), { model: 'gpt-6.1-terra', effort: 'medium' });
+  assert.throws(() => seatSettings('model = "gpt-6.2-sol"\n', 'a.toml'), /a\.toml/);
+  assert.throws(() => seatSettings('model_reasoning_effort = "high"\n', 'b.toml'), /b\.toml/);
+  assert.deepEqual(launchArgs({ model: 'gpt-6.2-sol', effort: 'high', resultPath: '/o/review.md' }), [
+    '--ask-for-approval', 'never', '-c', 'approval_policy="never"', 'exec', '-m', 'gpt-6.2-sol',
+    '-c', 'model_reasoning_effort=high', '-c', 'agents.max_depth=2', '-s', 'read-only', '--skip-git-repo-check',
+    '--json', '-o', '/o/review.md', '-C', '.', '-']);
+  const codexDoc = readFileSync(new URL('../../src/.agents/skills/resume/references/codex.md', import.meta.url), 'utf8');
+  const documented = /```sh\n(codex --ask-for-approval[\s\S]*?)\n```/.exec(codexDoc)?.[1];
+  assert.ok(documented, 'codex.md must document the named launcher command');
+  const tokens = documented.replace(/\\\n\s*/g, ' ').replace(/\s*< <private-prompt> > <private-events>$/, '').trim()
+    .split(/\s+/).map((token) => token.replace(/^'(.*)'$/, '$1'));
+  assert.deepEqual(tokens, ['codex', ...launchArgs({
+    model: '<launcher-model>', effort: '<launcher-effort>', resultPath: '<private-result>',
+  })]);
+});
+
+test('review pair: a relay with the completion line, a JSON object with a nonblank failure_trace and the seat receipt is relay-valid', () => {
+  const review = `${verdict('Traced the caller; no failure found.')}\n\n${DONE}\n`;
+  const clean = validateRelay({ seat: 'reviewer', exitCode: 0, review,
+    events: `${started('th-1')}\n${receipt('reviewer')}\n` });
+  assert.deepEqual(clean, { valid: true, cause: null, malformed: 0, threadId: 'th-1' });
+  // A malformed events line is skipped and counted, never fatal on its own.
+  const noisy = validateRelay({ seat: 'reviewer-supplemental', exitCode: 0, review,
+    events: `${started('th-2')}\nWARN not json\n${receipt('reviewer-supplemental')}\n` });
+  assert.deepEqual(noisy, { valid: true, cause: null, malformed: 1, threadId: 'th-2' });
+  // Prose around the JSON object is tolerated.
+  const prose = validateRelay({ seat: 'reviewer', exitCode: 0, review: `Findings follow.\n${verdict('trace')}\n${DONE}`,
+    events: receipt('reviewer') });
+  assert.equal(prose.valid, true);
+  assert.equal(prose.threadId, null);
+});
+
+test('review pair: a JSON verdict holding a nested object is relay-valid', () => {
+  const review = `${JSON.stringify({ findings: [{ ...{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }, where: { file: 'a.txt', line: 2 } }], dismissed: [], failure_trace: 'trace' })}\n${DONE}\n`;
+  const nested = validateRelay({ seat: 'reviewer', exitCode: 0, review, events: receipt('reviewer') });
+  assert.equal(nested.valid, true, String(nested.cause));
+});
+
+test('review pair: a relay missing the completion line, with a blank failure_trace, a failed-seat line, no receipt, only malformed events lines or a nonzero exit is invalid and names its cause', () => {
+  const good = { seat: 'reviewer', exitCode: 0, review: `${verdict('trace')}\n${DONE}\n`,
+    events: `${started('th-1')}\n${receipt('reviewer')}\n` };
+  /** @type {[string, object, RegExp][]} */
+  const cases = [
+    ['no completion line', { review: `${verdict('trace')}\n` }, /completion line/],
+    ['completion line not last', { review: `${DONE}\n${verdict('trace')}\n` }, /completion line/],
+    ['blank failure_trace', { review: `${verdict('   ')}\n${DONE}\n` }, /failure_trace/],
+    ['absent failure_trace', { review: `${JSON.stringify({ findings: [], dismissed: [] })}\n${DONE}\n` }, /failure_trace/],
+    ['unparseable JSON', { review: `{"findings": [\n${DONE}\n` }, /JSON/],
+    ['empty review', { review: '' }, /completion line/],
+    ['failed-seat line', { events: `${started('th-1')}\n${receipt('reviewer')}\n${failure('reviewer')}\n` },
+      /Named Codex seat failed/],
+    ['no receipt', { events: `${started('th-1')}\n` }, /receipt/],
+    ['receipt of another seat', { events: `${started('th-1')}\n${receipt('reviewer-supplemental')}\n` }, /receipt/],
+    ['nonzero exit', { exitCode: 3 }, /exit.*3/],
+  ];
+  for (const [name, change, cause] of cases) {
+    const result = validateRelay({ ...good, ...change });
+    assert.equal(result.valid, false, name);
+    assert.match(result.cause, cause, name);
+  }
+  const malformed = validateRelay({ ...good, events: 'not json\n{"broken"\n' });
+  assert.equal(malformed.valid, false);
+  assert.match(malformed.cause, /receipt/);
+  assert.equal(malformed.malformed, 2);
+  assert.equal(malformed.threadId, null);
+});
+
+const NATIVE_SEATS = {
+  primary: {
+    launcherSuffix: '000000000001',
+    childSuffix: '000000000002',
+    turnId: '019ba000-0000-7000-8000-000000000003',
+    launcherTurnId: '019ba000-0000-7000-8000-000000000007',
+    taskName: 'reviewer',
+  },
+  supplemental: {
+    launcherSuffix: '000000000004',
+    childSuffix: '000000000005',
+    turnId: '019ba000-0000-7000-8000-000000000006',
+    launcherTurnId: '019ba000-0000-7000-8000-000000000008',
+    taskName: 'reviewer_supplemental',
+  },
+};
+const NATIVE_PRIVATE_MESSAGE = 'private text inside a synthetic native session';
+const ALTERED_ASSIGNMENT = 'synthetic replacement for the original review assignment';
+const PRIVATE_TERMINAL_DIAGNOSTIC = 'synthetic private terminal diagnostic';
+const PRIVATE_LAUNCHER_DIAGNOSTIC = 'synthetic private launcher diagnostic';
+const INDEX_SUBSTITUTE_SUFFIX = '000000000111';
+
+// A repository with a committed `origin/main` base and one branch commit, the two reviewer seat files, ignored
+// worklog, and fake `codex` and `gh` commands on a prepended PATH that record what they were asked.
+function makeFixture(name, seatFiles = {}) {
+  const root = join(scratch, name);
+  const bin = join(root, 'bin');
+  const marks = join(root, 'marks');
+  const repo = join(root, 'repo');
+  for (const dir of [bin, marks, join(repo, '.codex', 'agents')]) mkdirSync(dir, { recursive: true });
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8', env: cleanEnv() }).trim();
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, '.gitignore'), '.claude/worklog/\n');
+  writeFileSync(join(repo, '.codex', 'agents', 'reviewer.toml'), seatFiles.reviewer
+    ?? 'name = "reviewer"\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n');
+  writeFileSync(join(repo, '.codex', 'agents', 'reviewer-supplemental.toml'), seatFiles.supplemental
+    ?? 'name = "reviewer-supplemental"\nmodel = "gpt-6.1-terra"\nmodel_reasoning_effort = "medium"\n');
+  writeFileSync(join(repo, 'a.txt'), 'one\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', base);
+  git('checkout', '-q', '-b', 'job-77');
+  writeFileSync(join(repo, 'a.txt'), 'two\n');
+  git('commit', '-q', '-am', 'change');
+  const head = git('rev-parse', 'HEAD');
+  mkdirSync(join(repo, '.claude', 'worklog'), { recursive: true });
+  const plan = join(repo, '.claude', 'worklog', 'plan.md');
+  writeFileSync(plan, 'the approved plan\n');
+  writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(join(marks, 'gh.txt'))}, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.stdout.write('# Card title\\n\\nCARD-BODY\\n');
+`);
+  writeFileSync(join(bin, 'codex'), FAKE_CODEX);
+  chmodSync(join(bin, 'gh'), 0o755);
+  chmodSync(join(bin, 'codex'), 0o755);
+  const out = join(repo, '.claude', 'worklog', 'job-77-cross-review', 'a1');
+  return { repo, bin, marks, base, head, plan, out, codexHome: join(root, 'codex-home') };
+}
+
+// Seat identity comes from the `-o` result path (`.../<primary|supplemental>/review.md`). Each seat records its start,
+// then waits (bounded) for its peer's start marker and fails if the peer never starts, so a runner that awaits one
+// seat before starting the other cannot pass. FAKE_BAD names the seat folder whose review lacks the completion
+// line; FAKE_PRIMARY_LAST makes the primary exit only after the supplemental has.
+const FAKE_CODEX = `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const args = process.argv.slice(2);
+const result = args[args.indexOf('-o') + 1];
+const seat = path.basename(path.dirname(result));
+const peer = seat === 'primary' ? 'supplemental' : 'primary';
+const marks = process.env.FAKE_MARKS;
+const mark = (name) => path.join(marks, name);
+const log = (line) => fs.appendFileSync(mark('log.txt'), line + '\\n');
+const sleep = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+const waitFor = (name) => {
+  const end = Date.now() + 8000;
+  while (!fs.existsSync(mark(name))) {
+    if (Date.now() > end) return false;
+    sleep();
+  }
+  return true;
+};
+const prompt = fs.readFileSync(0, 'utf8');
+const seats = ${JSON.stringify(NATIVE_SEATS)};
+const { launcherSuffix, childSuffix, turnId, launcherTurnId, taskName } = seats[seat];
+const now = process.env.FAKE_NATIVE_TIME ? new Date(process.env.FAKE_NATIVE_TIME) : new Date();
+const epochHex = now.getTime().toString(16).padStart(12, '0');
+const threadId = (suffix) => epochHex.slice(0, 8) + '-' + epochHex.slice(8) + '-7000-8000-' + suffix;
+const launcherThreadId = threadId(launcherSuffix);
+const childThreadId = threadId(childSuffix);
+fs.writeFileSync(mark(seat + '.call.json'), JSON.stringify({ args, cwd: process.cwd(), prompt, launcherThreadId, childThreadId }));
+log('start ' + seat);
+fs.writeFileSync(mark(seat + '.started'), '');
+process.stderr.write('stderr-noise-' + seat + '\\n');
+const finish = (code) => {
+  log('exit ' + seat);
+  fs.writeFileSync(mark(seat + '.exited'), '');
+  process.exit(code);
+};
+if (!process.env.FAKE_SOLO && !waitFor(peer + '.started')) finish(9);
+if (seat === 'primary' && process.env.FAKE_PRIMARY_LAST && !waitFor('supplemental.exited')) finish(9);
+const name = seat === 'primary' ? 'reviewer' : 'reviewer-supplemental';
+const agentPath = '/root/' + taskName;
+const body = JSON.stringify({ findings: [], dismissed: [], failure_trace: 'traced ' + seat });
+const final = process.env.FAKE_BAD === seat ? body : body + '\\n\\nreview delivered in full';
+fs.writeFileSync(result, final + '\\n');
+const event = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+if (process.env.FAKE_NOISE) process.stdout.write('WARN not json\\n');
+event({ type: 'thread.started', thread_id: launcherThreadId });
+event({ type: 'item.completed', item: { type: 'agent_message', text: 'Named Codex seat completed: ' + name + ' (' + agentPath + ')' } });
+if (process.env.FAKE_PRIVATE_FAILURE === seat) {
+  event({ type: 'item.completed', item: { type: 'agent_message',
+    text: 'Named Codex seat failed: ' + name + ': ' + ${JSON.stringify(PRIVATE_LAUNCHER_DIAGNOSTIC)} } });
+}
+
+const defect = seat === 'supplemental' ? process.env.FAKE_NATIVE_DEFECT : undefined;
+const dispatchMarker = '\\nBEGIN REVIEW DISPATCH\\n';
+const dispatchStart = prompt.lastIndexOf(dispatchMarker);
+const dispatch = dispatchStart === -1 ? ${JSON.stringify(NATIVE_PRIVATE_MESSAGE)} : prompt.slice(dispatchStart + dispatchMarker.length);
+const assignment = dispatchStart === -1 && defect === 'wrong-dispatch' ? prompt : dispatch;
+const spawnMessage = defect === 'wrong-dispatch'
+  ? assignment.replaceAll(process.env.FAKE_REVIEW_HEAD, process.env.FAKE_REVIEW_BASE) : assignment;
+if (defect === 'wrong-dispatch' && spawnMessage === assignment) throw new Error('fixture did not change the frozen head');
+const seatToml = fs.readFileSync(path.join('.codex', 'agents', name + '.toml'), 'utf8');
+const model = seatToml.match(/^model = "([^"]+)"/m)[1];
+const effort = seatToml.match(/^model_reasoning_effort = "([^"]+)"/m)[1];
+const startSettings = process.env.FAKE_NATIVE_START_SETTINGS;
+const codexHome = process.env.FAKE_CODEX_HOME ?? process.env.CODEX_HOME;
+const timestamp = now.toISOString();
+const pad = (part) => String(part).padStart(2, '0');
+const date = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-');
+const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join('-');
+const sessionDir = path.join(codexHome, 'sessions', ...date.split('-'));
+fs.mkdirSync(sessionDir, { recursive: true });
+const record = (type, payload) => JSON.stringify({ timestamp, type, payload });
+const rolloutPath = (id) => path.join(sessionDir, 'rollout-' + date + 'T' + time + '-' + id + '.jsonl');
+const writeSession = (id, rows) => fs.writeFileSync(rolloutPath(id), rows.join('\\n') + '\\n');
+const spawnCall = 'call_' + seat;
+const extraSpawn = (task, output) => [
+  record('response_item', { type: 'function_call', name: 'spawn_agent', call_id: 'call_extra',
+    arguments: JSON.stringify({ task_name: task, agent_type: name, fork_turns: 'none' }) }),
+  record('response_item', { type: 'function_call_output', call_id: 'call_extra', output }),
+];
+const extraRows = defect === 'second-spawn'
+  ? extraSpawn('extra_review', JSON.stringify({ task_name: '/root/extra_review' }))
+  : defect === 'rejected-label' ? extraSpawn('invalid label', 'task_name must not contain spaces') : [];
+const waitCall = 'call_wait_' + seat;
+const steeringCall = 'call_steering_' + seat;
+const steeringRows = ['send_input', 'send_message', 'followup_task'].includes(defect) ? [
+  record('response_item', { type: 'function_call', call_id: steeringCall, name: defect,
+    namespace: defect === 'send_message' ? 'collaboration' : undefined,
+    arguments: JSON.stringify({ target: defect === 'send_input' ? childThreadId : agentPath,
+      message: ${JSON.stringify(ALTERED_ASSIGNMENT)} }) }),
+  record('response_item', { type: 'function_call_output', call_id: steeringCall,
+    output: defect === 'send_input' ? JSON.stringify({ submission_id: turnId }) : '' }),
+] : [];
+writeSession(launcherThreadId, [
+  record('session_meta', { id: launcherThreadId, timestamp, cwd: process.cwd(), source: 'exec' }),
+  record('turn_context', { turn_id: launcherTurnId, model, effort }),
+  ...extraRows,
+  record('response_item', { type: 'function_call', name: 'spawn_agent', call_id: spawnCall,
+    arguments: JSON.stringify({
+      task_name: taskName, agent_type: name, model, reasoning_effort: effort,
+      fork_turns: defect === 'inherited-context' ? 'all' : 'none', message: spawnMessage,
+    }) }),
+  record('event_msg', { type: 'item_completed', thread_id: launcherThreadId, turn_id: launcherTurnId,
+    item: { type: 'SubAgentActivity', id: spawnCall, kind: 'started', agent_thread_id: childThreadId,
+      agent_path: agentPath,
+      model: startSettings === 'omitted' ? undefined : startSettings === 'wrong-model' ? 'gpt-6.1-terra' : model,
+      reasoning_effort: startSettings === 'omitted' ? undefined : startSettings === 'wrong-effort' ? 'low' : effort } }),
+  record('response_item', { type: 'function_call_output', call_id: spawnCall,
+    output: JSON.stringify({ task_name: agentPath }) }),
+  ...steeringRows,
+  record('response_item', { type: 'function_call', call_id: waitCall, name: 'wait_agent',
+    arguments: JSON.stringify({ targets: [childThreadId], timeout_ms: 10000 }) }),
+  record('response_item', { type: 'function_call_output', call_id: waitCall,
+    output: JSON.stringify({ status: { [childThreadId]: { completed: final } }, timed_out: false }) }),
+]);
+const indexDefect = process.env.FAKE_INDEX_DEFECT;
+const substitute = ['stale', 'ambiguous', 'pathname'].includes(indexDefect)
+  ? threadId(${JSON.stringify(INDEX_SUBSTITUTE_SUFFIX)}) : null;
+const writeChild = (id) => {
+  const compacted = ['compacted', 'compacted-wrong-effort', 'compacted-after-completion'].includes(defect);
+  const repeatedContext = record('turn_context', {
+    turn_id: turnId, model, effort: defect === 'compacted-wrong-effort' ? 'low' : effort,
+  });
+  const contextAfterCompletion = defect === 'compacted-after-completion';
+  const parentThreadId = defect === 'wrong-launcher'
+    ? JSON.parse(fs.readFileSync(mark('primary.call.json'), 'utf8')).launcherThreadId : launcherThreadId;
+  writeSession(id, [
+    record('session_meta', { id, timestamp, cwd: process.cwd(), source: { subagent: { thread_spawn: {
+      parent_thread_id: parentThreadId,
+      depth: 1, agent_path: agentPath, agent_nickname: 'Fixture',
+      agent_role: defect === 'wrong-role' ? 'explorer' : name,
+    } } } }),
+    defect === 'corrupt' ? '{"timestamp":' : record('turn_context', { turn_id: turnId, model,
+      effort: defect === 'wrong-settings' ? 'low' : effort }),
+    record('response_item', { type: 'message', role: 'assistant', phase: 'commentary',
+      content: [{ type: 'output_text', text: ${JSON.stringify(NATIVE_PRIVATE_MESSAGE)} }] }),
+    ...(defect === 'model-reroute' ? [record('event_msg', { type: 'model_reroute', turn_id: turnId })] : []),
+    ...(compacted ? [record('compacted', { message: '', replacement_history: [] })] : []),
+    ...(compacted && !contextAfterCompletion ? [repeatedContext] : []),
+    record('event_msg', { type: 'task_complete', root_turn_id: launcherTurnId, turn_id: turnId,
+      last_agent_message: defect === 'message-drift' ? final.replace('traced ', 'also traced ') : final,
+      error: defect === 'terminal-error' ? { message: ${JSON.stringify(PRIVATE_TERMINAL_DIAGNOSTIC)} } : undefined,
+      started_at: Math.floor(now.getTime() / 1000), completed_at: Math.floor(now.getTime() / 1000),
+      duration_ms: 0, time_to_first_token_ms: 0 }),
+    ...(contextAfterCompletion ? [repeatedContext] : []),
+  ]);
+  if (defect === 'truncated-utf8') {
+    const file = rolloutPath(id);
+    const bytes = fs.readFileSync(file);
+    const commentary = ${JSON.stringify(NATIVE_PRIVATE_MESSAGE)};
+    const start = bytes.indexOf(commentary);
+    if (start === -1) throw new Error('fixture did not write the child commentary');
+    const end = start + Buffer.byteLength(commentary);
+    // Keep the JSON delimiters intact so a decoder that substitutes invalid bytes can still parse it.
+    fs.writeFileSync(file, Buffer.concat([bytes.subarray(0, end), Buffer.from([0xe2, 0x82]), bytes.subarray(end)]));
+  }
+};
+if (defect !== 'missing') writeChild(childThreadId);
+if (substitute) writeChild(substitute);
+
+if (indexDefect !== 'missing') {
+  const index = new DatabaseSync(path.join(codexHome, 'state_5.sqlite'), { timeout: 5000 });
+  try {
+    if (indexDefect === 'incompatible') {
+      index.exec('CREATE TABLE threads (id TEXT PRIMARY KEY)');
+    } else {
+      index.exec('BEGIN IMMEDIATE;'
+        + 'CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT);'
+        + 'CREATE TABLE IF NOT EXISTS thread_spawn_edges (parent_thread_id TEXT NOT NULL, child_thread_id TEXT PRIMARY KEY);');
+      const addThread = index.prepare('INSERT INTO threads (id, rollout_path, agent_path) VALUES (?, ?, ?)');
+      const addEdge = index.prepare('INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id) VALUES (?, ?)');
+      addThread.run(launcherThreadId, rolloutPath(launcherThreadId), null);
+      if (defect !== 'missing') {
+        addThread.run(childThreadId, rolloutPath(indexDefect === 'pathname' ? substitute : childThreadId), agentPath);
+        if (indexDefect !== 'stale') addEdge.run(launcherThreadId, childThreadId);
+      }
+      if (substitute && indexDefect !== 'pathname') {
+        addThread.run(substitute, rolloutPath(substitute), agentPath);
+        addEdge.run(launcherThreadId, substitute);
+      }
+      index.exec('COMMIT');
+    }
+  } finally {
+    index.close();
+  }
+}
+finish(0);
+`;
+
+function cleanEnv(extra = {}) {
+  const env = { ...process.env, ...extra };
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
+  return env;
+}
+
+function runCommand(fixture, args, extra = {}, preload) {
+  return spawnSync(process.execPath, [...(preload ? ['--require', preload] : []), SCRIPT, ...args], {
+    cwd: fixture.repo,
+    encoding: 'utf8',
+    env: cleanEnv({ PATH: `${fixture.bin}${delimiter}${process.env.PATH}`, FAKE_MARKS: fixture.marks,
+      CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...extra }),
+  });
+}
+
+const pairArgs = (fixture, ...more) => ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan,
+  '--pending', 'the full suite and security-reviewer', '--settled', 'none', ...more];
+const marked = (fixture, name) => existsSync(join(fixture.marks, name));
+const calls = (fixture, seat) => JSON.parse(readFileSync(join(fixture.marks, `${seat}.call.json`), 'utf8'));
+const savedOutcome = (fixture, seat) => JSON.parse(readFileSync(join(fixture.out, seat, 'outcome.json'), 'utf8'));
+
+const summerLaunch = { launchTime: '2026-07-01T10:00:00.500Z', localSecond: '2026-07-01T11-00-00' };
+const concurrentPrivateSession = { id: '019f1d1f-06f4-7000-8000-000000000101',
+  timestamp: summerLaunch.launchTime, second: summerLaunch.localSecond };
+
+function standaloneNativeFixture(t, name) {
+  const root = join(longRealpath(scratch), name);
+  const codexHome = join(root, 'codex-home');
+  const cwd = join(root, 'checkout');
+  const pinnedHome = join(root, 'pinned-index');
+  const { launchTime: timestamp, localSecond } = summerLaunch;
+  const threadId = '019f1d1f-06f4-7000-8000-000000000121';
+  const turnId = '019f1d1f-06f4-7000-8000-000000000122';
+  const sessionDir = join(codexHome, 'sessions', ...localSecond.slice(0, 10).split('-'));
+  const rolloutPath = join(sessionDir, `rollout-${localSecond}-${threadId}.jsonl`);
+  const indexPath = join(pinnedHome, 'state_5.sqlite');
+  for (const dir of [sessionDir, cwd, pinnedHome]) mkdirSync(dir, { recursive: true });
+
+  const openIndex = (path, indexedRollout) => {
+    const db = new DatabaseSync(path);
+    t.after(() => db.close());
+    db.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT)');
+    db.prepare('INSERT INTO threads (id, rollout_path) VALUES (?, ?)').run(threadId, indexedRollout);
+    return db;
+  };
+  const index = openIndex(indexPath, rolloutPath);
+
+  const seat = 'reviewer';
+  const requested = { model: 'gpt-6.2-sol', effort: 'low' };
+  const charter = 'Synthetic installed reviewer charter.';
+  const promptText = `Review ${NATIVE_PRIVATE_MESSAGE}.\n`;
+  const finalMessage = `${verdict('verified synthetic direct evidence')}\n\n${DONE}`;
+  const activeProfileId = 'fabraik_witness';
+  const permissionProfile = {
+    type: 'managed',
+    file_system: { type: 'restricted', entries: [
+      { path: { type: 'special', value: { kind: 'minimal' } }, access: 'read' },
+      { path: { type: 'path', path: cwd }, access: 'read' },
+    ] },
+    network: 'restricted',
+  };
+  const completed = '2026-07-01T10:00:00.700Z';
+  const record = (type, payload, time = timestamp) => ({ timestamp: time, type, payload });
+  const message = (role, type, ...texts) => record('response_item', {
+    type: 'message', role, content: texts.map((text) => ({ type, text })),
+  });
+  /** @param {{developer?: string, developerItems?: string[], settingsEvent?: boolean, user?: string, context?: object, final?: string, error?: unknown, path?: string}} [options] */
+  const writeRollout = ({ developer = charter, developerItems = [developer], settingsEvent = false,
+    user = promptText, context = {}, final = finalMessage,
+    error, path = rolloutPath } = {}) => {
+    const settings = { cwd, model: 'gpt-6.2-sol', approval_policy: 'never', permission_profile: permissionProfile,
+      active_permission_profile: { id: 'fabraik_witness' }, ...context };
+    const rows = [
+      record('session_meta', { id: threadId, timestamp, cwd, source: 'exec' }),
+      record('event_msg', { type: 'task_started', turn_id: turnId }),
+      record('turn_context', { turn_id: turnId, effort: 'low', multi_agent_version: 'v2', ...settings }),
+      ...(settingsEvent ? [record('event_msg', { type: 'thread_settings_applied', thread_id: threadId,
+        thread_settings: { ...settings, reasoning_effort: 'low' } })] : []),
+      message('developer', 'input_text', 'Synthetic runtime instructions.'),
+      message('developer', 'input_text', ...developerItems),
+      message('user', 'input_text', user),
+      message('assistant', 'output_text', final),
+      record('event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: final, error }, completed),
+    ];
+    writeFileSync(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  };
+  const input = { threadId, codexHome, indexPath, cwd, seat, requested, prompt: Buffer.from(promptText), charter,
+    permissionProfile, activeProfileId, review: Buffer.from(finalMessage),
+    launchedAt: '2026-07-01T10:00:00.400Z', exitedAt: '2026-07-01T10:00:00.800Z' };
+  return { root, input, index, openIndex, rolloutPath, sessionDir, turnId, promptText, finalMessage, writeRollout,
+    verifyDirectNativeReview: Reflect.get(nativeReview, 'verifyDirectNativeReview') };
+}
+
+// new behaviour: a standalone review is bound to its exact fresh native thread and frozen inputs.
+test('review pair: verifies a direct Herdr reviewer', (t) => {
+  const { root, input, index, openIndex, rolloutPath, sessionDir, turnId, promptText, finalMessage, writeRollout,
+    verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-native');
+  const { threadId, permissionProfile } = input;
+  const wrongPath = join(sessionDir, `rollout-${summerLaunch.localSecond}-${turnId}.jsonl`);
+  const ambientHome = join(root, 'ambient-index');
+  mkdirSync(ambientHome);
+  const originalSqliteHome = process.env.CODEX_SQLITE_HOME;
+  process.env.CODEX_SQLITE_HOME = ambientHome;
+  t.after(() => {
+    if (originalSqliteHome === undefined) delete process.env.CODEX_SQLITE_HOME;
+    else process.env.CODEX_SQLITE_HOME = originalSqliteHome;
+  });
+  const ambient = openIndex(join(ambientHome, 'state_5.sqlite'), wrongPath);
+  writeRollout();
+  writeRollout({ path: wrongPath });
+
+  const accepted = verifyDirectNativeReview(input);
+  assert.equal(accepted.cause, null);
+  const { threadId: provedThread, role, model, effort, reviewSha256 } = accepted.proof;
+  assert.deepEqual({ provedThread, role, model, effort, reviewSha256 }, {
+    provedThread: threadId, role: 'reviewer', model: 'gpt-6.2-sol', effort: 'low',
+    reviewSha256: '5edde490b3c6d20c79927e71e4a0566ff5196a0b6be8faf39457a20d94a0e638',
+  });
+
+  const refuse = (witness) => {
+    const result = verifyDirectNativeReview(input);
+    assert.equal(result.proof, null, witness);
+    assert.ok(typeof result.cause === 'string' && result.cause.trim(), witness);
+    for (const privateValue of [NATIVE_PRIVATE_MESSAGE, PRIVATE_TERMINAL_DIAGNOSTIC, root]) {
+      assert.ok(!result.cause.includes(privateValue), `${witness}: cause exposed fixture data`);
+    }
+  };
+  const conflicts = {
+    charter: { developer: NATIVE_PRIVATE_MESSAGE },
+    prompt: { user: promptText.trimEnd() },
+    model: { context: { model: 'gpt-6.1-terra' } },
+    effort: { context: { effort: 'medium' } },
+    approval: { context: { approval_policy: 'on-request' } },
+    'active profile': { context: { active_permission_profile: { id: 'foreign_profile' } } },
+    permissions: { context: { permission_profile: { ...permissionProfile, network: 'enabled' } } },
+    'terminal error': { error: { message: PRIVATE_TERMINAL_DIAGNOSTIC } },
+    'final message': { final: `${finalMessage}\n` },
+  };
+  for (const [witness, change] of Object.entries(conflicts)) {
+    writeRollout(change);
+    refuse(witness);
+  }
+
+  writeRollout();
+  index.prepare('UPDATE threads SET rollout_path = ? WHERE id = ?').run(wrongPath, threadId);
+  refuse('indexed path belongs to a different thread');
+  index.prepare('DELETE FROM threads WHERE id = ?').run(threadId);
+  ambient.prepare('UPDATE threads SET rollout_path = ? WHERE id = ?').run(rolloutPath, threadId);
+  refuse('matching thread found only in a foreign ambient index');
+});
+
+// new behaviour: the native record can add a generated read and sibling developer items while preserving the pinned protections.
+test('review pair: verifies observed standalone native message and permission shapes', (t) => {
+  const { root, input, writeRollout, verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-native-real-shape');
+  const { codexHome, charter, permissionProfile } = input;
+  const entry = (path, access) => ({ path: { type: 'path', path }, access });
+  const withEntries = (...entries) => ({ ...permissionProfile, file_system: { type: 'restricted',
+    entries: [...permissionProfile.file_system.entries, ...entries] } });
+  const generated = entry(join(codexHome, 'tmp', 'arg0-linux', 'codex-arg0aB3dE5'), 'read');
+  const foreign = entry(join(root, 'foreign-home', 'tmp', 'arg0-linux', 'codex-arg0aB3dE5'), 'read');
+  const duplicate = entry(join(codexHome, 'tmp', 'arg0-linux', 'codex-arg0fG6hI7'), 'read');
+  const protectedPath = join(root, 'peer-evidence');
+  const deny = entry(protectedPath, 'deny');
+  const pinnedDeny = withEntries(deny);
+  const runtimeInputs = (roleText) => ['Synthetic permission instructions.', roleText, 'Synthetic workspace instructions.'];
+  const developerItems = runtimeInputs(charter);
+  const cases = [
+    { witness: 'generated read alone', native: withEntries(generated) },
+    { witness: 'exact deny alone', expected: pinnedDeny },
+    { witness: 'exact charter among sibling developer inputs', developerItems },
+    { witness: 'generated read, exact deny and multi-item developer message together',
+      expected: pinnedDeny, native: withEntries(deny, generated), developerItems },
+    { witness: 'missing deny', expected: pinnedDeny, native: permissionProfile, refuse: true },
+    { witness: 'deny relabeled read', expected: pinnedDeny, native: withEntries(entry(protectedPath, 'read')), refuse: true },
+    { witness: 'foreign-home generated read', native: withEntries(foreign), refuse: true },
+    { witness: 'second generated read', native: withEntries(generated, duplicate), refuse: true },
+    { witness: 'changed charter among sibling developer inputs', developerItems: runtimeInputs(`${charter}\n`), refuse: true },
+  ];
+  const failures = [];
+  for (const { witness, expected = permissionProfile, native = expected, developerItems, refuse } of cases) {
+    writeRollout({ developerItems, settingsEvent: true, context: { permission_profile: native } });
+    const { proof, cause } = verifyDirectNativeReview({ ...input, permissionProfile: expected });
+    if (refuse ? proof !== null || !cause?.trim() : proof?.role !== 'reviewer' || cause !== null) {
+      failures.push(`${witness}: ${cause ?? (refuse ? 'unexpected native proof' : 'missing reviewer proof')}`);
+    }
+  }
+  assert.equal(failures.length, 0, failures.join(' | '));
+});
+
+function observeNativeReview({ name, launchTime, localSecond, privateSessions = [concurrentPrivateSession],
+  seat = 'primary', defect = '', indexDefect = '', startSettings = '', defaultHomeAlias = false, observeBusyTimeout = false }) {
+  const fixture = makeFixture(name);
+  const physicalHome = defaultHomeAlias ? longRealpath(dirname(fixture.codexHome)) : '';
+  const defaultHome = defaultHomeAlias ? join(scratch, name + '-alias') : '';
+  if (defaultHomeAlias) symlinkSync(physicalHome, defaultHome, process.platform === 'win32' ? 'junction' : 'dir');
+  const codexHome = defaultHomeAlias ? join(physicalHome, '.codex') : fixture.codexHome;
+  const aliasedCodexHome = defaultHomeAlias ? join(defaultHome, '.codex') : codexHome;
+  const homeEnv = defaultHomeAlias
+    ? { CODEX_HOME: undefined, CODEX_SQLITE_HOME: codexHome, HOME: defaultHome, USERPROFILE: defaultHome } : {};
+  const sessionDir = join(codexHome, 'sessions', ...localSecond.slice(0, 10).split('-'));
+  mkdirSync(sessionDir, { recursive: true });
+  for (const { id, timestamp, second } of privateSessions) {
+    writeFileSync(join(sessionDir, `rollout-${second}-${id}.jsonl`), JSON.stringify({
+      timestamp, type: 'session_meta', payload: { id, timestamp, source: 'exec' },
+    }) + '\n');
+  }
+
+  const observed = join(fixture.marks, 'native-opens.txt');
+  const preload = join(fixture.marks, 'observe-native-opens.cjs');
+  const busyTimeoutPrefix = 'busy_timeout=';
+  writeFileSync(observed, '');
+  writeFileSync(preload, `
+const fs = require('node:fs');
+const { basename, relative, sep } = require('node:path');
+${defaultHomeAlias ? `
+const assert = require('node:assert/strict');
+assert.equal(Object.hasOwn(process.env, 'CODEX_HOME'), false);
+assert.equal(require('node:os').homedir(), ${JSON.stringify(defaultHome)});
+` : ''}
+const open = fs.openSync;
+fs.openSync = (file, ...args) => {
+  if (typeof file === 'string' && basename(file).startsWith('rollout-')) {
+    const alias = ${JSON.stringify(aliasedCodexHome)};
+    const home = file.startsWith(alias + sep) ? alias : ${JSON.stringify(codexHome)};
+    fs.appendFileSync(${JSON.stringify(observed)}, relative(home, file) + '\\n');
+  }
+  return open(file, ...args);
+};
+${observeBusyTimeout ? `
+const sqlite = require('node:sqlite');
+sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+  constructor(...args) {
+    super(...args);
+    const { timeout } = this.prepare('PRAGMA busy_timeout').get();
+    fs.appendFileSync(${JSON.stringify(observed)}, ${JSON.stringify(busyTimeoutPrefix)} + timeout + '\\n');
+  }
+};
+` : ''}
+require('node:module').syncBuiltinESMExports();
+const RealDate = Date;
+global.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [${JSON.stringify(launchTime)}])); }
+};
+`);
+  const result = runCommand(fixture, pairArgs(fixture, '--seats', seat),
+    { FAKE_SOLO: '1', FAKE_NATIVE_TIME: launchTime, FAKE_INDEX_DEFECT: indexDefect,
+      FAKE_NATIVE_DEFECT: defect, FAKE_REVIEW_HEAD: fixture.head, FAKE_REVIEW_BASE: fixture.base,
+      FAKE_NATIVE_START_SETTINGS: startSettings, FAKE_CODEX_HOME: codexHome, TZ: 'Europe/London', ...homeEnv }, preload);
+  const { launcherThreadId, childThreadId } = calls(fixture, seat);
+  const rolloutPath = (id) => join(sessionDir, `rollout-${localSecond}-${id}.jsonl`);
+  const launcherPath = rolloutPath(launcherThreadId);
+  const childPath = rolloutPath(childThreadId);
+  for (const file of [launcherPath, childPath]) {
+    assert.ok(existsSync(file), `${name}: fixture did not write ${file}`);
+  }
+  if (['stale', 'ambiguous', 'pathname'].includes(indexDefect)) {
+    const substitute = rolloutPath(childThreadId.slice(0, -12) + INDEX_SUBSTITUTE_SUFFIX);
+    assert.ok(existsSync(substitute), `${name}: fixture did not write ${substitute}`);
+  }
+  const outcome = savedOutcome(fixture, seat);
+  assert.equal(outcome.exitCode, 0, `${name}: synthetic launcher failed`);
+  const observations = readFileSync(observed, 'utf8').split('\n').filter(Boolean);
+  const opened = [...new Set(observations.filter((entry) => !entry.startsWith(busyTimeoutPrefix)))].sort();
+  const busyTimeouts = observations.filter((entry) => entry.startsWith(busyTimeoutPrefix))
+    .map((entry) => Number(entry.slice(busyTimeoutPrefix.length)));
+  return {
+    actual: { status: result.status, valid: outcome.valid, verification: outcome.nativeVerification,
+      childThreadId: outcome.nativeProof?.childThreadId, opened },
+    allowed: { launcher: relative(codexHome, launcherPath), child: relative(codexHome, childPath) },
+    childThreadId, cause: outcome.cause, stdout: result.stdout, stderr: result.stderr, busyTimeouts,
+  };
+}
+
+test('review pair: a receipt quoted inside another message or cut before its child path is no receipt, and a review that quotes the failed-seat marker stays valid', () => {
+  const message = (text) => JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } });
+  const review = `${verdict('trace')}\n${DONE}\n`;
+  const good = { seat: 'reviewer', exitCode: 0, review };
+  const cases = [
+    ['receipt quoted in prose', message('The seat will say: Named Codex seat completed: reviewer (/home/x/child.jsonl) when done.')],
+    ['receipt cut before its path', message('Named Codex seat completed: reviewer (')],
+    ['receipt with an empty path', message('Named Codex seat completed: reviewer ()')],
+    ['receipt with a blank path', message('Named Codex seat completed: reviewer (   )')],
+  ];
+  for (const [name, event] of cases) {
+    const result = validateRelay({ ...good, events: `${started('th-1')}\n${event}\n` });
+    assert.equal(result.valid, false, name);
+    assert.match(result.cause, /receipt/, name);
+  }
+  // The relayed final review is data: a failed-seat marker quoted inside it is not a failed-seat progress event.
+  const quoting = `${JSON.stringify({ findings: [{ ...{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }, summary: 'the launcher prints Named Codex seat failed: reviewer: capped' }],
+    dismissed: [], failure_trace: 'Named Codex seat failed: reviewer: capped is quoted text here.' })}\n${DONE}\n`;
+  const result = validateRelay({ seat: 'reviewer', exitCode: 0, review: quoting,
+    events: `${started('th-1')}\n${receipt('reviewer')}\n${message(quoting)}\n` });
+  assert.equal(result.valid, true, String(result.cause));
+});
+
+test('review pair: a verdict missing its findings or dismissed array, or wrapped in an array, is invalid and names its cause', () => {
+  const good = { seat: 'reviewer', exitCode: 0, events: `${started('th-1')}\n${receipt('reviewer')}\n` };
+  /** @type {[string, object, RegExp][]} */
+  const cases = [
+    ['no findings', { dismissed: [], failure_trace: 'trace' }, /findings/],
+    ['no dismissed', { findings: [], failure_trace: 'trace' }, /dismissed/],
+    ['findings not an array', { findings: {}, dismissed: [], failure_trace: 'trace' }, /findings/],
+    ['dismissed not an array', { findings: [], dismissed: 'none', failure_trace: 'trace' }, /dismissed/],
+  ];
+  for (const [name, body, cause] of cases) {
+    const result = validateRelay({ ...good, review: `${JSON.stringify(body)}\n${DONE}\n` });
+    assert.equal(result.valid, false, name);
+    assert.match(result.cause, cause, name);
+  }
+  const wrapped = validateRelay({ ...good, review: `[${verdict('trace')}]\n${DONE}\n` });
+  assert.equal(wrapped.valid, false, 'wrapped in an array');
+  assert.match(wrapped.cause, /object/, 'wrapped in an array');
+});
+
+test('ANTI-REGRESSION: review pair rejects a dismissal without a candidate and reason', () => {
+  const complete = { candidate: 'A missing file could be read', reason: 'The caller checks that the file exists' };
+  const review = (dismissed) => `${JSON.stringify({ findings: [], dismissed, failure_trace: 'trace' })}\n${DONE}\n`;
+  for (const dismissed of [[], [complete]]) {
+    const parsed = parseReviewVerdict(review(dismissed));
+    assert.equal(parsed.valid, true, String(parsed.cause));
+  }
+
+  /** @type {[string, object][]} */
+  const cases = [
+    ['empty dismissal', {}],
+    ['missing candidate', { reason: complete.reason }],
+    ['missing reason', { candidate: complete.candidate }],
+    ['empty candidate', { ...complete, candidate: '' }],
+    ['blank candidate', { ...complete, candidate: '   ' }],
+    ['blank reason', { ...complete, reason: '   ' }],
+    ['non-string candidate', { ...complete, candidate: 42 }],
+    ['non-string reason', { ...complete, reason: true }],
+  ];
+  for (const [name, dismissal] of cases) {
+    const parsed = parseReviewVerdict(review([dismissal]));
+    assert.equal(parsed.valid, false, name);
+    assert.match(String(parsed.cause), /dismissed.*entry/i, name);
+  }
+});
+
+test('review pair: a primary verdict whose finding lacks a charter field is invalid and names that field', () => {
+  const complete = { file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' };
+  const { failure_scenario: _omitted, ...noScenario } = complete;
+  /** @type {[string, object, RegExp][]} */
+  const cases = [
+    ['an empty finding', {}, /file/],
+    ['a finding without failure_scenario', noScenario, /failure_scenario/],
+    ['a finding with line 0', { ...complete, line: 0 }, /line/],
+    ['a finding with a verdict outside the charter set', { ...complete, verdict: 'MAYBE' }, /verdict/],
+    ['a finding with a lens outside the charter set', { ...complete, lens: 'style' }, /lens/],
+    ['a finding with a blank summary', { ...complete, summary: '  ' }, /summary/],
+  ];
+  for (const [name, finding, cause] of cases) {
+    const review = `${JSON.stringify({ findings: [finding], dismissed: [], failure_trace: 'trace' })}\n${DONE}\n`;
+    const parsed = parseReviewVerdict(review);
+    assert.equal(parsed.valid, false, `parse: ${name}`);
+    assert.match(String(parsed.cause), cause, `parse: ${name}`);
+    const claude = validateClaudeResult({ exitCode: 0, raw: JSON.stringify({ session_id: 'cl-1', is_error: false, result: review }) });
+    assert.equal(claude.valid, false, `claude: ${name}`);
+    assert.match(String(claude.cause), cause, `claude: ${name}`);
+    const agy = validateAntigravityResult({ exitCode: 0, events: JSON.stringify({
+      event: 'result', result: { conversation_id: 'conv-1', status: 'SUCCESS', response: review },
+    }) + '\n' });
+    assert.equal(agy.valid, false, `antigravity: ${name}`);
+    assert.match(String(agy.cause), cause, `antigravity: ${name}`);
+  }
+});
+
+test('review pair command: refuses unknown arguments, a dirty tree and an existing attempt folder before any launch', () => {
+  const fixture = makeFixture('refusals');
+  const refused = (result, pattern) => {
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, pattern);
+    assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
+    assert.ok(!marked(fixture, 'gh.txt'), 'the card was read');
+  };
+  refused(runCommand(fixture, [...pairArgs(fixture), '--bogus', 'x']), /usage: node scripts\/review-pair\.mjs/);
+  refused(runCommand(fixture, ['--issue', '1190']), /usage: node scripts\/review-pair\.mjs/);
+  refused(runCommand(fixture, pairArgs(fixture, '--seats', 'neither')), /usage: node scripts\/review-pair\.mjs/);
+  assert.ok(!existsSync(fixture.out), 'a refused run froze nothing');
+
+  writeFileSync(join(fixture.repo, 'stray.txt'), 'uncommitted\n');
+  refused(runCommand(fixture, pairArgs(fixture)), /dirty|uncommitted|clean/i);
+  assert.ok(!existsSync(fixture.out), 'a dirty tree froze nothing');
+  rmSync(join(fixture.repo, 'stray.txt'));
+
+  mkdirSync(fixture.out, { recursive: true });
+  writeFileSync(join(fixture.out, 'earlier.txt'), 'a previous attempt\n');
+  refused(runCommand(fixture, pairArgs(fixture)), /a1|exists/);
+  assert.equal(readFileSync(join(fixture.out, 'earlier.txt'), 'utf8'), 'a previous attempt\n');
+
+  const broken = makeFixture('broken-seat', { supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6.1-terra"\n' });
+  const result = runCommand(broken, pairArgs(broken));
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /reviewer-supplemental\.toml/);
+  assert.ok(!existsSync(join(broken.marks, 'log.txt')));
+});
+
+test('review pair command: refuses a missing plan, an unreadable settled or context file and a non-numeric issue before any launch', () => {
+  const fixture = makeFixture('input-refusals');
+  const missing = join(fixture.repo, '.claude', 'worklog', 'no-such-file.md');
+  const cases = [
+    ['missing plan', ['--issue', '1190', '--attempt', 'a1', '--plan', missing, '--pending', 'p', '--settled', 'none']],
+    ['unreadable settled', pairArgs(fixture).map((arg) => (arg === 'none' ? missing : arg))],
+    ['unreadable context', pairArgs(fixture, '--context', missing)],
+    ['non-numeric issue', pairArgs(fixture).map((arg) => (arg === '1190' ? 'abc' : arg))],
+    ['malformed native key', pairArgs(fixture, '--card', fixture.plan).map((arg) => (arg === '1190' ? 'ENG-0' : arg))],
+  ];
+  for (const [name, args] of cases) {
+    const result = runCommand(fixture, args);
+    assert.equal(result.status, 2, `${name}: ${result.stderr}`);
+    assert.ok(!marked(fixture, 'log.txt'), `${name}: a seat was launched`);
+    assert.ok(!marked(fixture, 'gh.txt'), `${name}: the card was read`);
+    assert.ok(!existsSync(fixture.out), `${name}: froze something`);
+  }
+});
+
+// new behaviour: a supplied native tracker snapshot is frozen once and shared without a GitHub lookup.
+test('review pair command: freezes supplied native card without a GitHub lookup', () => {
+  const fixture = makeFixture('native-card');
+  const card = join(fixture.repo, '.claude', 'worklog', 'native-card.md');
+  const snapshot = '# ENG-123: Native card\n\nBody with trailing spaces  \n\nLast line\n';
+  writeFileSync(card, snapshot);
+  const args = (path) => pairArgs(fixture, '--card', path).map((arg) => (arg === '1190' ? 'ENG-123' : arg));
+  const result = runCommand(fixture, args(card));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const frozen = join(fixture.out, 'card.md');
+  assert.deepEqual(readFileSync(frozen), Buffer.from(snapshot));
+  assert.ok(!marked(fixture, 'gh.txt'), 'GitHub was queried');
+  for (const seat of ['primary', 'supplemental']) {
+    assert.ok(marked(fixture, `${seat}.started`), `${seat} did not launch`);
+    const prompt = readFileSync(join(fixture.out, seat, 'prompt.md'), 'utf8');
+    assert.equal(calls(fixture, seat).prompt, prompt);
+    assert.ok(prompt.includes(frozen), `${seat} prompt lacks the frozen card`);
+  }
+
+  for (const [name, contents] of [['missing', null], ['blank', '  \n\t']]) {
+    const invalid = makeFixture(`native-card-${name}`);
+    const path = join(invalid.repo, '.claude', 'worklog', 'card.md');
+    if (contents !== null) writeFileSync(path, contents);
+    const invalidArgs = pairArgs(invalid, '--card', path).map((arg) => (arg === '1190' ? 'ENG-123' : arg));
+    const refused = runCommand(invalid, invalidArgs);
+    assert.equal(refused.status, 2, `${name}: ${refused.stderr}`);
+    assert.ok(!marked(invalid, 'log.txt'), `${name}: a seat was launched`);
+    assert.ok(!marked(invalid, 'gh.txt'), `${name}: GitHub was queried`);
+  }
+
+  const empty = makeFixture('native-card-empty-path');
+  const emptyArgs = pairArgs(empty, '--card', '');
+  const emptyResult = runCommand(empty, emptyArgs);
+  assert.equal(emptyResult.status, 2, `empty path was accepted; GitHub queried: ${Boolean(marked(empty, 'gh.txt'))}`);
+  assert.ok(!marked(empty, 'log.txt'), 'empty path launched a seat');
+  assert.ok(!marked(empty, 'gh.txt'), 'empty path queried GitHub');
+});
+
+test('review pair command: freezes the merge base, reads the card once and writes none for an empty settled list', () => {
+  const fixture = makeFixture('freeze');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, encoding: 'utf8', env: cleanEnv() }).trim();
+  // origin/main moves past the fork point, so the merge base and the origin/main tip differ.
+  git('checkout', '-q', 'main');
+  writeFileSync(join(fixture.repo, 'b.txt'), 'later\n');
+  git('add', 'b.txt');
+  git('commit', '-q', '-m', 'main moves on');
+  const tip = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', tip);
+  git('checkout', '-q', 'job-77');
+  assert.notEqual(tip, fixture.base);
+
+  const result = runCommand(fixture, pairArgs(fixture));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  for (const dir of ['primary', 'supplemental']) {
+    const prompt = readFileSync(join(fixture.out, dir, 'prompt.md'), 'utf8');
+    assert.ok(prompt.includes(fixture.base), `${dir} prompt lacks the merge base`);
+    assert.ok(!prompt.includes(tip), `${dir} prompt carries the origin/main tip`);
+  }
+  assert.equal(readFileSync(join(fixture.out, 'settled.md'), 'utf8').trim(), 'none');
+  assert.equal(readFileSync(join(fixture.marks, 'gh.txt'), 'utf8').trim().split('\n').length, 1, 'the card is read once');
+});
+
+test('review pair command: an Astra supplemental seat launches on the primary reviewer\'s model and effort', () => {
+  const fixture = makeFixture('astra-supplemental', {
+    supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6.2-astra"\nmodel_reasoning_effort = "xhigh"\n' });
+  const result = runCommand(fixture, pairArgs(fixture));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(calls(fixture, 'supplemental').args,
+    launchArgs({ model: 'gpt-6.2-sol', effort: 'high', resultPath: join(fixture.out, 'supplemental', 'review.md') }));
+});
+
+test('review pair command: prints the count of malformed events lines a seat skipped', () => {
+  const fixture = makeFixture('noisy-events');
+  const result = runCommand(fixture, pairArgs(fixture), { FAKE_NOISE: '1' });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^reviewer: skipped 1 malformed events lines$/m);
+  assert.match(result.stdout, /^reviewer-supplemental: skipped 1 malformed events lines$/m);
+});
+
+test('review pair command: isolates the fake Codex home from the caller', () => {
+  const fixture = makeFixture('fake-home-isolation');
+  const callerHome = mkdtempSync(join(scratch, 'caller-codex-home-'));
+  const previousHome = process.env.FAKE_CODEX_HOME;
+  process.env.FAKE_CODEX_HOME = callerHome;
+  let result;
+  try {
+    result = runCommand(fixture, pairArgs(fixture));
+  } finally {
+    if (previousHome === undefined) delete process.env.FAKE_CODEX_HOME;
+    else process.env.FAKE_CODEX_HOME = previousHome;
+  }
+
+  assert.deepEqual(readdirSync(callerHome), [], 'fake Codex wrote to the caller home');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test('review pair command: both seats start before either exits and a valid pair exits 0', () => {
+  const fixture = makeFixture('valid-pair');
+  const context = join(fixture.repo, '.claude', 'worklog', 'context.md');
+  writeFileSync(context, 'Context line one.\nContext line two.\n');
+  const settled = join(fixture.repo, '.claude', 'worklog', 'settled-in.md');
+  writeFileSync(settled, 'Finding 1: fixed in abc.\n');
+  const result = runCommand(fixture, ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan, '--pending',
+    'the full suite and security-reviewer', '--settled', settled, '--context', context]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+
+  // Ordering, not timing: both starts precede both exits.
+  const order = readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n');
+  assert.deepEqual(order.slice(0, 2).sort(), ['start primary', 'start supplemental']);
+  assert.deepEqual(order.slice(2).sort(), ['exit primary', 'exit supplemental']);
+
+  // Frozen once: one card, one settled copy, one base and head shared by both prompts.
+  assert.equal(readFileSync(join(fixture.out, 'card.md'), 'utf8'), '# Card title\n\nCARD-BODY\n');
+  assert.equal(readFileSync(join(fixture.out, 'settled.md'), 'utf8'), 'Finding 1: fixed in abc.\n');
+  assert.deepEqual(JSON.parse(readFileSync(join(fixture.marks, 'gh.txt'), 'utf8').trim().split('\n')[0]).slice(0, 5),
+    ['issue', 'view', '1190', '--json', 'title,body,comments']);
+  const nativeProofs = [];
+  for (const [dir, seat, peer] of [['primary', 'reviewer', 'supplemental'], ['supplemental', 'reviewer-supplemental', 'primary']]) {
+    const prompt = readFileSync(join(fixture.out, dir, 'prompt.md'), 'utf8');
+    assert.equal(calls(fixture, dir).prompt, prompt);
+    for (const wanted of [fixture.base, fixture.head, join(fixture.out, 'card.md'), join(fixture.out, 'settled.md'),
+      join(fixture.out, 'plan.md'), 'the full suite and security-reviewer', `Named Codex seat completed: ${seat} (`,
+      'Context line one.\nContext line two.']) {
+      assert.ok(prompt.includes(wanted), `${dir} prompt lacks ${wanted}`);
+    }
+    assert.ok(prompt.includes(join(fixture.out, peer)), 'the peer folder is named to forbid it');
+
+    // The launch line, run from the repository with stderr kept in the seat folder.
+    const call = calls(fixture, dir);
+    const model = dir === 'primary' ? ['gpt-6.2-sol', 'high'] : ['gpt-6.1-terra', 'medium'];
+    assert.deepEqual(call.args, launchArgs({ model: model[0], effort: model[1], resultPath: join(fixture.out, dir, 'review.md') }));
+    assert.equal(call.cwd, fixture.repo);
+    assert.equal(readFileSync(join(fixture.out, dir, 'stderr.log'), 'utf8'), `stderr-noise-${dir}\n`);
+    assert.ok(readFileSync(join(fixture.out, dir, 'events.jsonl'), 'utf8').includes(call.launcherThreadId));
+    const outcome = savedOutcome(fixture, dir);
+    assert.equal(outcome.nativeVerification, 'verified', `${dir} must record completed native verification`);
+    nativeProofs.push(outcome.nativeProof);
+    for (const artifact of ['events.jsonl', 'stderr.log', 'review.md', 'outcome.json']) {
+      const saved = readFileSync(join(fixture.out, dir, artifact), 'utf8');
+      assert.ok(!saved.includes(NATIVE_PRIVATE_MESSAGE), `${dir}/${artifact} exposes private session text`);
+      assert.ok(!saved.includes(fixture.codexHome), `${dir}/${artifact} exposes the session store path`);
+    }
+  }
+  assert.ok(!(result.stdout + result.stderr).includes(NATIVE_PRIVATE_MESSAGE));
+  assert.ok(!(result.stdout + result.stderr).includes(fixture.codexHome));
+
+  // A single selected seat starts alone.
+  const solo = makeFixture('solo-seat');
+  const one = runCommand(solo, pairArgs(solo, '--seats', 'primary'), { FAKE_SOLO: '1' });
+  assert.equal(one.status, 0, one.stdout + one.stderr);
+  assert.ok(marked(solo, 'primary.started'));
+  assert.ok(!marked(solo, 'supplemental.started'));
+  assert.doesNotMatch(one.stdout, /reviewer-supplemental:/);
+
+  // The review digests cover the fixture relay bytes, including the newline written by exec -o.
+  const savedSha256 = (seat, artifact) => createHash('sha256')
+    .update(readFileSync(join(fixture.out, seat, artifact))).digest('hex');
+  const primaryCall = calls(fixture, 'primary');
+  const supplementalCall = calls(fixture, 'supplemental');
+  assert.deepEqual(nativeProofs, [{
+    version: 1,
+    attempt: 'a1',
+    physicalCwd: longRealpath(fixture.repo),
+    launcherThreadId: primaryCall.launcherThreadId,
+    childThreadId: primaryCall.childThreadId,
+    agentPath: '/root/reviewer',
+    role: 'reviewer',
+    model: 'gpt-6.2-sol',
+    effort: 'high',
+    promptSha256: savedSha256('primary', 'prompt.md'),
+    eventsSha256: savedSha256('primary', 'events.jsonl'),
+    reviewSha256: '77670cf3e0272836845f729c6a3a7709966c3da69cd80fb6137acd9f30da3ec7',
+  }, {
+    version: 1,
+    attempt: 'a1',
+    physicalCwd: longRealpath(fixture.repo),
+    launcherThreadId: supplementalCall.launcherThreadId,
+    childThreadId: supplementalCall.childThreadId,
+    agentPath: '/root/reviewer_supplemental',
+    role: 'reviewer-supplemental',
+    model: 'gpt-6.1-terra',
+    effort: 'medium',
+    promptSha256: savedSha256('supplemental', 'prompt.md'),
+    eventsSha256: savedSha256('supplemental', 'events.jsonl'),
+    reviewSha256: 'c513f0a0e92277c2772cb327c5de972b72de69668cf111bfd26a2b06e6883540',
+  }], 'both valid seats require a versioned native proof in outcome.json');
+  assert.match(result.stdout, new RegExp(`^reviewer: relay-valid thread_id=${primaryCall.launcherThreadId} .*\\bnative-verified\\b`, 'm'));
+  assert.match(result.stdout, new RegExp(`^reviewer-supplemental: relay-valid thread_id=${supplementalCall.launcherThreadId} .*\\bnative-verified\\b`, 'm'));
+  assert.match(result.stdout, /\blaunched=\d{4}-\d\d-\d\dT[\d:.]+Z exited=\d{4}-\d\d-\d\dT[\d:.]+Z\b/m);
+  assert.doesNotMatch(result.stdout, /native-child verification.*still the coordinator/i);
+});
+
+test('review pair command: rejects a relay without matching native child evidence', async (t) => {
+  await t.test('refuses the wrong frozen head before opening the child rollout', () => {
+    const { actual, allowed, cause, stdout } = observeNativeReview({
+      ...summerLaunch, name: 'native-wrong-dispatch', seat: 'supplemental', defect: 'wrong-dispatch',
+    });
+    const dispatchCause = /\b(dispatch|assignment)\b/i;
+    const refusal = stdout.match(/^reviewer-supplemental: invalid: (.*)$/m)?.[1];
+    assert.deepEqual({ ...actual, reportedDispatchMismatch: dispatchCause.test(cause ?? '') && dispatchCause.test(refusal ?? '') },
+      { ...nativeRefusal, opened: [allowed.launcher], reportedDispatchMismatch: true },
+      'a native spawn for another frozen head must be refused before the child rollout is opened');
+  });
+
+  await t.test('accepts the exact assignment followed by a native wait', () => {
+    const { actual, allowed, childThreadId, cause } = observeNativeReview({
+      ...summerLaunch, name: 'native-wait', seat: 'supplemental',
+    });
+    assert.deepEqual(actual, { status: 0, valid: true, verification: 'verified', childThreadId,
+      opened: [allowed.launcher, allowed.child].sort() }, cause);
+  });
+
+  await t.test('refuses truncated UTF-8 in the matched child rollout', () => {
+    const { actual, allowed, cause, stdout, stderr } = observeNativeReview({
+      ...summerLaunch, name: 'native-truncated-utf8', seat: 'supplemental', defect: 'truncated-utf8',
+    });
+    assert.deepEqual(actual, { ...nativeRefusal, opened: [allowed.launcher, allowed.child].sort() },
+      'malformed UTF-8 in the matched child rollout must prevent native review credit');
+    assert.equal(cause, 'a matched native session record is malformed');
+    assert.match(stdout, /^reviewer-supplemental: invalid: a matched native session record is malformed thread_id=/m);
+    assert.ok(!(cause + stdout + stderr).includes(NATIVE_PRIVATE_MESSAGE), 'private commentary must stay out of diagnostics');
+  });
+
+  for (const defect of ['send_input', 'send_message', 'followup_task']) {
+    await t.test(`refuses native ${defect} after the exact assignment before opening the child`, () => {
+      const { actual, allowed, cause, stdout, stderr } = observeNativeReview({
+        ...summerLaunch, name: `native-${defect}`, seat: 'supplemental', defect,
+      });
+      const diagnostic = /\b(?:steer\w*|follow[- ]?up|followup_task|send_input|send_message|assignment.*chang\w*)\b/i;
+      const reportedCause = stdout.match(/^reviewer-supplemental: invalid: (.*)$/m)?.[1];
+      assert.ok(!(cause + stdout + stderr).includes(ALTERED_ASSIGNMENT), 'the altered assignment must stay out of diagnostics');
+      assert.deepEqual({ ...actual, reportedSteering: diagnostic.test(cause ?? '') && diagnostic.test(reportedCause ?? '') },
+        { ...nativeRefusal, opened: [allowed.launcher], reportedSteering: true },
+        'a successful native follow-up invalidates the initially correct assignment before the child rollout is opened');
+    });
+  }
+
+  /** @type {[string, RegExp][]} */
+  const cases = [
+    ['missing', /\b(missing|no|not found)\b/i],
+    ['corrupt', /\b(corrupt|malformed|invalid JSON)\b/i],
+    ['wrong-launcher', /\b(launcher|parent)\b/i],
+    ['wrong-role', /\brole\b/i],
+    ['inherited-context', /\b(fresh context|inherited context|fork_turns)\b/i],
+    ['wrong-settings', /\beffort\b/i],
+    ['model-reroute', /\brerout/i],
+    ['message-drift', /\b(final message|relay mismatch)\b/i],
+  ];
+  const results = cases.map(([defect, expectedCause]) => {
+    const fixture = makeFixture(`native-${defect}`);
+    const result = runCommand(fixture, pairArgs(fixture), { FAKE_NATIVE_DEFECT: defect });
+    const supplemental = savedOutcome(fixture, 'supplemental');
+    const primary = savedOutcome(fixture, 'primary');
+    return { defect, expectedCause, result, supplemental, primary };
+  });
+  const failures = [];
+  for (const { defect, expectedCause, result, supplemental, primary } of results) {
+    const refusal = result.stdout.match(/^reviewer-supplemental: invalid: (.*)$/m)?.[1];
+    if (result.status !== 1 || supplemental.exitCode !== 0 || supplemental.valid !== false ||
+        supplemental.nativeVerification !== 'refused' || supplemental.nativeProof != null ||
+        !expectedCause.test(supplemental.cause ?? '') || !expectedCause.test(refusal ?? '') || primary.valid !== true) {
+      failures.push(`${defect} (exit ${result.status}, supplemental valid=${supplemental.valid}, ` +
+        `nativeVerification=${supplemental.nativeVerification}, ${refusal ?? 'no seat refusal'})`);
+    }
+  }
+  const indexResults = ['missing', 'ambiguous', 'incompatible'].map((indexDefect) => {
+    const observed = observeNativeReview({ ...summerLaunch, name: `native-index-${indexDefect}`, indexDefect });
+    return [indexDefect, refusedNativeReview(observed)];
+  });
+  assert.deepEqual(Object.fromEntries(indexResults), {
+    missing: nativeRefusal, ambiguous: nativeRefusal, incompatible: nativeRefusal,
+  });
+  assert.deepEqual(failures, [], `expected a seat-specific native refusal: ${failures.join(' | ')}`);
+});
+
+// new behaviour: an explicit native terminal error invalidates an otherwise verified review.
+test('review pair command: refuses a native terminal error with a final message', () => {
+  const clean = makeFixture('native-terminal-clean');
+  const control = runCommand(clean, pairArgs(clean), { FAKE_NATIVE_DEFECT: '' });
+  const accepted = savedOutcome(clean, 'supplemental');
+  assert.equal(control.status, 0);
+  assert.equal(accepted.valid, true);
+  assert.equal(accepted.nativeVerification, 'verified');
+  assert.equal(accepted.nativeProof?.childThreadId, calls(clean, 'supplemental').childThreadId);
+
+  const failed = makeFixture('native-terminal-error');
+  const result = runCommand(failed, pairArgs(failed), { FAKE_NATIVE_DEFECT: 'terminal-error' });
+  const supplemental = savedOutcome(failed, 'supplemental');
+  const primary = savedOutcome(failed, 'primary');
+  assert.equal(supplemental.exitCode, 0);
+  assert.equal(primary.nativeVerification, 'verified');
+  assert.equal(result.status, 1, `explicit native terminal error yielded supplemental ` +
+    `valid=${supplemental.valid}, nativeVerification=${supplemental.nativeVerification}`);
+  assert.equal(supplemental.valid, false);
+  assert.equal(supplemental.nativeVerification, 'refused');
+  assert.equal(supplemental.nativeProof, undefined);
+  assert.ok(!(JSON.stringify(supplemental) + result.stdout + result.stderr).includes(PRIVATE_TERMINAL_DIAGNOSTIC),
+    'private terminal diagnostic appeared in the outcome or command output');
+  assert.match(supplemental.cause ?? '', /\bterminal error\b/i);
+  assert.match(result.stdout, /^reviewer-supplemental: invalid: .*\bterminal error\b/im);
+});
+
+// new behaviour: a repeated context from mid-turn compaction can corroborate, but cannot contradict, the completed turn.
+test('review pair command: accepts a compacted native turn with unchanged settings', () => {
+  for (const defect of ['compacted-wrong-effort', 'compacted-after-completion']) {
+    const fixture = makeFixture(defect);
+    const result = runCommand(fixture, pairArgs(fixture), { FAKE_NATIVE_DEFECT: defect });
+    const supplemental = savedOutcome(fixture, 'supplemental');
+    assert.equal(result.status, 1, `${defect}: ${result.stdout}${result.stderr}`);
+    assert.equal(supplemental.exitCode, 0, defect);
+    assert.equal(supplemental.nativeVerification, 'refused', defect);
+    assert.equal(supplemental.nativeProof, undefined, defect);
+    assert.equal(savedOutcome(fixture, 'primary').valid, true, defect);
+  }
+
+  const fixture = makeFixture('compacted');
+  const result = runCommand(fixture, pairArgs(fixture), { FAKE_NATIVE_DEFECT: 'compacted' });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const supplemental = savedOutcome(fixture, 'supplemental');
+  assert.equal(supplemental.valid, true);
+  assert.equal(supplemental.nativeVerification, 'verified');
+  assert.equal(supplemental.nativeProof?.childThreadId, calls(fixture, 'supplemental').childThreadId);
+});
+
+// new behaviour: only one successful direct dispatch may substantiate the launcher receipt.
+test('review pair command: refuses a second successful direct native spawn', () => {
+  const retried = makeFixture('rejected-label');
+  const retry = runCommand(retried, pairArgs(retried), { FAKE_NATIVE_DEFECT: 'rejected-label' });
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  assert.equal(savedOutcome(retried, 'supplemental').valid, true);
+
+  const duplicate = makeFixture('second-spawn');
+  const result = runCommand(duplicate, pairArgs(duplicate), { FAKE_NATIVE_DEFECT: 'second-spawn' });
+  const supplemental = savedOutcome(duplicate, 'supplemental');
+  assert.equal(result.status, 1, 'a second successful direct spawn must invalidate the launcher receipt');
+  assert.equal(supplemental.exitCode, 0);
+  assert.equal(supplemental.valid, false);
+  assert.equal(supplemental.nativeProof, undefined);
+  assert.match(supplemental.cause ?? '', /spawn/i);
+  assert.equal(savedOutcome(duplicate, 'primary').valid, true);
+});
+
+const nativeRefusal = { status: 1, valid: false, verification: 'refused', childThreadId: undefined, opened: [] };
+const refusedNativeReview = ({ actual, allowed }) =>
+  ({ ...actual, opened: actual.opened.filter((file) => file !== allowed.launcher) });
+
+// new behaviour: contradictory start settings must be refused before the child is read.
+test('review pair command: refuses contradictory native start settings before opening the child', () => {
+  const omitted = observeNativeReview({ ...summerLaunch, name: 'native-start-omitted', startSettings: 'omitted' });
+  assert.equal(omitted.actual.status, 0, omitted.cause);
+  assert.equal(omitted.actual.childThreadId, omitted.childThreadId);
+
+  const cases = ['wrong-model', 'wrong-effort'].map((startSettings) => ({
+    startSettings,
+    ...observeNativeReview({ ...summerLaunch, name: `native-start-${startSettings}`, startSettings }),
+  }));
+  const observed = cases.map(({ startSettings, actual, stdout }) => ({
+    startSettings, ...actual,
+    reportedMismatch: /^reviewer: invalid: (?=.*\bmismatch(?:ed)?\b)(?=.*\b(?:model|effort)\b)/m.test(stdout),
+  }));
+  const expected = cases.map(({ startSettings, allowed }) => ({
+    startSettings, ...nativeRefusal, opened: [allowed.launcher], reportedMismatch: true,
+  }));
+  assert.deepEqual(observed, expected, 'a contradictory start model or effort must refuse after opening only the launcher');
+});
+
+// new behaviour: physical rollout paths can correspond to a default home reached through an alias.
+test('review pair command: accepts a physically equivalent default Codex home', () => {
+  const { actual, allowed, childThreadId, cause } = observeNativeReview({
+    ...summerLaunch, name: 'native-default-home', defaultHomeAlias: true,
+  });
+  assert.deepEqual(actual, {
+    status: 0, valid: true, verification: 'verified', childThreadId, opened: [allowed.launcher, allowed.child].sort(),
+  }, cause ?? 'the default home alias must verify the exact native review');
+});
+
+// new behaviour: the index reader waits briefly for a transient SQLite lock.
+test('review pair command: bounds its wait for a busy native index', () => {
+  const { actual, cause, busyTimeouts } = observeNativeReview({
+    ...summerLaunch, name: 'native-index-busy', observeBusyTimeout: true,
+  });
+  assert.equal(actual.status, 0, cause);
+  assert.ok(busyTimeouts.length > 0, 'the verifier did not open an observed SQLite connection');
+  assert.ok(busyTimeouts.every((timeout) => timeout > 0 && timeout <= 5000),
+    `the native index must wait up to 5000 ms for SQLite contention (observed ${busyTimeouts.join(', ')} ms)`);
+});
+
+// new behaviour: native review verification opens only its launcher and independently corroborated child.
+test('review pair command: opens only native metadata in the launch interval', () => {
+  const summer = observeNativeReview({
+    ...summerLaunch,
+    name: 'native-launch-interval-summer',
+    privateSessions: [
+      { id: '019f1ce8-1680-7000-8000-000000000098',
+        timestamp: '2026-07-01T09:00:00.000Z', second: '2026-07-01T10-00-00' },
+      { id: '019f1ce8-1680-7000-8000-000000000099',
+        timestamp: '2026-07-01T09:00:00.000Z', second: '2026-07-01T11-00-00' },
+      { id: '019f1d1f-06f4-4000-8000-000000000100',
+        timestamp: '2026-07-01T10:00:00.500Z', second: '2026-07-01T11-00-00' },
+      concurrentPrivateSession,
+    ],
+  });
+  // The second UK 01:30 shares its filename time with the first, an hour earlier.
+  const fold = observeNativeReview({
+    name: 'native-launch-interval-fold',
+    launchTime: '2026-10-25T01:30:00.500Z', localSecond: '2026-10-25T01-30-00',
+    privateSessions: [{ id: '01a17076-db40-7000-8000-000000000099',
+      timestamp: '2026-10-25T00:30:00.000Z', second: '2026-10-25T01-30-00' }],
+  });
+  const stale = observeNativeReview({ ...summerLaunch, name: 'native-index-stale', indexDefect: 'stale' });
+  const pathname = observeNativeReview({ ...summerLaunch, name: 'native-index-pathname', indexDefect: 'pathname' });
+
+  const verified = ({ allowed, childThreadId }) => ({ status: 0, valid: true, verification: 'verified',
+    childThreadId, opened: [allowed.launcher, allowed.child].sort() });
+  const actual = { summer: summer.actual, fold: fold.actual, stale: refusedNativeReview(stale),
+    pathname: refusedNativeReview(pathname) };
+  const expected = { summer: verified(summer), fold: verified(fold), stale: nativeRefusal, pathname: nativeRefusal };
+  const unexpected = Object.entries(actual).flatMap(([name, { opened }]) =>
+    opened.filter((file) => !expected[name].opened.includes(file)).map((file) => `${name} ${file}`));
+  assert.deepEqual(actual, expected, `native rollout privacy mismatch (unexpected opens: ${unexpected.join(', ')})`);
+});
+
+// new behaviour: the runner saves the original failure only in its private events.
+test('review pair command: Codex launcher failure keeps its private diagnostic private', () => {
+  const fixture = makeFixture('private-launcher-failure');
+  const result = runCommand(fixture, pairArgs(fixture, '--seats', 'primary'),
+    { FAKE_SOLO: '1', FAKE_PRIVATE_FAILURE: 'primary' });
+  const outcome = savedOutcome(fixture, 'primary');
+  const events = readFileSync(join(fixture.out, 'primary', 'events.jsonl'), 'utf8');
+  assert.equal(result.status, 1);
+  assert.equal(outcome.exitCode, 0);
+  assert.equal(outcome.valid, false);
+  assert.ok(events.includes(PRIVATE_LAUNCHER_DIAGNOSTIC), 'the fixture emitted the private diagnostic');
+  assert.match(outcome.cause ?? '', /Named Codex seat failed \(see private launcher events\)/);
+  assert.ok(!(JSON.stringify(outcome) + result.stdout + result.stderr).includes(PRIVATE_LAUNCHER_DIAGNOSTIC),
+    'private diagnostic appeared in the outcome or command output');
+});
+
+test('review pair command: a seat with no completion line exits 1 naming that seat after its peer exits', () => {
+  const fixture = makeFixture('bad-seat');
+  const result = runCommand(fixture, pairArgs(fixture), { FAKE_BAD: 'supplemental', FAKE_PRIMARY_LAST: '1' });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /^reviewer-supplemental: invalid: .*completion line/m);
+  assert.match(result.stdout, /^reviewer: relay-valid /m);
+  // The command waited for the peer: its exit marker exists and its relay was read and reported valid.
+  assert.ok(marked(fixture, 'primary.exited'));
+  const order = readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n');
+  assert.deepEqual(order.slice(2), ['exit supplemental', 'exit primary']);
+});
+
+// The real tool, found on the caller's PATH, so a fixture can put its own `git` or an isolated PATH in front.
+const realTool = (name) => {
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) if (existsSync(join(dir, name))) return join(dir, name);
+  throw new Error(`no ${name} on PATH`);
+};
+
+test('review pair command: a codex executable that cannot start reports each seat invalid and exits 1', () => {
+  for (const name of ['no-codex', 'non-executable-codex']) {
+    const fixture = makeFixture(name);
+    if (name === 'no-codex') rmSync(join(fixture.bin, 'codex'));
+    else chmodSync(join(fixture.bin, 'codex'), 0o644);
+    // PATH holds only the fixture's tools, plus node and git, so no real codex can be found.
+    symlinkSync(process.execPath, join(fixture.bin, 'node'));
+    symlinkSync(realTool('git'), join(fixture.bin, 'git'));
+    const result = runCommand(fixture, pairArgs(fixture), { PATH: fixture.bin });
+    assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stdout, /^reviewer: invalid: .*(ENOENT|EACCES)/m, name);
+    assert.match(result.stdout, /^reviewer-supplemental: invalid: .*(ENOENT|EACCES)/m, name);
+    assert.doesNotMatch(result.stderr, /EBADF|Uncaught|node:internal/, name);
+  }
+});
+
+test('review pair command: freezes a copy of the plan in the attempt folder and refuses a plan that is not a readable file', () => {
+  const fixture = makeFixture('plan-copy');
+  const previousMask = process.platform === 'win32' ? null : process.umask(0o022);
+  let result;
+  try {
+    result = runCommand(fixture, pairArgs(fixture));
+  } finally {
+    if (previousMask !== null) process.umask(previousMask);
+  }
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const frozen = join(fixture.out, 'plan.md');
+  assert.equal(readFileSync(frozen, 'utf8'), 'the approved plan\n');
+  for (const dir of ['primary', 'supplemental']) {
+    const prompt = readFileSync(join(fixture.out, dir, 'prompt.md'), 'utf8');
+    assert.ok(prompt.includes(frozen), `${dir} prompt does not name the frozen copy`);
+    assert.ok(!prompt.includes(fixture.plan), `${dir} prompt names the caller's plan path`);
+  }
+
+  const directory = makeFixture('plan-directory');
+  const refused = runCommand(directory, pairArgs(directory).map((arg) => (arg === directory.plan ? dirname(directory.plan) : arg)));
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.ok(!marked(directory, 'log.txt'), 'a seat was launched');
+  assert.ok(!existsSync(directory.out), 'a refused plan froze nothing');
+  if (previousMask !== null) {
+    assert.equal(lstatSync(fixture.out).mode & 0o077, 0, 'the attempt folder grants group or other permissions under umask 022');
+  }
+});
+
+function assertReservationRefused(fixture, result, advisory) {
+  assert.equal(result.status, 2, `${fixture.out}: ${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, advisory, fixture.out);
+  assert.ok(!marked(fixture, 'log.txt'), `${fixture.out}: a seat was launched`);
+  assert.ok(!marked(fixture, 'gh.txt'), `${fixture.out}: the card was read`);
+}
+
+test('review pair command: refuses an attempt folder with a redirected parent', () => {
+  const fixture = makeFixture('redirected-attempt');
+  const target = mkdtempSync(join(scratch, 'attempt-target-'));
+  symlinkSync(target, dirname(fixture.out), process.platform === 'win32' ? 'junction' : 'dir');
+
+  assertReservationRefused(fixture, runCommand(fixture, pairArgs(fixture)), /must be a physical directory/);
+  assert.deepEqual(readdirSync(target), [], 'the command wrote outside the job');
+});
+
+test('review pair command: refuses an attempt folder another run creates after the existence check', () => {
+  const fixture = makeFixture('attempt-race');
+  const sentinel = join(fixture.out, 'earlier.txt');
+  const contents = 'a competing attempt\n';
+  // A `git` ahead on PATH creates the competing attempt during merge-base lookup, then delegates to real git.
+  writeFileSync(join(fixture.bin, 'git'), `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.includes('merge-base')) {
+  mkdirSync(${JSON.stringify(fixture.out)}, { recursive: true });
+  writeFileSync(${JSON.stringify(sentinel)}, ${JSON.stringify(contents)});
+}
+const result = spawnSync(${JSON.stringify(realTool('git'))}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`);
+  chmodSync(join(fixture.bin, 'git'), 0o755);
+
+  assertReservationRefused(fixture, runCommand(fixture, pairArgs(fixture)), /the attempt folder .* exists: name a new attempt/);
+  assert.deepEqual(readFileSync(sentinel), Buffer.from(contents));
+  assert.deepEqual(readdirSync(fixture.out), ['earlier.txt'], 'the command added outputs to the competing attempt');
+});
+
+test('review pair command: refuses an attempt or seat redirected after creation', () => {
+  for (const directory of ['attempt', 'primary', 'supplemental']) {
+    const fixture = makeFixture(`redirected-${directory}-after-creation`);
+    const attempt = join(longRealpath(fixture.repo), relative(fixture.repo, fixture.out));
+    const redirected = directory === 'attempt' ? attempt : join(attempt, directory);
+    const target = join(dirname(fixture.repo), 'outside');
+    mkdirSync(target);
+    const preload = join(fixture.marks, 'redirect-after-create.cjs');
+    writeFileSync(preload, `
+const fs = require('node:fs');
+const redirected = ${JSON.stringify(redirected)};
+const mkdirSync = fs.mkdirSync;
+fs.mkdirSync = (path, ...args) => {
+  const result = mkdirSync(path, ...args);
+  if (path === redirected) {
+    fs.rmdirSync(path);
+    fs.symlinkSync(${JSON.stringify(target)}, path, process.platform === 'win32' ? 'junction' : 'dir');
+  }
+  return result;
+};
+require('node:module').syncBuiltinESMExports();
+`);
+
+    assertReservationRefused(fixture, runCommand(fixture, pairArgs(fixture), {}, preload), /must be a physical directory/);
+    assert.ok(lstatSync(redirected).isSymbolicLink(), `${directory}: the preload did not redirect the directory`);
+    assert.deepEqual(readdirSync(target), [], `${directory}: the command wrote outside the job`);
+    for (const input of ['plan.md', 'card.md', 'settled.md']) {
+      assert.ok(!existsSync(join(attempt, input)), `${directory}: the command froze ${input}`);
+    }
+  }
+});
+
+const FAKE_AGY = `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const marks = process.env.FAKE_MARKS;
+const mark = (name) => path.join(marks, name);
+const log = (line) => fs.appendFileSync(mark('log.txt'), line + '\\n');
+const sleep = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+const waitFor = (name) => {
+  const end = Date.now() + 8000;
+  while (!fs.existsSync(mark(name))) {
+    if (Date.now() > end) return false;
+    sleep();
+  }
+  return true;
+};
+const prompt = args[args.indexOf('-p') + 1] ?? '';
+const seat = /^You are the primary reviewer/.test(prompt) ? 'primary' : 'supplemental';
+const peer = seat === 'primary' ? 'supplemental' : 'primary';
+fs.writeFileSync(mark(seat + '.call.json'), JSON.stringify({ args, cwd: process.cwd(), prompt, runtime: 'antigravity' }));
+log('start ' + seat);
+fs.writeFileSync(mark(seat + '.started'), '');
+process.stderr.write('stderr-noise-agy\\n');
+const finish = (code) => {
+  log('exit ' + seat);
+  fs.writeFileSync(mark(seat + '.exited'), '');
+  process.exit(code);
+};
+if (!process.env.FAKE_SOLO && !waitFor(peer + '.started')) finish(9);
+const emit = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+emit({ event: 'init', conversation_id: 'conv-agy-1', init: { model: args[args.indexOf('--model') + 1] } });
+if (process.env.FAKE_AGY_ERROR) {
+  emit({ event: 'result', result: { conversation_id: 'conv-agy-1', status: 'ERROR', response: '', error: 'quota exceeded' } });
+  finish(1);
+}
+const findings = process.env.FAKE_AGY_FINDING === 'empty' ? [{}] : [];
+const body = JSON.stringify({ findings, dismissed: [], failure_trace: 'traced ' + seat + ' via agy' });
+const response = process.env.FAKE_BAD === seat ? body + '\\n' : body + '\\n\\nreview delivered in full\\n';
+emit({ event: 'result', result: { conversation_id: 'conv-agy-1', status: 'SUCCESS', response } });
+finish(0);
+`;
+
+function enableAntigravity(fixture, extra = {}) {
+  mkdirSync(join(fixture.repo, '.agents'), { recursive: true });
+  writeFileSync(join(fixture.repo, '.agents', 'factory-settings.json'), JSON.stringify({
+    version: 1,
+    seats: {},
+    supplementalReviewer: { runtime: 'antigravity', ...extra },
+  }) + '\n');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, encoding: 'utf8', env: cleanEnv() }).trim();
+  git('add', '.agents/factory-settings.json');
+  git('commit', '-q', '-m', 'enable antigravity supplemental');
+}
+
+function installFakeAgy(fixture) {
+  writeFileSync(join(fixture.bin, 'agy'), FAKE_AGY);
+  chmodSync(join(fixture.bin, 'agy'), 0o755);
+}
+
+const FAKE_CLAUDE = `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const seatName = args[args.indexOf('--agent') + 1];
+const seat = seatName === 'reviewer' ? 'primary' : 'supplemental';
+const peer = seat === 'primary' ? 'supplemental' : 'primary';
+const marks = process.env.FAKE_MARKS;
+const mark = (name) => path.join(marks, name);
+const log = (line) => fs.appendFileSync(mark('log.txt'), line + '\\n');
+const sleep = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+const waitFor = (name) => {
+  const end = Date.now() + 8000;
+  while (!fs.existsSync(mark(name))) {
+    if (Date.now() > end) return false;
+    sleep();
+  }
+  return true;
+};
+const prompt = args.at(-1) ?? '';
+fs.writeFileSync(mark(seat + '.call.json'), JSON.stringify({ args, cwd: process.cwd(), prompt, runtime: 'claude' }));
+log('start ' + seat);
+fs.writeFileSync(mark(seat + '.started'), '');
+const finish = (code) => {
+  log('exit ' + seat);
+  fs.writeFileSync(mark(seat + '.exited'), '');
+  process.exit(code);
+};
+if (!process.env.FAKE_SOLO && !waitFor(peer + '.started')) finish(9);
+const body = JSON.stringify({ findings: [], dismissed: [], failure_trace: 'traced ' + seat + ' via claude' });
+const text = body + '\\n\\nreview delivered in full\\n';
+process.stdout.write(JSON.stringify({ session_id: 'cl-' + seat, is_error: false, result: text }) + '\\n');
+finish(0);
+`;
+
+function installFakeClaude(fixture) {
+  writeFileSync(join(fixture.bin, 'claude'), FAKE_CLAUDE);
+  chmodSync(join(fixture.bin, 'claude'), 0o755);
+}
+
+test('review pair: Antigravity args, enforced read-only settings, prompt and stream-json validation follow the review contract without a Codex receipt', () => {
+  const settings = antigravitySettings('/w/out/primary');
+  assert.ok(settings.permissions.deny.includes('write_file(*)'));
+  assert.ok(settings.permissions.deny.includes('read_file(/w/out/primary)'));
+  assert.ok(settings.permissions.allow.includes('command(git diff)'));
+  assert.deepEqual(antigravityArgs({ model: 'gemini-4-neon-high', prompt: 'review it', peerDir: '/w/out/primary' }), [
+    '--model', 'gemini-4-neon-high', '--sandbox', '--disable-slash-commands',
+    '--settings', JSON.stringify(settings),
+    '--output-format', 'stream-json', '-p', 'review it',
+  ]);
+  assert.deepEqual(claudeArgs({ seat: 'reviewer', prompt: 'check it' }), [
+    '-p', '--agent', 'reviewer', '--permission-mode', 'plan', '--output-format', 'json', 'check it',
+  ]);
+  assert.ok(buildReviewDispatch({
+    seat: 'reviewer', issue: 1202, base: '1111', head: '2222', outDir: '/w/out', peerDir: '/w/out/supplemental',
+    plan: '/w/out/plan.md', pending: 'none',
+  }).includes('Do not read peer output folders'));
+
+  const prompt = buildAntigravityPrompt({
+    seat: 'reviewer-supplemental',
+    issue: 1202,
+    base: '1111111111111111111111111111111111111111',
+    head: '2222222222222222222222222222222222222222',
+    outDir: '/w/out',
+    peerDir: '/w/out/primary',
+    plan: '/w/out/plan.md',
+    pending: 'none',
+    context: 'Extra context.',
+  });
+  for (const wanted of ['1111111111111111111111111111111111111111', '2222222222222222222222222222222222222222',
+    '#1202', '/w/out/card.md', '/w/out/settled.md', '/w/out/plan.md', 'Do not read', '/w/out/primary',
+    'AGENTS.md', 'Surfaces', '.claude/agents/reviewer.md', 'failure_trace', DONE, 'Extra context.']) {
+    assert.ok(prompt.includes(wanted), `antigravity prompt lacks ${wanted}`);
+  }
+  assert.ok(!prompt.includes('Named Codex seat completed'), 'antigravity prompt must not ask for a Codex receipt');
+
+  const okEvents = [
+    JSON.stringify({ event: 'init', conversation_id: 'conv-1' }),
+    'WARN noise',
+    JSON.stringify({ event: 'result', result: { conversation_id: 'conv-1', status: 'SUCCESS',
+      response: `${verdict('traced agy')}\n\n${DONE}\n` } }),
+  ].join('\n') + '\n';
+  const ok = validateAntigravityResult({ exitCode: 0, events: okEvents });
+  assert.equal(ok.valid, true, String(ok.cause));
+  assert.equal(ok.malformed, 1);
+  assert.equal(ok.threadId, 'conv-1');
+  assert.ok(ok.response.includes(DONE));
+
+  const errEvents = JSON.stringify({ event: 'result', result: { conversation_id: 'conv-2', status: 'ERROR',
+    response: '', error: 'rate limited' } }) + '\n';
+  const err = validateAntigravityResult({ exitCode: 1, events: errEvents });
+  assert.equal(err.valid, false);
+  assert.match(String(err.cause), /rate limited/);
+  assert.equal(err.threadId, 'conv-2');
+
+  const noResult = validateAntigravityResult({ exitCode: 0, events: JSON.stringify({ event: 'init', conversation_id: 'conv-3' }) + '\n' });
+  assert.equal(noResult.valid, false);
+  assert.match(String(noResult.cause), /result/);
+
+  const badReview = validateAntigravityResult({ exitCode: 0, events: JSON.stringify({
+    event: 'result', result: { conversation_id: 'conv-4', status: 'SUCCESS', response: `${verdict('   ')}\n${DONE}\n` },
+  }) + '\n' });
+  assert.equal(badReview.valid, false);
+  assert.match(String(badReview.cause), /failure_trace/);
+
+  const nullFinding = validateAntigravityResult({ exitCode: 0, events: JSON.stringify({
+    event: 'result', result: { conversation_id: 'conv-5', status: 'SUCCESS',
+      response: `${JSON.stringify({ findings: [null], dismissed: [], failure_trace: 'trace' })}\n${DONE}\n` },
+  }) + '\n' });
+  assert.equal(nullFinding.valid, false);
+  assert.match(String(nullFinding.cause), /findings.*non-object/);
+
+  const fencedArray = validateAntigravityResult({ exitCode: 0, events: JSON.stringify({
+    event: 'result', result: { conversation_id: 'conv-6', status: 'SUCCESS',
+      response: `\`\`\`json\n[${verdict('trace')}]\n\`\`\`\n${DONE}\n` },
+  }) + '\n' });
+  assert.equal(fencedArray.valid, false);
+  assert.match(String(fencedArray.cause), /not one JSON review object/);
+
+  const denied = validateAntigravityResult({ exitCode: 0, events: JSON.stringify({
+    event: 'result', result: { conversation_id: 'conv-7', status: 'SUCCESS', response: '',
+      denied_actions: [{ action: 'command', display_name: 'Bash' }] },
+  }) + '\n' });
+  assert.equal(denied.valid, false);
+  assert.match(String(denied.cause), /denying required actions: Bash/);
+
+  const claudeOk = validateClaudeResult({ exitCode: 0, raw: JSON.stringify({
+    session_id: 's-1', is_error: false, result: `See [review-pair.mjs](scripts/lib/review-pair.mjs):\n${verdict('claude trace')}\n${DONE}\n`,
+  }) });
+  assert.equal(claudeOk.valid, true, String(claudeOk.cause));
+  assert.equal(claudeOk.threadId, 's-1');
+
+  const claudeErr = validateClaudeResult({ exitCode: 0, raw: JSON.stringify({
+    session_id: 's-2', is_error: true, result: 'usage limit reached',
+  }) });
+  assert.equal(claudeErr.valid, false);
+  assert.match(String(claudeErr.cause), /usage limit/);
+
+  const claudeExit = validateClaudeResult({ exitCode: 2, raw: 'not json' });
+  assert.equal(claudeExit.valid, false);
+  assert.match(String(claudeExit.cause), /exit status was 2/);
+
+  const claudeBadJson = validateClaudeResult({ exitCode: 0, raw: 'not json' });
+  assert.equal(claudeBadJson.valid, false);
+  assert.match(String(claudeBadJson.cause), /not parseable JSON/);
+});
+
+test('review pair command: runs primary on Codex and supplemental on Antigravity in parallel when opted in', () => {
+  const fixture = makeFixture('agy-pair');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  const result = runCommand(fixture, pairArgs(fixture));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+
+  const order = readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n');
+  assert.deepEqual(order.slice(0, 2).sort(), ['start primary', 'start supplemental']);
+  assert.deepEqual(order.slice(2).sort(), ['exit primary', 'exit supplemental']);
+
+  const supCall = calls(fixture, 'supplemental');
+  assert.equal(supCall.runtime, 'antigravity');
+  assert.deepEqual(supCall.args.slice(0, 5), ['--model', 'gemini-4-neon-high', '--sandbox', '--disable-slash-commands', '--settings']);
+  const parsedSettings = JSON.parse(supCall.args[5]);
+  assert.ok(parsedSettings.permissions.deny.includes('write_file(*)'));
+  assert.ok(parsedSettings.permissions.deny.includes(`read_file(${join(fixture.out, 'primary')})`));
+  assert.equal(readFileSync(join(fixture.out, 'supplemental', 'review.md'), 'utf8').includes('traced supplemental via agy'), true);
+  assert.match(result.stdout, new RegExp(`^reviewer: relay-valid thread_id=${calls(fixture, 'primary').launcherThreadId} `, 'm'));
+  assert.match(result.stdout, /^reviewer-supplemental: valid runtime=antigravity model=gemini-4-neon-high conversation_id=conv-agy-1 /m);
+});
+
+test('review pair command: on Codex-built jobs (--writer codex), runs Claude primary + Antigravity supplemental and falls back to Claude when agy is unavailable', () => {
+  const fixture = makeFixture('codex-writer-agy');
+  enableAntigravity(fixture);
+  installFakeClaude(fixture);
+  installFakeAgy(fixture);
+  const result = runCommand(fixture, pairArgs(fixture, '--writer', 'codex'));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(calls(fixture, 'primary').runtime, 'claude');
+  assert.equal(calls(fixture, 'supplemental').runtime, 'antigravity');
+  assert.match(result.stdout, /^reviewer: valid runtime=claude session_id=cl-primary /m);
+  assert.match(result.stdout, /^reviewer-supplemental: valid runtime=antigravity model=gemini-4-neon-high /m);
+  assert.doesNotMatch(result.stdout, /native-child verification/i);
+
+  const fallback = makeFixture('codex-writer-fallback');
+  enableAntigravity(fallback);
+  installFakeClaude(fallback);
+  symlinkSync(process.execPath, join(fallback.bin, 'node'));
+  symlinkSync(realTool('git'), join(fallback.bin, 'git'));
+  const fb = runCommand(fallback, pairArgs(fallback, '--writer', 'codex'), { PATH: fallback.bin });
+  assert.equal(fb.status, 0, fb.stdout + fb.stderr);
+  assert.match(fb.stdout, /^reviewer-supplemental: fallback to claude \(agy unavailable on PATH\)$/m);
+  assert.match(fb.stdout, /^reviewer: valid runtime=claude session_id=cl-primary /m);
+  assert.match(fb.stdout, /^reviewer-supplemental: valid runtime=claude session_id=cl-supplemental /m);
+});
+
+// new behaviour: only selected Codex primaries in Herdr jobs can attempt the standalone route.
+test('review pair: preflights only selected Herdr Codex primaries', () => {
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const evaluate = `
+import { main } from ${JSON.stringify(moduleUrl)};
+const [cwd, ...args] = process.argv.slice(1);
+const preparations = [];
+process.exitCode = await main(args, {
+  cwd, output: console,
+  prepareDirectReviewer({ cwd, issue, requested }) {
+    preparations.push({ cwd, issue, requested });
+    return { cause: 'synthetic trusted hook mismatch', context: null };
+  },
+});
+console.log(JSON.stringify(preparations));
+`;
+  const scenarios = [
+    { name: 'herdr-off', herdr: false, seat: 'primary', writer: 'claude', runtime: 'codex' },
+    { name: 'codex-supplemental', herdr: true, seat: 'supplemental', writer: 'claude', runtime: 'codex' },
+    { name: 'claude-primary', herdr: true, seat: 'primary', writer: 'codex', runtime: 'claude' },
+    { name: 'herdr-codex-primary', herdr: true, seat: 'primary', writer: 'claude', runtime: 'codex', eligible: process.platform === 'linux' },
+  ];
+  for (const { name, herdr, seat, writer, runtime, eligible } of scenarios) {
+    const fixture = makeFixture(name);
+    mkdirSync(join(fixture.repo, '.agents'));
+    const settingsPath = '.agents/factory-settings.json';
+    writeFileSync(join(fixture.repo, settingsPath), JSON.stringify({ version: 1, seats: {}, herdr }) + '\n');
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+      '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, env: cleanEnv() });
+    git('add', settingsPath);
+    git('commit', '-q', '-m', 'set fixture Herdr eligibility');
+
+    installFakeClaude(fixture);
+    symlinkSync(process.execPath, join(fixture.bin, 'node'));
+    symlinkSync(realTool('git'), join(fixture.bin, 'git'));
+    const alias = join(dirname(fixture.repo), 'checkout-alias');
+    symlinkSync(fixture.repo, alias, 'junction');
+    // Legacy launchers inherit the process cwd, while the supplied alias exercises physical preflight identity.
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', alias,
+      ...pairArgs(fixture, '--seats', seat, '--writer', writer)], {
+      cwd: fixture.repo,
+      encoding: 'utf8',
+      env: cleanEnv({ PATH: fixture.bin, FAKE_MARKS: fixture.marks, FAKE_SOLO: '1',
+        CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome }),
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, `${name}\n${result.stdout}${result.stderr}`);
+    assert.deepEqual(readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n'),
+      [`start ${seat}`, `exit ${seat}`], name);
+    const outcome = savedOutcome(fixture, seat);
+    assert.equal(outcome.runtime, runtime, name);
+    if (runtime === 'codex') assert.equal(outcome.nativeProof.version, 1, name);
+    const preparationLine = result.stdout.trimEnd().split('\n').at(-1);
+    assert.ok(preparationLine, `${name}: preparation record`);
+    const preparations = JSON.parse(preparationLine);
+    assert.deepEqual(preparations, eligible ? [{
+      cwd: longRealpath(fixture.repo), issue: '1190', requested: { model: 'gpt-6.2-sol', effort: 'high' },
+    }] : [], `${name}: expected preflight calls`);
+    if (eligible) assert.match(result.stdout, /synthetic trusted hook mismatch/);
+  }
+});
+
+// new behaviour: direct preflight admits installed reviewer settings, a verified hook entrypoint and disabled connectors,
+// and freezes the job receipts inside the review sandbox.
+test('review pair: real preflight requires trusted hooks and disabled connectors', { skip: process.platform !== 'linux' }, async (t) => {
+  const reviewerCharter = 'Synthetic reviewer charter.';
+  const fixture = makeFixture('direct-preflight', {
+    reviewer: 'name = "reviewer"\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n'
+      + `sandbox_mode = "read-only"\ndeveloper_instructions = "${reviewerCharter}"\n`,
+  });
+  const root = longRealpath(fixture.repo);
+  const cwd = join(dirname(root), 'checkout');
+  const sqliteHome = join(dirname(root), 'sqlite-home');
+  const nestedSqliteHome = join(cwd, 'native-sqlite');
+  const foreignReadable = join(dirname(root), 'foreign-readable');
+  const hookPath = '.codex/hooks.json';
+  const entrypointPath = '.codex/hooks/check-builder-handoff.mjs';
+  const adapterPath = 'scripts/lib/codex-hook-adapters.mjs';
+  const reviewerPath = '.codex/agents/reviewer.toml';
+  const command = 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.codex/hooks/check-builder-handoff.mjs"';
+  writeFileSync(join(root, hookPath), JSON.stringify({ hooks: {
+    PreToolUse: [{ hooks: [{ type: 'command', command, onFailure: 'block' }] }],
+  } }));
+  mkdirSync(join(root, '.codex', 'hooks'));
+  copyFileSync(new URL('../../.codex/hooks/check-builder-handoff.mjs', import.meta.url), join(root, entrypointPath));
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(root, adapterPath), readFileSync(new URL('./codex-hook-adapters.mjs', import.meta.url)));
+  const gitExecutable = realTool('git');
+  const git = (...args) => execFileSync(gitExecutable, ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: root, env: cleanEnv() });
+  git('add', hookPath, adapterPath, entrypointPath);
+  git('commit', '-q', '-m', 'install direct review hook fixture');
+  git('worktree', 'add', '-q', '-b', 'job/1190', cwd);
+  const committedReviewer = git('show', `HEAD:${reviewerPath}`);
+  for (const checkout of [root, cwd]) assert.deepEqual(readFileSync(join(checkout, reviewerPath)), committedReviewer);
+  const worklog = join(cwd, '.claude', 'worklog');
+  const receiptPath = join(worklog, 'job_1190.md');
+  const runLog = fileURLToPath(new URL('../run-log.mjs', import.meta.url));
+  const logged = spawnSync(process.execPath, [runLog, 'synthetic check', '--', process.execPath, '-e', '0'], {
+    cwd, encoding: 'utf8', env: cleanEnv(),
+  });
+  assert.ifError(logged.error);
+  assert.equal(logged.status, 0, logged.stderr);
+  const receiptBytes = readFileSync(receiptPath);
+  const worklogNote = 'Synthetic coordination note.';
+  const reasonsMarker = 'synthetic-disposable-reasons-marker';
+  const credentialValue = 'synthetic-review-credential-value';
+  writeFileSync(receiptPath, Buffer.concat([
+    Buffer.from(`# Synthetic worklog\n\n${worklogNote}\n\n`),
+    receiptBytes,
+    Buffer.from(`  reasons: \`${JSON.stringify([['ERR_ASSERTION', reasonsMarker]])}\`\n\nSynthetic settled notes.\n`),
+  ]));
+  const sessionDir = join(fixture.codexHome, 'sessions', '2026', '07', '01');
+  mkdirSync(sessionDir, { recursive: true });
+  const codexHome = longRealpath(fixture.codexHome);
+  const nativeThreadId = '019f1d1f-06f4-7000-8000-000000000101';
+  const nativeRollout = join(sessionDir, `rollout-2026-07-01T11-00-00-${nativeThreadId}.jsonl`);
+  writeFileSync(nativeRollout, JSON.stringify({ type: 'session_meta', payload: { id: nativeThreadId } }) + '\n');
+  mkdirSync(foreignReadable);
+  for (const home of [sqliteHome, nestedSqliteHome]) {
+    mkdirSync(home);
+    const index = new DatabaseSync(join(home, 'state_5.sqlite'));
+    try {
+      index.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL)');
+      index.prepare('INSERT INTO threads (id, rollout_path) VALUES (?, ?)').run(nativeThreadId, nativeRollout);
+    } finally {
+      index.close();
+    }
+  }
+  copyFileSync(join(sqliteHome, 'state_5.sqlite'), join(codexHome, 'state_5.sqlite'));
+
+  symlinkSync(process.execPath, join(fixture.bin, 'node'));
+  symlinkSync(gitExecutable, join(fixture.bin, 'git'));
+  writeFileSync(join(fixture.bin, 'hc'), `#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== 'get --json t1') process.exit(1);
+process.stdout.write(process.env.FAKE_HERDR_LIVE);
+`, { mode: 0o755 });
+
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const tomlPath = fileURLToPath(new URL('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs', import.meta.url));
+  const evaluate = `
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(tomlPath)});
+const fs = require('node:fs');
+const sqlite = require('node:sqlite');
+const nestedSqliteHome = ${JSON.stringify(nestedSqliteHome)};
+const nativeRollout = ${JSON.stringify(nativeRollout)};
+const codexHome = process.env.CODEX_HOME;
+const sqliteHome = process.env.CODEX_SQLITE_HOME;
+const indexPaths = [codexHome, sqliteHome, nestedSqliteHome].map((home) => join(home, 'state_5.sqlite'));
+const nativeOpens = [];
+sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+  constructor(path, ...args) {
+    if (indexPaths.includes(path)) nativeOpens.push(path);
+    super(path, ...args);
+  }
+};
+for (const method of ['openSync', 'readFileSync']) {
+  const original = fs[method];
+  fs[method] = (path, ...args) => {
+    if (path === nativeRollout || indexPaths.includes(path)) nativeOpens.push(path);
+    return original(path, ...args);
+  };
+}
+syncBuiltinESMExports();
+const { prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)});
+const git = (...args) => execFileSync(${JSON.stringify(gitExecutable)}, ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+  '-c', 'commit.gpgsign=false', ...args], { cwd: ${JSON.stringify(root)} });
+const hookPath = ${JSON.stringify(hookPath)};
+const [cwd, sourcePath, jobHooksPath, command, receiptPath, integrationEntrypoint, jobEntrypoint, integrationAdapter, jobAdapter,
+  foreignReadable, integrationReviewer, jobReviewer] = process.argv.slice(1);
+const trustedHooks = readFileSync(sourcePath);
+const trustedEntrypoint = readFileSync(integrationEntrypoint);
+const trustedAdapter = readFileSync(integrationAdapter);
+const trustedReviewer = readFileSync(integrationReviewer);
+const binding = { card: 1190, terminalAddress: 't1', terminalCreatedMs: 2000 };
+process.env.FAKE_HERDR_LIVE = JSON.stringify({
+  address: 't1', state: 'live', created_ms: 2000,
+  foreground: { name: 'codex', pid: process.pid, argv: [process.execPath] },
+});
+const hook = { source: 'project', sourcePath, eventName: 'preToolUse', matcher: null, handlerType: 'command',
+  async: false, command, enabled: true, trustStatus: 'trusted' };
+const input = { cwd, issue: '1190', requested: { model: 'gpt-6.2-sol', effort: 'high' } };
+const outcomes = [];
+const cases = [
+  {}, { hookChanges: { enabled: false } }, { hookChanges: { trustStatus: 'untrusted' } }, { stillEnabled: true },
+  { settings: { model: 'gpt-6.1-terra' } }, { settings: { effort: 'medium' } },
+  { entrypoint: 'absent' }, { entrypoint: 'stale' }, { extraRead: true }, { staleAdapter: true },
+  { inheritedSet: { FAKE_REVIEW_ONLY_CREDENTIAL: ${JSON.stringify(credentialValue)} } }, { executableHook: false },
+  { missingFailurePolicy: true }, { editedCharter: true }, { nestedSqlite: true }, { nativeRead: true },
+  { sharedHome: true }, { missingReceipt: true },
+];
+for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, entrypoint, extraRead, staleAdapter,
+  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome } of cases) {
+  if (missingReceipt) rmSync(receiptPath);
+  if (entrypoint === 'absent') rmSync(integrationEntrypoint);
+  if (entrypoint === 'stale') {
+    for (const path of [integrationEntrypoint, jobEntrypoint]) writeFileSync(path, '// stale synthetic entrypoint\\n');
+  }
+  if (staleAdapter) {
+    for (const path of [integrationAdapter, jobAdapter]) writeFileSync(path, '// stale synthetic adapter\\n');
+  }
+  const inventories = [];
+  const hookProbes = [];
+  let hookLists = 0;
+  let context;
+  nativeOpens.length = 0;
+  try {
+    if (nestedSqlite) process.env.CODEX_SQLITE_HOME = nestedSqliteHome;
+    if (sharedHome) delete process.env.CODEX_SQLITE_HOME;
+    if (editedCharter) {
+      const editedReviewer = trustedReviewer.toString().replace(${JSON.stringify(reviewerCharter)}, 'Edited synthetic reviewer charter.');
+      for (const path of [integrationReviewer, jobReviewer]) writeFileSync(path, editedReviewer);
+    }
+    if (missingFailurePolicy) {
+      const config = JSON.parse(trustedHooks.toString());
+      delete config.hooks.PreToolUse[0].hooks[0].onFailure;
+      for (const path of [sourcePath, jobHooksPath]) writeFileSync(path, JSON.stringify(config));
+      git('add', hookPath);
+      git('commit', '-q', '-m', 'omit native hook failure policy in fixture');
+    }
+    const prepared = await prepareDirectReviewer({ ...input, requested: { ...input.requested, ...settings } }, {
+      readBinding: async () => binding,
+      listHooks: async (_program, flags) => {
+        hookLists++;
+        const profile = 'fabraik_direct_review';
+        const { permissions } = parse(flags.find((flag) => flag.startsWith('permissions.' + profile + '=')));
+        const filesystem = { glob_scan_max_depth: null, ...permissions[profile].filesystem };
+        if (extraRead) filesystem[foreignReadable] = 'read';
+        if (nativeRead) filesystem[codexHome] = 'read';
+        return {
+          config: { shell_environment_policy: { inherit: 'none', set: inheritedSet },
+            default_permissions: profile, permissions: { [profile]: {
+            description: null, extends: null, workspace_roots: null, filesystem,
+            network: { enabled: false, proxy_url: null }, credentials: null,
+          } } },
+          data: [{ cwd, errors: [], hooks: [{ ...hook, ...hookChanges }] }],
+        };
+      },
+      listMcp(_program, flags) {
+        inventories.push([...flags]);
+        return new Map([['fixture-connector', inventories.length === 1 || stillEnabled]]);
+      },
+      probeHook(options) {
+        hookProbes.push({ cwd: options.cwd, hasPath: Boolean(options.env.PATH), hookLists });
+        return executableHook;
+      },
+    });
+    const { cause } = prepared;
+    context = prepared.context;
+    const snapshot = context && join(context.inputs, 'execution-receipts.md');
+    outcomes.push({
+      cause, admitted: context !== null, inventories, hookLists, hookProbes, nativeOpens: [...nativeOpens], inputs: context?.inputs,
+      permissionEntries: context?.permissionProfile.file_system.entries,
+      snapshot: snapshot && existsSync(snapshot) && lstatSync(snapshot).isFile()
+        ? readFileSync(snapshot).toString('base64') : null,
+    });
+  } finally {
+    if (nestedSqlite || sharedHome) process.env.CODEX_SQLITE_HOME = sqliteHome;
+    if (editedCharter) {
+      for (const path of [integrationReviewer, jobReviewer]) writeFileSync(path, trustedReviewer);
+    }
+    if (missingFailurePolicy) {
+      for (const path of [sourcePath, jobHooksPath]) writeFileSync(path, trustedHooks);
+      git('add', hookPath);
+      git('commit', '-q', '-m', 'restore native hook failure policy in fixture');
+    }
+    if (context) rmSync(context.staging, { recursive: true, force: true });
+    if (entrypoint) {
+      for (const path of [integrationEntrypoint, jobEntrypoint]) writeFileSync(path, trustedEntrypoint);
+    }
+    if (staleAdapter) {
+      for (const path of [integrationAdapter, jobAdapter]) writeFileSync(path, trustedAdapter);
+    }
+  }
+}
+console.log(JSON.stringify(outcomes));
+`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd,
+    join(root, hookPath), join(cwd, hookPath), command, receiptPath, join(root, entrypointPath), join(cwd, entrypointPath),
+    join(root, adapterPath), join(cwd, adapterPath), foreignReadable, join(root, reviewerPath), join(cwd, reviewerPath)], {
+    cwd, encoding: 'utf8', env: cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome }),
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const [accepted, disabled, untrusted, enabledConnector, wrongModel, wrongEffort, absentEntrypoint, staleEntrypoint,
+    extraPermission, staleAdapter, inheritedEnvironment, failedProbe, missingFailurePolicy, editedCharter, nestedSqlite,
+    nativePermission, sharedHome, missingReceipt] = JSON.parse(result.stdout);
+  assert.equal(accepted.cause, null, `Trusted enabled hook with disabled connectors was refused: ${accepted.cause}`);
+  assert.equal(accepted.admitted, true);
+  const disableArgument = 'mcp_servers={"fixture-connector"={enabled=false}}';
+  assert.equal(accepted.inventories.length, 2);
+  const [initial, recheck] = accepted.inventories;
+  assert.ok(!initial.includes(disableArgument));
+  const overrideIndex = recheck.indexOf(disableArgument);
+  assert.ok(overrideIndex > 0, 'recheck must disable the discovered connector');
+  assert.equal(recheck[overrideIndex - 1], '-c');
+  const hookRefusal = 'the installed standalone reviewer hook is missing, untrusted, or unsupported for this checkout';
+  assert.deepEqual({ cause: disabled.cause, admitted: disabled.admitted }, { cause: hookRefusal, admitted: false });
+  assert.deepEqual({ cause: untrusted.cause, admitted: untrusted.admitted }, { cause: hookRefusal, admitted: false });
+  assert.deepEqual({ cause: enabledConnector.cause, admitted: enabledConnector.admitted }, {
+    cause: 'the native Codex MCP configuration could not be verified disabled', admitted: false,
+  });
+
+  await t.test('freezes the exact job receipts in the private reviewer inputs', () => {
+    const snapshot = Buffer.from(accepted.snapshot, 'base64');
+    assert.ok(snapshot.equals(receiptBytes), 'execution-receipts.md must contain exactly the same-job receipt bytes');
+  });
+  await t.test('keeps worklog prose and receipt reasons out of the snapshot', () => {
+    const snapshot = Buffer.from(accepted.snapshot, 'base64');
+    assert.deepEqual([snapshot.includes(worklogNote), snapshot.includes(reasonsMarker)], [false, false]);
+  });
+  await t.test('refuses an effective shell policy that sets an inherited credential', () => {
+    assert.ok(!(result.stdout + result.stderr).includes(credentialValue), 'the synthetic credential must stay out of diagnostics');
+    assert.equal(inheritedEnvironment.admitted, false, 'an effective shell policy with a set value must refuse before launch');
+    assert.match(inheritedEnvironment.cause ?? '', /\beffective\b.*\bshell\b.*\bpolicy\b/i);
+    assert.deepEqual(inheritedEnvironment.hookProbes, []);
+  });
+  await t.test('requires an executable hook after verifying the profile and hook trust', () => {
+    assert.equal(failedProbe.admitted, false, 'a trusted but non-executable hook must refuse before launch');
+    assert.match(failedProbe.cause ?? '', /\b(?:executable.*hook|hook.*execut\w*)\b/i);
+    const expectedProbe = [{ cwd, hasPath: true, hookLists: 1 }];
+    assert.deepEqual(accepted.hookProbes, expectedProbe);
+    assert.deepEqual(failedProbe.hookProbes, expectedProbe);
+    for (const refused of [disabled, untrusted, extraPermission, nativePermission]) assert.deepEqual(refused.hookProbes, []);
+  });
+  await t.test('keeps the whole worklog and native session storage outside reviewer reads', () => {
+    assert.equal(sharedHome.admitted, true, sharedHome.cause);
+    for (const [outcome, indexHome] of [[accepted, sqliteHome], [sharedHome, codexHome]]) {
+      /** @type {[string, string][]} */
+      const nativeDenies = indexHome === codexHome ? [[codexHome, 'deny']] : [[codexHome, 'deny'], [indexHome, 'deny']];
+      const pathEntries = outcome.permissionEntries.filter(({ path }) => path.type === 'path');
+      const paths = new Map(pathEntries.map(({ path, access }) => [path.path, access]));
+      assert.equal(pathEntries.length, paths.size, 'physical paths must appear only once');
+      assert.deepEqual(outcome.permissionEntries.filter(({ path }) => path.type !== 'path'), [
+        { path: { type: 'special', value: { kind: 'minimal' } }, access: 'read' },
+      ]);
+      assert.deepEqual(outcome.nativeOpens, [join(indexHome, 'state_5.sqlite')]);
+      assert.deepEqual(paths, new Map([
+        [cwd, 'read'], [longRealpath(process.execPath), 'read'], [join(root, '.git'), 'read'],
+        [outcome.inputs, 'read'], [worklog, 'deny'], ...nativeDenies,
+      ]));
+    }
+  });
+  await t.test('refuses nested native SQLite storage before opening it or requesting inventories', () => {
+    assert.deepEqual({ admitted: nestedSqlite.admitted, opens: nestedSqlite.nativeOpens,
+      hooks: nestedSqlite.hookLists, connectors: nestedSqlite.inventories.length },
+    { admitted: false, opens: [], hooks: 0, connectors: 0 });
+    assert.match(nestedSqlite.cause ?? '', /native.*(?:home|storage|index)|SQLite/i);
+  });
+  for (const [setting, outcome] of [['model', wrongModel], ['effort', wrongEffort]]) {
+    await t.test(`refuses a different reviewer ${setting} before native lists`, () => {
+      assert.deepEqual({ admitted: outcome.admitted, hooks: outcome.hookLists, connectors: outcome.inventories.length },
+        { admitted: false, hooks: 0, connectors: 0 });
+      assert.ok(outcome.cause?.trim(), `refusing the reviewer ${setting} must carry a cause`);
+    });
+  }
+  await t.test('refuses when the same-job execution receipt is missing', () => {
+    assert.equal(missingReceipt.admitted, false, 'a missing same-job receipt must not prepare a direct reviewer');
+    assert.ok(missingReceipt.cause?.trim(), 'refusing the missing receipt must carry a cause');
+  });
+  for (const [witness, outcome] of [['absent', absentEntrypoint], ['stale in both checkouts', staleEntrypoint]]) {
+    await t.test(`refuses the hook entrypoint when ${witness}`, () => {
+      assert.equal(outcome.admitted, false, `direct preflight admitted a hook entrypoint that is ${witness}`);
+      assert.match(outcome.cause ?? '', /hook|handoff|entrypoint/i);
+    });
+  }
+  await t.test('refuses an extra readable directory in the effective permission profile', () => {
+    assert.equal(extraPermission.admitted, false, 'the effective standalone reviewer profile admitted an extra read');
+    assert.match(extraPermission.cause ?? '', /permissions?|profile/i);
+    assert.equal(nativePermission.admitted, false, 'the effective standalone reviewer profile admitted native storage reads');
+    assert.equal(nativePermission.cause, extraPermission.cause);
+  });
+  await t.test('refuses matching stale standalone adapters before native inventories', () => {
+    assert.deepEqual({ admitted: staleAdapter.admitted, hooks: staleAdapter.hookLists, connectors: staleAdapter.inventories.length },
+      { admitted: false, hooks: 0, connectors: 0 }, 'matching adapter copies must still match the installed commit');
+    assert.match(staleAdapter.cause ?? '', /adapter|install/i);
+  });
+  await t.test('refuses matching uncommitted reviewer charters before native inventories', () => {
+    assert.deepEqual({ admitted: editedCharter.admitted, hooks: editedCharter.hookLists, connectors: editedCharter.inventories.length },
+      { admitted: false, hooks: 0, connectors: 0 }, 'matching reviewer charters must still match the integration commit');
+    assert.match(editedCharter.cause ?? '', /\bcharter\b/i);
+  });
+  await t.test('refuses a trusted hook with no native failure policy before probing it', () => {
+    const { admitted, cause, hookProbes } = missingFailurePolicy;
+    assert.deepEqual({ admitted, hookProbes }, { admitted: false, hookProbes: [] });
+    assert.ok([hookRefusal, 'the installed integration hook or reviewer charter differs or cannot be read'].includes(cause),
+      `refusing the hook without a native failure policy must carry a hook diagnostic, got ${cause}`);
+  });
+});
+
+test('review pair command: falls back to Codex supplemental and reports the fallback when agy is absent or a directory', () => {
+  const fixture = makeFixture('agy-fallback');
+  enableAntigravity(fixture);
+  symlinkSync(process.execPath, join(fixture.bin, 'node'));
+  symlinkSync(realTool('git'), join(fixture.bin, 'git'));
+  // A searchable directory named `agy` on PATH must not be mistaken for an executable file.
+  mkdirSync(join(fixture.bin, 'agy'));
+  const result = runCommand(fixture, pairArgs(fixture), { PATH: fixture.bin });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^reviewer-supplemental: fallback to codex \(agy unavailable on PATH\)$/m);
+  assert.match(result.stdout, new RegExp(`^reviewer-supplemental: relay-valid thread_id=${calls(fixture, 'supplemental').launcherThreadId} `, 'm'));
+  assert.match(result.stdout, new RegExp(`^reviewer: relay-valid thread_id=${calls(fixture, 'primary').launcherThreadId} `, 'm'));
+});
+
+test('review pair command: when agy fails, exits 1 naming the cause, records outcome.json, and leaves primary intact', () => {
+  const fixture = makeFixture('agy-error');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  const result = runCommand(fixture, pairArgs(fixture), { FAKE_AGY_ERROR: '1' });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, new RegExp(`^reviewer: relay-valid thread_id=${calls(fixture, 'primary').launcherThreadId} `, 'm'));
+  assert.match(result.stdout, /^reviewer-supplemental: invalid: .*quota exceeded.*runtime=antigravity/m);
+  const primaryOutcome = JSON.parse(readFileSync(join(fixture.out, 'primary/outcome.json'), 'utf8'));
+  const suppOutcome = JSON.parse(readFileSync(join(fixture.out, 'supplemental/outcome.json'), 'utf8'));
+  assert.equal(primaryOutcome.exitCode, 0);
+  assert.equal(primaryOutcome.valid, true);
+  assert.equal(primaryOutcome.runtime, 'codex');
+  assert.equal(suppOutcome.valid, false);
+  assert.equal(suppOutcome.runtime, 'antigravity');
+  assert.match(suppOutcome.cause, /quota exceeded/);
+});
+
+test('review pair command: stays on Codex supplemental when supplementalReviewer is not enabled even if agy is on PATH', () => {
+  const fixture = makeFixture('agy-not-opted-in');
+  installFakeAgy(fixture);
+  const result = runCommand(fixture, pairArgs(fixture));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(calls(fixture, 'supplemental').runtime, undefined);
+  assert.match(result.stdout, new RegExp(`^reviewer-supplemental: relay-valid thread_id=${calls(fixture, 'supplemental').launcherThreadId} `, 'm'));
+});
+
+test('review pair: refuses evidence from another Herdr attempt', async (t) => {
+  const runDirectHerdrTerminal = Reflect.get(await import('./review-pair.mjs'), 'runDirectHerdrTerminal');
+  assert.equal(typeof runDirectHerdrTerminal, 'function', 'missing export runDirectHerdrTerminal');
+
+  const address = 't26q';
+  const parent = 't26c';
+  const cwd = '/frozen/review checkout';
+  const attempt = 'reviewer-12345678-1234-4123-8123-123456789abc';
+  const name = 'fabraik-review-0ff834c857624482';
+  const label = 'fabraik.review-attempt';
+  const privateArgument = 'private transport fixture argument';
+  const argv = ['codex', 'exec', '--json', privateArgument, ''];
+  const hookPath = '/fixture/reviewer-node/bin:/fixture/reviewer-git/bin';
+  const pathAssignment = `PATH=${hookPath}`;
+  const created_ms = 1_796_332_905_750;
+  const identity = { address, parent, cwd, name, created_ms, labels: { [label]: attempt } };
+  const live = { ...identity, state: 'live', finished_ms: null, exit_code: null, signal: null, reason: null };
+  const finished = { ...identity, state: 'finished', finished_ms: created_ms + 500, exit_code: 0, signal: null, reason: 'exited' };
+  const ok = (record) => ({ code: 0, stdout: JSON.stringify(record), stderr: '' });
+  const observe = async (readTerminal, { timeoutMs = 5_000, checkDaemonPath = false } = {}) => {
+    /** @type {string[][]} */
+    const commands = [];
+    let clock = created_ms;
+    let reads = 0;
+    let killed = false;
+    const hc = async (args) => {
+      commands.push(args);
+      if (args[0] === 'run') {
+        const subprocess = args.slice(args.indexOf('--') + 1);
+        const prefix = subprocess.slice(0, -argv.length);
+        const daemonPath = '/fixture/daemon-without-node/bin';
+        const commandPath = prefix.find((arg) => arg.startsWith('PATH='))?.slice('PATH='.length) ?? daemonPath;
+        return checkDaemonPath && commandPath !== hookPath
+          ? { code: 1, stdout: '', stderr: 'synthetic daemon PATH cannot resolve the installed hook' }
+          : ok({ address, parent, cwd, name, state: 'live', argv: subprocess });
+      }
+      if (args[0] === 'get' && args.includes(address) && args.includes('--json') && reads < 50) {
+        return readTerminal(reads++, killed);
+      }
+      if (args[0] === 'kill' && args.includes(address)) {
+        killed = true;
+        return ok({ address });
+      }
+      return { code: 1, stdout: '', stderr: 'unexpected fixture command or exhausted terminal reads' };
+    };
+    const result = await Reflect.apply(runDirectHerdrTerminal, undefined, [{ hc, parent, cwd, attempt, argv, hookPath,
+      timeoutMs, now: () => clock, sleep: async (ms) => { clock += ms; } }]);
+    return { result, commands, elapsed: clock - created_ms };
+  };
+
+  const success = await observe((index) => ok({ ...(index < 2 ? live : finished), argv }));
+  const [launch] = success.commands;
+  const separator = launch.indexOf('--');
+  const flags = launch.slice(0, separator);
+  assert.equal(launch[0], 'run', 'start a native terminal');
+  assert.ok(flags.includes('--bg') && flags.includes('--json'), 'start in the background and request the JSON launch summary');
+  for (const [flag, value] of [['--parent', parent], ['--cwd', cwd], ['--name', name], ['--label', `${label}=${attempt}`]]) {
+    assert.ok(flags.some((argument, index) => argument === flag && flags[index + 1] === value), `launch with exact ${flag}`);
+  }
+  assert.deepEqual(launch.slice(-argv.length), argv, 'pass every Codex argument unchanged in the native subprocess');
+  assert.deepEqual(success.commands.map(([action]) => action), ['run', 'get', 'get', 'get'], 'keep reading while the matching child is live');
+  assert.equal(success.result.cause, null, 'accept the matching terminal only after its clean exit');
+  assert.ok(success.result.terminal, 'a clean exit supplies terminal evidence');
+  assert.deepEqual(Object.keys(success.result.terminal).sort(), ['finish', 'start'], 'retain the two authoritative terminal records');
+  const { start, finish } = success.result.terminal;
+  assert.deepEqual(start, { ...start, ...identity, state: 'live' }, 'use the initial authoritative identity and generation');
+  assert.deepEqual(finish, { ...finish, ...identity, state: 'finished', exit_code: 0, signal: null, reason: 'exited' },
+    'retain the matching generation and clean completion');
+  assert.ok(!JSON.stringify(success.result.terminal).includes(privateArgument), 'omit command arguments from terminal evidence');
+
+  const refuse = ({ result, commands }, witness) => {
+    assert.equal(result.terminal, null, `${witness} cannot supply terminal evidence`);
+    assert.ok(typeof result.cause === 'string' && result.cause.trim(), `${witness} reports a failure cause`);
+    assert.ok(!result.cause.includes(privateArgument), `${witness} keeps command arguments out of the failure cause`);
+    return commands.filter(([action]) => action === 'kill');
+  };
+  const otherLabels = { [label]: `${attempt}-foreign` };
+  const wrongStart = await observe((index) => ok(index === 0 ? { ...live, labels: otherLabels } : finished));
+  assert.deepEqual(refuse(wrongStart, 'wrong initial attempt'), [], 'wrong initial attempt sends no kill');
+  for (const [witness, change] of Object.entries({
+    'wrong attempt at completion': { labels: otherLabels },
+    'wrong generation at the same address': { created_ms: created_ms + 1 },
+    'nonzero exit': { exit_code: 1 },
+    'signal with zero exit': { signal: 'SIGTERM' },
+    'unexpected reason with zero exit': { reason: 'killed' },
+  })) {
+    const observed = await observe((index) => ok(index === 0 ? live : { ...finished, ...change }));
+    assert.deepEqual(refuse(observed, witness), [], `${witness} sends no kill`);
+  }
+  const rejected = await observe((index) => {
+    if (index === 0) return ok(live);
+    throw new Error(`hc failed with ${privateArgument}`);
+  });
+  const unreadable = await observe((index) => index === 0 ? ok(live) : { code: 0, stdout: privateArgument, stderr: '' });
+  const failed = await observe((index) => index === 0 ? ok(live) : { ...ok(finished), code: 1, stderr: privateArgument });
+  for (const [witness, observed] of Object.entries({ 'rejected native read': rejected, 'unreadable native reply': unreadable, 'failed native read': failed })) {
+    assert.deepEqual(refuse(observed, witness), [], `${witness} sends no kill without verified identity`);
+  }
+
+  const timeoutMs = 250;
+  const expired = await observe((_index, killed) => ok(killed
+    ? { ...finished, exit_code: null, signal: 'SIGTERM' }
+    : live), { timeoutMs });
+  const kills = refuse(expired, 'expired live generation');
+  assert.ok(expired.elapsed >= timeoutMs, 'allow the live generation its finite time to finish');
+  assert.equal(kills.length, 1, 'kill only once after the matching live child expires');
+  assert.ok(kills[0].includes(address), 'kill the proved child address');
+  assert.ok(expired.commands.slice(expired.commands.indexOf(kills[0]) + 1).some(([action, ...args]) => action === 'get' && args.includes(address)),
+    'confirm the killed child ended through an authoritative read');
+
+  await t.test('sets the pinned hook PATH in the native subprocess', async () => {
+    const observed = await observe((index) => ok(index === 0 ? live : finished), { checkDaemonPath: true });
+    const [command] = observed.commands;
+    const subprocess = command.slice(command.indexOf('--') + 1);
+    assert.ok(subprocess.slice(0, -argv.length).includes(pathAssignment),
+      'the native subprocess must set the exact hook PATH before the unchanged Codex arguments');
+    assert.deepEqual(subprocess.slice(-argv.length), argv);
+    assert.deepEqual(observed.result, { cause: null, terminal: { start: live, finish: finished } });
+  });
+});
+
+const windowsSelectionModel = {
+  skip: process.platform === 'win32' && 'the Windows selection model uses POSIX executable fixtures',
+};
+
+/** @param {string | null} [rejectedClaudeSeat] */
+function windowsSelectionFixture(name, rejectedClaudeSeat = null) {
+  const fixture = makeFixture(name);
+  rmSync(join(fixture.bin, 'codex'));
+  symlinkSync(process.execPath, join(fixture.bin, 'node'));
+  symlinkSync(realTool('git'), join(fixture.bin, 'git'));
+  const npmBin = join(dirname(fixture.bin), 'npm global bin');
+  mkdirSync(npmBin);
+  const preload = join(fixture.marks, 'win32-platform.cjs');
+  writeFileSync(preload, `
+const childProcess = require('node:child_process');
+const fs = require('node:fs');
+const { basename, join } = require('node:path');
+Object.defineProperty(process, 'platform', { value: 'win32' });
+const rejectedStdio = join(process.env.FAKE_MARKS, 'rejected-claude-stdio.jsonl');
+const pending = new Set();
+const close = fs.closeSync;
+fs.closeSync = (fd) => {
+  close(fd);
+  if (pending.delete(fd)) fs.appendFileSync(rejectedStdio, JSON.stringify(fd) + '\\n');
+};
+const spawn = childProcess.spawn;
+childProcess.spawn = (file, args, options) => {
+  if (basename(file) === 'claude.exe') {
+    const agentIndex = args.indexOf('--agent');
+    if (file === ${JSON.stringify(join(npmBin, 'claude.exe'))} && agentIndex !== -1
+      && args[agentIndex + 1] === ${JSON.stringify(rejectedClaudeSeat)}) {
+      for (const fd of options.stdio) {
+        fs.fstatSync(fd);
+        pending.add(fd);
+      }
+      fs.writeFileSync(rejectedStdio, JSON.stringify(options.stdio) + '\\n');
+      throw Object.assign(new Error('spawn EFTYPE WINDOWS_EFTYPE_FIXTURE'), { code: 'EFTYPE' });
+    }
+    fs.appendFileSync(join(process.env.FAKE_MARKS, 'claude-spawn.jsonl'), JSON.stringify({ shell: options?.shell }) + '\\n');
+    // Let a shell regression reach the assertion without running the fixture through cmd.exe.
+    if (options?.shell) options = { ...options, shell: false };
+  }
+  return spawn(file, args, options);
+};
+require('node:module').syncBuiltinESMExports();
+`);
+  const card = join(fixture.marks, 'supplied-card.md');
+  writeFileSync(card, '# Card\n\nSnapshot body.\n');
+  const run = (args = pairArgs(fixture), pathext = '.ExE;.cMd') => runCommand(fixture, [...args, '--card', card], {
+    PATH: '"' + npmBin + '"' + delimiter + fixture.bin, PATHEXT: pathext,
+    // The surviving fake reviewer cannot wait for a launch that was rejected.
+    ...(rejectedClaudeSeat ? { FAKE_SOLO: '1' } : {}),
+  }, preload);
+  return { ...fixture, npmBin, run };
+}
+
+function installCodexNpmFixture(fixture) {
+  writeFileSync(join(fixture.npmBin, 'codex.cmd'), '@rem inert lookup marker\r\n');
+  const entry = join(fixture.npmBin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  mkdirSync(dirname(entry), { recursive: true });
+  writeFileSync(entry, FAKE_CODEX);
+  return entry;
+}
+
+function installWindowsClaudeFixture(entry, launcher) {
+  mkdirSync(dirname(entry), { recursive: true });
+  writeFileSync(entry, FAKE_CLAUDE.replace("runtime: 'claude'", `runtime: 'claude', launcher: ${JSON.stringify(launcher)},
+    stdin: args.at(-1) === 'json' ? fs.readFileSync(0).toString('base64') : null`), { mode: 0o755 });
+}
+
+// new behaviour: the Windows Codex npm launcher receives the unchanged prompt on standard input.
+test('review pair command: Windows selection runs a Codex npm shim through Node', windowsSelectionModel, () => {
+  const fixture = windowsSelectionFixture('win-codex-shim');
+  installCodexNpmFixture(fixture);
+
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /^reviewer: relay-valid .* native-verified$/m);
+  assert.match(result.stdout, /^reviewer-supplemental: relay-valid .* native-verified$/m);
+  for (const dir of ['primary', 'supplemental']) {
+    assert.deepEqual(Buffer.from(calls(fixture, dir).prompt), readFileSync(join(fixture.out, dir, 'prompt.md')), dir);
+  }
+});
+
+// new behaviour: Windows executable extension order selects the shell-free launcher for the full prompt on stdin.
+test('review pair command: Windows selection honors executable order and preserves Claude arguments', windowsSelectionModel, () => {
+  const context = 'Keep the literal "quotes" and 100% & other symbols.\nKeep this second line.\n'
+    + 'More review context.\n'.repeat(1800);
+  const runs = [['.cMd;.ExE', 'npm'], ['.ExE;.cMd', 'direct']].map(([pathext, launcher]) => {
+    const fixture = windowsSelectionFixture('win-claude-' + launcher);
+    writeFileSync(join(fixture.npmBin, 'claude.cmd'), '@rem inert lookup marker\r\n');
+    installWindowsClaudeFixture(join(fixture.npmBin, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'), 'npm');
+    installWindowsClaudeFixture(join(fixture.npmBin, 'claude.exe'), 'direct');
+    const contextFile = join(fixture.marks, 'context.md');
+    writeFileSync(contextFile, context);
+    const result = fixture.run(pairArgs(fixture, '--writer', 'codex', '--context', contextFile), pathext);
+    return { fixture, launcher, pathext, result };
+  });
+
+  assert.deepEqual(runs.map(({ result }) => result.status), [0, 0],
+    runs.map(({ pathext, result }) => pathext + ': ' + result.stdout + result.stderr).join('\n'));
+  for (const { fixture, launcher, pathext } of runs) {
+    const spawns = readFileSync(join(fixture.marks, 'claude-spawn.jsonl'), 'utf8').trimEnd().split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(spawns.length, 2, pathext + ' Claude spawn count');
+    for (const { shell } of spawns) {
+      assert.ok(shell === undefined || shell === false, pathext + ' enabled a shell for Claude');
+    }
+    for (const [dir, seat] of [['primary', 'reviewer'], ['supplemental', 'reviewer-supplemental']]) {
+      const call = calls(fixture, dir);
+      const prompt = readFileSync(join(fixture.out, dir, 'prompt.md'));
+      const label = pathext + ' ' + seat;
+      assert.equal(call.launcher, launcher, label);
+      assert.equal(savedOutcome(fixture, dir).valid, true, label);
+      assert.ok(prompt.includes(Buffer.from(context.trimEnd())), label + ' lost the supplied prompt literal');
+      // Keep the regression diagnostic short for the deliberately large prompt.
+      assert.ok(!call.args.includes(prompt.toString('utf8')), label + ' carried the frozen prompt in argv');
+      assert.deepEqual(call.args, ['-p', '--agent', seat, '--permission-mode', 'plan', '--output-format', 'json'], label);
+      assert.equal(call.stdin, prompt.toString('base64'), label + ' changed the frozen prompt on stdin');
+    }
+  }
+});
+
+// new behaviour: a selected Codex npm shim with a missing JavaScript entry point reports invalid seats.
+test('review pair command: Windows selection reports a broken npm shim as an invalid seat', windowsSelectionModel, () => {
+  const fixture = windowsSelectionFixture('win-broken-shim');
+  rmSync(installCodexNpmFixture(fixture));
+
+  const result = fixture.run();
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  for (const [dir, seat] of [['primary', 'reviewer'], ['supplemental', 'reviewer-supplemental']]) {
+    assert.match(result.stdout, new RegExp('^' + seat + ': invalid: \\S', 'm'));
+    const outcome = savedOutcome(fixture, dir);
+    assert.equal(outcome.runtime, 'codex', seat);
+    assert.equal(outcome.valid, false, seat);
+    assert.match(outcome.cause, /codex\.js\b/i, seat);
+  }
+  assert.equal(marked(fixture, 'log.txt'), false, 'no fake reviewer launched');
+});
+
+// new behaviour: a synchronous Windows spawn error leaves an invalid seat and a valid peer outcome.
+test('review pair command: Windows selection records a synchronous launch failure for one seat', windowsSelectionModel, () => {
+  const fixture = windowsSelectionFixture('win-spawn-error', 'reviewer');
+  installWindowsClaudeFixture(join(fixture.npmBin, 'claude.exe'), 'direct');
+
+  const result = fixture.run(pairArgs(fixture, '--writer', 'codex'));
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.ok(existsSync(join(fixture.out, 'primary', 'outcome.json')), `Missing primary/outcome.json. ${result.stderr.trim()}`);
+  const failed = savedOutcome(fixture, 'primary');
+  assert.equal(failed.seat, 'reviewer');
+  assert.equal(failed.runtime, 'claude');
+  assert.equal(failed.valid, false);
+  assert.match(failed.cause, /spawn EFTYPE WINDOWS_EFTYPE_FIXTURE/);
+  assert.equal(marked(fixture, 'primary.call.json'), false, 'the rejected seat never launched');
+
+  const peer = savedOutcome(fixture, 'supplemental');
+  assert.equal(peer.seat, 'reviewer-supplemental');
+  assert.equal(peer.runtime, 'claude');
+  assert.equal(peer.valid, true);
+  assert.equal(calls(fixture, 'supplemental').launcher, 'direct');
+
+  const [passed, ...closed] = readFileSync(join(fixture.marks, 'rejected-claude-stdio.jsonl'), 'utf8').trimEnd().split('\n')
+    .map((line) => JSON.parse(line));
+  assert.equal(passed.length, 3, 'the rejected seat must pass three open descriptors');
+  assert.equal(new Set(passed).size, 3, 'the rejected seat must pass distinct descriptors');
+  const byDescriptor = (first, second) => first - second;
+  assert.deepEqual(closed.toSorted(byDescriptor), passed.toSorted(byDescriptor),
+    'the rejected seat must close each passed descriptor');
+});
+
+// new behaviour: unverified Windows terminal sandboxing prevents both routes from launching Antigravity.
+test('review pair command: Windows selection uses provider fallback when the Antigravity sandbox is unverified', windowsSelectionModel, () => {
+  const configured = windowsSelectionFixture('win-agy-configured');
+  enableAntigravity(configured);
+  installWindowsClaudeFixture(join(configured.npmBin, 'claude.exe'), 'direct');
+  const explicit = windowsSelectionFixture('win-agy-explicit');
+  commitSettings(explicit, FALLBACK_SETTINGS);
+  const silent = windowsSelectionFixture('win-agy-silent');
+  installCodexNpmFixture(silent);
+  const malformed = windowsSelectionFixture('win-agy-malformed');
+  commitSettings(malformed, {
+    ...FALLBACK_SETTINGS, claudeReviewFallback: { runtime: 'antigravity', model: 'gemini-4-neon-high' },
+  });
+  for (const fixture of [configured, explicit, silent, malformed]) {
+    installFakeAgy(fixture);
+    writeFileSync(join(fixture.bin, 'agy.exe'), FAKE_AGY, { mode: 0o755 });
+  }
+  const fallback = configured.run(pairArgs(configured, '--writer', 'codex'));
+  const unavailable = explicit.run(fallbackArgs(explicit));
+  const noOptIn = silent.run();
+  const invalidSettings = malformed.run(fallbackArgs(malformed));
+
+  const cases = { fallback, unavailable, noOptIn, invalidSettings };
+  assert.deepEqual(Object.values(cases).map(({ status }) => status), [0, 1, 0, 2],
+    Object.entries(cases).map(([name, result]) => name + ': ' + result.stdout + result.stderr).join('\n'));
+  assert.match(fallback.stdout, /^reviewer-supplemental: fallback to claude \([^)\n]*terminal sandboxing could not be verified[^)\n]*\)$/m);
+  assert.match(unavailable.stdout + unavailable.stderr,
+    /^reviewer: antigravity fallback unavailable \([^)\n]*terminal sandboxing could not be verified[^)\n]*\)$/m);
+  assert.doesNotMatch(noOptIn.stdout + noOptIn.stderr, /fallback|antigravity/i);
+  assert.match(invalidSettings.stderr, /pre-approved run setting unavailable on fetched main/);
+  assert.doesNotMatch(invalidSettings.stdout + invalidSettings.stderr, /fallback unavailable/i);
+  for (const dir of ['primary', 'supplemental']) {
+    assert.equal(calls(configured, dir).runtime, 'claude', dir);
+    assert.equal(savedOutcome(silent, dir).runtime, 'codex', dir);
+  }
+  for (const fixture of [explicit, malformed]) {
+    assert.equal(existsSync(fixture.out), false, 'no attempt created');
+    assert.equal(marked(fixture, 'log.txt'), false, 'no reviewer launched');
+  }
+});
+
+// new behaviour
+test('review pair command: accepts physical POSIX attempt and seat directories despite owner or mode metadata', {
+  skip: process.platform === 'win32' && 'POSIX owner and mode bits do not exist on Windows',
+}, () => {
+  const results = [];
+  for (const directory of ['attempt', 'primary', 'supplemental']) {
+    for (const [metadata, override] of [
+      ['mode-0755', '{ mode: (stat.mode & ~0o777) | 0o755 }'],
+      ['foreign-owner', '{ uid: process.getuid() + 1 }'],
+    ]) {
+      const label = `${directory}-${metadata}`;
+      const fixture = makeFixture(`posix-${label}`);
+      const attempt = join(longRealpath(fixture.repo), relative(fixture.repo, fixture.out));
+      const target = directory === 'attempt' ? attempt : join(attempt, directory);
+      const preload = join(fixture.marks, `posix-${label}.cjs`);
+      writeFileSync(preload, `
+const fs = require('node:fs');
+const target = ${JSON.stringify(target)};
+const real = fs.lstatSync;
+fs.lstatSync = (path, ...rest) => {
+  const stat = real(path, ...rest);
+  if (stat && String(path) === target) {
+    return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, ${override});
+  }
+  return stat;
+};
+require('node:module').syncBuiltinESMExports();
+`);
+      results.push({ label, result: runCommand(fixture, pairArgs(fixture), {}, preload) });
+    }
+  }
+  const diagnostics = results.map(({ label, result }) =>
+    `${label}: exit ${result.status} ${(result.stdout + result.stderr).trim()}`).join(' | ');
+  assert.deepEqual(results.map(({ result }) => result.status), [0, 0, 0, 0, 0, 0], diagnostics);
+  for (const { label, result } of results) {
+    assert.match(result.stdout, /^reviewer: relay-valid /m, label);
+    assert.match(result.stdout, /^reviewer-supplemental: relay-valid /m, label);
+  }
+});
+
+// new behaviour
+test('review pair command: accepts writable POSIX ancestors', {
+  skip: process.platform === 'win32' && 'POSIX directory modes do not exist on Windows',
+}, () => {
+  const writable = makeFixture('posix-ancestor-writable');
+  mkdirSync(dirname(writable.out), { recursive: true, mode: 0o755 });
+  chmodSync(dirname(writable.out), 0o775);
+  const below = runCommand(writable, pairArgs(writable));
+
+  const above = makeFixture('posix-ancestor-above-repo');
+  chmodSync(dirname(above.repo), 0o775);
+  let aboveResult;
+  try {
+    aboveResult = runCommand(above, pairArgs(above));
+  } finally {
+    chmodSync(dirname(above.repo), 0o700);
+  }
+
+  const results = Object.entries({ 'below the checkout': below, 'above the checkout': aboveResult });
+  const diagnostics = results.map(([label, result]) =>
+    `${label}: exit ${result.status} ${(result.stdout + result.stderr).trim()}`).join(' | ');
+  assert.deepEqual(results.map(([, result]) => result.status), [0, 0], diagnostics);
+  for (const [label, result] of results) {
+    assert.match(result.stdout, /^reviewer: relay-valid /m, label);
+    assert.match(result.stdout, /^reviewer-supplemental: relay-valid /m, label);
+  }
+});
+
+// The Claude fallback reads `claudeReviewFallback`, `crossFamilyReview` and the runtimes from fetched main, so the
+// settings are committed on `main` and `refs/remotes/origin/main` moves to that commit; the job branch (still on the
+// base) keeps no copy unless a row asks for one.
+const FALLBACK_SETTINGS = { version: 1, seats: {}, crossFamilyReview: true,
+  claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' } };
+
+function commitSettings(fixture, settings, { fetched = true, jobTree = false } = {}) {
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, encoding: 'utf8', env: cleanEnv() }).trim();
+  const commit = (branch, message) => {
+    git('checkout', '-q', branch);
+    mkdirSync(join(fixture.repo, '.agents'), { recursive: true });
+    writeFileSync(join(fixture.repo, '.agents', 'factory-settings.json'), JSON.stringify(settings) + '\n');
+    git('add', '.agents/factory-settings.json');
+    git('commit', '-q', '-m', message);
+  };
+  if (fetched) {
+    commit('main', 'fetched main settings');
+    git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'));
+  }
+  git('checkout', '-q', 'job-77');
+  if (jobTree) commit('job-77', 'job tree settings');
+}
+
+/** @param {Record<string, unknown>} [settings] */
+function claudeFallbackFixture(name, settings = FALLBACK_SETTINGS, where = {}) {
+  const fixture = makeFixture(name);
+  commitSettings(fixture, settings, where);
+  installFakeAgy(fixture);
+  installFakeClaude(fixture);
+  return fixture;
+}
+
+function unavailableClaudeFallbackFixture(name) {
+  const fixture = claudeFallbackFixture(name);
+  rmSync(join(fixture.bin, 'agy'));
+  symlinkSync(process.execPath, join(fixture.bin, 'node'));
+  symlinkSync(realTool('git'), join(fixture.bin, 'git'));
+  return fixture;
+}
+
+const fallbackArgs = (fixture, ...more) => pairArgs(fixture, '--claude-fallback', '--writer', 'codex', '--seats', 'primary', ...more);
+const outcomeOf = (fixture) => JSON.parse(readFileSync(join(fixture.out, 'primary', 'outcome.json'), 'utf8'));
+
+test('ANTI-REGRESSION: review pair sends the Claude fallback to agy only sandboxed under the read-only policy', () => {
+  const cases = [
+    { name: 'original-attempt', siblingPlan: true, siblingInputs: true },
+    { name: 'mixed-inputs', siblingPlan: false, siblingInputs: true },
+    { name: 'no-sibling-inputs', siblingPlan: false, siblingInputs: false },
+    { name: 'different-attempts', siblingPlan: true, siblingInputs: true, differentAttempts: true },
+  ];
+  const observed = [];
+  const expected = [];
+  const peerInstruction = 'Do not read peer output folders or peer findings, including ';
+  for (const { name, siblingPlan, siblingInputs, differentAttempts } of cases) {
+    const fixture = claudeFallbackFixture(`claude-fallback-${name}`);
+    // The job tree names another model; only fetched main may choose it.
+    commitSettings(fixture, { ...FALLBACK_SETTINGS, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-sonnet-5-5-low' },
+      supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' } }, { fetched: false, jobTree: true });
+    const originalAttempt = join(dirname(fixture.out), 'original');
+    const supplemental = join(originalAttempt, 'supplemental');
+    const snapshot = '# Original card\n\nBody with trailing spaces  \n\nLast line\n';
+    const sources = [];
+    if (siblingInputs) {
+      mkdirSync(supplemental, { recursive: true, mode: 0o700 });
+      writeFileSync(join(supplemental, 'review.md'), '# Original supplemental review\n');
+      const card = join(originalAttempt, 'card.md');
+      const settled = join(originalAttempt, 'settled.md');
+      writeFileSync(card, snapshot);
+      writeFileSync(settled, '# Settled findings\n\nResolved fixture finding.\n');
+      sources.push('--card', card, '--settled', settled);
+    }
+    if (siblingPlan) {
+      const planAttempt = differentAttempts ? join(dirname(fixture.out), 'another') : originalAttempt;
+      if (differentAttempts) mkdirSync(planAttempt, { mode: 0o700 });
+      const plan = join(planAttempt, 'plan.md');
+      copyFileSync(fixture.plan, plan);
+      sources.push('--plan', plan);
+    }
+    const result = runCommand(fixture, fallbackArgs(fixture, ...sources), { FAKE_SOLO: '1' });
+    if (differentAttempts) {
+      assert.deepEqual({ status: result.status, seatLaunched: marked(fixture, 'log.txt') },
+        { status: 2, seatLaunched: false }, `${name}\n${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /different source attempts/i);
+      continue;
+    }
+    assert.equal(result.status, 0, `${name}\n${result.stdout}${result.stderr}`);
+    const frozen = join(fixture.out, 'card.md');
+    if (siblingInputs) assert.deepEqual(readFileSync(frozen), Buffer.from(snapshot));
+    assert.equal(marked(fixture, 'gh.txt'), !siblingInputs, name);
+
+    const call = calls(fixture, 'primary');
+    assert.equal(call.runtime, 'antigravity');
+    const argv = call.args;
+    assert.equal(argv[argv.indexOf('--model') + 1], 'claude-opus-5-5-high');
+    assert.ok(argv.includes('--sandbox'), 'agy runs sandboxed');
+    assert.ok(argv.includes('--disable-slash-commands'));
+    const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]);
+    const peerReadDenials = settings.permissions.deny.filter((rule) => rule.startsWith('read_file('));
+    settings.permissions.deny = settings.permissions.deny.filter((rule) => !rule.startsWith('read_file('));
+    assert.deepEqual(settings, antigravitySettings(), name);
+    assert.equal(argv[argv.indexOf('--output-format') + 1], 'stream-json');
+    assert.ok(call.prompt.includes('.claude/agents/reviewer.md'));
+    assert.ok(call.prompt.includes('You are the primary reviewer (`reviewer`).'));
+    const prompt = call.prompt.replaceAll('\\', '/');
+    const peerDir = longRealpath(siblingInputs ? supplemental : join(fixture.out, 'supplemental'));
+    const peerScope = prompt.split('\n').filter((line) => line.includes(peerInstruction))
+      .map((line) => line.slice(line.indexOf(peerInstruction)));
+    observed.push({ name, peerReadDenials, peerScope });
+    expected.push({ name, peerReadDenials: [`read_file(${peerDir})`],
+      peerScope: [`${peerInstruction}${peerDir.replaceAll('\\', '/')}.`] });
+
+    const frozenPromptPath = longRealpath(frozen).replaceAll('\\', '/');
+    assert.ok(prompt.includes(frozenPromptPath), 'agy prompt lacks the frozen card');
+    assert.deepEqual(readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n'), ['start primary', 'exit primary'],
+      'one launch, and it was agy');
+    assert.match(result.stdout, /^reviewer: valid runtime=antigravity model=claude-opus-5-5-high /m);
+    const outcome = outcomeOf(fixture);
+    assert.equal(outcome.valid, true);
+    assert.equal(outcome.runtime, 'antigravity');
+    assert.equal(outcome.model, 'claude-opus-5-5-high');
+  }
+  assert.deepEqual(observed, expected, 'agy settings and prompt must exclude the applicable supplemental directory');
+});
+
+// new behaviour: invalid frozen input is refused before diagnosing an unavailable fallback provider.
+test('ANTI-REGRESSION: review pair refuses an unreadable frozen card before diagnosing a missing agy executable', () => {
+  const fixture = unavailableClaudeFallbackFixture('claude-fallback-absent-invalid-card');
+  const missingCard = join(fixture.repo, '.claude', 'worklog', 'missing-card.md');
+  const result = runCommand(fixture, fallbackArgs(fixture, '--card', missingCard), { PATH: fixture.bin });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /the card file .*missing-card\.md cannot be read/);
+  assert.doesNotMatch(result.stdout + result.stderr, /agy not on PATH/);
+  assert.ok(!existsSync(fixture.out), 'no attempt folder');
+});
+
+test('review pair command: the Claude fallback exits 1 when agy is absent, fails or returns an invalid review, and refuses without the fetched setting, authorization, a Codex writer or the primary seat alone', () => {
+  const absent = unavailableClaudeFallbackFixture('claude-fallback-absent');
+  const none = runCommand(absent, fallbackArgs(absent), { PATH: absent.bin });
+  assert.equal(none.status, 1, none.stdout + none.stderr);
+  assert.match(none.stdout + none.stderr, /^reviewer: antigravity fallback unavailable \(agy not on PATH\)$/m);
+  assert.ok(!existsSync(absent.out), 'no attempt folder');
+  assert.ok(!marked(absent, 'log.txt'), 'nothing launched');
+
+  /** @type {[string, Record<string, string>, RegExp][]} */
+  const failing = [
+    ['agy fails', { FAKE_AGY_ERROR: '1' }, /quota exceeded/],
+    ['no completion line', { FAKE_BAD: 'primary' }, /completion line/],
+    ['an empty finding', { FAKE_AGY_FINDING: 'empty' }, /finding/],
+  ];
+  for (const [name, env, cause] of failing) {
+    const fixture = claudeFallbackFixture(`claude-fallback-${name.replaceAll(' ', '-')}`);
+    const result = runCommand(fixture, fallbackArgs(fixture), { FAKE_SOLO: '1', ...env });
+    assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
+    const outcome = outcomeOf(fixture);
+    assert.equal(outcome.valid, false, name);
+    assert.equal(outcome.runtime, 'antigravity', name);
+    assert.match(outcome.cause, cause, name);
+  }
+
+  const noCross = { version: 1, seats: {}, claudeReviewFallback: FALLBACK_SETTINGS.claudeReviewFallback };
+  const jobOnly = claudeFallbackFixture('claude-fallback-job-only',
+    { version: 1, seats: {}, crossFamilyReview: true });
+  commitSettings(jobOnly, FALLBACK_SETTINGS, { fetched: false, jobTree: true });
+  /** @type {[string, ReturnType<typeof claudeFallbackFixture>, string[]][]} */
+  const refused = [
+    ['the setting only in the job tree', jobOnly, []],
+    ['fetched settings without crossFamilyReview', claudeFallbackFixture('claude-fallback-no-cross', noCross), []],
+    ['a malformed fetched fallback setting', claudeFallbackFixture('claude-fallback-malformed-fetched', {
+      ...FALLBACK_SETTINGS, claudeReviewFallback: { runtime: 'antigravity', model: 'gemini-4-neon-high' },
+    }), []],
+    ['a Claude writer', claudeFallbackFixture('claude-fallback-claude-writer'), ['--writer', 'claude']],
+    ['both seats', claudeFallbackFixture('claude-fallback-both-seats'), ['--seats', 'both']],
+  ];
+  for (const [name, fixture, override] of refused) {
+    const args = fallbackArgs(fixture);
+    for (let at = 0; at < override.length; at += 2) args[args.indexOf(override[at]) + 1] = override[at + 1];
+    const result = runCommand(fixture, args);
+    assert.equal(result.status, 2, `${name}: ${result.stdout}${result.stderr}`);
+    assert.ok(!marked(fixture, 'log.txt'), `${name}: a seat was launched`);
+    assert.ok(!existsSync(fixture.out), `${name}: an attempt folder exists`);
+  }
+});

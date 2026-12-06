@@ -1,0 +1,130 @@
+Card 860 three-project check: each project builds and merges under its own coordinator; restarts; no standing lead
+
+Private values are redacted. The two other projects and their tracker references use aliases. Spaces and sessions
+also use stable aliases.
+
+Drive: 2026-11-20, 12:17:30Z to 22:26Z (the ledger's first timed entry to its last), hc 0.1.21, Claude Code 2.1.329
+(current build). The ledger does not record the Claude Code build used before the restarts; an earlier build may have
+run earlier in the day.
+Ledger: .claude/worklog/job-860-check.md in the card 860 job worktree. Every reading below comes from it.
+
+Projects (Herdr space, coordinator terminal, job terminals as the ledger records them):
+- Fabraik: space-1. Coordinator t9q before the restarts, t133 after restart 3.
+  Card #916 job t9t (session-1). Card #860 (this check) job t9w, then t134 after
+  restart 3, session-2.
+- Project A: space-2. Coordinator t101 before the restarts, t131 after restart 3.
+  Card #A-job-1 job t107 (session-3).
+- Project B: space-3. Coordinator t102 before the restarts, t132 after restart 3.
+  Card #B-job-1 job t105 (its Claude was killed), resumed in t10h, session-4.
+
+Idle-hour criterion: removed from card #860 at the owner's word (12:31Z). It is not reported below.
+
+1. Each project builds and merges one card under its coordinator; sessions visible in its own space and the agent list.
+Expected (card): each project builds and merges one card under its coordinator, with its sessions visible in its own
+space and in the agent list throughout.
+Observed: Project A #A-job-1 merged via PR #A-pr-1 at 13:10:30Z. Project B #B-job-1 merged via PR #B-pr-1 at 13:28:23Z.
+Fabraik #916 merged via PR #923 at 15:35Z. At about 12:21Z all three coordinators were live and had started jobs
+916, A-job-1 and B-job-1. The ledger records space and tab readings at 12:21Z, 12:48Z, 13:46Z and after restart 3; it has
+no reading for every moment of the drive.
+Verdict: Passed.
+
+2. Owner answers one job's question by typing and one waiting push with the Yes button; both jobs continue in the same
+session.
+Expected (card): the owner answers one job's question by typing and one waiting push with the Yes button, and both
+jobs continue in the same session.
+Observed: Push: Project A job A-job-1 was blocked on its push question (show-me-first). At 12:48Z the owner chose the menu
+Yes ("Yes, deliver"); the job continued in session-3.
+Typed: Project A job A-job-1 later asked a cleanup question (remove two old worktrees; the ledger records
+only "~13:2xZ", not the minute). The owner typed "remove both" into the Project A coordinator t101, which
+relayed it to job A-job-1. The job acted in the same session-3 and reported "Card A-job-1 merged."
+Project B job B-job-1 was also blocked on a "beyond-card" question from 12:58 and was answered before its merge. The
+ledger records no session id for B-job-1 after that answer.
+Limit: the typed answer was typed into the coordinator t101 and relayed to job A-job-1. It was not typed into the job's
+own tab.
+Verdict: Passed.
+
+3. No tracker comment for either answer; no local note after the merges.
+Expected (card): no tracker comment records either answer, and no local owner-answer note remains after the merges.
+Observed: Project A #A-job-1: its card comments, read at 12:48Z, held only the job's waiting line ("Waiting for you:
+on-screen; show-me-first", 12:47:55Z) and no answer comment. The local note job_A-job-1-owner-answer.md was written at
+12:48Z. After the merge no job_*-owner-answer.md remained in the Project A root or its worktrees. The ledger has no
+card-comment reading for Project A after the typed answer.
+Project B #B-job-1: its card comments, read at 13:45Z, held only "Claim" and "Waiting for you: beyond-card". No
+job_*-owner-answer.md remained in the Project B root.
+Finding: Fabraik #916 carries a tracker comment dated 12:24:47Z, "Owner widening, given in the job's question about the
+release (quoted as answered)". It records an owner answer. It is not one of the two answers in criterion 2.
+Verdict: Passed for the two answers.
+
+4. A job stopped on purpose is noticed and sorted out by its coordinator, and the owner is told.
+Expected (card): the coordinator notices the job stopped on purpose, sorts it out and tells the owner.
+Observed: Noticed: FAILED. At 12:23:14Z Project B job B-job-1's Claude (pid 1290902, terminal t105) was stopped with
+kill -KILL. Coordinator t102 did not wake. It stayed at turn 1 with status done since 12:19, and the 10-minute window
+ended at 12:33:59Z with no wake. Cause, as the ledger records it: the Claude died but terminal t105 stayed live with a
+bash shell (status null), so Herdr reported no exit or turn end to the parent.
+Sorted out: PASSED, after the owner chose "Nudge its coordinator (Recommended)" at 12:36Z. The nudge told t102 that job
+B-job-1 had stopped. The coordinator then checked the tab and worklog, resumed job B-job-1's recorded session
+session-4 in a new terminal t10h, and told the owner what it had done.
+Ledger timing note: the ledger puts the resume at about 12:35Z on the coordinator's clock, one minute before the nudge
+it followed (12:36Z). The ledger does not resolve the difference.
+Verdict: Failed for noticing; Passed for sorting out after the nudge.
+
+5. After one restart, each coordinator comes back by itself, knows every job and open question, and each job is
+resumed or reported with its cause.
+Expected (card): after one restart, each coordinator comes back by itself, knows every job and open question, and each
+job is resumed or reported with its cause.
+Observed: Three restarts were needed.
+- Restart 1 (boot 17:43:19): FAILED. systemd dropped all three coordinator units to break an ordering cycle.
+  herdr-core.service had After=graphical-session.target, and the coordinators had After=herdr-core and
+  WantedBy=graphical-session.target. The owner started coordinator t9q
+  by hand. Its Project A and Project B units were started at 17:51. Job 860 resumed in session-2. Project A
+  reported no jobs. Project B reported no jobs but could not check unfinished jobs ("card #B-job-2 is not on the board
+  read", local branch job/B-job-2), and said so.
+- Restart 2 (boot 18:25:07): FAILED. The units ran at 18:26:39, before the Herdr window opened at 18:27:05. Each exited
+  with status 2: "herdr-app: no Herdr window at ~/.config/herdr-app/herdr-app.sock: Connection refused". Nothing
+  retried. The owner started t9q by hand; the units were started at 18:28:41 and job 860 resumed in session-2.
+- Restart 3 (boot 22:15:22): PASSED. The three units started at 22:23:56 with no cycle and no "no Herdr window" error.
+  They waited for the window and opened their coordinators at 22:25:02 with no hand start (Fabraik t133, Project A
+  t131, Project B t132). Fabraik t133 found job 860 had lost its Claude session with work left, and resumed it in
+  session-2 (tab t134). Project A reported no unfinished jobs. Project B reported no jobs in progress, listed
+  four held cards and left them. Its unfinished-job check ran in full; job/B-job-2 no longer
+  blocked it.
+Fixes made on this machine during the check (both made before the restart that passed):
+1. After restart 1: herdr-core.service set to After=graphical-session-pre.target, as herdr-setup gives it, which
+   removes the cycle.
+2. After restart 2: each coordinator unit is Type=exec and its ExecStart loops until "herdr-app ls" succeeds, then
+   opens the coordinator. The unit does not block login.
+Overall verdict: Passed on restart 3, after the two machine-side fixes above.
+
+6. No standing lead service.
+Expected (card): no lead-* user unit runs as a standing lead.
+Observed: no lead-* user unit was loaded at the 12:17:30Z baseline, at 13:46Z, or after restart 3.
+Verdict: Passed.
+
+7. Nothing hidden.
+Expected (card): every workflow process runs under a visible Herdr terminal; infrastructure counts only as the owner
+rules.
+Observed: At 13:46Z every coordinator and job Claude (Fabraik, Project A and Project B coordinators; jobs 860, 916,
+918, 919 and 920) descended from pid 5550. The lead.mjs processes seen were test fixtures run by job test runs
+(lead.test.mjs), not a standing lead. Seen outside Herdr and not workflow processes, by the ledger's reading: the Codex
+desktop app-server daemon, the ChatGPT app and claude --chrome-native-host. The owner ruled herdr-core, CI runner
+services and Tailscale to be infrastructure ("Count as infrastructure"). The verdict rests on the reading that the
+three desktop processes are not workflow processes; the ledger records that reading without a separate owner ruling.
+Notifications timer: fabraik-notifications.timer was disabled and stopped at setup, under the owner's setup answer
+"You can disable it, I don't need it". At 12:34Z the owner said phone alerts need this timer and that he would switch
+it back on himself. The ledger records it still off at 12:40Z, and the owner then decided card #917 instead. It was
+read as disabled after restart 1 (17:55Z), after restart 2 (18:30Z) and at 13:46Z.
+Verdict: Passed, with herdr-core, CI runners and Tailscale counted as infrastructure.
+
+Findings
+- Missed coordinator wake when a job's Claude dies (criterion 4): Herdr reports no exit or turn end for a kept terminal
+  whose Claude is gone, so the coordinator did not wake and the owner's nudge was needed.
+- A job held the delivery lane while blocked on the owner: Fabraik job 918 held the shared delivery lane for 26 minutes
+  or more (ledger 14:43Z) while blocked on an owner question, so job 916 queued behind it.
+- A rebase after a yes needs a fresh yes: Fabraik #916 rebased after the owner's yes and asked for a fresh push yes for
+  the new version (PR #923, 15:12Z).
+- herdr-setup skill, coordinator unit (step 4): it does not wait for the Herdr window, which is the restart 2 flaw.
+  The herdr-core ordering (After=graphical-session.target, with the coordinators WantedBy=graphical-session.target)
+  caused restart 1's ordering cycle.
+- Project B's coordinator could not check unfinished jobs after restart 1 because of job/B-job-2 (card #B-job-2 was not on
+  the board read). Restart 3 cleared it.
+- Fabraik #916 carries a tracker comment at 12:24:47Z recording an owner answer ("Owner widening"); see criterion 3.

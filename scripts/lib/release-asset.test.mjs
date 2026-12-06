@@ -1,0 +1,567 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gitEnvironment } from './factory-sync.mjs';
+import { MAX_BYTES, listReleases, loadRelease, parseReleaseAsset, validAssetSize } from './fabraik-release.mjs';
+import { buildReleaseAsset } from './release-asset.mjs';
+
+const COMMAND = fileURLToPath(new URL('../release-asset.mjs', import.meta.url));
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const environment = () => ({
+  ...gitEnvironment(),
+  GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+  GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+});
+
+/** @param {string} root @param {string[]} args @param {string | Buffer} [input] */
+function git(root, args, input) {
+  const run = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', env: environment(), input });
+  assert.equal(run.status, 0, `git ${args.join(' ')}: ${run.stderr}`);
+  return run.stdout.trim();
+}
+
+/** A commit of exactly these entries, written straight to the object store with no checkout. @param {string} root @param {{ path: string, mode: string, bytes: string | Buffer }[]} entries */
+function commitEntries(root, entries) {
+  git(root, ['read-tree', '--empty']);
+  for (const { path, mode, bytes } of entries) {
+    const object = git(root, ['hash-object', '-w', '--stdin'], bytes);
+    git(root, ['update-index', '--add', '--cacheinfo', `${mode},${object},${path}`]);
+  }
+  return git(root, ['commit-tree', git(root, ['write-tree']), '-m', 'fixture']);
+}
+
+/** @param {string} cwd @param {string[]} args */
+function releaseAsset(cwd, args) {
+  return spawnSync(process.execPath, [COMMAND, ...args], { cwd, encoding: 'utf8', env: gitEnvironment() });
+}
+
+const REGION = 'Shared rules.\n';
+const HOOK = 'console.log("fixture");\n';
+const MANIFEST = { canonical: 'zaingulel/fabraik', entries: [
+  { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+  { path: '.githooks/fixture', executable: true, sha256: hash(HOOK) },
+] };
+const NOTES = '# Fabraik v1.0.0\n\nTag: `v1.0.0`\n\nRequired settings: `none`\n\n## You must decide\n\n- Keep customer files.\n\n## Changes\n\n- Fixture change.\n';
+
+let synthetic = '';
+let minimal = '';
+
+/** The synthetic release commit with these notes, committed as this mode. @param {string | Buffer} notes */
+function withNotes(notes, notesMode = '100644', manifest = MANIFEST) {
+  return commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: `# Project\n\nLocal text.\n<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\nLocal tail.\n` },
+    { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
+    { path: 'docs/releases/v1.0.0.md', mode: notesMode, bytes: notes },
+  ]);
+}
+
+before(() => {
+  synthetic = mkdtempSync(join(tmpdir(), 'release-asset-'));
+  git(synthetic, ['init', '--quiet']);
+  minimal = withNotes(NOTES);
+});
+
+after(() => {
+  if (synthetic) rmSync(synthetic, { recursive: true, force: true });
+});
+
+/** @param {typeof MANIFEST} manifest */
+function expectedMinimalAsset(manifest) {
+  return `${JSON.stringify({
+    format: 1,
+    tag: 'v1.0.0',
+    renderer: 1,
+    decisions: ['Keep customer files.'],
+    requiredSettings: [],
+    manifest,
+    files: [
+      { path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') },
+      { path: '.githooks/fixture', base64: Buffer.from(HOOK).toString('base64') },
+    ],
+  }, null, 2)}\n`;
+}
+
+test('release asset: the command builds a minimal release from a commit', () => {
+  const out = join(synthetic, 'fabraik-release.json');
+  const run = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal, '--out', out]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(readFileSync(out, 'utf8'), expectedMinimalAsset(MANIFEST));
+
+  const refused = join(synthetic, 'refused.json');
+  const unknown = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal, '--out', refused, '--force']);
+  assert.equal(unknown.status, 2, unknown.stderr);
+  assert.equal(existsSync(refused), false);
+});
+
+test('release asset: the command refuses a usage error with 2 and a refused build with 1, writing nothing', async (t) => {
+  const usage = /^usage: node scripts\/release-asset\.mjs /;
+  await t.test('--out given twice', () => {
+    const first = join(synthetic, 'first.json');
+    const second = join(synthetic, 'second.json');
+    const run = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal, '--out', first, '--out', second]);
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, usage);
+    assert.equal(existsSync(first) || existsSync(second), false);
+  });
+  await t.test('--out missing', () => {
+    const run = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal]);
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, usage);
+  });
+  await t.test('revision that is not a commit', () => {
+    const out = join(synthetic, 'absent-commit.json');
+    const run = releaseAsset(synthetic, ['v1.0.0', '--revision', '0'.repeat(40), '--out', out]);
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /^release asset: refused: revision 0{40} is not a commit in this repository; nothing was written$/m);
+    assert.equal(existsSync(out), false);
+  });
+  await t.test('flag-shaped --out value', () => {
+    const run = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal, '--out', '--force']);
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, usage);
+    assert.equal(existsSync(join(synthetic, '--force')), false);
+  });
+  await t.test('inherited-property token', () => {
+    const out = join(synthetic, 'inherited.json');
+    const run = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal, '--out', out, 'toString', 'x']);
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, usage);
+    assert.equal(existsSync(out), false);
+  });
+});
+
+test('release asset: the command reports a write failure as one, not as a refused build', () => {
+  const out = join(synthetic, 'missing', 'fabraik-release.json');
+  const run = releaseAsset(synthetic, ['v1.0.0', '--revision', minimal, '--out', out]);
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /^release asset: could not write .*fabraik-release\.json: /m);
+  assert.doesNotMatch(run.stderr, /nothing was written/);
+});
+
+test('release asset: a pinned public commit builds a public asset and an unsupported identity writes nothing', () => {
+  const publicManifest = { ...MANIFEST, canonical: 'merzalimited/fabraik' };
+  const revision = withNotes(NOTES, '100644', publicManifest);
+  // Leave the index on a different manifest from the pinned commit.
+  const unsupported = withNotes(NOTES, '100644', { ...MANIFEST, canonical: 'example/other' });
+  const out = join(synthetic, 'public-release.json');
+  const run = releaseAsset(synthetic, ['v1.0.0', '--revision', revision, '--out', out]);
+  assert.equal(run.status, 0, run.stderr);
+  const expected = Buffer.from(expectedMinimalAsset(publicManifest));
+  assert.deepEqual(readFileSync(out), expected);
+  assert.ok(run.stdout.includes('commit ' + revision + ' size ' + expected.length + ' sha256:' + hash(expected) + ';'), run.stdout);
+
+  const refused = join(synthetic, 'unsupported-release.json');
+  const refusal = releaseAsset(synthetic, ['v1.0.0', '--revision', unsupported, '--out', refused]);
+  assert.equal(refusal.status, 1, refusal.stderr);
+  assert.match(refusal.stderr, /^release asset: refused: .*?(canonical|repository|identity).*; nothing was written$/mi);
+  assert.equal(existsSync(refused), false);
+});
+
+const PROOF_TAG = 'v2.4.0';
+const PUBLIC = 'merzalimited/fabraik';
+const LEGACY = 'zaingulel/fabraik';
+const PUBLIC_RELEASES = 'https://api.github.com/repos/merzalimited/fabraik/releases';
+const PUBLIC_TAG_URL = PUBLIC_RELEASES + '/tags/v2.4.0';
+const PUBLIC_ASSET_URL = PUBLIC_RELEASES + '/assets/308';
+const JSON_MEDIA = 'application/vnd.github+json';
+const ASSET_MEDIA = 'application/octet-stream';
+const TEST_SPACE = new Uint8Array(1024 * 1024).fill(32);
+
+function proofFixture(canonical, contents, decision, id, assetId, releaseUrl, assetUrl) {
+  const publishedAt = '2026-04-05T06:07:08Z';
+  const data = Buffer.from(contents);
+  const manifest = { canonical, entries: [{ path: 'fixture.txt', sha256: hash(data) }] };
+  const bytes = new TextEncoder().encode(JSON.stringify({
+    format: 1, tag: PROOF_TAG, renderer: 1, decisions: [decision], requiredSettings: [],
+    manifest, files: [{ path: 'fixture.txt', base64: data.toString('base64') }],
+  }));
+  const digest = 'sha256:' + hash(bytes);
+  const asset = { id: assetId, url: assetUrl, name: 'fabraik-release.json', state: 'uploaded', size: bytes.length, digest };
+  return {
+    bytes, asset,
+    row: { id, url: releaseUrl, tag_name: PROOF_TAG, draft: false, prerelease: false, immutable: true, published_at: publishedAt, assets: [asset] },
+    expected: {
+      metadata: { tag: PROOF_TAG, id, assetId, digest }, publishedAt,
+      manifest: { ...manifest, seatDefaults: new Map() },
+      files: new Map([['fixture.txt', data]]), decisions: [decision], requiredSettings: [],
+    },
+  };
+}
+
+/** @typedef {Response | ((signal: AbortSignal | null | undefined) => Promise<Response>)} PublicReply */
+/** @typedef {{ url: string, reply: PublicReply, accept?: string, redirect?: RequestRedirect }} PublicRequest */
+
+/** @param {string} url @param {PublicReply} reply @param {string} [accept] @param {RequestRedirect} [redirect] @returns {PublicRequest} */
+function publicRequest(url, reply, accept = JSON_MEDIA, redirect = 'error') {
+  return { url, reply, accept, redirect };
+}
+
+/** @param {import('node:test').TestContext} t @param {PublicRequest[]} responses @param {() => Promise<unknown>} observe */
+async function observePublicRequests(t, responses, observe, expectedCount = responses.length) {
+  /** @type {Request[]} */
+  const requests = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const request = new Request(input, init);
+    const next = responses[requests.push(request) - 1];
+    assert.ok(next, 'unexpected public release request');
+    assert.equal(request.url, next.url);
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return typeof next.reply === 'function' ? next.reply(signal) : next.reply;
+  });
+
+  try {
+    const result = await observe();
+    assert.equal(fetch.mock.callCount(), expectedCount, 'public release request count');
+    assert.deepEqual(requests.map(({ url }) => url), responses.slice(0, expectedCount).map(({ url }) => url));
+    for (const [index, request] of requests.entries()) {
+      const { accept, redirect } = responses[index];
+      assert.equal(request.method, 'GET');
+      assert.equal(request.credentials, 'omit');
+      assert.equal(request.headers.has('authorization'), false);
+      assert.equal(request.headers.has('cookie'), false);
+      if (redirect) assert.equal(request.redirect, redirect);
+      else assert.notEqual(request.redirect, 'follow');
+      if (accept) {
+        assert.equal(request.headers.get('accept'), accept);
+        assert.equal(request.headers.get('x-github-api-version'), '2026-03-10');
+      }
+    }
+    return result;
+  } finally {
+    fetch.mock.restore();
+  }
+}
+
+/** @param {string[]} args */
+async function refuseLegacyAdapter(args) {
+  throw new Error('anonymous public releases must not call the legacy GitHub CLI adapter: ' + args.join(' '));
+}
+
+function redirectTo(location) {
+  return new Response(null, { status: 302, headers: { location } });
+}
+
+/** @param {Uint8Array} prefix @param {Uint8Array} extra @param {number} repeats */
+function observedBody(prefix, extra, repeats, headers = {}) {
+  const observed = { cancelled: false, sentinelRead: false, ended: false };
+  let read = 0;
+  // Disallow prefetch so a sentinel pull means the reader asked for more bytes.
+  const body = new ReadableStream({
+    pull(controller) {
+      const index = read++;
+      if (index === 0) controller.enqueue(prefix);
+      else if (index <= repeats) controller.enqueue(extra);
+      else if (index === repeats + 1) {
+        observed.sentinelRead = true;
+        controller.enqueue(Uint8Array.of(32));
+      } else {
+        observed.ended = true;
+        controller.close();
+      }
+    },
+    cancel() { observed.cancelled = true; },
+  }, { highWaterMark: 0 });
+  return { reply: new Response(body, { headers }), observed };
+}
+
+/** @typedef {(signal: AbortSignal | null | undefined) => Promise<Response>} DeadlineReply */
+
+/** @param {import('node:test').TestContext} t @param {(beforeExpiry: (reply: Response) => DeadlineReply, final: DeadlineReply) => Promise<unknown>} observe */
+async function observeDeadline(t, observe) {
+  const deadline = new AbortController();
+  const expired = new DOMException('The fixture operation deadline expired', 'TimeoutError');
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  /** @type {(AbortSignal | null | undefined)[]} */
+  const signals = [];
+  let aborted = false;
+  try {
+    await observe((reply) => async (signal) => {
+      signals.push(signal);
+      return reply;
+    }, (signal) => {
+      signals.push(signal);
+      if (signal !== deadline.signal) return Promise.reject(new Error('final request did not receive the operation deadline'));
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          aborted = true;
+          reject(signal.reason);
+        }, { once: true });
+        queueMicrotask(() => deadline.abort(expired));
+      });
+    });
+    assert.deepEqual(timeout.mock.calls.map(({ arguments: args }) => args), [[60_000]]);
+    for (const signal of signals) assert.equal(signal, deadline.signal);
+    assert.equal(aborted, true);
+  } finally {
+    timeout.mock.restore();
+  }
+}
+
+test('ANTI-REGRESSION: release proofs are bound to the requested repository', async (t) => {
+  const publicProof = proofFixture(PUBLIC, 'public proof bytes\n', 'Read the public decisions.', 207, 308,
+    'https://api.github.com/repos/merzalimited/fabraik/releases/207',
+    'https://api.github.com/repos/merzalimited/fabraik/releases/assets/308');
+  const legacyProof = proofFixture(LEGACY, 'legacy proof bytes\n', 'Read the legacy decisions.', 19, 47,
+    'https://api.github.com/repos/zaingulel/fabraik/releases/19',
+    'https://api.github.com/repos/zaingulel/fabraik/releases/assets/47');
+  const tag = (reply) => publicRequest(PUBLIC_TAG_URL, reply);
+  const asset = (reply) => publicRequest(PUBLIC_ASSET_URL, reply, ASSET_MEDIA, 'manual');
+  const cdn = 'https://release-assets.githubusercontent.com/file?signature=fixture-signature';
+  const publicExec = t.mock.fn(refuseLegacyAdapter);
+  const load = (canonical = PUBLIC) => {
+    const input = { tag: PROOF_TAG, exec: publicExec, canonical };
+    return loadRelease(input);
+  };
+
+  assert.deepEqual(await observePublicRequests(t, [
+    tag(Response.json(publicProof.row)), asset(new Response(publicProof.bytes)),
+  ], load), publicProof.expected);
+  for (const location of [cdn, 'https://objects.githubusercontent.com/file?signature=fixture-signature']) {
+    assert.deepEqual(await observePublicRequests(t, [
+      tag(Response.json(publicProof.row)), asset(redirectTo(location)), { url: location, reply: new Response(publicProof.bytes) },
+    ], load), publicProof.expected);
+  }
+
+  /** @type {string[][]} */
+  const legacyRequests = [];
+  const legacyInput = {
+    tag: PROOF_TAG, canonical: LEGACY, exec: async (args) => {
+      legacyRequests.push(args);
+      if (args[1] === 'repos/zaingulel/fabraik/releases/tags/v2.4.0') return JSON.stringify(legacyProof.row);
+      if (args[1] === 'repos/zaingulel/fabraik/releases/assets/47') return Buffer.from(legacyProof.bytes);
+      throw new Error('unexpected legacy release request');
+    },
+  };
+  const legacy = await observePublicRequests(t, [], () => loadRelease(legacyInput));
+  const legacyOptions = ['--hostname', 'github.com', '--method', 'GET', '-H', 'X-GitHub-Api-Version: 2026-03-10'];
+  assert.deepEqual(legacyRequests, [
+    ['api', 'repos/zaingulel/fabraik/releases/tags/v2.4.0', ...legacyOptions],
+    ['api', 'repos/zaingulel/fabraik/releases/assets/47', ...legacyOptions, '-H', 'Accept: application/octet-stream'],
+  ]);
+  assert.deepEqual(legacy, legacyProof.expected);
+
+  const refused = (steps) => observePublicRequests(t, steps, () => assert.rejects(load()));
+  await observePublicRequests(t, [], () => assert.rejects(load('example/other')));
+  for (const row of [
+    { ...publicProof.row, url: 'https://api.github.com/repos/zaingulel/fabraik/releases/207' },
+    { ...publicProof.row, url: 'https://api.github.com/repos/merzalimited/fabraik/releases/208' },
+    { ...publicProof.row, assets: [{ ...publicProof.asset, url: 'https://api.github.com/repos/zaingulel/fabraik/releases/assets/308' }] },
+    { ...publicProof.row, assets: [{ ...publicProof.asset, url: 'https://api.github.com/repos/merzalimited/fabraik/releases/assets/309' }] },
+  ]) {
+    await refused([tag(Response.json(row))]);
+  }
+  const wrongPayload = {
+    ...publicProof.asset, size: legacyProof.bytes.length, digest: legacyProof.expected.metadata.digest,
+  };
+  await refused([
+    tag(Response.json({ ...publicProof.row, assets: [wrongPayload] })), asset(new Response(legacyProof.bytes)),
+  ]);
+  await refused([tag(redirectTo('https://api.github.com/repos/zaingulel/fabraik/releases/tags/v2.4.0'))]);
+  for (const location of [
+    'https://foreign.example/file?signature=fixture-signature',
+    'http://release-assets.githubusercontent.com/file?signature=fixture-signature',
+    'https://release-assets.githubusercontent.com:444/file?signature=fixture-signature',
+    'https://user@release-assets.githubusercontent.com/file?signature=fixture-signature',
+  ]) {
+    await observePublicRequests(t, [tag(Response.json(publicProof.row)), asset(redirectTo(location))], () =>
+      assert.rejects(load(), (error) => {
+        assert.ok(error instanceof Error);
+        assert.doesNotMatch(error.message, /fixture-signature/);
+        return true;
+      }));
+  }
+  await refused([tag(Response.json(publicProof.row)), asset(redirectTo(cdn)), { url: cdn, reply: redirectTo(cdn) }]);
+
+  const oversize = observedBody(publicProof.bytes, Uint8Array.of(32), 1);
+  await refused([tag(Response.json(publicProof.row)), asset(oversize.reply)]);
+  assert.deepEqual(oversize.observed, { cancelled: true, sentinelRead: false, ended: false });
+
+  const tagBytes = new TextEncoder().encode(JSON.stringify(publicProof.row));
+  const largeTag = observedBody(tagBytes, TEST_SPACE, 64, { 'content-type': 'application/json' });
+  // Supply a usable asset reply for an implementation that reads the entire oversized tag.
+  await observePublicRequests(t, [tag(largeTag.reply), asset(new Response(publicProof.bytes))], () =>
+    assert.rejects(load(), { message: /size|limit|exceed/i }), 1);
+  assert.deepEqual(largeTag.observed, { cancelled: true, sentinelRead: false, ended: false });
+
+  await observeDeadline(t, (beforeExpiry, final) => refused([
+    tag(beforeExpiry(Response.json(publicProof.row))), asset(beforeExpiry(redirectTo(cdn))), { url: cdn, reply: final },
+  ]));
+  assert.equal(publicExec.mock.callCount(), 0);
+});
+
+test('ANTI-REGRESSION: the public release catalog completes only on its fixed anonymous endpoint', async (t) => {
+  const pageOne = (reply) => publicRequest(PUBLIC_RELEASES + '?per_page=100&page=1', reply);
+  const pageTwo = (reply) => publicRequest(PUBLIC_RELEASES + '?per_page=100&page=2', reply);
+  const first = { id: 24, url: 'https://api.github.com/repos/merzalimited/fabraik/releases/24', tag_name: 'v2.5.0',
+    draft: false, prerelease: false, immutable: true, published_at: '2026-06-04T00:00:00Z' };
+  const second = { id: 12, url: 'https://api.github.com/repos/merzalimited/fabraik/releases/12', tag_name: 'v2.4.0',
+    draft: false, prerelease: true, immutable: true, published_at: '2026-05-04T00:00:00Z' };
+  const headers = { link: '<https://foreign.example/catalog?page=2>; rel="next"', 'content-type': 'application/json' };
+  const firstReply = () => Response.json([first], { headers });
+  const publicExec = t.mock.fn(refuseLegacyAdapter);
+  const input = { exec: publicExec, canonical: PUBLIC };
+  const list = () => listReleases(input);
+  const refused = (steps) => observePublicRequests(t, steps, () => assert.rejects(list()));
+
+  assert.deepEqual(await observePublicRequests(t, [pageOne(firstReply()), pageTwo(Response.json([second]))], list), [
+    { tag: 'v2.4.0', id: 12, publishedAt: '2026-05-04T00:00:00Z' },
+    { tag: 'v2.5.0', id: 24, publishedAt: '2026-06-04T00:00:00Z' },
+  ]);
+
+  await refused([pageOne(redirectTo('https://foreign.example/catalog'))]);
+  for (const reply of [
+    new Response(null, { status: 503 }),
+    Response.json({ releases: [second] }),
+    Response.json([{ ...second, url: 'https://api.github.com/repos/zaingulel/fabraik/releases/12' }]),
+    Response.json([first]),
+  ]) {
+    await refused([pageOne(firstReply()), pageTwo(reply)]);
+  }
+
+  const largeFirst = observedBody(new TextEncoder().encode(JSON.stringify([first])), TEST_SPACE, 33, headers);
+  const largeSecond = observedBody(new TextEncoder().encode(JSON.stringify([second])), TEST_SPACE, 33, { 'content-type': 'application/json' });
+  await refused([pageOne(largeFirst.reply), pageTwo(largeSecond.reply)]);
+  assert.deepEqual(largeFirst.observed, { cancelled: false, sentinelRead: true, ended: true });
+  assert.deepEqual(largeSecond.observed, { cancelled: true, sentinelRead: false, ended: false });
+
+  await observeDeadline(t, (beforeExpiry, final) => refused([pageOne(beforeExpiry(firstReply())), pageTwo(final)]));
+  assert.equal(publicExec.mock.callCount(), 0);
+});
+
+test('release asset: loadRelease refuses asset metadata outside the size bound', async (t) => {
+  for (const size of [0, MAX_BYTES + 1]) {
+    await t.test(`size ${size}`, async () => {
+      const metadata = {
+        id: 1, url: 'https://api.github.com/repos/zaingulel/fabraik/releases/1', tag_name: 'v1.0.0', draft: false, prerelease: false, immutable: true, published_at: '2026-01-01T00:00:00Z',
+        assets: [{ id: 2, url: 'https://api.github.com/repos/zaingulel/fabraik/releases/assets/2', name: 'fabraik-release.json', state: 'uploaded', size, digest: `sha256:${'0'.repeat(64)}` }],
+      };
+      const calls = [];
+      /** @param {string[]} args */
+      const exec = async (args) => {
+        calls.push(args[1]);
+        if (args[1] === 'repos/zaingulel/fabraik/releases/tags/v1.0.0') return JSON.stringify(metadata);
+        if (args[1] === 'repos/zaingulel/fabraik/releases/assets/2') return Buffer.from('{}');
+        throw new Error(`unexpected gh invocation: ${args.join(' ')}`);
+      };
+      await assert.rejects(loadRelease({ tag: 'v1.0.0', exec }), { message: /bounded size/ });
+      assert.deepEqual(calls, ['repos/zaingulel/fabraik/releases/tags/v1.0.0']);
+    });
+  }
+});
+
+test('release asset: required settings are read from the notes declaration', () => {
+  // greptile is a key the settings reader defaults, yet a release may still require it.
+  const revision = withNotes(NOTES.replace('Required settings: `none`', 'Required settings: `greptile, docSweep`'));
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision });
+  assert.deepEqual(built.requiredSettings, ['greptile', 'docSweep']);
+});
+
+test('release asset: the asset bytes carry the joined decisions and declared settings', () => {
+  const notes = NOTES
+    .replace('Required settings: `none`', 'Required settings: `greptile, docSweep`')
+    .replace('- Keep customer files.\n', '- Keep customer\n  files.\n- Read the changes.\n');
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(notes) });
+  assert.deepEqual(built.decisions, ['Keep customer files.', 'Read the changes.']);
+  const payload = JSON.parse(built.bytes.toString('utf8'));
+  assert.deepEqual(payload.decisions, built.decisions);
+  assert.deepEqual(payload.requiredSettings, ['greptile', 'docSweep']);
+});
+
+test('release asset: refuses a missing or invalid required settings declaration', async (t) => {
+  const line = 'Required settings: `none`';
+  const cases = {
+    missing: NOTES.replace(`${line}\n\n`, ''),
+    repeated: NOTES.replace(line, `${line}\n${line}`),
+    'unknown name': NOTES.replace(line, 'Required settings: `colour`'),
+    'after ## Changes': `${NOTES.replace(`${line}\n\n`, '')}\n${line}\n`,
+    'name given twice': NOTES.replace(line, 'Required settings: `greptile, greptile`'),
+    'value not backtick-quoted': NOTES.replace(line, 'Required settings: greptile'),
+  };
+  for (const [name, notes] of Object.entries(cases)) {
+    await t.test(name, () => {
+      const revision = withNotes(notes);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: /^invalid required settings declaration in docs\/releases\/v1\.0\.0\.md: / });
+    });
+  }
+});
+
+test('release asset: refuses malformed release notes', async (t) => {
+  const refused = /^malformed release notes docs\/releases\/v1\.0\.0\.md: /;
+  await t.test('notes absent', () => {
+    const revision = commitEntries(synthetic, [
+      { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
+      { path: 'AGENTS.md', mode: '100644', bytes: `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n` },
+      { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
+    ]);
+    assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: /^malformed release notes docs\/releases\/v1\.0\.0\.md: .*is absent at / });
+  });
+  const cases = {
+    'section absent': NOTES.replace('## You must decide\n\n- Keep customer files.\n\n', ''),
+    '#review between two bullets': NOTES.replace('- Keep customer files.\n', '- Keep customer files.\n#review\n- Read the changes.\n'),
+    'section with no bullet': NOTES.replace('- Keep customer files.\n', ''),
+    'two decision sections': `${NOTES}\n## You must decide\n\n- Read the changes.\n`,
+    'blank bullet': NOTES.replace('- Keep customer files.\n', '- \n- Keep customer files.\n'),
+  };
+  for (const [name, notes] of Object.entries(cases)) {
+    await t.test(name, () => {
+      const revision = withNotes(notes);
+      assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: refused });
+    });
+  }
+  await t.test('byte 0xE9 inside a bullet, which is not UTF-8', () => {
+    const [head, tail] = NOTES.split('customer');
+    const revision = withNotes(Buffer.concat([Buffer.from(head), Buffer.from([0xe9]), Buffer.from(tail)]));
+    assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: refused });
+  });
+});
+
+test('release asset: a replacement object cannot substitute the notes', () => {
+  // Distinct notes text, so the replacement touches no blob another test reads.
+  const original = NOTES.replace('Keep customer files.', 'Keep the original text.');
+  const revision = withNotes(original);
+  const altered = git(synthetic, ['hash-object', '-w', '--stdin'], original.replace('the original text', 'the altered text'));
+  git(synthetic, ['replace', git(synthetic, ['rev-parse', `${revision}:docs/releases/v1.0.0.md`]), altered]);
+  assert.deepEqual(buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }).decisions, ['Keep the original text.']);
+});
+
+test("release asset: refuses a tree entry that is not the manifest's regular file", async (t) => {
+  /** The minimal release with the executable entry committed as this mode. @param {string} mode */
+  const withHookMode = (mode) => commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n` },
+    { path: '.githooks/fixture', mode, bytes: HOOK },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  await t.test('wrong mode with matching bytes', () => {
+    assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withHookMode('100644') }), { message: /has mode 100644, but the manifest says 100755/ });
+  });
+  await t.test('symlink whose target text matches the fingerprint', () => {
+    assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withHookMode('120000') }), { message: /is not a regular file/ });
+  });
+  await t.test('notes committed as a symlink', () => {
+    assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withNotes(NOTES, '120000') }), { message: /is not a regular file/ });
+  });
+});
+
+test("release asset: refuses a manifest fingerprint that differs from the revision's bytes", () => {
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n` },
+    { path: '.githooks/fixture', mode: '100755', bytes: `${HOOK}// changed\n` },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: /^release hash differs for/ });
+});
+
+test('release asset: the asset size bound is checked by length', () => {
+  assert.equal(validAssetSize(MAX_BYTES), true);
+  assert.equal(validAssetSize(MAX_BYTES + 1), false);
+  assert.equal(validAssetSize(0), false);
+  assert.throws(() => parseReleaseAsset(Buffer.alloc(0), 'v1.0.0'), { message: /^release asset size is outside/ });
+});

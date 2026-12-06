@@ -1,0 +1,80 @@
+---
+description: Every key of `.agents/factory-settings.json`, with its accepted values, its default when left out and what it does. It also says how `waitForOwner` sets when finished work waits for the owner.
+---
+
+# Settings file reference
+
+Every key of `.agents/factory-settings.json`, with its accepted values, its default when left out and what it does. It also
+says how `waitForOwner` sets when finished work waits for the owner.
+
+```json title="JSON"
+{ "waitForOwner": "when-needed" }
+```
+
+Added beside the other keys of `.agents/factory-settings.json`, this member lets an eligible job merge on its evidence.
+Once it is on fetched `main`, it also turns the pre-approved run on. Without it every finished card waits
+for the owner's yes, except a job a Herdr coordinator starts, which ignores the key.
+
+| Entry | What it gives |
+|---|---|
+| [Keys](#keys) | Every key's accepted values, default when left out and purpose |
+| [Merging on evidence](#merging-on-evidence) | What `on-screen` and `when-needed` let through, and the pages that hold their rules |
+| [One push destination](#one-push-destination) | The remote configuration a run refuses |
+
+## Keys
+
+The settings check refuses a key not listed here and any value a row does not accept. The `shared-files` skill's
+"Repository settings and requirements" gives each key's rules, and the head of `scripts/lib/seat-settings.mjs` lists
+what the check refuses. A pull request may
+introduce a key that a pinned Herdr job's copy does not know: [delivery](../.agents/skills/resume/references/deliver.md#delivery)
+passes over it, and the pull request's own required check judges it.
+
+| Key | Accepted values | Default when left out | What it does |
+|---|---|---|---|
+| `version` | `1` | None; the file must hold it | Names the file format. The settings check refuses any other number |
+| `runtimes` | A non-empty list naming `claude`, `codex` or both, each once | Both runtimes | Sets which runtimes the repository installs files for |
+| `seats` | An object with the optional keys `claude` and `codex`, each mapping a seat name to its settings | None; the file must hold it, and an empty object names no override | Overrides a seat's model, effort or turn limit |
+| `planApproval` | `true` or `false` | Off unless the file holds `"planApproval": true` | Asks the owner to approve each plan before anything is built. The session reads it from the fetched `main` and enforces it; an install reports its state. [Owner gate 3](../AGENTS.md#owner-gates) owns its meaning |
+| `greptile` | `true` or `false` | Off | Installs the external review add-on |
+| `herdr` | `true` or `false` | Off | Installs the Herdr add-on, which runs the repository's work in a terminal app |
+| `docSweep` | `true` or `false` | On. An install from an answers file that leaves the key out on a GitHub board leaves it on, writing `true` into a settings file it creates and keeping a held one that has no key | Keeps the documentation sweep's files installed. An install writes them where the sweep is on, a release update writes or removes them to match, and the contract test requires them where it is on and refuses them where it is off. The sweep's two manuals and three format pages are the project's own once written, and no update writes or removes them; [the documentation sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on) lists every file |
+| `workflowGuides` | `true` or `false` | Legacy | Retained for verification of older releases; current installs do not write it or install the guides |
+| `docsSite` | `"off"`, `"local"` or `"online"` | `"off"` | Installs the docs site's folder at `local`, and also its build workflow at `online`, which keeps the finished site as a build output the repository publishes itself |
+| `crossFamilyReview` | `true`, and only where both runtimes run, as they do when `runtimes` is left out | No cross-family review is authorized | Records the owner's authorization of a review by the other runtime's seat. The session reads it from the fetched `main`; an install reports its state. No update or check acts on it |
+| `waitForOwner` | `"always"`, `"on-screen"` or `"when-needed"` | `always` when the file or the key is missing | Sets when finished work waits for the owner. The session reads it from the fetched `main`; the launcher, the Herdr coordinator and every board check also read it. At `always` every finished card waits for the owner and a run takes no card; at `on-screen` or `when-needed` a run takes `Ready` cards. A job a Herdr coordinator starts ignores it. An update never asks for it and never writes it |
+| `coordinator` | An object of the optional keys `runtime` (`claude`, `codex` or `antigravity`), `model` (a model name) and `effort` (`low`, `medium`, `high`, `xhigh` or `max`) | Claude Code, `opus`, `medium` | Sets the runtime of the Herdr coordinator's session. Where `runtime` is `claude` or `antigravity`, `model` and `effort` set its model and effort; an Antigravity coordinator defaults to `gemini-4-neon-high` at `medium`, and the jobs it starts run Claude Code at `opus` and `medium`, or Codex where Claude Code is not installed; a Codex coordinator ignores both |
+| `externalReviewUnavailable` | `true`, or a re-check date written `"YYYY-MM-DD"` | Off | Records the external review as unavailable for every job, so none reads the allowance or asks about it, until the key is removed or the date arrives. The session reads it from one fetched `main` commit; the `greptile` skill owns its rules |
+| `supplementalReviewer` | An object with `runtime` (`"antigravity"`) and optional `model` (a model name, defaulting to `"gemini-4-neon-high"`) | Off (uses the repository's existing supplemental seat) | Routes the supplemental review pass to Antigravity (`agy`) on both cross-family routes when `agy` is available on the machine; falls back to the repository's configured supplemental seat and records the fallback when `agy` is unavailable |
+| `claudeReviewFallback` | An object with `runtime` (`"antigravity"`) and `model` (one of `claude-opus-5-5-low`, `claude-opus-5-5-medium`, `claude-opus-5-5-high`, `claude-sonnet-5-5-low`, `claude-sonnet-5-5-medium`, `claude-sonnet-5-5-high`) | Off (no Claude review fallback) | Read on fetched `main`; names the Antigravity Claude model the Claude review seats fall back to on Codex-built jobs |
+
+`preApprovedRun` is retired: the settings check refuses a file that holds it, naming the key, so remove it.
+`productManager` is retired with the product manager run. The settings check refuses a file that holds it and says to
+remove it; a pre-approved run builds from `Ready`.
+
+## Merging on evidence
+
+Under [owner gate 2](../AGENTS.md#owner-gates), `waitForOwner` is the one switch behind merging on evidence. At
+`when-needed`, an eligible job merges with no yes unless a wait reason holds; `on-screen` does the
+same but also holds work on screen. [Owner gate 2](../AGENTS.md#owner-gates) and its linked procedure define eligibility.
+Leaving a card out of `Ready` prevents automatic pickup; after a direct start, mark it `show-me-first` or set
+`waitForOwner` to `always` to hold delivery. The write-up the judgement reads is one the session declares itself:
+only the fresh review and the published body show that it is true. A Herdr job ignores
+`waitForOwner`. See [the Herdr merge route](../.agents/skills/resume/references/herdr-job.md#the-merge-route) for its holds.
+
+- The resume skill's [merge-on-evidence reference](../.agents/skills/resume/references/merge-on-evidence.md) owns the
+  levels, the seven wait reasons and the `node scripts/board.mjs --waits` command, which reads the board for the
+  card's marker. It also owns that command's output lines and exit codes, and what happens at push.
+- The [pre-approved run](../.agents/skills/resume/references/pre-approved-run.md) rules own the launch, the
+  enforcement of the setting check and the recovery from it.
+
+## One push destination
+
+A pre-approved run publishes only to the repository it fetches from. A `pushurl` or a rewrite rule can make
+`git remote get-url --push origin` differ from `git remote get-url origin`. The guard then refuses every publish in the
+run until the difference is gone. It also refuses a push while `remote.origin.push` is set, because that setting can
+send the push to another branch.
+
+## Next steps
+
+- [Init command reference](INSTALL-INIT-REFERENCE.md) lists every question, file and exit code of `init`.
+- [Check an install](INSTALL-CHECK.md) reports what an installed copy still needs.

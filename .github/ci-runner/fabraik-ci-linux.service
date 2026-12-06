@@ -1,0 +1,18 @@
+# One job per fresh container; host authentication stays on the host.
+[Unit]
+Description=Fabraik CI Linux runner: one job per fresh container
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Environment=PATH=%h/.local/share/mise/shims:/usr/bin
+Environment=GH_PROMPT_DISABLED=1
+TimeoutStartSec=infinity
+TimeoutStopSec=60
+ExecStart=/usr/bin/bash %h/.local/lib/fabraik-ci-linux/run-linux.sh
+ExecStop=-/usr/bin/docker stop -t 30 fabraik-ci-linux
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

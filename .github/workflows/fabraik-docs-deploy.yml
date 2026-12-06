@@ -1,0 +1,346 @@
+name: private documentation deployment
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-deploy
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    # Lists the release sites the host already serves, so each release site is built once. It runs no checkout and no
+    # action, and its listing step alone holds the Cloudflare token.
+    # Each job checks eligibility independently to keep publishing private even if the workflow trigger broadens.
+    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: ${{ vars.DOCS_SITE_ENVIRONMENT }}
+    # The run token reads Actions data only, which holds the environment's deployment rules.
+    permissions:
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deployed: ${{ steps.list.outputs.deployed }}
+    steps:
+      # The token reaches only an environment that admits main alone, so each credentialed job first confirms that the
+      # environment it runs in is one; a failed check stops the job before its token step. The deploy job reuses this
+      # step through the anchor.
+      - &environment_check
+        name: Confirm the environment admits only main
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_SITE_ENVIRONMENT: ${{ vars.DOCS_SITE_ENVIRONMENT }}
+        run: |
+          # Letters, digits, ".", "_" and "-", starting with a letter or digit: a subset of GitHub's environment names
+          # that keeps the name one path segment.
+          if [[ ! "${DOCS_SITE_ENVIRONMENT:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$ ]]; then
+            echo "Repository variable DOCS_SITE_ENVIRONMENT must name the protected environment that holds CLOUDFLARE_API_TOKEN; set it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
+            exit 1
+          fi
+          refuse() {
+            echo "Environment $DOCS_SITE_ENVIRONMENT does not admit deployments from the sole Branch main rule; configure it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
+            exit 1
+          }
+          environment="repos/$GITHUB_REPOSITORY/environments/$DOCS_SITE_ENVIRONMENT"
+          body=$(gh api "$environment") || refuse
+          jq -e '.deployment_branch_policy == { protected_branches: false, custom_branch_policies: true }' <<< "$body" >/dev/null 2>&1 ||
+            refuse
+          body=$(gh api "$environment/deployment-branch-policies") || refuse
+          jq -e '.total_count == 1 and (.branch_policies | type) == "array" and [.branch_policies[] | { name, type }] == [{ name: "main", type: "branch" }]' <<< "$body" >/dev/null 2>&1 ||
+            refuse
+      - name: List the release sites already deployed
+        id: list
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+            echo "Missing Actions secret CLOUDFLARE_API_TOKEN in the environment the repository variable DOCS_SITE_ENVIRONMENT names; set it there and rerun this main workflow." >&2
+            exit 1
+          fi
+          if [[ ! "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "Repository variable CLOUDFLARE_ACCOUNT_ID is not a Cloudflare account ID; set it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
+            exit 1
+          fi
+          if [[ ! "${CLOUDFLARE_PAGES_PROJECT:-}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+            echo "Repository variable CLOUDFLARE_PAGES_PROJECT is not a Cloudflare Pages project name; set it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
+            exit 1
+          fi
+          unverified() {
+            echo "The release site inventory is unverified: $1; inspect the Cloudflare project and rerun this main workflow." >&2
+            exit 1
+          }
+          # Each page's kept sites, one JSON list per line: successful preview deployments whose branch could name a
+          # release, at a full commit, that still hold an alias: only a branch's newest deployment does, and an older
+          # one no longer serves the branch's address.
+          kept=''
+          page=1
+          pages=1
+          while (( page <= pages )); do
+            body=$(printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" |
+              curl --fail --silent --show-error --header @- "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PAGES_PROJECT/deployments?env=preview&page=$page&per_page=25") ||
+              unverified "page $page could not be read"
+            # The listing stops at 200 pages of 25.
+            pages=$(jq -e '
+              select(.success == true and (.result | type == "array")) |
+              .result_info.total_pages |
+              select(type == "number" and . == floor and . >= 0 and . <= 200)
+            ' <<< "$body" 2>/dev/null) || unverified "page $page is not a list of at most 200 pages of deployments"
+            kept+=$(jq -c '[
+              .result[] |
+              select(.environment == "preview" and .latest_stage.name == "deploy" and .latest_stage.status == "success" and (.aliases | type == "array" and length > 0)) |
+              { branch: .deployment_trigger.metadata.branch, commit: .deployment_trigger.metadata.commit_hash } |
+              select(
+                (.branch | type == "string" and test("\\A[A-Za-z0-9.-]+\\z")) and
+                (.commit | type == "string" and test("\\A[0-9a-f]{40}\\z"))
+              )
+            ]' <<< "$body" 2>/dev/null) || unverified "page $page holds a malformed deployment"
+            kept+=$'\n'
+            page=$((page + 1))
+          done
+          deployed=$(jq -cs 'add' <<< "$kept")
+          echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
+  catalog:
+    # Reads the published releases with the run token, which in this job only this step is handed as GH_TOKEN; it runs
+    # only main's own modules.
+    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      published: ${{ steps.catalog.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      - id: catalog
+        run: node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  build:
+    # Runs the documents and each release tree's own code through the site generator, so it holds no secret and no
+    # environment; the inventory and the catalog reach it only as outputs passed through env. Its own run token reads
+    # contents only, and its actions (checkout and setup-node) receive it.
+    # It still builds and checks the main site after a failed or skipped inventory. Release sites and the artifact
+    # wait for a successful inventory.
+    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && needs.catalog.result == 'success'
+    needs: [inventory, catalog]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      source-sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          # Every release tag, so the build knows each release and can build its tree.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+          cache: npm
+          # Only the site's own lockfile, so a repository without a root lockfile still restores the cache.
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci --ignore-scripts --prefix docs-site
+      - id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - run: npm --prefix docs-site run docs:build
+        env:
+          FABRAIK_DOCS_PUBLISHED: ${{ needs.catalog.outputs.published }}
+      - name: Build release sites
+        if: needs.inventory.result == 'success'
+        run: node docs-site/build-releases.mjs
+        env:
+          FABRAIK_DOCS_PUBLISHED: ${{ needs.catalog.outputs.published }}
+          DEPLOYED: ${{ needs.inventory.outputs.deployed }}
+      - if: needs.inventory.result == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site
+          path: |
+            docs-site/build
+            _releases
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+  deploy:
+    needs: [build, inventory, catalog]
+    if: github.repository == 'zaingulel/fabraik' && github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: ${{ vars.DOCS_SITE_ENVIRONMENT }}
+    permissions:
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *environment_check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.13.1'
+      # The artifact holds docs-site/build and _releases, extracted into artifact/ so nothing the build wrote sits in the token
+      # step's working folder.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-site
+          path: artifact
+      - run: npx --yes wrangler@4.149.0 --version
+      - name: Upload and verify release sites and production
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          SOURCE_SHA: ${{ needs.build.outputs.source-sha }}
+          DEPLOYED: ${{ needs.inventory.outputs.deployed }}
+          PUBLISHED: ${{ needs.catalog.outputs.published }}
+        run: |
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+            echo "Missing Actions secret CLOUDFLARE_API_TOKEN in the environment the repository variable DOCS_SITE_ENVIRONMENT names; set it there and rerun this main workflow." >&2
+            exit 1
+          fi
+          if [[ ! "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "Repository variable CLOUDFLARE_ACCOUNT_ID is not a Cloudflare account ID; set it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
+            exit 1
+          fi
+          if [[ ! "${CLOUDFLARE_PAGES_PROJECT:-}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+            echo "Repository variable CLOUDFLARE_PAGES_PROJECT is not a Cloudflare Pages project name; set it as docs/DOCS-CREDENTIAL.md says, then rerun this main workflow." >&2
+            exit 1
+          fi
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "SOURCE_SHA is not a 40-character commit SHA: the build job passed no valid source SHA; rerun this main workflow." >&2
+            exit 1
+          fi
+          # Release sites go up first, so production never links to a release site that is not live. The build job ran
+          # release trees' own code, so every line of its lists is checked before any upload.
+          if ! live=$(jq -rs '
+              if length == 1 and (.[0] | type == "array" and all(.[];
+                type == "object" and keys == ["branch", "commit"] and
+                (.branch | type == "string" and test("\\A[A-Za-z0-9.-]+\\z")) and
+                (.commit | type == "string" and test("\\A[0-9a-f]{40}\\z"))))
+              then .[0][] | "\(.branch) \(.commit)"
+              else error("not a list of sites")
+              end
+            ' <<< "$DEPLOYED" 2>/dev/null); then
+            echo "DEPLOYED is not the release inventory's list of sites; rerun this main workflow." >&2
+            exit 1
+          fi
+          # The catalog step, which runs only main's own modules, names the tags that may have a site; the build job's
+          # list may not name another.
+          if ! published=$(jq -rs '
+              if length == 1 and (.[0] | type == "array" and
+                all(.[]; type == "string" and test("\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9.-]*)?\\z")) and
+                (unique | length) == length)
+              then .[0][]
+              else error("not a list of release tags")
+              end
+            ' <<< "$PUBLISHED" 2>/dev/null); then
+            echo "PUBLISHED is not the catalog's list of distinct release tags; rerun this main workflow." >&2
+            exit 1
+          fi
+          published=$'\n'"$published"$'\n'
+          # A release's address is its tag in lowercase with every other character a dash, as docs-site/build-facts.mjs
+          # releaseAlias writes it.
+          # shellcheck disable=SC2018,SC2019 # releaseAlias maps only ASCII letters, and the tags and branches checked above are ASCII.
+          alias_of() { printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '-'; }
+          # Each address already live, one per line between newlines, whatever commit holds it.
+          live_aliases=$'\n'
+          while read -r branch _; do
+            [[ -z "$branch" ]] || live_aliases+="$(alias_of "$branch")"$'\n'
+          done <<< "$live"
+          # Each `tag commit` with a live site, one per line between newlines.
+          live=$'\n'"$live"$'\n'
+          # Wrangler bundles a _worker.js from the folder it uploads and runs it beside the token, and the static site
+          # ships none.
+          refuse_worker() {
+            echo "$1 holds _worker.js, which the static site never ships; rerun this main workflow." >&2
+            exit 1
+          }
+          [[ ! -e artifact/docs-site/build/_worker.js ]] || refuse_worker artifact/docs-site/build
+          release_line='^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9.-]*)? [0-9a-f]{40} [a-z0-9-]+$'
+          refuse_line() {
+            echo "_releases/$1 holds a line that is not a release's tag, commit and alias; rerun this main workflow." >&2
+            exit 1
+          }
+          built=()
+          built_aliases=$'\n'
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ "$line" =~ $release_line ]] || refuse_line built.txt
+            read -r tag _ alias <<< "$line"
+            if [[ "$published" != *$'\n'"$tag"$'\n'* ]]; then
+              echo "Release $tag is not published, so it may not have a site; rerun this main workflow." >&2
+              exit 1
+            fi
+            address=$(alias_of "$tag")
+            if [[ "$alias" != "$address" ]]; then
+              echo "Release $tag names alias $alias, but its tag gives $address; rerun this main workflow." >&2
+              exit 1
+            fi
+            # The inventory's word decides, not the build job's: a release address already live is never uploaded onto.
+            if [[ "$live_aliases" == *$'\n'"$address"$'\n'* ]]; then
+              echo "Release $tag is already live at its alias $address; if that site is wrong, delete or replace that deployment in the Pages project, then rerun this main workflow." >&2
+              exit 1
+            fi
+            if [[ "$built_aliases" == *$'\n'"$address"$'\n'* ]]; then
+              echo "Release $tag shares its alias $address with another release this run built; rerun this main workflow." >&2
+              exit 1
+            fi
+            built_aliases+="$address"$'\n'
+            [[ ! -e "artifact/_releases/$tag/_worker.js" ]] || refuse_worker "artifact/_releases/$tag"
+            built+=("$line")
+            live+="${line% *}"$'\n'
+          done < artifact/_releases/built.txt
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ "$line" =~ $release_line ]] || refuse_line expected.txt
+            if [[ "$live" != *$'\n'"${line% *}"$'\n'* ]]; then
+              echo "Release ${line%% *} has no site at its commit and this run built none; rerun this main workflow." >&2
+              exit 1
+            fi
+          done < artifact/_releases/expected.txt
+          for line in "${built[@]}"; do
+            read -r tag commit alias <<< "$line"
+            echo "Publishing the $tag release site built from $commit"
+            npx --offline --yes wrangler@4.149.0 pages deploy "artifact/_releases/$tag" --project-name="$CLOUDFLARE_PAGES_PROJECT" --branch="$tag" --commit-hash="$commit" --commit-message="Documentation $tag" --commit-dirty=false
+            # The release's address is its alias under the subdomain the project itself reports.
+            if ! printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" |
+              curl --fail --silent --show-error --header @- "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PAGES_PROJECT" |
+              jq -e --arg tag "$tag" --arg sha "$commit" --arg alias "$alias" '
+                .result.subdomain as $subdomain |
+                .success == true and
+                ($subdomain | type == "string") and
+                (.result.latest_deployment |
+                  .environment == "preview" and
+                  .latest_stage.name == "deploy" and
+                  .latest_stage.status == "success" and
+                  .deployment_trigger.metadata.branch == $tag and
+                  .deployment_trigger.metadata.commit_hash == $sha and
+                  any((.aliases // [])[]; . == "https://\($alias).\($subdomain)"))
+              ' >/dev/null 2>&1; then
+              echo "Release site $tag is unverified; inspect its Cloudflare deployment and rerun this main workflow." >&2
+              exit 1
+            fi
+          done
+          echo "Publishing documentation built from $SOURCE_SHA"
+          npx --offline --yes wrangler@4.149.0 pages deploy artifact/docs-site/build --project-name="$CLOUDFLARE_PAGES_PROJECT" --branch=main --commit-hash="$SOURCE_SHA" --commit-message="Documentation $SOURCE_SHA" --commit-dirty=false
+          if ! printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" |
+            curl --fail --silent --show-error --header @- "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PAGES_PROJECT" |
+            jq -e --arg sha "$SOURCE_SHA" '
+              .success == true and
+              (.result.canonical_deployment |
+                .environment == "production" and
+                .latest_stage.name == "deploy" and
+                .latest_stage.status == "success" and
+                .deployment_trigger.metadata.commit_hash == $sha)
+            ' >/dev/null 2>&1; then
+            echo "Deployment status is unverified; inspect the Cloudflare deployment and rerun this main workflow." >&2
+            exit 1
+          fi

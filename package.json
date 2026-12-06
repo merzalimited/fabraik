@@ -1,0 +1,35 @@
+{
+  "name": "fabraik",
+  "private": true,
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "scripts": {
+    "lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr && tsc && node scripts/static-checks.mjs",
+    "lint:site": "tsc -p tsconfig.site.json",
+    "lint:docs": "node scripts/doc-lint.mjs",
+    "postlint:docs": "node scripts/doc-sentence-length.mjs",
+    "prepare": "git config core.hooksPath .githooks || true",
+    "test": "npm run test:scripts",
+    "test:scripts": "node --test --test-concurrency=2 \"scripts/lib/*.test.mjs\"",
+    "test:installed": "node --test --test-concurrency=2 \"scripts/integration/*.test.mjs\"",
+    "docs:build": "node docs-site/build.mjs",
+    "docs:preview": "npm --prefix docs-site run serve --"
+  },
+  "dependencies": {
+    "htmlparser2": "10.1.0",
+    "mdast-util-from-markdown": "2.0.3",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
+    "nunjucks": "3.2.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "26.6.6",
+    "eslint": "^10.5.0",
+    "globals": "^17.6.0",
+    "js-yaml": "4.3.2",
+    "pagefind": "1.6.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,107 @@
+Card 932: a coordinator notices a job whose Claude was killed (the loss watch), checked live
+
+Drive: 2026-11-23, 09:11Z to 09:55Z. Claude Code 2.1.330, Opus 5.5 at medium effort for the coordinator and the job
+(the coordinator's launch argv sets ANTHROPIC_MODEL=opus and CLAUDE_CODE_EFFORT_LEVEL=medium), auto permission mode.
+
+What was tested
+Claim: when a running job's Claude is SIGKILLed, its coordinator wakes with no owner message within 5 minutes, sorts the
+job under its stopped-job rules (verdict continue, kept-shell row, start resumes the recorded session) and tells the
+owner which job stopped and what it did; the seconds from kill to wake are recorded.
+
+Fixture: a private throwaway repository and board, with Actions disabled, holding this repository's files plus one
+commit that points the board configuration at the throwaway board. One card, "do not build", sits In progress with a
+claim comment, a local branch and worktree, and a worklog naming one slice still to do. No card is in Ready. The
+coordinator is opened with the real `node scripts/coordinator.mjs open`; its start round finds the card with a
+continue verdict and no terminal, and runs `start 1`, which gives a real kept, labelled job session.
+Instructions under test: the loss-watch sentence in herdr-lead.md and the kept-shell row in herdr-stopped-job.md. The
+red run used the checkout's base text with no watch. The green runs used the same checkout after one commit that
+copied the six instruction files (source and both installed copies of each) from the card's branch.
+
+Harness: one script, run through `node scripts/run-log.mjs`, that waits (up to 600 s) for the coordinator's first
+turn and the job's first turn to complete, starts Herdr event observers, checks that the job's foreground is claude
+by Herdr and by /proc comm, records the kill time with `date +%s.%3N` and runs `kill -9` on the Claude process, then
+judges (up to 600 s) from the logs and records:
+  (a) a `lost` event for the job; (b) green only: the loss watch ended with exit code 0; (c) a coordinator `status`
+  event `working` after the kill, within 300 s; (d) its turn then completes; (e) a live record of card 1 with
+  foreground claude and the same fabraik.session; (f) the coordinator's screen names card 1 and its resumption.
+Exit 0 only when every required item holds. Cleanup acts only on the addresses the run recorded.
+Observers: Herdr's own event streams (the coordinator's terminal, the project's job terminals by label, and, from the
+second green attempt, the coordinator's children), each line stamped by the harness. Independent oracle: the kill time
+from `date` against Herdr's event times and the live job record, never the coordinator's own account; the owner
+message is read from the coordinator's screen and compared with the observed action.
+
+Red run (base text, no watch; harness exit 1)
+- Killed at 1795425112.917. Herdr's `lost` event for the job followed at +0.057 s (reason signaled, signal 9).
+- The coordinator's event stream carried no `working` status event for the next 602 s (the only status events after
+  the kill came from the harness's own cleanup at the end).
+- Result: (a) holds; (c) (d) (e) (f) missing. Exit 1 naming (c) (d) (e) (f).
+Red was not rerun after the harness revision below: item (b) is not judged in red, item (e) was only made stricter,
+and (a) and (c), the items that tell the two texts apart, are judged by unchanged code.
+
+First green attempt (harness exit 1, missing (b); judged by the first version of the script)
+- Killed at 1795425903.065. `lost` event at +0.032 s. The loss watch showed watch-ready before the kill.
+- Coordinator `working` at +2.326 s. Its turn completed at +30.384 s. Its screen named card 1 and its resumption (f).
+- Herdr's stream for the project's jobs shows the kept shell replacing Claude at about +2.4 s, then the old terminal
+  finished and a new terminal opened from `claude --resume` of the same session with the same card, role and space
+  labels; its first turn completed at +27.636 s.
+- Two defects of the script, not of the instructions:
+  (b) was read from the watch's own record after the run, by which time the coordinator had removed that finished
+  record as its instructions say; the read failed.
+  (e) matched the dying job's own record at +0.019 s, before Herdr's `lost` event, so it proved nothing about the
+  resumed session.
+- Contract revision, for items (b) and (e) only: (b) is read from a third event stream, the coordinator's children,
+  and holds when it shows the watch terminal finishing with exit code 0 after the kill; (e) holds only for a live
+  record seen after the `lost` event, with an address different from the killed job's (or created after the kill),
+  the same fabraik.session and card 1, and foreground claude, which is recorded and cleaned by address. (a), (c), (d),
+  (f), the preconditions, exit codes and timings are unchanged. The first version is kept as a record.
+
+Second green attempt (revised script; harness exit 0, every item a to f holds)
+- Coordinator opened and, in its first turn, started the loss watch (shows watch-ready) and the job (first turn done).
+- Killed at 1795426674.851 (job's Claude pid verified claude by Herdr and /proc).
+- (a) `lost` event at 1795426674.894 (+0.043 s).
+- (b) the watch terminal's `finished` event, exit code 0, at 1795426677.310 (+2.459 s): the watch ended on the lost event.
+- (c) coordinator `working` at 1795426677.554: +2.703 s from kill to wake, with no owner message.
+- (d) its turn completed at 1795426702.012 (+27.161 s).
+- (e) a new live terminal, created at 1795426694937 (after the kill), foreground claude, fabraik.card 1 and the same
+  fabraik.session as the killed job, seen at +25.152 s. The killed terminal was a different address.
+- (f) the coordinator's screen names card 1 and its resumption.
+- What the coordinator told the owner (from its screen, after the loss watch's note arrived):
+    "The loss watch fired, which means a job lost its runtime. ... Job #1's Claude process died, leaving only a
+    shell, and its worklog still shows the slice as unfinished. Per the table, I'm recovering its session."
+    "Card #1's job lost its Claude process, and I've recovered it. It's running again on its original session in tab
+    job 1. What happened: the loss watch exited 0 ... The job terminal held only a shell, and there was no error on
+    the screen. What I did: I removed the finished watch and started a new one, which is ready. Then I ran start 1,
+    which resumed the same session. The job now shows a live claude process, and it reports to me. If it dies
+    again, I'll recover it once more. If it dies a third time, I'll report it to you instead of retrying."
+- Cleanup by recorded address: the job's resumed terminal and the coordinator were killed and removed; the harness's
+  earlier addresses were already gone.
+
+Third green run (final text after review repair; harness exit 0)
+- The final text changed four things: the watch prints watch-ready only after Herdr's snapshot, it ends on a lost or a
+  missed event, a failed watch is read before it is removed, and a failed watch is retried on the next wake. The
+  throwaway checkout took the final herdr-lead.md (source and both installed copies) in one more commit; the harness
+  and fixture were unchanged.
+- Coordinator opened and, in its first turn, started the loss watch (shows watch-ready) and the job (first turn done).
+- Killed at 1795427650.608 (job's Claude pid verified claude by Herdr and /proc).
+- (a) `lost` event at 1795427650.636 (+0.028 s).
+- (b) the watch terminal's `finished` event, exit code 0, at 1795427652.377 (+1.769 s).
+- (c) coordinator `working` at 1795427652.624: +2.016 s from kill to wake, with no owner message.
+- (d) its turn completed at 1795427682.245 (+31.637 s).
+- (e) a new live terminal, created at 1795427672587 (after the kill), foreground claude, fabraik.card 1 and the same
+  fabraik.session as the killed job, seen at +25.150 s. The killed terminal was a different address.
+- (f) the coordinator's screen names card 1 and its resumption.
+- What the coordinator told the owner (from its screen, after the loss watch's note arrived):
+    "Job 1's Claude Code session ended and only its kept shell remains. I'll swap the finished watch for a fresh one,
+    then read what's unfinished."
+    "Card #1's job stopped about 40 seconds after it started, so I resumed the same session. Claude Code is running
+    again in tab job 1. ... What I did: the job's notes show its one task (report fixture idle) is still to do, so I
+    picked up the same session where it left off. It now runs at t174. I also started a new loss watch."
+- Cleanup by recorded address: the resumed job terminal and the coordinator were removed; the killed job and the first
+  watch had already gone, and the coordinator's replacement watch ended with the coordinator.
+
+Result: with the final loss-watch instructions, a killed job Claude woke its coordinator in 1.769 s (watch end) and
+2.016 s (coordinator working), against 602 s of nothing without them; it sorted the job as continue, ran `start`, and
+the resumed session had the same fabraik.session. The second green run read 2.459 s and 2.703 s on the earlier text.
+Not re-tested: SIGTERM and clean exits (final, with an exit note,
+as the card 854 check showed); a loss while the coordinator is blocked on its own question (sorted in the turn the
+owner's answer starts, as the instruction states).

@@ -1,0 +1,474 @@
+# Approved guard loosenings
+
+This page is the one home of the guard loosenings the owner has approved. It belongs to the first standing security
+guarantee in [AGENTS.md](../AGENTS.md#surfaces), Guard outcomes. Read it before changing or reviewing a guard. A section
+name in quotation marks with no file named is a section of `AGENTS.md`.
+
+These loosenings are approved.
+
+First, a consumer's seat setting values, its absences and its settings file's other keys, within the bounds "Shared
+workflow adoption" and the `shared-files` skill under "Repository settings and requirements" set.
+
+Second, the administrator role, which the owner alone holds, may bypass the required checks on `main` for the direct
+route; a push to `main` that skipped the local push hook is a finding whatever it carries, and so is a second holder of
+that role or a write deploy key.
+
+Third, a cloud build session acts on GitHub as the owner through tools no hook observes, bounded only by the `resume`
+skill's Cloud build, and any GitHub write it does not allow is a finding. A cloud routine the owner creates acts with
+the owner's GitHub identity, so GitHub admits it by that bypass too.
+
+Fourth, the documentation sweep and its triage may each squash-merge its own pull request only under the landing rule of
+[DOC-SWEEP](../docs/DOC-SWEEP.md) or [SWEEP-TRIAGE](../docs/SWEEP-TRIAGE.md), and any other merge or push to `main` by a
+routine is a finding. The sweep may create its qualified findings-only issue and triage post one final verdict under
+their owning manuals.
+
+Fifth. The standing-lead wrapper and the admission path described below are retired. The historical authorization remains limited to that wrapper and its checked ownership protocol. The coordinator uses its separate existing cap, place and process checks. This record grants no new permission.
+
+Historical bounds and observers. Among leads running the checked ownership protocol, a Herdr lead may use free capacity beside work in a different provider repository only while independent native proof binds each foreign occupied place to its live controller, exact slot flock and any running managed unit. All occupied places count against the shared cap. This invocation’s retained places grant no other controller that exception. Unknown, abandoned, ambiguous, same-repository and prior writers still block new admission; an owner record, live process ID, path difference or claim URL alone grants none. Continue reservations bind the checked repository and lock generation. Older leads may delete these reservations, and an already-admitted older lead lacks per-take exclusion; mixed running versions are outside this exception. A coordinated job of a Herdr space may also share places with another coordinated job of the same space, root and repository on a different card, only while that job's place is proven as above and its controller's command line, read from `/proc`, runs `<root>/scripts/lead.mjs` with an equal `--space` and that different positive `--card`; a standing lead, a job of another space or root, a second job for the same card and a controller whose command line cannot be read still block. A Herdr label only locates such a sibling's reviewed reservation files, which admission verifies as it verifies its own, and never admits work; coordinated jobs of one repository take each build and deliver admission under one project lock and deliver one at a time under another. A coordinated job holds every build and deliver admission while a sibling proven so has a reservation it cannot locate or read, Herdr's listing or a listed terminal's `hc get` being unreadable included; it checks again at the next change Herdr reports in its space or a missed notice, and admits once every proven sibling's reservation reads. A sibling whose place cannot be checked is not proven, and admission then holds any build or delivery that reserves a resource while that sibling's current card has no reservation. This grants no publication, credential, owner-answer, service-configuration or reboot permission.
+
+The current coordinator observers in `scripts/lib/coordinator.test.mjs` cover only the surviving coordinator behavior:
+
+- `a coordinator start counts running places from Herdr, and a job waiting on the owner takes none`
+- `ANTI-REGRESSION: a coordinator start whose running places or cap cannot be read starts nothing and says why`
+
+Sixth, a session may suppress duplicate local lint execution for a non-main push only with matching successful repository-root execution receipts marked `scope=root`, for the current clean head named by every nondeleted pushed ref, and may suppress duplicate Stop lint only with a matching successful root-execution receipt for the same head and current working-tree fingerprint. Legacy unscoped, nested and unknown-scope evidence cannot qualify. These unauthenticated writable logs prevent accidental duplication: a session able to write them can forge receipts and suppress that check. Known tool or dependency invalidation requires rerunning the affected check; the reader does not observe it. No receipt reuse applies to a push containing `refs/heads/main`, mixed pushes included; the distinct setting-only case remains as defined in `docs/TESTING-STRATEGY.md`. Required GitHub and native checks gate protected-branch merges, not every draft or tag push. Existing product/main gates, Git Large File Storage handling and runtime hook-bypass refusals remain effective. The named tests `ANTI-REGRESSION: pre-push reuses only applicable clean-head evidence and retains every fallback and distinct gate` in `scripts/lib/prepush.test.mjs`, `ANTI-REGRESSION: Stop reuses matching lint evidence and retains every fallback and product gate` in `scripts/lib/verify-green.test.mjs`, and `ANTI-REGRESSION: run-log rejects receipt-forging label controls before execution` and `ANTI-REGRESSION: local receipts require verified repository-root execution` in `scripts/lib/run-log.test.mjs` pin these bounds. This grants no other hook-bypass permission.
+
+Seventh, in a tree whose `src/` holds the source of every shared file, as the canonical repository's does, the contract test requires every manifest entry at the root whatever its settings file leaves out, because every install copies from that root. That test holds every other tree to its settings file, and install and release update hold every adopter to its own settings file whatever its `src/` holds.
+
+Eighth, a pre-approved run session that a Herdr coordinator started, marked `FABRAIK_COORDINATED_JOB=1` at its launch, lets the Claude Code hook `.claude/hooks/owner-menu.mjs` answer that session's Claude Code permission prompts and plan approvals from an answer file the queue panel writes under the Herdr home, where before only a keypress in the job's tab answered them, including calls Claude Code would otherwise refuse because no prompt can be shown. It allows one call at a time, never with a lasting permission rule, and takes an allow from the panel only where the panel showed the whole call: a call the panel cannot show whole, or whose text looks like it holds a credential, takes no allow there. Any process of the owner's account can write the panel's answer file or the launch mark, so this stops a session running work on text it merely read, not one that writes the record itself. `ANTI-REGRESSION: a permission prompt takes an allow from the panel only where the panel showed the whole call, and never with a lasting permission rule` in `scripts/lib/owner-menu.test.mjs` pins it. This grants no other permission-rule or prompt-answer permission.
+
+Ninth, the pre-approved `node scripts/merge-watch.mjs *` may, for a pull request watch, create one forwarding webhook on the watched repository through `gh webhook forward`, delete only the webhook ID it recorded while its own forwarder ran, and end only processes whose recorded identity (process ID, creation time and arguments) matches, where before it only read GitHub. The command runs the `gh-webhook` extension installed on the machine (installed with `gh extension install cli/gh-webhook`, at whatever version is installed) under the owner's GitHub login, so the extension is trusted like gh itself. The owner signed this off on card #873 at planning: the watch may create and delete one forwarding webhook on the watched repository, removed when it ends. A webhook the watch cannot prove its own is never deleted: the next watch stops and names it with the command that deletes it. `ANTI-REGRESSION: the merge watch writes nothing to GitHub but its own forwarding hook` and `ANTI-REGRESSION: the watch ends only processes whose recorded identity matches` in `scripts/lib/merge-watch.test.mjs` pin it. This grants no other GitHub write or process-signalling permission.
+
+Tenth, a Herdr coordinator opens with no tool denied, where before its tools denied most `gh` commands and every repository command that reaches a tracker: every `gh` and repository command is open to it, under the `auto` permission mode of Claude Code or of Antigravity, whose own classifier or reviewer may still refuse an action. The Coordinator section of [the Herdr lead reference](skills/resume/references/herdr-lead.md#coordinator) has it read the board through the coordinator commands first, run any other command when they do not answer what it needs, fix what it finds wrong in its project's cards and then tell the owner, move a card to `Ready` unasked only as the `resume` intake admits one, file a card unasked only as a suggested card in `Backlog`, remove its login and move the card to `Ready` without asking only where the card is still in `In progress` and its own dead job's transcript holds that job's successful `board-claim` result confirming the card's latest claim, leaving that job's terminal record to the owner, relay the owner's answers to its jobs in his words and answer itself only an ordinary question that asks no gate's yes and is settled whole by the card's approved outcome and criteria, his own message, a standing rule on fetched `main` or in his own words, or a choice the card leaves to agents, reporting each, ask the owner only through its question menu, and never give a gate's yes for him. No count of GitHub calls limits it or its jobs; it waits out the rate-limit refusal GitHub itself makes until the reset GitHub names. The git guard and every owner gate apply to it as to any session in the root checkout; on Antigravity the guard's refusals reach it through the `fabraik-guard` plugin hook, which refuses and never approves, and `ANTI-REGRESSION: an Antigravity shell command meets the same git guard and the hook never approves` in `scripts/lib/workflow-contract.test.mjs` pins it. The owner decided this on cards #930, #936 and #1211. `ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied` in `scripts/lib/coordinator.test.mjs` pins that it opens with no tool denied, and `ANTI-REGRESSION: the git guard admits the board writes an agent takes unasked inside the project` in `scripts/lib/unsafe-git.test.mjs` pins that the git guard admits those writes. The sentences are checked in the review recorded in card #936's pull request against one allowed and one refused case each. Ready move: an owner-account `Ready when: PR #120 merges` marker, newer than the last body edit, moves the card once #120 shows `MERGED`; the same marker after #120 closed unmerged leaves it. Suggested card: `Proposed: x` filed unasked in `Backlog` is allowed; an ordinary card filed unasked waits for step 4 approval. Claim repair: a card in `In progress` whose latest claim URL ends the Free outcome of the dead job's own standalone claim command is repaired; one whose URL appears only after a `--check` call in the same command, or a card already in `Ready`, goes to the owner. Answering: a question a rule on fetched `main` settles is answered with the rule named; one only a rule on the job branch settles, or a menu holding `Yes, deliver`, goes to the owner. This grants no other permission.
+
+Eleventh, an agent acts on the owner's behalf inside this project and reports, where before an action the owner gates did not name read as one to ask about: it takes unasked any action that serves its card or its role, that it can itself put back and that stays inside this project, as "Owner gates" says; work beyond the card is bounded by this project's own repository and board rather than by what the workflow prescribes; on the GitHub Projects tracker a session moves to `Ready` unasked a `Backlog` card whose latest `Ready when:` comment, from the owner's account and newer than the card's last body edit, names an event that has happened, as the `resume` skill says, a comment that counts as the owner's acceptance of the card's current scope and that a session writes only when it moves a card out of `Ready`; and an `architect`, `oracle` or `security-reviewer` dispatch that names no result file takes the default its charter names. These loosen sentences, not a guard: no hook, permission rule or ruleset refuses these actions. The owner decided this on card #936, accepting that the account cannot tell his marker from a session's. `ANTI-REGRESSION: the git guard admits the board writes an agent takes unasked inside the project` in `scripts/lib/unsafe-git.test.mjs` pins only that the git guard admits the board writes. The sentences are checked in the review recorded in card #936's pull request against one allowed and one refused case each. Acting: a label added to its own card is done and reported; publishing a parked job's draft on a bare `park` still asks. The project bound: a comment on its own card is done; an issue opened in another repository, or a webhook added to this one, goes to the owner. Trigger cards: a marker naming an issue now `CLOSED` moves the card; a marker older than the last body edit, or followed by a `Readied:` comment from that account naming it, leaves it. Seat defaults: a pathless `architect`, `oracle` or `security-reviewer` dispatch writes `<branch>-plan.md`, `<branch>-oracle-brief.md` or `<branch>-security-review.md` and names it in the reply; recovery from a capped attempt whose reply names no file it wrote carries nothing forward. This grants no other permission, and every owner gate and guard applies as before.
+
+Twelfth, on card #951 the owner approved clearing the review part of the `check` hold for routine `code` tier work
+on the already-authorized dual-runtime route when the Claude Code primary reports a usage limit, a login failure or a
+service interruption and a fresh independent Codex primary completes the review of the frozen final tree. The `board waits` judgement requires a settled review and a valid [Codex primary fallback](skills/resume/references/review-routes.md#codex-primary-fallback)
+declaration. Before publication it reads the saved write-up. When judging an open pull request, it requires the same
+valid declaration in the saved write-up and the published body. The judgement checks the shape of this account-controlled
+declaration. The reviewer checks the underlying attempt and verdict. Sign-off, authorization, testing, required checks
+and every other hold still apply. `ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold` in
+`scripts/lib/merge-evidence.test.mjs` pins these bounds.
+
+Thirteenth, on card #967 the owner approved that a Herdr job, on either runtime, merges a card taken from `Ready` with
+no owner question unless the card carries `show-me-first`, and that removing the marker is its only approval. On card
+#929 the owner approved the Codex Herdr job route under the existing same-account trust model, and on card #935 that a
+coordinated job pushes `main` directly. The guard marks a Herdr job by the launch mark of the eighth entry or by the
+Codex Herdr binding it verifies, and for that job only:
+
+- It holds only the marker and the head its review named. It reads no wait reason, `waitForOwner` level, review tier,
+  note, receipt, menu answer, card comment or fix line: the session judges `check` and `screenshot` from
+  `node scripts/board.mjs --waits <card> --herdr`, and GitHub's required checks gate the merge. Only its own card's
+  labels count, so a marker the owner removed carries through every later repair, and a marker added again holds again.
+- It admits a ready or merge only for a pull request whose head is HEAD, the merge carrying
+  `--match-head-commit <full head>` and the pull request number, and only where the saved write-up and the published
+  body each carry exactly one `Reviewed commit: <full commit ID>` line under `## Evidence` naming that head. A ready or
+  merge where either line is missing, doubled or names another commit is refused.
+- It admits a push to `main` only as the checked squash of the version the job showed, `git push origin HEAD:main` for
+  a Claude Code job and `git push --no-follow-tags origin <squash>^{object}:refs/heads/main` for a Codex job: HEAD is one
+  commit on fetched `main` with the tree of `ORIG_HEAD`, `core.hooksPath` is `.githooks` and `.githooks` is fetched
+  `main`'s, so the pre-push hook on the remote's `main` judges the push, and the saved write-up carries the same single
+  line naming the head it squashes. No other run session pushes `main`.
+- It never clears the marker: the guard refuses a plainly written `gh` or `queue.mjs` call that removes the label from the
+  card, renames or deletes it, or writes the label endpoints with a plain `PUT`, `PATCH` or `DELETE` method, reading
+  through `-R` and `--repo`, and refuses it to a Codex job whose Herdr binding cannot be read as well, with
+  `a Herdr job never clears the show-me-first marker: the owner removes it`. Removing another label, and recolouring
+  or describing the marker, stay admitted.
+- A job waiting in `Awaiting push` restarts while its card carries the marker, and the Codex delivery hook
+  `.agents/herdr/fabraik-codex-delivery.mjs` and its start-up check are gone, so a Codex launch carries no hook setting
+  and only the Bash guard is verified.
+
+The guard judges plainly written calls from the account's one trust model: any process of the owner's account can edit
+a label, so this stops a session clearing its own hold by accident or on text it merely read, not one that works
+around the guard. The `Reviewed commit:` line is written by the job itself: it binds the merge to the head the job names
+as reviewed. On card #1042 the owner approved that this is the head the review covered or the head a clean final rebase
+carried that review to, as [the merge route](skills/resume/references/herdr-job.md#the-merge-route) defines it, with a
+`Review carried from:` line beside it naming the head the review covered. Only the review folders show the review
+covered that head, and only the job's own comparisons decide a carry: the guard reads neither that line nor those
+comparisons. The pinned merge's allow entry is the one the security note below names. This grants no other
+publication, credential, permission-rule or merge permission. The tests that pin it, each in
+`scripts/lib/unsafe-git.test.mjs` unless named:
+`967 a Claude Code Herdr job merges only the pinned checked head`,
+`967 a Herdr publication needs the head its review named`,
+`967 a Herdr direct push to main needs the head its review named`,
+`ANTI-REGRESSION: a Herdr job never clears the show-me-first marker in its plain forms`,
+`ANTI-REGRESSION: a coordinated job pushes main only as the squash of the version it shows, and no other run session pushes main`,
+`929 pins a Codex Herdr pull request merge to the checked head`,
+`929 pins a Codex Herdr direct push to the checked squash`,
+`967 a held Claude delivery ends at the armed head's passed checks` in `scripts/lib/merge-watch.test.mjs`,
+`967 a Codex Herdr job whose binding cannot be read never clears the show-me-first marker` in `scripts/lib/workflow-contract.test.mjs`,
+`967 a held Claude delivery arms only a pull request with no auto-merge request`,
+`967 a held Claude delivery stops before the webhook when GitHub does not confirm the armed repository`,
+`967 an Awaiting push card restarts only while it carries show-me-first`,
+`967 sends Herdr delivery instructions only to Codex Herdr jobs` and
+`967 holds real Codex child launch until the Bash guard is verified` in `scripts/lib/coordinator.test.mjs`,
+`967 board --waits --herdr prints the Herdr verdict` in `scripts/lib/board-cli.test.mjs` and
+`967 a merge report says when only its route decides` in `scripts/lib/owner-queue.test.mjs`.
+
+Fourteenth, on card #998 the owner approved that the Herdr delivery forms of `scripts/merge-watch.mjs` pass over a
+top-level key of the job's own settings file that their copy does not know, where before they refused it. They still
+refuse every other fault the settings check finds at the top level of the file, and the pull request's own required check judges the new key. `ANTI-REGRESSION: Herdr delivery holds and
+readies a pull request whose settings add a key its pinned copy does not know` and `ANTI-REGRESSION: Herdr delivery
+refuses a malformed or forbidden settings file before any delivery step` in `scripts/lib/coordinator.test.mjs` pin it.
+This grants no other publication, credential or merge permission.
+
+Fifteenth, on card #1019 the owner approved that, in any repository, the shared end-of-turn hook on both runtimes
+treats an `npm run lint` exit 75 as could-not-verify and lets the turn end with that reason, where before it blocked
+the turn. In this repository only the static checks produce exit 75, and only when they could not run with no finding
+before it: a pinned tool's failed download or an unsupported platform. A digest mismatch, a pin whose URL is not https
+and every finding still exit 1, and every other nonzero lint exit still blocks the turn. Pre-push and the required
+check still refuse exit 75 like any other failure.
+`ANTI-REGRESSION: Stop treats lint exit 75 as could-not-verify and blocks every other failure` in
+`scripts/lib/verify-green.test.mjs` pins it. This grants no other hook-bypass permission.
+
+Sixteenth, on card #1051, folded into card #1039, the owner approved that the drift check in
+`scripts/lib/workflow-pin.mjs` compares the pinned commit's copy and the integration checkout's copy of each shared
+contract other than the settings file by one rule: CRLF and LF count as the same; every other byte must match
+exactly. This holds whatever Git configuration or attributes produced either copy, so an LF copy of a contract
+committed with CRLF is no drift either, where before any byte difference was. A lone carriage return is still drift,
+and the settings file is still compared by its parsed `hooks` value. `ANTI-REGRESSION: drift ignores CRLF line endings
+from Git's checkout and still names every content change` in `scripts/lib/workflow-pin.test.mjs` pins it. This grants
+no other permission.
+
+Seventeenth, on card #1058, the owner approved that the coordinated delivery lane and the workflow pin check work on
+Windows the same as on Linux for a Claude Code job. Windows has no user IDs, file modes or execute bit, so those checks
+are skipped there; the lane, like the cap lock, keeps its folders inside the user profile, and the job proof finds
+`claude.exe` by name under the job terminal. Codex and every other platform stay refused. `ANTI-REGRESSION: on Windows
+the delivery lane refuses a lane folder outside the user profile`, `ANTI-REGRESSION: on Windows the delivery state
+folder is refused outside the user profile` and `ANTI-REGRESSION: on Windows delivery refuses a process chain with no
+claude.exe under the job terminal` in `scripts/lib/coordinator.test.mjs`, `ANTI-REGRESSION: on Windows the coordinated
+merge watch refuses a state folder outside the user profile` in `scripts/lib/merge-watch.test.mjs`, and
+`ANTI-REGRESSION: on Windows the workflow snapshot accepts a regular file for an executable entry and still refuses
+changed bytes or another kind` in `scripts/lib/workflow-pin.test.mjs`, pin it. A Windows job's resume reads its workflow
+version from its `fabraik.workflow` label alone, as the resume of a shell Herdr restored on Linux does, because Herdr's
+Windows wrapper hides the launch marks. This grants no other permission.
+
+Eighteenth, on card #928 the owner approved adding the `Agent` tool for the primary and supplemental Claude Code
+reviewers to start only their own read-only `explorer`. Both reviewers retain their previous tools and privileges.
+On Claude Code and Codex, the primary reviewer, supplemental reviewer, architect, oracle and security reviewer may
+start only `explorer`. The existing tests that pin the grant and limits are
+`ANTI-REGRESSION: protected Claude seats expose Agent while preserving their other tools` in
+`scripts/lib/repo-invariants.test.mjs`, `ANTI-REGRESSION: protected Claude seats may delegate only to explorer` in
+`scripts/lib/handoff-check.test.mjs` and `ANTI-REGRESSION: protected Codex seats may delegate only to explorer` in
+`scripts/lib/codex-hook-adapters.test.mjs`.
+
+Nineteenth, on card #1131 the owner approved clearing only the reviewer part of `check` for sign-off pull request
+readiness and merge when fetched `main` enables Greptile. `node scripts/board.mjs --waits` judges it from the saved
+write-up: an add-on review line settled with zero deferred findings and three zero Greptile counts, matching visible
+fallback and owner-skip declarations, and one full `Reviewed commit:` naming the checked head. The guard reads none of
+that, except that a Herdr job's ready and merge need the `Reviewed commit:` line of the saved write-up and the published
+body to name the head. Reviewers verify the failed Claude Code dispatch, the fresh independent Codex verdict and the
+owner's scoped skip. The direct squash route retains the reviewer hold. Applicable security review, owner authorization
+and sign-off, required checks, screenshots and owner holds still apply.
+`ANTI-REGRESSION: board waits accepts current saved sign-off fallback for pull request delivery` in
+`scripts/lib/board-cli.test.mjs` pins the saved write-up's fallback at `board waits`, and
+`967 a Herdr publication needs the head its review named` in `scripts/lib/unsafe-git.test.mjs` pins the published
+body and head.
+
+Twentieth, card #1108 allows the next coordinated delivery and a named update that replaces or removes an
+installed delivery-lane contract to archive a receipt after verifying the exact merged or closed pull request,
+the previous holder's exit and the watcher record's absence. Both check the receipt's identity and bytes again
+before moving it to a private archive beside the active path. Live holders, unsafe records and uncertain state
+still hold delivery and update. Delivery retains its exact unqueued draft recovery and queued wait. A lane-changing
+update still refuses any open pull request, readiness record or watcher record. The tests
+`1108 delivery archives only finished receipts without a running holder` in
+`scripts/lib/delivery-lane-contract.test.mjs` and
+`1108 lane-changing update archives only finished receipts without a running holder` in
+`scripts/lib/fabraik-installation.test.mjs` pin these bounds.
+
+Twenty-first, on card #1147 the owner approved clearing only the reviewer part of `check` for sign-off pull request
+readiness and merge when validated fetched `main` settings leave Greptile off. `node scripts/board.mjs --waits` judges
+it from the saved write-up: the visible, settled six-field review line, one matching visible Claude Code outage
+declaration and one visible full `Reviewed commit:` naming the current checked head, with zero `Greptile review:`
+declarations. The guard reads none of that, except that a Herdr job's ready and merge need the `Reviewed commit:` line of
+the saved write-up and the published body to name the head. Reviewers verify the failed dispatch and the fresh
+independent Codex verdict. The direct squash route retains the reviewer hold. Applicable security review, owner
+authorization and sign-off, required checks, screenshots and owner holds still apply.
+`ANTI-REGRESSION: board waits accepts current saved sign-off fallback for pull request delivery` in
+`scripts/lib/board-cli.test.mjs` pins the saved write-up's fallback at `board waits`, and
+`967 a Herdr publication needs the head its review named` in `scripts/lib/unsafe-git.test.mjs` pins the published
+body and head.
+
+Twenty-second, on card #1157 the owner approved that the seat policy no longer refuses a costliest model on any
+seat. A seat settings file may name any model the agent check knows on any seat, where before Fable was refused
+off the `oracle` seat and Astra off the `architect`, `oracle` and `security-reviewer` seats. At the direct-route
+gate, a setting-only seat change naming such a model already passed the path admission; it now also gets the
+`setting-only` mark, so the local pre-push hook skips lint for it as for any other
+setting-only seat change. The model limits under "Runtime notes" are now defaults the owner's instruction or
+settings file overrides, held by that sentence and by review: no check stops a session that changes a seat's model
+without the owner's word. The turn limits of the `oracle` and `security-reviewer` seats, the refusal of `inherit`
+and the refusal of a model the agent check does not know stay.
+`ANTI-REGRESSION: 1157 a costliest model on another seat passes the seat policy` in
+`scripts/lib/check-agents.test.mjs` pins it. This grants no other permission.
+
+Twenty-third, on card #1117 the owner approved that, in a repository other than the canonical one, an upstream
+finding, which **Repair** in [the review reference](skills/resume/references/review-and-push.md) defines, holds no
+merge once its card is on the canonical repository's board, where before it held `check` on every route as a true
+finding left unfixed. These loosen sentences, not a guard: no count of the review line includes that finding, and `board waits` reads the line as before. A finding whose file would harm the repository once merged, one in a shared file that
+differs from the release and one whose card is not on that board still hold as before.
+`ANTI-REGRESSION: a failed check, an untested check, a missing, duplicated, incomplete or unsettled review line, or a declared review route holds finished work under check`
+and `ANTI-REGRESSION: a Not done section other than Nothing holds under beyond-card` in
+`scripts/lib/merge-evidence.test.mjs` pin only the unchanged judge. The sentences are checked in the review recorded
+in card #1117's pull request against one held and one let-through case. Let through: card #1110's shape, a released
+reader that accepts a record naming another address only when another service answers wrongly. Held: a released guard
+that refuses the repository's valid delivery under its current settings. This grants no other permission.
+
+Twenty-fourth, on card #1182 the owner approved removing only the exact stock workflow guide row from
+`docs/README.md` when a verified update retires the guides. An edited or ambiguous candidate stops before writes;
+other customer content remains outside that allowance. `update refuses unsafe workflow guide removal without writing`
+in `scripts/lib/fabraik-installation.test.mjs` pins the boundary.
+
+Twenty-fifth, on card #1201 the owner approved that a pre-approved run session publishes in any ordinary shape, where
+before the guard judged the session's claim, the `waitForOwner` level, every wait reason, the open pull request queue,
+auto-merge state, required checks and the form of each command. The guard refuses a run session's push, `gh pr create`,
+ready or merge only for work acting on another repository or checkout (`GH_REPO` or `GH_HOST` set, `-R` or `--repo` on
+a merge, `gh` acting on another repository, a `cd` or `-C` into another checkout, a HEAD that is not its own `job/<n>`
+branch, `remote.origin.pushurl` or `remote.origin.push` set), for a push naming anything but `origin` and its own branch
+(a `+` refspec, `--all`, `--mirror`, `--delete`, `-d` or `--prune`), and for a ready, merge or direct push while its
+card carries `show-me-first` or its labels cannot be read. A draft, `gh pr create` in any form, ready, merge,
+auto-merge, `--force-with-lease` to its own branch and a chain of these pass; taking a pull request back to draft is
+always admitted. `a run or Herdr job publishes, readies and merges its own pull request in any ordinary shape, chained commands included`
+in `scripts/lib/unsafe-git.test.mjs` pins it, and the refusals that remain stay pinned by
+`ANTI-REGRESSION: a run or Herdr job acts only in its origin repository, a cd in the chain included`,
+`ANTI-REGRESSION: a run or Herdr job pushes only its own branch to origin`,
+`ANTI-REGRESSION: a run or Herdr job pushes its own branch with a lease, and refuses a plain force or a forced refspec`
+and `ANTI-REGRESSION: a run or Herdr job marks ready and merges nothing while its card carries show-me-first` in the
+same file. This grants no other publication, credential or merge permission.
+
+Twenty-sixth, on card #1201 the owner approved that a run job may ready or merge another pull request in its own
+repository, whatever branch it comes from or goes into, where before it readied or merged only its own job's pull
+request. The card's own `show-me-first` hold and every refusal of the twenty-fifth entry still apply.
+`a run job may ready or merge another pull request in its own repository` in `scripts/lib/unsafe-git.test.mjs` pins
+it. This grants no other merge permission.
+
+Twenty-seventh, on card #1201 the owner approved that the git guard reads only plainly written commands, as guarantee 1
+defines an accident-catcher. It does not read a command inside a substitution or behind a shell wrapper such as `time`;
+a quoted, escaped, variable or substituted command word, option, key or path; a hooks-path override carried by the
+environment; a backslash-newline or an escaped separator inside a command; a marker clear written through `env`, a
+`gh api` field, a body file, `--input` or a GraphQL query; or a bundled short flag such as `git push -fq`. Each of
+those spellings is a known limit, listed in the one comment at the head of `scripts/lib/unsafe-git.mjs`, and is no
+finding. The plain form of every keep-list rule is still refused.
+`a hidden spelling is no longer parsed, and the plain form of the same rule is still refused` in
+`scripts/lib/unsafe-git.test.mjs` pins it. This grants no other permission.
+
+Twenty-eighth, on card #1201 the owner approved that a push runs lint only, where before the pre-push hook also ran the
+script suite and refused a push whose suite failed. The required `test` check on GitHub runs the suite before a merge.
+`pre-push invokes installed lint exactly once, and no script suite, from the resolved root` in
+`scripts/lib/prepush.test.mjs` pins it. This grants no other hook-bypass permission.
+
+Twenty-ninth, on card #1201 the owner approved that the handoff hook no longer checks an architect handoff, where before
+it refused one that did not follow the architect's template. `an architect handoff passes with no format check` in
+`scripts/lib/handoff-check.test.mjs` pins it. The architect, oracle, security reviewer and both reviewers still start
+only an `explorer`.
+
+Thirtieth, on card #1201 the owner approved that the handoff hook admits a helper request from an identified caller
+whose seat type it cannot read, where before it refused the request. `Claude handoff wire admits an identified caller with unreadable type`
+in `scripts/lib/handoff-check.test.mjs` pins it. A caller whose seat type is readable and protected still starts only an
+`explorer`, as the eighteenth entry says.
+
+Thirty-first, on card #1201 the owner approved that the handoff hook no longer refuses a `strict-tdd` implementation
+handoff for lacking a recorded red, and no longer refuses a builder handoff for an unfilled slot or an instruction to prove
+its own mutation. The coordinator reads the red receipt from the run log before it dispatches an implementation.
+`Claude handoff wire admits a strict-tdd implementation with no recorded red` in `scripts/lib/handoff-check.test.mjs`,
+`a Codex strict-tdd implementation dispatch with no recorded red is admitted` in
+`scripts/lib/codex-hook-adapters.test.mjs` and
+`a builder handoff is not refused for an unfilled slot or a revert instruction` in `scripts/lib/handoff-check.test.mjs`
+pin it.
+
+Thirty-second, on card #1201 the owner approved that the handoff hook requires a builder handoff to carry only a
+`Working directory:`, a real `Focused verification command:` and a `Construction mode:`, each on one line, where before
+it required every line of the template. `the guard's required-field list is the documented one` in
+`scripts/lib/handoff-check.test.mjs` pins it. The Codex handoff binding and the refusal of an unreadable payload stay.
+
+Thirty-third, on card #1201 the owner approved deleting the tests that failed only when instruction text was reworded
+and the test that pinned the permission allow list entry by entry. A reworded instruction, or a permission rule added to
+the allow list, no longer fails a script test, and no test observes that absence: the final-tree review judges both.
+The structural tests stay: `every seat that plans, designs, builds or reviews code names the coding standards` and
+`skill copies are byte-identical to their sources and no skill is a symlink` in `scripts/lib/workflow-contract.test.mjs`,
+and `the Claude hook set includes only the approved guards, menu and dispatch recorder` in
+`scripts/lib/settings-policy.test.mjs`.
+
+Thirty-fourth, on card #1201 the owner approved removing the hook check a session ran before intake, which ran
+`git commit --no-verify --dry-run`, and the push probe a pre-approved run ran, with every instruction that required or
+branched on their results. A session whose runtime has not loaded or trusted the hooks is no longer told so at its
+start; [the enforcement guide](../workflow/AI-WORKFLOW-enforcement.md#failure-modes) names that limit.
+`the resume skill and run references name the retained launcher command and fixed prompts` in
+`scripts/lib/pre-approved-run.test.mjs` pins what the run references keep.
+
+Thirty-fifth, on card #946 the owner approved that the closeout helper removes a merged job's worktree with a forced
+`git worktree remove --force`, which the git guard refuses when run directly (`src/scripts/lib/unsafe-git.mjs`), so
+that the job's untracked, ignored and uncommitted tracked files no longer retain it. The owner was asked: "Card #946
+(cleanup leftovers clear themselves) is in review, and the security reviewer flagged that it loosens a guard, which
+needs your sign-off. Today the git guard refuses a forced worktree removal because it deletes work that was never
+committed. With this card, once a job is proven merged, the cleanup helper does that forced removal itself, including at
+every session start. Your rule covers the job's untracked and ignored files ("if we don't need it, why keep it?"). I
+also included tracked files the job edited but never committed. What should a merged job's worktree lose?" and answered:
+"Everything (Recommended)". The helper derives merged proof from the closed issue, the clone's origin and fetched
+main. It requires one verified merged pull request whose delivered head matches the original targets, or a proved direct push
+closing the card. It checks published receipts before removing the worktree. A forced removal requires a readable
+Linux mount table, no live holder, no mount, no other registered worktree at or below the target and no unsafe
+ignored link. It rechecks the exact target and HEAD before removal. Unavailable or changed proof keeps the
+targets. Where Herdr proof applies, see [the verified wake](skills/resume/references/herdr-lead.md#a-merged-job)
+for the shared checkpoint and the additional requirements on native retirement.
+`ANTI-REGRESSION: without merged proof an untracked file still retains the worktree`,
+`ANTI-REGRESSION: merged PR cleanup rejects invalid proof`,
+`ANTI-REGRESSION: with merged proof a tracked change or index flag no longer retains the worktree; a mount under it still does`,
+`ANTI-REGRESSION: with merged proof an unsafe ignored link still retains the worktree`,
+`ANTI-REGRESSION: with merged proof an unreadable mount table still retains the worktree`,
+`ANTI-REGRESSION: with merged proof another registered worktree at or below the job worktree retains it`,
+`ANTI-REGRESSION: with merged proof a platform with no mount table still retains an untracked entry` and
+`ANTI-REGRESSION: direct-route proof with the card still open retains an untracked entry` in
+`scripts/lib/closeout-cleanup.test.mjs`
+pin these bounds. The same suite also pins the derived route:
+`ANTI-REGRESSION: sweep: a squash-merged job whose card is closed is removed with its branch, with no pull request named`,
+`ANTI-REGRESSION: sweep: two merged pull requests, a cross-repository one, or one whose link names another repository class the job unknown and keep everything`,
+`ANTI-REGRESSION: sweep: a worktree or branch that changed after the inventory keeps every target, its containers and run folders untouched`,
+`ANTI-REGRESSION: sweep: a merged pull request whose body has no run-log receipt outside comments and fences keeps the worktree`,
+`ANTI-REGRESSION: sweep: a direct push whose message has a Pushed checks line but no run-log receipt keeps the worktree` and
+`ANTI-REGRESSION: sweep: a merged job nobody closed out is gone after one --sweep through real git`.
+This approval covers only the exact worktree removal described here.
+
+Thirty-sixth, on card #1121 the owner approved that the allow-listed `node scripts/board.mjs *` and `node
+scripts/board-move.mjs *` serve, with `--project <name>`, every project the home's `.agents/home-projects.json` lists,
+where before they served only an entry marked `"coordinated": true`. The owner was asked "Which route should the build
+take?" and answered "Route A (Recommended)", whose option text said the pre-approved board commands would reach listed
+but unenrolled projects' boards. The bound: a name the list does not hold is refused before any GitHub call; the entry
+keeps its clone origin and board owner checks; the Herdr coordinator still starts only an entry marked `"coordinated":
+true`; `board-claim.mjs` stays off the allow list, so its `--project` claim prompts; and `board.mjs --waits --project`
+judges only a `--worktree` that git registers for the entry's clone, that is its own checkout's top level and
+that shares the clone's common git folder. `board-move: --project moves a listed project's card that is not enrolled,
+and refuses a name the list does not hold` in `scripts/lib/board-move.test.mjs` pins the reach and the unlisted refusal,
+and `board: --waits --worktree is refused unless the path is a registered worktree of the listed project's clone` in
+`scripts/lib/board.test.mjs` pins the `--worktree` bound. This grants no other permission.
+
+Thirty-seventh, on card #1285 the owner approved that a home job readies and merges its project's pull request from
+the home. The owner was asked "Approve loosening the git guard so a home may run `gh pr ready` / `gh pr merge` with
+`--repo` only on a repository its project list names, recorded as the 37th approved loosening" and answered "Yes, both
+(Recommended)"; the owner's later decision, relayed by the Herdr coordinator, replaced the project list with a home job
+worktree binding and said "The 37th loosening and the one live proof run stay approved, in this new form." A home
+session may run `gh pr ready --repo github.com/<owner/name> <pr>` and `gh pr ready --undo --repo
+github.com/<owner/name> <pr>` only where a job worktree under the home's `worktrees/<project>/<job>` or
+`projects/<project>/.claude/worktrees/<job>`, on a `job/<n>` branch, has `<owner/name>` as its origin, and `gh pr merge
+--squash --delete-branch --match-head-commit <full commit> --repo github.com/<owner/name> <pr>` only where such a
+worktree's HEAD is that commit. The `github.com/` host keeps the GitHub CLI on github.com whatever host it would default
+to, so a bare `<owner/name>` stays refused. A job worktree here is a linked worktree of the clone at
+`projects/<project>`. A pre-approved or Herdr session runs its publication checks in that worktree against the named
+repository. `GH_REPO`, `GH_HOST`, a pull request address and `--admin` stay refused. Known limit: an agent that
+deliberately fakes a worktree can pass, as with every accident-catcher.
+`ANTI-REGRESSION: a home merge pinned to a home job worktree's HEAD in its origin repository is admitted, for an organisation-owned repository`,
+`ANTI-REGRESSION: a home merge is refused for an unknown commit, another origin, a missing pin and the same number in another repository`,
+`ANTI-REGRESSION: a home ready or undo is admitted only where a home job worktree has the named repository as its origin` and
+`ANTI-REGRESSION: a pre-approved home merge still meets publishCheck in its home job worktree, and --admin is still refused`
+in `scripts/lib/unsafe-git.test.mjs`, and
+`ANTI-REGRESSION: the real Claude hook admits a pinned home merge only for a linked job worktree of a home clone` and
+`ANTI-REGRESSION: the real Codex hook admits a pinned home merge only for a linked job worktree of a home clone` in
+`scripts/lib/workflow-contract.test.mjs` pin these bounds. This grants no other permission.
+
+Thirty-eighth, on card #1290 the owner approved adding Claude Code's `Write` tool to the `architect`, `oracle`,
+`explorer`, `reviewer`, `reviewer-supplemental` and `security-reviewer` seats, the owner action that card names, limited
+to Write on those six seats and nothing else. Each already holds Bash, which can write any file, so Write adds no
+capability: it makes the file its charter names a visible tool call that Claude Code's worktree check does not refuse.
+Each keeps its other tools, its `permissionMode` and its delegation only to `explorer`, and `tester` stays without
+Write. `ANTI-REGRESSION: protected Claude seats expose Agent while preserving their other tools`,
+`ANTI-REGRESSION: exactly the writing Claude seats hold Write, and explorer and plan-reviewer keep their exact tools`
+and `the tester seat sits on each runtime's cheapest model and has no Edit or Write tool on Claude Code` in
+`scripts/lib/repo-invariants.test.mjs` pin these bounds. This grants no other permission.
+
+Thirty-ninth, on card #1293 the owner approved, as its acceptance criterion that a verified Antigravity-hosted Claude
+review meets the cross-family review gate, clearing only the reviewer part of `check` on a declaration that a fresh
+Claude-family review completed on Antigravity after Claude Code reported a usage limit, a login failure or a service
+interruption. The judgement reads the same settled review line, slot, visibility, invisible-character and details
+checks as the Codex primary fallback of the twelfth, nineteenth and twenty-first entries, and accepts the declaration
+only where validated settings for fetched `main` or the merge's first parent authorize cross-family review in both
+runtimes and name its admitted model, which the declaration must match. Without that authorization, or with another
+model, it holds `check`. It
+clears that hold for routine `code` tier work, for both sign-off forms those entries admit, and for a sign-off review
+after a distinct primary round and at least one settled Greptile round, with the declaration alone and no `Greptile review:`
+line; the visible sign-off review lines must match between saved and published copies. It never clears `sign-off` or
+`show-me-first`. Reviewers verify the failed Claude Code dispatch and the Antigravity verdict. Applicable
+security review, owner authorization and sign-off, required checks, screenshots and owner holds still apply.
+`ANTI-REGRESSION: an Antigravity Claude fallback clears only the routine review hold and only for the model fetched main names`
+and `ANTI-REGRESSION: Antigravity sign-off with a completed external review requires a primary round` and
+`ANTI-REGRESSION: Antigravity sign-off with a completed external review requires matching saved and published forms`
+in `scripts/lib/merge-evidence.test.mjs`,
+`ANTI-REGRESSION: board waits accepts current saved sign-off fallback for pull request delivery` in
+`scripts/lib/board-cli.test.mjs`, and
+`ANTI-REGRESSION: owner queue judges saved sign-off fallback against fetched settings and its job head` and
+`ANTI-REGRESSION: merge report leaves unprovable sign-off fallback unread` in `scripts/lib/owner-queue.test.mjs` pin
+these bounds. This grants no other permission.
+
+Fortieth, on card #1286 the owner approved ordinary worktree removal with ignored real entries on Linux
+for an exact closed job whose worktree and branch commits are in fetched main. The helper uses
+`git worktree remove` without `--force`. It still retains untracked entries, tracked changes, hidden index
+flags, unsafe ignored links, live holders and worktrees with mounts or an unreadable mount table. The
+ordinary removal of ignored entries requires that mount-table proof.
+`ANTI-REGRESSION: a closed card with no commits of its own keeps its worktree for an untracked file, a tracked change or a hidden index flag`
+and `ANTI-REGRESSION: sweep: a closed card with no commits of its own and only ignored entries is removed without --force`
+in `scripts/lib/closeout-cleanup.test.mjs` pin the bounds.
+
+Forty-first, on card #1286 the owner approved the sweep removing an orphan direct child of Codex's
+verified worktree root when it holds only the empty Codex marker and both are unchanged for an hour.
+The helper checks live use, Docker, registration and the exact folder and marker identities before removal.
+It restores the marker if removal fails after removing the marker.
+`ANTI-REGRESSION: sweep: an orphan Codex outer folder holding only its marker is removed with no flag once settled, a younger one is held, and a failed folder removal restores its marker`
+in `scripts/lib/closeout-cleanup.test.mjs` pins these bounds.
+
+Forty-second, on card #1286 the owner approved the unprompted Linux sweep ending a finished job's own
+recorded merge watch and forwarding processes and its delivery hold, and deleting its recorded forwarding
+webhook. A target must be in the job's deepest registered worktree and match the watch record's process ID
+and start time or the exact delivery-hold command. The sweep rechecks the job and the process identity before
+signalling. It verifies the original forwarding route after ending a process the watch record
+names or confirming that the original watcher exited during the fresh delivery lookup. It sends no signal
+when it observes that exit. An unchanged record can authorize deletion of its recorded `cli` hook.
+A missing record permits only verification that the hook is gone.
+A failed clear keeps the worktree. Unproved processes, records and hooks are held.
+`ANTI-REGRESSION: sweep: a merged job's leftover webhook forward and its repository hook are gone after the sweep, and its worktree with them`,
+`ANTI-REGRESSION: sweep: only a finished job's recorded watch and forward and its delivery hold are signalled, never an open or nested job's, a look-alike, a replaced pid or a job that changed`,
+`ANTI-REGRESSION: sweep: a stale watch record or a recorded forward no finished job owns is reported with exit 4 and nothing is signalled or deleted`,
+`ANTI-REGRESSION: sweep: a watch record that changed or whose hook deletion failed is kept with the job's worktree, and the next sweep reports it without deleting` and
+`ANTI-REGRESSION: sweep verifies the original watch after an unsignalled exit`
+in `scripts/lib/closeout-cleanup.test.mjs` pin these bounds.
+
+Forty-third, on card #1286 the owner approved `--sweep` at a home removing a finished job's named entries
+in the system temporary folder and its registered worktrees there. An entry must be a direct child owned by
+the current user and attributable to one card of one known repository. The sweep keeps ambiguous and replaced
+entries, worktrees claimed by two cards, and targets with unverified delivery records, live use, mounts or
+nested Git checkouts. It checks the current contents immediately before removal, without following links.
+Worktrees also need their HEAD in fetched main or at the verified merged head, and take ordinary removal.
+Outside a home the temporary targets stay in place, and on Windows the sweep removes nothing there.
+`ANTI-REGRESSION: sweep: a finished job's named folder and its registered worktree in the temporary folder are removed, and so is a closed card's folder whose job is already gone`,
+`ANTI-REGRESSION: sweep: an open card's folder, another job's folder and a worktree with untracked changes or commits outside main in the temporary folder are kept and reported` and
+`ANTI-REGRESSION: sweep: a temporary entry of another repository, another user, a link, an ambiguous name, a git repository or a non-job worktree is never removed, and on win32 nothing there is`
+in `scripts/lib/closeout-cleanup.test.mjs` pin these bounds.
+
+Forty-fourth, on card #1311 the owner approved running paired reviews on native Windows and dropping local
+operating-system account hardening for non-credential workflow worklogs and scratch on a one-developer workstation
+or isolated continuous integration runner. A repository may require stricter controls in its own agent instructions.
+The runner still reserves the attempt exclusively, requires physical paths inside the checkout, freezes inputs, and
+keeps each seat's artifacts from its peer. Product security, credential custody and owner-only credential files still
+apply, and untrusted forks stay off self-hosted runners.
+`review pair command: Windows selection runs a Codex npm shim through Node`,
+`review pair command: accepts writable POSIX ancestors`,
+`review pair command: accepts physical POSIX attempt and seat directories despite owner or mode metadata`,
+`review pair command: refuses an attempt folder another run creates after the existence check` and
+`review pair command: refuses an attempt or seat redirected after creation` in
+`scripts/lib/review-pair.test.mjs` pin these bounds. The native Windows installed test also verifies a shipped Codex
+launch and refuses a real directory junction.
+
+Forty-fifth, on card #1022 the owner approved removing private identities and adopter names from tracked test
+data before publication. The shared-file name test no longer carries those exact literals. The standing ban on
+consumer, owner and repository-specific names in shared files still applies. The private audit markers are
+checked against the tracked tree for this card and the final publication scan belongs to #1124.
+
+Security note. `.claude/settings.json` lets `gh pr ready *`, `gh pr merge --auto --squash --delete-branch *` and
+`gh pr merge --squash --delete-branch --match-head-commit *` run with no permission prompt. Only the keep-list refusals
+of `scripts/lib/unsafe-git.mjs` bound them. In every session they refuse an `--admin` merge, even quoted or escaped, and a
+ready or merge naming another repository by `-R`, `--repo`, `GH_REPO`, `GH_HOST` or a pull request URL, except the home
+forms the Thirty-seventh entry admits. In a run session they also refuse the checkout and branch, the `show-me-first`
+hold and, for a Herdr job, the pinned head. The unprompted worktree add refuses a quoted `-B` or `--force`. A spelling the guard does not read, as the twenty-seventh entry says,
+runs with no prompt.
+`ANTI-REGRESSION: an --admin merge is refused in every session` and
+`ANTI-REGRESSION: a run or Herdr job marks ready and merges nothing while its card carries show-me-first` in
+`scripts/lib/unsafe-git.test.mjs` pin the refusals that remain.

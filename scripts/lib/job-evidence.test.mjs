@@ -1,0 +1,1494 @@
+// Focused unit tests and subprocess wire proofs for the shared job-evidence command
+// (`scripts/job-evidence.mjs`, `scripts/lib/job-evidence.mjs`).
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  CODEX_NATIVE_CAVEAT,
+  EXIT_INVALID,
+  EXIT_OK,
+  EXIT_OWED,
+  buildReviewLine,
+  evaluateChecks,
+  inspectSeatArtifacts,
+  parseWorklog,
+} from './job-evidence.mjs';
+import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
+import { longRealpath } from './factory-sync.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../job-evidence.mjs', import.meta.url));
+const RUN_LOG = fileURLToPath(new URL('../run-log.mjs', import.meta.url));
+const LINT_CHECK = { argv: ['npm', 'run', 'lint'] };
+const SCRIPT_CHECK = { argv: ['npm', 'run', 'test:scripts'] };
+const FIXTURE_CHECKS = [LINT_CHECK, SCRIPT_CHECK];
+const TEST_SCRIPTS_CMD = 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"';
+const HEAD_A = '1111111111111111111111111111111111111111';
+const HEAD_B = '2222222222222222222222222222222222222222';
+const BASE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const DONE = 'review delivered in full';
+
+const scratch = mkdtempSync(join(tmpdir(), 'job-evidence-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+function makeReceipt({
+  started = '2026-12-01T10:00:00.000Z',
+  label = 'check',
+  command = ['npm', 'run', 'lint'],
+  outcome = 'exit 0',
+  completed = '2026-12-01T10:00:01.000Z',
+  elapsedMs = 1000,
+  rerunReason = /** @type {string | null} */ (null),
+  temp = 'empty',
+  tests = 'unread',
+  scope = 'root',
+  head = HEAD_A,
+  tree = 'clean',
+  diff = 'none',
+} = {}) {
+  return `- ${started} | ${label} | \`${JSON.stringify(command)}\` | ${outcome} | completed=${completed} | elapsedMs=${elapsedMs} | rerunReason=\`${JSON.stringify(rerunReason)}\` | temp=${temp} | tests=${tests} | scope=${scope} | head=${head} tree=${tree} diff=${diff}`;
+}
+
+/**
+ * @param {{
+ *   seat?: string,
+ *   runtime?: 'codex' | 'claude' | 'antigravity',
+ *   exitCode?: number | null,
+ *   spawnError?: string | null,
+ *   valid?: boolean,
+ *   cause?: string | null,
+ *   threadId?: string | null,
+ * }} [options]
+ */
+function makeOutcome({
+  seat = 'reviewer',
+  runtime = 'codex',
+  exitCode = 0,
+  spawnError = null,
+  valid = true,
+  cause = null,
+  threadId = 'th-1',
+} = {}) {
+  return JSON.stringify({
+    seat, runtime, model: null, exitCode, spawnError, valid, cause, threadId,
+    launchedAt: '2026-12-01T10:00:00.000Z', exitedAt: '2026-12-01T10:00:05.000Z',
+  });
+}
+
+function makeGitFixture(name, { greptile = false, crossFamilyReview = true, reviewSettings = {} } = {}) {
+  const dir = join(scratch, name);
+  mkdirSync(join(dir, 'scripts', 'lib'), { recursive: true });
+  mkdirSync(join(dir, '.agents'), { recursive: true });
+  writeFileSync(join(dir, '.gitignore'), '.claude/worklog/\n');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    name: 'fixture',
+    private: true,
+    scripts: {
+      lint: 'node -e "process.exit(0)"',
+      'test:scripts': TEST_SCRIPTS_CMD,
+      'lint:docs': 'node -e "process.exit(0)"',
+    },
+  }, null, 2));
+  const settingsObj = { version: 1, seats: {}, greptile, herdr: false, ...(crossFamilyReview ? { crossFamilyReview: true } : {}), ...reviewSettings };
+  writeFileSync(join(dir, '.agents', 'factory-settings.json'), JSON.stringify(settingsObj, null, 2));
+  writeFileSync(join(dir, 'scripts', 'lib', 'sample.test.mjs'),
+    "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('sample passes', () => assert.equal(1, 1));\n");
+  const git = (...args) => execFileSync('git', args, {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  }).trim();
+  git('init', '-b', 'main');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('checkout', '-b', 'job/1203');
+  writeFileSync(join(dir, 'scripts', 'lib', 'feature.mjs'), 'export const value = 1;\n');
+  git('add', '.');
+  git('commit', '-m', 'branch change');
+  const head = git('rev-parse', 'HEAD');
+  const base = git('merge-base', 'origin/main', 'HEAD');
+  return { dir, git, head, base };
+}
+
+/**
+ * @param {string} dir
+ * @param {{
+ *   branch?: string,
+ *   attempt?: string,
+ *   base: string,
+ *   head: string,
+ *   issue?: number,
+ *   seats?: ('primary' | 'supplemental')[],
+ *   primaryFindings?: Record<string, unknown>[],
+ *   supplementalFindings?: Record<string, unknown>[],
+ *   supplementalRuntime?: 'antigravity' | 'claude',
+ *   supplementalError?: boolean,
+ * }} options
+ */
+function writeValidReviewAttempt(dir, {
+  branch = 'job/1203',
+  attempt = 'r1',
+  base,
+  head,
+  issue = 1203,
+  seats = ['primary', 'supplemental'],
+  primaryFindings = [],
+  supplementalFindings = [],
+  supplementalRuntime = 'antigravity',
+  supplementalError = false,
+}) {
+  const attemptDir = join(dir, '.claude', 'worklog', `${branch}-cross-review`, attempt);
+  const promptLine = `Review frozen base ${base} and head ${head} for issue #${issue}. Inspect \`git diff ${base}...${head}\` and files at ${head}.\n`;
+
+  if (seats.includes('primary')) {
+    const primaryDir = join(attemptDir, 'primary');
+    mkdirSync(primaryDir, { recursive: true });
+    writeFileSync(join(primaryDir, 'prompt.md'), promptLine);
+    const primaryVerdict = `${JSON.stringify({ findings: primaryFindings, dismissed: [], failure_trace: 'Traced primary path.' })}\n\n${DONE}\n`;
+    writeFileSync(join(primaryDir, 'review.md'), primaryVerdict);
+    writeFileSync(join(primaryDir, 'events.jsonl'), [
+      JSON.stringify({ type: 'thread.started', thread_id: 'th-primary-1' }),
+      JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Named Codex seat completed: reviewer (/tmp/child.jsonl)' } }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 200, reasoning_output_tokens: 50 } }),
+    ].join('\n') + '\n');
+    writeFileSync(join(primaryDir, 'outcome.json'), makeOutcome({ seat: 'reviewer', runtime: 'codex', threadId: 'th-primary-1' }));
+  }
+
+  if (seats.includes('supplemental')) {
+    const supplementalDir = join(attemptDir, 'supplemental');
+    mkdirSync(supplementalDir, { recursive: true });
+    writeFileSync(join(supplementalDir, 'prompt.md'), promptLine);
+    const suppVerdict = `${JSON.stringify({
+      findings: supplementalFindings,
+      dismissed: [{ candidate: 'The caller passes a blank path', reason: 'The caller validates the path before dispatch' }],
+      failure_trace: 'Traced supplemental path.',
+    })}\n\n${DONE}\n`;
+    if (supplementalError) {
+      writeFileSync(join(supplementalDir, 'events.jsonl'), `${JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'quota exceeded' } })}\n`);
+      writeFileSync(join(supplementalDir, 'outcome.json'), makeOutcome({
+        seat: 'reviewer-supplemental', runtime: 'antigravity', exitCode: 1, valid: false, cause: 'quota exceeded', threadId: null,
+      }));
+    } else if (supplementalRuntime === 'antigravity') {
+      writeFileSync(join(supplementalDir, 'review.md'), suppVerdict);
+      writeFileSync(join(supplementalDir, 'events.jsonl'), [
+        JSON.stringify({ event: 'init', conversation_id: 'conv-agy-1' }),
+        JSON.stringify({ event: 'result', result: { conversation_id: 'conv-agy-1', status: 'SUCCESS', response: suppVerdict } }),
+      ].join('\n') + '\n');
+      writeFileSync(join(supplementalDir, 'outcome.json'), makeOutcome({ seat: 'reviewer-supplemental', runtime: 'antigravity', threadId: 'conv-agy-1' }));
+    } else if (supplementalRuntime === 'claude') {
+      writeFileSync(join(supplementalDir, 'review.md'), suppVerdict);
+      writeFileSync(join(supplementalDir, 'result.json'), JSON.stringify({
+        session_id: 'sess-claude-1',
+        is_error: false,
+        result: suppVerdict,
+      }));
+      writeFileSync(join(supplementalDir, 'outcome.json'), makeOutcome({ seat: 'reviewer-supplemental', runtime: 'claude', threadId: 'sess-claude-1' }));
+    }
+  }
+  return attemptDir;
+}
+
+function runCli(cwd, args = [], preload = '') {
+  return spawnSync(process.execPath, [...(preload ? ['--require', preload] : []), SCRIPT, ...args], { cwd, encoding: 'utf8' });
+}
+
+test('parseWorklog preserves valid root siblings alongside scope=unknown receipts and prose bullets, and rejects truncated or malformed receipts', () => {
+  const r1 = makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'] });
+  const nested = makeReceipt({ label: 'nested | scope=unknown | check', command: ['node', '--test', 'a.test.mjs'], scope: 'unknown' });
+  const r2 = makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], outcome: 'exit 1' });
+  const proseBullet = '- Claim 1 | strict-tdd | Test-order gap settled on proof';
+  const ok = parseWorklog(`# Worklog\n\n${proseBullet}\n${r1}\n${nested}\n${r2}\n  reasons: \`[["ERR","boom"]]\`\n`);
+  assert.equal(ok.error, null);
+  assert.equal(ok.receipts.length, 3);
+  assert.equal(ok.receipts[0].scope, 'root');
+  assert.equal(ok.receipts[1].scope, 'unknown');
+  assert.equal(ok.receipts[1].label, 'nested | scope=unknown | check');
+  assert.equal(ok.receipts[2].outcome, 'exit 1');
+
+  // Latest scope=unknown receipt for a required check makes that check owed while root-scoped siblings remain reusable
+  const unknownLint = makeReceipt({ label: 'nested lint', command: ['npm', 'run', 'lint'], scope: 'unknown' });
+  const scriptsPass = makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], scope: 'root' });
+  const mixed = evaluateChecks({
+    receipts: parseWorklog(`${r1}\n${unknownLint}\n${scriptsPass}\n`).receipts,
+    state: { head: HEAD_A, status: '', diff: 'none' },
+    requiredChecks: FIXTURE_CHECKS,
+    allowDirty: false,
+    verifyCarry: () => assert.fail('no carry selected'),
+  });
+  assert.equal(mixed.checks[0].status, 'owed');
+  assert.match(mixed.checks[0].reason, /scope=unknown/);
+  assert.equal(mixed.checks[1].status, 'reusable');
+
+  const truncated = parseWorklog(`${r1}`);
+  assert.match(truncated.error ?? '', /trailing newline/i);
+
+  const corrupt = parseWorklog(`${r1}\n- 2026-12-01T10:00:00.000Z | bad | not-a-receipt\n`);
+  assert.match(corrupt.error ?? '', /line 2/i);
+});
+
+test('evaluateChecks handles clean-head reuse, dirty-tree invalidation, --allow-dirty exact-diff reuse, missing/failed receipts, and commit-on-top lint carry', () => {
+  const lintPass = makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head: HEAD_A, tree: 'clean', diff: 'none' });
+  const scriptsPass = makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], head: HEAD_A, tree: 'clean', diff: 'none' });
+  const parsed = parseWorklog(`${lintPass}\n${scriptsPass}\n`);
+  assert.equal(parsed.error, null);
+
+  // Clean-head exact reuse
+  const clean = evaluateChecks({
+    receipts: parsed.receipts,
+    state: { head: HEAD_A, status: '', diff: 'none' },
+    requiredChecks: FIXTURE_CHECKS,
+    allowDirty: false,
+    verifyCarry: () => assert.fail('no carry selected'),
+  });
+  assert.equal(clean.owed.length, 0);
+  assert.equal(clean.checks.every((c) => c.status === 'reusable'), true);
+
+  // Dirty-tree invalidation (default allowDirty: false)
+  const dirtyInvalidated = evaluateChecks({
+    receipts: parsed.receipts,
+    state: { head: HEAD_A, status: ' M scripts/lib/job-evidence.mjs', diff: '0123456789abcdef' },
+    requiredChecks: FIXTURE_CHECKS,
+    allowDirty: false,
+    verifyCarry: () => assert.fail('no carry selected'),
+  });
+  assert.equal(dirtyInvalidated.owed.length, 2);
+  for (const check of dirtyInvalidated.owed) assert.match(check.reason, /dirty/i);
+
+  // Dirty-tree exact-diff reuse with allowDirty: true, and invalidation when diff changes
+  const dirtyLint = makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head: HEAD_A, tree: 'dirty', diff: '0123456789abcdef' });
+  const dirtyParsed = parseWorklog(`${dirtyLint}\n`);
+  const dirtyMatch = evaluateChecks({
+    receipts: dirtyParsed.receipts,
+    state: { head: HEAD_A, status: ' M a.mjs', diff: '0123456789abcdef' },
+    requiredChecks: [LINT_CHECK],
+    allowDirty: true,
+    verifyCarry: () => assert.fail('no carry selected'),
+  });
+  assert.equal(dirtyMatch.owed.length, 0);
+
+  const dirtyStale = evaluateChecks({
+    receipts: dirtyParsed.receipts,
+    state: { head: HEAD_A, status: ' M a.mjs', diff: 'fedcba9876543210' },
+    requiredChecks: [LINT_CHECK],
+    allowDirty: true,
+    verifyCarry: () => assert.fail('no carry selected'),
+  });
+  assert.equal(dirtyStale.owed.length, 1);
+  assert.match(dirtyStale.owed[0].reason, /0123456789abcdef.*fedcba9876543210/);
+
+  // Latest receipt failure overrides an earlier pass on the same head
+  const lintFail = makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], outcome: 'exit 1', head: HEAD_A, tree: 'clean', diff: 'none' });
+  const failedParsed = parseWorklog(`${lintPass}\n${lintFail}\n`);
+  const afterFailure = evaluateChecks({
+    receipts: failedParsed.receipts,
+    state: { head: HEAD_A, status: '', diff: 'none' },
+    requiredChecks: FIXTURE_CHECKS,
+    allowDirty: false,
+    verifyCarry: () => assert.fail('no carry selected'),
+  });
+  assert.equal(afterFailure.owed.length, 2);
+  assert.match(afterFailure.checks[0].reason, /exit 1/);
+  assert.match(afterFailure.checks[1].reason, /no receipt/i);
+
+  const lintOnTop = {
+    ...LINT_CHECK,
+    carry: { kind: /** @type {const} */ ('commit-on-top'), from: HEAD_A, to: HEAD_B, changedPaths: ['fixture-notes.md'] },
+  };
+  const carried = evaluateChecks({
+    receipts: parsed.receipts,
+    state: { head: HEAD_B, status: '', diff: 'none' },
+    requiredChecks: [lintOnTop, SCRIPT_CHECK],
+    allowDirty: false,
+    verifyCarry: () => null,
+  });
+  assert.equal(carried.checks[0].status, 'reusable');
+  assert.equal(carried.checks[0].carriedFrom, HEAD_A);
+  assert.deepEqual(carried.checks[0].changedPaths, ['fixture-notes.md']);
+  assert.equal(carried.checks[1].status, 'owed');
+  assert.match(carried.checks[1].reason, /new head/i);
+
+  // The repository can veto a valid carry. Missing Git proof also leaves it owed.
+  const invalidatedCarry = evaluateChecks({
+    receipts: parsed.receipts,
+    state: { head: HEAD_B, status: '', diff: 'none' },
+    requiredChecks: [{ ...lintOnTop, invalidated: true }],
+    allowDirty: false,
+    verifyCarry: () => assert.fail('carry was invalidated'),
+  });
+  assert.equal(invalidatedCarry.checks[0].status, 'owed');
+  assert.match(invalidatedCarry.checks[0].reason, /invalidated/);
+
+  const unreadableCarry = evaluateChecks({
+    receipts: parsed.receipts,
+    state: { head: HEAD_B, status: '', diff: 'none' },
+    requiredChecks: [lintOnTop],
+    allowDirty: false,
+    verifyCarry: () => 'could not list changed paths for carry',
+  });
+  assert.equal(unreadableCarry.checks[0].status, 'owed');
+  assert.match(unreadableCarry.checks[0].reason, /could not list changed paths/);
+});
+
+test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects failed exits with well-formed payloads, and marks Codex seats relay-valid', () => {
+  const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
+  const goodReview = `${JSON.stringify({ findings: [{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }], dismissed: [], failure_trace: 'Checked edge case.' })}\n${DONE}\n`;
+
+  const codex = inspectSeatArtifacts({
+    seat: 'reviewer',
+    dir: 'primary',
+    promptText,
+    reviewText: goodReview,
+    eventsText: `${JSON.stringify({ type: 'thread.started', thread_id: 'th-1' })}\n${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Named Codex seat completed: reviewer (/x/child.jsonl)' } })}\n${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3, reasoning_output_tokens: 1 } })}\n`,
+    resultText: null,
+    outcomeText: makeOutcome({ seat: 'reviewer', runtime: 'codex', exitCode: 0, valid: true }),
+  });
+  assert.equal(codex.valid, true);
+  assert.equal(codex.runtime, 'codex');
+  assert.equal(codex.verificationState, 'relay-valid');
+  assert.equal(codex.head, HEAD_A);
+  assert.equal(codex.verdict?.findings.length, 1);
+  assert.deepEqual(codex.usage, { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3, reasoning_output_tokens: 1 });
+
+  const agy = inspectSeatArtifacts({
+    seat: 'reviewer-supplemental',
+    dir: 'supplemental',
+    promptText,
+    reviewText: null,
+    eventsText: `${JSON.stringify({ event: 'init', conversation_id: 'conv-9' })}\n${JSON.stringify({ event: 'result', result: { conversation_id: 'conv-9', status: 'SUCCESS', response: goodReview } })}\n`,
+    resultText: null,
+    outcomeText: makeOutcome({ seat: 'reviewer-supplemental', runtime: 'antigravity', exitCode: 0, valid: true, threadId: 'conv-9' }),
+  });
+  assert.equal(agy.valid, true);
+  assert.equal(agy.verificationState, 'valid');
+  assert.equal(agy.runtime, 'antigravity');
+  assert.equal(agy.threadId, 'conv-9');
+
+  const claude = inspectSeatArtifacts({
+    seat: 'reviewer',
+    dir: 'primary',
+    promptText,
+    reviewText: null,
+    eventsText: null,
+    resultText: JSON.stringify({ session_id: 's-9', is_error: false, result: goodReview }),
+    outcomeText: makeOutcome({ seat: 'reviewer', runtime: 'claude', exitCode: 0, valid: true, threadId: 's-9' }),
+  });
+  assert.equal(claude.valid, true);
+  assert.equal(claude.runtime, 'claude');
+
+  // Well-formed Claude payload with recorded non-zero exit code MUST be rejected even if valid: true
+  const failedClaude = inspectSeatArtifacts({
+    seat: 'reviewer',
+    dir: 'primary',
+    promptText,
+    reviewText: null,
+    eventsText: null,
+    resultText: JSON.stringify({ session_id: 's-9', is_error: false, result: goodReview }),
+    outcomeText: makeOutcome({ seat: 'reviewer', runtime: 'claude', exitCode: 1, valid: true, cause: null }),
+  });
+  assert.equal(failedClaude.valid, false);
+  assert.match(failedClaude.cause ?? '', /exit status was 1/);
+
+  // Missing outcome.json MUST be rejected (never assumes exit 0)
+  const missingOutcome = inspectSeatArtifacts({
+    seat: 'reviewer',
+    dir: 'primary',
+    promptText,
+    reviewText: null,
+    eventsText: null,
+    resultText: JSON.stringify({ session_id: 's-9', is_error: false, result: goodReview }),
+    outcomeText: null,
+  });
+  assert.equal(missingOutcome.valid, false);
+  assert.match(missingOutcome.cause ?? '', /missing outcome\.json/i);
+});
+
+test('buildReviewLine enforces zero-invention, explicit deduplication, and greptile count invariants', () => {
+  assert.equal(
+    buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 0, greptile: false }),
+    'Review: tier=code rounds=2 raised=0 fixed=0 dismissed=0 deferred=0',
+  );
+  assert.equal(
+    buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 3, fixed: 2, dismissed: 0, deferred: 0, raised: 2, greptile: false }),
+    'Review: tier=code rounds=2 raised=2 fixed=2 dismissed=0 deferred=0',
+  );
+  assert.equal(
+    buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 2, fixed: 2, dismissed: 1, deferred: 0, greptile: true, greptileRounds: 1, greptileRaised: 1, greptileTrue: 1 }),
+    'Review: tier=sign-off rounds=3 raised=3 fixed=2 dismissed=1 deferred=0 greptile_rounds=1 greptile_raised=1 greptile_true=1',
+  );
+
+  // Never invents counts when findings exist without explicit dispositions
+  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 2, greptile: false }), /disposition|--fixed/i);
+  // Rejects silent undercounting when dispositions < recorded findings without explicit --raised
+  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 3, fixed: 1, dismissed: 0, deferred: 0, greptile: false }), /--raised/i);
+  // Rejects inconsistent totals
+  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 2, fixed: 1, dismissed: 0, deferred: 0, raised: 2, greptile: false }), /equal/i);
+  // Rejects partial greptile flags and excess raised when greptileRaised > 0
+  assert.throws(() => buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 0, greptile: true, greptileRounds: 1 }), /together/i);
+  assert.throws(() => buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 1, fixed: 3, dismissed: 0, deferred: 0, greptile: true, greptileRounds: 1, greptileRaised: 1, greptileTrue: 1 }), /exceeds/i);
+  // Rejects greptile flags when add-on is off
+  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 0, greptile: false, greptileRounds: 1 }), /greptile/i);
+});
+
+test('evidence-only rendering preserves readable receipts without claiming review', () => {
+  const { dir, head } = makeGitFixture('evidence-only');
+  const log = join(dir, '.claude', 'worklog', 'job_1203.md');
+  const lint = makeReceipt({ label: 'lint', head });
+  const scripts = makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head });
+  mkdirSync(join(dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(log, `${lint}\n${scripts}\n`);
+
+  const selected = ['--publish-receipt', '1', '--publish-receipt', '2'];
+  const evidence = runFixtureCli(dir, ['--render-evidence', ...selected]);
+  assert.equal(evidence.status, 0, evidence.stderr);
+  assert.equal(evidence.stdout.match(/^## Evidence$/gm)?.length, 1);
+  assert.doesNotMatch(evidence.stdout, /^(?:## Review\b|Review:)|<summary>Review findings<\/summary>/m);
+  assert.equal(hasPublishedReceipt(evidence.stdout), true);
+
+  const full = runFixtureCli(dir, ['--render', ...selected]);
+  assert.equal(full.status, 3, full.stderr);
+  assert.equal(full.stdout, '');
+  assert.match(full.stderr, /review/i);
+
+  const missingSelection = runFixtureCli(dir, ['--render-evidence', '--publish-receipt', '1']);
+  assert.equal(missingSelection.status, 3, missingSelection.stderr);
+  assert.equal(missingSelection.stdout, '');
+
+  writeFileSync(log, `${lint}\n- 2026-12-01T10:00:00.000Z | broken | bad\n`);
+  const corrupt = runFixtureCli(dir, ['--render-evidence', ...selected]);
+  assert.equal(corrupt.status, 2, corrupt.stderr);
+  assert.equal(corrupt.stdout, '');
+});
+
+test('ANTI-REGRESSION: unreadable default worklog cannot pass or render with no checks', () => {
+  const { dir, git } = makeGitFixture('unreadable-worklog');
+  const worklogDir = join(git('rev-parse', '--show-toplevel'), '.claude', 'worklog');
+  const worklog = join(worklogDir, 'job_1203.md');
+  mkdirSync(worklogDir, { recursive: true });
+  writeFileSync(worklog, '');
+
+  const observerDir = mkdtempSync(join(scratch, 'deny-worklog-'));
+  const preload = join(observerDir, 'deny.cjs');
+  const marker = join(observerDir, 'denied');
+  writeFileSync(marker, '');
+  writeFileSync(preload, `
+const fs = require('node:fs');
+const worklog = ${JSON.stringify(worklog)};
+for (const method of ['existsSync', 'statSync', 'accessSync', 'openSync', 'readFileSync']) {
+  const original = fs[method];
+  fs[method] = (file, ...args) => {
+    if (file !== worklog) return original(file, ...args);
+    fs.appendFileSync(${JSON.stringify(marker)}, process.argv[2] + '\\n');
+    if (method === 'existsSync') return false;
+    throw Object.assign(new Error('EACCES: permission denied, ' + method + ' ' + file), { code: 'EACCES' });
+  };
+}
+require('node:module').syncBuiltinESMExports();
+`);
+
+  const checks = runCli(dir, ['--checks-only', '--no-checks'], preload);
+  const evidence = runCli(dir, ['--render-evidence', '--no-checks'], preload);
+  const denied = new Set(readFileSync(marker, 'utf8').trim().split('\n'));
+  assert.deepEqual(denied, new Set(['--checks-only', '--render-evidence']), 'both commands must encounter the denied worklog');
+  assert.deepEqual([checks.status, evidence.status], [EXIT_INVALID, EXIT_INVALID],
+    `Unreadable worklog: checks-only exited ${checks.status} and Evidence rendering exited ${evidence.status}. Both must exit 2.`);
+  for (const result of [checks, evidence]) {
+    assert.match(result.stderr, /worklog.*unreadable|unreadable.*worklog/i);
+    assert.match(result.stderr, /job_1203\.md/);
+    assert.equal(result.stdout, '');
+  }
+});
+
+test('a failed tester reuse comparison stays owed until valid fresh mutation receipts settle it', () => {
+  const { dir, base, head } = makeGitFixture('tester-recovery');
+  const log = join(dir, '.claude', 'worklog', 'job_1203.md');
+  mkdirSync(join(dir, '.claude', 'worklog'), { recursive: true });
+  const comparisonArgv = ['git', 'diff', '--quiet', base, 'HEAD'];
+  const focusedArgv = [process.execPath, '--test', 'scripts/lib/sample.test.mjs'];
+  const comparison = makeReceipt({ label: 'tester reuse', command: comparisonArgv, outcome: 'exit 1', head });
+  const differentlyLabeled = makeReceipt({
+    label: 'same comparison under another label', command: comparisonArgv, outcome: 'exit 1', head,
+    started: '2026-12-01T10:01:00.000Z', completed: '2026-12-01T10:01:01.000Z',
+  });
+  const baseline = makeReceipt({
+    label: 'fresh baseline', command: focusedArgv, head,
+    started: '2026-12-01T10:02:00.000Z', completed: '2026-12-01T10:02:01.000Z',
+  });
+  const red = makeReceipt({
+    label: 'fresh mutation red', command: focusedArgv, head, outcome: 'exit 1', tree: 'dirty', diff: '1c64a247be431efc',
+    started: '2026-12-01T10:03:00.000Z', completed: '2026-12-01T10:03:01.000Z',
+  });
+  const restored = makeReceipt({
+    label: 'fresh restored', command: focusedArgv, head,
+    started: '2026-12-01T10:04:00.000Z', completed: '2026-12-01T10:04:01.000Z',
+  });
+  const inspect = (lines, recovery) => {
+    writeFileSync(log, `${lines.join('\n')}\n`);
+    return runCli(dir, ['--checks-only', '--no-checks', '--format', 'json', ...recovery]);
+  };
+  const recovery = ['--tester-recovery', '{"comparison":1,"mutations":[[2,3,4]]}'];
+  const proof = [comparison, baseline, red, restored];
+  const assertFailures = (result, status, labels) => {
+    assert.equal(result.status, status, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).unresolvedFailures.map(({ label }) => label), labels);
+  };
+  assertFailures(inspect([comparison], recovery), 3, ['tester reuse']);
+  assertFailures(inspect(proof, []), 3, ['tester reuse']);
+  assertFailures(inspect([comparison, baseline, red.replace(`head=${head}`, `head=${base}`), restored], recovery), 3, ['tester reuse']);
+  assertFailures(inspect([comparison, baseline, red.replace(/tree=dirty diff=[0-9a-f]{16}$/, 'tree=clean diff=none'), restored], recovery), 3, ['tester reuse']);
+  assertFailures(inspect(
+    [comparison, differentlyLabeled, baseline, red, restored],
+    ['--tester-recovery', '{"comparison":2,"mutations":[[3,4,5]]}'],
+  ), 3, ['same comparison under another label']);
+  assertFailures(inspect(proof, recovery), 0, []);
+
+  const other = makeReceipt({ label: 'unrelated latest failure', command: ['node', 'other-check.mjs'], outcome: 'exit 1', head });
+  assertFailures(inspect([...proof, other], recovery), 3, ['unrelated latest failure']);
+
+  writeFileSync(log, `${proof.join('\n')}\n`);
+  const published = runCli(dir, ['--render-evidence', '--no-checks', ...recovery,
+    '--publish-receipt', '1', '--publish-receipt', '2', '--publish-receipt', '3', '--publish-receipt', '4',
+  ]);
+  assert.equal(published.status, 0, published.stderr);
+  assert.deepEqual(published.stdout.split('\n').filter((line) => /^- \d{4}-/.test(line)), proof);
+});
+
+test('rendered Evidence and Review Markdown retains mutation-red proof receipts, preserves authored slots, and passes assessReviewBody', () => {
+  const { dir, base, head } = makeGitFixture('markdown-publication');
+  const focusedArgv = ['node', '--test', 'scripts/lib/sample.test.mjs'];
+  const priorPass = makeReceipt({ label: 'prior baseline', command: focusedArgv, head: base });
+  const priorRed = makeReceipt({ label: 'prior mutation red', command: focusedArgv, outcome: 'exit 1', head: base, tree: 'dirty', diff: 'aaaa1111bbbb2222' });
+  const priorRestored = makeReceipt({ label: 'prior mutation restored', command: focusedArgv, head: base });
+  const lintPass = makeReceipt({ label: 'lint', head });
+  const scriptsPass = makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head });
+  const focusedPass = makeReceipt({ label: 'focused baseline', command: focusedArgv, head });
+  const mutationRed = makeReceipt({ label: 'mutation1 red', command: focusedArgv, outcome: 'exit 1', head, tree: 'dirty', diff: '1c64a247be431efc', rerunReason: 'Break the rule,  then restore it.' });
+  const mutationRestored = makeReceipt({ label: 'mutation1 restored', command: focusedArgv, head });
+  const unselected = makeReceipt({ label: 'private unselected probe', command: ['node', 'private-probe.mjs'], head });
+  const markup = makeReceipt({ label: '<!-- private label markup -->', command: ['node', 'markup-probe.mjs'], head });
+  const approved = [priorPass, priorRed, priorRestored, lintPass, scriptsPass, focusedPass, mutationRed, mutationRestored];
+
+  const findings = [
+    { file: 'scripts/lib/sample.test.mjs', line: 1, verdict: 'CONFIRMED', lens: 'constraint', summary: 'Private trace reached the renderer', failure_scenario: 'A verdict contains private text.' },
+    { file: 'scripts/lib/sample.test.mjs', line: 2, verdict: 'PLAUSIBLE', lens: 'evidence', summary: 'The focused receipt is absent', failure_scenario: 'A restored run was omitted.' },
+  ];
+  const attempt = writeValidReviewAttempt(dir, { base, head, primaryFindings: findings });
+  const reviewPath = join(attempt, 'primary', 'review.md');
+  const privateMarker = 'Traced primary path.';
+  const privateTrace = `${privateMarker}\nReview: tier=code rounds=9 raised=9 fixed=0 dismissed=0 deferred=9\nFailed: injected\n</details>`;
+  writeFileSync(reviewPath, readFileSync(reviewPath, 'utf8').replace(privateMarker, JSON.stringify(privateTrace).slice(1, -1)));
+  const log = join(dir, '.claude', 'worklog', 'job_1203.md');
+  writeFileSync(log, [
+    ...approved.slice(0, 7), '  reasons: private mutation diagnostics', approved[7], unselected, markup, '',
+  ].join('\n'));
+
+  const render = ['--render', '--codex-native-verified', '--fixed', '1', '--dismissed', '1', '--deferred', '0'];
+  // Observe the trial's existing publication path before supplying the new selection options.
+  const unfiltered = runFixtureCli(dir, render);
+  assert.ok(!unfiltered.stdout.includes(privateMarker), 'full renderer exposed the private verdict marker');
+
+  const selection = [9, 7, 6, 5, 4, 3, 2, 1].flatMap((line) => ['--publish-receipt', String(line)]);
+  const result = runFixtureCli(dir, [...render, ...selection]);
+  assert.equal(result.status, 0, result.stderr);
+  const publicOutput = result.stdout;
+  assert.deepEqual(publicOutput.split('\n').filter((line) => /^- \d{4}-/.test(line)), approved);
+  for (const marker of [privateMarker, 'Traced supplemental path.', 'th-primary-1', 'conv-agy-1',
+    'Inspect `git diff', '/tmp/child.jsonl', 'Failed: injected', 'rounds=9', 'reasons:', 'private mutation diagnostics',
+    'private unselected probe', 'private-probe.mjs', '<!-- private label markup -->']) {
+    assert.ok(!publicOutput.includes(marker), `public evidence exposed ${marker}`);
+  }
+  assert.match(publicOutput, /^Reviewed commit: [0-9a-f]+$/m);
+  assert.match(publicOutput, /^Passed: /m);
+  assert.match(publicOutput, /^Failed: none$/m);
+  assert.match(publicOutput, /^Untested: none$/m);
+  assert.match(publicOutput, /^Review: tier=code rounds=2 raised=2 fixed=1 dismissed=1 deferred=0$/m);
+  assert.match(publicOutput, /native-child verified by coordinator/);
+  assert.match(publicOutput, /Usage, attempt r1, Codex reviewer launcher turn:/);
+
+  const invalid = runFixtureCli(dir, [...render, ...selection, '--publish-receipt', '11']);
+  assert.equal(invalid.status, 2, invalid.stderr);
+  assert.equal(invalid.stdout, '');
+
+  const compose = (output) => {
+    const [evidence, review] = output.split('\n## Review\n');
+    return [
+      '## Summary\n\nTest change.\n\nCloses #1203',
+      '## Not done\n\nNothing',
+      '## Merge Danger\n\nUndo: easy because local.\nReach: narrow because local.',
+      evidence
+        .replace('\nPassed:', '\n- **Before:** The renderer quoted private content.\n  **After:** Selected evidence is readable.\n\nPassed:')
+        .replace('Carried from: none\n', [
+          '| Claim | Construction mode | Focused test | Discrimination proof | Result |',
+          '|---|---|---|---|---|',
+          '| Receipt privacy | strict-tdd | publication | mutation red and restored green | passed |',
+          `Carried from: ${base} -> ${HEAD_A} -> ${head}`,
+          'Changed paths: rebase range-diff all equal and no check-path overlap; commit on top changed fixture-notes.md.',
+          'Carried receipts: npm run lint',
+          '',
+        ].join('\n')),
+      `## Review\n${review.replace('</details>', [
+        '- Fixed: Private trace reached the renderer.',
+        '- Dismissed: The focused receipt is absent. Both receipt triplets are present.',
+        'Plan review: The selection boundary and recovery oracle were approved.',
+        '</details>',
+      ].join('\n'))}`,
+      '<details>\n\n<summary>Decision card</summary>\n\nPassed: Publication check.\nFailed: none\nUntested: none\n\n</details>',
+    ].join('\n\n');
+  };
+
+  const body = compose(publicOutput);
+  assert.match(body, /^- \*\*Before:\*\* The renderer quoted private content\.$/m);
+  assert.match(body, /^  \*\*After:\*\* Selected evidence is readable\.$/m);
+  assert.ok(body.includes('| Receipt privacy | strict-tdd | publication | mutation red and restored green | passed |'));
+  assert.ok(body.includes(`Carried from: ${base} -> ${HEAD_A} -> ${head}`));
+  assert.match(body, /^Changed paths: rebase range-diff all equal and no check-path overlap; commit on top changed fixture-notes\.md\.$/m);
+  assert.match(body, /^Carried receipts: npm run lint$/m);
+  assert.match(body, /^- Fixed: Private trace reached the renderer\.$/m);
+  assert.match(body, /^- Dismissed: The focused receipt is absent\. Both receipt triplets are present\.$/m);
+  assert.match(body, /^Plan review: The selection boundary and recovery oracle were approved\.$/m);
+  assert.ok(body.includes('<summary>Decision card</summary>\n\nPassed: Publication check.\nFailed: none\nUntested: none'));
+  assert.deepEqual(assessReviewBody(body, []).reasons, ['screenshot']);
+  assert.deepEqual(assessReviewBody(body, ['screenshot-1.png']).reasons, []);
+
+  const nonVisual = runFixtureCli(dir, [...render, ...selection, '--no-visual-change']);
+  assert.equal(nonVisual.status, 0, nonVisual.stderr);
+  const nonVisualBody = compose(nonVisual.stdout);
+  assert.deepEqual(assessReviewBody(nonVisualBody, []).reasons, []);
+  assert.deepEqual(assessReviewBody(nonVisualBody.replace('Failed: none', 'Failed: Unresolved focused failure.'), []).reasons, ['check']);
+});
+
+test('configured checks match exact argv and reject invalid policy', () => {
+  const { dir, git } = makeGitFixture('configured-checks');
+  git('rm', 'package.json');
+  git('commit', '-m', 'Remove package scripts');
+  const head = git('rev-parse', 'HEAD');
+  const argv = [process.execPath, '-e', '0', 'fixture-extra'];
+  execFileSync(process.execPath, [RUN_LOG, 'configured check', '--', ...argv], { cwd: dir, encoding: 'utf8' });
+  const worklog = join(dir, '.claude', 'worklog', 'job_1203.md');
+  const passingLog = readFileSync(worklog, 'utf8');
+
+  const inspect = (record) => runCli(dir, ['--checks-only', '--check', JSON.stringify(record)]);
+  const exact = inspect({ argv });
+  assert.equal(exact.status, EXIT_OK, exact.stderr);
+
+  assert.equal(inspect({ argv: [process.execPath, '-e', '0'] }).status, EXIT_OWED);
+  assert.equal(inspect({ argv, invalidated: true }).status, EXIT_OWED);
+
+  const featurePath = join(dir, 'scripts', 'lib', 'feature.mjs');
+  writeFileSync(featurePath, 'export const value = 2;\n');
+  assert.equal(inspect({ argv }).status, EXIT_OWED);
+  writeFileSync(featurePath, 'export const value = 1;\n');
+
+  for (const record of [{ argv: [] }, { argv: [process.execPath, 0] }, { argv, unexpected: true }]) {
+    assert.equal(inspect(record).status, EXIT_INVALID, JSON.stringify(record));
+  }
+  assert.equal(runCli(dir, ['--checks-only', '--check', '{']).status, EXIT_INVALID);
+  const check = ['--check', JSON.stringify({ argv })];
+  assert.equal(runCli(dir, ['--checks-only', ...check, ...check]).status, EXIT_INVALID);
+  assert.equal(runCli(dir, ['--checks-only']).status, EXIT_INVALID);
+  assert.equal(runCli(dir, ['--checks-only', '--no-checks', ...check]).status, EXIT_INVALID);
+  assert.equal(runCli(dir, ['--checks-only', '--no-checks']).status, EXIT_OK);
+
+  const later = new Date().toISOString();
+  const failure = makeReceipt({ label: 'configured failure', command: argv, outcome: 'exit 1', head, started: later, completed: later });
+  writeFileSync(worklog, passingLog + failure + '\n');
+  assert.equal(inspect({ argv }).status, EXIT_OWED);
+});
+
+test('configured carry binds the receipt to the current head and changed paths', () => {
+  const { dir, git, head: from } = makeGitFixture('configured-carry');
+  const argv = [process.execPath, '-e', '0', 'fixture-extra'];
+  execFileSync(process.execPath, [RUN_LOG, 'configured carry', '--', ...argv], { cwd: dir, encoding: 'utf8' });
+  const worklog = join(dir, '.claude', 'worklog', 'job_1203.md');
+  const passingLog = readFileSync(worklog, 'utf8');
+
+  writeFileSync(join(dir, 'fixture-notes.md'), '# Fixture notes\n');
+  writeFileSync(join(dir, 'fixture-log.txt'), 'Fixture log\n');
+  git('add', 'fixture-notes.md', 'fixture-log.txt');
+  git('commit', '-m', 'Add fixture notes and log');
+  const oldTop = git('rev-parse', 'HEAD');
+  const changedPaths = ['fixture-notes.md', 'fixture-log.txt'];
+  const inspect = (carry) => runCli(dir, ['--checks-only', '--check', JSON.stringify({ argv, carry })]);
+  const commitOnTop = inspect({ kind: 'commit-on-top', from, to: oldTop, changedPaths });
+  assert.equal(commitOnTop.status, EXIT_OK, commitOnTop.stderr);
+
+  git('checkout', 'main');
+  writeFileSync(join(dir, 'fixture-base.txt'), 'New base content\n');
+  git('add', 'fixture-base.txt');
+  git('commit', '-m', 'Advance the base');
+  git('branch', '-m', 'job/1203', 'fixture-old-lineage');
+  git('checkout', '-b', 'job/1203', from);
+  git('rebase', 'main');
+  const via = git('rev-parse', 'HEAD');
+  assert.equal(inspect({ kind: 'rebase', from, to: via }).status, EXIT_OK);
+  assert.equal(inspect({ kind: 'rebase', from, to: oldTop }).status, EXIT_OWED);
+
+  git('cherry-pick', oldTop);
+  const to = git('rev-parse', 'HEAD');
+  const rebaseThenCommit = { kind: 'rebase-then-commit', from, via, to, changedPaths };
+  assert.equal(inspect(rebaseThenCommit).status, EXIT_OK);
+  assert.equal(inspect({ ...rebaseThenCommit, changedPaths: ['fixture-notes.md'] }).status, EXIT_OWED);
+  // Both tips have the same feature, notes and log. The base file is the entire diff, so only ancestry can reject this via.
+  assert.equal(inspect({ ...rebaseThenCommit, via: oldTop, changedPaths: ['fixture-base.txt'] }).status, EXIT_OWED);
+
+  const later = new Date().toISOString();
+  const failure = makeReceipt({ label: 'configured carry failure', command: argv, outcome: 'exit 1', head: from, started: later, completed: later });
+  writeFileSync(worklog, passingLog + failure + '\n');
+  assert.equal(inspect(rebaseThenCommit).status, EXIT_OWED);
+});
+
+function checkArgs(checks) {
+  return checks.flatMap((record) => ['--check', JSON.stringify(record)]);
+}
+
+const FIXTURE_PUBLISH_ARGS = ['--publish-receipt', '1', '--publish-receipt', '2'];
+
+function runFixtureCli(cwd, args = [], preload = '') {
+  return runCli(cwd, [...checkArgs(FIXTURE_CHECKS), ...args], preload);
+}
+
+test('subprocess wire proof: exit codes 3/0/2, read-only index and object store, dirty-render refusal, and unresolved-failure hold', () => {
+  const { dir, head, base } = makeGitFixture('wire-proof');
+
+  // 1. Fresh worktree with no worklog: exit 3 (checks owed)
+  const fresh = runFixtureCli(dir, ['--checks-only']);
+  assert.equal(fresh.status, EXIT_OWED, fresh.stderr);
+  assert.match(fresh.stdout, /npm run lint: owed/i);
+  assert.match(fresh.stdout, /npm run test:scripts: owed/i);
+
+  // 2. Log real lint + test:scripts receipts via run-log.mjs
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'lint', '--', 'npm', 'run', 'lint'], { cwd: dir, encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'scripts', '--', 'npm', 'run', 'test:scripts'], { cwd: dir, encoding: 'utf8' }).status, 0);
+  assert.equal(runFixtureCli(dir, ['--checks-only']).status, EXIT_OK);
+
+  // Without review-pair artifacts, full check exits 3 and --render fails loudly with exit 3 and empty stdout
+  const reviewOwed = runFixtureCli(dir, []);
+  assert.equal(reviewOwed.status, EXIT_OWED, reviewOwed.stderr);
+  assert.match(reviewOwed.stdout, /review: owed/i);
+
+  const renderMissing = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS]);
+  assert.equal(renderMissing.status, EXIT_OWED);
+  assert.equal(renderMissing.stdout, '');
+  assert.match(renderMissing.stderr, /review/i);
+
+  // 3. Add valid review-pair artifacts -> Codex relay-valid stays owed (exit 3) until --codex-native-verified!
+  writeValidReviewAttempt(dir, { base, head });
+  const codexPending = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--no-visual-change']);
+  assert.equal(codexPending.status, EXIT_OWED);
+  assert.equal(codexPending.stdout, '');
+  assert.match(codexPending.stderr, /--codex-native-verified/);
+  const pendingText = runFixtureCli(dir, []);
+  assert.equal(pendingText.status, EXIT_OWED);
+  assert.ok(pendingText.stdout.includes(CODEX_NATIVE_CAVEAT));
+
+  const fullOk = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--no-visual-change', '--codex-native-verified']);
+  assert.equal(fullOk.status, EXIT_OK, fullOk.stderr);
+  assert.match(fullOk.stdout, /^## Evidence$/m);
+  assert.match(fullOk.stdout, /^no visual change$/m);
+  assert.match(fullOk.stdout, /^Review: tier=code rounds=2 raised=0 fixed=0 dismissed=0 deferred=0$/m);
+
+  const json1 = runFixtureCli(dir, ['--format', 'json', '--codex-native-verified']);
+  const json2 = runFixtureCli(dir, ['--format', 'json', '--codex-native-verified']);
+  assert.equal(json1.status, EXIT_OK);
+  assert.equal(json1.stdout, json2.stdout, 'repeated invocations must be deterministic');
+
+  // 4. Read-only guarantee: touch tracked file mtime and verify .git/index bytes + object count stay identical!
+  const featurePath = join(dir, 'scripts', 'lib', 'feature.mjs');
+  const future = new Date(Date.now() + 60_000);
+  utimesSync(featurePath, future, future);
+  const indexBefore = readFileSync(join(dir, '.git', 'index'));
+  const objectsBefore = execFileSync('git', ['count-objects'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(runFixtureCli(dir, ['--checks-only']).status, EXIT_OK);
+  assert.deepEqual(readFileSync(join(dir, '.git', 'index')), indexBefore, 'job-evidence must not rewrite .git/index');
+  assert.equal(execFileSync('git', ['count-objects'], { cwd: dir, encoding: 'utf8' }), objectsBefore);
+
+  // 5. Dirty working tree invalidates clean receipts (exit 3), still writes zero objects or index changes,
+  // and --allow-dirty --render is refused with exit 2 even when dirty receipts exist.
+  writeFileSync(featurePath, 'export const value = 2;\n');
+  const indexBeforeDirty = readFileSync(join(dir, '.git', 'index'));
+  const objectsBeforeDirty = execFileSync('git', ['count-objects'], { cwd: dir, encoding: 'utf8' });
+  const dirty = runFixtureCli(dir, ['--checks-only']);
+  assert.equal(dirty.status, EXIT_OWED);
+  assert.match(dirty.stdout, /dirty/i);
+  assert.deepEqual(readFileSync(join(dir, '.git', 'index')), indexBeforeDirty);
+  assert.equal(execFileSync('git', ['count-objects'], { cwd: dir, encoding: 'utf8' }), objectsBeforeDirty);
+
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'dirty lint', '--', 'npm', 'run', 'lint'], { cwd: dir, encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'dirty scripts', '--', 'npm', 'run', 'test:scripts'], { cwd: dir, encoding: 'utf8' }).status, 0);
+  assert.equal(runFixtureCli(dir, ['--checks-only', '--allow-dirty']).status, EXIT_OK);
+  const dirtyRender = runFixtureCli(dir, ['--allow-dirty', '--render']);
+  assert.equal(dirtyRender.status, EXIT_INVALID);
+  assert.match(dirtyRender.stderr, /clean tree/i);
+  // Default mode with --allow-dirty on a dirty tree refuses to combine dirty checks with clean review (exit 3)
+  assert.equal(runFixtureCli(dir, ['--allow-dirty']).status, EXIT_OWED);
+
+  // 6. Invalid arguments, duplicate --review-attempt, and corrupt worklog exit 2
+  assert.equal(runFixtureCli(dir, ['--bogus']).status, EXIT_INVALID);
+  assert.equal(runFixtureCli(dir, ['--review-attempt', 'r1', '--review-attempt', 'r1']).status, EXIT_INVALID);
+
+  const worklogPath = join(dir, '.claude', 'worklog', 'job_1203.md');
+  writeFileSync(worklogPath, `${readFileSync(worklogPath, 'utf8')}- 2026-12-01T10:00:00.000Z | broken | bad\n`);
+  const corrupt = runFixtureCli(dir, ['--checks-only']);
+  assert.equal(corrupt.status, EXIT_INVALID);
+  assert.match(corrupt.stderr, /malformed receipt/i);
+});
+
+const sha256 = (/** @type {string | Buffer} */ bytes) => createHash('sha256').update(bytes).digest('hex');
+
+function makeNativeProofFixture(name) {
+  const { dir, git, head, base } = makeGitFixture(name);
+  const attempt = 'r1';
+  const attemptDir = writeValidReviewAttempt(dir, { attempt, base, head });
+  const primaryDir = join(attemptDir, 'primary');
+  writeFileSync(join(dir, '.claude', 'worklog', 'job_1203.md'), [
+    makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head }),
+    makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], head }),
+  ].join('\n') + '\n');
+
+  const launcherThreadId = '019a0000-0000-7000-8000-000000000001';
+  const agentPath = '/root/reviewer';
+  const model = 'gpt-6.2-sol';
+  const eventsPath = join(primaryDir, 'events.jsonl');
+  const events = readFileSync(eventsPath, 'utf8')
+    .replace('th-primary-1', launcherThreadId)
+    .replace('/tmp/child.jsonl', agentPath);
+  writeFileSync(eventsPath, events);
+
+  const promptPath = join(primaryDir, 'prompt.md');
+  const prompt = `${readFileSync(promptPath, 'utf8')}Inspect failure A.\n`;
+  writeFileSync(promptPath, prompt);
+  const reviewPath = join(primaryDir, 'review.md');
+  const review = readFileSync(reviewPath);
+  const nativeProof = {
+    version: 1, attempt, physicalCwd: longRealpath(dir), launcherThreadId, childThreadId: '019a0000-0000-7000-8000-000000000002',
+    agentPath, role: 'reviewer', model, effort: 'high',
+    reviewSha256: sha256(review), promptSha256: sha256(prompt), eventsSha256: sha256(events),
+  };
+  const outcomePath = join(primaryDir, 'outcome.json');
+  const outcome = { ...JSON.parse(makeOutcome({ threadId: launcherThreadId })), model, nativeVerification: 'verified' };
+  const saveProof = (proof) => writeFileSync(outcomePath, JSON.stringify({ ...outcome, nativeProof: proof }));
+  saveProof(nativeProof);
+  return { dir, git, head, attemptDir, promptPath, prompt, eventsPath, events, reviewPath, review, nativeProof, saveProof };
+}
+
+test('subprocess wire proof: accepts bound Codex native proof and refuses corrupt proof', () => {
+  const { dir, reviewPath, review, nativeProof, saveProof } = makeNativeProofFixture('native-proof');
+  const bound = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS]);
+  const legacyArgs = ['--render', ...FIXTURE_PUBLISH_ARGS, '--codex-native-verified'];
+  writeFileSync(reviewPath, review.toString('utf8').replace('Traced primary path.', 'Traced a different path.'));
+  const refusals = [{ result: runFixtureCli(dir, legacyArgs), cause: /digest|sha-?256/i }];
+  writeFileSync(reviewPath, review);
+
+  for (const { proof, cause } of [
+    { proof: { ...nativeProof, launcherThreadId: '019a0000-0000-7000-8000-000000000003' }, cause: /launcher/i },
+    { proof: { ...nativeProof, version: 2 }, cause: /version/i },
+  ]) {
+    saveProof(proof);
+    refusals.push({ result: runFixtureCli(dir, legacyArgs), cause });
+    saveProof(nativeProof);
+  }
+
+  assert.equal(bound.status, EXIT_OK, bound.stderr);
+  for (const { result, cause } of refusals) {
+    assert.equal(result.status, EXIT_INVALID, result.stderr);
+    assert.match(result.stderr, /r1\/reviewer\b/);
+    assert.match(result.stderr, cause);
+  }
+});
+
+// new behaviour: the CLI verifies the saved named review against its exact input and reservation.
+test('subprocess wire proof: binds named Codex proof to its reservation, prompt and events', async (t) => {
+  const { dir, git, head, attemptDir, promptPath, prompt, eventsPath, events, nativeProof, saveProof } =
+    makeNativeProofFixture('named-proof-binding');
+  const runAttempt = (attempt = nativeProof.attempt, checkout = dir) =>
+    runFixtureCli(checkout, ['--render', ...FIXTURE_PUBLISH_ARGS, '--codex-native-verified', '--review-attempt', attempt]);
+  const original = runAttempt();
+  assert.equal(original.status, EXIT_OK, original.stderr);
+
+  await t.test('rejects a same-input bundle under another reservation', () => {
+    cpSync(attemptDir, join(attemptDir, '..', 'r2'), { recursive: true });
+    const refused = runAttempt('r2');
+    assert.equal(refused.status, EXIT_INVALID, 'a complete named review was credited to another attempt');
+    assert.match(refused.stderr, /r2\/reviewer\b.*invalid native Codex proof.*(?:attempt|reservation)/i);
+  });
+
+  await t.test('rejects the same named review bundle under the same reservation in another physical checkout', () => {
+    const copied = join(scratch, 'copied-named-codex-checkout');
+    cpSync(dir, copied, { recursive: true });
+    assert.notEqual(longRealpath(copied), nativeProof.physicalCwd);
+    assert.equal(git('-C', copied, 'rev-parse', 'HEAD'), head);
+    assert.equal(git('-C', copied, 'status', '--porcelain'), '', 'the copied checkout must be clean');
+    const refused = runAttempt(nativeProof.attempt, copied);
+    assert.equal(refused.status, EXIT_INVALID, 'the named review was credited to a different physical checkout');
+    assert.match(refused.stderr, /r1\/reviewer\b.*invalid native Codex proof.*checkout/i);
+  });
+
+  for (const { label, path, originalBytes, changedBytes, filename } of [
+    { label: 'frozen prompt', path: promptPath, originalBytes: prompt,
+      changedBytes: prompt.replace('failure A.', 'failure B.'), filename: /prompt\.md/i },
+    { label: 'event stream', path: eventsPath, originalBytes: events,
+      changedBytes: events.replace('"input_tokens":1000', '"input_tokens":1001'), filename: /events\.jsonl/i },
+  ]) {
+    await t.test(`rejects a changed ${label} with the original proof digest`, () => {
+      writeFileSync(path, changedBytes);
+      const refused = runAttempt();
+      writeFileSync(path, originalBytes);
+      assert.equal(refused.status, EXIT_INVALID, `the named review was accepted with a changed ${label}`);
+      assert.match(refused.stderr, /r1\/reviewer\b.*invalid native Codex proof/i);
+      assert.match(refused.stderr, filename);
+    });
+  }
+
+  for (const { field, cause } of [
+    { field: 'attempt', cause: /attempt|reservation/i },
+    { field: 'physicalCwd', cause: /physicalCwd|checkout/i },
+    { field: 'promptSha256', cause: /prompt/i },
+    { field: 'eventsSha256', cause: /events/i },
+  ]) {
+    await t.test(`rejects a named proof missing ${field}`, () => {
+      saveProof({ ...nativeProof, [field]: undefined });
+      const refused = runAttempt();
+      saveProof(nativeProof);
+      assert.equal(refused.status, EXIT_INVALID, `a named review was accepted without ${field}`);
+      assert.match(refused.stderr, /r1\/reviewer\b.*invalid native Codex proof/i);
+      assert.match(refused.stderr, cause);
+    });
+  }
+});
+
+// new behaviour: the CLI verifies standalone review evidence and reports a recorded native refusal.
+test('subprocess wire proof: checks exact standalone Codex review attempt', async (t) => {
+  const { dir, git, head, base } = makeGitFixture('direct-codex-proof');
+  const attempt = 'r1';
+  const transplantedAttempt = 'r2';
+  const attemptDir = writeValidReviewAttempt(dir, { attempt, base, head });
+  writeFileSync(join(dir, '.claude', 'worklog', 'job_1203.md'), [
+    makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head }),
+    makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], head }),
+  ].join('\n') + '\n');
+
+  const primaryDir = join(attemptDir, 'primary');
+  const threadId = '01a2310c-04e8-7000-8000-000000000005'; // 1,796,119,201,000 ms
+  const role = 'reviewer';
+  const model = 'gpt-6.2-sol';
+  const effort = 'high';
+  const transport = 'herdr-direct';
+  const review = `{"findings":[],"dismissed":[],"failure_trace":"Traced direct primary path."}\n\n${DONE}`;
+  const startupWarning = 'ordinary startup warning';
+  /** @type {{ type: string, [field: string]: unknown }[]} */
+  const eventRows = [
+    { type: 'thread.started', thread_id: threadId },
+    { type: 'item.completed', item: { id: 'item_0', type: 'error', message: startupWarning } },
+    { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: review } },
+    { type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 200 } },
+  ];
+  const events = eventRows.map((event) => JSON.stringify(event)).join('\n') + '\n';
+  const terminalIdentity = {
+    address: 't2', parent: 't1', name: 'reviewer-r1', created_ms: 1_796_119_200_000,
+    cwd: longRealpath(dir), labels: { 'fabraik.review-attempt': attempt },
+  };
+  const start = { ...terminalIdentity, state: 'live', finished_ms: null, reason: null, exit_code: null, signal: null };
+  const finish = {
+    ...terminalIdentity, state: 'finished', finished_ms: terminalIdentity.created_ms + 5_000,
+    reason: 'exited', exit_code: 0, signal: null,
+  };
+  const terminal = JSON.stringify({ start, finish });
+  const prompt = readFileSync(join(primaryDir, 'prompt.md'), 'utf8');
+  const reviewPath = join(primaryDir, 'review.md');
+  const eventsPath = join(primaryDir, 'events.jsonl');
+  const terminalPath = join(primaryDir, 'terminal.json');
+  const outcomePath = join(primaryDir, 'outcome.json');
+  writeFileSync(reviewPath, review);
+  writeFileSync(eventsPath, events);
+  writeFileSync(terminalPath, terminal);
+  const nativeProof = {
+    version: 2, transport, attempt, threadId, role, model, effort,
+    reviewSha256: sha256(review), promptSha256: sha256(prompt),
+    eventsSha256: sha256(events), terminalSha256: sha256(terminal),
+  };
+  const outcome = {
+    ...JSON.parse(makeOutcome({ seat: role, threadId })), model, effort, transport, nativeVerification: 'verified',
+    launchedAt: new Date(start.created_ms).toISOString(), exitedAt: new Date(finish.finished_ms).toISOString(),
+  };
+  const writeProof = (proofChanges = {}, outcomeChanges = {}) => writeFileSync(outcomePath, JSON.stringify({
+    ...outcome, ...outcomeChanges, nativeProof: { ...nativeProof, ...proofChanges },
+  }));
+  writeProof();
+  cpSync(attemptDir, join(attemptDir, '..', transplantedAttempt), { recursive: true });
+
+  const args = ['--format', 'json', '--review-attempt', attempt];
+  const accepted = runFixtureCli(dir, args);
+  assert.equal(accepted.status, EXIT_OK, accepted.stderr);
+  const { review: acceptedReview } = JSON.parse(accepted.stdout);
+  assert.equal(acceptedReview.codexNativeVerificationPending, false);
+  const seatAttribution = (seats) => seats.map(({ attempt, seat, runtime, verificationState, threadId }) => (
+    { attempt, seat, runtime, verificationState, threadId }
+  ));
+  const originalSeats = [
+    { attempt, seat: role, runtime: 'codex', verificationState: 'valid', threadId },
+    { attempt, seat: 'reviewer-supplemental', runtime: 'antigravity', verificationState: 'valid', threadId: 'conv-agy-1' },
+  ];
+  assert.deepEqual(seatAttribution(acceptedReview.seats), originalSeats);
+
+  await t.test('accepts an in-turn reconnect notice followed by successful completion', () => {
+    const recoveredEvents = eventRows.toSpliced(3, 0, { type: 'error', message: 'Reconnecting... 1/5' })
+      .map((event) => JSON.stringify(event)).join('\n') + '\n';
+    writeFileSync(eventsPath, recoveredEvents);
+    writeProof({ eventsSha256: sha256(recoveredEvents) });
+    try {
+      const recovered = runFixtureCli(dir, args);
+      assert.equal(recovered.status, EXIT_OK, recovered.stderr);
+      assert.deepEqual(JSON.parse(recovered.stdout).review.seats, acceptedReview.seats);
+    } finally {
+      writeFileSync(eventsPath, events);
+      writeProof();
+    }
+  });
+
+  const malformedEvents = Buffer.from(events);
+  malformedEvents[malformedEvents.indexOf(startupWarning)] = 0xff;
+  const reroutedEvents = eventRows.toSpliced(3, 0, {
+    type: 'item.completed',
+    item: { id: 'item_1', type: 'error', message: `model rerouted: ${model} -> gpt-6.2-astra (HighRiskCyberActivity)` },
+  }).map((event) => JSON.stringify(event)).join('\n') + '\n';
+  const failedEvents = eventRows.toSpliced(-1, 1, { type: 'turn.failed', error: { message: 'Synthetic turn failure' } })
+    .map((event) => JSON.stringify(event)).join('\n') + '\n';
+  for (const { label, path, original, changed, digest, cause } of [
+    { label: 'different final message', path: reviewPath, original: review,
+      changed: review.replace('Traced direct primary path.', 'Independently forged review trace.'),
+      digest: 'reviewSha256', cause: /final standalone message differs from review\.md/i },
+    { label: 'nonzero terminal exit', path: terminalPath, original: terminal,
+      changed: JSON.stringify({ start, finish: { ...finish, exit_code: 1 } }),
+      digest: 'terminalSha256', cause: /terminal\.json does not show the same terminal exiting successfully/i },
+    { label: 'terminal completion before creation', path: terminalPath, original: terminal,
+      changed: JSON.stringify({ start, finish: { ...finish, finished_ms: start.created_ms - 1 } }),
+      digest: 'terminalSha256', cause: /terminal\.json/i },
+    { label: 'missing terminal completion time', path: terminalPath, original: terminal,
+      changed: JSON.stringify({ start, finish: { ...finish, finished_ms: undefined } }),
+      digest: 'terminalSha256', cause: /terminal\.json/i },
+    { label: 'invalid UTF-8 inside an event message', path: eventsPath, original: events,
+      changed: malformedEvents, digest: 'eventsSha256', cause: /events.*(?:UTF-?8|JSON Lines)/i },
+    { label: 'typed model reroute notice', path: eventsPath, original: events,
+      changed: reroutedEvents, digest: 'eventsSha256', cause: /rerout/i },
+    { label: 'failed turn', path: eventsPath, original: events,
+      changed: failedEvents, digest: 'eventsSha256', cause: /failed|successful standalone turn/i },
+  ]) {
+    await t.test(`rejects ${label}`, () => {
+      writeFileSync(path, changed);
+      writeProof({ [digest]: sha256(changed) });
+      const refused = runFixtureCli(dir, args);
+      writeFileSync(path, original);
+      writeProof();
+      assert.equal(refused.status, EXIT_INVALID, `the standalone review was accepted with ${label}`);
+      assert.match(refused.stderr, /r1\/reviewer\b.*invalid standalone Codex proof/i);
+      assert.match(refused.stderr, cause);
+    });
+  }
+
+  await t.test('rejects a native thread created outside the exact terminal interval', () => {
+    const outsideThread = '01a2310c-4f20-7000-8000-000000000005'; // 1,796,119,220,000 ms
+    const outsideEvents = events.replace(threadId, outsideThread);
+    writeFileSync(eventsPath, outsideEvents);
+    writeProof({ threadId: outsideThread, eventsSha256: sha256(outsideEvents) }, { threadId: outsideThread });
+    try {
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'the standalone review accepted a thread created outside its terminal interval');
+      assert.match(refused.stderr, /r1\/reviewer\b.*thread.*(?:interval|terminal)/i);
+    } finally {
+      writeFileSync(eventsPath, events);
+      writeProof();
+    }
+  });
+
+  for (const field of ['transport', 'effort']) {
+    await t.test(`rejects missing outer standalone ${field}`, () => {
+      writeProof({}, { [field]: undefined });
+      try {
+        const refused = runFixtureCli(dir, args);
+        assert.equal(refused.status, EXIT_INVALID, `the standalone review accepted missing outer ${field}`);
+        assert.match(refused.stderr, new RegExp(`r1/reviewer\\b.*${field}`, 'i'));
+      } finally {
+        writeProof();
+      }
+    });
+  }
+
+  await t.test('rejects a supplemental version-2 bundle without the outer transport', () => {
+    const seat = 'reviewer-supplemental';
+    const supplementalDir = join(attemptDir, 'supplemental');
+    const supplementalPrompt = readFileSync(join(supplementalDir, 'prompt.md'));
+    const supplementalThread = '01a2310c-04e8-7000-8000-000000000006';
+    const supplementalEvents = events.replace(threadId, supplementalThread);
+    const supplementalIdentity = { address: 't4', name: 'reviewer-supplemental-r1' };
+    const supplementalTerminal = JSON.stringify({ start: { ...start, ...supplementalIdentity },
+      finish: { ...finish, ...supplementalIdentity } });
+    const artifacts = {
+      'review.md': review, 'events.jsonl': supplementalEvents, 'terminal.json': supplementalTerminal,
+      'outcome.json': JSON.stringify({ ...outcome, seat, threadId: supplementalThread, transport: undefined,
+        nativeProof: { ...nativeProof, role: seat, threadId: supplementalThread, promptSha256: sha256(supplementalPrompt),
+          eventsSha256: sha256(supplementalEvents), terminalSha256: sha256(supplementalTerminal) } }),
+    };
+    const previous = Object.keys(artifacts).map((file) => ({
+      path: join(supplementalDir, file), bytes: file === 'terminal.json' ? null : readFileSync(join(supplementalDir, file)),
+    }));
+    try {
+      for (const [file, bytes] of Object.entries(artifacts)) writeFileSync(join(supplementalDir, file), bytes);
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'the supplemental reviewer received standalone credit without an outer transport');
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b.*(?:transport|primary|role|seat)/i);
+    } finally {
+      for (const { path, bytes } of previous) {
+        if (bytes === null) rmSync(path, { force: true });
+        else writeFileSync(path, bytes);
+      }
+    }
+  });
+
+  await t.test('rejects a copied standalone reservation', () => {
+    const refused = runFixtureCli(dir, ['--format', 'json', '--review-attempt', transplantedAttempt]);
+    assert.equal(refused.status, EXIT_INVALID, refused.stderr);
+    assert.match(refused.stderr, /r2\/reviewer\b.*\b(?:attempt|reservation)\b.*\b(?:mismatch|does not match)\b/i);
+  });
+
+  await t.test('rejects a complete standalone bundle at another physical checkout', () => {
+    const copied = join(scratch, 'copied-direct-codex-checkout');
+    cpSync(dir, copied, { recursive: true });
+    assert.equal(git('-C', copied, 'rev-parse', 'HEAD'), head);
+    assert.equal(git('-C', copied, 'status', '--porcelain'), '', 'the copied checkout must be clean');
+    const refused = runFixtureCli(copied, args);
+    assert.equal(refused.status, EXIT_INVALID, 'the standalone review was credited to a different physical checkout');
+    assert.match(refused.stderr, /r1\/reviewer\b.*invalid standalone Codex proof.*(?:terminal|checkout)/i);
+  });
+
+  await t.test('keeps foreign saved standalone artifacts unopened', { skip: process.platform !== 'linux' }, async (t) => {
+    const observerDir = mkdtempSync(join(scratch, 'observe-standalone-'));
+    const preload = join(observerDir, 'observe.cjs');
+    const marker = join(observerDir, 'opened');
+    const files = [
+      { file: 'prompt.md', bytes: prompt, status: EXIT_INVALID },
+      { file: 'review.md', bytes: review, status: EXIT_INVALID },
+      { file: 'events.jsonl', bytes: events, status: EXIT_INVALID },
+      { file: 'result.json', bytes: JSON.stringify({ marker: 'synthetic unused standalone result' }), status: EXIT_OK },
+      { file: 'terminal.json', bytes: terminal, status: EXIT_INVALID },
+    ].map((fixture) => {
+      const foreignPath = join(observerDir, `foreign-${fixture.file}`);
+      writeFileSync(foreignPath, fixture.bytes);
+      return { ...fixture, path: join(primaryDir, fixture.file), foreignPath: realpathSync(foreignPath) };
+    });
+    const targets = Object.fromEntries(files.flatMap(({ path, foreignPath }) => [[path, foreignPath], [foreignPath, foreignPath]]));
+    writeFileSync(marker, '');
+    writeFileSync(preload, `
+const fs = require('node:fs');
+const targets = ${JSON.stringify(targets)};
+for (const method of ['openSync', 'readFileSync']) {
+  const original = fs[method];
+  fs[method] = (file, ...args) => {
+    const result = original(file, ...args);
+    if (Object.hasOwn(targets, file) && fs.realpathSync(file) === targets[file]) {
+      fs.appendFileSync(${JSON.stringify(marker)}, method + ' ' + targets[file] + '\\n');
+    }
+    return result;
+  };
+}
+require('node:module').syncBuiltinESMExports();
+`);
+    const control = spawnSync(process.execPath, ['--require', preload, '-e',
+      'process.stdout.write(JSON.stringify(process.argv.slice(1).map(path => require("node:fs").readFileSync(path, "utf8"))))',
+      ...files.map(({ foreignPath }) => foreignPath)],
+      { cwd: dir, encoding: 'utf8' });
+    assert.equal(control.status, 0, control.stderr);
+    assert.deepEqual(JSON.parse(control.stdout), files.map(({ bytes }) => bytes));
+    const reads = readFileSync(marker, 'utf8').trim().split('\n').filter((entry) => entry.startsWith('readFileSync '));
+    assert.deepEqual(reads, files.map(({ foreignPath }) => `readFileSync ${foreignPath}`));
+    writeFileSync(marker, '');
+
+    for (const { file, path, foreignPath, bytes, status } of files) {
+      const title = file === 'terminal.json' ? 'refuses a linked terminal witness without opening its foreign file'
+        : `${status === EXIT_INVALID ? 'refuses' : 'ignores'} linked ${file} without opening its foreign file`;
+      await t.test(title, () => {
+        const unusedResult = file === 'result.json';
+        if (unusedResult) writeFileSync(path, bytes);
+        try {
+          const unlinked = runFixtureCli(dir, args, preload);
+          assert.equal(unlinked.status, EXIT_OK, unlinked.stderr);
+          assert.equal(readFileSync(marker, 'utf8'), '', `the unlinked ${file} must keep foreign files unopened`);
+          rmSync(path);
+          symlinkSync(foreignPath, path);
+          const linked = runFixtureCli(dir, args, preload);
+          assert.deepEqual({ status: linked.status, opens: readFileSync(marker, 'utf8') }, { status, opens: '' },
+            `the CLI must ${status === EXIT_INVALID ? 'refuse' : 'ignore'} linked ${file} without opening or reading its target`);
+          if (unusedResult) assert.deepEqual(JSON.parse(linked.stdout).review.seats, acceptedReview.seats);
+          if (file === 'terminal.json') assert.match(linked.stderr, /r1\/reviewer\b.*invalid standalone Codex proof.*terminal\.json/i);
+        } finally {
+          rmSync(path, { force: true });
+          if (!unusedResult) writeFileSync(path, bytes);
+          writeFileSync(marker, '');
+        }
+      });
+    }
+
+    await t.test('keeps the valid supplemental seat when a primary-only retry replaces linked primary artifacts', async (t) => {
+      const retry = transplantedAttempt;
+      const retryDir = join(attemptDir, '..', retry);
+      const retryPrimary = join(retryDir, 'primary');
+      rmSync(join(retryDir, 'supplemental'), { recursive: true });
+      const retryThreadId = '01a2310c-2bf8-7000-8000-000000000007'; // 1,796,119,211,000 ms
+      const retryEvents = events.replace(threadId, retryThreadId);
+      const retryIdentity = { address: 't3', name: 'reviewer-r2', created_ms: start.created_ms + 10_000,
+        labels: { 'fabraik.review-attempt': retry } };
+      const retryFinish = { ...finish, ...retryIdentity, finished_ms: finish.finished_ms + 10_000 };
+      const retryTerminal = JSON.stringify({ start: { ...start, ...retryIdentity }, finish: retryFinish });
+      writeFileSync(join(retryPrimary, 'events.jsonl'), retryEvents);
+      writeFileSync(join(retryPrimary, 'terminal.json'), retryTerminal);
+      writeFileSync(join(retryPrimary, 'outcome.json'), JSON.stringify({ ...outcome, threadId: retryThreadId,
+        launchedAt: new Date(retryIdentity.created_ms).toISOString(), exitedAt: new Date(retryFinish.finished_ms).toISOString(),
+        nativeProof: { ...nativeProof, attempt: retry, threadId: retryThreadId,
+          eventsSha256: sha256(retryEvents), terminalSha256: sha256(retryTerminal) } }));
+      const retryArgs = ['--review-attempt', retry];
+      const retryOnly = runFixtureCli(dir, ['--format', 'json', ...retryArgs], preload);
+      assert.equal(retryOnly.status, EXIT_OWED, retryOnly.stderr);
+      const retrySeat = { ...originalSeats[0], attempt: retry, threadId: retryThreadId };
+      assert.deepEqual(seatAttribution(JSON.parse(retryOnly.stdout).review.seats), [retrySeat]);
+
+      for (const names of [['review.md', 'events.jsonl'], ['prompt.md']]) {
+        await t.test(`replaces the primary with linked ${names.join(' and ')}`, () => {
+          const linkedPrimary = files.filter(({ file }) => names.includes(file));
+          try {
+            for (const { path, foreignPath } of linkedPrimary) {
+              rmSync(path);
+              symlinkSync(foreignPath, path);
+            }
+            const refused = runFixtureCli(dir, args, preload);
+            assert.equal(readFileSync(marker, 'utf8'), '', 'selecting the original attempt must keep foreign files unopened');
+            assert.equal(refused.status, EXIT_INVALID, 'the original linked primary cannot satisfy the review on its own');
+            const selected = runFixtureCli(dir, [...args, ...retryArgs], preload);
+            assert.equal(readFileSync(marker, 'utf8'), '', 'selecting both attempts must keep foreign files unopened');
+            assert.equal(selected.status, EXIT_OK, selected.stderr);
+            assert.deepEqual(seatAttribution(JSON.parse(selected.stdout).review.seats), [retrySeat, originalSeats[1]]);
+          } finally {
+            for (const { path, bytes } of linkedPrimary) {
+              rmSync(path, { force: true });
+              writeFileSync(path, bytes);
+            }
+            writeFileSync(marker, '');
+          }
+        });
+      }
+    });
+  });
+
+  await t.test('reports a standalone native refusal without published review artifacts', () => {
+    const cause = 'the standalone turn did not use the requested model and effort';
+    for (const path of [reviewPath, eventsPath, terminalPath]) rmSync(path);
+    writeFileSync(outcomePath, JSON.stringify({
+      ...outcome, transport: 'herdr-direct', exitCode: 0, nativeVerification: 'refused', valid: false, cause,
+    }));
+
+    const refused = runFixtureCli(dir, args);
+    assert.equal(refused.status, EXIT_INVALID, refused.stderr);
+    assert.doesNotMatch(refused.stdout + refused.stderr, /outage/i);
+    assert.ok(refused.stderr.includes(cause), `the standalone refusal cause must be reported: ${refused.stderr}`);
+  });
+});
+
+// new behaviour: an incomplete fresh receipt cannot take the manual legacy route.
+test('subprocess wire proof: missing native verification proof cannot become legacy', () => {
+  const { dir, saveProof } = makeNativeProofFixture('missing-native-proof');
+  const bound = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS]);
+  assert.equal(bound.status, EXIT_OK, bound.stderr);
+
+  saveProof(undefined);
+  const refused = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--codex-native-verified']);
+  assert.equal(refused.status, EXIT_INVALID, 'a declared verified receipt with no proof must be refused');
+  assert.match(refused.stderr, /missing.*native.*proof|native.*proof.*missing/i);
+});
+
+// new behaviour: rejecting an invalid native identity does not establish provider unavailability.
+test('subprocess wire proof: native refusal does not evidence provider outage', () => {
+  const { dir, head, base } = makeGitFixture('native-refusal');
+  const supplemental = join(writeValidReviewAttempt(dir, { base, head }), 'supplemental');
+  const seat = 'reviewer-supplemental';
+  const threadId = '019a0000-0000-7000-8000-000000000004';
+  const cause = 'the native child metadata names the wrong role';
+  writeFileSync(join(supplemental, 'events.jsonl'), [
+    JSON.stringify({ type: 'thread.started', thread_id: threadId }),
+    JSON.stringify({ type: 'item.completed', item: { type: 'agent_message',
+      text: `Named Codex seat completed: ${seat} (/root/reviewer_supplemental)` } }),
+  ].join('\n') + '\n');
+  writeFileSync(join(supplemental, 'outcome.json'), JSON.stringify({
+    ...JSON.parse(makeOutcome({ seat, threadId, valid: false, cause })), nativeVerification: 'refused',
+  }));
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--codex-native-verified']);
+  assert.equal(result.status, EXIT_OWED, result.stderr);
+  const { review } = JSON.parse(result.stdout);
+  assert.equal(review.status, 'owed');
+  assert.equal(review.evidencedSupplementalOutage, null);
+  assert.equal(review.seats.length, 1);
+  assert.equal(review.seats[0].seat, 'reviewer');
+});
+
+// new behaviour: the reader preserves the runner's privacy boundary when it revalidates a saved failure.
+test('subprocess wire proof: Codex launcher failure keeps its private diagnostic private', () => {
+  const { dir, head, base } = makeGitFixture('private-launcher-diagnostic');
+  const primary = join(writeValidReviewAttempt(dir, { base, head }), 'primary');
+  const outcomePath = join(primary, 'outcome.json');
+  const recordedCause = 'the launcher reported: Named Codex seat failed (see private launcher events)';
+  const marker = 'synthetic-private-launcher-diagnostic';
+  const eventsPath = join(primary, 'events.jsonl');
+  const failedEvent = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message',
+    text: `Named Codex seat failed: reviewer: ${marker}` } });
+  writeFileSync(eventsPath, `${readFileSync(eventsPath, 'utf8')}${failedEvent}\n`);
+  writeFileSync(outcomePath, JSON.stringify({
+    ...JSON.parse(readFileSync(outcomePath, 'utf8')), valid: false, cause: recordedCause, nativeVerification: 'not-run',
+  }));
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--codex-native-verified']);
+  assert.equal(result.status, EXIT_INVALID, result.stderr);
+  assert.ok(!(result.stdout + result.stderr).includes(marker), 'private diagnostic appeared in command output');
+  assert.match(result.stderr, /Named Codex seat failed \(see private launcher events\)/);
+});
+
+// new behaviour: an Antigravity primary verdict cannot attest to a Claude Code outage.
+test('subprocess wire proof: Antigravity primary requires a manual Claude Code outage declaration', () => {
+  const model = 'claude-opus-5-5-high';
+  const { dir, head, base } = makeGitFixture('antigravity-primary-without-outage', {
+    reviewSettings: {
+      claudeReviewFallback: { runtime: 'antigravity', model },
+      supplementalReviewer: { runtime: 'antigravity' },
+    },
+  });
+  const primary = join(writeValidReviewAttempt(dir, { base, head }), 'primary');
+  const threadId = 'conv-agy-primary';
+  const response = readFileSync(join(primary, 'review.md'), 'utf8');
+  writeFileSync(join(primary, 'events.jsonl'), [
+    JSON.stringify({ event: 'init', conversation_id: threadId }),
+    JSON.stringify({ event: 'result', result: { conversation_id: threadId, status: 'SUCCESS', response } }),
+  ].join('\n') + '\n');
+  writeFileSync(join(primary, 'outcome.json'), JSON.stringify({
+    ...JSON.parse(makeOutcome({ runtime: 'antigravity', threadId })), model,
+  }));
+  writeFileSync(join(dir, '.claude', 'worklog', 'job_1203.md'), [
+    makeReceipt({ label: 'lint', command: ['npm', 'run', 'lint'], head }),
+    makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], head }),
+  ].join('\n') + '\n');
+
+  const result = runFixtureCli(dir, ['--format', 'json']);
+  const rendered = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS]);
+  assert.ok(result.stdout, result.stderr);
+  const { checks, review, rendered: jsonRendered } = JSON.parse(result.stdout);
+  assert.deepEqual(checks.map(({ status }) => status), ['reusable', 'reusable']);
+  assert.deepEqual({
+    statusExit: result.status, reviewStatus: review.status, reviewLine: review.reviewLine,
+    jsonRenderSuppressed: jsonRendered === null, renderExit: rendered.status, renderEmpty: rendered.stdout === '',
+  }, {
+    statusExit: EXIT_OWED, reviewStatus: 'owed', reviewLine: null,
+    jsonRenderSuppressed: true, renderExit: EXIT_OWED, renderEmpty: true,
+  }, 'a successful Antigravity primary verdict without an outage declaration must leave review evidence owed');
+  assert.match(review.reason, /manual(?:ly)?/i);
+  assert.match(review.reason, /Primary review fallback:/);
+  assert.match(review.reason, /Claude Code/i);
+  assert.ok(rendered.stderr.includes(review.reason), rendered.stderr);
+});
+
+test('subprocess wire proof: paired seat enforcement from fetched main, outage single-primary, ambiguous-attempt refusal, single-seat retry, explicit additional check, greptile rounds, and unresolved failure', () => {
+  const { dir, git, head: initialHead, base } = makeGitFixture('paired-and-greptile', { greptile: true });
+  // Job branch removes crossFamilyReview from its working copy: fetched origin/main MUST still enforce paired review!
+  writeFileSync(join(dir, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, greptile: true, herdr: false }, null, 2));
+  git('add', '.agents/factory-settings.json');
+  git('commit', '-m', 'remove crossFamilyReview on job branch');
+  const head = git('rev-parse', 'HEAD');
+  assert.notEqual(head, initialHead);
+
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'lint', '--', 'npm', 'run', 'lint'], { cwd: dir, encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'scripts', '--', 'npm', 'run', 'test:scripts'], { cwd: dir, encoding: 'utf8' }).status, 0);
+
+  assert.equal(runFixtureCli(dir, ['--checks-only']).status, EXIT_OK);
+  const additionalCheck = { argv: ['npm', 'run', 'lint:docs'] };
+  const extraArgs = ['--checks-only', ...checkArgs([additionalCheck])];
+  const extraOwed = runFixtureCli(dir, extraArgs);
+  assert.equal(extraOwed.status, EXIT_OWED);
+  assert.match(extraOwed.stdout, /npm run lint:docs: owed/i);
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'docs', '--', ...additionalCheck.argv], { cwd: dir, encoding: 'utf8' }).status, 0);
+  assert.equal(runFixtureCli(dir, extraArgs).status, EXIT_OK);
+
+  // Supplemental-only attempt CANNOT satisfy code/sign-off tier (exit 3)
+  writeValidReviewAttempt(dir, { base, head, attempt: 's1', seats: ['supplemental'] });
+  const suppOnly = runFixtureCli(dir, ['--review-attempt', 's1', '--codex-native-verified']);
+  assert.equal(suppOnly.status, EXIT_OWED);
+  assert.match(suppOnly.stdout, /missing required primary/i);
+
+  // Primary-only attempt on fetched-main authorized dual-runtime repo is STILL owed even though job removed crossFamilyReview!
+  writeValidReviewAttempt(dir, { base, head, attempt: 'p1', seats: ['primary'] });
+  const primOnly = runFixtureCli(dir, ['--review-attempt', 'p1', '--codex-native-verified']);
+  assert.equal(primOnly.status, EXIT_OWED);
+  assert.match(primOnly.stdout, /missing required reviewer-supplemental/i);
+
+  // Paired attempt where primary succeeded and supplemental had a readable provider outage:
+  // status/JSON exposes the validated primary + evidenced outage as owed (exit 3) and refuses --render;
+  // a corrupt supplemental outcome.json ('{') fails loudly with exit 2!
+  rmSync(join(dir, '.claude', 'worklog', 'job/1203-cross-review'), { recursive: true, force: true });
+  writeValidReviewAttempt(dir, { base, head, attempt: 'r1', seats: ['primary', 'supplemental'], supplementalError: true });
+  const outageJson = runFixtureCli(dir, ['--format', 'json', '--codex-native-verified']);
+  assert.equal(outageJson.status, EXIT_OWED, outageJson.stderr);
+  const outageData = JSON.parse(outageJson.stdout);
+  assert.equal(outageData.review.status, 'owed');
+  assert.equal(outageData.review.seats.length, 1);
+  assert.match(outageData.review.evidencedSupplementalOutage ?? '', /quota exceeded/);
+  assert.equal(runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--codex-native-verified']).status, EXIT_OWED);
+
+  // Corrupt supplemental outcome.json OR truncated result.json with outcome valid:true MUST fail loudly with exit 2
+  const suppOutcomePath = join(dir, '.claude', 'worklog', 'job/1203-cross-review', 'r1', 'supplemental', 'outcome.json');
+  const savedOutageOutcome = readFileSync(suppOutcomePath, 'utf8');
+  writeFileSync(suppOutcomePath, '{');
+  const corruptSupp = runFixtureCli(dir, ['--codex-native-verified']);
+  assert.equal(corruptSupp.status, EXIT_INVALID);
+  assert.match(corruptSupp.stderr, /outcome\.json is not valid JSON/);
+  writeFileSync(suppOutcomePath, makeOutcome({ seat: 'reviewer-supplemental', runtime: 'claude', exitCode: 0, valid: true }));
+  writeFileSync(join(dir, '.claude', 'worklog', 'job/1203-cross-review', 'r1', 'supplemental', 'result.json'), '{');
+  const corruptPayload = runFixtureCli(dir, ['--codex-native-verified']);
+  assert.equal(corruptPayload.status, EXIT_INVALID);
+  assert.match(corruptPayload.stderr, /not parseable JSON/);
+  rmSync(join(dir, '.claude', 'worklog', 'job/1203-cross-review', 'r1', 'supplemental', 'result.json'));
+  writeFileSync(suppOutcomePath, savedOutageOutcome);
+
+  // Single-seat retry on HEAD: r2 retries supplemental cleanly, and r3 is a focused follow-up (ignored).
+  writeValidReviewAttempt(dir, { base, head, attempt: 'r2', seats: ['supplemental'], supplementalRuntime: 'claude' });
+  const followUpDir = join(dir, '.claude', 'worklog', 'job/1203-cross-review', 'r3', 'primary');
+  mkdirSync(followUpDir, { recursive: true });
+  writeFileSync(join(followUpDir, 'prompt.md'), `Mode: focused follow-up\nReview frozen base ${base} and head ${head} for issue #1203.\n`);
+  writeFileSync(join(followUpDir, 'review.md'), '{"answer":"yes"}\nfocused follow-up delivered in full\n');
+
+  // Greptile add-on: 2 local seats + 1 Greptile round = rounds=3
+  const greptileRender = runFixtureCli(dir, [
+    '--render', ...FIXTURE_PUBLISH_ARGS, '--tier', 'sign-off', '--codex-native-verified',
+    '--fixed', '1', '--dismissed', '0', '--deferred', '0',
+    '--greptile-rounds', '1', '--greptile-raised', '1', '--greptile-true', '1',
+  ]);
+  assert.equal(greptileRender.status, EXIT_OK, greptileRender.stderr);
+  assert.match(greptileRender.stdout, /^Review: tier=sign-off rounds=3 raised=1 fixed=1 dismissed=0 deferred=0 greptile_rounds=1 greptile_raised=1 greptile_true=1$/m);
+
+  // Ambiguous second completed attempt for primary on same HEAD MUST be refused (exit 2), never silently erasing r1!
+  writeValidReviewAttempt(dir, { base, head, attempt: 'r4', seats: ['primary'], primaryFindings: [] });
+  const ambiguous = runFixtureCli(dir, ['--codex-native-verified']);
+  assert.equal(ambiguous.status, EXIT_INVALID);
+  assert.match(ambiguous.stderr, /ambiguous multiple completed attempts/i);
+  rmSync(join(dir, '.claude', 'worklog', 'job/1203-cross-review', 'r4'), { recursive: true, force: true });
+
+  // Unresolved failing focused command on clean HEAD holds --render with exit 3
+  assert.equal(spawnSync(process.execPath, [RUN_LOG, 'failing probe', '--', process.execPath, '-e', 'process.exit(1)'], { cwd: dir, encoding: 'utf8' }).status, 1);
+  const heldByFail = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--tier', 'sign-off', '--codex-native-verified', '--fixed', '1', '--dismissed', '0', '--deferred', '0', '--greptile-rounds', '1', '--greptile-raised', '1', '--greptile-true', '1']);
+  assert.equal(heldByFail.status, EXIT_OWED);
+  assert.match(heldByFail.stderr, /failing probe/);
+});

@@ -1,0 +1,19 @@
+---
+title: Seat models
+description: The model, effort and turn-limit settings each seat file holds.
+---
+
+import page from '@generated/fabraik-reference-pages/default/seat-models.json';
+import FabraikReferenceTable, { SourceLink } from '@site/src/components/FabraikReferenceTable';
+
+The seat files are the ones <SourceLink path={page.definedIn} /> lists, and each value is read from the settings lines of the file in the first column.
+
+## Claude Code seats
+
+<FabraikReferenceTable table={page.tables.claude} />
+
+## Codex seats
+
+Codex seat files have no turn-limit setting.
+
+<FabraikReferenceTable table={page.tables.codex} />

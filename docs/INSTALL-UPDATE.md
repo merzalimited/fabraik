@@ -1,0 +1,318 @@
+---
+description: Update an installed repository to a release you name, so its shared workflow files match that release's verified bytes. Owner files stay intact except for the bounded Codex configuration merge and exact stock index-row retirement.
+---
+
+# Update to a named release
+
+Update an installed repository to a release you name, so its shared workflow files match that release's verified
+bytes. Your files stay intact except for the bounded Codex configuration merge and exact stock index-row retirement in
+[the ownership table](INSTALL-INIT-REFERENCE.md#what-it-writes).
+
+```text title="Usage"
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update "{{TAG}}" [--target "{{TARGET}}"] [--from "{{BASELINE_TAG}}"] [--answers "{{ANSWERS_FILE}}"]
+```
+
+Replace `{{TAG}}` with the release to install, `{{FABRAIK_DISTRIBUTION}}` with the path of your Fabraik distribution
+and `{{TARGET}}` with the installed repository's root. `{{BASELINE_TAG}}` is the installed release, which only
+an update without a release record needs, as [Run the update](#run-the-update) says.
+`{{ANSWERS_FILE}}` is the file [When a release needs a setting](#when-a-release-needs-a-setting) describes. For
+example:
+
+```sh title="Terminal"
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update "{{TAG}}" --target "{{TARGET}}"
+```
+
+Update prints the release's decisions, writes the verified shared files and exits with a code that
+[Results and recovery](#results-and-recovery) explains.
+
+## Run the update
+
+Run an update as its own job, on an update card picked like any other card. Publishing a release approves no update,
+and neither does the release lag that [the check](INSTALL-CHECK.md) reports. Start the job through
+[the `resume` skill](../.agents/skills/resume/SKILL.md#3-start-the-job), in a job worktree. `{{TARGET}}` is that
+worktree's root, and update refuses the canonical repository.
+
+Allow more than an hour. In one recorded run the update card took about 70 minutes, in one session that came close to
+its context limit. Start the card in a fresh session.
+
+1. Find the installed release. Where `.agents/factory-manifest.json` holds a `release` record, its `tag` is the
+   installed release. An install from a copy at a release tag records it, and so does every update. An older install
+   holds none. Neither does an install from a copy at no release tag, which init reports with a `Release record: none`
+   line. Without a record, the installed release is the tag you installed from, kept in your installation records.
+   [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) explains the record.
+2. Get the new release. Choose its tag explicitly, such as the release your update card names. Clone it beside your
+   project, outside its repository, as
+   [Obtain the fixed distribution](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution) says, with `{{TAG}}` the new
+   release. That checkout is `{{FABRAIK_DISTRIBUTION}}`.
+3. Read the notes of each release after the installed one, up to `{{TAG}}`, in
+   `{{FABRAIK_DISTRIBUTION}}/docs/releases/`. Where any of them asks you to activate a bundled guard and
+   capability, follow
+   [the bundled activation rule](../.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) from this
+   step on.
+4. Commit the installed baseline. Shared files, their modes, rendered seats and the manifest must match the trusted
+   previous release, in both the current commit (`HEAD`) and the working tree. Committing a shared-file edit does
+   not make it an accepted baseline. If the guide row is present, commit `docs/README.md` and keep its staged and
+   working copies clean. Customer files outside the affected paths may remain dirty.
+5. If the update replaces or removes the installed delivery-lane contract, [drain the delivery lane](#drain-the-delivery-lane)
+   before you run it. Run the update from the job worktree. Where step 1 found a `release` record, leave `--from` out.
+   Where it found none, pass the installed release as `--from`. A supplied `--from` must agree with any recorded release.
+
+   ```sh title="Terminal"
+   node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update "{{TAG}}" --target "{{TARGET}}" --from "{{BASELINE_TAG}}"
+   ```
+
+   A successful update writes the record for the next one.
+6. Check the result with the same distribution, without `--from`, since the update has recorded the new release.
+
+   ```sh title="Terminal"
+   node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" check --target "{{TARGET}}"
+   ```
+
+   Exit 0 means every category is healthy, and [Read the report](INSTALL-CHECK.md#read-the-report) explains any
+   finding. Then commit the update with your settings and deliver it, as
+   [Results and recovery](#results-and-recovery) says.
+
+Update verifies the installed release from its recorded canonical repository and the new release from the distribution.
+A private-to-public update needs access to the original private release, including **Contents: read** for a fine-grained
+token. Restore that access and the original baseline proof if unavailable; do not substitute a public asset.
+Public-to-private migration is refused. Use the public distribution for subsequent updates.
+
+Update verifies two release assets, the one asset of the installed release and the one asset of the new release. It
+then prints the requested release's decisions and asks for any newly required settings. It checks every affected path before writing. It replaces and re-renders proven shared files, and removes
+only proven shared files the release retires or your changed settings leave out. It writes the manifest last.
+
+Update preserves every byte outside `AGENTS.md`'s shared region within that file.
+The project files in [the ownership table](INSTALL-INIT-REFERENCE.md#what-it-writes) stay untouched except for the
+bounded Codex configuration merge and the exact stock guide-row retirement.
+`.agents/factory-settings.json` and the four carried lint scripts stay untouched.
+Update never imports or directly executes downloaded or target modules, invokes hooks, commits, pushes, or changes Git configuration.
+
+Native Git still uses your configured helpers, including attribute filters during file-mode recording; that boundary
+is Git's own. On a checkout that does not take executable modes from disk, mode recording may stage affected shared
+files. Review the Git index along with the files.
+
+## Drain the delivery lane
+
+Use this procedure when the update replaces or removes an installed `scripts/lib/delivery-lane-contract.test.mjs`.
+Turning the Herdr add-on off removes that file.
+
+1. Pause the repository's Herdr coordinators from starting jobs and keep starts paused through the update.
+   If you cross the Linux cap lock migration, follow the
+   [machine-wide cap drain](releases/v0.15.3.md#compatibility-and-limits) as well.
+2. Let every old arm, hold and watch command finish before you proceed. Older arm commands lack the receipt lock.
+   On Linux, older `flock` locks and SQLite locks can both be held, so a lock acquired by the updater cannot prove this drain.
+3. Use `herdr-app ls` to identify the space whose folder matches the project's root checkout.
+   On the same Herdr core, use its exact space ID for `<space>` in
+   `hc ls --label fabraik.role=job --label fabraik.space=<space> --all --json`.
+   Require a successful listing with no live or retained jobs for the project.
+4. Verify that the project's `ready.json` reservation and watcher record are absent on their original hosts.
+   Check under the original operating-system account and merge-watch state directory. If the watch used
+   `XDG_STATE_HOME`, use the same value. If any job, command or record check is uncertain, keep the update paused.
+
+If only a delivery receipt remains, run the updater from the destination distribution on the original delivery host.
+Use the original operating-system account and merge-watch state directory. Use this step if earlier release notes
+defer on a receipt alone.
+
+The updater verifies its local readiness and watcher records are absent and checks the receipt against the exact
+GitHub pull request and recorded head. If the pull request merged or closed and the updater proves its holder has
+exited, it archives the receipt and prints its path before updating the files. An open pull request, live holder or
+unverified state stops the update. Follow the printed reason. If application fails after archival, the archive path
+and the update failure appear separately.
+
+## Activate cleanup protection after an update
+
+This section applies to a repository that runs Claude Code, after every update reaches its root checkout. A repository
+that runs only Codex skips it, since cleanup's automatic approval comes only from Claude Code's trusted root hook.
+
+Apply the reviewed update to the root, as [the bundled activation rule](../.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) says.
+Then complete [cleanup activation in closeout step 5](../.agents/skills/closeout/SKILL.md) before relying on cleanup
+grants.
+
+For rollback, keep the static cleanup allowance withdrawn and use ordinary reviewed cleanup until you observe a
+corrected root installation and fresh activation. Preserve immutable release tags and the usual publication and update
+approval gates.
+
+## When a release needs a setting
+
+A release can require explicit values for `runtimes`, `greptile`, `docSweep` or `planApproval`.
+`crossFamilyReview` is never a required setting, so an update never asks for it or writes it. Update prints the
+decisions before the questions on every attempt.
+
+At a terminal, enter values in JavaScript Object Notation (JSON). Give `runtimes` a nonempty array naming `claude`,
+`codex` or both, and give the other keys `true` or `false`. Without a terminal, update names the missing questions
+with the `--answers FILE` route. An update answers file is a JSON object containing only missing required keys, for
+example:
+
+```json title="JSON"
+{ "greptile": true }
+```
+
+This is a settings-answer example, not a claim that a release requires that choice. The init answers file has a
+separate schema under [the installation questions](INSTALL-INIT-REFERENCE.md#the-questions).
+
+Answers are advisory: update prints the exact JSON members to add yourself and exits 1 with nothing written. If the
+settings file is absent, it also names the required `"version": 1` and `"seats": {}` structure. Add the chosen members
+to `.agents/factory-settings.json`, leave them **uncommitted**, and run the same update again.
+
+Seat overrides and every other existing value must remain semantically unchanged. The one exception is a `runtimes`,
+`greptile`, `herdr`, `docSweep` or `docsSite` change made as
+[Settings chosen at install](#settings-chosen-at-install) says.
+Besides those, you may add only keys the next release requires and committed settings lack. A new settings file may
+also add that required structure. After success, review and commit the settings and update together.
+
+The retry verifies old files and omissions using committed settings. It then selects and renders the new files using
+your working settings. This permits newly requested runtime or add-on files to appear or disappear without treating
+the old install as edited.
+
+If you committed these answers early, restore the committed settings and shared-file baseline for the installed
+release. Then add the new answers uncommitted and retry. For conflicting staged settings, restore the index to committed
+settings or stage the exact requested working contents. Rendering seat overrides is the remedy for seat drift; it
+cannot create or remove runtime or add-on files.
+
+## Results and recovery
+
+| Update exit | Meaning and next action |
+|---|---|
+| 0 | Updated and verified. Review affected paths and the Git index, run check, then commit the update with your settings |
+| 1 | Refused with no target writes. Follow the named cause and retry, including recording any newly required settings yourself |
+| 2 | Usage or invalid/unreadable answers. Correct the arguments or supplied answers and retry; update writes nothing |
+| 3 | Verified no-op at the requested release. Update changes nothing; take no action |
+| 4 | Incomplete after writes began. Inspect the reported affected paths and Git index, save any newer edits, restore the affected paths to their pre-update state, then retry. The committed `docs/README.md` supplies its pre-update baseline. Update claims no rollback |
+
+Update prints its decisions, questions, results, refusals and answer errors on standard output; only a usage error goes
+to standard error. After exit 0, deliver the committed update with push authorisation and the
+evidence and review that
+[Release update in an adopting repository](../.agents/skills/resume/references/release-update.md)
+gives.
+[Closeout](../.agents/skills/closeout/SKILL.md) follows the merge. Until that merge, the update exists only on the
+job's branch.
+
+A refusal for a missing baseline needs `--from`, as step 5 of [Run the update](#run-the-update) says. A fresh install
+from a copy at a release tag holds that record already. An edited rendered seat produces a quoted native Git difference
+between the expected old rendering and the observed bytes, and the update refuses before writes. Preserve any
+intentional edit separately, then restore the trusted baseline before retrying. Update labels a truncated difference;
+inspect the full local file before restoring it.
+
+Update also refuses, with its next action, on any of these:
+
+- an occupied new path
+- a symlink or linked parent
+- hidden index marks
+- ignore rules
+- changed shared modes
+- corrupt metadata or settings
+- an incompatible release
+
+A change detected during application may instead produce exit 4. Use the reported paths to recover rather than
+assuming nothing changed.
+
+- Update refuses a proposed write to a file with multiple hard links, so that its customer aliases keep their bytes.
+  Replace the named path with an independent regular file before retrying.
+- Update refuses invalid Unicode Transformation Format (UTF-8) encoding in the committed or working `AGENTS.md`, to
+  preserve customer text. Save the whole manual as valid UTF-8 in both the committed baseline and working tree before
+  retrying.
+
+[Install evidence and limits](INSTALL-EVIDENCE.md#limits) says what the automated evidence for update and check
+establishes.
+
+## Settings chosen at install
+
+You choose the runtimes, the Greptile add-on, the Herdr add-on, the documentation sweep and the docs site at install. You can change them later through an update to a release that supports the selection.
+
+1. Commit the installed baseline, as for any update.
+2. Change `runtimes`, `greptile`, `herdr`, `docSweep` or `docsSite` in
+   `.agents/factory-settings.json` and leave the change uncommitted.
+3. Follow [Run the update](#run-the-update) with the tag. It verifies the installed files against your committed
+   settings and the trusted installed release. It then writes the shared files the new value selects and removes those it leaves out. Each write
+   or removal gets the same checks as any other: update refuses to remove a file that differs from the release.
+4. Run `check`, then commit the settings and the update together.
+
+Update refuses a change committed before its update, naming the shared file the committed settings disagree with.
+Commit the previous value back, then make the change uncommitted and retry. A change with no update fails `check` as
+drift. Check names each shared file the new value selects that is missing, and each it leaves out that the repository
+still holds.
+
+An update applies no other settings change. Make a seat override's or another value's change in its own commit first,
+rendering seat overrides with `node scripts/factory-sync.mjs --render`. Before turning a runtime off, remove its seat
+overrides that way. Where the new `runtimes` value names one runtime, also remove `crossFamilyReview`.
+
+Beyond shared files, update applies [the bounded Codex configuration merge](INSTALL-INIT-REFERENCE.md#codex-compaction-configuration)
+and the exact stock guide-row retirement described in [Change the workflow guide selection](#change-the-workflow-guide-selection).
+Other project-file changes and GitHub settings follow by hand:
+
+- **A runtime.** Add or remove its hook folder, `.claude/hooks` or `.codex/hooks`, in the `lint` script of
+  `package.json`. Run the update from a runtime the repository already runs. Before using a runtime the update turns
+  on, follow [the bundled activation rule](../.agents/skills/shared-files/SKILL.md#guard-and-capability-activation) and
+  [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md). Turning one off removes its hooks and permission
+  settings, so stop using it in the repository.
+- **The sweep turned on.** Merge the update into `main` first, with the manuals, the parser packages and the
+  `security review` row this item describes. The `sweep-scope` check runs from the workflow on `main`, so the update's
+  own pull request cannot report it. Only then require `sweep-scope`, as
+  [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) says, and create the routines.
+
+  Before creating either routine, edit the `security review` row of the Surfaces table in your `AGENTS.md`. Name in it
+  the two manuals' scope table, landing rule, stop rules and permitted-actions lists. An install with the sweep off
+  leaves them out of that row, and no update writes it.
+
+  Create only a missing manual from the distribution's template: `scripts/lib/init-doc-sweep.md` for
+  `docs/DOC-SWEEP.md` and `scripts/lib/init-sweep-triage.md` for `docs/SWEEP-TRIAGE.md`. A manual you kept is yours.
+  Keep it, compare it with its template and take any change deliberately. Keep its table headed
+  "| May edit | Never edit |", which the `sweep-scope` check reads from the base commit. Then add the parser packages
+  and take the steps [the documentation sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on)
+  lists. The installed contract test fails until both manuals exist.
+- **The sweep turned off.** First delete both routines, so neither opens a pull request that no check judges. Then
+  merge the update and at once retire the `sweep-scope` requirement. Until the update merges, the workflow on `main`
+  still reports the check. Once it is gone, no pull request reports it, so a ruleset that still requires it blocks
+  every merge until you retire it.
+
+  Removing a required check loosens a ruleset, so it waits for the owner's explicit sign-off. Remove only
+  `sweep-scope`, then confirm both rulesets, as
+  [Branch rulesets](../.agents/skills/shared-files/SKILL.md#branch-rulesets) says. Record the documentation routines row of
+  `.agents/REPOSITORY.md` as inactive. The manuals, format pages and parser packages stay yours to keep or delete.
+- **The Greptile add-on turned on.** Connect the repository in Greptile's own dashboard first, as at install.
+- **The Greptile add-on turned off.** Disconnect the repository in Greptile's own dashboard before you merge the
+  update. The update removes the reviewer's configuration that keeps Greptile to the reviews a session requests.
+  Greptile then reviews every pull request of a repository still connected.
+- **The Herdr add-on turned on.** Follow the `herdr-setup` skill once on each machine that works on the repository. Its
+  step 4 runs `fabraik.mjs herdr-setup --target "{{ROOT_CHECKOUT}}"`, where `{{ROOT_CHECKOUT}}` is the path of the
+  repository's root checkout. That command adds the repository to the machine's [queue panel](INSTALL-QUEUE-PANEL.md)
+  and opens the project's coordinator. The `herdr-check` command reports whether each step is done. An agent may run both.
+- **The Herdr add-on turned off.** The update removes the `herdr-setup` skill and the repository's queue reader. The
+  queue panel on each machine then lists the repository as having no queue reader. To stop listing it, rerun
+  [the `herdr` command](INSTALL-QUEUE-PANEL.md) on each machine with the tag the machine's record holds. Name every
+  other repository the panel lists. Where the repository is the only one, run
+  `herdr-app do layout.switch --name main`, then delete `{{HERDR_HOME}}/mods/fabraik-queue/`,
+  `{{HERDR_HOME}}/mods/fabraik-tabs/`, `{{HERDR_HOME}}/mods/fabraik-spaces/`, `{{HERDR_HOME}}/mods/fabraik-agents/`,
+  `{{HERDR_HOME}}/layouts/fabraik.json` and `{{HERDR_HOME}}/fabraik-queue/`. Replace `{{HERDR_HOME}}` with the
+  machine's Herdr home. Switching to the stock layout restores Herdr's standard tab bar, Agents list and spaces list.
+  The Herdr core service unit that the `herdr-setup` skill saved stays its owner's to keep or remove. A
+  Herdr core already running keeps running, past logout too, until you stop it. The unit stays enabled until you
+  disable it.
+
+### Change the workflow guide selection
+
+Current releases leave the workflow guides and Fabraik reference pages on Fabraik’s own site. A legacy
+`workflowGuides` Boolean remains in existing settings and verifies the installed release; current installs do not
+write it. Older distributions retain their historical behavior, so use the destination release’s instructions when
+updating to an older release.
+
+Before an update that retires the guides, save any shared-file edits outside the managed paths. Restore the verified
+installed release’s bytes and modes in both the commit and working tree. Retarget customer links to a
+retained document, including any guide link in the `security review` row of `AGENTS.md`, and commit that repair.
+Other customer Markdown must also pass strict link validation. The site profile is preserved; missing retired
+navigation targets are omitted, and customer-authored pages at those addresses can still render.
+
+The updater may remove one exact stock guide row from `docs/README.md` when the previous verified manifest lists the
+guide and the destination retires it. It checks committed, staged and working views before writing. If the row was
+edited, duplicated or cannot be safely identified, it stops before writes. Save and remove the edited row, or change
+both its displayed guide filename and link destination to a retained product document. Commit the repair and retry. If
+the row is absent from all three views, no index write is needed. Run the update with editing paused. If a write is
+interrupted, inspect `docs/README.md` and the affected paths. Preserve later changes, then restore a saved working copy
+or the committed baseline before retrying. The committed copy can have Git-normalized line endings. Review the affected
+paths and Git index after the update and run `check`.
+
+## Next steps
+
+- [Check an install](INSTALL-CHECK.md) shows whether the update left the install healthy.
+- [Release protocol reference](INSTALL-RELEASE-REFERENCE.md) defines the releases and payload an update accepts.
+- [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) lists every settings key with its default and what it does.

@@ -1,0 +1,15 @@
+---
+title: Settings keys
+description: The keys a repository's settings file may hold.
+---
+
+import page from '@generated/fabraik-reference-pages/default/settings-keys.json';
+import FabraikReferenceTable, { SourceLink } from '@site/src/components/FabraikReferenceTable';
+
+A repository's settings file, <code>{page.settingsPath}</code>, may hold only these keys, as listed in <SourceLink path={page.definedIn} />.
+
+## Keys
+
+<FabraikReferenceTable table={page.tables.keys} />
+
+The `shared-files` skill, <SourceLink path=".agents/skills/shared-files/SKILL.md" />, says what each key turns on.

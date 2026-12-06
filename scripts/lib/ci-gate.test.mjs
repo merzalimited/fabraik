@@ -1,0 +1,1803 @@
+// ci-gate.test.mjs — the shape of the required `test` check in .github/workflows/tests.yml.
+//
+// GitHub reports a SKIPPED required job as success, so the gate job must never skip: on a draft
+// it runs under the control name `ci-control-no-test`. On ready pull requests and merge groups,
+// `always()` keeps a cancelled or failed lane from turning into a skip. This
+// is a deterministic guard over the committed bytes (docs/TESTING-STRATEGY.md section 2): each
+// assertion goes red if the corresponding line is removed or a draft condition is re-added to the
+// gate job.
+
+import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { load } from 'js-yaml';
+import { assertInstalledSuite, childSuiteOutcomes, childSuiteTimings, runSampleGit, SAMPLES } from '../integration/init-fixture.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
+import { leftOutCause } from './runtimes.mjs';
+
+const WORKFLOW = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows/tests.yml'), 'utf8');
+
+const workflow = load(WORKFLOW);
+// Each suite step runs through the run logger, whose strict mode fails the step when the run leaves a temporary entry.
+const STRICT_RUN = { RUN_LOG_TEMP: 'strict' };
+const SCRIPTS_SUITE = { run: 'node scripts/run-log.mjs suite scripts -- npm run test:scripts', env: STRICT_RUN };
+const INSTALLED_SUITE = { run: 'node scripts/run-log.mjs suite installed -- npm run test:installed', env: STRICT_RUN };
+const HOOK_SUITE_PREFIX = 'node scripts/run-log.mjs hook tests -- node --test ';
+const PULL_REQUEST_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
+const READY_SUITE = "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)";
+const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false'`;
+const PRIVATE_RUNNER_QUALIFICATION = [
+  "github.event_name == 'pull_request'",
+  "github.repository == 'zaingulel/fabraik'",
+  'github.event.repository.private == true',
+  'github.event.pull_request.head.repo.full_name == github.repository',
+].join(' && ');
+const LINUX_RUNNER = `\${{ ${PRIVATE_RUNNER_QUALIFICATION} && vars.LINUX_TEST_RUNNER == 'laptop'`
+  + ` && fromJSON('["self-hosted","Linux","X64","fabraik-laptop-linux"]') || fromJSON('["ubuntu-latest"]') }}`;
+const CLASSIFIER_BASE_REF = "${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref || github.base_ref }}";
+const NATIVE_WINDOWS_RUNNER = '${{ fromJSON(needs.reach.outputs.windows_runner) }}';
+const NATIVE_MACOS_RUNNER = '${{ fromJSON(needs.reach.outputs.macos_runner) }}';
+
+test('ANTI-REGRESSION: Fabraik runner launches retain their reviewed boundary', () => {
+  const expected = [
+    ['.github/ci-runner/fabraik-ci-windows.service', '9aa299a4ae9fdcedd171c8a59c0b09457d323395335ef997e5aa3095a8ad403e'],
+    ['.github/ci-runner/fence.rules', '5e3d83e0add365d468485ef4e596c7b86b6ece402ca7486eed70d9d955ce7506'],
+    ['.github/ci-runner/fabraik-ci-linux.service', '2133cf0f1e9a26baa3ac028d722c4ec3b004109b23b7b361e6feb845bb99ec50'],
+    ['.github/ci-runner/run-linux.sh', '75ab524fda21e8e5b35667a64ff0cdaf6b8cbd6cb36752adbc400739fb0795f8'],
+    ['.github/ci-runner/macos/run-macos.sh', '8d94f9044745f3cfdc08beaca3c8a1e6eb9d56ac8e8402d5b2b0e4686d374484'],
+    ['.github/ci-runner/macos/com.fabraik.ci-macos.plist', '1e5dce3e34f2c0b5811d8889ba50cc5794ddccfdfa3d0cbf82e07b9499c2f063'],
+    ['.github/ci-runner/macos/provision.sh', '08c3c8b97f74cd5d3d50677298b9746aaec8880041b65f7a9b8802bfe58e9151'],
+    ['.github/ci-runner/macos/lifecycle.sh', '68fa34655d872dd6453ac8265117672a17c88aceb27d6ae6dced11d50dce40e0'],
+  ];
+  const actual = expected.map(([path]) => {
+    const source = new URL('../../' + path, import.meta.url);
+    return [path, existsSync(source) ? createHash('sha256').update(readFileSync(source)).digest('hex') : 'missing'];
+  });
+  assert.deepEqual(actual, expected);
+});
+
+function linuxLauncherFixture(t) {
+  assert.match(readFileSync('/proc/sys/kernel/random/uuid', 'utf8').trim(), /^[a-f0-9-]{36}$/);
+  const prerequisite = spawnSync('timeout', ['60', '/usr/bin/bash', '-c', ':'], { encoding: 'utf8' });
+  assert.equal(prerequisite.error, undefined, 'Linux launcher requires native timeout and Bash');
+  assert.equal(prerequisite.status, 0, prerequisite.stderr);
+  const dir = mkdtempSync(join(tmpdir(), 'ci-linux-launch-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'gh'), `#!/usr/bin/bash
+printf '%s\\n' gh >> "$OPERATIONS"
+printf '%s\\0' "$@" > "$GH_ARGV"
+printf '%s' "$FAKE_GH_OUTPUT"
+printf '%s' 'dummy provider detail' >&2
+exit "$FAKE_GH_STATUS"
+`, { mode: 0o755 });
+  writeFileSync(join(dir, 'docker'), `#!/usr/bin/bash
+case "$1" in
+  image)
+    [[ "$2" == inspect ]] || exit 2
+    printf '%s\\n' inspect >> "$OPERATIONS"
+    printf '%s\\0' "$@" > "$IMAGE_ARGV"
+    printf '%s' "$FAKE_IMAGE_OUTPUT"
+    printf '%s' 'dummy Docker detail' >&2
+    exit "$FAKE_IMAGE_STATUS"
+    ;;
+  container)
+    [[ "$2" == ls ]] || exit 2
+    printf '%s\\n' list >> "$OPERATIONS"
+    printf '%s\\0' "$@" > "$LIST_ARGV"
+    printf '%s' "$FAKE_LIST_OUTPUT"
+    printf '%s' 'dummy Docker detail' >&2
+    exit "$FAKE_LIST_STATUS"
+    ;;
+  run)
+    printf '%s\\n' run >> "$OPERATIONS"
+    printf '%s\\0' "$@" > "$DOCKER_ARGV"
+    printf '%s' "$ACTIONS_RUNNER_INPUT_JITCONFIG" > "$DOCKER_JIT"
+    ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
+  const script = fileURLToPath(new URL('../../.github/ci-runner/run-linux.sh', import.meta.url));
+  const env = {
+    ...process.env, PATH: `${dir}:${process.env.PATH}`,
+    GH_ARGV: join(dir, 'gh.argv'), DOCKER_ARGV: join(dir, 'docker.argv'), DOCKER_JIT: join(dir, 'docker.jit'),
+    IMAGE_ARGV: join(dir, 'image.argv'), LIST_ARGV: join(dir, 'list.argv'), OPERATIONS: join(dir, 'operations'),
+    FAKE_GH_OUTPUT: 'dummy-config', FAKE_GH_STATUS: '0',
+    FAKE_IMAGE_OUTPUT: 'sha256:d3eb1fbee6527e1a635c3bb270715efe9d0e55a00cb7bfa9268204638ea88540',
+    FAKE_IMAGE_STATUS: '0', FAKE_LIST_OUTPUT: '', FAKE_LIST_STATUS: '0',
+  };
+  return {
+    dir,
+    /** @param {Record<string, string>} overrides */
+    run(overrides) {
+      for (const record of ['gh.argv', 'docker.argv', 'docker.jit', 'image.argv', 'list.argv', 'operations']) {
+        rmSync(join(dir, record), { force: true });
+      }
+      return spawnSync('/usr/bin/bash', [script], { env: { ...env, ...overrides }, encoding: 'utf8' });
+    },
+  };
+}
+
+test('Linux local preconditions fail before registration', {
+  skip: process.platform !== 'linux' && 'requires Linux /proc/sys/kernel/random/uuid and native timeout',
+}, (t) => {
+  const { dir, run } = linuxLauncherFixture(t);
+  for (const [label, overrides, advisory, operations] of /** @type {[string, Record<string, string>, string, string][]} */ ([
+    ['image failure', { FAKE_IMAGE_STATUS: '1' },
+      'Linux runner image is unavailable. Check Docker access and restore the reviewed image, then use hosted recovery.', 'inspect\n'],
+    ['wrong image', { FAKE_IMAGE_OUTPUT: 'sha256:unreviewed' },
+      'Linux runner image is unavailable. Check Docker access and restore the reviewed image, then use hosted recovery.', 'inspect\n'],
+    ['listing failure', { FAKE_LIST_STATUS: '1' },
+      'Linux runner container state is unavailable. Check Docker access, then use hosted recovery.', 'inspect\nlist\n'],
+    ['occupied name', { FAKE_LIST_OUTPUT: 'fabraik-ci-linux' },
+      'Linux runner container name is occupied. Investigate fabraik-ci-linux before restarting; use hosted recovery.', 'inspect\nlist\n'],
+    ['occupied name mixed', { FAKE_LIST_OUTPUT: 'fabraik-ci-linux-old\nfabraik-ci-linux\nprefix-fabraik-ci-linux' },
+      'Linux runner container name is occupied. Investigate fabraik-ci-linux before restarting; use hosted recovery.', 'inspect\nlist\n'],
+  ])) {
+    const result = run(overrides);
+    assert.equal(result.error, undefined, `${label} must execute the launcher`);
+    assert.equal(result.status, 1, label);
+    assert.equal(result.stdout, '', label);
+    assert.equal(result.stderr, `${advisory}\n`, label);
+    assert.equal(existsSync(join(dir, 'gh.argv')), false, `${label} must not register`);
+    assert.equal(existsSync(join(dir, 'docker.argv')), false, `${label} must not launch`);
+    assert.equal(readFileSync(join(dir, 'operations'), 'utf8'), operations, label);
+  }
+});
+
+test('Linux registration failure starts no container', {
+  skip: process.platform !== 'linux' && 'requires Linux /proc/sys/kernel/random/uuid and native timeout',
+}, (t) => {
+  const { dir, run } = linuxLauncherFixture(t);
+  for (const [label, output, status] of [
+    ['failure', 'dummy-provider-response', '1'],
+    ['empty', '', '0'],
+    ['multiline', 'dummy-config\nsecond-line', '0'],
+  ]) {
+    const result = run({ FAKE_GH_OUTPUT: output, FAKE_GH_STATUS: status });
+    assert.equal(result.error, undefined, `${label} must execute the launcher`);
+    assert.equal(result.status, 1, label);
+    assert.equal(result.stdout, '', label);
+    assert.equal(result.stderr, 'Linux runner registration failed. Check host GitHub authentication and repository administration access, then use hosted recovery.\n', label);
+    assert.ok(existsSync(join(dir, 'gh.argv')), `${label} must reach registration`);
+    assert.equal(existsSync(join(dir, 'docker.argv')), false, `${label} must not launch Docker`);
+  }
+});
+
+test('Linux launch forwards only the opaque registration', {
+  skip: process.platform !== 'linux' && 'requires Linux /proc/sys/kernel/random/uuid and native timeout',
+}, (t) => {
+  const { dir, run } = linuxLauncherFixture(t);
+  const opaque = 'dummy-opaque-$(not-evaluated);literal';
+  const result = run({
+    FAKE_GH_OUTPUT: opaque, FAKE_LIST_OUTPUT: 'fabraik-ci-linux-old\nprefix-fabraik-ci-linux',
+  });
+  assert.equal(result.error, undefined, 'the launcher must execute');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+  assert.equal(readFileSync(join(dir, 'operations'), 'utf8'), 'inspect\nlist\ngh\nrun\n');
+  assert.deepEqual(readFileSync(join(dir, 'image.argv'), 'utf8').split('\0').slice(0, -1), [
+    'image', 'inspect', '--format', '{{.Id}}',
+    'sha256:d3eb1fbee6527e1a635c3bb270715efe9d0e55a00cb7bfa9268204638ea88540',
+  ]);
+  assert.deepEqual(readFileSync(join(dir, 'list.argv'), 'utf8').split('\0').slice(0, -1), [
+    'container', 'ls', '--all', '--filter', 'name=fabraik-ci-linux', '--format', '{{.Names}}',
+  ]);
+  const ghArgs = readFileSync(join(dir, 'gh.argv'), 'utf8').split('\0').slice(0, -1);
+  assert.match(ghArgs[7], /^name=fabraik-laptop-linux-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+  ghArgs[7] = 'name=fabraik-laptop-linux-<uuid>';
+  assert.deepEqual(ghArgs, [
+    'api', '--method', 'POST', '/repos/zaingulel/fabraik/actions/runners/generate-jitconfig',
+    '-H', 'X-GitHub-Api-Version: 2026-03-10', '-f', 'name=fabraik-laptop-linux-<uuid>',
+    '-F', 'runner_group_id=1',
+    '-f', 'labels[]=self-hosted', '-f', 'labels[]=Linux', '-f', 'labels[]=X64', '-f', 'labels[]=fabraik-laptop-linux',
+    '--jq', '.encoded_jit_config | strings | select(length > 0 and (test("[[:space:][:cntrl:]]") | not))',
+  ]);
+  const dockerArgs = readFileSync(join(dir, 'docker.argv'), 'utf8').split('\0').slice(0, -1);
+  assert.deepEqual(dockerArgs, [
+    'run', '--rm', '--pull=never', '--init', '--cpus=2', '--name', 'fabraik-ci-linux',
+    '--network', 'fabraik-ci', '--user', 'pwuser', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges', '--pids-limit', '8192',
+    '--memory', '6g', '--memory-swap', '6g', '--shm-size', '2g',
+    '--env', 'ACTIONS_RUNNER_INPUT_JITCONFIG',
+    'sha256:d3eb1fbee6527e1a635c3bb270715efe9d0e55a00cb7bfa9268204638ea88540',
+  ]);
+  assert.equal(readFileSync(join(dir, 'docker.jit'), 'utf8'), opaque);
+});
+
+const MACOS_ARGUMENTS = 'macOS runner launcher takes no arguments. Start it only through its launch agent.';
+const MACOS_SPACE_UNKNOWN = 'macOS runner free space is unknown. Check the Tart folder on the Mac, then use hosted recovery.';
+const MACOS_SPACE_LOW = 'macOS runner needs 60 GiB free on the Mac. Free disk space, then use hosted recovery until the runner returns.';
+const MACOS_GOLDEN = 'macOS runner golden machine is unavailable. Check Tart and restore the reviewed golden, then use hosted recovery.';
+const MACOS_REMOVAL = 'macOS runner job machine could not be removed. Investigate fabraik-ci-macos-job, then use hosted recovery.';
+const MACOS_TOKEN = 'macOS runner token is unavailable. Check the GitHub token in the Mac keychain, then use hosted recovery.';
+const MACOS_REGISTRATION = 'macOS runner registration failed. Check the GitHub token in the Mac keychain and repository administration access, then use hosted recovery.';
+const MACOS_START = 'macOS runner job machine did not start. Check Tart, Softnet and free space, then use hosted recovery.';
+const MACOS_SESSION = 'macOS runner session fabraik-mac-macos-0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 failed. Check the runner registration and the Mac, then use hosted recovery if it repeats.';
+
+function macosLauncherFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-macos-launch-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [bin, home, calls] = ['bin', 'home', 'calls'].map((name) => join(dir, name));
+  mkdirSync(bin);
+  mkdirSync(home);
+  // Each fake logs one operation and keeps its argv, and where it reads stdin that too, in its own mktemp record,
+  // so the concurrent calls of a pipeline or a background job never share a file.
+  const fake = (tool, call, body) => writeFileSync(join(bin, tool), `#!/usr/bin/env bash
+printf '%s\\n' "${call.replace('-', ' ')}" >> "$OPERATIONS"
+record=$(mktemp "$CALLS/${call}.XXXXXX")
+if (( $# )); then printf '%s\\0' "$@" > "$record"; fi
+printf '%s' 'dummy ${tool} detail' >&2
+${body}
+`, { mode: 0o755 });
+  fake('df', 'df', `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk3s5 971350180 500000000 %s 50%% /System/Volumes/Data\\n' "$FAKE_DF_AVAILABLE"
+exit "$FAKE_DF_STATUS"`);
+  fake('security', 'security-$1', `printf '%s\\n' "$FAKE_TOKEN"
+exit "$FAKE_SECURITY_STATUS"`);
+  fake('uuidgen', 'uuidgen', `printf '%s\\n' "$FAKE_UUID"`);
+  // The lifecycle stop repeats print, so the launchctl fake also logs its argv in call order and answers print as loaded
+  // for its first FAKE_LAUNCHCTL_LOADED_PRINTS calls; bootout exits FAKE_LAUNCHCTL_BOOTOUT_STATUS where that is set.
+  fake('launchctl', 'launchctl', `printf '%s\\n' "$*" >> "$LAUNCHCTL_CALLS"
+printf '%s\\n' 'dummy launchctl output'
+if [[ $1 == print ]] && (( $(grep -c '^print ' "$LAUNCHCTL_CALLS") <= FAKE_LAUNCHCTL_LOADED_PRINTS )); then exit 0; fi
+if [[ $1 == bootout ]]; then exit "\${FAKE_LAUNCHCTL_BOOTOUT_STATUS:-$FAKE_LAUNCHCTL_STATUS}"; fi
+exit "$FAKE_LAUNCHCTL_STATUS"`);
+  fake('id', 'id', `printf '%s\\n' 501`);
+  fake('curl', 'curl', `cat > "$(mktemp "$CALLS/curl-stdin.XXXXXX")"
+printf '%s' "$FAKE_CURL_OUTPUT"
+exit "$FAKE_CURL_STATUS"`);
+  fake('plutil', 'plutil', `cat > "$(mktemp "$CALLS/plutil-stdin.XXXXXX")"
+printf '%s\\n' "$FAKE_PLUTIL_OUTPUT"
+exit "$FAKE_PLUTIL_STATUS"`);
+  // FAKE_STOP_DURING makes that call stop the launcher and then block; a launcher that never cancels it lets the
+  // sleep end, which logs the call as unreleased, and the fake stop logs a helper still alive. The ip calls run one at
+  // a time, so the ip fake also logs its argv in call order and fails its first FAKE_TART_IP_FAILURES calls, each after
+  // a two-second sleep so the launcher's deadline advances between attempts.
+  fake('tart', 'tart-$1', `case $1 in
+  list) printf '%s\\n' "$FAKE_TART_LIST"; exit "$FAKE_TART_LIST_STATUS" ;;
+  exec) cat > "$(mktemp "$CALLS/tart-exec-stdin.XXXXXX")" ;;
+esac
+printf '%s\\n' 'dummy tart output'
+if [[ $1 == stop && -f $FAKE_PIDS/helper.pid ]] && kill -0 "$(cat "$FAKE_PIDS/helper.pid")" 2>/dev/null; then
+  printf '%s\\n' 'tart stop helper-alive' >> "$OPERATIONS"
+fi
+if [[ $1 == "$FAKE_STOP_DURING" ]]; then
+  printf '%s' "$$" > "$FAKE_PIDS/helper.pid"
+  sleep 30 &
+  sleeper=$!
+  printf '%s' "$sleeper" > "$FAKE_PIDS/sleep.pid"
+  kill -TERM "$(cat "$FAKE_PIDS/launcher.pid")"
+  wait "$sleeper"
+  printf 'tart %s unreleased\\n' "$1" >> "$OPERATIONS"
+fi
+case $1 in
+  delete) exit "$FAKE_TART_DELETE_STATUS" ;;
+  clone) exit "$FAKE_TART_CLONE_STATUS" ;;
+  ip) printf '%s\\n' "$*" >> "$TART_IP_CALLS"
+    (( $(wc -l < "$TART_IP_CALLS") > FAKE_TART_IP_FAILURES )) || { sleep 2; exit 1; }
+    exit "$FAKE_TART_IP_STATUS" ;;
+  exec) exit "$FAKE_TART_EXEC_STATUS" ;;
+esac`);
+  const script = fileURLToPath(new URL('../../.github/ci-runner/macos/run-macos.sh', import.meta.url));
+  const env = {
+    ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`,
+    OPERATIONS: join(dir, 'operations'), CALLS: calls, TART_IP_CALLS: join(dir, 'tart-ip-calls'),
+    LAUNCHCTL_CALLS: join(dir, 'launchctl-calls'), FAKE_PIDS: dir,
+    FAKE_DF_AVAILABLE: '62914560', FAKE_DF_STATUS: '0',
+    FAKE_TART_LIST: 'fabraik-ci-macos-golden', FAKE_TART_LIST_STATUS: '0', FAKE_TART_DELETE_STATUS: '0',
+    FAKE_TART_CLONE_STATUS: '0', FAKE_TART_IP_STATUS: '0', FAKE_TART_IP_FAILURES: '0', FAKE_TART_EXEC_STATUS: '0',
+    FAKE_STOP_DURING: '',
+    FAKE_TOKEN: 'dummy_token_123', FAKE_SECURITY_STATUS: '0', FAKE_UUID: '0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0',
+    FAKE_CURL_OUTPUT: '{"dummy":1}', FAKE_CURL_STATUS: '0',
+    FAKE_PLUTIL_OUTPUT: 'dummy-opaque-$(not-evaluated);literal', FAKE_PLUTIL_STATUS: '0', FAKE_LAUNCHCTL_STATUS: '0',
+    FAKE_LAUNCHCTL_LOADED_PRINTS: '0',
+  };
+  return {
+    dir, home, script,
+    /**
+     * @param {Record<string, string | undefined>} [overrides]
+     * @param {string[]} [args]
+     */
+    run(overrides = {}, args = [script]) {
+      rmSync(calls, { recursive: true, force: true });
+      mkdirSync(calls);
+      for (const file of ['operations', 'tart-ip-calls', 'launchctl-calls', 'launcher.pid', 'helper.pid', 'sleep.pid']) rmSync(join(dir, file), { force: true });
+      return spawnSync('bash', args, { env: { ...env, ...overrides }, encoding: 'utf8' });
+    },
+    operations: () => existsSync(env.OPERATIONS) ? readFileSync(env.OPERATIONS, 'utf8') : '',
+    launchctlCalls: () => existsSync(env.LAUNCHCTL_CALLS) ? readFileSync(env.LAUNCHCTL_CALLS, 'utf8').split('\n').slice(0, -1) : [],
+    ipCalls: () => existsSync(env.TART_IP_CALLS) ? readFileSync(env.TART_IP_CALLS, 'utf8').split('\n').slice(0, -1) : [],
+    // Records by call: argv records parsed, stdin records as read; same-call records sorted, since their order is random.
+    calls() {
+      const result = {};
+      for (const name of readdirSync(calls)) {
+        const call = name.slice(0, name.lastIndexOf('.'));
+        const text = readFileSync(join(calls, name), 'utf8');
+        (result[call] ??= []).push(call.endsWith('-stdin') ? text : text.split('\0').slice(0, -1));
+      }
+      for (const records of Object.values(result)) records.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      return result;
+    },
+  };
+}
+
+const macosSkip = { skip: process.platform === 'win32' && 'the macOS launcher and its fakes are Bash scripts' };
+
+test('macOS launcher refuses before registration when the Mac is not ready', macosSkip, (t) => {
+  const { run, operations, calls, script } = macosLauncherFixture(t);
+  const listed = 'df\ntart list\n';
+  for (const [label, overrides, advisory, log, args] of /** @type {[string, Record<string, string>, string, string, string[]?][]} */ ([
+    ['arguments', {}, MACOS_ARGUMENTS, '', [script, 'start']],
+    ['df failure', { FAKE_DF_STATUS: '1' }, MACOS_SPACE_UNKNOWN, 'df\n'],
+    ['df non-numeric', { FAKE_DF_AVAILABLE: 'unknown' }, MACOS_SPACE_UNKNOWN, 'df\n'],
+    ['below floor', { FAKE_DF_AVAILABLE: '62914559' }, MACOS_SPACE_LOW, 'df\n'],
+    ['list failure', { FAKE_TART_LIST_STATUS: '1' }, MACOS_GOLDEN, listed],
+    ['golden absent', { FAKE_TART_LIST: '' }, MACOS_GOLDEN, listed],
+    ['golden prefix only', { FAKE_TART_LIST: 'fabraik-ci-macos-golden-old' }, MACOS_GOLDEN, listed],
+    ['leftover delete failure', {
+      FAKE_TART_LIST: 'fabraik-ci-macos-golden\nfabraik-ci-macos-job', FAKE_TART_DELETE_STATUS: '1',
+    }, MACOS_REMOVAL, `${listed}tart stop\ntart delete\n`],
+    ['token failure', { FAKE_SECURITY_STATUS: '1' }, MACOS_TOKEN, `${listed}security find-generic-password\n`],
+    ['token with space', { FAKE_TOKEN: 'tok en' }, MACOS_TOKEN, `${listed}security find-generic-password\n`],
+    ['token with quote', { FAKE_TOKEN: 'tok"en' }, MACOS_TOKEN, `${listed}security find-generic-password\n`],
+  ])) {
+    const result = run(overrides, args);
+    assert.equal(result.error, undefined, `${label} must execute the launcher`);
+    assert.equal(result.status, 1, label);
+    assert.equal(result.stdout, '', label);
+    assert.equal(result.stderr, `${advisory}\n`, label);
+    assert.equal(calls().curl, undefined, `${label} must not register`);
+    assert.equal(calls()['tart-clone'], undefined, `${label} must not clone`);
+    assert.equal(operations(), log, label);
+  }
+});
+
+test('macOS registration failure tears down the job machine', macosSkip, (t) => {
+  const { run, calls } = macosLauncherFixture(t);
+  const job = 'fabraik-ci-macos-job';
+  // The name is checked before boot, so a malformed uuid refuses with nothing to tear down.
+  const malformed = run({ FAKE_UUID: '0F1E2D3C-4B5A-6978-8796' });
+  assert.equal(malformed.error, undefined, 'malformed uuid must execute the launcher');
+  assert.equal(malformed.status, 1, 'malformed uuid');
+  assert.equal(malformed.stdout, '', 'malformed uuid');
+  assert.equal(malformed.stderr, `${MACOS_REGISTRATION}\n`, 'malformed uuid');
+  assert.equal(calls().curl, undefined, 'malformed uuid must not register');
+  assert.equal(calls()['tart-clone'], undefined, 'malformed uuid must not clone');
+  for (const [label, overrides] of /** @type {[string, Record<string, string>][]} */ ([
+    ['curl failure', { FAKE_CURL_STATUS: '22' }],
+    ['plutil failure', { FAKE_PLUTIL_STATUS: '1' }],
+    ['empty registration', { FAKE_PLUTIL_OUTPUT: '' }],
+    ['registration with a space', { FAKE_PLUTIL_OUTPUT: 'dummy opaque' }],
+    ['registration with a newline', { FAKE_PLUTIL_OUTPUT: 'dummy\nopaque' }],
+  ])) {
+    const result = run(overrides);
+    assert.equal(result.error, undefined, `${label} must execute the launcher`);
+    assert.equal(result.status, 1, label);
+    assert.equal(result.stdout, '', label);
+    assert.equal(result.stderr, `${MACOS_REGISTRATION}\n`, label);
+    const records = calls();
+    for (const call of ['tart-clone', 'tart-run', 'tart-ip']) assert.equal(records[call]?.length, 1, `${label}: ${call}`);
+    assert.equal(records['tart-exec'], undefined, `${label} must not start the session`);
+    assert.deepEqual(records['tart-stop'], [['stop', job]], label);
+    assert.deepEqual(records['tart-delete'], [['delete', job]], label);
+  }
+});
+
+test('ANTI-REGRESSION: macOS launch forwards only the opaque registration', macosSkip, (t) => {
+  const { run, operations, calls, home } = macosLauncherFixture(t);
+  const opaque = 'dummy-opaque-$(not-evaluated);literal';
+  const result = run({ FAKE_TART_LIST: 'fabraik-ci-macos-golden-old\nfabraik-ci-macos-golden\nfabraik-ci-macos-job' });
+  assert.equal(result.error, undefined, 'the launcher must execute');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+  // The machine boots in the background, so its call is placed only against what the launcher orders around it.
+  const log = operations().split('\n').slice(0, -1);
+  assert.equal(log.filter((line) => line === 'tart run').length, 1);
+  assert.ok(log.indexOf('tart clone') < log.indexOf('tart run'), 'the machine boots after its clone');
+  assert.ok(log.indexOf('tart run') < log.lastIndexOf('tart delete'), 'the machine boots before its removal');
+  const ordered = log.filter((line) => line !== 'tart run');
+  assert.deepEqual(ordered.slice(0, 6), ['df', 'tart list', 'tart stop', 'tart delete', 'security find-generic-password', 'uuidgen']);
+  assert.deepEqual(ordered.slice(6, 8), ['tart clone', 'tart ip'], 'registration waits for the booted machine');
+  assert.deepEqual(ordered.slice(8, 10).sort(), ['curl', 'plutil'], 'registration is one pipeline');
+  assert.deepEqual(ordered.slice(10), ['tart exec', 'tart stop', 'tart delete']);
+  const job = 'fabraik-ci-macos-job';
+  const guest = 'set -eu; IFS= read -r jit; [ -n "$jit" ]; export ACTIONS_RUNNER_INPUT_JITCONFIG="$jit" PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; exec /Users/ci/actions-runner/bin/Runner.Listener run </dev/null >/dev/null 2>&1';
+  const records = calls();
+  assert.deepEqual(records, {
+    df: [['-kP', `${home}/.tart`]],
+    'tart-list': [['list', '--source', 'local', '--quiet']],
+    'tart-stop': [['stop', job], ['stop', job]],
+    'tart-delete': [['delete', job], ['delete', job]],
+    'security-find-generic-password': [['find-generic-password', '-s', 'fabraik-ci-macos', '-a', 'github', '-w']],
+    uuidgen: [[]],
+    curl: [[
+      '--disable', '--fail', '--silent', '--max-time', '60', '--proto', '=https', '--config', '-', '--request', 'POST',
+      '--header', 'Accept: application/vnd.github+json', '--header', 'X-GitHub-Api-Version: 2026-03-10',
+      '--data', '{"name":"fabraik-mac-macos-0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0","runner_group_id":1,"labels":["self-hosted","macOS","ARM64","fabraik-mac-macos"]}',
+      'https://api.github.com/repos/zaingulel/fabraik/actions/runners/generate-jitconfig',
+    ]],
+    'curl-stdin': ['header = "Authorization: Bearer dummy_token_123"\n'],
+    plutil: [['-extract', 'encoded_jit_config', 'raw', '-o', '-', '-']],
+    'plutil-stdin': ['{"dummy":1}'],
+    'tart-clone': [['clone', 'fabraik-ci-macos-golden', job]],
+    'tart-run': [['run', '--no-graphics', '--no-audio', '--no-clipboard', '--net-softnet-block=@host,224.0.0.0/4', job]],
+    'tart-ip': [['ip', '--resolver', 'agent', '--wait', '300', job]],
+    'tart-exec': [['exec', '-i', job, '/usr/bin/sudo', '-n', '-u', 'ci', '-H', '/bin/bash', '-c', guest]],
+    'tart-exec-stdin': [`${opaque}\n`],
+  });
+  for (const [call, argvs] of Object.entries(records).filter(([call]) => !call.endsWith('-stdin'))) {
+    for (const value of argvs.flat()) {
+      assert.ok(!value.includes('dummy_token_123') && !value.includes(opaque), `${call} argv must carry no secret`);
+    }
+  }
+});
+
+test('macOS job machine failures tear down', macosSkip, (t) => {
+  const { run, operations, calls } = macosLauncherFixture(t);
+  // A machine that never boots registers nothing: neither the clone nor the ip failure reaches curl. A boot wait that
+  // always fails stops at its 30-attempt cap.
+  const cloned = ['df', 'security find-generic-password', 'tart clone', 'tart list', 'uuidgen'];
+  const booted = [...cloned, 'tart ip', 'tart run', 'tart delete', 'tart stop'];
+  const session = [...booted, 'curl', 'plutil', 'tart exec'];
+  for (const [label, overrides, advisory, happened, waits] of /** @type {[string, Record<string, string>, string, string[], number][]} */ ([
+    ['clone failure', { FAKE_TART_CLONE_STATUS: '1' }, MACOS_START, cloned, 0],
+    ['ip failure', { FAKE_TART_IP_STATUS: '1' }, MACOS_START, booted, 30],
+    ['exec failure', { FAKE_TART_EXEC_STATUS: '1' }, MACOS_SESSION, session, 1],
+    ['teardown delete failure', { FAKE_TART_DELETE_STATUS: '1' }, MACOS_REMOVAL, session, 1],
+  ])) {
+    const result = run(overrides);
+    assert.equal(result.error, undefined, `${label} must execute the launcher`);
+    assert.equal(result.status, 1, label);
+    assert.equal(result.stdout, '', label);
+    assert.equal(result.stderr, `${advisory}\n`, label);
+    assert.deepEqual([...new Set(operations().split('\n').slice(0, -1))].sort(), happened.sort(), label);
+    const records = calls();
+    assert.equal(records['tart-ip']?.length ?? 0, waits, `${label}: tart ip`);
+    if (label !== 'clone failure') {
+      assert.deepEqual(records['tart-stop'], [['stop', 'fabraik-ci-macos-job']], label);
+      assert.deepEqual(records['tart-delete'], [['delete', 'fabraik-ci-macos-job']], label);
+    }
+  }
+});
+
+test('macOS boot wait retries Tart\'s early agent timeout', macosSkip, (t) => {
+  const { run, operations, ipCalls } = macosLauncherFixture(t);
+  const result = run({ FAKE_TART_IP_FAILURES: '1' });
+  assert.equal(result.error, undefined, 'the launcher must execute');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+  const [first, second, ...more] = ipCalls();
+  assert.equal(first, 'ip --resolver agent --wait 300 fabraik-ci-macos-job');
+  const left = /^ip --resolver agent --wait ([1-9][0-9]*) fabraik-ci-macos-job$/.exec(second);
+  assert.ok(left && Number(left[1]) <= 298, `the retry waits only the seconds left: ${second}`);
+  assert.deepEqual(more, []);
+  const log = operations().split('\n').slice(0, -1).filter((line) => line !== 'tart run');
+  const booted = log.slice(log.indexOf('tart clone'));
+  assert.deepEqual(booted.slice(0, 3), ['tart clone', 'tart ip', 'tart ip'], 'registration waits for the answering machine');
+  assert.deepEqual(booted.slice(3, 5).sort(), ['curl', 'plutil']);
+  assert.deepEqual(booted.slice(5), ['tart exec', 'tart stop', 'tart delete']);
+});
+
+test('macOS launcher tears down the job machine when stopped', macosSkip, (t) => {
+  for (const blocked of ['ip', 'exec']) {
+    const { dir, run, operations, calls, script } = macosLauncherFixture(t);
+    const result = run({ FAKE_STOP_DURING: blocked },
+      ['-c', 'printf %s "$$" > "$1"; exec bash "$2"', 'bash', join(dir, 'launcher.pid'), script]);
+    // The cancelled fake leaves its sleep behind.
+    if (existsSync(join(dir, 'sleep.pid'))) {
+      const sleeper = readFileSync(join(dir, 'sleep.pid'), 'utf8');
+      assert.match(sleeper, /^[1-9][0-9]*$/);
+      try {
+        process.kill(Number(sleeper), 'SIGKILL');
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      }
+    }
+    assert.equal(result.error, undefined, `${blocked} must execute the launcher`);
+    assert.equal(result.status, 0, `${blocked}: ${result.stderr}`);
+    assert.equal(result.stdout, '', blocked);
+    assert.equal(result.stderr, '', blocked);
+    const log = operations().split('\n').slice(0, -1);
+    const stop = log.indexOf('tart stop');
+    assert.ok(log.indexOf('tart clone') >= 0 && log.indexOf('tart clone') < log.indexOf(`tart ${blocked}`), blocked);
+    assert.ok(log.indexOf(`tart ${blocked}`) < stop && stop < log.indexOf('tart delete'), blocked);
+    assert.deepEqual(log.filter((line) => line.endsWith('helper-alive') || line.endsWith('unreleased')), [], blocked);
+    const records = calls();
+    assert.deepEqual(records['tart-stop'], [['stop', 'fabraik-ci-macos-job']], blocked);
+    assert.deepEqual(records['tart-delete'], [['delete', 'fabraik-ci-macos-job']], blocked);
+    if (blocked === 'ip') assert.equal(records['tart-exec'], undefined, 'a stop during ip must not start the session');
+  }
+});
+
+test('ANTI-REGRESSION: the Mac key runs only the lifecycle commands', macosSkip, (t) => {
+  const { run, calls, launchctlCalls, home, dir } = macosLauncherFixture(t);
+  const lifecycle = fileURLToPath(new URL('../../.github/ci-runner/macos/lifecycle.sh', import.meta.url));
+  // The stop waits with sleep, so only these runs get a recording no-op one, ahead of the fakes; the launcher fakes keep the real sleep.
+  const sleepBin = join(dir, 'sleep-bin');
+  const sleepLog = join(dir, 'sleeps');
+  mkdirSync(sleepBin);
+  writeFileSync(join(sleepBin, 'sleep'), '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$SLEEP_LOG"\n', { mode: 0o755 });
+  /**
+   * @param {string | undefined} value
+   * @param {Record<string, string>} [overrides]
+   */
+  const command = (value, overrides = {}) => {
+    rmSync(sleepLog, { force: true });
+    return run({
+      SSH_ORIGINAL_COMMAND: value, SLEEP_LOG: sleepLog, PATH: `${sleepBin}:${join(dir, 'bin')}:${process.env.PATH}`, ...overrides,
+    }, [lifecycle]);
+  };
+  const sleeps = () => existsSync(sleepLog) ? readFileSync(sleepLog, 'utf8').split('\n').slice(0, -1) : [];
+  for (const [launchctlStatus, status] of /** @type {[string, number][]} */ ([['0', 0], ['113', 1]])) {
+    const result = command('state', { FAKE_LAUNCHCTL_STATUS: launchctlStatus });
+    assert.equal(result.error, undefined, 'state must execute the lifecycle command');
+    assert.equal(result.status, status, `state with launchctl status ${launchctlStatus}`);
+    assert.equal(result.stdout, '', `state with launchctl status ${launchctlStatus}`);
+    assert.deepEqual(calls().launchctl, [['print', 'gui/501/com.fabraik.ci-macos']], `state with launchctl status ${launchctlStatus}`);
+  }
+  const started = command('start');
+  assert.equal(started.error, undefined, 'start must execute the lifecycle command');
+  assert.equal(started.status, 0, `start: ${started.stderr}`);
+  assert.deepEqual(calls().launchctl, [['bootstrap', 'gui/501', `${home}/Developer/fabraik-ci-macos/com.fabraik.ci-macos.plist`]], 'start');
+  const bootout = 'bootout gui/501/com.fabraik.ci-macos';
+  const print = 'print gui/501/com.fabraik.ci-macos';
+  for (const [label, overrides, status, argvLog, sleepCount] of /** @type {[string, Record<string, string>, number, string[], number][]} */ ([
+    ['unloads after two loaded prints', { FAKE_LAUNCHCTL_LOADED_PRINTS: '2', FAKE_LAUNCHCTL_STATUS: '113', FAKE_LAUNCHCTL_BOOTOUT_STATUS: '0' },
+      0, [bootout, print, print, print], 2],
+    ['never unloads', {}, 1, [bootout, ...Array(131).fill(print)], 130],
+    ['bootout fails', { FAKE_LAUNCHCTL_STATUS: '5' }, 5, [bootout], 0],
+  ])) {
+    const result = command('stop', overrides);
+    assert.equal(result.error, undefined, `stop ${label} must execute the lifecycle command`);
+    assert.equal(result.status, status, `stop ${label}: ${result.stderr}`);
+    assert.deepEqual(launchctlCalls(), argvLog, `stop ${label}`);
+    assert.deepEqual(sleeps(), Array(sleepCount).fill('1'), `stop ${label}`);
+  }
+  // Whether Tart is installed is the host's, so the expected status follows the same path check rather than assuming it.
+  const machines = command('machines');
+  const tart = '/Applications/tart.app/Contents/MacOS/tart';
+  assert.equal(machines.error, undefined, 'machines must execute the lifecycle command');
+  assert.notEqual(machines.status, 2, 'machines must not be refused');
+  assert.ok(!machines.stderr.includes('fabraik-mac runs only state, start, stop or machines.'), machines.stderr);
+  assert.equal(calls().launchctl, undefined, 'machines must not call launchctl');
+  if (existsSync(tart)) {
+    assert.equal(machines.status, 0, machines.stderr);
+  } else {
+    assert.equal(machines.status, 127, machines.stderr);
+    assert.ok(machines.stderr.includes(tart), machines.stderr);
+  }
+  for (const [label, value] of /** @type {[string, string | undefined][]} */ ([
+    ['unset', undefined], ['empty', ''], ['bash', 'bash'], ['true', 'true'], ['extra word', 'start extra'],
+    ['other case', 'STATE'], ['shell syntax', 'state; id'], ['second line', 'state\nid'],
+  ])) {
+    const result = command(value);
+    assert.equal(result.error, undefined, `${label} must execute the lifecycle command`);
+    assert.equal(result.status, 2, label);
+    assert.equal(result.stdout, '', label);
+    assert.equal(result.stderr, 'fabraik-mac runs only state, start, stop or machines.\n', label);
+    assert.deepEqual(calls(), {}, `${label} must run nothing`);
+  }
+});
+
+test('ANTI-REGRESSION: the Windows golden preparation retains its reviewed inputs', () => {
+  for (const [path, expected] of [
+    ['.github/ci-runner/windows/provision.ps1', '8ad9dca39255a7266da2eff6d46cbacd1e2bb66d29cec65f2ab530fba9e9a674'],
+    ['.github/ci-runner/windows/run-job.ps1', '9cbc3560ad441a8a7125c02918fc5447b9675bca0d6773fe808646bdcd9516a4'],
+    ['.github/ci-runner/windows/install.bat', 'ccb486b2bc21381b9e9a92033f5e8c0188f1c4adf536c8fcd3eadd96518772c0'],
+    ['.github/ci-runner/windows/.gitattributes', '6e8f93fd2f46dd3dfc57332c5d633da0b2de8a889d21843fb226b76158bb2c7c'],
+  ]) {
+    const bytes = readFileSync(new URL('../../' + path, import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), expected, path);
+  }
+  const provision = readFileSync(new URL('../../.github/ci-runner/windows/provision.ps1', import.meta.url), 'utf8');
+  for (const [literal, path] of [
+    [/^\$runJobDigest = '([a-f0-9]{64})'$/m, 'run-job.ps1'],
+    [/^\$installDigest = '([a-f0-9]{64})'$/m, 'install.bat'],
+  ]) {
+    const bytes = readFileSync(new URL('../../.github/ci-runner/windows/' + path, import.meta.url));
+    assert.equal(provision.match(literal)?.[1], createHash('sha256').update(bytes).digest('hex'), `${path} provisioning digest`);
+  }
+});
+
+function job(name) {
+  const value = workflow.jobs[name];
+  assert.ok(value, `job ${name} must exist`);
+  return value;
+}
+
+test('pull request triggers retain every suite event without label-driven admission events', () => {
+  assert.deepEqual(workflow.on.pull_request, { types: PULL_REQUEST_TYPES });
+});
+
+function assertSuiteAdmission() {
+  for (const [name, condition] of [
+    ['reach', READY_SUITE],
+    ['quality', READY_SUITE],
+    ['installed_factory', READY_SUITE],
+    ['installed_windows', WINDOWS_SUITE],
+  ]) {
+    assert.equal(job(name).if, condition, `${name} must admit merge groups and skip drafts`);
+  }
+}
+
+test('every suite lane is gated on the pull request not being a draft', () => {
+  assertSuiteAdmission();
+});
+
+function assertGateAdmission(gate) {
+  assert.equal(gate.name, `\${{ (${READY_SUITE}) && 'test' || 'ci-control-no-test' }}`);
+  assert.equal(gate.steps.find((step) => step.name === 'Confirm every CI lane passed').if, READY_SUITE);
+}
+
+test('the gate job never skips and hides the required check name on drafts', () => {
+  const gate = job('test');
+  assertGateAdmission(gate);
+  assert.equal(gate.if, '${{ always() }}');
+  assert.deepEqual(gate.needs, ['reach', 'quality', 'installed_factory', 'installed_windows']);
+  assert.deepEqual(Object.keys(workflow.jobs).filter((name) => name !== 'test').sort(), [...gate.needs].sort(), 'every other job must be one the gate requires');
+  // The draft step emits only a notice under the control name.
+  assert.equal(gate.steps.find((step) => step.name === 'Record a draft event without exposing the required check').if, 'github.event.pull_request.draft == true');
+});
+
+test('the workflow stays least-privilege: read-only token, no job override, no persisted credentials', () => {
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  for (const lane of Object.values(workflow.jobs)) assert.equal(lane.permissions, undefined, 'no job may widen the workflow-level token');
+  assert.doesNotMatch(WORKFLOW, /secrets\./);
+  const checkouts = Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkouts.length, 4, 'the four suite lanes must check out the source');
+  for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
+});
+
+// new behaviour: the workflow sets `cache-mode: none`, so no job can restore or save an Actions cache.
+test('ANTI-REGRESSION: no tests.yml job restores or saves an Actions cache', () => {
+  assert.equal(workflow['cache-mode'], 'none', 'the workflow must set cache-mode: none');
+  for (const [name, lane] of Object.entries(workflow.jobs)) {
+    assert.equal(lane['cache-mode'], undefined, `${name} must not set its own cache-mode`);
+    for (const step of lane.steps) {
+      const where = `${name}: ${step.name ?? step.uses ?? step.run}`;
+      assert.equal(step.with?.cache, undefined, `${where} must not pass a cache input`);
+      assert.ok(!step.uses?.startsWith('actions/cache'), `${where} must not use actions/cache`);
+    }
+  }
+});
+
+test('the quality job selects Node 26.13.1', () => {
+  const node = job('quality').steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
+  assert.equal(node.with['node-version'], '26.13.1');
+});
+
+// new behaviour: quality needs reach, so reach is never queued behind quality on the single Linux runner.
+test('quality waits for reach, so reach never queues behind it on the Linux runner', () => {
+  assert.equal(job('quality').needs, 'reach');
+});
+
+test('ANTI-REGRESSION: quality provisions verified jq before the unchanged script suite', () => {
+  assert.ok(job('quality').steps.some((step) => step.run === SCRIPTS_SUITE.run));
+  const steps = job('quality').steps;
+  const setup = steps.filter((step) => step.name === 'Install verified jq for local quality');
+  assert.equal(setup.length, 1, 'quality must provision verified jq exactly once');
+  assert.deepEqual(setup[0], {
+    name: 'Install verified jq for local quality',
+    if: "runner.environment == 'self-hosted'",
+    shell: 'bash --noprofile --norc -e -o pipefail {0}',
+    run: `set -u
+jq_dir=$(mktemp -d "$RUNNER_TEMP/fabraik-jq.XXXXXX")
+curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 60 --output "$jq_dir/jq" https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
+printf '%s  %s\\n' 'b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f' "$jq_dir/jq" | sha256sum --check --status
+chmod 700 "$jq_dir/jq"
+printf '%s\\n' "$jq_dir" >> "$GITHUB_PATH"
+`,
+  });
+  const index = steps.indexOf(setup[0]);
+  assert.equal(steps[index - 1].run, 'npm run lint');
+  assert.deepEqual(steps[index + 1], SCRIPTS_SUITE);
+  for (const [name, lane] of Object.entries(workflow.jobs)) {
+    if (name !== 'quality') {
+      assert.ok(!lane.steps.some((step) => step.name === 'Install verified jq for local quality'), name);
+    }
+  }
+});
+
+// new behaviour: the site type check follows reach's site output, which compares the base with the merge result.
+test('the quality job type checks the site browser code after the script suite exactly when reach says the site is reached', () => {
+  const steps = job('quality').steps;
+  const index = steps.findIndex((step) => step.run === SCRIPTS_SUITE.run);
+  const install = steps.findIndex((step) => step.run === 'npm ci --ignore-scripts --prefix docs-site');
+  const lintSite = steps.findIndex((step) => step.run === 'npm run lint:site');
+  assert.ok(index >= 0 && install > index, 'the site install must run after the script suite');
+  assert.ok(lintSite > install, 'the site type check must run after the site install');
+  assert.equal(job('reach').outputs.site, '${{ steps.classify.outputs.site }}');
+  assert.equal(job('reach').steps.find((step) => step.id === 'classify').env.MERGE_SHA, '${{ github.sha }}');
+  assert.equal(steps[install].if, "needs.reach.outputs.site != 'false'");
+  assert.equal(steps[lintSite].if, "needs.reach.outputs.site != 'false'");
+  const notice = steps.find((step) => step.name === 'Report the skipped site type check');
+  assert.ok(notice, 'the skipped site type check must be reported');
+  assert.equal(notice.if, "needs.reach.outputs.site == 'false'");
+  assert.equal(notice.run, 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."');
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.scripts['lint:site'], 'tsc -p tsconfig.site.json');
+});
+
+// existing behaviour: the root program covered docs-site/src at the job base; the compiler's own file lists prove it still does.
+test('every docs site browser file is in a type-checked program', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+  const listed = new Set();
+  for (const config of ['tsconfig.json', 'tsconfig.site.json'].filter((name) => existsSync(join(root, name)))) {
+    const run = spawnSync(process.execPath, [tsc, '--listFilesOnly', '--noResolve', '-p', join(root, config)], { encoding: 'utf8' });
+    assert.equal(run.status, 0, `tsc --listFilesOnly failed for ${config}: ${run.stderr || run.stdout}`);
+    assert.notEqual(run.stdout.trim(), '', `tsc listed no files for ${config}: ${run.stderr}`);
+    for (const line of run.stdout.split(/\r?\n/).filter(Boolean)) listed.add(resolve(line));
+  }
+  const browserFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return browserFiles(path);
+    return entry.name.endsWith('.js') ? [resolve(path)] : [];
+  });
+  const all = browserFiles(join(root, 'docs-site', 'src'));
+  assert.ok(all.length > 0, 'docs-site/src holds browser files');
+  const missing = all.filter((file) => !listed.has(file));
+  assert.deepEqual(missing, [], `browser files outside every type-checked program: ${missing.join(', ')}`);
+});
+
+test('ANTI-REGRESSION: quality jq setup rejects failed and corrupt downloads', {
+  skip: process.platform !== 'linux' && 'requires native Linux Bash and checksum/executable-bit facilities',
+}, () => {
+  const prerequisite = spawnSync('/usr/bin/bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
+    'command -v sha256sum mktemp chmod cat >/dev/null'], { encoding: 'utf8' });
+  assert.equal(prerequisite.error, undefined, 'requires native Bash and checksum/filesystem commands');
+  assert.equal(prerequisite.status, 0, prerequisite.stderr);
+  const setup = job('quality').steps.find((step) => step.name === 'Install verified jq for local quality');
+  assert.ok(setup, 'quality must supply the actual jq setup shell');
+  const fixture = '#!/bin/sh\nexit 0\n';
+  const digest = 'b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f';
+  assert.equal(setup.run.split(digest).length - 1, 1, 'substitute only the approved digest');
+  const script = setup.run.replace(digest, createHash('sha256').update(fixture).digest('hex'));
+  const shell = setup.shell.split(' ');
+  assert.equal(shell.shift(), 'bash');
+  assert.equal(shell.pop(), '{0}');
+  for (const [label, bytes, status, accepted] of /** @type {[string, string, string, boolean][]} */ ([
+    ['verified', fixture, '0', true],
+    ['corrupt', 'corrupt download\n', '0', false],
+    ['transfer failure', fixture, '22', false],
+  ])) {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-quality-jq-'));
+    try {
+      const bin = join(dir, 'bin');
+      const runnerTemp = join(dir, 'runner temp');
+      mkdirSync(bin);
+      mkdirSync(runnerTemp);
+      const argv = join(dir, 'curl.argv');
+      const download = join(dir, 'download');
+      const githubPath = join(dir, 'github-path');
+      writeFileSync(download, bytes);
+      writeFileSync(githubPath, '');
+      writeFileSync(join(bin, 'curl'), `#!/usr/bin/bash
+printf '%s\\0' "$@" > "$FAKE_CURL_ARGV"
+cat "$FAKE_DOWNLOAD_BYTES" > "\${15}"
+exit "$FAKE_CURL_STATUS"
+`, { mode: 0o755 });
+      const result = spawnSync('/usr/bin/bash', [...shell, '-c', script], {
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: runnerTemp, GITHUB_PATH: githubPath,
+          FAKE_CURL_ARGV: argv, FAKE_DOWNLOAD_BYTES: download, FAKE_CURL_STATUS: status,
+        },
+        encoding: 'utf8',
+      });
+      assert.equal(result.error, undefined, `${label} must execute Bash`);
+      if (accepted) assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+      else assert.notEqual(result.status, 0, `${label} must refuse setup`);
+      const entries = readdirSync(runnerTemp);
+      assert.equal(entries.length, 1, label);
+      assert.match(entries[0], /^fabraik-jq\.[a-zA-Z0-9]{6}$/, label);
+      const jqDir = join(runnerTemp, entries[0]);
+      const jq = join(jqDir, 'jq');
+      assert.deepEqual(readdirSync(jqDir), ['jq'], label);
+      assert.deepEqual(readFileSync(argv, 'utf8').split('\0').slice(0, -1), [
+        '--disable', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
+        '--proto-redir', '=https', '--connect-timeout', '10', '--max-time', '60', '--output', jq,
+        'https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64',
+      ], label);
+      assert.equal(readFileSync(jq, 'utf8'), bytes, label);
+      assert.equal(statSync(jq).mode & 0o111, accepted ? 0o100 : 0, label);
+      assert.equal(readFileSync(githubPath, 'utf8'), accepted ? `${jqDir}\n` : '', label);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('the reach classifier reads unquoted paths, so a non-ASCII file name cannot dodge a lane', () => {
+  assert.match(job('reach').steps.find((step) => step.id === 'classify').run, /git -c core\.quotePath=false diff --no-renames --name-only/);
+});
+
+function assertLinuxRunnerBindings() {
+  assert.deepEqual(
+    [
+      job('reach')['runs-on'],
+      job('quality')['runs-on'],
+      job('installed_factory').strategy.matrix.include.find((entry) => entry.platform === 'linux').runner,
+      job('test')['runs-on'],
+    ],
+    [LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER],
+    'Linux jobs must use the private routing qualification and hosted fallback',
+  );
+}
+
+test('ANTI-REGRESSION: Linux routing preserves the required gate', () => {
+  assertLinuxRunnerBindings();
+});
+
+function assertQualifiedRunnerBinding(env, variable) {
+  assert.deepEqual(env, {
+    [variable]: `\${{ ${PRIVATE_RUNNER_QUALIFICATION} && vars.${variable} || '' }}`,
+  }, `${variable} must be passed only for qualifying private pull requests`);
+}
+
+test('Linux routing rejects invalid selections', () => {
+  const reach = job('reach');
+  const validators = reach.steps.filter((step) => step.id === 'linux_runner');
+  const script = validators.map((step) => step.run).join('\n');
+  for (const [selection, accepted] of /** @type {[string | undefined, boolean][]} */ ([
+    ['invalid', false],
+    [undefined, true],
+    ['', true],
+    ['hosted', true],
+    ['laptop', true],
+    ['HoStEd', true],
+    ['LaPtOp', true],
+    [' laptop', false],
+    ['laptop ', false],
+    [' \t\n', false],
+    ['["ubuntu-latest"]', false],
+    ['hosted\nlinux_runner=["self-hosted"]', false],
+  ])) {
+    const env = { ...process.env };
+    delete env.LINUX_TEST_RUNNER;
+    if (selection !== undefined) env.LINUX_TEST_RUNNER = selection;
+    const result = spawnSync('bash', ['-c', script], { env, encoding: 'utf8' });
+    const label = JSON.stringify(selection) ?? 'unset';
+    assert.equal(result.error, undefined, `${label} must execute the validation shell`);
+    assert.equal(result.status, accepted ? 0 : 1, label);
+    assert.equal(result.stdout, '', `${label} must publish no output`);
+    assert.equal(result.stderr, accepted ? '' : '::error::LINUX_TEST_RUNNER must be unset, hosted, or laptop.\n', label);
+  }
+  assert.equal(validators.length, 1, 'reach must have exactly one Linux validator');
+  const [validator] = validators;
+  assert.equal(validator.if, undefined, 'the validator must run on every reached selection');
+  assert.equal(validator['continue-on-error'], undefined, 'invalid selections must fail reach');
+  const validationIndex = reach.steps.indexOf(validator);
+  assert.ok(validationIndex < reach.steps.findIndex((step) => step.uses?.startsWith('actions/checkout@')));
+  assert.ok(validationIndex < reach.steps.findIndex((step) => step.id === 'classify'));
+  assert.equal(reach.outputs.linux_runner, undefined, 'Linux selection must publish no output state');
+  assertQualifiedRunnerBinding(validator.env, 'LINUX_TEST_RUNNER');
+});
+
+function runNativeRoute(route, env, output) {
+  writeFileSync(output, '');
+  const result = spawnSync('bash', ['-c', route.run], {
+    env: { ...env, GITHUB_OUTPUT: output },
+    encoding: 'utf8',
+  });
+  return { ...result, written: readFileSync(output, 'utf8') };
+}
+
+function assertNativeRoute(t, { id, variable, hosted, local, labels, invalid }) {
+  const reach = job('reach');
+  assert.equal(reach.outputs[id], `\${{ steps.${id}.outputs.${id} }}`);
+  const route = reach.steps.find((step) => step.id === id);
+  assert.ok(route, `reach must validate the ${variable} selection`);
+  const dir = mkdtempSync(join(tmpdir(), `ci-${id}-routing-`));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const output = join(dir, 'output');
+  for (const [selection, expected] of [
+    [undefined, [hosted]],
+    ['', [hosted]],
+    ['hosted', [hosted]],
+    [local, labels],
+    ...invalid.map((value) => [value, undefined]),
+  ]) {
+    const env = { ...process.env };
+    delete env[variable];
+    if (selection !== undefined) env[variable] = selection;
+    const result = runNativeRoute(route, env, output);
+    const label = JSON.stringify(selection) ?? 'unset';
+    if (expected) {
+      assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+      assert.equal(result.written, `${id}=${JSON.stringify(expected)}\n`, label);
+      assert.equal(result.stderr, '', label);
+    } else {
+      assert.notEqual(result.status, 0, `${label} must fail`);
+      assert.equal(result.written, '', `${label} must publish no runner`);
+      assert.equal(result.stderr, `::error::${variable} must be unset, hosted, or ${local}.\n`, label);
+    }
+  }
+  assertQualifiedRunnerBinding(route.env, variable);
+}
+
+test('Windows routing cannot omit a required native check', (t) => {
+  assertNativeRoute(t, {
+    id: 'windows_runner',
+    variable: 'WINDOWS_TEST_RUNNER',
+    hosted: 'windows-latest',
+    local: 'laptop',
+    labels: ['self-hosted', 'Windows', 'X64', 'fabraik-laptop-windows'],
+    invalid: ['invalid', '["windows-latest"]', ' laptop', 'laptop ', ' \t\n', 'hosted\nwindows_runner=["self-hosted"]'],
+  });
+});
+
+test('ANTI-REGRESSION: macOS routing cannot omit a required native check', (t) => {
+  assertNativeRoute(t, {
+    id: 'macos_runner',
+    variable: 'MACOS_TEST_RUNNER',
+    hosted: 'macos-latest',
+    local: 'mac',
+    labels: ['self-hosted', 'macOS', 'ARM64', 'fabraik-mac-macos'],
+    invalid: ['invalid', '["macos-latest"]', ' mac', 'mac ', ' \t\n', 'hosted\nmacos_runner=["self-hosted"]', 'Mac', 'MAC', 'laptop'],
+  });
+});
+
+test('ANTI-REGRESSION: merge-group jobs run the required gate independently on hosted runners', (t) => {
+  assert.deepEqual(workflow.on, {
+    pull_request: { types: PULL_REQUEST_TYPES },
+    merge_group: { types: ['checks_requested'], branches: ['main'] },
+  });
+  assert.deepEqual(workflow.concurrency, {
+    group: "${{ github.workflow }}-${{ github.event_name == 'merge_group' && format('merge-group-{0}', github.sha) || format('pr-{0}', github.event.pull_request.number) }}",
+    'cancel-in-progress': true,
+  });
+  assertSuiteAdmission();
+  assertGateAdmission(job('test'));
+  assert.equal(job('test').if, '${{ always() }}');
+  assertLinuxRunnerBindings();
+  const reach = job('reach');
+  assertQualifiedRunnerBinding(reach.steps.find((step) => step.id === 'linux_runner').env, 'LINUX_TEST_RUNNER');
+  assert.equal(job('installed_windows')['runs-on'], NATIVE_WINDOWS_RUNNER);
+  const matrix = job('installed_factory');
+  assert.equal(matrix['runs-on'], '${{ matrix.runner }}');
+  assert.equal(matrix.strategy.matrix.include.find((entry) => entry.platform === 'macos').runner, NATIVE_MACOS_RUNNER);
+  const dir = mkdtempSync(join(tmpdir(), 'ci-group-routing-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [id, variable, hosted] of [
+    ['windows_runner', 'WINDOWS_TEST_RUNNER', 'windows-latest'],
+    ['macos_runner', 'MACOS_TEST_RUNNER', 'macos-latest'],
+  ]) {
+    const selector = reach.steps.find((step) => step.id === id);
+    assertQualifiedRunnerBinding(selector.env, variable);
+    assert.equal(reach.outputs[id], `\${{ steps.${id}.outputs.${id} }}`);
+    // The event qualification supplies an empty selection for merge groups, even with private variables set.
+    const result = runNativeRoute(selector, { ...process.env, [variable]: '' }, join(dir, 'output'));
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.written, `${id}=${JSON.stringify([hosted])}\n`);
+  }
+});
+
+// The confirmation step is the required check's verdict, so it is executed with each lane state
+// rather than pattern-matched: a source pattern stays green when a refusal is neutralised.
+function confirmLanes(REACH, QUALITY, INSTALLED_FACTORY, INSTALLED_WINDOWS, WINDOWS_REACHED) {
+  const script = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed').run;
+  const { status, stdout } = spawnSync('bash', ['-c', script], {
+    env: { ...process.env, REACH, QUALITY, INSTALLED_FACTORY, INSTALLED_WINDOWS, WINDOWS_REACHED },
+    encoding: 'utf8',
+  });
+  return { status, stdout };
+}
+
+test('ANTI-REGRESSION: the gate passes only when reach, quality and every installed factory job succeeded', () => {
+  const confirmation = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed');
+  assert.deepEqual(confirmation.env, {
+    REACH: '${{ needs.reach.result }}',
+    QUALITY: '${{ needs.quality.result }}',
+    INSTALLED_FACTORY: '${{ needs.installed_factory.result }}',
+    INSTALLED_WINDOWS: '${{ needs.installed_windows.result }}',
+    WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
+  });
+  assert.equal(confirmLanes('success', 'success', 'success', 'success', 'true').status, 0, 'the gate must admit four successes');
+  for (const [index, lane] of ['reach', 'quality', 'installed_factory'].entries()) {
+    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+      /** @type {(string | undefined)[]} */
+      const results = ['success', 'success', 'success'];
+      results[index] = result;
+      assert.notEqual(confirmLanes(...results, 'success', 'true').status, 0, `the gate must refuse ${lane}=${result ?? 'missing'}`);
+    }
+  }
+});
+
+test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach says Windows was not reached', () => {
+  const reached = confirmLanes('success', 'success', 'success', 'success', 'true');
+  assert.equal(reached.status, 0, 'the gate must admit a reached Windows job that succeeded');
+  assert.doesNotMatch(reached.stdout, /::notice::/);
+  const skipped = confirmLanes('success', 'success', 'success', 'skipped', 'false');
+  assert.equal(skipped.status, 0, 'the gate must admit a skipped Windows job that was not reached');
+  assert.ok(
+    skipped.stdout.split('\n').includes('::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows.'),
+    `a skip must say so: ${skipped.stdout}`,
+  );
+  for (const [result, windowsReached] of [
+    ['skipped', 'true'],
+    ['failure', 'true'],
+    ['cancelled', 'true'],
+    ['', 'true'],
+    ['success', 'false'],
+    ['failure', 'false'],
+    ['skipped', ''],
+    ['skipped', 'other'],
+  ]) {
+    const refused = confirmLanes('success', 'success', 'success', result, windowsReached);
+    assert.notEqual(refused.status, 0, `the gate must refuse installed_windows=${JSON.stringify(result)} with reached=${JSON.stringify(windowsReached)}`);
+    assert.doesNotMatch(refused.stdout, /::notice::/);
+  }
+  for (const [index, lane] of ['reach', 'quality', 'installed_factory'].entries()) {
+    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+      /** @type {(string | undefined)[]} */
+      const results = ['success', 'success', 'success'];
+      results[index] = result;
+      assert.notEqual(confirmLanes(...results, 'skipped', 'false').status, 0, `the gate must refuse ${lane}=${result ?? 'missing'} with a skipped Windows job`);
+    }
+  }
+});
+
+// The classify step decides whether the metered lane runs at all, so it is executed here rather
+// than pattern-matched. `printf ... | grep -q` under `set -o pipefail` lets grep exit on its first
+// match while printf is still writing; a changed-file list past the pipe buffer then fails the
+// pipeline and the lane is skipped on a green exit. The large list below reproduces that.
+/** @param {string[]} changedPaths @param {Record<string, string>} [overrides] @param {string} [cwd] */
+function classify(changedPaths, overrides = {}, cwd) {
+  const script = job('reach').steps.find((step) => step.id === 'classify').run
+    .replace(/^changed=\$\(git .*\)$/m, 'changed=$(cat "$CHANGED_LIST")');
+  assert.notEqual(script.indexOf('CHANGED_LIST'), -1, 'the git diff line must be substituted');
+  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-'));
+  const list = join(dir, 'changed');
+  const output = join(dir, 'output');
+  writeFileSync(list, changedPaths.join('\n'));
+  writeFileSync(output, '');
+  try {
+    const result = spawnSync('bash', ['-c', script], {
+      cwd,
+      env: { ...gitEnvironment(), GITHUB_EVENT_NAME: 'pull_request', BASE_REF: 'main', BASE_SHA: '', MERGE_SHA: '', CHANGED_LIST: list, GITHUB_OUTPUT: output, ...overrides },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, `classify must exit 0: ${result.stderr}`);
+    return readFileSync(output, 'utf8');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const HOOK_SURFACE_SAMPLES = [
+  '.codex/hooks/verify-green.mjs',
+  '.codex/hooks.json',
+  '.claude/hooks/block-unsafe-git.mjs',
+  '.claude/settings.json',
+  '.claude/templates/builder-handoff.md',
+  '.agents/templates/planner-handoff.md',
+  '.githooks/pre-push',
+  'scripts/lib/posix-shell.mjs',
+  'scripts/gates/stop',
+  'scripts/run-log.mjs',
+  'scripts/child-dispatch-archive.mjs',
+  '.gitattributes',
+  '.github/workflows/tests.yml',
+];
+
+test('the reach classifier still selects the Windows hook lane when the change set is larger than a pipe buffer', () => {
+  const docs = Array.from({ length: 4000 }, (_, i) => `docs/sweep/section-${i}-with-a-long-enough-name.md`);
+  assert.match(classify(['.githooks/pre-push', ...docs]), /^hooks=true$/m);
+});
+
+test('the reach classifier reaches the Windows hook lane through every hook-surface pattern', () => {
+  for (const path of HOOK_SURFACE_SAMPLES) {
+    assert.match(classify([path]), /^hooks=true$/m, `${path} must reach the Windows hook lane`);
+  }
+});
+
+test('the reach classifier skips the Windows hook lane for a change outside the hook surface', () => {
+  assert.match(classify(['docs/README.md', '.agents/skills/resume/SKILL.md']), /^hooks=false$/m);
+});
+
+function windowsLane(changedPaths, overrides) {
+  return classify(changedPaths, overrides).match(/^windows=(.*)$/m)?.[1];
+}
+
+test('ANTI-REGRESSION: the Windows lane is skipped only when every changed path is on the list', () => {
+  assert.equal(job('reach').outputs.windows, '${{ steps.classify.outputs.windows }}');
+  const exact = [
+    'README.md',
+    'GLOSSARY.md',
+    ...[
+      'CODING-STANDARDS', 'DESIGN-SYSTEM', 'EXTRACTION-RECORD',
+      'HTML-RENDERING', 'INSTALL', 'ISSUE-TRACKER', 'LOCAL-CI', 'README', 'RELEASE-NOTES-TEMPLATE',
+      'TESTING-STRATEGY',
+    ].map((name) => `docs/${name}.md`),
+    '.agents/REPOSITORY.md',
+    '.github/ci-runner/run-linux.sh',
+    '.github/ci-runner/fabraik-ci-linux.service',
+  ];
+  for (const path of exact) assert.ok(existsSync(new URL(`../../${path}`, import.meta.url)), `${path} must exist`);
+  const listed = [...exact, '.github/ci-runner/macos/lifecycle.sh'];
+  const other = 'scripts/fabraik.mjs';
+  for (const path of listed) {
+    assert.equal(windowsLane([path]), 'false', path);
+    assert.equal(windowsLane([path, other]), 'true', `${path} with ${other}`);
+  }
+  assert.equal(windowsLane(listed), 'false', 'every listed path together');
+  const manifest = JSON.parse(readFileSync(new URL('../../.agents/factory-manifest.json', import.meta.url), 'utf8'));
+  for (const path of [
+    ...manifest.entries.flatMap((entry) => [entry.path, `src/${entry.path}`]),
+    'package.json',
+    'package-lock.json',
+    'eslint.config.mjs',
+    '.gitattributes',
+    'scripts/fabraik.mjs',
+    'scripts/integration/init-fixture.mjs',
+    '.github/workflows/tests.yml',
+    '.github/ci-runner/windows/provision.ps1',
+    '.github/ci-runner/macos/helper.ps1',
+    '.github/ci-runner/fence.rules',
+    '.github/ci-runner/fabraik-ci-windows.service',
+    'AGENTS.md',
+    'docs/DOC-SWEEP.md',
+    'docs/SWEEP-TRIAGE.md',
+    'docs/NEW-PAGE.md',
+    'docs/README.md.bak',
+    'docs/DOCUMENTATION-COVERAGE.md',
+    'docs/DOCUMENTATION-ASSESSMENT.md',
+    'documentation',
+    'documentation/evidence-and-checks.md',
+    'README.md/x',
+    '"documentation/caf\\303\\251.md"',
+    ...HOOK_SURFACE_SAMPLES,
+  ]) {
+    assert.equal(windowsLane([path]), 'true', path);
+  }
+  assert.equal(windowsLane([]), 'true', 'an empty list');
+  const filler = Array.from({ length: 4000 }, (_, i) => `documentation/section-${i}-with-a-long-enough-name.md`);
+  assert.equal(windowsLane([other, ...filler]), 'true', 'a list larger than a pipe buffer');
+});
+
+test('ANTI-REGRESSION: a pull request based on another branch keeps the Windows lane on', () => {
+  const listed = ['README.md', 'GLOSSARY.md'];
+  assert.equal(windowsLane(listed, { BASE_REF: 'main' }), 'false');
+  assert.equal(windowsLane(listed, { BASE_REF: 'job/other' }), 'true', 'another base');
+  assert.equal(windowsLane(listed, { BASE_REF: '' }), 'true', 'an empty base');
+  assert.equal(job('reach').steps.find((step) => step.id === 'classify').env.BASE_REF, CLASSIFIER_BASE_REF);
+});
+
+test('ANTI-REGRESSION: a grep error keeps the Windows lane on', (t) => {
+  const bin = mkdtempSync(join(tmpdir(), 'ci-gate-grep-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, 'grep'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+  assert.equal(windowsLane(['README.md'], { PATH: `${bin}:${process.env.PATH}` }), 'true');
+});
+
+test('ANTI-REGRESSION: a rename out of a Windows-reaching path keeps the Windows lane on', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-rename-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'repository');
+  mkdirSync(join(target, 'scripts/lib'), { recursive: true });
+  mkdirSync(join(target, 'docs'));
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Rename fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Rename fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  writeFileSync(env.GIT_CONFIG_GLOBAL, '');
+  const sample = { target, env };
+  runSampleGit(sample, 'init', '--quiet', '--initial-branch=main');
+  writeFileSync(join(target, 'scripts/lib/x.mjs'), 'export const moved = true;\n');
+  runSampleGit(sample, 'add', '--all');
+  runSampleGit(sample, 'commit', '--quiet', '-m', 'base');
+  const base = runSampleGit(sample, 'rev-parse', 'HEAD');
+  runSampleGit(sample, 'mv', 'scripts/lib/x.mjs', 'docs/INSTALL.md');
+  runSampleGit(sample, 'commit', '--quiet', '-m', 'rename');
+  const head = runSampleGit(sample, 'rev-parse', 'HEAD');
+  const [diffLine] = job('reach').steps.find((step) => step.id === 'classify').run.match(/^changed=\$\(git .*\)$/m);
+  const diff = spawnSync('bash', ['-c', `${diffLine}\nprintf '%s\\n' "$changed"`], {
+    cwd: target, env: { ...env, BASE_SHA: base, HEAD_SHA: head }, encoding: 'utf8',
+  });
+  assert.equal(diff.status, 0, diff.stderr);
+  assert.equal(windowsLane(diff.stdout.trim().split('\n')), 'true', diff.stdout);
+});
+
+// A real repository for the site comparison: B0 holds one site file, one documentation file and package.json.
+function siteFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-site-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = join(dir, 'repository');
+  mkdirSync(join(target, 'docs-site/src'), { recursive: true });
+  mkdirSync(join(target, 'docs'));
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Site fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Site fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  writeFileSync(env.GIT_CONFIG_GLOBAL, '');
+  const sample = { target, env };
+  const git = (...args) => runSampleGit(sample, ...args);
+  git('init', '--quiet', '--initial-branch=main');
+  writeFileSync(join(target, 'docs-site/src/a.js'), 'export const a = 1;\n');
+  writeFileSync(join(target, 'docs/README.md'), 'docs\n');
+  writeFileSync(join(target, 'package.json'), '{}\n');
+  git('add', '--all');
+  git('commit', '--quiet', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  const commitOnBranch = (name, paths) => {
+    git('checkout', '--quiet', '-b', name, base);
+    for (const path of paths) {
+      mkdirSync(dirname(join(target, path)), { recursive: true });
+      writeFileSync(join(target, path), `${name}\n`);
+    }
+    git('add', '--all');
+    git('commit', '--quiet', '-m', name);
+    return git('rev-parse', 'HEAD');
+  };
+  const isolated = { GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: env.GIT_CONFIG_NOSYSTEM };
+  // GitHub's runner reads GITHUB_OUTPUT in order and the last assignment of a name wins.
+  const site = (changedBase, merge, overrides = {}, changed = []) => [...classify(changed, { ...isolated, BASE_SHA: changedBase, MERGE_SHA: merge, ...overrides }, target).matchAll(/^site=.*$/gm)].at(-1)?.[0];
+  return { base, env, git, commitOnBranch, site, target };
+}
+
+// new behaviour: the site type check is off only when a main-based merge result leaves every site input unchanged.
+test('ANTI-REGRESSION: the reach classifier keeps the site type check on for every site input and off for any other change', (t) => {
+  const fixture = siteFixture(t);
+  const siteInputs = [
+    'docs-site/src/theme/Footer/index.js', 'docs-site/build-facts.mjs', 'docs-site/package-lock.json',
+    'tsconfig.json', 'tsconfig.site.json', 'package.json', 'package-lock.json',
+    'npm-shrinkwrap.json', '.npmrc', '.github/workflows/tests.yml',
+  ];
+  for (const [index, path] of siteInputs.entries()) {
+    const merge = fixture.commitOnBranch(`site-${index}`, [path]);
+    assert.equal(fixture.site(fixture.base, merge), 'site=true', path);
+  }
+  const other = fixture.commitOnBranch('docs-only', ['docs/README.md', 'scripts/lib/x.mjs', 'src/docs/WEEKLY-RETRO.md', 'scripts/tsconfig.json']);
+  assert.equal(fixture.site(fixture.base, other), 'site=false');
+  assert.equal(fixture.site(fixture.base, other, { BASE_REF: 'job/other' }), 'site=true');
+  // The Windows skip list holds docs/README.md, so the Windows block leaves status 1 before the site block runs.
+  const docsOnly = fixture.commitOnBranch('docs-readme', ['docs/README.md']);
+  assert.equal(fixture.site(fixture.base, docsOnly, {}, ['docs/README.md']), 'site=false');
+  // Git for Windows refuses a tab in an index path under its default core.protectNTFS.
+  if (process.platform !== 'win32') {
+    fixture.git('checkout', '--quiet', '-b', 'tab-name', fixture.base);
+    const blob = fixture.git('hash-object', '-w', 'docs-site/src/a.js');
+    fixture.git('update-index', '--add', '--cacheinfo', `100644,${blob},docs-site/src/a\tb.js`);
+    fixture.git('commit', '--quiet', '-m', 'tab');
+    assert.equal(fixture.site(fixture.base, fixture.git('rev-parse', 'HEAD')), 'site=true', 'a tab in the name');
+  }
+});
+
+// new behaviour: the comparison runs against the merge result quality checks, so a change that landed on main after the branch point is not a pull request change.
+test('ANTI-REGRESSION: the site type check compares the base with the merge result, not the pull request head', (t) => {
+  const fixture = siteFixture(t);
+  const head = fixture.commitOnBranch('head', ['docs/README.md']);
+  fixture.git('checkout', '--quiet', 'main');
+  writeFileSync(join(fixture.target, 'docs-site/src/a.js'), 'export const a = 2;\n');
+  fixture.git('commit', '--quiet', '--all', '-m', 'main moves the site');
+  const moved = fixture.git('rev-parse', 'HEAD');
+  fixture.git('merge', '--no-ff', '--quiet', '-m', 'merge', head);
+  const merge = fixture.git('rev-parse', 'HEAD');
+  assert.equal(fixture.site(moved, merge, { HEAD_SHA: head }), 'site=false');
+});
+
+/** @param {ReturnType<typeof siteFixture>} fixture @param {Record<string, string>} env */
+function classifyCheckout(fixture, env) {
+  const output = join(dirname(fixture.target), 'output');
+  writeFileSync(output, '');
+  const { run } = job('reach').steps.find((step) => step.id === 'classify');
+  const result = spawnSync('bash', ['-c', run], {
+    cwd: fixture.target,
+    env: { ...fixture.env, ...env, GITHUB_OUTPUT: output },
+    encoding: 'utf8',
+  });
+  return { ...result, written: readFileSync(output, 'utf8') };
+}
+
+test('ANTI-REGRESSION: merge-group classification uses the exact checked-out synthetic commit', (t) => {
+  const fixture = siteFixture(t);
+  const priorHead = fixture.commitOnBranch('prior-pr', ['docs/README.md']);
+  const nextHead = fixture.commitOnBranch('next-pr', ['scripts/lib/group-only.mjs', 'docs-site/src/group-only.js']);
+  const unrelated = fixture.commitOnBranch('unrelated', ['docs/unrelated.md']);
+  fixture.git('checkout', '--quiet', '--detach', fixture.base);
+  fixture.git('merge', '--no-ff', '--quiet', '-m', 'first merge group', priorHead);
+  const firstGroup = fixture.git('rev-parse', 'HEAD');
+  const groupEnv = {
+    GITHUB_EVENT_NAME: 'merge_group',
+    BASE_REF: 'refs/heads/main',
+    BASE_SHA: fixture.base,
+    HEAD_SHA: firstGroup,
+    MERGE_SHA: firstGroup,
+  };
+  const docsOnly = classifyCheckout(fixture, groupEnv);
+  assert.equal(docsOnly.status, 0, docsOnly.stderr);
+  assert.equal(docsOnly.written, 'hooks=false\nwindows=false\nsite=false\n', 'the group base ref must classify as main');
+
+  fixture.git('merge', '--no-ff', '--quiet', '-m', 'second merge group', nextHead);
+  const secondGroup = fixture.git('rev-parse', 'HEAD');
+  const current = { ...groupEnv, BASE_SHA: firstGroup, HEAD_SHA: secondGroup, MERGE_SHA: secondGroup };
+  const classified = classifyCheckout(fixture, current);
+  assert.equal(classified.status, 0, classified.stderr);
+  assert.equal(classified.written, 'hooks=true\nwindows=true\nsite=true\n', 'the second group adds hook and site inputs beyond the prior PR');
+
+  for (const [label, overrides] of /** @type {[string, Record<string, string>][]} */ ([
+    ['missing base SHA', { BASE_SHA: '' }],
+    ['base ref in place of SHA', { BASE_SHA: 'refs/heads/main' }],
+    ['missing head SHA', { HEAD_SHA: '' }],
+    ['head ref in place of SHA', { HEAD_SHA: 'HEAD' }],
+    ['missing workflow SHA', { MERGE_SHA: '' }],
+    ['head ref in place of workflow SHA', { MERGE_SHA: 'HEAD' }],
+    ['non-main base ref', { BASE_REF: 'refs/heads/other' }],
+    ['unavailable base', { BASE_SHA: '0'.repeat(40) }],
+    ['event head differs from workflow SHA', { HEAD_SHA: priorHead }],
+    ['checkout HEAD differs from both supplied head SHAs', { HEAD_SHA: priorHead, MERGE_SHA: priorHead }],
+    ['base equals the checked-out synthetic commit', { BASE_SHA: secondGroup }],
+    ['base is outside the synthetic commit ancestry', { BASE_SHA: unrelated }],
+  ])) {
+    const refused = classifyCheckout(fixture, { ...current, ...overrides });
+    assert.equal(refused.error, undefined, label);
+    assert.equal(refused.signal, null, label);
+    assert.notEqual(refused.status, 0, label);
+    assert.match(refused.stderr, /\S/, label);
+    assert.equal(refused.written, '', `${label} must publish no lane outputs`);
+  }
+
+  const step = job('reach').steps.find((candidate) => candidate.id === 'classify');
+  assert.deepEqual(step.env, {
+    BASE_SHA: "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}",
+    HEAD_SHA: "${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}",
+    BASE_REF: CLASSIFIER_BASE_REF,
+    MERGE_SHA: '${{ github.sha }}',
+  });
+  for (const checkout of Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((candidate) => candidate.uses?.startsWith('actions/checkout@'))) {
+    assert.equal(checkout.with.ref, undefined, 'checkout defaults to the event merge commit');
+  }
+});
+
+// new behaviour: only the site comparison fails, so classification must still succeed.
+test('ANTI-REGRESSION: a failed site comparison after a successful classification keeps the site type check on', (t) => {
+  const fixture = siteFixture(t);
+  const head = fixture.commitOnBranch('docs-only', ['docs/README.md']);
+  const result = classifyCheckout(fixture, {
+    GITHUB_EVENT_NAME: 'pull_request', BASE_SHA: fixture.base, HEAD_SHA: head, MERGE_SHA: '0'.repeat(40), BASE_REF: 'main',
+  });
+  assert.equal(result.status, 0, `the classification must succeed: ${result.stderr}`);
+  const { written } = result;
+  assert.match(written, /^hooks=/m);
+  assert.match(written, /^windows=/m);
+  assert.equal([...written.matchAll(/^site=.*$/gm)].at(-1)?.[0], 'site=true');
+});
+
+function windowsTestFiles() {
+  const step = Object.values(workflow.jobs).flatMap((lane) => lane.steps).find((step) => step.name === 'Run the hook tests');
+  assert.ok(step.run.startsWith(HOOK_SUITE_PREFIX), 'the Windows step must run node --test through the run logger');
+  assert.deepEqual(step.env, STRICT_RUN);
+  const files = step.run.slice(HOOK_SUITE_PREFIX.length).trim().split(/\s+/);
+  assert.ok(files.length > 0, 'the Windows step must list at least one test file');
+  return files;
+}
+
+test('every test file the Windows hook step runs is itself inside the hooks pattern', () => {
+  for (const file of windowsTestFiles()) {
+    assert.match(classify([file]), /^hooks=true$/m, `${file} must reach the Windows hook lane`);
+  }
+});
+
+test('ANTI-REGRESSION: each Windows hook test runs once on native Windows, in the hook step exactly when the existing-manual profile does not deliver it', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const manifest = JSON.parse(readFileSync(resolve(root, '.agents/factory-manifest.json'), 'utf8'));
+  const listed = new Set(manifest.entries.map((entry) => entry.path));
+  // installSample's default for the sweep, which the sample does not name.
+  const existingManual = SAMPLES.find(({ name }) => name === 'existing-manual');
+  assert.ok(existingManual, 'the existing-manual sample must exist');
+  const profile = { ...existingManual, docSweep: false };
+  for (const name of [
+    'checkout-context', 'child-dispatch-hook', 'codex-hook-adapters', 'codex-hooks-windows', 'docs-route', 'handoff-check', 'posix-shell',
+    'precommit', 'prepush', 'run-log', 'settings-policy', 'test-output-filter', 'unsafe-git', 'verify-green',
+  ]) {
+    const path = `scripts/lib/${name}.test.mjs`;
+    const delivered = listed.has(path) && leftOutCause(profile, path) === null;
+    assert.equal(windowsTestFiles().includes(path), !delivered, `${path} must run once on Windows: in the hook step or in the existing-manual install, not both or neither`);
+  }
+  assert.deepEqual(windowsTestFiles(), ['scripts/lib/child-dispatch-hook.test.mjs', 'scripts/lib/docs-route.test.mjs']);
+});
+
+test('the Windows existing-manual sample hands its installed copy to the full child suite', async () => {
+  const espree = await import('espree');
+  /** @type {any} any because espree's typings do not describe the nodes this walk reads */
+  const program = espree.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../integration/init-samples.test.mjs'), 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' });
+  const isCall = (node, callee) => node?.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === callee;
+  const titled = (statement) => statement.type === 'ExpressionStatement' && isCall(statement.expression, 'test') && statement.expression.arguments[0]?.type === 'TemplateLiteral' && statement.expression.arguments[0].quasis[0].value.cooked.startsWith('installed factory: ');
+  const loops = program.body.filter((node) => node.type === 'ForOfStatement' && node.body.type === 'BlockStatement' && node.body.body.some(titled));
+  assert.equal(loops.length, 1, 'init-samples.test.mjs must hold one installed factory loop');
+  const [loop] = loops;
+  const { right } = loop;
+  /** @type {{ name: string }[] | null} */
+  let samples = null;
+  if (right.type === 'Identifier' && right.name === 'SAMPLES') samples = SAMPLES;
+  else if (right.type === 'CallExpression' && right.callee.type === 'MemberExpression' && !right.callee.computed && right.callee.object.type === 'Identifier' && right.callee.object.name === 'SAMPLES' && right.callee.property.name === 'slice' && right.arguments.length === 2 && right.arguments.every((arg) => arg.type === 'Literal' && typeof arg.value === 'number')) samples = SAMPLES.slice(right.arguments[0].value, right.arguments[1].value);
+  assert.ok(samples?.some((sample) => sample.name === 'existing-manual'), 'the installed factory loop must include existing-manual');
+  assert.equal(loop.body.body.length, 1, 'the installed factory loop body must hold only the test call');
+  const [statement] = loop.body.body;
+  const callbackNode = statement.expression.arguments[1];
+  assert.ok(titled(statement) && statement.expression.arguments.length === 2 && callbackNode.type === 'ArrowFunctionExpression' && callbackNode.async && callbackNode.body.type === 'BlockStatement', 'the installed factory test must be one plain test call with an async callback');
+  const callback = callbackNode.body.body;
+  const topLevel = callback.flatMap((node, index) => node.type === 'ExpressionStatement' && isCall(node.expression, 'assertInstalledSuite') ? [index] : []);
+  const count = (node) => {
+    if (Array.isArray(node)) return node.reduce((sum, child) => sum + count(child), 0);
+    if (node === null || typeof node !== 'object') return 0;
+    return (isCall(node, 'assertInstalledSuite') ? 1 : 0) + Object.values(node).reduce((sum, child) => sum + count(child), 0);
+  };
+  assert.ok(topLevel.length === 1 && count(callback) === 1, 'the installed factory test must call assertInstalledSuite once, unconditionally');
+  assert.deepEqual(callback[topLevel[0]].expression.arguments.map((arg) => arg.type === 'Identifier' ? arg.name : null), ['t', 'sample', 'name'], 'assertInstalledSuite must receive t, sample, name');
+  const returns = (node) => {
+    if (Array.isArray(node)) return node.some(returns);
+    if (node === null || typeof node !== 'object') return false;
+    if (node.type === 'ReturnStatement') return true;
+    if (['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type)) return false;
+    return Object.values(node).some(returns);
+  };
+  assert.equal(returns(callback.slice(0, topLevel[0])), false, 'no early return may precede assertInstalledSuite');
+});
+
+test('ANTI-REGRESSION: the Windows installed job runs the hook tests exactly when reach says the hooks are reached', () => {
+  const installed = job('installed_windows');
+  assert.equal(job('reach').outputs.hooks, '${{ steps.classify.outputs.hooks }}');
+  const index = installed.steps.findIndex((step) => step.name === 'Run the hook tests');
+  assert.notEqual(index, -1, 'installed_windows must have a step named Run the hook tests');
+  assert.equal(installed.steps[index].if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' }}");
+  assert.equal(installed.steps[index]['continue-on-error'], undefined, 'a failing hook step must fail the job');
+  assert.equal(installed['continue-on-error'], undefined, 'a failing leg must fail the job');
+  const suite = installed.steps.findIndex((step) => step.run === INSTALLED_SUITE.run);
+  assert.notEqual(suite, -1, 'installed_windows must run the installed suite');
+  assert.ok(index > suite, 'the hook step must follow the installed suite');
+});
+
+test('ANTI-REGRESSION: the Windows installed job routes TEMP and TMP through an 8.3 short name before any test', () => {
+  const installed = job('installed_windows');
+  assert.equal(installed.env.FABRAIK_REQUIRE_8DOT3, '1');
+  const shortTemps = installed.steps.filter((step) => step.id === 'short_temp');
+  assert.equal(shortTemps.length, 1, 'installed_windows must have exactly one step with id short_temp');
+  const [shortTemp] = shortTemps;
+  assert.equal(shortTemp.name, 'Route the temporary folder through an 8.3 short name');
+  assert.equal(shortTemp.shell, 'pwsh');
+  assert.equal(shortTemp.if, undefined, 'the short-path step must always run');
+  assert.equal(shortTemp['continue-on-error'], undefined, 'a refused short path must fail the job');
+  const index = installed.steps.indexOf(shortTemp);
+  const suite = installed.steps.findIndex((step) => step.run === INSTALLED_SUITE.run);
+  assert.notEqual(suite, -1, 'installed_windows must run the installed suite');
+  assert.ok(index < suite, 'the short-path step must precede the installed suite');
+  for (const step of installed.steps.slice(index + 1)) {
+    assert.ok(step.if === undefined || step.if.includes("steps.short_temp.outcome == 'success'"), `${step.name} must not run after a refused short path`);
+  }
+});
+
+test('the Windows job shares the matrix job\'s steps and runs the hook step only when hooks are reached', () => {
+  const windows = job('installed_windows');
+  const matrix = job('installed_factory');
+  assert.equal(windows.if, WINDOWS_SUITE);
+  assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER);
+  assert.equal(windows.strategy, undefined);
+  assert.deepEqual([windows.steps[0], windows.steps[1], windows.steps[3]], matrix.steps.slice(0, 3));
+  const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, ...rest] = windows.steps.slice(4);
+  assert.equal(hookTests.name, 'Run the hook tests');
+  assert.equal(hookTests.if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' }}");
+  assert.deepEqual(staticChecks, { name: 'Run the static checks', if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}", run: 'node scripts/static-checks.mjs' });
+  assert.deepEqual(staticCheckTests, {
+    name: 'Run the static-check tests',
+    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
+    run: 'node --test scripts/lib/static-checks.test.mjs',
+  });
+  assert.deepEqual(capLock, {
+    name: 'Run the cap lock tests',
+    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
+    env: { RUN_LOG_TEMP: 'strict' },
+    run: 'node scripts/run-log.mjs cap lock -- node --test --test-name-pattern="^cap lock: " scripts/lib/coordinator.test.mjs',
+  });
+  assert.deepEqual(shortNames, {
+    name: 'Run the short-name tests',
+    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
+    env: { RUN_LOG_TEMP: 'strict' },
+    run: 'node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: " scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs',
+  });
+  assert.deepEqual(rest, []);
+});
+
+test('the installed factory matrix covers all platforms and sample shapes', () => {
+  const installed = job('installed_factory');
+  assert.equal(installed['timeout-minutes'], 20);
+  assert.equal(installed.needs, 'reach', 'installed samples must use the validated runner selection');
+  assert.equal(installed['runs-on'], '${{ matrix.runner }}');
+  assert.deepEqual(installed.strategy, {
+    'fail-fast': false,
+    matrix: {
+      include: [
+        { platform: 'linux', runner: LINUX_RUNNER },
+        { platform: 'macos', runner: NATIVE_MACOS_RUNNER },
+      ],
+    },
+  }, 'the installed matrix must use the qualified Linux route and validated macOS route');
+  assert.deepEqual(installed.env, { PR_HEAD_SHA: '${{ github.event.pull_request.head.sha }}' });
+  const windows = job('installed_windows');
+  assert.equal(windows['timeout-minutes'], 30);
+  assert.equal(windows.needs, 'reach', 'installed samples must use the validated runner selection');
+  assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER);
+  assert.deepEqual(windows.env, { ...installed.env, FABRAIK_REQUIRE_8DOT3: '1' });
+  const [checkout, node, installedSuite, ...rest] = installed.steps;
+  assert.equal(checkout.uses, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
+  assert.equal(checkout.with['persist-credentials'], false);
+  assert.equal(node.uses, 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38');
+  assert.equal(node.with['node-version'], '26.13.1');
+  // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
+  assert.deepEqual(installedSuite, INSTALLED_SUITE);
+  assert.deepEqual(rest, [
+    { name: 'Run the static checks', if: "${{ !cancelled() && matrix.platform == 'macos' }}", run: 'node scripts/static-checks.mjs' },
+  ]);
+  const [windowsCheckout, windowsNode, shortTemp, windowsSuite, hookTests] = windows.steps;
+  assert.equal(shortTemp.id, 'short_temp');
+  assert.deepEqual([windowsCheckout, windowsNode, windowsSuite], [checkout, node, installedSuite]);
+  assert.equal(hookTests.name, 'Run the hook tests');
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.scripts.test, 'npm run test:scripts');
+  assert.equal(pkg.scripts.lint, 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr && tsc && node scripts/static-checks.mjs');
+  assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
+  assert.equal(pkg.scripts['test:installed'], 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"');
+  assert.deepEqual(SAMPLES.map(({ name }) => name), ['empty', 'existing-manual', 'claude-only', 'codex-only', 'both-greptile']);
+  const [empty, existingManual, claudeOnly, codexOnly, bothGreptile] = SAMPLES;
+  for (const sample of [empty, existingManual, bothGreptile]) {
+    assert.deepEqual(sample.runtimes, ['claude', 'codex'], sample.name);
+  }
+  assert.deepEqual(claudeOnly.runtimes, ['claude']);
+  assert.deepEqual(codexOnly.runtimes, ['codex']);
+  assert.equal(existingManual.tracker, undefined, 'existing-manual uses the default GitHub Projects tracker');
+  assert.equal(claudeOnly.tracker, 'markdown');
+  assert.equal(codexOnly.tracker, 'azure');
+  for (const sample of [empty, existingManual, claudeOnly, codexOnly]) {
+    assert.equal(sample.greptile, false, sample.name);
+    assert.equal(sample.herdr, false, sample.name);
+  }
+  assert.equal(bothGreptile.greptile, true);
+  assert.equal(bothGreptile.herdr, true);
+  assert.equal(empty.docsSite, 'local');
+  assert.equal(existingManual.docsSite, undefined, 'existing-manual leaves the docs site off');
+  assert.equal(empty.workflowGuides, true, 'empty supplies the legacy enabled guide answer');
+  assert.equal(existingManual.workflowGuides, false, 'existing-manual supplies the legacy disabled guide answer');
+  assert.equal(Object.hasOwn(claudeOnly, 'workflowGuides'), false, 'claude-only omits the legacy guide answer');
+});
+
+test('child suite timings read top-level tests in the TAP and spec reporter formats', () => {
+  const tap = `TAP version 13
+# Subtest: slow
+    # Subtest: nested
+    ok 1 - nested
+      ---
+      duration_ms: 900.5
+      ...
+ok 1 - slow
+  ---
+  duration_ms: 120.25
+  type: 'test'
+  ...
+ok 2 - skipped # SKIP later
+  ---
+  duration_ms: 500
+  ...
+ok 3 - todo # TODO
+  ---
+  duration_ms: 400
+  ...
+not ok 4 - failed
+  ---
+  duration_ms: 3.75
+  ...
+1..4
+# tests 4
+# pass 1
+`;
+  assert.deepEqual(childSuiteTimings(tap), [{ title: 'slow', ms: 120.25 }, { title: 'failed', ms: 3.75 }]);
+  const spec = `▶ top
+  ✔ nested (900.5ms)
+✔ top (120.25ms)
+﹣ skipped (0.5ms) # later
+✖ failed (3.75ms)
+ℹ tests 4
+ℹ pass 1
+
+✖ failing tests:
+
+✖ failed (4000ms)
+`;
+  assert.deepEqual(childSuiteTimings(spec), [
+    { title: 'top', ms: 120.25 }, { title: 'failed', ms: 3.75 }, { title: 'skipped', ms: 0.5 },
+  ]);
+  assert.deepEqual(childSuiteTimings(''), []);
+  const many = [...Array.from({ length: 25 }, (_, at) => `✔ test ${at + 1} (${at + 1}ms)`), 'ℹ tests 25'].join('\n');
+  const slowest = childSuiteTimings(many);
+  assert.equal(slowest.length, 20);
+  assert.deepEqual(slowest[0], { title: 'test 25', ms: 25 });
+  assert.deepEqual(slowest.at(-1), { title: 'test 6', ms: 6 });
+});
+
+// new behaviour: the import is dynamic so a missing export fails this test alone, not the whole file.
+test('child suite outcomes keep the named top-level results', async () => {
+  const wanted = (title) => title.startsWith('cap lock: ') || title === '929 refuses unverifiable Codex Herdr bind callbacks';
+  const expected = [
+    { title: 'cap lock: held', result: 'pass' },
+    { title: 'cap lock: symlink', result: 'skip' },
+    { title: 'cap lock: placeholder', result: 'todo' },
+    { title: 'cap lock: a', result: 'todo' },
+    { title: 'cap lock: b', result: 'skip' },
+    { title: 'cap lock: c', result: 'todo' },
+    { title: 'cap lock: e', result: 'todo' },
+    { title: '929 refuses unverifiable Codex Herdr bind callbacks', result: 'pass' },
+  ];
+  const tap = `TAP version 13
+# Subtest: cap lock: held
+    # Subtest: nested
+    ok 1 - nested
+      ---
+      duration_ms: 1.5
+      ...
+ok 1 - cap lock: held
+  ---
+  duration_ms: 12.5
+  type: 'test'
+  ...
+ok 2 - cap lock: symlink # SKIP no symlinks
+  ---
+  duration_ms: 0.5
+  ...
+ok 3 - cap lock: placeholder # TODO
+  ---
+  duration_ms: 0.25
+  type: 'test'
+  ...
+ok 4 - cap lock: a # TODO follow up
+  ---
+  duration_ms: 0.5
+  ...
+ok 5 - cap lock: b # SKIP TODO: add support
+not ok 6 - cap lock: c # TODO
+ok 7 - cap lock: e # TODO tune the retry (200ms)
+ok 8 - 929 refuses unverifiable Codex Herdr bind callbacks
+  ---
+  duration_ms: 7.25
+  ...
+ok 9 - unrelated
+  ---
+  duration_ms: 3.75
+  ...
+1..9
+# tests 9
+# pass 3
+`;
+  assert.deepEqual(childSuiteOutcomes(tap, wanted), expected);
+  const spec = `▶ cap lock: held
+  ✔ nested (1.5ms)
+✔ cap lock: held (12.5ms)
+﹣ cap lock: symlink (0.5ms) # no symlinks
+✔ cap lock: placeholder (0.142649ms) # TODO
+✔ cap lock: a (0.526295ms) # follow up
+﹣ cap lock: b (0.102635ms) # TODO: add support
+⚠ cap lock: c (0.132401ms) # TODO
+✔ 929 refuses unverifiable Codex Herdr bind callbacks (7.25ms)
+✔ unrelated (3.75ms)
+ℹ tests 8
+ℹ pass 3
+`;
+  assert.throws(() => childSuiteOutcomes(spec, wanted), /child suite outcomes need TAP output/);
+});
+
+// Canonical-only (not delivered): one Git init, at most three staging calls and three npm launches, no dependencies.
+test('installed suite selection preserves required platform execution', (t) => {
+  const target = mkdtempSync(join(tmpdir(), 'installed-suite-selection-'));
+  t.after(() => rmSync(target, { recursive: true, force: true }));
+  mkdirSync(join(target, 'scripts/lib'), { recursive: true });
+  const sentinel = join(target, 'executions');
+  const child = join(target, 'scripts/lib/selection.test.mjs');
+  const packagePath = join(target, 'package.json');
+  const command = 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"';
+  writeFileSync(packagePath, JSON.stringify({ scripts: { 'test:scripts': command } }));
+  writeFileSync(sentinel, '');
+  writeFileSync(child, `import { appendFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
+`);
+  const gitConfig = join(target, 'gitconfig');
+  /** @type {NodeJS.ProcessEnv} */
+  const env = {
+    ...gitEnvironment(), GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    npm_config_update_notifier: 'false', npm_config_logs_dir: join(target, 'npm-logs'),
+  };
+  delete env.NODE_TEST_CONTEXT;
+  writeFileSync(gitConfig, '');
+  const sample = { target, env };
+  runSampleGit(sample, 'init', '--quiet', '--initial-branch=main');
+  const diagnostics = [];
+  const observer = { diagnostic(message) { diagnostics.push(message); t.diagnostic(message); } };
+  assertInstalledSuite(observer, sample, 'existing-manual', 'win32');
+  assert.equal(readFileSync(sentinel, 'utf8'), 'run\n', 'the retained manual child suite must execute once');
+  assert.equal(diagnostics.length, 2);
+  assert.equal(diagnostics[0], 'installed child suite existing-manual: {"tests":1,"pass":1,"fail":0,"skipped":0}');
+  assert.match(diagnostics[1], /^installed child suite existing-manual slowest test 1: \d+ ms selection sentinel$/);
+
+  diagnostics.length = 0;
+  assertInstalledSuite(observer, sample, 'empty');
+  const nativeWindows = process.platform === 'win32';
+  assert.equal(readFileSync(sentinel, 'utf8'), 'run\n'.repeat(nativeWindows ? 1 : 2), 'native default child executions');
+  if (nativeWindows) assert.deepEqual(diagnostics, ['installed profile empty: acceptance passed; full child suite omitted on Windows']);
+  else {
+    assert.equal(diagnostics.length, 2);
+    assert.equal(diagnostics[0], 'installed child suite empty: {"tests":1,"pass":1,"fail":0,"skipped":0}');
+    assert.match(diagnostics[1], /^installed child suite empty slowest test 1: \d+ ms selection sentinel$/);
+  }
+
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(descriptor, 'process must expose a platform descriptor');
+  assert.equal(descriptor.configurable, true, 'the platform override must be reversible');
+  const noExecutionSample = {
+    target,
+    get env() { return assert.fail('probe sample attempted subprocess execution'); },
+  };
+  const beforeDefault = readFileSync(sentinel, 'utf8');
+  for (const [platform, name, retained] of /** @type {[NodeJS.Platform, string, boolean][]} */ ([
+    ['linux', 'empty', true],
+    ['linux', 'existing-manual', true],
+    ['linux', 'claude-only', true],
+    ['linux', 'codex-only', true],
+    ['linux', 'both-greptile', true],
+    ['darwin', 'empty', true],
+    ['darwin', 'existing-manual', true],
+    ['darwin', 'claude-only', true],
+    ['darwin', 'codex-only', true],
+    ['darwin', 'both-greptile', true],
+    ['win32', 'empty', false],
+    ['win32', 'existing-manual', true],
+    ['win32', 'claude-only', false],
+    ['win32', 'codex-only', false],
+    ['win32', 'both-greptile', false],
+  ])) {
+    diagnostics.length = 0;
+    if (retained) {
+      assert.throws(() => assertInstalledSuite(observer, noExecutionSample, name, platform), {
+        code: 'ERR_ASSERTION', message: 'probe sample attempted subprocess execution',
+      }, `${platform} ${name} must enter child execution`);
+    } else {
+      assertInstalledSuite(observer, noExecutionSample, name, platform);
+    }
+    assert.deepEqual(diagnostics, retained ? []
+      : [`installed profile ${name}: acceptance passed; full child suite omitted on Windows`]);
+    assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault, `${platform} ${name} probe must not launch a child`);
+  }
+  diagnostics.length = 0;
+  try {
+    Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+    assertInstalledSuite(observer, noExecutionSample, 'empty');
+    assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault);
+    assert.deepEqual(diagnostics, ['installed profile empty: acceptance passed; full child suite omitted on Windows']);
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(process, 'platform'), descriptor);
+
+  writeFileSync(child, `import assert from 'node:assert/strict';
+import { appendFileSync } from 'node:fs';
+import { test } from 'node:test';
+test('selection sentinel', () => {
+  appendFileSync('executions', 'run\\n');
+  assert.fail('intentional retained child failure');
+});
+`);
+  assert.throws(() => assertInstalledSuite(observer, sample, 'existing-manual', 'win32'), /intentional retained child failure/);
+  assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault + 'run\n', 'the failing retained child must execute');
+
+  writeFileSync(packagePath, '{');
+  assert.throws(() => assertInstalledSuite(observer, sample, 'empty', 'win32'), SyntaxError);
+  writeFileSync(packagePath, JSON.stringify({ scripts: { 'test:scripts': 'node --test "scripts/lib/*.test.mjs"' } }));
+  assert.throws(() => assertInstalledSuite(observer, sample, 'empty', 'win32'), { code: 'ERR_ASSERTION', expected: command });
+  assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault + 'run\n', 'invalid packages must not execute');
+});

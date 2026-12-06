@@ -1,0 +1,340 @@
+// Release upgrade proof from synthetic legacy distributions to the public candidate.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { MANIFEST_PATH, REGION_END, REGION_START, gitEnvironment, readManifest } from '../lib/factory-sync.mjs';
+import { CANONICAL } from '../lib/fabraik-release.mjs';
+import { runCheck } from '../lib/fabraik-check.mjs';
+import { runUpdate } from '../lib/fabraik-update.mjs';
+import { STARTER_MARKER, starterPages } from '../lib/init-documents.mjs';
+import {
+  BOARD, HOSTILE_FILES, MANUAL, assertHostileLint, assertInstalledSuite, releaseReplies, runSample,
+  runSampleGit, sampleSandbox, snapshot,
+} from './init-fixture.mjs';
+
+const PUBLIC_CANONICAL = 'merzalimited/fabraik';
+const PUBLIC_RELEASES = 'https://api.github.com/repos/merzalimited/fabraik/releases';
+const CANDIDATE = 'v0.0.0-candidate';
+const CUSTOMER_ORIGIN = 'https://github.com/octocat/widgets.git';
+const REPO_VIEW = ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', CUSTOMER_ORIGIN];
+const LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
+const SHARED_EDIT = '.agents/skills/resume/SKILL.md';
+const DOCS_SITE_WORKFLOW = '.github/workflows/docs-site-build.yml';
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+function gitIn(cwd, env, args, input) {
+  const result = spawnSync('git', args, { cwd, env, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(result.status, 0, `git ${args.join(' ')}\n${result.error ?? ''}${result.stderr}`);
+  return result.stdout.trim();
+}
+
+// A repository borrowing the source's objects through alternates, with its own isolated Git configuration, so a
+// release tree can be committed, built and checked out without touching the source checkout.
+function scratchRepository(source, env) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fabraik-upgrade-scratch-')));
+  const path = join(root, 'repository');
+  mkdirSync(path);
+  const config = join(root, 'gitconfig');
+  writeFileSync(config, '');
+  const scratchEnv = {
+    ...env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Upgrade fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Upgrade fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  gitIn(path, scratchEnv, ['init', '--quiet', '--initial-branch=main']);
+  const common = gitIn(source, env, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  writeFileSync(join(path, '.git', 'objects', 'info', 'alternates'), `${join(common, 'objects')}\n`);
+  // A shallow source's boundary commits name parents absent from its objects.
+  if (existsSync(join(common, 'shallow'))) copyFileSync(join(common, 'shallow'), join(path, '.git', 'shallow'));
+  return { root, path, env: scratchEnv, git: (args, input) => gitIn(path, scratchEnv, args, input) };
+}
+
+// Pin one synthetic release tree without changing the caller's HEAD, worktree or index.
+function releaseCommit(scratch, tag, sourceCommit, files) {
+  const notes = `# ${tag}\n\nRequired settings: \`none\`\n\n## You must decide\n\n- Review the tree under test.\n`;
+  const index = { ...scratch.env, GIT_INDEX_FILE: join(scratch.root, `index-${tag}`) };
+  gitIn(scratch.path, index, ['read-tree', sourceCommit]);
+  for (const [path, text] of Object.entries({ ...files, [`docs/releases/${tag}.md`]: notes })) {
+    const blob = scratch.git(['hash-object', '-w', '--stdin'], text);
+    gitIn(scratch.path, index, ['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`]);
+  }
+  return scratch.git(['commit-tree', '--no-gpg-sign', gitIn(scratch.path, index, ['write-tree']), '-m', `${tag} release asset`]);
+}
+
+function releaseAsset(source, scratch, tag, commit) {
+  const out = join(scratch.root, `${tag}.json`);
+  const built = spawnSync(process.execPath, [join(source, 'scripts/release-asset.mjs'), tag, '--revision', commit, '--out', out], { cwd: scratch.path, env: scratch.env, encoding: 'utf8' });
+  assert.equal(built.status, 0, `release asset ${tag}: ${built.stdout}${built.stderr}`);
+  return readFileSync(out, 'utf8');
+}
+
+/**
+ * The scratch repository and replies for one legacy predecessor and the public candidate built from source.
+ * A recorded baseline is checked out and tagged locally so that its init proves the release.
+ * @param {string} source @param {{ recorded: boolean }} options
+ * @param {(remove: () => void) => void} onCleanup receives the scratch repository's removal as soon as it exists, so a later throw still removes it
+ */
+export function upgradeReleases(source, { recorded }, onCleanup) {
+  const env = gitEnvironment();
+  const scratch = scratchRepository(source, env);
+  onCleanup(() => rmSync(scratch.root, { recursive: true, force: true }));
+  const baseline = recorded ? 'v0.0.2-predecessor-fixture' : 'v0.0.1-oldest-fixture';
+  const sourceCommit = gitIn(source, env, ['rev-parse', 'HEAD^{commit}']);
+  const pinnedManifest = (commit) => JSON.parse(scratch.git(['show', `${commit}:${MANIFEST_PATH}`]));
+  const { entries } = pinnedManifest(sourceCommit);
+  // Make the Herdr-on updates replace the lane contract and enter the real delivery-state preflight.
+  const legacyContract = `${scratch.git(['show', `${sourceCommit}:${LANE_CONTRACT}`])}\n// Synthetic legacy delivery contract.\n`;
+  const legacyEntries = entries.map((entry) => entry.path === LANE_CONTRACT ? { ...entry, sha256: digest(legacyContract) } : entry);
+  const baselineCommit = releaseCommit(scratch, baseline, sourceCommit, {
+    [MANIFEST_PATH]: JSON.stringify({ canonical: CANONICAL, entries: legacyEntries }),
+    [LANE_CONTRACT]: legacyContract,
+  });
+  const candidateCommit = releaseCommit(scratch, CANDIDATE, sourceCommit, {
+    [MANIFEST_PATH]: JSON.stringify({ canonical: PUBLIC_CANONICAL, entries }),
+  });
+  const baselineBytes = releaseAsset(source, scratch, baseline, baselineCommit);
+  const candidateBytes = releaseAsset(source, scratch, CANDIDATE, candidateCommit);
+  const replies = releaseReplies([
+    { canonical: CANONICAL, tag: baseline, bytes: baselineBytes },
+    { canonical: PUBLIC_CANONICAL, tag: CANDIDATE, bytes: candidateBytes },
+  ]);
+  const candidateMetadata = replies.publicFetch[`${PUBLIC_RELEASES}/tags/${CANDIDATE}`].body;
+  replies.publicFetch[`${PUBLIC_RELEASES}?per_page=100&page=1`] = { body: `[${candidateMetadata}]` };
+  if (recorded) {
+    scratch.git(['update-ref', 'refs/heads/main', baselineCommit]);
+    scratch.git(['reset', '--quiet', '--hard']);
+    scratch.git(['tag', baseline, 'HEAD']);
+  }
+  return {
+    baseline, baselineCommit, candidateCommit, recorded, source, scratch, replies,
+    baselineManifest: pinnedManifest(baselineCommit),
+    candidateManifest: pinnedManifest(candidateCommit),
+    baselineReceipt: { tag: baseline, id: 10, assetId: 100, digest: `sha256:${digest(baselineBytes)}` },
+    candidateReceipt: { tag: CANDIDATE, id: 11, assetId: 101, digest: `sha256:${digest(candidateBytes)}` },
+  };
+}
+
+/**
+ * Runs `fn` with `process.env` replaced by the sample's environment, so the in-process updater, check and installed
+ * modules run Git under the sample's isolated configuration; the outer environment is restored afterwards.
+ * @template T @param {{ env: NodeJS.ProcessEnv }} sample @param {() => T | Promise<T>} fn @returns {Promise<T>}
+ */
+export async function withSampleEnv(sample, fn) {
+  const outer = { ...process.env };
+  const replace = (values) => {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, values);
+  };
+  replace(sample.env);
+  try {
+    return await fn();
+  } finally {
+    replace(outer);
+  }
+}
+
+// The gh boundary of the in-process updater and check: the release replies and the customer origin's lookup only.
+function releaseExec(replies) {
+  return (args) => {
+    if (args[0] === 'api' && Object.hasOwn(replies, args[1])) return replies[args[1]];
+    if (isDeepStrictEqual(args, REPO_VIEW)) return '{"id":"R_kgDOwidgets","nameWithOwner":"octocat/widgets","defaultBranchRef":{"name":"main"}}';
+    throw new Error(`unexpected gh call: ${JSON.stringify(args)}`);
+  };
+}
+
+// Empty delivery state of the sample's own: three private folders inside its home, which Windows requires of them as
+// the user profile and the sample's own cleanup removes, and process readers that see no process.
+function emptyDeliveryState(sample) {
+  const accountHome = realpathSync(mkdtempSync(join(sample.env.HOME, 'account-')));
+  const absent = () => { throw Object.assign(new Error('no such fixture process'), { code: 'ESRCH' }); };
+  return {
+    accountHome,
+    lockRoot: realpathSync(mkdtempSync(join(accountHome, 'lanes-'))),
+    watchStateDir: realpathSync(mkdtempSync(join(accountHome, 'watch-'))),
+    readProcessTable: () => [], readProcessStart: absent, signalProcess: absent,
+  };
+}
+
+const write = (root, path, text) => {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+};
+
+/**
+ * A committed installation of the release `releases` publishes, made by that release's own init with customer files
+ * and completed as an adopter would, its origin the customer's GitHub repository.
+ * @param {import('node:test').TestContext} t
+ * @param {{ name: string, releases: ReturnType<typeof upgradeReleases>, herdr: boolean, docsSite?: string, home: boolean }} kase
+ */
+export function installBaseline(t, kase) {
+  const { releases } = kase;
+  const sample = sampleSandbox(t, kase.name, { hostile: false, replies: releases.replies });
+  const { root, target } = sample;
+  const clone = join(target, 'projects', 'widgets');
+  if (kase.home) {
+    write(target, '.gitignore', '/projects/\n');
+    mkdirSync(clone, { recursive: true });
+    runSampleGit(sample, 'init', '--quiet', clone);
+    runSampleGit(sample, '-C', clone, 'remote', 'add', 'origin', CUSTOMER_ORIGIN);
+    write(target, '.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'widgets', path: clone, repository: 'octocat/widgets', board: { tracker: 'github', owner: 'octocat', project: 7 }, coordinated: true }] }));
+  } else {
+    write(target, 'AGENTS.md', MANUAL);
+    for (const [path, text] of Object.entries(HOSTILE_FILES)) if (path !== '.agents/home-projects.json') write(target, path, text);
+    write(target, '.codex/config.toml', 'approval_policy = "on-request"\n');
+  }
+  const answersPath = join(root, 'answers.json');
+  writeFileSync(answersPath, JSON.stringify({
+    version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, greptile: false, docSweep: false, board: BOARD,
+    userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
+    herdr: kase.herdr, docsSite: kase.docsSite, ...(kase.home ? { directDocs: false } : {}),
+  }));
+
+  let distribution = releases.scratch.path;
+  if (!releases.recorded) {
+    // A copy with no Git history, so the old init writes no release record, as installs of that era hold none.
+    distribution = join(root, 'distribution');
+    const index = { ...releases.scratch.env, GIT_INDEX_FILE: join(root, 'distribution-index') };
+    gitIn(releases.scratch.path, index, ['read-tree', releases.baselineCommit]);
+    gitIn(releases.scratch.path, index, ['checkout-index', '--all', `--prefix=${distribution}/`]);
+  }
+  const init = runSample(sample, process.execPath, [join(distribution, 'scripts/fabraik.mjs'), 'init', '--target', target, '--answers', answersPath], { env: sample.initEnv });
+  assert.equal(init.status, 0, init.diagnostic);
+
+  for (const path of starterPages(target, false)) {
+    const full = join(target, path);
+    writeFileSync(full, readFileSync(full, 'utf8').split('\n').filter((line) => line !== STARTER_MARKER).join('\n'));
+  }
+  runSampleGit(sample, 'add', '--all');
+  runSampleGit(sample, 'commit', '--quiet', '--no-verify', '-m', 'Install the baseline release');
+  runSampleGit(sample, 'remote', 'set-url', 'origin', CUSTOMER_ORIGIN);
+  return { ...sample, clone };
+}
+
+// The snapshot's files outside `.git/`, which Git's own reads may refresh.
+const treeFiles = (entries) => Object.fromEntries(Object.entries(entries).filter(([path]) => !path.endsWith('/') && !path.startsWith('.git/')));
+// Those files outside the manifest and every path in `managed`.
+const customerFiles = (entries, managed) => Object.fromEntries(Object.entries(treeFiles(entries))
+  .filter(([path]) => path !== MANIFEST_PATH && !managed.has(path)));
+
+function manualOutside(text) {
+  const lines = text.split('\n');
+  return { before: lines.slice(0, lines.indexOf(REGION_START)), after: lines.slice(lines.indexOf(REGION_END) + 1) };
+}
+
+/**
+ * Installs the case's baseline, updates it in process to the candidate and holds the result to the release upgrade
+ * contract: the recorded release, unchanged customer files, the settings' documentation site layout, a healthy check,
+ * the installed pins and lint, and a refused later update over an edited shared file.
+ * @param {import('node:test').TestContext} t
+ * @param {{ name: string, releases: ReturnType<typeof upgradeReleases>, herdr: boolean, docsSite?: string, home: boolean, suite: boolean, contaminate?: boolean }} kase
+ */
+export async function assertReleaseUpgrade(t, kase) {
+  const { releases } = kase;
+  if (kase.contaminate) {
+    // Isolation witness: Git under the outer environment ignores every path, so an affected path reads as ignored.
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'fabraik-upgrade-contamination-')));
+    const excludes = join(folder, 'excludes').replace(/\\/g, '/');
+    writeFileSync(excludes, '*\n');
+    writeFileSync(join(folder, 'gitconfig'), `[core]\n\texcludesFile = "${excludes}"\n`);
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = join(folder, 'gitconfig');
+    t.after(() => {
+      if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = saved;
+      rmSync(folder, { recursive: true, force: true });
+    });
+  }
+  t.diagnostic(JSON.stringify({ baseline: releases.baseline, baselineCommit: releases.baselineCommit, candidate: CANDIDATE, candidateCommit: releases.candidateCommit, recorded: releases.recorded }));
+  const sample = installBaseline(t, kase);
+  const { target } = sample;
+  const exec = t.mock.fn(releaseExec(releases.replies.gh));
+  const publicFetch = t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = String(input);
+    assert.equal(options?.method, 'GET', url);
+    assert.ok(Object.hasOwn(releases.replies.publicFetch, url), `unexpected fetch invocation: ${url}`);
+    return new Response(releases.replies.publicFetch[url].body);
+  });
+  const candidatePaths = [`/tags/${CANDIDATE}`, '/assets/101'];
+  const assertPublicRequests = (paths) => {
+    assert.deepEqual(publicFetch.mock.calls.map(({ arguments: [url] }) => url), paths.map((path) => PUBLIC_RELEASES + path));
+    publicFetch.mock.resetCalls();
+  };
+  const deliveryState = emptyDeliveryState(sample);
+  const lines = [];
+  const log = (line) => lines.push(line);
+
+  const baselineManifest = readManifest(target);
+  assert.deepEqual({ canonical: baselineManifest.canonical, entries: baselineManifest.entries }, releases.baselineManifest);
+  assert.deepEqual(baselineManifest.release, releases.recorded ? releases.baselineReceipt : undefined);
+  const settings = JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8'));
+  assert.equal(settings.herdr, kase.herdr);
+  assert.equal(settings.docsSite ?? 'off', kase.docsSite ?? 'off');
+
+  const managed = new Set([...releases.baselineManifest.entries, ...releases.candidateManifest.entries].map(({ path }) => path));
+  const before = customerFiles(snapshot(target), managed);
+  const git = (...args) => runSampleGit(sample, ...args);
+  const customerIndex = () => git('ls-files', '--stage', '--', ...Object.keys(before));
+  const indexedBefore = customerIndex();
+  const manual = readFileSync(join(target, 'AGENTS.md'), 'utf8');
+  const updateOptions = { target, source: releases.source, canonical: releases.candidateManifest.canonical, tag: CANDIDATE, exec, log, deliveryState };
+  const update = await withSampleEnv(sample, () => runUpdate({
+    ...updateOptions, from: releases.recorded ? undefined : releases.baseline,
+  }));
+  assert.equal(update, 0, lines.join('\n'));
+  assertPublicRequests(candidatePaths);
+  assert.equal(exec.mock.calls.some(({ arguments: [args] }) => isDeepStrictEqual(args, REPO_VIEW)), kase.herdr);
+  const upgraded = readManifest(target);
+  assert.deepEqual(upgraded.release, releases.candidateReceipt);
+  assert.deepEqual({ canonical: upgraded.canonical, entries: upgraded.entries }, releases.candidateManifest);
+  assert.deepEqual(customerFiles(snapshot(target), managed), before);
+  assert.equal(customerIndex(), indexedBefore);
+  assert.deepEqual(manualOutside(readFileSync(join(target, 'AGENTS.md'), 'utf8')), manualOutside(manual));
+
+  const site = kase.docsSite ?? 'off';
+  assert.equal(existsSync(join(target, 'docs-site')), site !== 'off', 'docs-site/');
+  if (site !== 'off') assert.ok(existsSync(join(target, 'docs-site/build.mjs')), 'docs-site/build.mjs');
+  assert.equal(existsSync(join(target, DOCS_SITE_WORKFLOW)), site === 'online', DOCS_SITE_WORKFLOW);
+
+  if (kase.home) {
+    const { localHomeProject } = await import(pathToFileURL(join(target, 'scripts/lib/home-project.mjs')).href);
+    const project = await withSampleEnv(sample, () => localHomeProject({ home: target, name: 'widgets' }));
+    assert.equal(project.root, realpathSync(sample.clone));
+    assert.equal(project.repository, 'octocat/widgets');
+  }
+
+  runSampleGit(sample, 'add', '--all');
+  runSampleGit(sample, 'commit', '--quiet', '--no-verify', '-m', 'Update to the candidate release');
+  lines.length = 0;
+  assert.equal(await withSampleEnv(sample, () => runCheck({ target, exec, log })), 0, lines.join('\n'));
+  assertPublicRequests([...candidatePaths, '?per_page=100&page=1']);
+  const commit = runSampleGit(sample, 'rev-parse', 'HEAD');
+  const { workflowDrift } = await import(pathToFileURL(join(target, 'scripts/lib/workflow-pin.mjs')).href);
+  assert.deepEqual(await withSampleEnv(sample, () => workflowDrift({ cwd: target, commit, root: target })),
+    kase.herdr ? [] : ['scripts/lib/delivery-lane-contract.test.mjs']);
+
+  assertHostileLint(sample);
+
+  writeFileSync(join(target, SHARED_EDIT), `${readFileSync(join(target, SHARED_EDIT), 'utf8')}Customer edit.\n`);
+  runSampleGit(sample, 'commit', '--quiet', '--no-verify', '--all', '-m', 'Edit a shared file');
+  const edited = treeFiles(snapshot(target));
+  const editedIndex = git('ls-files', '--stage');
+  const head = git('rev-parse', 'HEAD');
+  lines.length = 0;
+  const refused = await withSampleEnv(sample, () => runUpdate(updateOptions));
+  assert.equal(refused, 1, lines.join('\n'));
+  assertPublicRequests([...candidatePaths, ...candidatePaths]);
+  assert.match(lines.join('\n'), /edited shared bytes/);
+  assert.match(lines.join('\n'), /nothing was written to the installed workflow/);
+  assert.ok(lines.join('\n').includes(SHARED_EDIT), lines.join('\n'));
+  assert.deepEqual(treeFiles(snapshot(target)), edited);
+  assert.equal(git('ls-files', '--stage'), editedIndex);
+  assert.equal(git('rev-parse', 'HEAD'), head);
+  runSampleGit(sample, 'reset', '--quiet', '--hard', 'HEAD~1');
+
+  if (kase.suite) assertInstalledSuite(t, sample, kase.name);
+}

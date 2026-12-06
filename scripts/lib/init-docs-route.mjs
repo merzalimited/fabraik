@@ -1,0 +1,110 @@
+// The customer-owned direct route admits documentation paths only, never seat settings.
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readManifest } from './factory-sync.mjs';
+
+const ROOT_DOCUMENTS = new Set(['README.md', 'GLOSSARY.md']);
+const EXTENSIONS = new Set(['md', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'mp4', 'mov', 'webm', 'pdf']);
+const INSTRUCTION_DOCUMENTS = [
+  'docs/CODING-STANDARDS.md',
+  'docs/TESTING-STRATEGY.md',
+  'docs/DESIGN-SYSTEM.md',
+  'docs/ISSUE-TRACKER.md',
+  'docs/DOC-SWEEP.md',
+  'docs/SWEEP-TRIAGE.md',
+  'docs/LOCAL-CI.md',
+];
+const folded = (path) => path.normalize('NFC').toLowerCase();
+
+function normalPath(path) {
+  // eslint-disable-next-line no-control-regex -- Path validation must reject control bytes, including NUL.
+  return typeof path === 'string' && !/[\\:\u0000-\u001f\u007f]/.test(path)
+    && !path.split('/').some((segment) => ['', '.', '..', '.git'].includes(segment.toLowerCase()));
+}
+
+export function docsRouteRefusals(paths, manifestPaths, excludedDocuments = []) {
+  const shared = new Set(manifestPaths.map(folded));
+  const instructions = new Set([...INSTRUCTION_DOCUMENTS, ...excludedDocuments].map(folded));
+  return paths.flatMap((path) => {
+    let reason;
+    if (!normalPath(path)) reason = 'not a normal relative path';
+    else if (!ROOT_DOCUMENTS.has(path) && !path.startsWith('docs/')) reason = 'outside the documentation locations';
+    else if (!EXTENSIONS.has(path.match(/\.([^./]+)$/)?.[1].toLowerCase())) reason = 'not a documentation or media file type';
+    else if (instructions.has(folded(path)) || /^(agents|claude)\.md$/i.test(path.split('/').at(-1))) reason = 'an instruction document';
+    else if (shared.has(folded(path))) reason = 'a shared factory file';
+    return reason ? [{ path, reason }] : [];
+  });
+}
+
+export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], { git, manifestPaths }) {
+  try {
+    const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+    if (!objectId.test(remoteSha) || !objectId.test(localSha) || remoteSha.length !== localSha.length) {
+      throw new Error('two full hexadecimal object IDs of matching length are required');
+    }
+    if (/^0+$/.test(remoteSha)) throw new Error('creating main is never a direct push');
+    if (/^0+$/.test(localSha)) throw new Error('deleting main is never a direct push');
+    if (remoteSha.toLowerCase() === localSha.toLowerCase()) throw new Error('the push carries no new commits');
+    if (!Array.isArray(manifestPaths) || !manifestPaths.every(normalPath)) throw new Error('malformed manifest paths');
+    if (!Array.isArray(excludedDocuments) || !excludedDocuments.every(normalPath)) throw new Error('malformed linked instruction paths');
+    const readGit = (args, refusal) => {
+      const result = git(['--no-replace-objects', ...args]);
+      if (result.status !== 0 || result.error || result.signal || typeof result.stdout !== 'string') {
+        throw new Error(`${refusal}: ${result.error?.message || result.stderr?.trim() || result.signal || `Git exit ${result.status}`}`);
+      }
+      return result.stdout;
+    };
+    readGit(['merge-base', '--is-ancestor', remoteSha, localSha], 'the push is not a fast-forward of main or Git could not check it');
+    const listing = readGit(['rev-list', '--parents', `${remoteSha}..${localSha}`], 'listing pushed commits failed');
+    if (!listing) throw new Error('the push carries no new commits');
+    if (!listing.endsWith('\n')) throw new Error('malformed or truncated pushed commit listing');
+    const commits = listing.slice(0, -1).split('\n').map((line) => line.split(' '));
+    if (commits.some((row) => row.length < 2 || row.some((id) => !objectId.test(id) || id.length !== localSha.length))) {
+      throw new Error('malformed pushed commit or parent object IDs');
+    }
+    let changed = false;
+    for (const [commit, ...parents] of commits) {
+      // A merge may restore code from its first parent while rolling back another parent.
+      for (const parent of parents) {
+        const output = readGit(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--no-renames', '--ignore-submodules=none', parent, commit, '--'], 'listing changed paths failed');
+        if (output && !output.endsWith('\0')) throw new Error('malformed or truncated changed path listing');
+        const paths = output ? output.slice(0, -1).split('\0') : [];
+        if (paths.some((path) => !path)) throw new Error('malformed changed path listing');
+        const refusals = docsRouteRefusals(paths, manifestPaths, excludedDocuments);
+        if (refusals.length) throw new Error(refusals.map(({ path, reason }) => `refused ${JSON.stringify(path)}: ${reason}`).join('\n'));
+        changed ||= paths.length > 0;
+      }
+    }
+    if (!changed) throw new Error('the push carries no documentation change');
+    const treeAt = (revision) => {
+      const output = readGit(['rev-parse', '--verify', revision], 'reading a tree failed');
+      if (!output.endsWith('\n') || !objectId.test(output.slice(0, -1)) || output.length !== localSha.length + 1) {
+        throw new Error('malformed or truncated tree object ID');
+      }
+      return output;
+    };
+    if (treeAt(`${localSha}^{tree}`) !== treeAt('HEAD^{tree}')) throw new Error('the pushed commit is not the checked-out content');
+    readGit(['diff', '--quiet', '--ignore-submodules=none', '--'], 'the working tree has uncommitted changes or Git could not check it');
+    readGit(['diff', '--cached', '--quiet', '--ignore-submodules=none', '--'], 'the index has uncommitted changes or Git could not check it');
+    return { status: 0, diagnostics: [] };
+  } catch (error) {
+    return { status: 1, diagnostics: [`docs-route: ${/** @type {Error} */ (error).message}; use the pull request route.`] };
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const [remoteSha, localSha, ...excludedDocuments] = process.argv.slice(2);
+    const manifestPaths = readManifest(process.cwd()).entries.map(({ path }) => path);
+    const result = runDirectDocsGate(remoteSha, localSha, excludedDocuments, {
+      git: (args) => spawnSync('git', args, { encoding: 'utf8' }),
+      manifestPaths,
+    });
+    for (const diagnostic of result.diagnostics) console.error(diagnostic);
+    process.exitCode = result.status;
+  } catch (error) {
+    console.error(`docs-route: ${/** @type {Error} */ (error).message}; use the pull request route.`);
+    process.exitCode = 1;
+  }
+}

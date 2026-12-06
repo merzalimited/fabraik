@@ -1,0 +1,1540 @@
+// job-evidence.mjs — read-only inspection of a job worktree's run-log receipts and cross-review outputs,
+// reporting reusable vs. owed verification checks and rendering PR Evidence and Review blocks directly
+// from recorded artifacts.
+//
+// Exit 0: all required evidence is present and valid.
+// Exit 3: valid inputs, but one or more required checks, unresolved failures, or review artifacts are owed.
+// Exit 2: invalid arguments, unreadable/corrupt input, inconsistent counts, or mid-read state change.
+
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync,
+  openSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
+import { parseReceipt } from './run-receipt.mjs';
+import { longRealpath } from './factory-sync.mjs';
+import { readFetchedSettings } from './merge-evidence.mjs';
+import {
+  directEventResult,
+  parseCodexRelayEvents,
+  parseReviewVerdict,
+  validateAntigravityResult,
+  validateClaudeResult,
+  validateRelay,
+} from './review-pair.mjs';
+import { isNativeAgentPath, isNativeThreadId } from './review-pair-native.mjs';
+
+export const EXIT_OK = 0;
+export const EXIT_INVALID = 2;
+export const EXIT_OWED = 3;
+
+export const CODEX_NATIVE_CAVEAT =
+  'relay-valid is not verified: native-child verification (codex.md, "Verify the native result") ' +
+  'is still the coordinator\'s step.';
+
+export const JOB_EVIDENCE_USAGE =
+  'usage: node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
+  "                                     (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]\n" +
+  "                                     [--publish-receipt <line> ...] [--tester-recovery '<JSON>']\n" +
+  '                                     [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]\n' +
+  '                                     [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]\n' +
+  '                                     [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]\n' +
+  '                                     [--format text|json]';
+
+const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const ATTEMPT_NAME_RE = /^[\w][\w.-]*$/;
+const RECEIPT_LINE_START_RE = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| /;
+const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff=\S+$)/;
+const FROZEN_PROMPT_RE = /^Review frozen base ([0-9a-f]{40}|[0-9a-f]{64}) and head ([0-9a-f]{40}|[0-9a-f]{64}) for issue #(\d+)\./m;
+const FOCUSED_FOLLOW_UP_RE = /^Mode:\s*focused follow-up\b/im;
+
+const SEAT_SPECS = Object.freeze([
+  { seat: 'reviewer', dir: 'primary' },
+  { seat: 'reviewer-supplemental', dir: 'supplemental' },
+]);
+
+class InputError extends Error {}
+
+/** @typedef {NonNullable<ReturnType<typeof parseReceipt>> & { scope: 'root' | 'unknown', raw: string, line: number }} ReceiptEntry */
+/** @typedef {{ kind: 'rebase', from: string, to: string } |
+ *   { kind: 'commit-on-top', from: string, to: string, changedPaths: string[] } |
+ *   { kind: 'rebase-then-commit', from: string, to: string, via: string, changedPaths: string[] }} Carry */
+/** @typedef {{ argv: string[], invalidated?: true, carry?: Carry }} Check */
+/** @typedef {{ comparison: number, mutations: number[][] }} TesterRecovery */
+/** @typedef {{ argv: string[], command: string, status: 'reusable' | 'owed', reason: string, receipt: ReceiptEntry | null, carriedFrom: string | null, changedPaths: string[], failed: boolean }} CheckResult */
+/** @typedef {{ from: string, to: string, changedPaths: string[], receipts: string[] }} CarriedGroup */
+/** @typedef {NonNullable<ReturnType<typeof parseCodexRelayEvents>['usage']>} LauncherUsage */
+/** @typedef {{ attempt?: string, transport?: 'herdr-direct', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null }} SeatReport */
+/** @typedef {{ attempt: string, seat: string, dir: string, cause: string }} PromptFailure */
+
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+const shortHead = (oid) => (typeof oid === 'string' && oid.length >= 9 ? oid.slice(0, 9) : String(oid));
+
+function formatCommand(command) {
+  return command.join(' ');
+}
+
+function parseNonNegInt(raw, flag) {
+  if (!/^(?:0|[1-9]\d*)$/.test(raw)) throw new InputError(`${flag} must be a non-negative integer`);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) throw new InputError(`${flag} is out of safe integer range`);
+  return value;
+}
+
+/**
+ * Parses a worklog written by `scripts/run-log.mjs`. Non-empty logs must end with a newline, and every
+ * timestamped receipt line (`- YYYY-MM-DDTHH:MM:SS.sssZ | ...`) must parse cleanly as either `scope=root`
+ * or `scope=unknown`; coordinator prose bullets and indented `  reasons:` lines are ignored.
+ * @param {string} text
+ * @returns {{ receipts: ReceiptEntry[], error: string | null }}
+ */
+export function parseWorklog(text) {
+  if (text === '') return { receipts: [], error: null };
+  if (!text.endsWith('\n')) {
+    return { receipts: [], error: 'worklog is truncated (missing trailing newline)' };
+  }
+  /** @type {ReceiptEntry[]} */
+  const receipts = [];
+  const lines = text.slice(0, -1).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!RECEIPT_LINE_START_RE.test(line)) continue;
+    const rootParsed = parseReceipt(line);
+    if (rootParsed) {
+      receipts.push({ ...rootParsed, scope: 'root', raw: line, line: i + 1 });
+      continue;
+    }
+    // run-log.mjs legitimately appends scope=unknown when invoked from a subdirectory; anchor strictly to the
+    // fixed trailer so a receipt label containing `| scope=unknown |` is never altered instead of the scope field.
+    if (UNKNOWN_SCOPE_TRAILER_RE.test(line)) {
+      const asRoot = parseReceipt(line.replace(UNKNOWN_SCOPE_TRAILER_RE, ' | scope=root | '));
+      if (asRoot) {
+        receipts.push({ ...asRoot, scope: 'unknown', raw: line, line: i + 1 });
+        continue;
+      }
+    }
+    return { receipts: [], error: `malformed receipt at line ${i + 1}` };
+  }
+  return { receipts, error: null };
+}
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** @param {unknown} value @returns {value is string} */
+function isCommitId(value) {
+  return typeof value === 'string' && COMMIT_RE.test(value);
+}
+
+/** @param {unknown} value @returns {value is Carry} */
+function isCarry(value) {
+  if (!isRecord(value) || !isCommitId(value.from) || !isCommitId(value.to)) return false;
+  const fields = ['kind', 'from', 'to'];
+  if (value.kind === 'rebase') return Object.keys(value).every((key) => fields.includes(key));
+  if (value.kind !== 'commit-on-top' && value.kind !== 'rebase-then-commit') return false;
+  fields.push('changedPaths');
+  if (value.kind === 'rebase-then-commit') {
+    if (!isCommitId(value.via)) return false;
+    fields.push('via');
+  }
+  const paths = value.changedPaths;
+  return Object.keys(value).every((key) => fields.includes(key)) && Array.isArray(paths) &&
+    paths.every((path) => typeof path === 'string' && path !== '' && !path.includes('\0') &&
+      Buffer.from(path).toString('utf8') === path) && new Set(paths).size === paths.length;
+}
+
+/** @param {string[]} records @param {boolean} noChecks @returns {Check[]} */
+function parseChecks(records, noChecks) {
+  if ((records.length === 0) !== noChecks) {
+    throw new InputError('supply one or more --check records or --no-checks');
+  }
+  const seen = new Set();
+  return records.map((raw, index) => {
+    const flag = `--check record ${index + 1}`;
+    /** @type {unknown} */
+    let record;
+    try {
+      record = JSON.parse(raw);
+    } catch {
+      throw new InputError(`${flag} is not valid JSON`);
+    }
+    if (!isRecord(record) || Object.keys(record).some((key) => !['argv', 'invalidated', 'carry'].includes(key)) ||
+        !Array.isArray(record.argv) || record.argv.length === 0 || !record.argv.every((arg) => typeof arg === 'string') ||
+        (Object.hasOwn(record, 'invalidated') && record.invalidated !== true) ||
+        (Object.hasOwn(record, 'carry') && !isCarry(record.carry))) {
+      throw new InputError(`${flag} has an invalid check or carry shape`);
+    }
+    const key = JSON.stringify(record.argv);
+    if (seen.has(key)) throw new InputError(`${flag} duplicates an argument vector`);
+    seen.add(key);
+    return /** @type {Check} */ (record);
+  });
+}
+
+/** @param {unknown} value @returns {value is number} */
+function isLineNumber(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+/** @param {string | undefined} raw @returns {TesterRecovery | null} */
+function parseTesterRecovery(raw) {
+  if (raw === undefined) return null;
+  /** @type {unknown} */
+  let record;
+  try {
+    record = JSON.parse(raw);
+  } catch {
+    throw new InputError('--tester-recovery is not valid JSON');
+  }
+  if (!isRecord(record) || Object.keys(record).length !== 2 || !isLineNumber(record.comparison) ||
+      !Array.isArray(record.mutations) || !record.mutations.every((triplet) =>
+        Array.isArray(triplet) && triplet.length === 3 && triplet.every(isLineNumber))) {
+    throw new InputError('--tester-recovery requires a comparison line and mutation triplets of positive line numbers');
+  }
+  return { comparison: record.comparison, mutations: record.mutations };
+}
+
+/** @param {ReceiptEntry} receipt */
+function startingFingerprint(receipt) {
+  if (receipt.tree === 'clean') return receipt.diff === 'none' ? 'none' : null;
+  if (receipt.tree !== 'dirty' || receipt.diff === 'none') return null;
+  const diff = /^(none|[0-9a-f]{16})(?:->(none|[0-9a-f]{16}))?$/.exec(receipt.diff);
+  return diff && diff[1] !== diff[2] ? diff[1] : null;
+}
+
+/** @param {ReceiptEntry} receipt */
+function isTesterReuse(receipt) {
+  const [git, diff, quiet, testerHead, target] = receipt.command;
+  return receipt.label === 'tester reuse' && receipt.command.length === 5 &&
+    git === 'git' && diff === 'diff' && quiet === '--quiet' && isCommitId(testerHead) && target === 'HEAD';
+}
+
+/**
+ * The claim table supplies which mutations are owed. Each triplet must bind three independent runs after the
+ * exact failed comparison and prove the mutation was already present when the red run began.
+ * @param {ReceiptEntry[]} receipts
+ * @param {ReceiptEntry} comparison
+ * @param {number[][]} mutations
+ */
+function hasTesterMutationProof(receipts, comparison, mutations) {
+  if (mutations.length === 0) return false;
+  const byLine = new Map(receipts.map((receipt) => [receipt.line, receipt]));
+  const used = new Set();
+  return mutations.every((triplet) => {
+    let last = comparison;
+    const [baseline, red, restored] = triplet.map((line) => byLine.get(line));
+    if (!baseline || !red || !restored) return false;
+    const command = JSON.stringify(baseline.command);
+    for (const receipt of [baseline, red, restored]) {
+      const started = Date.parse(receipt.raw.slice(2, 26));
+      if (used.has(receipt.line) || receipt.line <= last.line ||
+          !(Date.parse(last.completed) <= started && started <= Date.parse(receipt.completed)) ||
+          receipt.scope !== 'root' || receipt.head !== comparison.head || JSON.stringify(receipt.command) !== command) {
+        return false;
+      }
+      used.add(receipt.line);
+      last = receipt;
+    }
+    const before = startingFingerprint(baseline);
+    const changed = startingFingerprint(red);
+    return baseline.outcome === 'exit 0' && red.outcome === 'exit 1' && restored.outcome === 'exit 0' &&
+      before !== null && changed !== null && changed !== 'none' && changed !== before &&
+      startingFingerprint(restored) === before;
+  });
+}
+
+/**
+ * Evaluates the repository-selected checks and summarizes other logged receipts for the current Git state.
+ * @param {{
+ *   receipts: ReceiptEntry[],
+ *   state: { head: string, status: string, diff: string },
+ *   requiredChecks: Check[],
+ *   allowDirty: boolean,
+ *   testerRecovery?: TesterRecovery | null,
+ *   verifyCarry: (carry: Carry) => string | null,
+ *   worklogAbsent?: boolean,
+ * }} input
+ */
+export function evaluateChecks({
+  receipts,
+  state,
+  requiredChecks,
+  allowDirty,
+  testerRecovery = null,
+  verifyCarry,
+  worklogAbsent = false,
+}) {
+  const isClean = state.status === '';
+  const checkKeys = new Set(requiredChecks.map(({ argv }) => JSON.stringify(argv)));
+  /** @type {Map<string, ReceiptEntry>} */
+  const latestChecks = new Map();
+  /** @type {Map<string, ReceiptEntry>} */
+  const latestOther = new Map();
+  for (const receipt of receipts) {
+    const key = JSON.stringify(receipt.command);
+    if (checkKeys.has(key)) latestChecks.set(key, receipt);
+    if (receipt.scope !== 'root') continue;
+    const matchesCurrentState = receipt.head === state.head &&
+      (isClean ? receipt.tree === 'clean' && receipt.diff === 'none' : allowDirty && receipt.tree === 'dirty' && receipt.diff === state.diff);
+    if (!checkKeys.has(key) && matchesCurrentState) latestOther.set(key, receipt);
+  }
+
+  /** @type {Map<string, { changedPaths: Set<string>, receipts: string[] }>} */
+  const carriedMap = new Map();
+  /** @type {CheckResult[]} */
+  const checks = requiredChecks.map(({ argv, invalidated, carry }) => {
+    const command = formatCommand(argv);
+    const latest = latestChecks.get(JSON.stringify(argv)) ?? null;
+    const result = { argv, command, receipt: latest, carriedFrom: null, changedPaths: [], failed: false };
+    const owed = (reason, failed = false) => ({ ...result, status: /** @type {const} */ ('owed'), reason, failed });
+    const reusable = (reason) => ({ ...result, status: /** @type {const} */ ('reusable'), reason });
+
+    if (!latest) return owed(worklogAbsent ? 'no receipt (worklog absent)' : 'no receipt logged');
+    if (latest.scope !== 'root') return owed(`latest receipt ran outside repository root (scope=${latest.scope})`);
+    if (latest.outcome !== 'exit 0') return owed(`latest receipt failed (${latest.outcome}) on head ${shortHead(latest.head)}`, true);
+    if (!isCommitId(latest.head)) return owed(`latest receipt has unusable head (${latest.head})`);
+    if (latest.tree === 'unknown' || latest.diff === 'unknown') {
+      return owed(`latest receipt has unreadable tree/diff state (tree=${latest.tree} diff=${latest.diff})`);
+    }
+    if (invalidated) return owed('latest receipt was invalidated by the repository check policy');
+
+    if (!isClean) {
+      if (!allowDirty || carry) return owed(`working tree is dirty (diff=${state.diff}); convergence checks require a clean tree`);
+      if (latest.head !== state.head) {
+        return owed(`latest receipt is for head ${shortHead(latest.head)}, not current head ${shortHead(state.head)}`);
+      }
+      if (latest.tree !== 'dirty' || latest.diff !== state.diff) {
+        return owed(`working tree changed since receipt (receipt tree=${latest.tree} diff=${latest.diff}, current diff=${state.diff})`);
+      }
+      return reusable(`exact dirty-tree receipt (diff=${state.diff})`);
+    }
+
+    if (latest.tree !== 'clean' || latest.diff !== 'none') {
+      return owed(`latest receipt on ${shortHead(latest.head)} ran on a dirty tree (tree=${latest.tree} diff=${latest.diff})`);
+    }
+    if (!carry) {
+      return latest.head === state.head
+        ? reusable(`exact clean-head receipt on ${shortHead(state.head)}`)
+        : owed(`new head ${shortHead(state.head)} requires rerun or carry proof (latest receipt ran on ${shortHead(latest.head)})`);
+    }
+    if (isTesterReuse(latest)) return owed('tester reuse must be checked on the current head');
+    if (carry.from !== latest.head || carry.to !== state.head) {
+      return owed('carry does not bind the latest receipt to the current head');
+    }
+    const problem = verifyCarry(carry);
+    if (problem) return owed(problem);
+
+    const changedPaths = carry.kind === 'rebase' ? [] : [...carry.changedPaths].sort();
+    const group = carriedMap.get(carry.from) ?? { changedPaths: new Set(), receipts: [] };
+    for (const path of changedPaths) group.changedPaths.add(path);
+    group.receipts.push(command);
+    carriedMap.set(carry.from, group);
+    return {
+      ...reusable(`carried from ${shortHead(carry.from)} (${carry.kind})`),
+      carriedFrom: carry.from,
+      changedPaths,
+    };
+  });
+
+  const other = [...latestOther.values()];
+  const recovered = isClean && testerRecovery
+    ? other.find((receipt) => receipt.line === testerRecovery.comparison &&
+        receipt.outcome === 'exit 1' && isTesterReuse(receipt) &&
+        hasTesterMutationProof(receipts, receipt, testerRecovery.mutations))
+    : undefined;
+  /** @type {CarriedGroup[]} */
+  const carried = [...carriedMap.entries()].map(([from, group]) => ({
+    from,
+    to: state.head,
+    changedPaths: [...group.changedPaths].sort(),
+    receipts: group.receipts,
+  }));
+
+  return {
+    checks,
+    owed: checks.filter((c) => c.status === 'owed'),
+    otherPassed: other.filter((receipt) => receipt.outcome === 'exit 0'),
+    otherFailed: other.filter((receipt) => receipt !== recovered && receipt.outcome !== 'exit 0'),
+    carried,
+  };
+}
+
+function isAntigravityStream(eventsText) {
+  for (const line of eventsText.split('\n')) {
+    if (line.trim() === '') continue;
+    try {
+      const event = JSON.parse(line);
+      if (event?.event === 'init' || event?.event === 'result') return true;
+    } catch {
+      // Ignore malformed lines during runtime detection.
+    }
+  }
+  return false;
+}
+
+function parseSeatOutcome(outcomeText, seat) {
+  if (outcomeText === null) {
+    return { ok: false, cause: 'missing outcome.json (observed process exit status was not recorded)' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(outcomeText);
+  } catch {
+    return { ok: false, cause: 'outcome.json is not valid JSON' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, cause: 'outcome.json is not a JSON object' };
+  }
+  if (parsed.seat !== seat) {
+    return { ok: false, cause: `outcome.json seat "${String(parsed.seat)}" does not match "${seat}"` };
+  }
+  if (!['codex', 'claude', 'antigravity'].includes(parsed.runtime)) {
+    return { ok: false, cause: `outcome.json has unrecognized runtime "${String(parsed.runtime)}"` };
+  }
+  const exitCode = parsed.exitCode === null || typeof parsed.exitCode === 'number' ? parsed.exitCode : undefined;
+  if (exitCode === undefined) {
+    return { ok: false, cause: 'outcome.json lacks a numeric or null exitCode' };
+  }
+  if (typeof parsed.valid !== 'boolean') {
+    return { ok: false, cause: 'outcome.json lacks a boolean valid field' };
+  }
+  const spawnError = typeof parsed.spawnError === 'string' && parsed.spawnError.trim() !== '' ? parsed.spawnError : null;
+  const { nativeVerification, nativeProof, transport } = parsed;
+  if (transport !== undefined && (transport !== 'herdr-direct' || parsed.runtime !== 'codex' || seat !== 'reviewer'
+    || nativeVerification === undefined)) {
+    return { ok: false, cause: 'outcome.json has an invalid transport for its seat or native verification status' };
+  }
+  if (nativeVerification === undefined) {
+    if (nativeProof !== undefined) return { ok: false, cause: 'outcome.json native proof lacks its verification status' };
+  } else {
+    if (parsed.runtime !== 'codex' || !['verified', 'refused', 'not-run'].includes(nativeVerification)) {
+      return { ok: false, cause: 'outcome.json has an invalid native verification status for its runtime' };
+    }
+    const verified = nativeVerification === 'verified';
+    if (verified && nativeProof === undefined) {
+      return { ok: false, cause: 'outcome.json is missing the verified native Codex proof' };
+    }
+    if (verified && (transport === 'herdr-direct' || nativeProof?.version === 2)
+      && (transport !== 'herdr-direct' || nativeProof?.version !== 2 || nativeProof.transport !== transport)) {
+      return { ok: false, cause: 'outcome.json transport conflicts with its native Codex proof version' };
+    }
+    if (verified !== parsed.valid || (!verified && nativeProof !== undefined)
+      || (nativeVerification !== 'not-run' && (exitCode !== 0 || spawnError))) {
+      return { ok: false, cause: 'outcome.json native verification status conflicts with the recorded outcome' };
+    }
+  }
+  return {
+    ok: true,
+    runtime: /** @type {'codex' | 'claude' | 'antigravity'} */ (parsed.runtime),
+    exitCode,
+    spawnError,
+    recordedValid: parsed.valid,
+    recordedCause: typeof parsed.cause === 'string' ? parsed.cause : null,
+    threadId: typeof parsed.threadId === 'string' ? parsed.threadId : null,
+    model: parsed.model,
+    effort: parsed.effort,
+    transport: /** @type {'herdr-direct' | undefined} */ (transport),
+    nativeProof,
+    nativeVerification,
+  };
+}
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+function nativeProofCause({ proof, attempt, seat, recordedThreadId, threadIds, paths, prompt, review, events, expectedCwd }) {
+  if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return 'expected a JSON object';
+  if (proof.version !== 1) return 'unsupported proof version';
+  if (attempt === undefined || proof.attempt !== attempt) return 'saved attempt does not match the selected attempt reservation';
+  if (expectedCwd === undefined || proof.physicalCwd !== expectedCwd) {
+    return 'the named proof is missing its physical checkout or it differs from the current physical checkout';
+  }
+  const { launcherThreadId, childThreadId, role, agentPath, model, effort, reviewSha256 } = proof;
+  if (!isNativeThreadId(launcherThreadId) || launcherThreadId !== recordedThreadId ||
+      threadIds.length !== 1 || launcherThreadId !== threadIds[0]) {
+    return 'launcher thread ID does not match the outcome and unique relay event';
+  }
+  if (!isNativeThreadId(childThreadId) || childThreadId === launcherThreadId) {
+    return 'expected a valid child thread ID distinct from the launcher';
+  }
+  if (role !== seat) return 'child role does not match the seat';
+  if (!isNativeAgentPath(agentPath) ||
+      paths.length !== 1 || agentPath !== paths[0]) {
+    return 'logical child path does not match the unique seat completion';
+  }
+  if (typeof model !== 'string' || !model.trim() || typeof effort !== 'string' || !effort.trim()) {
+    return 'missing effective child model or effort';
+  }
+  for (const [file, bytes, digest] of [
+    ['review.md', review, reviewSha256],
+    ['prompt.md', prompt, proof.promptSha256],
+    ['events.jsonl', events, proof.eventsSha256],
+  ]) {
+    if (digest !== sha256(bytes)) return `SHA-256 digest does not match ${file}`;
+  }
+  return null;
+}
+
+const nonblank = (value) => typeof value === 'string' && value.trim() !== '';
+
+function standaloneTerminalCause(terminal, attempt, expectedCwd, threadId) {
+  let witness;
+  try {
+    witness = JSON.parse(terminal.toString());
+  } catch {
+    return 'terminal.json is not valid JSON';
+  }
+  const { start, finish } = witness ?? {};
+  if (!nonblank(start?.address) || !nonblank(start?.parent) || start.address === start.parent
+    || !nonblank(start.name) || typeof start.cwd !== 'string' || !isAbsolute(start.cwd)
+    || !Number.isSafeInteger(start.created_ms) || start.created_ms <= 0) {
+    return 'terminal.json lacks the starting terminal generation';
+  }
+  if (['address', 'parent', 'name', 'cwd', 'created_ms'].some((key) => start[key] !== finish?.[key])
+    || start.labels?.['fabraik.review-attempt'] !== attempt || finish?.labels?.['fabraik.review-attempt'] !== attempt) {
+    return 'terminal.json terminal generation does not match the attempt reservation';
+  }
+  if (start.cwd !== expectedCwd) return 'terminal.json terminal checkout does not match the current physical checkout';
+  if (start.state !== 'live' || start.finished_ms !== null || start.reason !== null || start.exit_code !== null || start.signal !== null
+    || finish.state !== 'finished' || !Number.isFinite(finish.finished_ms) || finish.finished_ms < start.created_ms || finish.reason !== 'exited'
+    || finish.exit_code !== 0 || finish.signal !== null) {
+    return 'terminal.json does not show the same terminal exiting successfully';
+  }
+  if (threadId[14] !== '7' || !/^[89ab]$/.test(threadId[19])) return 'standalone thread ID is not a standard UUIDv7';
+  // Codex allocates UUIDv7 thread IDs with Unix milliseconds in the first 48 bits.
+  const createdMs = Number.parseInt(threadId.slice(0, 13).replace('-', ''), 16);
+  if (createdMs < start.created_ms || createdMs > finish.finished_ms) {
+    return 'standalone thread was created outside the terminal interval';
+  }
+  return null;
+}
+
+function inspectStandaloneProof({ attempt, seat, outcome, prompt, review, events, readTerminal, expectedCwd }) {
+  const invalid = (cause) => ({ cause, usage: null, verdict: null });
+  const proof = outcome.nativeProof;
+  if (attempt === undefined || proof.attempt !== attempt) return invalid('saved attempt does not match the selected attempt reservation');
+  if (proof.role !== seat || !isNativeThreadId(proof.threadId) || proof.threadId !== outcome.threadId) {
+    return invalid('standalone thread ID or role does not match the outcome');
+  }
+  if (!nonblank(proof.model) || proof.model !== outcome.model || !nonblank(proof.effort) || proof.effort !== outcome.effort) {
+    return invalid('standalone model or effort is missing or conflicts with the outcome');
+  }
+  let terminal;
+  try {
+    terminal = readTerminal?.() ?? null;
+  } catch (error) {
+    if (!(error instanceof InputError)) throw error;
+    return invalid(error.message);
+  }
+  if (terminal === null) return invalid('terminal.json is missing');
+  const terminalCause = standaloneTerminalCause(terminal, attempt, expectedCwd, proof.threadId);
+  if (terminalCause) return invalid(terminalCause);
+  for (const [file, bytes, digest] of [
+    ['review.md', review, proof.reviewSha256],
+    ['prompt.md', prompt, proof.promptSha256],
+    ['events.jsonl', events, proof.eventsSha256],
+    ['terminal.json', terminal, proof.terminalSha256],
+  ]) {
+    if (digest !== sha256(bytes)) return invalid(`SHA-256 digest does not match ${file}`);
+  }
+
+  const { verdict, proofCause: cause, usage } = directEventResult(events, review, proof.threadId);
+  return { cause, verdict, usage };
+}
+
+/**
+ * Validates one seat's saved review-pair artifacts (Codex, Claude, or Antigravity) purely from file contents
+ * against the selected attempt and recorded `outcome.json` process exit status. Never assumes exit code 0.
+ * @param {{
+ *   attempt?: string,
+ *   seat: string,
+ *   dir: string,
+ *   promptText: string | Buffer | null,
+ *   reviewText: string | Buffer | null,
+ *   eventsText: string | Buffer | null,
+ *   resultText: string | null,
+ *   outcomeText?: string | null,
+ *   readTerminal?: () => Buffer | null,
+ *   expectedCwd?: string, // Required for native evidence. The caller resolves the local checkout.
+ * }} input
+ * @returns {SeatReport}
+ */
+export function inspectSeatArtifacts(input) {
+  const { seat, dir, promptText } = input;
+  const promptMatch = promptText === null ? null : FROZEN_PROMPT_RE.exec(promptText.toString());
+  const base = promptMatch?.[1] ?? null;
+  const head = promptMatch?.[2] ?? null;
+  const issue = promptMatch ? Number(promptMatch[3]) : null;
+  const invalidReport = (runtime, cause, extra = {}) => ({
+    seat, dir, runtime, valid: false, outcomeReadable: false, recordedFailure: false, verificationState: /** @type {'invalid'} */ ('invalid'),
+    cause, head, base, issue, threadId: null, verdict: null, usage: null, ...extra,
+  });
+
+  if (!head || !base) {
+    return invalidReport('unknown', 'prompt.md is missing or lacks the frozen base/head line');
+  }
+  try {
+    return inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport);
+  } catch (error) {
+    if (!(error instanceof InputError)) throw error;
+    return invalidReport('unknown', error.message);
+  }
+}
+
+/** @param {Parameters<typeof inspectSeatArtifacts>[0]} input */
+function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport) {
+  const { attempt, seat, dir, promptText, outcomeText = null, readTerminal, expectedCwd } = input;
+  const outcome = parseSeatOutcome(outcomeText, seat);
+  if (!outcome.ok) {
+    return invalidReport('unknown', outcome.cause, { outcomeReadable: false, recordedFailure: false });
+  }
+  const recordedFailure = !outcome.recordedValid && outcome.nativeVerification !== 'refused';
+  if (outcome.spawnError) {
+    return invalidReport(outcome.runtime, `seat failed to run: ${outcome.spawnError}`, { outcomeReadable: true, recordedFailure: true });
+  }
+  if (outcome.transport === 'herdr-direct' && outcome.nativeVerification === 'refused') {
+    const cause = outcome.recordedCause ?? 'no cause recorded';
+    return invalidReport('codex', `standalone native verification refused: ${cause}`, {
+      transport: outcome.transport, outcomeReadable: true, threadId: outcome.threadId,
+    });
+  }
+
+  if (outcome.runtime === 'claude') {
+    const { resultText } = input;
+    if (resultText === null) return invalidReport('claude', 'result.json is missing for Claude seat', { outcomeReadable: true, recordedFailure });
+    const validated = validateClaudeResult({ exitCode: outcome.exitCode, raw: resultText });
+    if (!validated.valid) return invalidReport('claude', validated.cause, { outcomeReadable: true, recordedFailure, threadId: validated.threadId });
+    if (!outcome.recordedValid) return invalidReport('claude', outcome.recordedCause ?? 'outcome.json marked pass invalid', { outcomeReadable: true, recordedFailure: true, threadId: validated.threadId });
+    const parsed = parseReviewVerdict(validated.response);
+    return {
+      seat, dir, runtime: 'claude', valid: true, outcomeReadable: true, recordedFailure: false, verificationState: 'valid', cause: null,
+      head, base, issue, threadId: validated.threadId, verdict: parsed.verdict, usage: null,
+    };
+  }
+
+  const { eventsText } = input;
+  if (outcome.runtime === 'antigravity') {
+    if (eventsText === null) return invalidReport('antigravity', 'events.jsonl is missing for Antigravity seat', { outcomeReadable: true, recordedFailure });
+    const events = eventsText.toString();
+    if (!isAntigravityStream(events)) return invalidReport('antigravity', 'events.jsonl holds no Antigravity stream events', { outcomeReadable: true, recordedFailure });
+    const validated = validateAntigravityResult({ exitCode: outcome.exitCode, events });
+    if (!validated.valid) return invalidReport('antigravity', validated.cause, { outcomeReadable: true, recordedFailure, threadId: validated.threadId });
+    if (!outcome.recordedValid) return invalidReport('antigravity', outcome.recordedCause ?? 'outcome.json marked pass invalid', { outcomeReadable: true, recordedFailure: true, threadId: validated.threadId });
+    const parsed = parseReviewVerdict(validated.response);
+    return {
+      seat, dir, runtime: 'antigravity', valid: true, outcomeReadable: true, recordedFailure: false, verificationState: 'valid', cause: null,
+      head, base, issue, threadId: validated.threadId, verdict: parsed.verdict, usage: null,
+    };
+  }
+
+  if (eventsText === null) return invalidReport('codex', 'events.jsonl is missing for Codex seat', { outcomeReadable: true, recordedFailure });
+  const { reviewText } = input;
+  if (reviewText === null) return invalidReport('codex', 'review.md is missing for Codex seat', { outcomeReadable: true, recordedFailure });
+  if (outcome.nativeVerification === 'verified' && outcome.transport === 'herdr-direct') {
+    const { cause, verdict, usage } = inspectStandaloneProof({
+      attempt, seat, outcome, prompt: promptText, review: reviewText, events: eventsText, readTerminal, expectedCwd,
+    });
+    const { threadId } = outcome;
+    if (cause !== null) return invalidReport('codex', `invalid standalone Codex proof: ${cause}`, { outcomeReadable: true, threadId });
+    return {
+      seat, dir, runtime: 'codex', transport: 'herdr-direct', valid: true, outcomeReadable: true,
+      recordedFailure: false, verificationState: 'valid', cause: null, head, base, issue, threadId, verdict, usage,
+    };
+  }
+  const review = reviewText.toString();
+  const events = eventsText.toString();
+  const relay = parseCodexRelayEvents(seat, events);
+  const validated = validateRelay({ seat, exitCode: outcome.exitCode, review, events }, relay);
+  if (!validated.valid) return invalidReport('codex', validated.cause, { outcomeReadable: true, recordedFailure, threadId: validated.threadId });
+  if (outcome.nativeVerification === 'not-run') {
+    return invalidReport('codex', 'outcome.json skipped native verification despite a valid launcher relay', { outcomeReadable: true, threadId: validated.threadId });
+  }
+  if (outcome.nativeVerification === 'refused') {
+    const cause = outcome.recordedCause ?? 'no cause recorded';
+    return invalidReport('codex', `native verification refused: ${cause}`, { outcomeReadable: true, recordedFailure: true, threadId: validated.threadId });
+  }
+  if (!outcome.recordedValid) return invalidReport('codex', outcome.recordedCause ?? 'outcome.json marked pass invalid', { outcomeReadable: true, recordedFailure, threadId: validated.threadId });
+  const { usage, threadIds, paths } = relay;
+  const hasNativeProof = outcome.nativeVerification === 'verified';
+  if (hasNativeProof) {
+    const cause = nativeProofCause({
+      proof: outcome.nativeProof, attempt, seat, recordedThreadId: outcome.threadId, threadIds, paths,
+      prompt: promptText, review: reviewText, events: eventsText, expectedCwd,
+    });
+    if (cause !== null) {
+      return invalidReport('codex', `invalid native Codex proof: ${cause}`, {
+        outcomeReadable: true, threadId: validated.threadId,
+      });
+    }
+  }
+  const parsed = parseReviewVerdict(review);
+  return {
+    seat, dir, runtime: 'codex', valid: true, outcomeReadable: true, recordedFailure: false,
+    verificationState: hasNativeProof ? 'valid' : 'relay-valid', cause: null,
+    head, base, issue, threadId: validated.threadId, verdict: parsed.verdict, usage,
+  };
+}
+
+/**
+ * Formats and validates the pull request `Review:` line without ever inventing counts or silently reducing findings.
+ * @param {{
+ *   tier: 'document' | 'code' | 'sign-off',
+ *   rounds: number,
+ *   rawFindings: number,
+ *   fixed?: number,
+ *   dismissed?: number,
+ *   deferred?: number,
+ *   raised?: number,
+ *   greptile: boolean,
+ *   greptileRounds?: number,
+ *   greptileRaised?: number,
+ *   greptileTrue?: number,
+ *   extraRounds?: number,
+ * }} input
+ */
+export function buildReviewLine({
+  tier,
+  rounds,
+  rawFindings,
+  fixed,
+  dismissed,
+  deferred,
+  raised,
+  greptile,
+  greptileRounds,
+  greptileRaised,
+  greptileTrue,
+  extraRounds = 0,
+}) {
+  if (!['document', 'code', 'sign-off'].includes(tier)) {
+    throw new InputError(`invalid tier "${tier}" (expected document, code, or sign-off)`);
+  }
+  if (!Number.isSafeInteger(rounds) || rounds < 1) {
+    throw new InputError('review line requires at least 1 completed round');
+  }
+
+  const anyGreptile = greptileRounds !== undefined || greptileRaised !== undefined || greptileTrue !== undefined;
+  if (!greptile && anyGreptile) {
+    throw new InputError('greptile counts supplied, but greptile is off in .agents/factory-settings.json');
+  }
+  if (greptile && anyGreptile && (greptileRounds === undefined || greptileRaised === undefined || greptileTrue === undefined)) {
+    throw new InputError('supply --greptile-rounds, --greptile-raised, and --greptile-true together');
+  }
+
+  const gr = greptileRounds ?? 0;
+  const gn = greptileRaised ?? 0;
+  const gt = greptileTrue ?? 0;
+  const recordedTotal = rawFindings + gn;
+  const anyDisp = fixed !== undefined || dismissed !== undefined || deferred !== undefined || raised !== undefined;
+  let f = 0;
+  let d = 0;
+  let def = 0;
+  let r = 0;
+
+  if (!anyDisp) {
+    if (recordedTotal > 0) {
+      throw new InputError(
+        `review artifacts report ${recordedTotal} finding(s); supply --fixed <n> --dismissed <n> --deferred <n> ` +
+        '(and --raised <n> if deduplicated) — finding dispositions are never invented',
+      );
+    }
+  } else {
+    if (fixed === undefined || dismissed === undefined || deferred === undefined) {
+      throw new InputError('supply --fixed, --dismissed, and --deferred together');
+    }
+    f = fixed;
+    d = dismissed;
+    def = deferred;
+    const sum = f + d + def;
+    if (raised === undefined && recordedTotal > 0 && sum < recordedTotal) {
+      throw new InputError(
+        `dispositions sum to ${sum}, fewer than ${recordedTotal} recorded finding(s); ` +
+        'pass --raised <n> explicitly to account for deduplication',
+      );
+    }
+    r = raised ?? sum;
+    if (r !== sum) {
+      throw new InputError(`raised (${r}) must equal fixed (${f}) + dismissed (${d}) + deferred (${def})`);
+    }
+    if (recordedTotal > 0 && r === 0) {
+      throw new InputError(`review artifacts report ${recordedTotal} finding(s), so raised cannot be 0`);
+    }
+    if (tier !== 'document' && extraRounds === 0 && r > recordedTotal) {
+      throw new InputError(`raised (${r}) exceeds findings recorded in review artifacts (${recordedTotal})`);
+    }
+  }
+
+  const base = `Review: tier=${tier} rounds=${rounds} raised=${r} fixed=${f} dismissed=${d} deferred=${def}`;
+  if (!greptile) return base;
+
+  if (gr > rounds) throw new InputError(`greptile_rounds (${gr}) cannot exceed rounds (${rounds})`);
+  if (gr === 0 && gn > 0) throw new InputError('greptile_raised must be 0 when greptile_rounds is 0');
+  if (gn > r) throw new InputError(`greptile_raised (${gn}) cannot exceed raised (${r})`);
+  if (gt > gn) throw new InputError(`greptile_true (${gt}) cannot exceed greptile_raised (${gn})`);
+  if (gt > f + def) throw new InputError(`greptile_true (${gt}) cannot exceed fixed + deferred (${f + def})`);
+  if (gn - gt > d) throw new InputError(`greptile false findings (${gn - gt}) cannot exceed dismissed (${d})`);
+
+  return `${base} greptile_rounds=${gr} greptile_raised=${gn} greptile_true=${gt}`;
+}
+
+/** @param {ReceiptEntry[]} receipts @param {number[]} lines */
+function selectPublishedReceipts(receipts, lines) {
+  const selected = new Set(lines);
+  const ordered = receipts.filter((receipt) => selected.has(receipt.line));
+  if (ordered.length !== selected.size) throw new InputError('--publish-receipt must name a worklog receipt line');
+  for (const receipt of ordered) {
+    if (receipt.scope !== 'root' || !isCommitId(receipt.head) || startingFingerprint(receipt) === null) {
+      throw new InputError(`cannot publish receipt at line ${receipt.line}: root scope and usable Git state required`);
+    }
+    // The raw label sits outside a code span and can otherwise alter the surrounding Markdown.
+    // eslint-disable-next-line no-control-regex -- raw labels with control characters or line separators cannot be published.
+    if (/[<>`[\]\\\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(receipt.label)) {
+      throw new InputError(`cannot publish receipt at line ${receipt.line}: structural markup or control characters in label`);
+    }
+  }
+  return ordered;
+}
+
+/** @param {string} value */
+const inlineCode = (value) => `\`${escapeReceiptField(value).slice(1, -1)}\``;
+
+/** @param {ReceiptEntry} receipt */
+function summarizeReceipt(receipt) {
+  const cmd = inlineCode(formatCommand(receipt.command));
+  // parseReceipt validates the decoded counts before returning them.
+  const tests = /** @type {{ pass: number, fail: number, skip: number } | string | null} */ (receipt.tests);
+  if (tests && typeof tests === 'object') {
+    return `${cmd} (${tests.pass} pass, ${tests.fail} fail, ${tests.skip} skip)`;
+  }
+  return cmd;
+}
+
+/**
+ * Renders the pull request Evidence fragment after the selected receipts and required checks are validated.
+ * @param {{
+ *   head: string,
+ *   checks: CheckResult[],
+ *   otherPassed: ReceiptEntry[],
+ *   publishedReceipts: ReceiptEntry[],
+ *   carried: CarriedGroup[],
+ *   noVisualChange: boolean,
+ * }} input
+ */
+function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, carried, noVisualChange }) {
+  const selected = new Set(publishedReceipts.map((receipt) => receipt.line));
+  const passedParts = [];
+  for (const check of checks) {
+    if (!check.receipt || !selected.has(check.receipt.line)) continue;
+    const detail = summarizeReceipt(check.receipt);
+    passedParts.push(check.carriedFrom ? `${detail} (carried from ${shortHead(check.carriedFrom)})` : detail);
+  }
+  for (const receipt of otherPassed) {
+    if (selected.has(receipt.line)) passedParts.push(`${inlineCode(receipt.label)}: ${summarizeReceipt(receipt)}`);
+  }
+
+  const carriedLines = carried.length === 0
+    ? ['Carried from: none']
+    : carried.flatMap((group) => [
+      `Carried from: ${group.from} -> ${group.to}`,
+      `Changed paths: ${group.changedPaths.length ? group.changedPaths.map(inlineCode).join(', ') : 'none'}`,
+      `Carried receipts: ${group.receipts.map(inlineCode).join(', ')}`,
+    ]);
+
+  return [
+    '## Evidence',
+    '',
+    ...(noVisualChange ? ['no visual change', ''] : []),
+    `Reviewed commit: ${head}`,
+    '',
+    `Passed: ${passedParts.length ? passedParts.join('; ') : 'none'}`,
+    'Failed: none',
+    'Untested: none',
+    '',
+    '<details>',
+    '',
+    '<summary>Test receipts</summary>',
+    '',
+    ...(publishedReceipts.length ? publishedReceipts.map((receipt) => receipt.raw) : ['(no receipts selected for publication)']),
+    '',
+    ...carriedLines,
+    '',
+    '</details>',
+  ].join('\n');
+}
+
+/**
+ * Renders the pull request `## Review` section directly from validated review-pair seat reports.
+ * @param {{
+ *   reviewLine: string,
+ *   seats: SeatReport[],
+ *   extraRounds: number,
+ * }} input
+ */
+function renderReviewMarkdown({ reviewLine, seats, extraRounds }) {
+  const details = [];
+  if (seats.length === 0) {
+    details.push('- Self-review (`document` tier); no cross-review seat artifacts required.');
+  } else {
+    for (const s of seats) {
+      const count = s.verdict?.findings.length ?? 0;
+      const attemptLabel = s.attempt ? `attempt ${s.attempt}, ` : '';
+      let stateTag = '';
+      if (s.verificationState === 'relay-valid') {
+        stateTag = ', native-child verified by coordinator';
+      } else if (s.runtime === 'codex' && s.verificationState === 'valid') {
+        stateTag = s.transport === 'herdr-direct' ? ', standalone verified by runner' : ', native-child verified by runner';
+      }
+      details.push(`- ${attemptLabel}\`${s.seat}\` (${s.runtime}${stateTag}, head=${shortHead(s.head)}): ${count} finding(s)`);
+      if (s.runtime === 'codex' && s.usage) {
+        const u = s.usage;
+        details.push(
+          `  Usage, ${attemptLabel}Codex ${s.seat} ${s.transport === 'herdr-direct' ? 'standalone' : 'launcher'} turn: ` +
+          `input_tokens=${u.input_tokens ?? 'unavailable'} cached_input_tokens=${u.cached_input_tokens ?? 'unavailable'} ` +
+          `output_tokens=${u.output_tokens ?? 'unavailable'} reasoning_output_tokens=${u.reasoning_output_tokens ?? 'unavailable'}`,
+        );
+      }
+    }
+  }
+  if (extraRounds > 0) {
+    details.push(`- Additional recorded passes (--extra-rounds): ${extraRounds}`);
+  }
+
+  return [
+    '## Review',
+    '',
+    reviewLine,
+    '',
+    '<details>',
+    '',
+    '<summary>Review findings</summary>',
+    '',
+    ...details,
+    '',
+    '</details>',
+  ].join('\n');
+}
+
+function gitRun(cwd, env, args, input) {
+  const result = spawnSync('git', args, { cwd, env, encoding: 'utf8', input });
+  return result.error || result.status !== 0 ? null : result.stdout;
+}
+
+// Match `run-log.mjs`'s raw-byte working-tree tree-id fingerprint with a temporary Git object directory
+// so the reader writes no objects to `.git/objects`.
+function workingTreeDiff(cwd, env) {
+  const indexPath = gitRun(cwd, env, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])?.trim();
+  const objectsPath = gitRun(cwd, env, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'])?.trim();
+  const emptyTree = gitRun(cwd, env, ['hash-object', '-t', 'tree', '--stdin'], '')?.trim();
+  if (!indexPath || !objectsPath || !emptyTree) return null;
+  let scratch;
+  try {
+    scratch = mkdtempSync(join(tmpdir(), 'job-evidence-index-'));
+    const copy = join(scratch, 'index');
+    const scratchObjects = join(scratch, 'objects');
+    mkdirSync(scratchObjects);
+    if (existsSync(indexPath)) copyFileSync(indexPath, copy);
+    const gitEnv = {
+      ...env,
+      GIT_INDEX_FILE: copy,
+      GIT_OBJECT_DIRECTORY: scratchObjects,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: objectsPath,
+    };
+    const rawAdd = ['-c', 'core.autocrlf=false', `--attr-source=${emptyTree}`, 'add'];
+    if (gitRun(cwd, gitEnv, [...rawAdd, '--renormalize', ':/']) === null) return null;
+    if (gitRun(cwd, gitEnv, [...rawAdd, '-A']) === null) return null;
+    const tree = gitRun(cwd, gitEnv, ['write-tree']);
+    return tree ? tree.trim().slice(0, 16) : null;
+  } catch {
+    return null;
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function readGitSnapshot(cwd, env) {
+  const root = gitRun(cwd, env, ['rev-parse', '--show-toplevel'])?.trim() ?? null;
+  const head = gitRun(cwd, env, ['rev-parse', '--verify', 'HEAD'])?.trim() ?? null;
+  const branch = gitRun(cwd, env, ['branch', '--show-current'])?.trim() || 'detached';
+  // --no-optional-locks ensures git status never refreshes or rewrites .git/index.
+  const status = gitRun(cwd, env, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal']);
+  if (!root || !head || !COMMIT_RE.test(head) || status === null) {
+    throw new InputError('unreadable git repository state (HEAD or status unavailable)');
+  }
+  const diff = status === '' ? 'none' : workingTreeDiff(cwd, env);
+  if (diff === null) {
+    throw new InputError('could not compute working-tree diff fingerprint');
+  }
+  return { root, head, branch, status, diff };
+}
+
+function isGitAncestor(cwd, env, from, to) {
+  return spawnSync('git', ['merge-base', '--is-ancestor', from, to], { cwd, env }).status === 0;
+}
+
+/** @param {string} cwd @param {NodeJS.ProcessEnv} env @param {Carry} carry */
+function verifyGitCarry(cwd, env, carry) {
+  const { from, to } = carry;
+  const commits = carry.kind === 'rebase-then-commit' ? [from, carry.via, to] : [from, to];
+  for (const oid of commits) {
+    if (gitRun(cwd, env, ['rev-parse', '--verify', '--end-of-options', `${oid}^{commit}`])?.trim() !== oid) {
+      return `carry commit ${shortHead(oid)} is unavailable`;
+    }
+  }
+  if (carry.kind === 'rebase') return null;
+
+  const parent = carry.kind === 'rebase-then-commit' ? carry.via : from;
+  if (carry.kind === 'rebase-then-commit' && (parent === from || parent === to)) {
+    return 'carry needs a distinct intermediate commit';
+  }
+  if (!isGitAncestor(cwd, env, parent, to)) return 'could not verify carry ancestry';
+
+  const diff = spawnSync('git', [
+    'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', parent, to, '--',
+  ], { cwd, env });
+  if (diff.error || diff.status !== 0) return 'could not list changed paths for carry';
+  // Compare Git path bytes directly. Decoding a non-UTF-8 path would let replacement characters match.
+  const expected = new Set(carry.changedPaths.map((path) => Buffer.from(path).toString('hex')));
+  const actual = diff.stdout;
+  for (let start = 0; start < actual.length;) {
+    const end = actual.indexOf(0, start);
+    if (end < 0 || !expected.delete(actual.toString('hex', start, end))) {
+      return 'carry changed paths do not match Git';
+    }
+    start = end + 1;
+  }
+  return expected.size === 0 ? null : 'carry changed paths do not match Git';
+}
+
+/** @param {string} seatDir @param {'prompt.md' | 'outcome.json' | 'review.md' | 'events.jsonl' | 'result.json' | 'terminal.json'} name */
+function readSeatArtifact(seatDir, name) {
+  const file = join(seatDir, name);
+  try {
+    const entry = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!entry) return null;
+    // Keep artifact content inside the reserved physical directory, including when a parent is linked.
+    if (!entry.isFile() || entry.nlink !== 1n || longRealpath(file) !== file) throw new Error();
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      if (!opened.isFile() || opened.nlink !== 1n || opened.dev !== entry.dev || opened.ino !== entry.ino) throw new Error();
+      return readFileSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    throw new InputError(`${name} could not be read as a single-link regular file in the reserved seat directory`);
+  }
+}
+
+function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
+  if (!existsSync(attemptDir) || !statSync(attemptDir).isDirectory()) {
+    throw new InputError(`review attempt folder ${attemptDir} does not exist or is not a directory`);
+  }
+  /** @type {SeatReport[]} */
+  const seats = [];
+  /** @type {PromptFailure[]} */
+  const promptFailures = [];
+  let isFocusedFollowUp = false;
+  for (const spec of SEAT_SPECS) {
+    const seatDir = join(attemptDir, spec.dir);
+    let promptText;
+    try {
+      promptText = readSeatArtifact(seatDir, 'prompt.md');
+    } catch (error) {
+      if (!(error instanceof InputError)) throw error;
+      promptFailures.push({ attempt: attemptName, ...spec, cause: error.message });
+      continue;
+    }
+    if (promptText === null) continue;
+    if (FOCUSED_FOLLOW_UP_RE.test(promptText.toString())) {
+      isFocusedFollowUp = true;
+      continue;
+    }
+    const report = inspectSeatArtifacts({
+      attempt: attemptName,
+      seat: spec.seat,
+      dir: spec.dir,
+      promptText,
+      get reviewText() { return readSeatArtifact(seatDir, 'review.md'); },
+      get eventsText() { return readSeatArtifact(seatDir, 'events.jsonl'); },
+      get resultText() { return readSeatArtifact(seatDir, 'result.json')?.toString() ?? null; },
+      get outcomeText() { return readSeatArtifact(seatDir, 'outcome.json')?.toString() ?? null; },
+      readTerminal: () => readSeatArtifact(seatDir, 'terminal.json'),
+      expectedCwd,
+    });
+    seats.push({ ...report, attempt: attemptName });
+  }
+  return { attempt: attemptName, seats, isFocusedFollowUp, promptFailures };
+}
+
+function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair, codexNativeVerified }) {
+  if (tier === 'document' && requestedAttempts.length === 0) {
+    return { status: 'reusable', reason: 'document tier (self-review)', seats: [], attempts: [], evidencedSupplementalOutage: null };
+  }
+  const expectedCwd = longRealpath(root);
+  const crossReviewRoot = join(expectedCwd, '.claude', 'worklog', `${branch}-cross-review`);
+
+  /** @type {string[]} */
+  let candidateNames = [];
+  if (requestedAttempts.length > 0) {
+    candidateNames = requestedAttempts;
+  } else if (existsSync(crossReviewRoot)) {
+    candidateNames = readdirSync(crossReviewRoot)
+      .filter((name) => ATTEMPT_NAME_RE.test(name) && statSync(join(crossReviewRoot, name)).isDirectory())
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  }
+
+  if (candidateNames.length === 0) {
+    return {
+      status: 'owed',
+      reason: `no completed review-pair attempt for head ${shortHead(head)}`,
+      seats: [],
+      attempts: [],
+      evidencedSupplementalOutage: null,
+    };
+  }
+
+  /** @type {Map<string, SeatReport>} */
+  const latestByDir = new Map();
+  /** @type {PromptFailure[]} */
+  const promptFailures = [];
+  const stale = [];
+  for (const name of candidateNames) {
+    const attemptDir = join(crossReviewRoot, name);
+    const read = readAttemptSeats(expectedCwd, attemptDir, name);
+    if (read.seats.length === 0) {
+      if (read.isFocusedFollowUp) {
+        if (requestedAttempts.length > 0) {
+          throw new InputError(`review attempt "${name}" is a focused follow-up and cannot count as a review round`);
+        }
+        continue;
+      }
+      if (read.promptFailures.length > 0) {
+        promptFailures.push(...read.promptFailures);
+        continue;
+      }
+      if (requestedAttempts.length > 0) {
+        throw new InputError(`review attempt "${name}" holds no launched seat prompts (primary/prompt.md or supplemental/prompt.md)`);
+      }
+      continue;
+    }
+
+    const heads = new Set(read.seats.map((s) => s.head));
+    if (heads.size > 1) {
+      throw new InputError(`review attempt "${name}" seats disagree on reviewed head (${[...heads].join(', ')})`);
+    }
+    const attemptHead = read.seats[0].head;
+    if (attemptHead !== head) {
+      if (requestedAttempts.length > 0) {
+        return {
+          status: 'owed',
+          reason: `review attempt "${name}" reviewed head ${shortHead(attemptHead)}, not current head ${shortHead(head)}`,
+          seats: [],
+          attempts: [],
+          evidencedSupplementalOutage: null,
+        };
+      }
+      stale.push({ name, head: attemptHead });
+      continue;
+    }
+
+    promptFailures.push(...read.promptFailures);
+    // Only replace an earlier FAILED attempt for a seat on HEAD; refuse ambiguous multiple completed verdicts
+    // for the same seat on the same HEAD so an earlier verdict's findings can never be silently erased.
+    for (const seat of read.seats) {
+      const prev = latestByDir.get(seat.dir);
+      if (prev?.valid && seat.valid) {
+        throw new InputError(
+          `ambiguous multiple completed attempts for ${seat.seat} on head ${shortHead(head)} (${prev.attempt}, ${seat.attempt}); ` +
+          'pass --review-attempt explicitly to select one',
+        );
+      }
+      if (!prev || !prev.valid) {
+        latestByDir.set(seat.dir, seat);
+      }
+    }
+  }
+
+  const unsafePrompt = promptFailures.find(({ dir }) => !latestByDir.get(dir)?.valid);
+  if (unsafePrompt) {
+    throw new InputError(`invalid seat output on head ${shortHead(head)}: ${unsafePrompt.attempt}/${unsafePrompt.seat} (${unsafePrompt.cause})`);
+  }
+
+  if (latestByDir.size === 0) {
+    const latest = stale.at(-1);
+    return {
+      status: 'owed',
+      reason: latest?.head
+        ? `latest review-pair attempt "${latest.name}" reviewed head ${shortHead(latest.head)}, not current head ${shortHead(head)}`
+        : `no completed review-pair attempt for head ${shortHead(head)}`,
+      seats: [],
+      attempts: [],
+      evidencedSupplementalOutage: null,
+    };
+  }
+
+  const primary = latestByDir.get('primary') ?? null;
+  const supplemental = latestByDir.get('supplemental') ?? null;
+  if (primary && !primary.valid) {
+    throw new InputError(`invalid seat output on head ${shortHead(head)}: ${primary.attempt}/${primary.seat} (${primary.cause})`);
+  }
+
+  // Keep the valid primary available for a retry. Invalid receipts cannot stand in for a recorded failure.
+  /** @type {string | null} */
+  let supplementalFailure = null;
+  /** @type {SeatReport[]} */
+  const selectedSeats = [];
+  if (primary) selectedSeats.push(primary);
+  if (supplemental) {
+    if (supplemental.valid) {
+      selectedSeats.push(supplemental);
+    } else if (primary?.valid && supplemental.outcomeReadable && supplemental.recordedFailure) {
+      supplementalFailure = `${supplemental.attempt}/${supplemental.seat}: ${supplemental.cause}`;
+    } else {
+      throw new InputError(`invalid seat output on head ${shortHead(head)}: ${supplemental.attempt}/${supplemental.seat} (${supplemental.cause})`);
+    }
+  }
+
+  // Codex launcher and native verification failures need independent provider diagnosis.
+  const evidencedSupplementalOutage = supplemental?.runtime === 'codex' ? null : supplementalFailure;
+  const attemptNames = [...new Set(selectedSeats.map((s) => s.attempt))];
+  if (!primary) {
+    return {
+      status: 'owed',
+      reason: `missing required primary reviewer seat on head ${shortHead(head)} (supplemental alone cannot satisfy ${tier} tier)`,
+      seats: selectedSeats,
+      attempts: attemptNames,
+      evidencedSupplementalOutage,
+    };
+  }
+  if (primary.runtime === 'antigravity') {
+    return {
+      status: 'owed',
+      reason: 'manually record the Primary review fallback: declaration with evidence of Claude Code unavailability for the Antigravity primary verdict',
+      seats: selectedSeats,
+      attempts: attemptNames,
+      evidencedSupplementalOutage,
+    };
+  }
+  const hasValidSupplemental = supplemental?.valid === true;
+  if (needsPair && !hasValidSupplemental) {
+    return {
+      status: 'owed',
+      reason: supplementalFailure
+        ? `primary valid on ${shortHead(head)}, supplemental failed (${supplementalFailure}); retry supplemental`
+          + (evidencedSupplementalOutage ? ' or settle per review-routes.md' : '')
+        : `missing required reviewer-supplemental seat on head ${shortHead(head)} for authorized dual-runtime route`,
+      seats: selectedSeats,
+      attempts: attemptNames,
+      evidencedSupplementalOutage,
+    };
+  }
+
+  const hasLegacyCodex = selectedSeats.some((s) => s.verificationState === 'relay-valid');
+  if (hasLegacyCodex && !codexNativeVerified) {
+    return {
+      status: 'owed',
+      reason: `Codex seat on head ${shortHead(head)} is relay-valid only; verify native child per codex.md and pass --codex-native-verified`,
+      seats: selectedSeats,
+      attempts: attemptNames,
+      evidencedSupplementalOutage,
+    };
+  }
+
+  const codexRoutes = [...new Set(selectedSeats.filter((s) => s.runtime === 'codex').map((s) => (
+    s.transport === 'herdr-direct' ? 'standalone' : 'native-child'
+  )))];
+  const summary = `${selectedSeats.length} seat(s) across ${attemptNames.join(', ')} on ${shortHead(head)}` +
+    (codexRoutes.length > 0 ? ` (Codex ${codexRoutes.join(' and ')} verification confirmed)` : '');
+  return {
+    status: 'reusable',
+    reason: summary,
+    seats: selectedSeats,
+    attempts: attemptNames,
+    evidencedSupplementalOutage,
+  };
+}
+
+function parseCliArgs(args) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        'checks-only': { type: 'boolean', default: false },
+        render: { type: 'boolean', default: false },
+        'render-evidence': { type: 'boolean', default: false },
+        'publish-receipt': { type: 'string', multiple: true, default: [] },
+        'tester-recovery': { type: 'string' },
+        'allow-dirty': { type: 'boolean', default: false },
+        tier: { type: 'string', default: 'code' },
+        check: { type: 'string', multiple: true, default: [] },
+        'no-checks': { type: 'boolean', default: false },
+        'no-visual-change': { type: 'boolean', default: false },
+        worklog: { type: 'string' },
+        'review-attempt': { type: 'string', multiple: true, default: [] },
+        'codex-native-verified': { type: 'boolean', default: false },
+        fixed: { type: 'string' },
+        dismissed: { type: 'string' },
+        deferred: { type: 'string' },
+        raised: { type: 'string' },
+        'extra-rounds': { type: 'string', default: '0' },
+        'greptile-rounds': { type: 'string' },
+        'greptile-raised': { type: 'string' },
+        'greptile-true': { type: 'string' },
+        format: { type: 'string', default: 'text' },
+      },
+    }));
+  } catch (error) {
+    throw new InputError(`${messageOf(error)}\n${JOB_EVIDENCE_USAGE}`);
+  }
+
+  const modes = [values['checks-only'], values.render, values['render-evidence']];
+  if (modes.filter(Boolean).length > 1) {
+    throw new InputError(`--checks-only, --render and --render-evidence are mutually exclusive\n${JOB_EVIDENCE_USAGE}`);
+  }
+  const publishing = values.render || values['render-evidence'];
+  if (values['allow-dirty'] && publishing) {
+    throw new InputError(`--allow-dirty cannot be combined with rendering; pull request evidence requires a clean tree\n${JOB_EVIDENCE_USAGE}`);
+  }
+  const publishLines = values['publish-receipt'].map((line) => parseNonNegInt(line, '--publish-receipt'));
+  if (publishLines.length && !publishing) throw new InputError('--publish-receipt requires --render or --render-evidence');
+  if (!publishLines.every(isLineNumber) || new Set(publishLines).size !== publishLines.length) {
+    throw new InputError('--publish-receipt requires distinct positive worklog line numbers');
+  }
+  if (!['document', 'code', 'sign-off'].includes(values.tier)) {
+    throw new InputError(`invalid --tier "${values.tier}"\n${JOB_EVIDENCE_USAGE}`);
+  }
+  if (!['text', 'json'].includes(values.format)) {
+    throw new InputError(`invalid --format "${values.format}"\n${JOB_EVIDENCE_USAGE}`);
+  }
+  const seenAttempts = new Set();
+  for (const name of values['review-attempt']) {
+    if (!ATTEMPT_NAME_RE.test(name)) {
+      throw new InputError(`invalid --review-attempt name "${name}"\n${JOB_EVIDENCE_USAGE}`);
+    }
+    if (seenAttempts.has(name)) {
+      throw new InputError(`duplicate --review-attempt "${name}"`);
+    }
+    seenAttempts.add(name);
+  }
+
+  return {
+    checksOnly: values['checks-only'],
+    render: values.render,
+    renderEvidence: values['render-evidence'],
+    publishLines,
+    testerRecovery: parseTesterRecovery(values['tester-recovery']),
+    allowDirty: values['allow-dirty'],
+    tier: /** @type {'document' | 'code' | 'sign-off'} */ (values.tier),
+    checks: parseChecks(values.check, values['no-checks']),
+    noVisualChange: values['no-visual-change'],
+    worklog: values.worklog ?? null,
+    reviewAttempts: values['review-attempt'],
+    codexNativeVerified: values['codex-native-verified'],
+    fixed: values.fixed !== undefined ? parseNonNegInt(values.fixed, '--fixed') : undefined,
+    dismissed: values.dismissed !== undefined ? parseNonNegInt(values.dismissed, '--dismissed') : undefined,
+    deferred: values.deferred !== undefined ? parseNonNegInt(values.deferred, '--deferred') : undefined,
+    raised: values.raised !== undefined ? parseNonNegInt(values.raised, '--raised') : undefined,
+    extraRounds: parseNonNegInt(values['extra-rounds'], '--extra-rounds'),
+    greptileRounds: values['greptile-rounds'] !== undefined ? parseNonNegInt(values['greptile-rounds'], '--greptile-rounds') : undefined,
+    greptileRaised: values['greptile-raised'] !== undefined ? parseNonNegInt(values['greptile-raised'], '--greptile-raised') : undefined,
+    greptileTrue: values['greptile-true'] !== undefined ? parseNonNegInt(values['greptile-true'], '--greptile-true') : undefined,
+    format: /** @type {'text' | 'json'} */ (values.format),
+  };
+}
+
+/**
+ * Entry point for `scripts/job-evidence.mjs`. Strictly read-only and deterministic.
+ * @param {string[]} [args]
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, output?: Pick<Console, 'log' | 'error'> }} [dependencies]
+ * @returns {number}
+ */
+export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = process.env, output = console } = {}) {
+  try {
+    const opts = parseCliArgs(args);
+    const before = readGitSnapshot(cwd, env);
+    const root = before.root;
+    const isClean = before.status === '';
+
+    const publishing = opts.render || opts.renderEvidence;
+    const inspectReview = !opts.checksOnly && !opts.renderEvidence;
+    let greptile = false;
+    let needsPair = false;
+    if (inspectReview) {
+      // Read review authorization and add-on settings from fetched origin/main so a job cannot relax its own bar.
+      try {
+        const fetched = readFetchedSettings({
+          git: (gitArgs) => {
+            const out = gitRun(cwd, env, gitArgs);
+            if (out === null) throw new Error(`git ${gitArgs[0] ?? ''} failed`);
+            return out;
+          },
+        });
+        greptile = fetched.greptile;
+        needsPair = fetched.runtimes.length > 1 && fetched.crossFamilyReview;
+      } catch (error) {
+        throw new InputError(messageOf(error));
+      }
+    }
+
+    const worklogPath = opts.worklog
+      ? resolve(cwd, opts.worklog)
+      : join(root, '.claude', 'worklog', worklogFileName(before.branch));
+    let worklogText = '';
+    let worklogAbsent = false;
+    try {
+      let worklogStat;
+      try {
+        worklogStat = statSync(worklogPath);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error;
+        worklogAbsent = true;
+      }
+      if (worklogStat) {
+        if (!worklogStat.isFile()) throw new Error('not a regular file');
+        worklogText = readFileSync(worklogPath, 'utf8');
+      }
+    } catch (error) {
+      throw new InputError(`worklog ${worklogPath} is unreadable (${messageOf(error)})`);
+    }
+    if (worklogAbsent && opts.worklog) throw new InputError(`worklog file ${opts.worklog} does not exist`);
+
+    const parsedLog = parseWorklog(worklogText);
+    if (parsedLog.error) {
+      throw new InputError(`invalid worklog ${relative(root, worklogPath) || worklogPath}: ${parsedLog.error}`);
+    }
+
+    const publishedReceipts = selectPublishedReceipts(parsedLog.receipts, opts.publishLines);
+    const evaluation = evaluateChecks({
+      receipts: parsedLog.receipts,
+      state: before,
+      requiredChecks: opts.checks,
+      allowDirty: opts.allowDirty,
+      worklogAbsent,
+      testerRecovery: opts.testerRecovery,
+      verifyCarry: (carry) => verifyGitCarry(root, env, carry),
+    });
+
+    const review = !inspectReview
+      ? { status: 'skipped', reason: opts.checksOnly ? '--checks-only' : '--render-evidence', seats: [], attempts: [], evidencedSupplementalOutage: null }
+      : !isClean
+        ? { status: 'owed', reason: 'working tree is dirty; pull request review evidence requires a clean tree', seats: [], attempts: [], evidencedSupplementalOutage: null }
+        : inspectReviews({
+          root, branch: before.branch, head: before.head, tier: opts.tier,
+          requestedAttempts: opts.reviewAttempts, needsPair, codexNativeVerified: opts.codexNativeVerified,
+        });
+
+    const after = readGitSnapshot(cwd, env);
+    if (after.head !== before.head || after.diff !== before.diff) {
+      throw new InputError('repository state changed during read; rerun');
+    }
+
+    const checksOwed = evaluation.owed.length > 0;
+    const unresolvedOtherFailures = evaluation.otherFailed.length > 0;
+    const reviewOwed = review.status === 'owed';
+    const allPresent = !checksOwed && !unresolvedOtherFailures && !reviewOwed;
+    const hasCodexSeat = review.seats.some((s) => s.verificationState === 'relay-valid');
+    const codexPending = hasCodexSeat && !opts.codexNativeVerified;
+
+    /** @type {string | null} */
+    let reviewLine = null;
+
+    if (review.status === 'reusable') {
+      const seatRounds = opts.tier === 'document' && review.seats.length === 0 ? 1 : review.seats.length;
+      const rawFindings = review.seats.reduce((sum, s) => sum + (s.verdict?.findings.length ?? 0), 0);
+      reviewLine = buildReviewLine({
+        tier: opts.tier,
+        rounds: seatRounds + opts.extraRounds + (opts.greptileRounds ?? 0),
+        rawFindings,
+        fixed: opts.fixed,
+        dismissed: opts.dismissed,
+        deferred: opts.deferred,
+        raised: opts.raised,
+        greptile,
+        greptileRounds: opts.greptileRounds,
+        greptileRaised: opts.greptileRaised,
+        greptileTrue: opts.greptileTrue,
+        extraRounds: opts.extraRounds,
+      });
+    }
+
+    if (publishing) {
+      const selectedLines = new Set(opts.publishLines);
+      const missingSelections = evaluation.checks.filter((check) =>
+        check.status === 'reusable' && check.receipt && !selectedLines.has(check.receipt.line));
+      if (!isClean || !allPresent || missingSelections.length > 0) {
+        const missing = [
+          ...(!isClean ? ['pull request evidence requires a clean tree'] : []),
+          ...evaluation.owed.map((c) => `${c.command}: ${c.reason}`),
+          ...evaluation.otherFailed.map((r) => `failed check (${r.label}): ${r.outcome} on ${shortHead(r.head)}`),
+          ...(reviewOwed ? [`review: ${review.reason}`] : []),
+          ...missingSelections.map((c) => `select the receipt for ${c.command} with --publish-receipt ${c.receipt?.line}`),
+        ];
+        output.error(`job-evidence: cannot render PR blocks while required evidence is owed:\n- ${missing.join('\n- ')}`);
+        return EXIT_OWED;
+      }
+      const evidence = renderEvidenceMarkdown({
+        head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, ...evaluation,
+      });
+      const sections = [evidence];
+      if (reviewLine) sections.push(renderReviewMarkdown({ reviewLine, seats: review.seats, extraRounds: opts.extraRounds }));
+      output.log(sections.join('\n\n'));
+      return EXIT_OK;
+    }
+
+    if (opts.format === 'json') {
+      output.log(JSON.stringify({
+        status: allPresent ? 'ready' : 'owed',
+        head: before.head,
+        branch: before.branch,
+        tree: isClean ? 'clean' : 'dirty',
+        diff: before.diff,
+        worklog: relative(root, worklogPath) || worklogPath,
+        checks: evaluation.checks.map(({ receipt, ...rest }) => ({ ...rest, receipt: receipt?.raw ?? null })),
+        unresolvedFailures: evaluation.otherFailed.map((r) => ({ label: r.label, command: formatCommand(r.command), outcome: r.outcome, raw: r.raw })),
+        carried: evaluation.carried,
+        review: {
+          status: review.status,
+          reason: review.reason,
+          codexNativeVerificationPending: codexPending,
+          caveat: codexPending ? CODEX_NATIVE_CAVEAT : null,
+          evidencedSupplementalOutage: review.evidencedSupplementalOutage,
+          reviewLine,
+          seats: review.seats.map(({ attempt, seat, runtime, verificationState, head, threadId, verdict, usage }) => ({
+            attempt, seat, runtime, verificationState, head, threadId,
+            findingsCount: verdict?.findings.length ?? 0,
+            failureTrace: verdict?.failure_trace ?? null,
+            usage,
+          })),
+        },
+        rendered: null,
+      }, null, 2));
+      return allPresent ? EXIT_OK : EXIT_OWED;
+    }
+
+    const lines = [
+      `Head: ${before.head} (${isClean ? 'clean' : `dirty diff=${before.diff}`}) | Branch: ${before.branch} | Worklog: ${relative(root, worklogPath) || worklogPath}`,
+      ...evaluation.checks.map((c) => `${c.command}: ${c.status} (${c.reason})`),
+      ...evaluation.otherFailed.map((r) => `unresolved failure (${r.label}): ${r.outcome} for ${formatCommand(r.command)}`),
+    ];
+    if (!opts.checksOnly) {
+      lines.push(`review: ${review.status} (${review.reason})`);
+      if (codexPending) lines.push(CODEX_NATIVE_CAVEAT);
+    }
+    output.log(lines.join('\n'));
+    return allPresent ? EXIT_OK : EXIT_OWED;
+  } catch (error) {
+    output.error(`job-evidence: ${messageOf(error)}`);
+    return EXIT_INVALID;
+  }
+}

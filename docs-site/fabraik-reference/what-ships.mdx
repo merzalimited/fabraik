@@ -1,0 +1,21 @@
+---
+title: What ships
+description: Every shared file an install can write, grouped by the runtime that receives it.
+---
+
+import page from '@generated/fabraik-reference-pages/default/what-ships.json';
+import FabraikReferenceTable, { SourceLink } from '@site/src/components/FabraikReferenceTable';
+
+Every shared file a repository receives is listed in <SourceLink path={page.definedIn} />. The files are grouped by the runtime that receives them, with the condition that determines whether each file ships.
+
+## Every install
+
+<FabraikReferenceTable table={page.tables.everyInstall} />
+
+## Claude Code
+
+<FabraikReferenceTable table={page.tables.claude} />
+
+## Codex
+
+<FabraikReferenceTable table={page.tables.codex} />

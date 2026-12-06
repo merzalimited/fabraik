@@ -1,0 +1,162 @@
+Card 724: native compaction evidence
+
+This record separates the original native observation from a same-session supplemental check.
+Independent review assesses the corrected observer and native-history provenance.
+This record reports observations, not a general retention guarantee or savings.
+
+Provenance
+
+Sources: the private audit.json and job-724-native-observer-findings.md under the
+job worklog, compared against the independently created pre-probe snapshot.
+Raw prompts, approvals, instruction texts, native messages and session identifiers
+remain private. Only the audited content-free hashes appear here.
+
+Native version: codex-cli 0.167.2
+Model: gpt-6.1-sol
+Reasoning effort: high
+Sandbox: read-only
+Tools used by the probe model: none
+Observed approval policy: on-request
+The observed policy is reported directly; the recipe requested never.
+Project model_auto_compact_token_limit: 200000
+Project model_auto_compact_token_limit_scope: total
+No model or threshold override, and no manual compaction.
+Native probe repository head: 2bf0052df009f664b6fc24523ee8ea588de24ca4
+
+Usage observations
+
+Unique per-response ledger records: 24 requests
+Automatic native compactions: 1
+Total input tokens: 2971708
+Maximum request input tokens: 203285
+Normal request immediately before compaction: 203260 input tokens
+Compaction request: 203285 input tokens
+Normal request immediately after compaction: 93456 input tokens
+Retained-state retrieval request: 93507 input tokens
+
+Native stdout's cumulative counter excludes the compaction request. Request count
+and total input use unique per-response ledger records, including compaction.
+The observed maximum is below 272000; the total is below the 5000000-token budget.
+These are measured inputs for this probe, not a guaranteed bound for other runs.
+
+Retained-state observations
+
+The original full JavaScript Object Notation (JSON) comparison failed with exit 1.
+Its receipt at 00:53:08.513Z and original private artifacts remain preserved.
+The response omitted standing_owner_instructions, which duplicated complete
+instruction-file blobs. It returned exactly the nine dynamic keys, without extras.
+The failure does not establish that the active session lost those instructions.
+
+The architect validated a split observer against the unchanged original snapshot.
+The corrected observer reports exact equality for every dynamic field:
+plan_path: true
+card: true
+acceptance_criteria: true
+worklog_paths: true
+builder_handoff_template: true
+current_slice: true
+evidence_still_owed: true
+owner_approvals: true
+push_authorization: true
+
+Owner approval questions and answers match word for word. Push authorization
+matches the original absent authorization. No expected value was changed.
+
+The original static check uses actual native post-compaction replacement input.
+One root compacted record identifies window 1 and 13 replacement-history messages.
+replacement_history[10] is a user message containing input_text entries;
+replacement_history_metadata[10].client_authored is false.
+Its content[0].text contains each complete original standing instruction string
+from the frozen snapshot as an exact byte-present substring:
+global standing instruction text: true
+project standing instruction text: true
+
+The original check observes active replacement history, not the original
+pre-compaction stream, guardian_history, a retained-context label or the model's
+assertion. The static instruction files were reinserted from disk into that
+replacement input. The original probe did not test retention of an ordinary
+same-session chat directive. The failed full comparison remains a separate
+failure.
+
+Audited artifact hashes (SHA-256)
+
+Configuration:
+f6efc6d6fa20512c77bd1ddcc5bfc7cce4fc3a6e3133b7405d529944a229889e
+Independent expected snapshot:
+971bba7851ac5c59486b84e18f4b4a750879a849e5e6e84ebfe08351585ec166
+Native rollout:
+7ed7fed2a51a8afdeda53d1370d66d6525a9a0614206d641491cb6ac6a1726ff
+Retained-state response:
+d2e0971e84b0b991f3368c2808cf509c6a9cf2b72e25211fe4c60d24e2c254b1
+
+Supplemental same-session chat-directive observation
+
+This separate native continuation tests one synthetic chat directive through a
+second automatic compaction. It does not change the original failed comparison,
+expected values, artifacts or hashes. The synthetic directive is a test
+instruction, never an owner approval. Its full text and marker value remain
+private.
+
+The directive was introduced once before window 2 and was not reseeded. It is
+absent as plaintext from the replacement message content; the retrieved
+directive was recovered from opaque compaction. The original static instruction
+files were reinserted from disk. The two observations have different provenance.
+No tool calls or tool outputs occurred.
+
+The supplemental native audit records exactly 11 matching fields: the original
+nine dynamic fields above, `synthetic_chat_directive`, and `fixture_marker`.
+The exact key set matched.
+This is an observed pass for this synthetic directive case, subject to fresh
+independent review of provenance and acceptance. It is not a general guarantee
+for future sessions or directives.
+
+Supplemental usage, counted from unique per-response records including native
+compaction:
+
+- Original requests: 24; supplemental requests: 5; combined: 29.
+- Combined automatic compactions: 2.
+- Original input: 2,971,708 tokens; supplemental input: 782,519; combined input: 3,754,227.
+- Original budget: 5,000,000; remaining after the combined run: 1,245,773.
+- Maximum observed input: 222,290 tokens.
+- Ordinary request immediately before compaction: 222,254 input tokens.
+- Compaction request: 222,290 input and 9,447 output tokens.
+- Retained-state retrieval: 85,640 input and 626 output tokens.
+
+The admission estimates were 166,712 and 230,759 tokens, each below the
+240,000-token gate, and 232,510 below the 264,000-token retrieval gate. These
+are conservative estimates, not hard request limits. The observed inputs were
+below the 272,000-token stop limit. Cumulative stdout accounting excludes
+compaction; totals above use the unique per-response ledger.
+
+Supplemental artifact hashes (SHA-256):
+
+- `expected.json`: `873e06fbb51f803dcaf51444bdd3b64e32946c3b68de3d1d871c1d552807f94a`
+- `directive.txt`: `b6ee3602ba4e808dec01c56940c6f6798c6d35f4955c2c7b7a793be261bba6d9`
+- `retrieval-last.txt`: `129f315ca0b014106b56213a09ef93d2f499199993b389853b988b08a01b10a4`
+- `rollout-evidence.jsonl`: `32f12af4cde885bf82988179b619227547fa73c8f7b0f555f31722aca844df1c`
+- `audit.py`: `7e423559c508e9c705556a2375590ae38e192fc7745f4fb5f9402ad41108d5e7`
+
+The corrected native audit completed at 02:51:16.649Z with exit 0; exact
+comparison completed at 02:51:24.411Z with exit 0. Original artifact hashes
+remain unchanged. Fresh independent reviews must assess provenance and
+acceptance before treating the observation as accepted. This covers one fresh
+Linux command-line session on one native version, model, provider and read-only
+configuration. Other platforms, sessions and providers remain untested.
+Savings are unmeasured; the card-supplied baseline is not an independent audit.
+
+Scope and limits
+
+This observation covers one fresh, trusted local session using the recorded
+configuration, model and native version. Existing sessions are not verified.
+Untrusted projects skip project configuration. Command-line overrides, nearer
+project configuration and owner edits can change the effective settings.
+The threshold triggers compaction; it is not a hard request cap or an overshoot
+guarantee. Large incoming inputs, tool results or provider failures can prevent
+the intended headroom. Other platforms, app sessions and providers are untested.
+Configuration alone proves neither retention nor a cost reduction.
+
+Card-supplied baseline
+
+The card supplies the 5-12 November baseline: $714/$1236 = 57.8% of equivalent
+Codex main-session cost above tier. This record does not independently audit that
+baseline or measure after-change savings.

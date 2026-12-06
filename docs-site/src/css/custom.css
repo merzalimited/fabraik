@@ -1,0 +1,318 @@
+/* Maps the documentation tokens of the design system onto the generator's theme variables and Pagefind's, then
+   sets the type scale, the navbar rule, the sidebar active item and the focus outline, caps the prose width, and
+   styles the landing page, the rule-page banner, the release notice, the source line, the pull request template's guidance blocks, the search marker's landing
+   offset, the search trigger and the build footer. */
+@import '@fontsource-variable/instrument-sans/wght.css';
+@import '@fontsource-variable/instrument-sans/wght-italic.css';
+
+:root {
+  --ifm-color-primary: #155a75;
+  --ifm-color-primary-dark: #155a75;
+  --ifm-color-primary-darker: #155a75;
+  --ifm-color-primary-darkest: #155a75;
+  --ifm-color-primary-light: #155a75;
+  --ifm-color-primary-lighter: #155a75;
+  --ifm-color-primary-lightest: #155a75;
+  --ifm-background-color: #ffffff;
+  --ifm-navbar-background-color: #ffffff;
+  --ifm-font-color-base: #182638;
+  --ifm-color-emphasis-700: #44576d;
+  --ifm-font-family-base: "Instrument Sans Variable", "Trebuchet MS", Arial, sans-serif;
+  --ifm-font-family-monospace: ui-monospace, monospace;
+  --ifm-line-height-base: 1.65;
+  --ifm-navbar-shadow: none;
+  --rule-banner-panel: #eef3f8;
+  --rule-banner-checkpoint: #9b4d13;
+}
+
+/* Pagefind's component variables read the same tokens, so search follows the palette in both modes. Set on its own
+   elements, they win over the library's :root values whichever stylesheet loads last. */
+pagefind-modal, pagefind-modal-trigger {
+  --pf-font: var(--ifm-font-family-base);
+  --pf-text: var(--ifm-font-color-base);
+  --pf-text-secondary: var(--ifm-color-emphasis-700);
+  --pf-text-muted: var(--ifm-color-emphasis-700);
+  --pf-background: var(--ifm-background-color);
+  --pf-border: var(--ifm-color-emphasis-700);
+  --pf-border-focus: var(--ifm-color-primary);
+  --pf-hover: var(--rule-banner-panel);
+  --pf-mark: var(--ifm-font-color-base);
+  --pf-outline-focus: var(--ifm-color-primary);
+  --pf-outline-width: 3px;
+  --pf-outline-offset: 3px;
+  --pf-border-radius: .5rem;
+  --pf-input-height: 2.75rem;
+  --pf-input-font-size: 1rem;
+  --pf-result-title-font-size: 1rem;
+  --pf-result-excerpt-font-size: .875rem;
+  --pf-summary-font-size: .875rem;
+}
+
+:root[data-theme="dark"] {
+  --ifm-color-primary: #8bd5ef;
+  --ifm-color-primary-dark: #8bd5ef;
+  --ifm-color-primary-darker: #8bd5ef;
+  --ifm-color-primary-darkest: #8bd5ef;
+  --ifm-color-primary-light: #8bd5ef;
+  --ifm-color-primary-lighter: #8bd5ef;
+  --ifm-color-primary-lightest: #8bd5ef;
+  --ifm-background-color: #182638;
+  --ifm-navbar-background-color: #182638;
+  --ifm-font-color-base: #eef3f8;
+  --ifm-color-emphasis-700: #bccbda;
+  --rule-banner-panel: #24364b;
+  --rule-banner-checkpoint: #f4b477;
+}
+
+/* The type scale. The generator sets its heading size variables on the headings themselves, and the build's minifier
+   moves its narrow-width sizes after this file, so these selectors outrank the generator's rather than follow them. */
+h1,
+.theme-doc-markdown.markdown h1:first-child {
+  --ifm-h1-font-size: 2.25rem;
+  --ifm-heading-line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+h2,
+.theme-doc-markdown.markdown > h2 {
+  --ifm-h2-font-size: 1.625rem;
+  --ifm-heading-font-weight: 600;
+}
+
+h3,
+.theme-doc-markdown.markdown > h3 {
+  --ifm-h3-font-size: 1.25rem;
+  --ifm-heading-font-weight: 600;
+}
+
+.navbar {
+  border-bottom: 1px solid var(--rule-banner-panel);
+}
+
+/* Set on the menus, not :root, because the phone "On this page" button also reads this variable. */
+.menu {
+  --ifm-menu-color-background-active: var(--rule-banner-panel);
+}
+
+/* [tabindex="0"] is a markdown table or code block; every one takes keyboard focus. */
+:is(a, button, summary, [tabindex="0"]):focus-visible {
+  outline: 3px solid var(--ifm-color-primary);
+  outline-offset: 3px;
+}
+
+/* Links in page content and the source line are told apart from the text by more than colour. Heading anchors stay
+   plain. */
+.markdown,
+.page-source {
+  --ifm-link-decoration: underline;
+}
+
+.markdown .hash-link {
+  --ifm-link-decoration: none;
+}
+
+/* The Mermaid dark theme's #ccc on its #585858 label background is 4.43:1. It sets the text through an id-scoped rule,
+   so the stacked :is() gives this one an id's weight. */
+[data-theme="dark"] .docusaurus-mermaid-container .edgeLabel:is(*, #\#) {
+  color: var(--ifm-font-color-base);
+}
+
+/* 1.5rem is the WCAG 2.5.8 minimum target. */
+.navbar-sidebar__close {
+  align-items: center;
+  justify-content: center;
+  min-height: 1.5rem;
+  min-width: 1.5rem;
+}
+
+/* prose-width: tables, code blocks and diagrams keep the full column. */
+.theme-doc-markdown > :is(p, ul, ol, blockquote) {
+  max-width: 68ch;
+}
+
+/* The landing page: the repository's readme on the site only. The Start here table stays a table, ruled between rows. */
+html.docs-doc-id-README .theme-doc-markdown.markdown h1:first-child {
+  --ifm-h1-font-size: clamp(2.5rem, 1.75rem + 3vw, 3.5rem);
+  --ifm-heading-line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.docs-doc-id-README .markdown > header + p {
+  font-size: 1.25rem;
+  line-height: 1.5;
+}
+
+.docs-doc-id-README #start-here + table {
+  display: table;
+  width: 100%;
+}
+
+.docs-doc-id-README #start-here + table :is(thead, tr) {
+  background: none;
+  border: 0;
+}
+
+.docs-doc-id-README #start-here + table tbody tr {
+  border-top: 1px solid var(--rule-banner-panel);
+}
+
+.docs-doc-id-README #start-here + table :is(th, td) {
+  border: 0;
+  padding-bottom: 1rem;
+  padding-top: 1rem;
+}
+
+.docs-doc-id-README #start-here + table th {
+  text-align: start;
+}
+
+/* 997px is the generator's desktop breakpoint: its mobile layout applies at 996px and below. */
+@media (min-width: 997px) {
+  .docs-doc-id-README #start-here + table th:first-child {
+    width: 14rem;
+  }
+}
+
+/* weight-heading, so the h1 stays the page's one bold element. */
+.docs-doc-id-README #start-here + table :is(th, td:first-child) {
+  font-weight: 600;
+}
+
+.rule-source-banner {
+  background: var(--rule-banner-panel);
+  border-left: 4px solid var(--rule-banner-checkpoint);
+  border-radius: .5rem;
+  color: var(--ifm-font-color-base);
+  font-size: .875rem;
+  margin-bottom: 1.5rem;
+  padding: .75rem 1rem;
+}
+
+.rule-source-banner p {
+  margin: 0;
+}
+
+.rule-source-banner p + p {
+  margin-top: .25rem;
+}
+
+.rule-source-banner a {
+  color: var(--ifm-color-primary);
+}
+
+/* Outlined, not filled, so it reads apart from the rule-source banner that follows it. */
+.release-notice {
+  --ifm-link-decoration: underline;
+  border: 1px solid var(--rule-banner-checkpoint);
+  border-radius: .5rem;
+  color: var(--ifm-font-color-base);
+  font-size: .875rem;
+  margin-bottom: 1rem;
+  padding: .75rem 1rem;
+}
+
+.release-notice p {
+  margin: 0;
+}
+
+.page-source {
+  color: var(--ifm-color-emphasis-700);
+  font-size: .875rem;
+  margin: 2rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* The pull request template's guidance blocks. The dashed rule marks text GitHub hides in the published pull request
+   and reads apart from the filled banner and the outlined release notice. */
+.template-guidance {
+  border: 1px dashed var(--ifm-color-emphasis-700);
+  border-radius: .5rem;
+  color: var(--ifm-font-color-base);
+  font-size: .875rem;
+  margin: 1rem 0;
+  padding: .75rem 1rem;
+}
+
+.template-guidance > :is(p, ul, ol, blockquote) {
+  max-width: 68ch;
+}
+
+.template-guidance > :last-child {
+  margin-bottom: 0;
+}
+
+.template-guidance-label {
+  color: var(--ifm-color-emphasis-700);
+  font-weight: 600;
+  margin-bottom: .5rem;
+}
+
+/* A link to the search marker lands space-2 below the top bar, as heading anchors do. */
+.search-section-start {
+  display: block;
+  scroll-margin-top: calc(var(--ifm-navbar-height) + .5rem);
+}
+
+/* One more stacked :is() than Pagefind's own selector, so this rule wins the panel background whichever loads last. */
+:is(*, #\#):is(*, #\#):is(*, #\#):is(*, #\#) .pf-trigger-btn {
+  background: var(--rule-banner-panel);
+  min-width: 2.75rem;
+}
+
+.build-footer {
+  border-top: 1px solid var(--ifm-color-emphasis-700);
+  color: var(--ifm-color-emphasis-700);
+  font-size: .875rem;
+  line-height: 1.5;
+  margin-top: 2rem;
+  padding-bottom: 2rem;
+  padding-top: 1rem;
+}
+
+.build-identity {
+  margin-bottom: .5rem;
+}
+
+.rule-source-banner code,
+.build-identity code,
+.page-source code {
+  background: none;
+  border: 0;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: inherit;
+  padding: 0;
+}
+
+.release-menu summary {
+  cursor: pointer;
+  min-height: 2.75rem;
+  padding: .75rem 0;
+}
+
+.release-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.release-menu li + li {
+  margin-top: 0;
+}
+
+.release-menu a {
+  border-radius: .5rem;
+  display: block;
+  min-height: 2.75rem;
+  padding: .75rem 1rem;
+}
+
+.release-menu a[aria-current] {
+  background: var(--rule-banner-panel);
+  color: var(--ifm-font-color-base);
+  font-weight: 700;
+}
+
+.release-menu p {
+  margin: 0;
+  padding: .75rem 1rem;
+}
