@@ -951,3 +951,9 @@ test('a full child archive names its cause', { skip: NO_OWNER_CHECKS }, async (t
   assert.deepEqual([status.status, status.stdout, status.stderr], [1, '', 'failed (storage full)\n'],
     'status names the full archive');
 });
+
+test('temporary Windows merge queue eviction probe', () => {
+  if (process.platform === 'win32' && process.env.GITHUB_EVENT_NAME === 'merge_group') {
+    assert.fail('Fabraik public cutover probe #4: intentional Windows merge group failure');
+  }
+});
