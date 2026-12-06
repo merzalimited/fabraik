@@ -1509,7 +1509,7 @@ test('the Windows job shares the matrix job\'s steps and runs the hook step only
 
 test('the installed factory matrix covers all platforms and sample shapes', () => {
   const installed = job('installed_factory');
-  assert.equal(installed['timeout-minutes'], 20);
+  assert.equal(installed['timeout-minutes'], "${{ matrix.platform == 'macos' && contains(matrix.runner, 'macos-latest') && 35 || 20 }}");
   assert.equal(installed.needs, 'reach', 'installed samples must use the validated runner selection');
   assert.equal(installed['runs-on'], '${{ matrix.runner }}');
   assert.deepEqual(installed.strategy, {
