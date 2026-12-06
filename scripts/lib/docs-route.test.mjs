@@ -100,7 +100,7 @@ test('an instruction document is refused as one', () => {
   }
 });
 
-test('a path the manifest lists is refused as a shared factory file', () => {
+test('a documentation path listed in the manifest is refused as a shared factory file', () => {
   assert.match(refusalReason('docs/shared-guide.md'), REASON.shared);
   assert.deepEqual(docsRouteRefusals(['docs/shared-guide.md'], []), [], 'the rule follows the manifest argument');
 });
