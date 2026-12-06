@@ -32,6 +32,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main as runLog } from '../run-log.mjs';
+import { longRealpath } from './factory-sync.mjs';
 import { fixtureShell, withoutHostNpm } from './posix-shell.mjs';
 
 const HOOK = resolve(dirname(fileURLToPath(import.meta.url)), '../../.githooks/pre-push');
@@ -51,14 +52,6 @@ function commandPath(name) {
   const result = spawnSync(SHELL, ['-c', `command -v ${name}`], { encoding: 'utf8' });
   assert.equal(result.status, 0, `fixture requires ${name}`);
   return result.stdout.trim();
-}
-
-// `dir` as the shell names it once it has changed into it: the path itself off Windows, where MSYS
-// instead names it in its own POSIX form.
-function shellForm(dir) {
-  return process.platform === 'win32'
-    ? spawnSync(/** @type {string} */ (SHELL), ['-c', 'cd "$DIR" && printf %s "$PWD"'], { encoding: 'utf8', env: { DIR: dir } }).stdout
-    : dir;
 }
 
 // What `git lfs track '*.bin'` writes.
@@ -273,7 +266,8 @@ exit 91
 
     if (options.npm !== false) {
       executable(join(bin, 'npm'), `#!/bin/sh
-printf 'npm\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$*" "$PWD" "$GIT_DIR" "$GIT_WORK_TREE" "$GIT_NAMESPACE" "$NODE_TEST_CONTEXT" "$GIT_TRACE_PACKET$GIT_TRACE2_EVENT" >> "$CALLS"
+cwd=$(${process.platform === 'win32' ? '/usr/bin/cygpath -aw .' : 'pwd -P'}) || exit 93
+printf 'npm\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$*" "$cwd" "$GIT_DIR" "$GIT_WORK_TREE" "$GIT_NAMESPACE" "$NODE_TEST_CONTEXT" "$GIT_TRACE_PACKET$GIT_TRACE2_EVENT" >> "$CALLS"
 case "$*" in
   "run lint"|"run lint --silent") exit "\${LINT_STATUS:-0}" ;;
   *) exit 92 ;;
@@ -298,7 +292,7 @@ esac
         REPO_ROOT: repository.toplevel ?? repo,
         REUSE_BRIDGE_SOURCE,
         CALLS: calls,
-        TMPDIR: shellForm(temporary),
+        TMPDIR: process.platform === 'win32' ? temporary.replaceAll('\\', '/') : temporary,
         ...isolation,
         GIT_DIR: '/wrong/repository',
         GIT_WORK_TREE: '/wrong/worktree',
@@ -320,7 +314,7 @@ esac
       assert.equal(result.exitCode, status);
       writeFileSync(calls, '');
     };
-    fn({ ...repository, record, leftovers, recorded, nativeRoot: repo, root: shellForm(repo), run });
+    fn({ ...repository, record, leftovers, recorded, nativeRoot: repo, run });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -331,22 +325,22 @@ function output(result) {
 }
 
 test('pre-push invokes installed lint exactly once, and no script suite, from the resolved root', () => {
-  withFixture({}, ({ recorded, root, run }) => {
+  withFixture({}, ({ recorded, nativeRoot, run }) => {
     const result = run();
     assert.equal(result.status, 0, output(result));
     const calls = recorded().map((line) => line.split('\t'));
     assert.deepEqual(calls.map(([tool, args]) => `${tool} ${args}`), ['npm run lint --silent']);
-    assert.deepEqual(calls.map(([, , cwd]) => cwd), [root]);
+    assert.deepEqual(calls.map(([, , cwd]) => longRealpath(cwd)), [longRealpath(nativeRoot)]);
   });
 });
 
 test('pre-push accepts ancestor-installed ESLint before lint', () => {
-  withFixture({ eslint: 'ancestor' }, ({ recorded, root, run }) => {
+  withFixture({ eslint: 'ancestor' }, ({ recorded, nativeRoot, run }) => {
     const result = run();
     assert.equal(result.status, 0, output(result));
     const calls = recorded().map((line) => line.split('\t'));
     assert.deepEqual(calls.map(([tool, args]) => `${tool} ${args}`), ['npm run lint --silent']);
-    assert.deepEqual(calls.map(([, , cwd]) => cwd), [root]);
+    assert.deepEqual(calls.map(([, , cwd]) => longRealpath(cwd)), [longRealpath(nativeRoot)]);
   });
 });
 
