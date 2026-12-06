@@ -1,6 +1,6 @@
 // Release upgrade proof from synthetic legacy distributions to the public candidate.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,6 +25,14 @@ const REPO_VIEW = ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef'
 const LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 const SHARED_EDIT = '.agents/skills/resume/SKILL.md';
 const DOCS_SITE_WORKFLOW = '.github/workflows/docs-site-build.yml';
+const NOTICE_ROOT = '.agents/licenses/fabraik/';
+const NOTICE_PATHS = ['LICENSE', 'COPYRIGHT', 'prism-react-renderer-2.4.1.LICENSE', '.gitattributes'].map((file) => NOTICE_ROOT + file);
+const CUSTOMER_NOTICES = {
+  LICENSE: 'Adopter licence.\n',
+  COPYRIGHT: 'Adopter copyright.\n',
+  'PRIVATE-AGREEMENT.md': 'Adopter agreement.\n',
+  '.gitattributes': '* text=auto eol=lf\n',
+};
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function gitIn(cwd, env, args, input) {
@@ -89,7 +97,9 @@ export function upgradeReleases(source, { recorded }, onCleanup) {
   const { entries } = pinnedManifest(sourceCommit);
   // Make the Herdr-on updates replace the lane contract and enter the real delivery-state preflight.
   const legacyContract = `${scratch.git(['show', `${sourceCommit}:${LANE_CONTRACT}`])}\n// Synthetic legacy delivery contract.\n`;
-  const legacyEntries = entries.map((entry) => entry.path === LANE_CONTRACT ? { ...entry, sha256: digest(legacyContract) } : entry);
+  // The immediate predecessor predates the notices. Keep the oldest fixture and candidate inventory intact.
+  const legacyEntries = entries.filter(({ path }) => !recorded || !NOTICE_PATHS.includes(path))
+    .map((entry) => entry.path === LANE_CONTRACT ? { ...entry, sha256: digest(legacyContract) } : entry);
   const baselineCommit = releaseCommit(scratch, baseline, sourceCommit, {
     [MANIFEST_PATH]: JSON.stringify({ canonical: CANONICAL, entries: legacyEntries }),
     [LANE_CONTRACT]: legacyContract,
@@ -169,7 +179,7 @@ const write = (root, path, text) => {
  * A committed installation of the release `releases` publishes, made by that release's own init with customer files
  * and completed as an adopter would, its origin the customer's GitHub repository.
  * @param {import('node:test').TestContext} t
- * @param {{ name: string, releases: ReturnType<typeof upgradeReleases>, herdr: boolean, docsSite?: string, home: boolean }} kase
+ * @param {{ name: string, releases: ReturnType<typeof upgradeReleases>, herdr: boolean, docsSite?: string, home: boolean, notices?: boolean }} kase
  */
 export function installBaseline(t, kase) {
   const { releases } = kase;
@@ -186,6 +196,9 @@ export function installBaseline(t, kase) {
     write(target, 'AGENTS.md', MANUAL);
     for (const [path, text] of Object.entries(HOSTILE_FILES)) if (path !== '.agents/home-projects.json') write(target, path, text);
     write(target, '.codex/config.toml', 'approval_policy = "on-request"\n');
+  }
+  if (kase.notices) {
+    for (const [path, text] of Object.entries(CUSTOMER_NOTICES)) write(target, path, text);
   }
   const answersPath = join(root, 'answers.json');
   writeFileSync(answersPath, JSON.stringify({
@@ -231,7 +244,7 @@ function manualOutside(text) {
  * contract: the recorded release, unchanged customer files, the settings' documentation site layout, a healthy check,
  * the installed pins and lint, and a refused later update over an edited shared file.
  * @param {import('node:test').TestContext} t
- * @param {{ name: string, releases: ReturnType<typeof upgradeReleases>, herdr: boolean, docsSite?: string, home: boolean, suite: boolean, contaminate?: boolean }} kase
+ * @param {{ name: string, releases: ReturnType<typeof upgradeReleases>, herdr: boolean, docsSite?: string, home: boolean, suite: boolean, contaminate?: boolean, notices?: boolean }} kase
  */
 export async function assertReleaseUpgrade(t, kase) {
   const { releases } = kase;
@@ -250,6 +263,11 @@ export async function assertReleaseUpgrade(t, kase) {
     });
   }
   t.diagnostic(JSON.stringify({ baseline: releases.baseline, baselineCommit: releases.baselineCommit, candidate: CANDIDATE, candidateCommit: releases.candidateCommit, recorded: releases.recorded }));
+  const noticeEntries = kase.notices ? NOTICE_PATHS.map((path) => {
+    const entry = releases.candidateManifest.entries.find((entry) => entry.path === path);
+    assert.ok(entry, `missing candidate notice manifest entry: ${path}`);
+    return entry;
+  }) : [];
   const sample = installBaseline(t, kase);
   const { target } = sample;
   const exec = t.mock.fn(releaseExec(releases.replies.gh));
@@ -282,6 +300,26 @@ export async function assertReleaseUpgrade(t, kase) {
   const indexedBefore = customerIndex();
   const manual = readFileSync(join(target, 'AGENTS.md'), 'utf8');
   const updateOptions = { target, source: releases.source, canonical: releases.candidateManifest.canonical, tag: CANDIDATE, exec, log, deliveryState };
+  if (kase.notices) {
+    for (const path of NOTICE_PATHS) {
+      assert.ok(!baselineManifest.entries.some((entry) => entry.path === path), `predecessor already lists ${path}`);
+      assert.ok(!existsSync(join(target, path)), `predecessor already installed ${path}`);
+    }
+    const occupied = NOTICE_ROOT + 'LICENSE';
+    write(target, occupied, 'Adopter bytes at the new notice path.\n');
+    assert.equal(git('ls-files', '--stage', '--', occupied), '', 'the occupant is untracked');
+    const occupiedFiles = treeFiles(snapshot(target));
+    const occupiedIndex = git('ls-files', '--stage');
+    assert.equal(await withSampleEnv(sample, () => runUpdate(updateOptions)), 1, lines.join('\n'));
+    const refusal = lines.join('\n');
+    assert.match(refusal, /\.agents\/licenses\/fabraik\/LICENSE: new path is occupied/);
+    assert.match(refusal, /nothing was written to the installed workflow/);
+    assertPublicRequests(candidatePaths);
+    assert.deepEqual(treeFiles(snapshot(target)), occupiedFiles);
+    assert.equal(git('ls-files', '--stage'), occupiedIndex);
+    rmSync(join(target, occupied));
+    lines.length = 0;
+  }
   const update = await withSampleEnv(sample, () => runUpdate({
     ...updateOptions, from: releases.recorded ? undefined : releases.baseline,
   }));
@@ -294,6 +332,19 @@ export async function assertReleaseUpgrade(t, kase) {
   assert.deepEqual(customerFiles(snapshot(target), managed), before);
   assert.equal(customerIndex(), indexedBefore);
   assert.deepEqual(manualOutside(readFileSync(join(target, 'AGENTS.md'), 'utf8')), manualOutside(manual));
+
+  if (kase.notices) {
+    const { path: scratch, env } = releases.scratch;
+    for (const { path, sha256 } of noticeEntries) {
+      const bytes = readFileSync(join(target, path));
+      assert.equal(digest(bytes), sha256, path);
+      for (const copy of [path, `src/${path}`]) {
+        const canonical = execFileSync('git', ['show', `${releases.candidateCommit}:${copy}`], { cwd: scratch, env });
+        assert.deepEqual(bytes, canonical, copy);
+      }
+    }
+    for (const [path, text] of Object.entries(CUSTOMER_NOTICES)) assert.deepEqual(readFileSync(join(target, path)), Buffer.from(text), path);
+  }
 
   const site = kase.docsSite ?? 'off';
   assert.equal(existsSync(join(target, 'docs-site')), site !== 'off', 'docs-site/');

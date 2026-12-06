@@ -1,7 +1,7 @@
 // repo-invariants.test.mjs — real-repo pins on the two hygiene files, the line-ending policy in
 // .gitattributes and the dependency-directory pattern in .gitignore, on shared sources and vendor payloads, and
 // on the names no shared file may carry.
-// Recurring cost: two throwaway repositories, five listings of the index, one hash pass over source files,
+// Recurring cost: two throwaway repositories, seven listings of the index, one hash pass over source files,
 // one vendor manifest comparison, one read pass over installed shared files, one parse of each shared script,
 // one parse of each eligible production module for the panel boundary, three protected-seat YAML parses and
 // two lstat calls per run; no network.
@@ -226,6 +226,45 @@ test('the smol-toml parser ships unedited, its CommonJS build with its licence',
   const expected = Object.entries(SMOL_TOML_PAYLOAD).map(([path, sha256]) => ({ path: `${root}${path}`, sha256 })).sort(byPath);
   const actual = entries.filter(({ path }) => path.startsWith(root)).sort(byPath);
   assert.deepEqual(actual, expected, 'smol-toml must ship the exact npm payload and licence, and nothing else');
+});
+
+// The root notice hashes come from the frozen public base. The upstream blob and raw digest are from prism-react-renderer 2.4.1.
+test('ANTI-REGRESSION: the docs builder ships the exact prism-react-renderer 2.4.1 licence', () => {
+  const root = '.agents/licenses/fabraik/';
+  const prism = 'prism-react-renderer-2.4.1.LICENSE';
+  const rule = `/${prism} -text\n`;
+  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const rootNotices = {
+    LICENSE: 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30',
+    COPYRIGHT: '289f7e6ad3e6497be1b196346b18b93afa30bb30f86a3e3a5cedaa13fc4b3aa0',
+  };
+  const expected = {
+    ...rootNotices,
+    [prism]: 'f0b13db195ed479e26f203b8d8c69c52a20e87b9d8982474b84d81152e47e382',
+    '.gitattributes': sha256(rule),
+  };
+  for (const [file, digest] of Object.entries(expected)) {
+    const path = root + file;
+    const entry = entries.find((entry) => entry.path === path);
+    assert.ok(entry, `missing canonical notice manifest entry: ${path}`);
+    assert.deepEqual(entry, { path, sha256: digest });
+    for (const copy of [path, `src/${path}`]) {
+      assert.ok(existsSync(copy), `missing canonical notice file: ${copy}`);
+      const bytes = readFileSync(copy);
+      assert.equal(sha256(bytes), digest, copy);
+      if (file === '.gitattributes') assert.deepEqual(bytes, Buffer.from(rule), copy);
+    }
+  }
+  const copies = [root + prism, `src/${root}${prism}`];
+  assert.deepEqual(git(['ls-files', '--stage', '--', ...copies]), copies.map((path) =>
+    `100644 8915d38ddaf58047e03336f2e8455b126a15c4a3 0\t${path}`));
+  const eols = git(['ls-files', '--eol', '--', ...copies]);
+  assert.deepEqual(eols.map((row) => row.trimEnd().split(/\s+/)), copies.map((path) =>
+    ['i/crlf', 'w/crlf', 'attr/-text', path]));
+  for (const path of ['LICENSE', 'COPYRIGHT', 'THIRD-PARTY-NOTICES.md']) {
+    assert.ok(!entries.some((entry) => entry.path === path), `root notice is customer-owned: ${path}`);
+  }
+  for (const [path, digest] of Object.entries(rootNotices)) assert.equal(sha256(readFileSync(path)), digest, path);
 });
 
 // ── Names no shared file may carry ───────────────────────────────────────────
