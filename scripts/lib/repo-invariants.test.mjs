@@ -46,15 +46,29 @@ function git(args) {
 test('line-ending policy: first-party text is LF in the index', () => {
   const rows = git(['ls-files', '--eol']).map((line) => {
     const tab = line.lastIndexOf('\t');
-    return { indexEol: line.slice(0, tab).trim().split(/\s+/)[0], path: line.slice(tab + 1) };
+    const [indexEol, , ...attributes] = line.slice(0, tab).trim().split(/\s+/);
+    return { indexEol, attributes: attributes.join(' '), path: line.slice(tab + 1) };
   });
   assert.ok(rows.length > 0, 'the index lists no files — the census would prove nothing');
   assert.equal(rows.length, git(['ls-files']).length, 'expected one row for every file the index lists');
 
-  // Everything is LF text or binary. `i/none` is a file with zero line
+  // The upstream notice must retain its exact bytes in both copies.
+  const prismCopies = new Set([
+    '.agents/licenses/fabraik/prism-react-renderer-2.4.1.LICENSE',
+    'src/.agents/licenses/fabraik/prism-react-renderer-2.4.1.LICENSE',
+  ]);
+  for (const path of prismCopies) {
+    const row = rows.find((row) => row.path === path);
+    assert.ok(row, `${path}: missing from the index`);
+    assert.equal(row.indexEol, 'i/crlf', path);
+    assert.equal(row.attributes, 'attr/-text', path);
+    assert.deepEqual(git(['rev-parse', '--verify', `:${path}`]), ['8915d38ddaf58047e03336f2e8455b126a15c4a3'], path);
+  }
+
+  // Everything else is LF text or binary. `i/none` is a file with zero line
   // terminators (e.g. empty) — it has no endings to normalise, so it is not an offender.
-  const offenders = rows
-    .filter((r) => r.indexEol !== 'i/lf' && r.indexEol !== 'i/-text' && r.indexEol !== 'i/none');
+  const offenders = rows.filter(({ path, indexEol }) =>
+    !prismCopies.has(path) && indexEol !== 'i/lf' && indexEol !== 'i/-text' && indexEol !== 'i/none');
   assert.deepEqual(
     offenders.map((r) => `${r.indexEol} ${r.path}`),
     [],

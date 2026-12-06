@@ -18,6 +18,22 @@
       "sha256": "580cdabd6e6c3625a18ea93c68fe93f03b898902a184e0b2b134ae23ec526781"
     },
     {
+      "path": ".agents/licenses/fabraik/.gitattributes",
+      "sha256": "755fd2be40435cd86004ff6e52df78e2bcbfd088a9ac52b651b3772acdcc5eae"
+    },
+    {
+      "path": ".agents/licenses/fabraik/COPYRIGHT",
+      "sha256": "289f7e6ad3e6497be1b196346b18b93afa30bb30f86a3e3a5cedaa13fc4b3aa0"
+    },
+    {
+      "path": ".agents/licenses/fabraik/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": ".agents/licenses/fabraik/prism-react-renderer-2.4.1.LICENSE",
+      "sha256": "f0b13db195ed479e26f203b8d8c69c52a20e87b9d8982474b84d81152e47e382"
+    },
+    {
       "path": ".agents/plugins/fabraik-guard/hooks.json",
       "sha256": "8b757105107625df3f7caea4ab586649e02a1c894340daf738cb3a20255c08f3"
     },
@@ -1183,7 +1199,7 @@
     },
     {
       "path": "docs-site/package.json",
-      "sha256": "1223d94e76c31d3c029accd32716253c5d34f14369f39f080f4338ac4d724340"
+      "sha256": "a91ae048c78d8f79ce716ca94fbf9b059d24bd720fbd0b9f7a527394a38b14ce"
     },
     {
       "path": "docs-site/page-checks.mjs",
