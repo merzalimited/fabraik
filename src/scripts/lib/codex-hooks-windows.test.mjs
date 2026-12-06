@@ -45,13 +45,19 @@ const NEEDS_POWERSHELL = { skip: POWERSHELLS.length === 0 && 'no PowerShell on P
 
 function runEach(commandWindows, { cwd, input, env = {} }) {
   return POWERSHELLS.map((ps) => {
-    const r = spawnSync(ps, ['-NoProfile', '-Command', commandWindows], {
-      cwd,
-      input,
-      encoding: 'utf8',
-      env: { ...process.env, ...env },
-    });
-    return { ps, status: r.status, stderr: r.stderr };
+    // On macOS, CoreCLR puts its named-mutex files under the child's TMPDIR.
+    const pwshTemp = process.platform === 'darwin' ? mkdtempSync(join(tmpdir(), 'codex-powershell-')) : null;
+    try {
+      const r = spawnSync(ps, ['-NoProfile', '-Command', commandWindows], {
+        cwd,
+        input,
+        encoding: 'utf8',
+        env: { ...process.env, ...env, ...(pwshTemp ? { TMPDIR: pwshTemp } : {}) },
+      });
+      return { ps, status: r.status, stderr: r.stderr };
+    } finally {
+      if (pwshTemp) rmSync(pwshTemp, { recursive: true, force: true });
+    }
   });
 }
 

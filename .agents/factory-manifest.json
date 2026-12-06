@@ -1505,7 +1505,7 @@
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
-      "sha256": "bec8ecf2d531ebff82954120925bb966e0f0ca085a1cbf0d7abead5c394ae7e7"
+      "sha256": "6fb38d72ea0fbb8dfe121698d40d875824af99b421436a6a9f795ef4c308c3ad"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
