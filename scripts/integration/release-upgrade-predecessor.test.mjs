@@ -14,7 +14,7 @@ const predecessor = () => (releases ??= upgradeReleases(SOURCE, { recorded: true
 after(() => { for (const remove of scratchRemovals) remove(); });
 
 test('release upgrade: immediate predecessor, documentation site local, Herdr on', async (t) => {
-  await assertReleaseUpgrade(t, { name: 'upgrade-predecessor-local', releases: predecessor(), herdr: true, docsSite: 'local', home: false, suite: false });
+  await assertReleaseUpgrade(t, { name: 'upgrade-predecessor-local', releases: predecessor(), herdr: true, docsSite: 'local', home: false, suite: false, notices: true });
 });
 
 test('release upgrade: immediate predecessor, enrolled home, documentation site off, Herdr off', async (t) => {

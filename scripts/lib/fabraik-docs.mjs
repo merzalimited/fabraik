@@ -7,7 +7,6 @@ import { isWorkTreeRoot } from './init.mjs';
 import { checkContained, isRecord, kindOf } from './runtimes.mjs';
 
 const PACKAGE = 'package.json';
-// The capability version pins the inventory. Write the package manifest last so partial installs lack a build entry point.
 const PACKAGE_PATHS = [
   '.gitignore',
   'build-facts.mjs',
@@ -31,7 +30,12 @@ const PACKAGE_PATHS = [
   'src/theme/MDXComponents.js',
   'src/theme/Mermaid/index.js',
   'src/theme/SearchBar/index.js',
-  PACKAGE,
+];
+const NOTICE_PATHS = [
+  'LICENSE',
+  'COPYRIGHT',
+  'prism-react-renderer-2.4.1.LICENSE',
+  '.gitattributes',
 ];
 const GENERATED_DIRECTORIES = new Set(['build', '.docusaurus', 'node_modules']);
 
@@ -42,23 +46,33 @@ function requireProductCapability(data) {
   } catch {
     throw new Error('docs-site/package.json is invalid UTF-8 JSON');
   }
-  if (!isRecord(metadata) || metadata.fabraikProductDocs !== 1) {
-    throw new Error('docs-site/package.json must declare numeric fabraikProductDocs: 1; use a compatible release and extractor');
+  const version = isRecord(metadata) ? metadata.fabraikProductDocs : undefined;
+  if (version !== 1 && version !== 2) {
+    throw new Error('docs-site/package.json must declare numeric fabraikProductDocs of 1 or 2; use a compatible release and extractor');
   }
+  return version;
 }
 
 /** @param {Awaited<ReturnType<typeof loadRelease>>} release */
 function projectPackage(release) {
   const entries = new Map(release.manifest.entries.map((entry) => [entry.path, entry]));
-  const files = PACKAGE_PATHS.map((path) => {
-    const source = 'docs-site/' + path;
+  /** @param {string} source */
+  function requireFile(source) {
     const entry = entries.get(source);
     const data = release.files.get(source);
     if (!entry || !data) throw new Error('missing standalone builder file ' + source);
-    if (path === PACKAGE) requireProductCapability(data);
-    return [path, { data, mode: entry.executable ? 0o755 : 0o644 }];
-  });
-  return new Map(/** @type {[string, { data: Buffer, mode: number }][]} */ (files));
+    return { data, mode: entry.executable ? 0o755 : 0o644 };
+  }
+
+  const manifestFile = requireFile('docs-site/' + PACKAGE);
+  const version = requireProductCapability(manifestFile.data);
+  const files = new Map(PACKAGE_PATHS.map((path) => [path, requireFile('docs-site/' + path)]));
+  if (version === 2) {
+    for (const path of NOTICE_PATHS) files.set(path, requireFile('.agents/licenses/fabraik/' + path));
+  }
+  // Write the package manifest last so partial installs lack a build entry point.
+  files.set(PACKAGE, manifestFile);
+  return files;
 }
 
 /** @param {Iterable<string>} paths */

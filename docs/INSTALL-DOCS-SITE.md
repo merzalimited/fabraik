@@ -54,6 +54,14 @@ repository Contents read permission. Start in your product Git worktree root.
 
    The command verifies the release and extracts its builder into `fabraik-docs-<TAG>/`. It needs `gh` access for
    extraction. Each compatible release carries the builder in its release asset.
+
+   The extractor supports standalone package versions 1 and 2. An older version 1-only extractor refuses a version 2
+   package before writing; use a distribution whose extractor supports version 2 for that package. Version 1 contains
+   23 fixed builder files, with `package.json` written last.
+
+   Version 2 adds four pinned files: `LICENSE`, `COPYRIGHT`, `prism-react-renderer-2.4.1.LICENSE` and
+   `.gitattributes`. Its scoped `-text` rule preserves the upstream notice's carriage return and line feed (CRLF)
+   bytes under stock root Git attributes.
 3. **Commit and build.** In the product root, append `/fabraik-docs-*/** -text` to `.gitattributes` after broader text
    rules. If the file is absent, create it with that line. This rule keeps the extracted bytes identical across Git
    checkouts by disabling line-ending conversion for the versioned builder files.

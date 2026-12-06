@@ -1,12 +1,12 @@
 // Synthetic immutable releases at the gh boundary; no test contacts GitHub.
 // Compaction tables add small Git fixtures and trusted parser loads; the CLI wire adds one refusal subprocess.
-// Standalone extraction adds seven small Git fixtures, two CLI launches and synthetic release reads.
+// Standalone extraction adds eight small Git fixtures, three CLI launches and synthetic release reads.
 import { test } from 'node:test';
 import childProcess, { spawnSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import fs, { cpSync, readlinkSync, realpathSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, lstatSync, linkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gitEnvironment, readManifest, recordIndexModes, renderSettings, REGION_START, REGION_END } from './factory-sync.mjs';
@@ -736,7 +736,7 @@ function assertDocsPackage(target, candidate, expected, before) {
   const after = docsTree(target);
   assert.deepEqual(after.entries, [...before.entries, candidate].sort());
   assert.deepEqual(outsideDocsCandidate(after, candidate), before);
-  assert.deepEqual(Object.keys(snapshot(join(target, candidate))).sort(), DOCS_PACKAGE_PATHS);
+  assert.deepEqual(Object.keys(snapshot(join(target, candidate))).sort(), Object.keys(expected).sort());
   for (const [path, bytes] of Object.entries(expected)) {
     assert.deepEqual(readFileSync(join(target, candidate, path)), Buffer.from(bytes), path);
   }
@@ -774,6 +774,115 @@ test('docs extracts only the verified standalone builder into its named version 
   const next = [];
   assert.equal(await runDocs({ target, tag: NEXT_TAG, exec, log: (line) => next.push(line) }), 0, next.join('\n'));
   assertDocsPackage(target, 'fabraik-docs-0.1.0-fixture.2', second, pinned);
+});
+
+test('ANTI-REGRESSION: docs version 2 requires and verifies the exact notice inventory', async (t) => {
+  const target = docsProduct(t);
+  const before = docsTree(target);
+  const legacy = docsPackage(TAG);
+  const modern = { ...docsPackage(NEXT_TAG), 'package.json': '{"name":"fixture-builder","fabraikProductDocs":2}\n' };
+  const notices = {
+    LICENSE: 'Fixture builder licence.\n',
+    COPYRIGHT: 'Fixture builder copyright.\n',
+    'prism-react-renderer-2.4.1.LICENSE': 'Fixture upstream licence.\r\nFixture attribution.\r\n',
+    '.gitattributes': '/prism-react-renderer-2.4.1.LICENSE -text\n',
+  };
+  const noticeDirectory = '.agents/licenses/fabraik/';
+  const noticeEntries = Object.entries(notices).map(([path, bytes]) => [noticeDirectory + path, bytes]);
+  const releaseNotices = Object.fromEntries(noticeEntries);
+  const expected = { ...modern, ...notices };
+  const first = docsRelease(TAG, legacy);
+  const second = docsRelease(NEXT_TAG, modern, releaseNotices);
+  const replies = updateReplies(first, second);
+  const candidate = 'fabraik-docs-' + NEXT_TAG;
+  const destination = join(target, candidate);
+
+  const wire = docsWire(t, target, NEXT_TAG, replies);
+  assert.equal(wire.status, 0, wire.output);
+  assert.match(wire.output, /\binstalled\b/i);
+  assertDocsPackage(target, candidate, expected, before);
+
+  const { runDocs } = await import('./fabraik-docs.mjs');
+  const exec = fixtureExec(replies);
+  const invoke = async (tag, request = exec) => {
+    const lines = [];
+    const status = await runDocs({ target, tag, exec: request, log: (line) => lines.push(line) });
+    return { status, output: lines.join('\n') };
+  };
+  const refused = async (diagnostic, path, release = second) => {
+    const held = docsTree(target);
+    const result = await invoke(NEXT_TAG, fixtureExec(updateReplies(first, release)));
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, diagnostic);
+    assert.ok(result.output.includes(path), result.output);
+    assert.match(result.output, /nothing was written/i);
+    assert.deepEqual(docsTree(target), held);
+  };
+
+  const installed = docsTree(target);
+  let releaseCalls = 0;
+  const noop = await invoke(NEXT_TAG, (args) => { releaseCalls += 1; return exec(args); });
+  assert.equal(noop.status, 3, noop.output);
+  assert.match(noop.output, /verified no-op/i);
+  assert.equal(releaseCalls, 2);
+  assert.deepEqual(docsTree(target), installed);
+
+  for (const [path, bytes] of Object.entries(notices)) {
+    const full = join(destination, path);
+    rmSync(full);
+    await refused(/missing standalone builder file/i, path);
+    writeFileSync(full, 'Altered destination bytes.\n');
+    await refused(/differs from the verified release/i, path);
+    writeFileSync(full, bytes);
+  }
+  const occupied = join(destination, 'LICENSE');
+  rmSync(occupied);
+  mkdirSync(occupied);
+  writeFileSync(join(occupied, 'customer.txt'), 'Customer bytes in the occupied notice path.\n');
+  await refused(/occupied by/i, 'LICENSE');
+  rmSync(destination, { recursive: true });
+
+  for (const [path] of noticeEntries) {
+    const incomplete = Object.fromEntries(noticeEntries.filter(([entry]) => entry !== path));
+    await refused(/missing standalone builder file/i, path, docsRelease(NEXT_TAG, modern, incomplete));
+
+    const altered = docsRelease(NEXT_TAG, modern, releaseNotices);
+    const file = altered.payload.files.find((entry) => entry.path === path);
+    assert.ok(file, path);
+    file.base64 = Buffer.from('Altered release bytes.\n').toString('base64');
+    altered.bytes = JSON.stringify(altered.payload);
+    altered.metadata.assets[0].size = Buffer.byteLength(altered.bytes);
+    altered.metadata.assets[0].digest = 'sha256:' + hash(altered.bytes);
+    await refused(/release hash differs/i, path, altered);
+  }
+  for (const marker of ['{"fabraikProductDocs":"2"}\n', '{"fabraikProductDocs":3}\n']) {
+    await refused(/fabraikProductDocs/i, 'docs-site/package.json', docsRelease(NEXT_TAG, { ...modern, 'package.json': marker }, releaseNotices));
+  }
+  await refused(/invalid UTF-8 JSON/i, 'docs-site/package.json', docsRelease(NEXT_TAG, { ...modern, 'package.json': '{' }, releaseNotices));
+  const invalidPath = noticeDirectory + '../LICENSE';
+  await refused(/invalid manifest path/i, invalidPath, docsRelease(NEXT_TAG, modern, { ...releaseNotices, [invalidPath]: notices.LICENSE }));
+
+  for (const { tag, files } of [{ tag: TAG, files: legacy }, { tag: NEXT_TAG, files: expected }]) {
+    const directory = join(target, 'fabraik-docs-' + tag);
+    const writes = [];
+    const nativeWrite = fs.writeFileSync;
+    const writing = t.mock.method(fs, 'writeFileSync', (...args) => {
+      const result = Reflect.apply(nativeWrite, fs, args);
+      if (typeof args[0] === 'string' && args[0].startsWith(directory + sep)) writes.push(args[0]);
+      return result;
+    });
+    syncBuiltinESMExports();
+    let result;
+    try {
+      result = await invoke(tag);
+    } finally {
+      writing.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(result.status, 0, result.output);
+    assert.equal(writes.at(-1), join(directory, 'package.json'), tag);
+    assert.deepEqual(writes.sort(), Object.keys(files).map((path) => join(directory, path)).sort(), tag);
+  }
 });
 
 test('ANTI-REGRESSION: docs refuses unsafe inputs and preserves occupied paths', async (t) => {
@@ -1706,19 +1815,21 @@ const initRelease = (change = () => {}) => releaseFixture((payload) => {
   change(payload);
 });
 // A copy of the workflow that is the top folder of its own git work tree, its HEAD carrying `tags`: its manifest is
-// initRelease's manifest and its shared files that release's bytes. Init installs it into an empty repository.
+// the fixture release's manifest and its shared files that release's bytes. Each case gets its own target repository.
 const INIT_PACKAGE = `${JSON.stringify({ name: 'fixture-workflow', private: true, engines: { node: '>=20.19.0' }, scripts: { 'lint:docs': 'node scripts/doc-lint.mjs', prepare: 'git config core.hooksPath .githooks || true', test: 'npm run test:scripts', 'test:scripts': 'node --test "scripts/lib/*.test.mjs"' }, devDependencies: { '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0' } }, null, 2)}\n`;
 // A Markdown tracker has no board, so every gh call an install makes is a release call.
 const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' }, greptile: false, directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
-function taggedSource(t, tags) {
+function taggedSource(t, tags, release = initRelease()) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-release-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const source = join(base, 'source'); const target = join(base, 'target');
   const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(base, 'absent-config'), GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config') };
   const files = {
-    'AGENTS.md': `# Workflow\n${REGION_START}\n${REGION}${REGION_END}\n`, '.githooks/fixture': HOOK, 'docs/AI-WORKFLOW.md': GUIDE, [GUARD_SKILL_PATH]: GUARD_SKILL_TEXT, 'package.json': INIT_PACKAGE,
+    ...Object.fromEntries(release.payload.files.map(({ path, base64 }) => [path, Buffer.from(base64, 'base64')])),
+    'AGENTS.md': `# Workflow\n${REGION_START}\n${REGION}${REGION_END}\n`,
+    'package.json': INIT_PACKAGE,
     ...Object.fromEntries(CARRIED_PATHS.map((path) => [path, '// A carried fixture file.\n'])),
-    [MANIFEST_PATH]: `${JSON.stringify(initRelease().payload.manifest, null, 2)}\n`,
+    [MANIFEST_PATH]: `${JSON.stringify(release.payload.manifest, null, 2)}\n`,
   };
   for (const [path, data] of Object.entries(files)) { mkdirSync(dirname(join(source, path)), { recursive: true }); writeFileSync(join(source, path), data); }
   for (const folder of [source, target]) {
@@ -1765,6 +1876,50 @@ test('a fresh install from a release tag records that release, and check and upd
   assert.equal(await runUpdate({ target: fx.target, tag: NEXT_TAG, exec: fixtureExec(updateReplies(release, next)), log: (line) => updated.push(line) }), 0, updated.join('\n'));
   assert.deepEqual(JSON.parse(readFileSync(join(fx.target, MANIFEST_PATH), 'utf8')).release, { tag: NEXT_TAG, id: 20, assetId: 200, digest: next.metadata.assets[0].digest });
   assert.deepEqual(fetchCalls, []);
+});
+
+test('ANTI-REGRESSION: a tagged fresh install preserves the customer licence and installs Fabraik notices', async (t) => {
+  const root = '.agents/licenses/fabraik/';
+  const manifest = readManifest(process.cwd());
+  const notices = ['LICENSE', 'COPYRIGHT', 'prism-react-renderer-2.4.1.LICENSE', '.gitattributes'].map((file) => {
+    const path = root + file;
+    const entry = manifest.entries.find((entry) => entry.path === path);
+    assert.ok(entry, `missing canonical notice manifest entry: ${path}`);
+    const bytes = readFileSync(join('src', path));
+    return { entry, bytes };
+  });
+  const release = initRelease((payload) => {
+    for (const { entry, bytes } of notices) {
+      payload.manifest.entries.push(entry);
+      payload.files.push({ path: entry.path, base64: bytes.toString('base64') });
+    }
+  });
+  const fx = taggedSource(t, [TAG], release);
+  const customer = {
+    LICENSE: 'Customer licence.\n',
+    COPYRIGHT: 'Customer copyright.\n',
+    'PRIVATE-AGREEMENT.md': 'Customer agreement.\n',
+    '.gitattributes': '* text=auto eol=lf\n',
+  };
+  for (const [path, bytes] of Object.entries(customer)) writeFileSync(join(fx.target, path), bytes);
+  const occupied = join(fx.target, root, 'LICENSE');
+  mkdirSync(dirname(occupied), { recursive: true });
+  writeFileSync(occupied, 'Customer bytes at the new notice path.\n');
+  const before = snapshot(fx.target);
+  const refused = await initFrom(fx, transport(release).exec);
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /\.agents\/licenses\/fabraik\/LICENSE: a shared file of this install belongs at this path/);
+  assert.deepEqual(snapshot(fx.target), before);
+  rmSync(occupied);
+
+  const installed = await initFrom(fx, transport(release).exec);
+  assert.equal(installed.code, 0, installed.output);
+  const installedManifest = readManifest(fx.target);
+  for (const { entry, bytes } of notices) {
+    assert.deepEqual(installedManifest.entries.find(({ path }) => path === entry.path), entry);
+    assert.deepEqual(readFileSync(join(fx.target, entry.path)), bytes, entry.path);
+  }
+  for (const [path, bytes] of Object.entries(customer)) assert.deepEqual(readFileSync(join(fx.target, path)), Buffer.from(bytes), path);
 });
 
 const MANIFEST_MISMATCH_REFUSAL = /cannot be proven to be that release \(its manifest differs from the one published with that release\)/;
