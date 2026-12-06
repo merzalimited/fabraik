@@ -57,7 +57,10 @@ installed-copy, guard, test, review, and publication contracts.
   Allow a local exception only when a TypeScript limitation or a required third-party type contract leaves no sound
   alternative. Keep it at the smallest site, explain why in a comment, and prevent `any` from spreading to callers.
 - **Byte-significant line endings.** `.gitattributes`, the hook directories' own `.gitattributes` files and
-  their invariant tests own the deterministic line-ending policy; Fabraik has no exceptions.
+  their invariant tests own the deterministic line-ending policy. First-party text remains LF. The pinned upstream
+  `prism-react-renderer-2.4.1.LICENSE` retains its exact bytes only at
+  `src/.agents/licenses/fabraik/prism-react-renderer-2.4.1.LICENSE` and
+  `.agents/licenses/fabraik/prism-react-renderer-2.4.1.LICENSE`, with the adjacent scoped `-text` declarations.
 - **Agent-facing commands are stable interfaces.** A command is deterministic and non-interactive, validates
   required values and rejects unknown or malformed arguments before external work, distinguishes success, no-op,
   valid zero, incomplete, and failure through authoritative exit status, and keeps default output bounded;
