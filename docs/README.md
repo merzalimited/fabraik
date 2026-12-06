@@ -27,7 +27,7 @@ captures a decision or measurement.
 | [AI-WORKFLOW-evidence.md](../workflow/AI-WORKFLOW-evidence.md) | explanation | Guide topic page: how evidence is chosen for a change, construction modes, proving a check discriminates, recording each check and its receipt, checks before a merge, and review as evidence. |
 | [CODING-STANDARDS.md](CODING-STANDARDS.md) | instruction | How first-party code is written, and where a first-party skill's text is placed. |
 | [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | Which evidence a claim needs and the executed bar it must clear. |
-| [LOCAL-CI.md](LOCAL-CI.md) | instruction | Fabraik's conditional Linux, Windows and macOS CI routes: singleton limits, image ownership, fresh containers, guest resets and disposable Mac machines, activation gates, native evidence, maintenance and hosted recovery. |
+| [LOCAL-CI.md](LOCAL-CI.md) | instruction | Fabraik's private and GitHub-hosted CI routes on Linux, Windows and macOS: singleton limits, image ownership, fresh containers, guest resets and disposable Mac machines, activation gates, native evidence, maintenance and hosted recovery. |
 | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | Tokens and reusable component patterns for the repository documents site. |
 | [brand/README.md](brand/README.md) | explanation | The Fabraik logo set: which logo, mark, icon or favicon file to use where, with its clear space, smallest size, colours and type. |
 | [HTML-RENDERING.md](HTML-RENDERING.md) | instruction | Build and preview the site locally, verify a private hosted release address, find public release documentation and recover a failed private deployment. |
