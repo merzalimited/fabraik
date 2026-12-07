@@ -664,7 +664,10 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
 
   if (eventsText === null) return invalidReport('codex', 'events.jsonl is missing for Codex seat', { outcomeReadable: true, recordedFailure });
   const { reviewText } = input;
-  if (reviewText === null) return invalidReport('codex', 'review.md is missing for Codex seat', { outcomeReadable: true, recordedFailure });
+  if (reviewText === null) {
+    const exitedUnreviewed = outcome.transport === 'direct-exec' && !outcome.recordedValid && outcome.exitCode !== 0 && outcome.recordedCause;
+    return invalidReport('codex', exitedUnreviewed || 'review.md is missing for Codex seat', { outcomeReadable: true, recordedFailure });
+  }
   if (outcome.nativeVerification === 'verified' && outcome.transport !== undefined) {
     const { cause, verdict, usage } = inspectStandaloneProof({
       attempt, seat, outcome, prompt: promptText, review: reviewText, events: eventsText, readTerminal, expectedCwd,
@@ -1061,6 +1064,17 @@ function readSeatArtifact(seatDir, name) {
   }
 }
 
+/** The cause an owed herdr-direct seat's outcome.json records for a launch that left no prompt.md, else null. */
+function recordedHerdrDirectCause(seatDir, seat) {
+  try {
+    const outcome = parseSeatOutcome(readSeatArtifact(seatDir, 'outcome.json')?.toString() ?? null, seat);
+    return outcome.ok && outcome.transport === 'herdr-direct' && !outcome.recordedValid ? outcome.recordedCause : null;
+  } catch (error) {
+    if (!(error instanceof InputError)) throw error;
+    return null;
+  }
+}
+
 function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
   if (!existsSync(attemptDir) || !statSync(attemptDir).isDirectory()) {
     throw new InputError(`review attempt folder ${attemptDir} does not exist or is not a directory`);
@@ -1069,6 +1083,8 @@ function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
   const seats = [];
   /** @type {PromptFailure[]} */
   const promptFailures = [];
+  /** @type {string[]} */
+  const recordedCauses = [];
   let isFocusedFollowUp = false;
   for (const spec of SEAT_SPECS) {
     const seatDir = join(attemptDir, spec.dir);
@@ -1080,7 +1096,11 @@ function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
       promptFailures.push({ attempt: attemptName, ...spec, cause: error.message });
       continue;
     }
-    if (promptText === null) continue;
+    if (promptText === null) {
+      const cause = recordedHerdrDirectCause(seatDir, spec.seat);
+      if (cause !== null) recordedCauses.push(`${spec.seat}: ${cause}`);
+      continue;
+    }
     if (FOCUSED_FOLLOW_UP_RE.test(promptText.toString())) {
       isFocusedFollowUp = true;
       continue;
@@ -1099,7 +1119,7 @@ function readAttemptSeats(expectedCwd, attemptDir, attemptName) {
     });
     seats.push({ ...report, attempt: attemptName });
   }
-  return { attempt: attemptName, seats, isFocusedFollowUp, promptFailures };
+  return { attempt: attemptName, seats, isFocusedFollowUp, promptFailures, recordedCauses };
 }
 
 function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair, codexNativeVerified }) {
@@ -1149,7 +1169,9 @@ function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair
         continue;
       }
       if (requestedAttempts.length > 0) {
-        throw new InputError(`review attempt "${name}" holds no launched seat prompts (primary/prompt.md or supplemental/prompt.md)`);
+        throw new InputError(read.recordedCauses.length > 0
+          ? `review attempt "${name}" left no seat prompt; recorded failure: ${read.recordedCauses.join('; ')}`
+          : `review attempt "${name}" holds no launched seat prompts (primary/prompt.md or supplemental/prompt.md)`);
       }
       continue;
     }

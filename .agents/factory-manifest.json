@@ -239,7 +239,7 @@
     },
     {
       "path": ".agents/skills/resume/references/codex.md",
-      "sha256": "8221b8dd81e341112e47a19a761f34063b9e63e8ec4fe202114be0b8907472f8"
+      "sha256": "4d40f8bee3b28a0411ac4a3436c1da3d6b0a50b25d8ad26af9cd6322e6c2263c"
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
@@ -867,7 +867,7 @@
     },
     {
       "path": ".claude/skills/resume/references/codex.md",
-      "sha256": "8221b8dd81e341112e47a19a761f34063b9e63e8ec4fe202114be0b8907472f8"
+      "sha256": "4d40f8bee3b28a0411ac4a3436c1da3d6b0a50b25d8ad26af9cd6322e6c2263c"
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
@@ -1353,7 +1353,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "b78d803da277db234d15312824a1a6b945b5afa730c903db2f768f8eddd7ebe0"
+      "sha256": "57868232bd9219ff0eff1a1d6762cd1f04bd5311d01a83dcfb4ad5cb2ad9a754"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
@@ -1701,7 +1701,7 @@
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
-      "sha256": "eeb300927a9c69340d15718fdb737b6ba26f6fdfee583c9047e682ae87740686"
+      "sha256": "60f6be4a752d8dcbc841f132269c80b13de38df7405a4c8a450f36fd47a794a7"
     },
     {
       "path": "scripts/lib/review-pair.mjs",

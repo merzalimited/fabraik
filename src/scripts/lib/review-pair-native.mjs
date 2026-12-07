@@ -19,8 +19,15 @@ const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 class NativeRefusal extends Error {}
 
 export function timestamp(value) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-    ? Date.parse(value) : NaN;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return NaN;
+  // Date.parse rolls an impossible date such as 2026-11-31 over to the next month; the wall-clock fields must survive.
+  const time = Date.parse(value);
+  return new Date(time + offsetMs(value)).toISOString().slice(0, 19) === value.slice(0, 19) ? time : NaN;
+}
+
+function offsetMs(value) {
+  const offset = /([+-])(\d{2}):(\d{2})$/.exec(value);
+  return offset ? (offset[1] === '-' ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3])) * 60_000 : 0;
 }
 
 function during(value, { start, end }) {

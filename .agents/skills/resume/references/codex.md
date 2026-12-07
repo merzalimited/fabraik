@@ -167,7 +167,7 @@ seat stays owed.
 Accept a standalone result only when the exact reserved attempt has a clean native success, the requested role,
 prompt, model and effort in the native record, and the exact final review bytes. Refuse an explicit terminal error or a
 model reroute reported by Codex, even when the saved review is readable. For an unsuccessful `herdr-direct` launch,
-confirm the child with the matching attempt label under the bound Herdr job has finished before retrying or using the
+confirm that every reviewer terminal of the failed attempt under the bound Herdr job has finished before retrying or using the
 manual route. Retry with the same frozen inputs and a new attempt name.
 
 
