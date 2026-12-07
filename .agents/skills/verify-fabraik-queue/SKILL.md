@@ -113,8 +113,7 @@ that resource was never started or is already gone, so one failed check never sk
 3. Stop the probe by its recorded pid.
 4. If private `hc server status` prints a pid, check that pid's environment, then run `hc server stop` with the
    private environment.
-5. If `SWAYSOCK` names a socket under `$P`, run `swaymsg -s $SWAYSOCK exit`; otherwise stop the compositor's recorded
-   pid. Then remove `$P`, which holds the home, the core's state and the pid records. Never stop a process by name,
-   and never stop the owner's core or window.
+5. Stop the compositor's recorded pid and confirm it has exited, then remove `$P`, which holds the home, the core's
+   state and the pid records. Never stop a process by name, and never stop the owner's core or window.
 6. Confirm the captures remain under `$R`, and compare the owner's `herdr-app status` with the recorded one. The
    owner may move between tabs during the run; the run sent the owner's window nothing but `status` reads.
