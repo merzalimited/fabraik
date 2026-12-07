@@ -2354,7 +2354,8 @@ test('review pair: refuses evidence from another Herdr attempt', async (t) => {
   const parent = 't26c';
   const cwd = '/frozen/review checkout';
   const attempt = 'reviewer-12345678-1234-4123-8123-123456789abc';
-  const name = 'fabraik-review-0ff834c857624482';
+  const staging = '/frozen/review staging/primary';
+  const name = 'fabraik-review-4d370da5d5420548';
   const label = 'fabraik.review-attempt';
   const privateArgument = 'private transport fixture argument';
   const argv = ['codex', 'exec', '--json', privateArgument, ''];
@@ -2391,7 +2392,7 @@ test('review pair: refuses evidence from another Herdr attempt', async (t) => {
       }
       return { code: 1, stdout: '', stderr: 'unexpected fixture command or exhausted terminal reads' };
     };
-    const result = await Reflect.apply(runDirectHerdrTerminal, undefined, [{ hc, parent, cwd, attempt, argv, hookPath,
+    const result = await Reflect.apply(runDirectHerdrTerminal, undefined, [{ hc, parent, cwd, attempt, staging, argv, hookPath,
       timeoutMs, now: () => clock, sleep: async (ms) => { clock += ms; } }]);
     return { result, commands, elapsed: clock - created_ms };
   };

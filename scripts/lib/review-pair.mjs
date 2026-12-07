@@ -677,12 +677,13 @@ function verifyDirectHookTrustArgs(args, root, parse) {
 }
 
 /**
- * An in-process proof can compose the live binding with a disposable checkout and its trust settings.
- * @param {{cwd: string, issue: string, requested: ReturnType<typeof seatSettings>}} input
+ * An in-process proof can compose the live binding with a disposable checkout and its trust settings. The seat's
+ * private folder is made under the caller's attempt staging root, beside its peer's, which its profile denies.
+ * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
  * @param {{readBinding?: typeof import('./coordinator.mjs').readLiveCodexBinding, codexConfigArgs?: readonly string[],
  * listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, probeHook?: typeof probeInstalledHook}} dependencies
  */
-export async function prepareDirectReviewer({ cwd, issue, requested }, {
+export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagingRoot }, {
   readBinding, codexConfigArgs = [], listHooks = directHookList, listMcp = mcpInventory, probeHook = probeInstalledHook,
 } = {}) {
   const hookTrustArgs = Object.freeze([...codexConfigArgs]);
@@ -717,6 +718,8 @@ export async function prepareDirectReviewer({ cwd, issue, requested }, {
     if (readlinkSync(`/proc/${foreground.pid}/exe`) !== executable || !lstatSync(executable).isFile()) throw new Error();
 
     cause = 'the installed integration hook or reviewer charter differs or cannot be read';
+    const seatDir = SEATS.find((entry) => entry.seat === seat)?.dir;
+    if (!seatDir) throw new Error();
     const hooksBytes = verifyCommittedEntrypoint(root, cwd, CODEX_HOOKS);
     const hookGroups = JSON.parse(hooksBytes.toString()).hooks.PreToolUse;
     const expectedHooks = hookGroups.flatMap(({ matcher, hooks }) => matcher == null
@@ -725,8 +728,8 @@ export async function prepareDirectReviewer({ cwd, issue, requested }, {
     if (expectedHooks.length !== 1 || expectedHooks[0].onFailure !== 'block') throw new Error();
     const { parse } = createRequire(import.meta.url)('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
     const { name, sandbox_mode: sandbox, developer_instructions: charter, model, model_reasoning_effort: effort } =
-      parse(verifyCommittedEntrypoint(root, cwd, '.codex/agents/reviewer.toml').toString());
-    if (name !== 'reviewer' || sandbox !== 'read-only' || typeof charter !== 'string' || !charter.trim()) throw new Error();
+      parse(verifyCommittedEntrypoint(root, cwd, `.codex/agents/${seat}.toml`).toString());
+    if (name !== seat || sandbox !== 'read-only' || typeof charter !== 'string' || !charter.trim()) throw new Error();
     verifyDirectHookTrustArgs(hookTrustArgs, root, parse);
 
     cause = 'the installed handoff hook entrypoint could not be read or differs from the trusted integration commit';
@@ -761,15 +764,17 @@ export async function prepareDirectReviewer({ cwd, issue, requested }, {
       '-c', `developer_instructions=${tomlString(charter)}`];
 
     cause = 'a private standalone review staging directory could not be isolated';
-    staging = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-review-'));
-    if ((statSync(staging).mode & 0o777) !== 0o700 || [...readable, codexHome, sqliteHome].some((path) => within(path, staging))) {
-      throw new Error();
-    }
+    const seatStaging = join(stagingRoot, seatDir);
+    mkdirSync(seatStaging, { mode: 0o700 });
+    staging = seatStaging;
+    if ([stagingRoot, staging].some((folder) => (statSync(folder).mode & 0o777) !== 0o700
+      || [...readable, codexHome, sqliteHome].some((path) => within(path, folder)))) throw new Error();
     const inputs = join(staging, 'inputs');
     mkdirSync(inputs, { mode: 0o700 });
     writeFileSync(join(inputs, EXECUTION_RECEIPTS), receipts, { mode: 0o600 });
     // Explicit denies keep private storage out of the broader read grants, including :minimal.
-    const denied = new Set([worklog, codexHome, sqliteHome]);
+    const peer = join(stagingRoot, seatDir === 'primary' ? 'supplemental' : 'primary');
+    const denied = new Set([worklog, codexHome, sqliteHome, peer]);
     const filesystem = [[':minimal', 'read'], ...[...readable, inputs].map((path) => [path, 'read']),
       ...[...denied].map((path) => [path, 'deny'])];
     const permissionProfile = { type: 'managed', network: 'restricted', file_system: { type: 'restricted',
@@ -828,13 +833,14 @@ async function readHerdrJson(hc, args) {
 
 /**
  * The caller supplies an already resolved checkout and a bounded native command.
- * @param {{ hc: import('./board-claim.mjs').HerdrCommand, parent: string, cwd: string, attempt: string,
+ * @param {{ hc: import('./board-claim.mjs').HerdrCommand, parent: string, cwd: string, attempt: string, staging: string,
  *   argv: string[], hookPath?: string, now?: () => number, sleep?: (ms: number) => Promise<void>, timeoutMs?: number }} options
  */
-export async function runDirectHerdrTerminal({ hc, parent, cwd, attempt, argv, hookPath, now = Date.now,
+export async function runDirectHerdrTerminal({ hc, parent, cwd, attempt, staging, argv, hookPath, now = Date.now,
   sleep = delay, timeoutMs = 20 * 60_000 }) {
   const fail = (cause) => ({ terminal: null, cause });
-  const digest = createHash('sha256').update(cwd).update('\0').update(attempt).digest('hex');
+  // The seat folder keeps the two seats of one attempt on distinct terminal names.
+  const digest = createHash('sha256').update(cwd).update('\0').update(attempt).update('\0').update(staging).digest('hex');
   const name = `fabraik-review-${digest.slice(0, 16)}`;
   const deadline = now() + timeoutMs;
   const command = hookPath === undefined ? argv
@@ -912,7 +918,7 @@ async function launchDirect(entry, direct, attempt, snapshots) {
   try {
     const argv = ['/bin/sh', '-c', DIRECT_SHELL, 'fabraik-direct-review', codexHome, sqliteHome, promptPath, paths.events, paths.stderr,
       executable, ...flags, 'exec', '--skip-git-repo-check', '--json', '-o', paths.review, '-C', cwd, '-'];
-    observed = await runDirectHerdrTerminal({ hc, parent, cwd, attempt, argv, hookPath });
+    observed = await runDirectHerdrTerminal({ hc, parent, cwd, attempt, staging, argv, hookPath });
   } catch {
     observed = { terminal: null, cause: 'the standalone Herdr transport could not be confirmed' };
   }
@@ -920,6 +926,16 @@ async function launchDirect(entry, direct, attempt, snapshots) {
   return { ...result, terminal, exitCode: terminal ? 0 : null, spawnError: cause ?? undefined,
     launchedAt: terminal ? new Date(terminal.start.created_ms).toISOString() : null,
     exitedAt: terminal ? new Date(terminal.finish.finished_ms).toISOString() : null };
+}
+
+/**
+ * A bound Herdr seat whose preflight refused stays owed with that cause: nothing launches on any other transport.
+ * @param {{ seat: string, dir: string, runtime: string }} entry
+ * @param {ReturnType<typeof seatSettings>} requested @param {string} cause
+ */
+function owedDirect({ seat, dir, runtime }, requested, cause) {
+  return { seat, dir, runtime, model: requested.model, requested, direct: null, terminal: null, exitCode: null,
+    launchedAt: null, exitedAt: null, spawnError: cause, transport: /** @type {const} */ ('herdr-direct') };
 }
 
 /** @param {string | Buffer} events @param {string | Buffer} review @param {string} [expectedThreadId] */
@@ -1077,6 +1093,9 @@ function requirePhysicalAttemptDirectory(path) {
 export async function main(args = process.argv.slice(2), {
   cwd = process.cwd(), output = console, prepareDirectReviewer: prepareDirect = prepareDirectReviewer,
 } = {}) {
+  // The private attempt staging root that holds each direct seat's folder.
+  /** @type {string | undefined} */
+  let directRoot;
   try {
     const options = parseArguments(args);
     const selected = SEATS.filter(({ dir }) => options.seats === 'both' || options.seats === dir);
@@ -1214,16 +1233,28 @@ export async function main(args = process.argv.slice(2), {
     writeFileSync(join(outDir, 'card.md'), card);
     writeFileSync(join(outDir, 'settled.md'), settledText);
 
-    /** @type {DirectContext | null} */
-    let direct = null;
-    if (herdr && process.platform === 'linux' && primary && selected.some(({ dir }) => dir === 'primary')) {
-      const prepared = await prepareDirect({ cwd: longRealpath(cwd), issue: options.issue, requested: primary });
-      direct = prepared.context;
-      if (!direct) output.log(`reviewer: fallback to named Codex reviewer (${prepared.cause})`);
+    // A Codex seat in a Herdr job on Linux launches directly, or stays owed with its preflight cause and launches nothing.
+    /** @type {Map<string, DirectContext>} */
+    const direct = new Map();
+    /** @type {Map<string, ReturnType<typeof owedDirect>>} */
+    const owed = new Map();
+    if (herdr && process.platform === 'linux' && launchers.some(({ runtime }) => runtime === 'codex')) {
+      directRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-review-'));
+      for (const entry of launchers) {
+        // Only a Codex launcher carries requested seat settings.
+        const requested = 'requested' in entry ? entry.requested : null;
+        if (!requested) continue;
+        const { cause, context } = await prepareDirect({ cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat,
+          requested, stagingRoot: directRoot });
+        if (context) direct.set(entry.dir, context);
+        else owed.set(entry.dir, owedDirect(entry, requested, cause));
+      }
     }
     const running = launchers.map((entry) => {
+      const owedExit = owed.get(entry.dir);
+      if (owedExit) return { ...entry, owedExit, directContext: null };
       const peerDir = claudeFallbackPeerDir ?? join(outDir, entry.dir === 'primary' ? 'supplemental' : 'primary');
-      const directContext = entry.dir === 'primary' ? direct : null;
+      const directContext = direct.get(entry.dir) ?? null;
       const promptContext = directContext
         ? [`Inspect the frozen test evidence at ${join(directContext.inputs, EXECUTION_RECEIPTS)}.`, context].filter(Boolean).join('\n\n')
         : context || undefined;
@@ -1238,13 +1269,13 @@ export async function main(args = process.argv.slice(2), {
           ? { promptText: buildReviewDispatch(promptInput) }
           : buildNamedPrompt(promptInput);
       writeFileSync(join(outDir, entry.dir, 'prompt.md'), prompt.promptText);
-      return { ...entry, peerDir, ...prompt, directContext };
+      return { ...entry, peerDir, ...prompt, owedExit: undefined, directContext };
     });
     if (supplementalFallback) output.log(supplementalFallback);
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
-    const exits = await Promise.all(running.map((entry) => entry.directContext
+    const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext
       ? launchDirect(entry, entry.directContext, options.attempt, { 'card.md': card, 'plan.md': planText, 'settled.md': settledText })
-      : launch({ ...entry, outDir, cwd })));
+      : launch({ ...entry, outDir, cwd }))));
 
     let allValid = true;
     for (const exit of exits) {
@@ -1277,7 +1308,8 @@ export async function main(args = process.argv.slice(2), {
         }, null, 2)}\n`);
       };
       if (exit.transport === 'herdr-direct') {
-        const { cause, threadId, proof } = saveDirectReview(exit, seatDir);
+        const { cause, threadId, proof } = exit.direct ? saveDirectReview(exit, seatDir)
+          : { cause: exit.spawnError, threadId: null, proof: null };
         const valid = proof !== null;
         writeOutcome({ valid, cause, threadId, nativeProof: proof ?? undefined,
           nativeVerification: valid ? 'verified' : exit.terminal ? 'refused' : 'not-run' });
@@ -1338,5 +1370,7 @@ export async function main(args = process.argv.slice(2), {
   } catch (error) {
     output.error(`review-pair: ${messageOf(error)}`);
     return error instanceof UsageError ? 2 : 1;
+  } finally {
+    if (directRoot) discardDirectStaging(directRoot);
   }
 }
