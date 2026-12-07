@@ -801,13 +801,14 @@ function cardLine({ sweep, exitCode, retentions }) {
 
 // The sweep's closing lines: the count of each class and of outer folders with a line, then complete, or incomplete
 // with how many held items it left, how many projects it could not sweep, how many background items it did not end and
-// how many temporary items it held unattributed.
-function summaryLines(classes, outer, left, unswept = 0, unresolved = 0, temporary = 0) {
+// how many temporary items it held unattributed and which native records it held.
+function summaryLines(classes, outer, left, unswept = 0, unresolved = 0, temporary = 0, nativeHeld = new Set()) {
   const jobs = CLASSES.reduce((sum, cls) => sum + classes[cls], 0);
   return [
     `cleanup sweep: ${jobs} job(s): ${CLASSES.map((cls) => `${classes[cls]} ${cls}`).join(', ')}; ${outer} outer folder(s)`,
-    left || unswept || unresolved || temporary ? `cleanup sweep: incomplete, ${left} finished job(s) left${unswept ? `, ${unswept} project(s) not swept` : ''}${
-      unresolved ? `; ${unresolved} background item(s) not ended` : ''}${temporary ? `; ${temporary} temporary item(s) held` : ''}`
+    left || unswept || unresolved || temporary || nativeHeld.size ? `cleanup sweep: incomplete, ${left} finished job(s) left${unswept ? `, ${unswept} project(s) not swept` : ''}${
+      unresolved ? `; ${unresolved} background item(s) not ended` : ''}${temporary ? `; ${temporary} temporary item(s) held` : ''}${
+      nativeHeld.size ? `; ${nativeHeld.size} native record(s) held: ${[...nativeHeld].join(', ')}` : ''}`
       : 'cleanup sweep: complete, 0 finished jobs left',
   ];
 }
@@ -828,7 +829,7 @@ export function sweepReport(result) {
 /**
  * `held` is each line of a temporary item held unattributed, printed once however many repositories read it.
  * `outcomes` uses the integration root to distinguish repositories that have the same card number.
- * @typedef {{ classes: Record<string, number>, outer: number, left: number, unswept: number, unresolved: number, held: Set<string>, lines: string[], nativeHolds: number, outcomes: Map<string, Map<number, SweepCardOutcome>> }} SweepTally
+ * @typedef {{ classes: Record<string, number>, outer: number, left: number, unswept: number, unresolved: number, held: Set<string>, lines: string[], nativeHolds: Set<string>, outcomes: Map<string, Map<number, SweepCardOutcome>> }} SweepTally
  */
 
 /** @typedef {{ local?: ReturnType<typeof heldSingle> | ReturnType<typeof failure>, native?: 'retired' | { held: string } }} SweepCardOutcome */
@@ -842,7 +843,7 @@ export function sweepReport(result) {
 export async function sweepJobs(seams, selection) {
   /** @type {SweepTally} */
   const tally = { classes: Object.fromEntries(CLASSES.map((cls) => [cls, 0])), outer: 0, left: 0, unswept: 0, unresolved: 0,
-    held: new Set(), lines: [], nativeHolds: 0, outcomes: new Map() };
+    held: new Set(), lines: [], nativeHolds: new Set(), outcomes: new Map() };
   const wake = selection && { authorize: selection.authorize, liveStopAllowed: selection.liveStopAllowed, print: (line) => tally.lines.push(line) };
   const outer = outerProtection();
   if (selection?.project !== undefined) {
@@ -885,8 +886,8 @@ export async function sweepJobs(seams, selection) {
     }, wake);
   }
   return {
-    lines: [...tally.lines, ...summaryLines(tally.classes, tally.outer, tally.left, tally.unswept, tally.unresolved, tally.held.size)],
-    exitCode: tally.left || tally.unswept || tally.unresolved || tally.held.size || tally.nativeHolds ? 4 : 0,
+    lines: [...tally.lines, ...summaryLines(tally.classes, tally.outer, tally.left, tally.unswept, tally.unresolved, tally.held.size, tally.nativeHolds)],
+    exitCode: tally.left || tally.unswept || tally.unresolved || tally.held.size || tally.nativeHolds.size ? 4 : 0,
     ...(wake && { outcomes: tally.outcomes }),
   };
 }
@@ -1049,7 +1050,7 @@ async function sweepCards(inventory, seams, tally, temporary, scope, outer = out
   const hold = (card, path, reason) => {
     const address = scope?.native.addressForCard(card, path) ?? `job/${card}`;
     tally.lines.push(`sweep record ${address}: held: ${reason}`);
-    tally.nativeHolds += 1;
+    tally.nativeHolds.add(address);
     cardOutcome(tally, main, card).native = { held: reason };
   };
   const jobs = [];

@@ -11605,7 +11605,7 @@ test('ANTI-REGRESSION: coordinator holds legacy live jobs and stale delivery bef
     assert.deepEqual(trace.filter(wakeGitEffect), []);
     assert.deepEqual(f.targets(card), wakeAbsent);
     assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
-    assert.match(said, /^cleanup sweep: complete, 0 finished jobs left$/m);
+    assert.ok(said.split('\n').includes(`cleanup sweep: incomplete, 0 finished job(s) left; 1 native record(s) held: ${address}`), said);
     wakeHeld(observed, address);
     assert.match(said, /no original local cleanup checkpoint/);
   });
