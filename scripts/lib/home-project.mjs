@@ -56,16 +56,42 @@ function readList(home, listPath, refuse) {
     if (stat.isSymbolicLink()) throw refuse(`${path} is a symbolic link, so ${home} is not a home`);
     if (!stat[regular]()) throw refuse(`${home} is not a home: ${path} is not a ${regular === 'isFile' ? 'file' : 'folder'}`);
   }
+  return projectsFromListBytes(readFileSync(listPath, 'utf8'), refuse);
+}
+
+/**
+ * The projects of a home list whose UTF-8 text is `bytes`, read from the file or from a commit. It must be an object whose
+ * `projects` is an array of entries that each keep the home-job contract, name each project and real path once, and give
+ * no two coordinated clones one project key; otherwise this throws `refuse(cause)`.
+ * @param {string} bytes
+ * @param {(cause: string) => Error} refuse
+ * @returns {{ name: string, path: string, repository: string, board: { owner: string, project: number }, coordinated?: boolean }[]}
+ */
+export function projectsFromListBytes(bytes, refuse) {
   let list;
   try {
-    list = JSON.parse(readFileSync(listPath, 'utf8'));
+    list = JSON.parse(bytes);
   } catch (error) {
     throw refuse(`the list is not JSON (${/** @type {Error} */ (error).message})`);
   }
   if (list === null || typeof list !== 'object' || !Array.isArray(list.projects)) {
     throw refuse('the list must be an object whose `projects` is an array');
   }
-  return list.projects;
+  const { projects } = list;
+  projects.forEach((entry, index) => checkEntry(entry, index, refuse));
+  checkUnique(projects, refuse);
+  // Job names and their wait timers share a project key, so no two coordinated clones may.
+  const keys = new Map();
+  for (const entry of projects.filter((candidate) => candidate.coordinated === true)) {
+    const key = projectKey(entry.path);
+    keys.set(key, [...(keys.get(key) ?? []), entry]);
+  }
+  const sharing = [...keys].find(([, entries]) => entries.length > 1);
+  if (sharing) {
+    const [key, entries] = sharing;
+    throw refuse(`coordinated projects ${entries.map((other) => `"${other.name}"`).join(' and ')} share the key "${key}"; rename a clone's folder`);
+  }
+  return projects;
 }
 
 // The home-job contract every entry keeps, whichever entry is asked for.
@@ -105,11 +131,7 @@ function checkUnique(projects, refuse) {
 function listedProjects(home) {
   const listPath = join(home, '.agents', 'home-projects.json');
   if (lstatSync(listPath, { throwIfNoEntry: false }) === undefined) return null;
-  const refuse = (cause) => new Error(`${listPath}: ${cause}`);
-  const projects = readList(home, listPath, refuse);
-  projects.forEach((entry, index) => checkEntry(entry, index, refuse));
-  checkUnique(projects, refuse);
-  return projects;
+  return readList(home, listPath, (cause) => new Error(`${listPath}: ${cause}`));
 }
 
 /**
@@ -192,8 +214,6 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
   const listPath = join(home, '.agents', 'home-projects.json');
   const refuse = (cause) => new Error(`${listPath}: ${cause}`);
   const projects = readList(home, listPath, refuse);
-  projects.forEach((entry, index) => checkEntry(entry, index, refuse));
-  checkUnique(projects, refuse);
 
   const entry = projects.find((candidate) => candidate.name === name);
   if (entry === undefined) throw refuse(`no project is named "${name}"`);
@@ -206,10 +226,6 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
   }
   if (!folder) throw refuse(`project "${name}"'s path ${entry.path} is not an existing folder`);
   const key = projectKey(entry.path);
-  const sharing = projects.filter((other) => other.coordinated === true && projectKey(other.path) === key);
-  if (sharing.length > 1) {
-    throw refuse(`coordinated projects ${sharing.map((other) => `"${other.name}"`).join(' and ')} share the key "${key}"; rename a clone's folder`);
-  }
 
   let slug;
   if (startupOrigin) {

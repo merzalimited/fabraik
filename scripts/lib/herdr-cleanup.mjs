@@ -24,6 +24,9 @@ const RUN_START = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 const FULL_COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const WITNESS_KEY = /^[a-f0-9]{64}$/;
 const generationKey = (address, created, parent, folder) => hash(JSON.stringify([address, created, parent, folder]));
+// The labels a resumed session's replacement must carry with the same values as the records it replaces. A home's
+// Coordinator resumes its projects' jobs by them, so they change only with this home coordinator contract.
+export const RESUMED_LABELS = ['fabraik.card', 'fabraik.session', 'fabraik.runstart', 'fabraik.workflow', 'fabraik.model', 'fabraik.effort'];
 
 function directoryIdentity(path) {
   const entry = lstatSync(path, { bigint: true });

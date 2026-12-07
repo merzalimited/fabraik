@@ -10880,7 +10880,7 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
         pinGit(root, 'commit', '-m', 'Fetched main');
       } },
     { label: 'idle', status: 0, report: ROOT_ADVANCED, replies: {}, commit: empty },
-    { label: 'live', status: 7, report: /^Root update held: the home's project list changes while a job of project other is live or retained\.$/m,
+    { label: 'live', status: 7, report: /^live: Root update held: the home's project list changes while a job of project other is live or retained\.$/m,
       commit: (root) => editCoordinatedList(root, (projects) => { projects[0].board.project = 9; }),
       replies: { [jobKey]: listed('live'), 'ls:--json': listed('live'), 'get:t5:--json': record('live') } },
   ]) {
