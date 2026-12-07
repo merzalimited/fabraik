@@ -19,6 +19,7 @@ import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempS
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
@@ -1478,6 +1479,10 @@ function writable(path) {
   chmodSync(path, (stat.mode & 0o7777) | 0o700);
   for (const name of readdirSync(path)) writable(join(path, name));
 }
+// The root write: the fast-forward that runs without hooks or automatic housekeeping and never overwrites an ignored file.
+const isFastForward = (args) => isDeepStrictEqual(args.slice(0, 7),
+  ['-c', 'core.hooksPath=', '-c', 'gc.auto=0', 'merge', '--ff-only', '--no-overwrite-ignore']);
+
 function workflowRepository(t) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-pin-')));
   t.after(() => {
@@ -1690,7 +1695,7 @@ test('coordinator keeps the root while a project job runs and catches up when id
       }
     };
     const git = (args) => {
-      if (args[0] === 'merge') mergeLockStates.push(locked);
+      if (isFastForward(args)) mergeLockStates.push(locked);
       return execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
     };
     const result = await followMain({
@@ -1955,7 +1960,7 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
       }
     };
     const git = (args) => {
-      if (args[0] === 'merge') record('merge');
+      if (isFastForward(args)) record('merge');
       const stdout = execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
       if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
         record('ancestry');
@@ -8339,6 +8344,41 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
     hooksChange: 7,
     markNamesNoCommit: 1,
   }, reports.join('\n'));
+});
+
+// new behaviour: a fast-forward that fails reports the root's staged and changed files and main's tip, and never resets or
+// restores them
+test('ANTI-REGRESSION: a failed fast-forward reports the root state and never resets or restores', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const followMain = Reflect.get(coordinator, 'followMain');
+  const root = workflowRepository(t);
+  const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  const fetchedOid = advanceMain(root, 'M2');
+  pinGit(root, 'reset', '--hard', localOid);
+  const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
+  const lines = [];
+  const rewrites = [];
+  let merged = false;
+  const git = (args) => {
+    if (args.includes('merge')) {
+      merged = true;
+      throw new Error('merge refused');
+    }
+    if (args.includes('reset') || args.includes('restore')) {
+      rewrites.push(args.join(' '));
+      throw new Error('the root must not be rewritten');
+    }
+    if (merged && args[0] === 'rev-parse') return `${localOid}\n`;
+    if (merged && args[0] === 'diff') return args.includes('--cached') ? 'staged.txt\n' : 'edited.txt\n';
+    return execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+  };
+  const code = await followMain({ root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git,
+    print: (line) => lines.push(line), platform: 'linux', localOid, fetchedOid });
+  assert.deepStrictEqual({ code, lines, rewrites }, {
+    code: 1,
+    lines: [`Root update unavailable: the fast-forward to ${fetchedOid} failed; main is at ${localOid}; staged: staged.txt; changed: edited.txt; nothing was reset or restored.`],
+    rewrites: [],
+  });
 });
 
 // new behaviour: while a delivery reservation, watcher record or retained receipt remains, a root update that changes a
