@@ -21,15 +21,15 @@ can block the Coordinator.
 When a job's decision reaches the Coordinator, it reads that job as **A job that needs the owner** in
 [herdr-lead.md](herdr-lead.md#coordinator) says. Where an ask waits, it reports it in chat with the card's number and
 title, each question with its options and any recommendation, and the owner answers by that procedure. It redirects
-only a live job whose screen shows no prompt and whose `waiting-menu` exits 1 with `the job has asked nothing`:
+only a live job whose screen shows no prompt and whose `waiting-menu` exits 1 ending `the relay allows typing into the job`:
 `hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."`
 Any other result follows that procedure. A redirected job asks only where the decision is still unanswered and no
 ask of its own waits, after following **Release while waiting** in [Deliver](deliver.md#delivery).
 
 Worked examples, one per runtime:
 
-- **Claude Code.** Card 12's job messages `Blue or green palette? I recommend blue.` `waiting-menu` shows it has
-  asked nothing, so the Coordinator sends the redirect and opens no menu. The job asks in `AskUserQuestion`. The
+- **Claude Code.** Card 12's job messages `Blue or green palette? I recommend blue.` `waiting-menu` shows no ask
+  waits and none is in flight, so the Coordinator sends the redirect and opens no menu. The job asks in `AskUserQuestion`. The
   Coordinator reports card 12, its title, both options and the recommendation, and relays the owner's `blue` to that
   `askId` with `answer-menu`.
 - **Codex.** The Coordinator redirects card 14's decision, but the job has already asked in `request_user_input`
