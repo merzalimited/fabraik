@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -254,7 +254,8 @@ const dispatchMarker = '\\nBEGIN REVIEW DISPATCH\\n';
 const dispatchStart = prompt.lastIndexOf(dispatchMarker);
 const dispatch = dispatchStart === -1 ? ${JSON.stringify(NATIVE_PRIVATE_MESSAGE)} : prompt.slice(dispatchStart + dispatchMarker.length);
 const assignment = dispatchStart === -1 && defect === 'wrong-dispatch' ? prompt : dispatch;
-const encryptedMessage = 'gAAAAAB' + 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_'.repeat(4).slice(0, 120) + '=';
+// The shortest token the dispatch recorder twin treats as encrypted: 92 characters after the prefix.
+const encryptedMessage = 'gAAAAAB' + 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_'.repeat(4).slice(0, 91) + '=';
 const spawnMessage = defect === 'wrong-dispatch'
   ? 'gAAAAAabcdefghij' + assignment.replaceAll(process.env.FAKE_REVIEW_HEAD, process.env.FAKE_REVIEW_BASE)
   : defect === 'encrypted-dispatch' ? encryptedMessage : assignment;
@@ -478,17 +479,20 @@ function standaloneNativeFixture(t, name, transport) {
   const childId = '019f1d1f-06f4-7000-8000-000000000123';
   const childPath = join(sessionDir, `rollout-${localSecond}-${childId}.jsonl`);
   const childAgentPath = '/root/explore_scope';
-  /** @param {{role?: string, metaRole?: string, agentType?: string, encryptedArgs?: boolean, parent?: string, corrupt?: boolean, edges?: boolean}} [child] */
+  /** @param {{role?: string, metaRole?: string, agentType?: string, encryptedArgs?: boolean, parent?: string, corrupt?: boolean, edges?: boolean, edge?: boolean}} [child] */
   const placeChild = (child) => {
     index.exec(`DROP TABLE IF EXISTS thread_spawn_edges; ${spawnEdgesTable}`);
     index.prepare('DELETE FROM threads WHERE id = ?').run(childId);
     if (!child) return [];
     const { role = 'explorer', metaRole = 'explorer', agentType = 'explorer', encryptedArgs = false, parent = threadId,
-      corrupt = false, edges = true } = child;
+      corrupt = false, edges = true, edge = true } = child;
     index.prepare('INSERT INTO threads (id, rollout_path, agent_path, agent_role) VALUES (?, ?, ?, ?)')
       .run(childId, childPath, childAgentPath, role);
-    index.prepare('INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, ?)')
-      .run(threadId, childId, 'closed');
+    // `edge: false` keeps the edges table and the child's thread row but indexes no edge for the successful spawn.
+    if (edge) {
+      index.prepare('INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, ?)')
+        .run(threadId, childId, 'closed');
+    }
     if (!edges) index.exec('DROP TABLE thread_spawn_edges');
     const childRows = [
       JSON.stringify(record('session_meta', { id: childId, timestamp, cwd, source: { subagent: { thread_spawn: {
@@ -675,6 +679,7 @@ test('review pair: a direct Herdr review refuses a non-explorer child', (t) => {
     { witness: 'encrypted spawn arguments', child: { encryptedArgs: true }, refuse: true },
     { witness: 'child names a foreign parent', child: { parent: '019f1d1f-06f4-7000-8000-000000000199' }, refuse: true },
     { witness: 'missing edges table', child: { edges: false }, refuse: true },
+    { witness: 'successful explorer spawn with no indexed edge', child: { edge: false }, refuse: true },
     { witness: 'corrupt child rollout line', child: { corrupt: true }, refuse: true },
   ]);
   assert.equal(failures.length, 0, failures.join(' | '));
@@ -712,6 +717,7 @@ test('review pair: verifies a direct-exec reviewer with an explorer child', (t) 
       context: { active_permission_profile: { id: 'fabraik_witness' } } },
     { witness: '1-byte charter drift', child: {}, refuse: true, developer: `${charter.slice(0, -1)}!` },
     { witness: '1-byte prompt drift', child: {}, refuse: true, user: promptText.replace('Review', 'review') },
+    { witness: 'successful explorer spawn with no indexed edge', child: { edge: false }, refuse: true },
   ]);
   assert.equal(failures.length, 0, failures.join(' | '));
 });
@@ -1936,7 +1942,11 @@ if (args.join(' ') === 'get --json t1') {
 `, { mode: 0o755 });
   const launches = () => readdirSync(terminals).map((address) => JSON.parse(readFileSync(join(terminals, address, 'launch.json'), 'utf8')));
   const codexInvocations = () => (existsSync(codexLog) ? readFileSync(codexLog, 'utf8').trim().split('\n') : []);
+  // A Herdr fixture runs inside the bound terminal the doubles' binding names; any other runs outside every Herdr terminal.
+  /** @type {NodeJS.ProcessEnv} */
   const env = cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome });
+  if (herdr) env.HC_TERMINAL_ID = 't1';
+  else delete env.HC_TERMINAL_ID;
   return { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, codexHome, nativeRollout, worklog, receiptPath, gitExecutable, git,
     hookPath, entrypointPath, adapterPath, reviewerPath, command, terminals, launches, codexInvocations, env };
 }
@@ -2497,61 +2507,68 @@ event({ type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0
 
 // new behaviour: off Herdr both Codex seats run `codex exec` directly under the read-only sandbox with their committed
 // charter, both on the physical native SQLite home, and each is proved as a `direct-exec` review bound to the checkout; a
-// post-launch refusal fails the pair and launches no named reviewer.
+// post-launch refusal fails the pair and launches no named reviewer. No staging root is made off the Herdr route, and a
+// Herdr job outside a Herdr terminal is off that route.
 test('review pair command: both Codex seats run direct-exec off Herdr', {
   skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
-}, () => {
-  const { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, worklog, hookPath, command, env } =
-    directPreflightFixture('direct-exec-pair', { herdr: false });
-  const codexLog = join(fixture.marks, 'direct-exec-codex.jsonl');
-  writeFileSync(join(fixture.bin, 'codex'), fakeDirectExecCodex(codexLog), { mode: 0o755 });
-  // The native index both fake seats add their rows to, with the columns Codex 0.174.0 gives `threads`.
-  const nativeDb = new DatabaseSync(join(sqliteHome, 'state_5.sqlite'));
-  try {
-    nativeDb.exec('DROP TABLE threads; CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT, agent_role TEXT)');
-  } finally {
-    nativeDb.close();
-  }
+}, async (t) => {
+  /** @param {string} name @param {boolean} herdr */
+  const execFixture = (name, herdr) => {
+    const prepared = directPreflightFixture(name, { herdr });
+    const codexLog = join(prepared.fixture.marks, 'direct-exec-codex.jsonl');
+    writeFileSync(join(prepared.fixture.bin, 'codex'), fakeDirectExecCodex(codexLog), { mode: 0o755 });
+    // The native index both fake seats add their rows to, with the columns Codex 0.174.0 gives `threads`.
+    const nativeDb = new DatabaseSync(join(prepared.sqliteHome, 'state_5.sqlite'));
+    try {
+      nativeDb.exec('DROP TABLE threads; CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT, agent_role TEXT)');
+    } finally {
+      nativeDb.close();
+    }
+    return { ...prepared, codexLog };
+  };
+  const offHerdr = execFixture('direct-exec-pair', false);
+  const { reviewerCharter, supplementalCharter, sqliteHome, cwd } = offHerdr;
   const physicalSqliteHome = longRealpath(sqliteHome);
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  // Each run's private TMPDIR is listed once every seat's preflight has returned, so a staging root made there is seen.
   const evaluate = `
-import { rmSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 const require = createRequire(${JSON.stringify(moduleUrl)});
 const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
 const { main, prepareDirectExec } = await import(${JSON.stringify(moduleUrl)});
 ${DIRECT_PREFLIGHT_DOUBLES}
 const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
-const made = [];
-try {
-  process.exitCode = await main(args, { cwd, output: console, async prepareDirectExec(input) {
-    made.push(input.stagingRoot);
-    const prepared = await prepareDirectExec(input, {
-      listHooks: execHookList({ cwd, hook: trustedHook(sourcePath, command) }),
-      listMcp: () => new Map(),
-      runSync: (_file, args) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
-        : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' },
-    });
-    made.push(prepared.context?.staging);
-    // The preflight admitted the command, but it cannot start at launch.
-    if (process.env.FAKE_UNSTARTABLE_CODEX && prepared.context) prepared.context.command = { file: '/nonexistent/codex', prefix: [] };
-    return prepared;
-  } });
-} finally {
-  discardPrivate(made);
-}
+const tmpEntries = [];
+process.exitCode = await main(args, { cwd, output: console, async prepareDirectExec(input) {
+  const prepared = await prepareDirectExec(input, {
+    listHooks: execHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+    listMcp: () => new Map(),
+    runSync: (_file, args) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
+      : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' },
+  });
+  tmpEntries.push(...readdirSync(tmpdir()));
+  // The preflight admitted the command, but it cannot start at launch.
+  if (process.env.FAKE_UNSTARTABLE_CODEX && prepared.context) prepared.context.command = { file: '/nonexistent/codex', prefix: [] };
+  return prepared;
+} });
+console.log('TMP-ENTRIES ' + JSON.stringify([...new Set(tmpEntries)].sort()));
 `;
-  const run = (attempt, extra = {}) => {
+  const run = (attempt, extra = {}, { fixture, root, cwd, worklog, hookPath, command, env, codexLog } = offHerdr) => {
     rmSync(codexLog, { force: true });
+    const privateTmpdir = join(fixture.marks, `tmp-${attempt}`);
+    mkdirSync(privateTmpdir);
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
       '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none'], {
-      cwd, encoding: 'utf8', env: { ...env, ...extra },
+      cwd, encoding: 'utf8', env: { ...env, TMPDIR: privateTmpdir, ...extra },
     });
     assert.ifError(result.error);
     const invocations = existsSync(codexLog)
       ? readFileSync(codexLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
-    return { result, invocations, out: join(worklog, 'job', '1190-cross-review', attempt), output: result.stdout + result.stderr };
+    return { result, invocations, out: join(worklog, 'job', '1190-cross-review', attempt), output: result.stdout + result.stderr,
+      tmpEntries: JSON.parse(/^TMP-ENTRIES (.*)$/m.exec(result.stdout)?.[1] ?? 'null') };
   };
   const pairOf = (args, flag, value) => args.some((arg, index) => arg === flag && args[index + 1] === value);
   const seats = [
@@ -2618,6 +2635,37 @@ try {
       `${attempt} ${seat}\n${unrun.output}`);
     }
   }
+
+  // With Herdr on, only a Linux job inside a Herdr terminal takes the pinned route. Outside every Herdr terminal both seats
+  // run direct-exec; inside one, a failed binding read leaves both seats owed and launches nothing.
+  const herdrOn = execFixture('direct-exec-herdr-on', true);
+  await t.test('a Herdr job outside every Herdr terminal runs both seats direct-exec', () => {
+    const unbound = run('herdr-unbound', { HC_TERMINAL_ID: undefined }, herdrOn);
+    assert.equal(unbound.invocations.length, 2, `outside a Herdr terminal each seat runs direct-exec once\n${unbound.output}`);
+    assert.equal(unbound.result.status, 0, unbound.output);
+    for (const { dir, seat } of seats) {
+      const outcome = savedOutcome({ out: unbound.out }, dir);
+      assert.deepEqual({ transport: outcome.transport, valid: outcome.valid, verification: outcome.nativeVerification },
+        { transport: 'direct-exec', valid: true, verification: 'verified' }, `${seat}\n${unbound.output}`);
+    }
+  });
+  // The pinned route is Linux-only, so elsewhere a Herdr terminal changes nothing.
+  await t.test('a Herdr terminal whose binding cannot be read leaves both seats owed', {
+    skip: process.platform !== 'linux' && 'the pinned route is Linux-only',
+  }, () => {
+    const bound = run('herdr-bound-unread', { HC_TERMINAL_ID: 't1', CODEX_THREAD_ID: undefined }, herdrOn);
+    assert.deepEqual({ status: bound.result.status, launches: bound.invocations.length }, { status: 1, launches: 0 },
+      `a seat inside a Herdr terminal whose binding cannot be read is never downgraded\n${bound.output}`);
+    for (const { dir, seat } of seats) {
+      const outcome = savedOutcome({ out: bound.out }, dir);
+      assert.deepEqual({ transport: outcome.transport, valid: outcome.valid, verification: outcome.nativeVerification,
+        cause: outcome.cause }, { transport: 'herdr-direct', valid: false, verification: 'not-run',
+        cause: 'the current Codex Herdr job binding could not be verified' }, `${seat}\n${bound.output}`);
+    }
+  });
+
+  assert.deepEqual(pair.tmpEntries?.filter((entry) => entry.startsWith('fabraik-direct-review-')), [],
+    `direct-exec creates no private staging root off the Herdr route\n${pair.output}`);
 });
 
 // new behaviour: the direct-exec preflight carries the one resolved command through every native call, and checks and
@@ -2707,12 +2755,13 @@ console.log(JSON.stringify({
 });
 
 // new behaviour: the direct-exec preflight admits only the exact registered job checkout, a committed reviewer seat charter
-// that is read-only, a Codex at or above the verified version, and the one command it was given for every native call, and
-// it leaves no seat folder behind when it refuses after making one.
-test('review pair: direct-exec preflight refuses a wrong checkout, seat, sandbox or version and cleans up', {
+// that is read-only, a Codex at or above the verified version, and the one command it was given for every native call; it
+// pins the native SQLite home Codex resolves and makes no staging folder.
+test('review pair: direct-exec preflight refuses a wrong checkout, seat, sandbox or version and makes no staging folder', {
   skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
 }, async (t) => {
-  const { fixture, root, cwd, hookPath, command, env, git } = directPreflightFixture('direct-exec-refusals', { herdr: false });
+  const { fixture, root, cwd, sqliteHome, codexHome, hookPath, command, env, git } = directPreflightFixture('direct-exec-refusals',
+    { herdr: false });
   const mcpLog = join(fixture.marks, 'mcp-inventory.jsonl');
   const prefixed = join(dirname(fixture.bin), 'prefixed', 'codex.js');
   mkdirSync(dirname(prefixed));
@@ -2746,7 +2795,8 @@ try {
         : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
     },
   });
-  console.log(JSON.stringify({ cause, admitted: context !== null, ...counts, staging: readdirSync(stagingRoot) }));
+  console.log(JSON.stringify({ cause, admitted: context !== null, ...counts, staging: readdirSync(stagingRoot),
+    indexPath: context?.indexPath ?? null }));
 } finally {
   rmSync(stagingRoot, { recursive: true, force: true });
 }
@@ -2771,15 +2821,15 @@ try {
   const hookCause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
 
   const accepted = prepare();
-  assert.deepEqual({ cause: accepted.cause, admitted: accepted.admitted, staging: accepted.staging },
-    { cause: null, admitted: true, staging: ['primary'] }, 'the control case admits the fixture and keeps its seat folder');
+  assert.deepEqual({ cause: accepted.cause, admitted: accepted.admitted }, { cause: null, admitted: true },
+    'the control case admits the fixture');
 
   await t.test('refuses a worktree registered on another job branch before any native call', () => {
     // job/1190 begins with job/119, so only the exact branch name tells them apart.
     const refused = prepare({ issue: '119' });
     assert.deepEqual({ cause: refused.cause, admitted: refused.admitted, hooks: refused.hooks, connectors: refused.connectors,
-      runs: refused.runs, staging: refused.staging },
-    { cause: 'the exact registered job checkout could not be verified', admitted: false, hooks: 0, connectors: 0, runs: 0, staging: [] });
+      runs: refused.runs },
+    { cause: 'the exact registered job checkout could not be verified', admitted: false, hooks: 0, connectors: 0, runs: 0 });
   });
   await t.test('refuses a seat that is not one of the reviewer seats with the charter cause', () => {
     commitSeat('reviewer-extra.toml', seatText('reviewer-supplemental.toml').replace('name = "reviewer-supplemental"', 'name = "reviewer-extra"'));
@@ -2798,17 +2848,33 @@ try {
       commitSeat('reviewer.toml', original);
     }
   });
-  await t.test('refuses Codex 0.172.0, admits 0.173.0, and leaves no seat folder after a refusal', () => {
+  await t.test('refuses Codex 0.172.0 and admits 0.173.0', () => {
     const old = prepare({ version: 'codex-cli 0.172.0' });
-    assert.deepEqual({ cause: old.cause, admitted: old.admitted, staging: old.staging },
-      { cause: hookCause, admitted: false, staging: [] }, 'a refusal after the seat folder was made must remove it');
+    assert.deepEqual({ cause: old.cause, admitted: old.admitted }, { cause: hookCause, admitted: false });
     const floor = prepare({ version: 'codex-cli 0.173.0' });
     assert.deepEqual({ cause: floor.cause, admitted: floor.admitted }, { cause: null, admitted: true });
   });
-  await t.test('refuses a native SQLite home with no index, with no hook list and no seat folder left', () => {
+  await t.test('refuses a native SQLite home with no index, with no hook list', () => {
     const refused = prepare({}, { CODEX_SQLITE_HOME: unindexedHome });
-    assert.deepEqual({ cause: refused.cause, admitted: refused.admitted, hooks: refused.hooks, staging: refused.staging },
-      { cause: 'the physical native Codex home or SQLite index could not be pinned', admitted: false, hooks: 0, staging: [] });
+    assert.deepEqual({ cause: refused.cause, admitted: refused.admitted, hooks: refused.hooks },
+      { cause: 'the physical native Codex home or SQLite index could not be pinned', admitted: false, hooks: 0 });
+  });
+  await t.test('admits and pins a SQLite home named only by sqlite_home in the Codex configuration', () => {
+    // The index lives only in the configured folder: the Codex home's own copy is set aside for this case.
+    const homeIndex = join(codexHome, 'state_5.sqlite');
+    const setAside = join(dirname(codexHome), 'state_5.sqlite.aside');
+    const config = join(codexHome, 'config.toml');
+    renameSync(homeIndex, setAside);
+    writeFileSync(config, `sqlite_home = ${JSON.stringify(sqliteHome)}\n`);
+    try {
+      const configured = prepare({}, { CODEX_SQLITE_HOME: undefined });
+      assert.deepEqual({ cause: configured.cause, admitted: configured.admitted, indexPath: configured.indexPath },
+        { cause: null, admitted: true, indexPath: join(longRealpath(sqliteHome), 'state_5.sqlite') },
+        'the configured sqlite_home is resolved before CODEX_SQLITE_HOME and CODEX_HOME');
+    } finally {
+      rmSync(config);
+      renameSync(setAside, homeIndex);
+    }
   });
   await t.test('runs the real connector inventory through the command prefix before its flags', () => {
     const real = prepare({ resolved: { file: process.execPath, prefix: [prefixed] } });
@@ -2819,6 +2885,8 @@ try {
     assert.ok(!calls[0].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
     assert.ok(calls[1].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
   });
+
+  assert.deepEqual(accepted.staging, [], 'direct-exec creates no private staging folder');
 });
 
 // new behaviour: the hooks/list app-server must report this platform's OS, and a Herdr seat's process image must be the
