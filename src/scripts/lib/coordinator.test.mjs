@@ -2294,6 +2294,112 @@ test('ANTI-REGRESSION: a detached worktree command under a root terminal holds m
   );
 });
 
+// existing behaviour: the Coordinator's own process churn between process reads never holds or breaks the root update.
+test('a Coordinator child that appears between process reads neither holds main nor breaks the scope comparison', async (t) => {
+  if (process.platform === 'win32') return t.skip('requires a POSIX fixture host');
+  const root = workflowRepository(t);
+  const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  const fetchedOid = advanceMain(root, 'M2');
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-churn-')));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const worktree = join(scratch, 'job');
+  pinGit(root, 'branch', 'job/9', localOid);
+  const address = 't9';
+  const coordinatorPid = 100;
+  const holderPid = 80;
+  const callerPid = 101;
+  const lateChildPid = 102;
+  const shell = ['/bin/bash', '-i'];
+  const shellPid = 4100;
+  const commandPid = 4101;
+  const socket = '/tmp/fixture-herdr.sock';
+  const created = Date.parse('2026-11-27T10:00:00Z');
+  const metadataFields = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
+  const metadata = ['-ww', '-A', ...metadataFields.flatMap((field) => ['-o', field])];
+  const followMain = Reflect.get(coordinator, 'followMain');
+
+  pinGit(root, 'reset', '--hard', localOid);
+  const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
+  job.details.t1 = { ...job.details.t0, address: 't1', created_ms: created };
+  job.coordinatorAddresses = ['t1'];
+  job.terminals.push({ address: 't1', cwd: root, state: 'live' });
+  pinGit(root, 'worktree', 'add', worktree, 'job/9');
+  job.terminals.push({ address, cwd: root, state: 'live' });
+  const detail = liveRecord({ foreground: 'bash', argv: shell, pid: shellPid, foregroundPid: shellPid, status: null });
+  job.details[address] = { ...detail, address, created_ms: created, cwd: root, foreground: { ...detail.foreground, cwd: root, argv: shell }, labels: {} };
+
+  const rows = [
+    { pid: holderPid, parent: 1, group: holderPid, fg: -1, tty: '?', session: holderPid, device: 0, tick: 100, time: '09:59:59' },
+    { pid: coordinatorPid, parent: holderPid, group: coordinatorPid, fg: coordinatorPid, tty: 'pts/5',
+      session: coordinatorPid, device: 34821, tick: 200, time: '10:00:00' },
+    { pid: callerPid, parent: coordinatorPid, group: callerPid, fg: -1, tty: '?',
+      session: callerPid, device: 0, tick: 300, time: '10:00:01' },
+    { pid: shellPid, parent: holderPid, group: shellPid, fg: commandPid, tty: 'pts/7',
+      session: shellPid, device: 34823, tick: 200, time: '10:00:00' },
+    { pid: commandPid, parent: shellPid, group: commandPid, fg: commandPid, tty: 'pts/7',
+      session: shellPid, device: 34823, tick: 300, time: '10:00:01' },
+  ];
+  // Nothing works in the job worktree: the root terminal's foreground command stays at the root.
+  const directories = new Map([[commandPid, root]]);
+  let tableReads = 0;
+
+  const hc = async (args) => (args.join(' ') === 'server status --json'
+    ? { code: 0, stdout: JSON.stringify({ holders: [{ pid: holderPid, instance: 'fixture-holder', current: true }] }), stderr: '' }
+    : job.hc(args));
+  const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+  const manualProcessOps = {
+    socket,
+    callerPid,
+    run(tool, argv) {
+      if (tool !== 'ps') throw new Error('unexpected native process tool');
+      const global = argv.join(' ') === metadata.join(' ');
+      const scoped = argv[0] === '-ww' && argv[1] === '-p' && argv.filter((_, index) => index > 3 && index % 2 === 0).join(' ') === metadataFields.join(' ');
+      if (!global && !scoped) throw new Error('unexpected native process arguments');
+      const requested = new Set(scoped ? argv[2].split(',').map(Number) : []);
+      const output = rows.filter(({ pid }) => global || requested.has(pid)).map(({ pid, parent, group, fg, tty, time }) =>
+        `${pid} ${parent} ${group} ${fg} ${tty} Fri Nov 27 ${time} 2026\n`).join('');
+      // The Coordinator starts a short-lived detached child of its own after the first full process table read.
+      if (global && ++tableReads === 1) rows.push({ pid: lateChildPid, parent: coordinatorPid, group: lateChildPid, fg: -1, tty: '?',
+        session: lateChildPid, device: 0, tick: 400, time: '10:00:02' });
+      return { status: 0, stderr: '', stdout: output };
+    },
+    openProcess(pidValue) {
+      const pid = Number(pidValue);
+      const row = rows.find((entry) => entry.pid === pid);
+      if (!row) throw new Error('unexpected native process');
+      return {
+        readFile(field) {
+          if (field === 'stat') {
+            const stat = ['S', row.parent, row.group, row.session, row.device, row.fg, ...Array(11).fill(0), 1, 0, row.tick];
+            return Buffer.from(`${pid} (command name) ${stat.join(' ')}\n`);
+          }
+          if (field === 'environ' && [coordinatorPid, shellPid].includes(pid)) {
+            return Buffer.from(`HC_TERMINAL_ID=${pid === coordinatorPid ? 't1' : address}\0HC_TERMINAL_SOCKET=${socket}\0`);
+          }
+          throw new Error('unexpected scoped process file read');
+        },
+        readLink(field) {
+          const directory = directories.get(pid);
+          if (field === 'cwd' && directory) return directory;
+          throw new Error('unexpected scoped process link');
+        },
+        close() {},
+      };
+    },
+  };
+  const code = await followMain({
+    root, herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), git, print: (line) => job.lines.push(line),
+    platform: 'linux', localOid, fetchedOid, manualProcessOps,
+  });
+  const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
+  pinGit(root, 'worktree', 'remove', worktree);
+  t.diagnostic(job.lines.join(' | '));
+  assert.deepStrictEqual(
+    { code, tip: tip === fetchedOid ? 'fetched' : tip === localOid ? 'local' : 'unexpected', childSeenByLaterReads: tableReads > 1 },
+    { code: 0, tip: 'fetched', childSeenByLaterReads: true },
+  );
+});
+
 // new behaviour: a late Windows observation overrides stale Herdr foreground activity.
 test('coordinator holds main for an uncached Windows worktree command', async (t) => {
   const root = workflowRepository(t);
