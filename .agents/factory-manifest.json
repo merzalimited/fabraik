@@ -371,7 +371,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "84687c6c2ce555859ca14e50ea3d4572182fd2ab8e047fe9cdb0a790bb4672f7"
+      "sha256": "5512b230a6611870520bfff0799ae832c812aa11b78415b88c6ae6b732ccd56e"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "84687c6c2ce555859ca14e50ea3d4572182fd2ab8e047fe9cdb0a790bb4672f7"
+      "sha256": "5512b230a6611870520bfff0799ae832c812aa11b78415b88c6ae6b732ccd56e"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1864,6 +1864,30 @@
     {
       "path": ".claude/skills/fabraik-setup/SKILL.md",
       "sha256": "7833b7b9db5595d673d2739ff95c28641378cc5e6a356bc0f5b5619b3c9f960c"
+    },
+    {
+      "path": ".agents/skills/create-verification-skill/SKILL.md",
+      "sha256": "d863918dabe56fbda0835bee5bd91101a1aa595e07ff0a5bf99f9042d0447757"
+    },
+    {
+      "path": ".claude/skills/create-verification-skill/SKILL.md",
+      "sha256": "d863918dabe56fbda0835bee5bd91101a1aa595e07ff0a5bf99f9042d0447757"
+    },
+    {
+      "path": ".agents/skills/create-verification-skill/LICENSE",
+      "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"
+    },
+    {
+      "path": ".claude/skills/create-verification-skill/LICENSE",
+      "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"
+    },
+    {
+      "path": ".agents/skills/create-verification-skill/references/feature-map.md",
+      "sha256": "e1d388e5b664cf9115d114775cdeecf8ba1195b14c33389007e0189a838c77e9"
+    },
+    {
+      "path": ".claude/skills/create-verification-skill/references/feature-map.md",
+      "sha256": "e1d388e5b664cf9115d114775cdeecf8ba1195b14c33389007e0189a838c77e9"
     },
     {
       "path": "scripts/lib/repository-shape.mjs",

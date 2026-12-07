@@ -38,6 +38,8 @@ come from upstream this way.
 
 Nobody edits a vendored copy. An upgrade replaces the upstream folder and every copy of it whole.
 
+`create-verification-skill` is not vendored: it is first-party text adapted from pstack at the commit its credit line names, and it keeps that upstream's MIT licence in its own `LICENSE`.
+
 The accessibility skill links to a `CONNECTORS.md` two folders up from itself. Upstream keeps that file at
 `design/CONNECTORS.md`, to explain the plugin's placeholders for connected tools. It is an optional reference the
 workflow does not carry, so the link resolves to nothing by intent. From each of the skill's three copies it would
