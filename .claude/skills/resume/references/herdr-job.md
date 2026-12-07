@@ -13,6 +13,29 @@ report `working` during that wait. With no queue answer in flight and the native
 answer in the original tab. For relaying or typing into a job, follow [the Coordinator's answer
 procedure](herdr-lead.md#coordinator).
 
+Each owner decision has one menu, the job's own. In Herdr that menu replaces the message route **Coordinated
+sessions** under "5. Build" gives an owner question. A job never sends a decision to the Coordinator as a message,
+and the Coordinator never asks a job's decision in its own menu, since a second ask splits the owner's answers and
+can block the Coordinator.
+
+When a job's decision reaches the Coordinator, it reads that job as **A job that needs the owner** in
+[herdr-lead.md](herdr-lead.md#coordinator) says. Where an ask waits, it reports it in chat with the card's number and
+title, each question with its options and any recommendation, and the owner answers by that procedure. It redirects
+only a live job whose screen shows no prompt and whose `waiting-menu` exits 1 ending `the relay allows typing into the job`:
+`hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."`
+Any other result follows that procedure. A redirected job asks only where the decision is still unanswered and no
+ask of its own waits, after following **Release while waiting** in [Deliver](deliver.md#delivery).
+
+Worked examples, one per runtime:
+
+- **Claude Code.** Card 12's job messages `Blue or green palette? I recommend blue.` `waiting-menu` shows no ask
+  waits and none is in flight, so the Coordinator sends the redirect and opens no menu. The job asks in `AskUserQuestion`. The
+  Coordinator reports card 12, its title, both options and the recommendation, and relays the owner's `blue` to that
+  `askId` with `answer-menu`.
+- **Codex.** The Coordinator redirects card 14's decision, but the job has already asked in `request_user_input`
+  when the redirect arrives. The job keeps that one menu, the Coordinator reports it in chat, and the owner's Inbox
+  pick returns to it.
+
 A button or free text in an ordinary question only answers that question. Tool and plan authorizations use their
 permission or plan prompts. The marker release follows [A Herdr job](owner-answer.md#a-herdr-job), which keeps
 the owner's removal and the job's board recheck as the evidence for proceeding.
