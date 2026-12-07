@@ -429,7 +429,7 @@ async function main(args) {
     };
     if (options.command === 'follow-main') {
       return await followMain({ ...options, root, coordinatorRoot, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID,
-        capLock: lockCap, git, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot) }) });
+        capLock: lockCap, git, gh: runGh, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot) }) });
     }
     if (options.command === 'open') {
       if (chooser && configuredTracker() !== 'github') throw new Error('opening from the Herdr chooser requires a GitHub tracker');

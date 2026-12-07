@@ -29,7 +29,7 @@ import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
-import { contractChanges, onReviewedMain, repairWorkflowSnapshot, selectWorkflowVersion, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
+import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, repairWorkflowSnapshot, selectWorkflowVersion, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
 
@@ -2779,8 +2779,10 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
 
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
 // A home updating the project at `root` passes its own root as `coordinatorRoot`, whose space holds the sole Coordinator.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string }[] }} options */
-export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [] }) {
+// `gh` and `deliveryState` locate the repository's delivery lane records, read only when a shared contract changes, on
+// `platform`; a caller that supplies no `gh` cannot advance such a change.
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string }[] }} options */
+export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [] }) {
   const report = (code, line) => {
     print(oneLine(line).slice(0, 300));
     return code;
@@ -2859,28 +2861,33 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         if (/** @type {{ status?: number }} */ (error).status !== 1) throw error;
         return hold('local main is not an ancestor of fetched main.');
       }
-      const pinChanges = () => {
-        const drift = workflowDrift({ cwd: root, commit: fetchedOid, root });
-        // An optional contract absent at both refs is not an incoming change.
-        return drift.length && git(['diff', '--name-only', '--no-renames', localOid, fetchedOid, '--', ...drift]);
-      };
       const pinHold = (record) => hold(`retained job record ${record} must drain before the workflow pin contract changes.`);
-      // A pinned job runs its own commit's contracts, so they are compared from that commit; any other record from the root.
+      // A pinned job runs its own commit's contracts, so they are compared from that commit; every other record and the
+      // delivery lane run the root's, so they hold only a change from local main.
       // The comparison reads the git directory the injected runner names, read once, so it follows that runner's checkout.
       let gitDir;
+      let localChanges;
+      let lane;
       const drainHold = ({ pins, unpinned, invalid }) => {
         if (invalid) return report(1, `Root update unavailable: ${invalid}.`);
-        for (const [address, commit] of pins) {
-          let changed;
-          try {
-            gitDir ??= read('rev-parse', '--absolute-git-dir');
-            changed = contractChanges({ cwd: gitDir, from: commit, to: fetchedOid }).length > 0;
-          } catch (error) {
-            return report(1, `Root update unavailable: ${reasonOf(error)}`);
+        try {
+          gitDir ??= read('rev-parse', '--absolute-git-dir');
+          for (const [address, commit] of pins) {
+            if (contractChanges({ cwd: gitDir, from: commit, to: fetchedOid }).length) return pinHold(address);
           }
-          if (changed) return pinHold(address);
+          localChanges ??= contractChanges({ cwd: gitDir, from: localOid, to: fetchedOid });
+          if (!localChanges.length) return undefined;
+          if (unpinned) return pinHold(unpinned);
+          lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform } });
+          if (lane.readiness()) return hold('a delivery readiness record must drain before a shared contract changes.');
+          if (lane.watcher()) return hold('a merge-watch record must drain before a shared contract changes.');
+          if (localChanges.includes(DELIVERY_LANE_CONTRACT) && lane.receipt()) {
+            return hold('a retained delivery receipt must settle before the delivery-lane contract changes; this goes to the owner.');
+          }
+          return undefined;
+        } catch (error) {
+          return report(1, `Root update unavailable: ${reasonOf(error)}`);
         }
-        return unpinned && pinChanges() ? pinHold(unpinned) : undefined;
       };
       const initialHold = drainHold({ ...initial, unpinned: initial.unpinned ?? projectRetained });
       if (initialHold !== undefined) return initialHold;
@@ -3897,41 +3904,52 @@ function deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresen
     prepareReceiptDirectory, waitLogPath, readReceiptSnapshot, readReceipt, watchStatus };
 }
 
+// The delivery lane of the repository `git` reads, verified by one provider read of the origin's identity, with
+// presence checks for the records a shared contract change must wait on.
+/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, state?: DeliveryState }} options */
+function deliveryLaneRecords({ git, gh, state }) {
+  const storage = deliveryStorage(state ?? {});
+  const inventory = parseWorktreeList(git(['worktree', 'list', '--porcelain', '-z']), storage.platform);
+  if (!inventory) throw deliveryError('the Git worktree inventory could not be verified.');
+  if (storage.platform === 'win32') for (const entry of inventory) entry.path = normalize(entry.path);
+  const origin = readOrigin({ git });
+  const slug = deliveryOriginSlug(origin);
+  if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
+  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined });
+  const context = deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresenceOnly: true });
+  return { storage, repo, context,
+    readiness: () => context.lane(false) && entryAt(context.readyPath) !== undefined,
+    watcher: () => context.watchStatus(repo) !== undefined,
+    receipt: () => context.checkReceiptDirectory() && entryAt(context.receiptPath) !== undefined };
+}
+
 /**
  * @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, log: (line: string) => void, state?: DeliveryState }} options
  * @param {() => number} apply
  */
 export async function withDeliveryReceiptForUpdate({ git, gh, log, state }, apply) {
-  const storage = deliveryStorage(state ?? {});
+  const { storage, repo, context: records, readiness, watcher, receipt } = deliveryLaneRecords({ git, gh, state });
   const { platform, readProcessStart, signalProcess } = storage;
-  const inventory = parseWorktreeList(git(['worktree', 'list', '--porcelain', '-z']), platform);
-  if (!inventory) throw deliveryError('the Git worktree inventory could not be verified.');
-  if (platform === 'win32') for (const entry of inventory) entry.path = normalize(entry.path);
-  const origin = readOrigin({ git });
-  const slug = deliveryOriginSlug(origin);
-  if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
-  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined });
-  const context = { ...deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresenceOnly: true }), output: { log }, pinned: false,
-    readProcessStart, signalProcess, watchStateDir: storage.watchStateDir };
+  const context = { ...records, output: { log }, pinned: false, readProcessStart, signalProcess, watchStateDir: storage.watchStateDir };
   const requireNoReadiness = () => {
-    if (context.lane(false) && entryAt(context.readyPath)) {
+    if (readiness()) {
       throw deliveryError('a delivery readiness record still exists. Finish the reservation on its delivery host before updating.');
     }
   };
   const watcherRefusal = () => deliveryError('the merge-watch record could not be confirmed absent. Finish its cleanup on the original watch host before updating.');
   const requireNoWatcher = () => {
-    let status;
+    let present;
     try {
-      status = context.watchStatus(repo);
+      present = watcher();
     } catch {
       throw watcherRefusal();
     }
-    if (status !== undefined) throw watcherRefusal();
+    if (present) throw watcherRefusal();
   };
 
   if (platform !== 'linux' && platform !== 'win32') {
     requireNoReadiness();
-    if (context.checkReceiptDirectory() && entryAt(context.receiptPath)) {
+    if (receipt()) {
       throw deliveryError('a delivery receipt still exists. Run the update on the original delivery host with its original account and state directory.');
     }
     requireNoWatcher();

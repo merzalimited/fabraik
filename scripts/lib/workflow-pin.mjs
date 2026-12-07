@@ -23,8 +23,10 @@ const SETTINGS = '.claude/settings.json';
 const STORE = 'fabraik-workflow';
 // A full object ID in either object format, sha1 or sha256.
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+// The shared contract whose change a retained delivery receipt holds for the owner.
+export const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 // The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
-const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', 'scripts/lib/delivery-lane-contract.test.mjs'];
+const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', DELIVERY_LANE_CONTRACT];
 
 /**
  * @param {string} cwd
