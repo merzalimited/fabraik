@@ -44,7 +44,7 @@ export const JOB_EVIDENCE_USAGE =
   '                                     [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]\n' +
   '                                     [--format text|json]';
 
-// The healthy drift line scripts/lib/fabraik-check.mjs prints; that module is distribution-only, so it is not imported.
+// The healthy drift line `fabraik check` prints; its module ships only in the distribution, so it is not imported.
 const HEALTHY_DRIFT = 'drift: healthy; no action needed';
 const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ATTEMPT_NAME_RE = /^[\w][\w.-]*$/;
