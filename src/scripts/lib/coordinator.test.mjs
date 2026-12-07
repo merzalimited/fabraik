@@ -8409,6 +8409,55 @@ test('ANTI-REGRESSION: follow-main holds a contract change while a delivery reco
   }, reports.join('\n'));
 });
 
+// new behaviour: a root update that changes a shared contract takes the lane's delivery lock first, so a delivery that
+// holds it keeps the root where it is
+test('ANTI-REGRESSION: follow-main never advances a contract change while the delivery lock is held', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const followMain = Reflect.get(coordinator, 'followMain');
+  const root = workflowRepository(t);
+  pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+  const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  writeFileSync(join(root, 'scripts/lib/workflow-pin.mjs'), '// pin v2\n');
+  pinGit(root, 'commit', '-am', 'Change the workflow pin');
+  const fetchedOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetchedOid);
+  const world = deliveryWorld(t);
+  const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
+  const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+  const gh = (args) => {
+    assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', DELIVERY_ORIGIN]);
+    return JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } });
+  };
+  const delivery = { gh,
+    deliveryState: { platform: 'linux', accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } };
+  const reports = [];
+  // Follows main from local main and returns the exit code and which commit root main is left on.
+  const observe = async (row) => {
+    pinGit(root, 'reset', '--hard', localOid);
+    const lines = [];
+    const code = await followMain({ root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git, ...delivery,
+      print: (line) => lines.push(line), platform: 'linux', localOid, fetchedOid });
+    reports.push(`${row}: ${lines.join(' ')}`);
+    const main = pinGit(root, 'rev-parse', 'refs/heads/main');
+    return { code, tip: main === fetchedOid ? 'fetched' : main === localOid ? 'local' : main };
+  };
+  const lane = join(world.lockRoot, DELIVERY_LOCK_LEAF);
+  mkdirSync(lane, { mode: 0o700 });
+  const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
+  assert.ok(lock, 'the test holds the lane delivery lock');
+  let held;
+  try {
+    held = await observe('held');
+  } finally {
+    lock.release();
+  }
+  const released = await observe('released');
+  assert.deepStrictEqual({ held, released }, {
+    held: { code: 1, tip: 'local' },
+    released: { code: 0, tip: 'fetched' },
+  }, reports.join('\n'));
+});
+
 test('ANTI-REGRESSION: waking the coordinator makes no tracker request', (t) => {
   if (NO_EXTENSIONLESS_FAKES) return t.skip(NO_EXTENSIONLESS_FAKES);
   const { calls, run } = wireFixture(t, { listing: (name, root) => ({ spaces: [{ ...space('spproject1', name, [], null, root), tabs: [{ id: 'tbc', name: 'Coordinator', terminals: [{ terminal: 't9' }] }] }] }),
