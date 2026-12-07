@@ -371,9 +371,9 @@ test('workflow pin: keeps the canonical copy when the staged copy fails verifica
 });
 
 test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the canonical path', { skip: OFF_LINUX }, (t) => {
-  // Each row repairs a fresh fixture once, then repairs again while chosen renames, or the staging cleanup, fail; the
-  // oracle is the store on disk.
-  const attempt = (failRestore, failCleanup = false) => {
+  // Each row repairs a fresh fixture once, then repairs again while chosen renames, the staging cleanup, or the check that
+  // the staging copy exists fail; the oracle is the store on disk.
+  const attempt = (failRestore, failCleanup = false, failStagingCheck = false) => {
     const cwd = repository(t);
     const commitId = literalCommit(cwd);
     const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
@@ -395,6 +395,13 @@ test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the
         return remove(path, options);
       });
       syncBuiltinESMExports();
+      // Once the install has failed, the staging copy's own metadata cannot be read.
+      const stat = fs.lstatSync;
+      const metadata = t.mock.method(fs, 'lstatSync', (path, options) => {
+        if (failStagingCheck && mocked.mock.callCount() > 0 && /\.staging-[^/]*$/.test(String(path))) throw Object.assign(new Error(`EIO: ${path}`), { code: 'EIO' });
+        return stat(path, options);
+      });
+      syncBuiltinESMExports();
       let message;
       try {
         pin.repairWorkflowSnapshot({ cwd, commit: commitId });
@@ -403,6 +410,7 @@ test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the
       } finally {
         mocked.mock.restore();
         cleanup.mock.restore();
+        metadata.mock.restore();
         syncBuiltinESMExports();
       }
       return {
@@ -417,11 +425,14 @@ test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the
     }
   };
 
-  assert.deepStrictEqual({ installFails: attempt(false), installAndRestoreFail: attempt(true), installAndCleanupFail: attempt(false, true) }, {
+  assert.deepStrictEqual({ installFails: attempt(false), installAndRestoreFail: attempt(true), installAndCleanupFail: attempt(false, true),
+    installAndStagingCheckFail: attempt(false, false, true) }, {
     installFails: { store: ['<commit>'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
     installAndRestoreFail: { store: ['<commit>.damaged-1'], canonicalIsTheSameCopy: false, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: true },
     // A staging copy that cannot be removed stays behind, but never in place of the restored copy or the install's error.
     installAndCleanupFail: { store: ['<commit>', '<commit>.staging'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
+    // A staging copy whose existence cannot be checked is left alone, and the install's error is still the one thrown.
+    installAndStagingCheckFail: { store: ['<commit>', '<commit>.staging'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
   });
 });
 

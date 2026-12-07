@@ -327,7 +327,7 @@ that the cleanup state is unknown and why. A later verified wake sweeps again.
 ### Root check
 
 Run [Update local main](../../closeout/references/update-local-main.md) for the root in this order: the verified
-executable (its step 5), `node scripts/coordinator.mjs sweep` on its own authorisation, its step 2 holds and step 3 activation check,
+executable (its step 5), `node scripts/coordinator.mjs sweep` (a separate verifier runs it by its absolute path from the integration root) on its own authorisation, its step 2 holds and step 3 activation check,
 `follow-main`. A merge notice uses that wake's check. If it is held or fails, continue work selection where that
 procedure provides a verified checkout at the fetched target.
 

@@ -3089,8 +3089,15 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           return report(1, `Root update unavailable: ${reasonOf(error)}`);
         }
       };
+      // An unreadable workflow claim of a project job leaves the drain unreadable, which no job's hold may hide.
+      const projectInvalid = (activities) => {
+        const unreadable = activities.find(({ invalid }) => invalid);
+        return unreadable && report(1, `Root update unavailable: ${unreadable.invalid}.`);
+      };
       // The first project job that holds this root in `activities`, aligned with `projects`, reported, or undefined.
       const projectHold = (activities) => {
+        const invalid = projectInvalid(activities);
+        if (invalid !== undefined) return invalid;
         for (const [index, project] of projects.entries()) {
           if (activities[index].held) return holdProject(project.name, activities[index].held);
         }
@@ -3125,6 +3132,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       if (localOid === fetchedOid) return report(0, `Root already current at ${localOid}.`);
       // An unreadable workflow claim leaves the drain unreadable, which no job's hold may hide.
       if (initial.invalid) return drainHold(initial);
+      const initialInvalid = projectInvalid(projects.map(({ activity }) => activity));
+      if (initialInvalid !== undefined) return initialInvalid;
       if (initial.held) return holdJob(initial.held);
       const initialSettlement = settlementHold(initial.settling);
       if (initialSettlement !== undefined) return initialSettlement;

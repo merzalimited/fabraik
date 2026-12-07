@@ -350,10 +350,12 @@ export function repairWorkflowSnapshot({ cwd, commit }) {
         stranded = `; the previous copy stays at ${kept} (${/** @type {Error} */ (restoreError).message})`;
       }
     }
-    if (staging !== undefined && occupied(staging)) {
+    if (staging !== undefined) {
       try {
-        setWritable(staging, true);
-        rmSync(staging, { recursive: true, force: true });
+        if (occupied(staging)) {
+          setWritable(staging, true);
+          rmSync(staging, { recursive: true, force: true });
+        }
       } catch (cleanupError) {
         stranded += `; the staging copy stays at ${staging} (${/** @type {Error} */ (cleanupError).message})`;
       }

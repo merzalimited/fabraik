@@ -2482,13 +2482,13 @@ const fixtureHolders = (pid) => ({ code: 0, stdout: JSON.stringify({ holders: [{
  * and card 9's, where the job works; `processesAt` 'root'
  * puts the job's processes at the root, and 'leaderAtRoot' only the terminal's own process; `foreground` 'child' runs the
  * tool command in its own foreground group, which Herdr then reports as the foreground; `record` 'label-only' keeps a restored shell's argv; `mark` 'outside' names a
- * copy of the snapshot outside the store in both the argv mark and the process environment; `environ` 'other-root'
+ * copy of the snapshot outside the store in both the argv mark and the process environment, and 'no-commit' a mark that names no commit; `environ` 'other-root'
  * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
  * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
  * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only', mark?: 'store' | 'outside', environ?: 'mark' | 'other-root', wait?: 'timer' | 'work', home?: boolean }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only', mark?: 'store' | 'outside' | 'no-commit', environ?: 'mark' | 'other-root', wait?: 'timer' | 'work', home?: boolean }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
   processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false } = {}) {
@@ -2525,6 +2525,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     markRoot = join(scratch, 'copy', pin);
     cpSync(pinnedRoot(root, pin), markRoot, { recursive: true });
   }
+  if (mark === 'no-commit') markRoot = '/not/a/commit';
   const environRoot = environ === 'other-root' ? pinnedRoot(join(scratch, 'other'), pin) : markRoot;
   const homeRoot = home ? committedRoot(join(scratch, 'home')) : undefined;
   const coordinatorFolder = homeRoot ?? root;
@@ -11057,6 +11058,10 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { code, line, tip } = await settledJobFollow(t, { home: true });
   assert.deepStrictEqual({ code, tip }, { code: 0, tip: 'fetched' }, line);
+  // A live enrolled-project job whose workflow mark names no commit leaves the home root unreadable, which no hold hides.
+  const damaged = await settledJobFollow(t, { home: true, mark: 'no-commit' });
+  assert.deepStrictEqual({ code: damaged.code, line: damaged.line, tip: damaged.tip }, { code: 1, tip: 'local',
+    line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' }, damaged.line);
 });
 
 // new behaviour: an incoming change to the home's project list or its coordinator contract waits for every project's jobs
