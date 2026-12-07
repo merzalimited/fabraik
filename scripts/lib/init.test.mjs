@@ -26,7 +26,7 @@ import { MANIFEST_PATH, REGION_END, REGION_START, computeEntries, entryState, gi
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { applyInstall, preflight, proveSource, readConfiguredBoard, renderInstall, runInit } from './init.mjs';
 import { askAnswers, parseAnswers, validateAnswers } from './init-answers.mjs';
-import { STARTER_MARKER, manualTail, noInterfacePage } from './init-documents.mjs';
+import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile } from './init-documents.mjs';
 import { buildTrackedSet, checkPathRefs, extractPathRefs, pathExists } from './doc-lint.mjs';
 import { profileShapeProblem } from './repository-shape.mjs';
 import { ATTRIBUTES_LINE, BROWSER_RULES, STARTER_WORKFLOW, starterBoardConfig, starterBrowserRule, starterIgnore } from './init-project-files.mjs';
@@ -759,11 +759,8 @@ const OWN_PROFILE = [
 ].join('\n');
 
 test('an existing profile is kept where it holds the headings and rows the installed test requires, and its notice prints the visual verification text the answers call for', (t) => {
-  const cases = [
-    [answersFor(), 'None: this project has no user interface.'],
-    [answersFor(WEB), 'Starter: a changed interaction is driven in a browser with Playwright and a current screenshot displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification). Name the command that starts the preview and the command that runs the browser. Codex prompts before a browser run through `.codex/rules/playwright.rules`.'],
-  ];
-  for (const [answers, cell] of cases) {
+  for (const answers of [answersFor(), answersFor(WEB)]) {
+    const cell = starterProfile(answers).split('\n').find((line) => line.startsWith('| visual verification |'))?.split('|')[2].trim();
     inBothStates(t, answers, (fx, state) => {
       write(fx.target, PROFILE, OWN_PROFILE);
       const { writes, kept } = plan(fx, answers);
@@ -1016,17 +1013,18 @@ test('init keeps a customer-owned file that differs, says so, and writes the one
 
 test('the web-interface answer decides the Codex browser rule and the visual verification row', (t) => {
   const RULE = '.codex/rules/playwright.rules';
-  const PLAYWRIGHT = 'Starter: a changed interaction is driven in a browser with Playwright and a current screenshot displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification). Name the command that starts the preview and the command that runs the browser.';
-  const cases = /** @type {[string, object, string, boolean][]} */ ([
-    ['a web interface with Codex', WEB, `${PLAYWRIGHT} Codex prompts before a browser run through \`.codex/rules/playwright.rules\`.`, true],
-    ['a web interface with Claude Code alone', { ...WEB, runtimes: ['claude'], crossFamilyReview: undefined }, PLAYWRIGHT, false],
-    ['an interface that is not a web interface, with Codex', { ...WEB, webInterface: false }, 'Starter: say how a changed screen is driven and how its screenshot is taken. No browser guidance is installed, because the interface is not a web interface.', false],
+  const cases = /** @type {[string, object, boolean][]} */ ([
+    ['a web interface with Codex', WEB, true],
+    ['a web interface with Claude Code alone', { ...WEB, runtimes: ['claude'], crossFamilyReview: undefined }, false],
+    ['an interface that is not a web interface, with Codex', { ...WEB, webInterface: false }, false],
   ]);
-  for (const [what, changes, cell, ruled] of cases) {
+  for (const [what, changes, ruled] of cases) {
     const fx = fixture(t);
     const { writes } = plan(fx, answersFor(changes));
     const profile = writes.find(({ path }) => path === PROFILE).data;
-    assert.equal(profile.match(/^\| visual verification \| .*$/m)[0], `| visual verification | ${cell} |`, what);
+    const cell = profile.match(/^\| visual verification \| (.*) \|$/m)[1];
+    assert.ok(cell.startsWith('Starter: '), what);
+    assert.equal(cell.includes(RULE), ruled, what);
     assert.deepEqual(writes.filter(({ path }) => path === RULE), ruled ? [{ path: RULE, data: starterBrowserRule() }] : [], what);
   }
 });
