@@ -2388,7 +2388,7 @@ const epochHex = now.getTime().toString(16).padStart(12, '0');
 const nativeId = () => epochHex.slice(0, 8) + '-' + epochHex.slice(8) + '-7000-8000-' + randomBytes(6).toString('hex');
 const [threadId, childId, turnId] = [nativeId(), nativeId(), nativeId()];
 const pad = (part) => String(part).padStart(2, '0');
-const day = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())];
+const day = [String(now.getFullYear()), pad(now.getMonth() + 1), pad(now.getDate())];
 const second = day.join('-') + 'T' + [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join('-');
 const sessionDir = path.join(process.env.CODEX_HOME, 'sessions', ...day);
 fs.mkdirSync(sessionDir, { recursive: true });
@@ -2511,7 +2511,10 @@ try {
     assert.equal(launches.length, 1, `${seat} must launch with its committed charter\n${pair.output}`);
     const [{ args, direct }] = launches;
     const missing = [['-s', 'read-only'], ['--ask-for-approval', 'never'], ['--disable', 'apps'], ['--disable', 'plugins'],
-      ['--disable', 'memories']].filter(([flag, value]) => !pairOf(args, flag, value));
+      ['--disable', 'memories'], ['-c', 'shell_environment_policy.inherit="none"'], ['-c', 'agents.max_depth=1'],
+      ['-c', 'agents.max_concurrent_threads_per_session=1'],
+      ['-c', 'features.multi_agent_v2={enabled=true,max_concurrent_threads_per_session=2}']]
+      .filter(([flag, value]) => !pairOf(args, flag, value));
     assert.deepEqual({ missing, exec: args.includes('exec'), named: args.includes('-m'), direct },
       { missing: [], exec: true, named: false, direct: '1' }, `${seat} launch flags: ${JSON.stringify(args)}`);
     const sqliteArgs = args.filter((arg, index) => args[index - 1] === '-c' && arg.startsWith('sqlite_home='));
