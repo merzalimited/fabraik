@@ -906,7 +906,7 @@ test('subprocess wire proof: a declared release-update check receipt converges a
   const { dir, head } = makeGitFixture('release-check');
   mkdirSync(join(dir, '.claude', 'worklog'), { recursive: true });
   const worklogPath = join(dir, '.claude', 'worklog', 'job_1203.md');
-  const writeCheck = (target) => writeFileSync(worklogPath, `${makeReceipt({ label: 'fabraik check', command: ['node', '/dist/scripts/fabraik.mjs', 'check', '--target', target], outcome: 'exit 1', head })}\n`);
+  const writeCheck = (target, receiptHead = head) => writeFileSync(worklogPath, `${makeReceipt({ label: 'fabraik check', command: ['node', '/dist/scripts/fabraik.mjs', 'check', '--target', target], outcome: 'exit 1', head: receiptHead })}\n`);
   const declaration = JSON.stringify({ receipt: 1, drift: 'drift: healthy; no action needed' });
   const declared = (args) => runCli(dir, ['--no-checks', '--release-check', declaration, ...args]);
   writeCheck('.');
@@ -915,8 +915,18 @@ test('subprocess wire proof: a declared release-update check receipt converges a
   assert.equal(undeclared.status, EXIT_OWED, undeclared.stderr);
   assert.match(undeclared.stdout, /unresolved failure \(fabraik check\)/);
 
+  mkdirSync(join(scratch, 'other-target'), { recursive: true });
   writeCheck(join(scratch, 'other-target'));
   assert.equal(declared(['--checks-only']).status, EXIT_OWED);
+  writeCheck('.');
+
+  writeCheck('.', 'f'.repeat(40));
+  const stale = declared(['--checks-only']);
+  assert.equal(stale.status, EXIT_OWED, stale.stdout + stale.stderr);
+  assert.ok(stale.stdout.split('\n').includes('unmatched release check: line 1 is no accepted fabraik check receipt at the current clean head'), stale.stdout);
+  const staleRender = declared(['--render-evidence', '--publish-receipt', '1']);
+  assert.equal(staleRender.status, EXIT_OWED, staleRender.stdout + staleRender.stderr);
+  assert.match(staleRender.stderr, /unmatched release check: line 1/);
   writeCheck('.');
 
   const wrongDrift = runCli(dir, ['--checks-only', '--no-checks', '--release-check', JSON.stringify({ receipt: 1, drift: 'drift: 1 finding' })]);
