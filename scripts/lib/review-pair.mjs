@@ -73,26 +73,29 @@ const ANTIGRAVITY_READ_COMMANDS = Object.freeze([
 ]);
 
 /**
- * Session-only permission policy for Antigravity reviews: allows read-only git inspection
- * commands and denies file-write/edit tools, external URL/MCP actuation and file reads of the peer folder.
+ * Session-only permission policy for Antigravity reviews: allows read-only git inspection commands and a read-only
+ * mount of the git common directory, which sandboxed git needs in a linked worktree, and denies file-write/edit
+ * tools, external URL/MCP actuation and file reads of the peer folder.
  * Known limit: sandboxed shell commands still have workspace access; this policy bounds Antigravity's
  * direct file/MCP/URL tools and unsandboxed command allowlist.
+ * @param {string} gitCommonDir
  * @param {string} [peerDir]
  */
-export function antigravitySettings(peerDir) {
+function antigravitySettings(gitCommonDir, peerDir) {
   const deny = ['write_file(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)'];
   if (peerDir) deny.splice(1, 0, `read_file(${peerDir})`);
-  return { permissions: { allow: [...ANTIGRAVITY_READ_COMMANDS], deny } };
+  return { permissions: { allow: [...ANTIGRAVITY_READ_COMMANDS, `read_file(${gitCommonDir})`], deny } };
 }
 
 /**
- * Antigravity (`agy`) argv for a sandboxed, non-interactive review with tool-level write/peer denies.
- * @param {{ model: string, prompt: string, peerDir?: string }} input
+ * Antigravity (`agy`) argv for a sandboxed, non-interactive review with tool-level write/peer denies and a
+ * read-only mount of the git common directory.
+ * @param {{ model: string, prompt: string, gitCommonDir: string, peerDir?: string }} input
  */
-export function antigravityArgs({ model, prompt, peerDir }) {
+export function antigravityArgs({ model, prompt, gitCommonDir, peerDir }) {
   return [
     '--model', model, '--sandbox', '--disable-slash-commands',
-    '--settings', JSON.stringify(antigravitySettings(peerDir)),
+    '--settings', JSON.stringify(antigravitySettings(gitCommonDir, peerDir)),
     '--output-format', 'stream-json', '-p', prompt,
   ];
 }
@@ -739,6 +742,31 @@ function verifyDirectHookTrustArgs(args, root, parse) {
 }
 
 /**
+ * The physical git common directory of `cwd`. Only the line terminator is removed, because the path becomes a read
+ * grant and a trailing space belongs to it.
+ * @param {string} cwd
+ */
+function gitCommonDirectory(cwd) {
+  return longRealpath(boundedRead('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd }).toString().replace(/\r?\n$/, ''));
+}
+
+/**
+ * The git common directory an Antigravity launch may read. Refuses one that cannot be read, and one containing `*`,
+ * which an Antigravity read rule treats as a wildcard that would widen the grant to every file.
+ * @param {string} cwd
+ */
+function antigravityGitCommonDir(cwd) {
+  let dir;
+  try {
+    dir = gitCommonDirectory(cwd);
+  } catch {
+    throw new Error('the git common directory cannot be read for the Antigravity read-only rule');
+  }
+  if (dir.includes('*')) throw new Error(`the git common directory ${dir} contains *, which an Antigravity read rule treats as a wildcard`);
+  return dir;
+}
+
+/**
  * The integration root of the one worktree registered on `job/<issue>`, which must be `cwd` itself. Windows Git lists
  * forward-slash paths, so each listed path is compared through its long resolution.
  * @param {string} cwd @param {string} issue
@@ -750,7 +778,7 @@ async function registeredJobCheckout(cwd, issue) {
   const jobs = inventory?.filter((record) => record.branch === `refs/heads/job/${issue}`);
   const root = listedRoot && longRealpath(listedRoot);
   if (!root || longRealpath(cwd) !== cwd || root === cwd || jobs?.length !== 1 || longRealpath(jobs[0].path) !== cwd) throw new Error();
-  const gitCommon = longRealpath(boundedRead('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd }).toString().trimEnd());
+  const gitCommon = gitCommonDirectory(cwd);
   if (gitCommon !== join(root, '.git')) throw new Error();
   return { root, listedRoot, gitCommon };
 }
@@ -1217,7 +1245,7 @@ function saveDirectExecReview(exit, seatDir, attempt) {
 /** @typedef {NonNullable<Awaited<ReturnType<typeof prepareDirectExec>>['context']>} DirectExecContext */
 
 // Starts one launcher, or a prepared `direct-exec` reviewer, and returns the promise of its exit; nothing is awaited here.
-function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd,
+function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd, gitCommonDir,
   expectedDispatch = /** @type {string | undefined} */ (undefined),
   requested = /** @type {ReturnType<typeof seatSettings> | null | undefined} */ (undefined),
   direct = /** @type {DirectExecContext | null} */ (null) }) {
@@ -1229,7 +1257,7 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
   const isWindows = process.platform === 'win32';
   const promptOnStdin = runtime === 'codex' || (isWindows && runtime === 'claude');
   const args = direct ? [...direct.flags, 'exec', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath, '-C', direct.cwd, '-']
-    : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, peerDir })
+    : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, gitCommonDir, peerDir })
       : runtime === 'claude' ? claudeArgs({ seat, prompt: promptOnStdin ? undefined : promptText })
         : launchArgs({ ...settings, resultPath });
   const fds = [
@@ -1394,6 +1422,7 @@ export async function main(args = process.argv.slice(2), {
 
     const base = git(cwd, 'merge-base', 'origin/main', 'HEAD');
     const head = git(cwd, 'rev-parse', 'HEAD');
+    const gitCommonDir = launchers.some(({ runtime }) => runtime === 'antigravity') ? antigravityGitCommonDir(cwd) : null;
     let parent = physicalCwd;
     for (const component of relative(physicalCwd, dirname(outDir)).split(sep)) {
       parent = join(parent, component);
@@ -1479,7 +1508,7 @@ export async function main(args = process.argv.slice(2), {
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext
       ? launchDirect(entry, entry.directContext, options.attempt, { 'card.md': card, 'plan.md': planText, 'settled.md': settledText })
-      : launch({ ...entry, outDir, cwd, direct: entry.execContext }))));
+      : launch({ ...entry, outDir, cwd, gitCommonDir, direct: entry.execContext }))));
 
     let allValid = true;
     for (const exit of exits) {
