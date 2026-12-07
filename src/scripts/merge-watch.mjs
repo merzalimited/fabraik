@@ -9,6 +9,8 @@
 // number; 1 for foreign or unreadable provenance, multiple pull requests, or a failed read.
 // Herdr delivery also supports --hold-delivery, --delivery-ready, --delivery-pr and --held-delivery; a held delivery's
 // watch exits 0 once the pull request is open at its armed head with every required check passed or skipped.
+// --delivery-route is read-only and exits 0 only after printing queue or reserved; it prints hold, with its fixed reason on
+// the error stream, when the route cannot be confirmed.
 // Native queue submit, status and withdrawal exit 0 on confirmation. Exit 74 means unknown, 75 means pending,
 // and 3 means the Herdr add-on is off.
 // A coordinated Claude job's run from its workflow version, FABRAIK_WORKFLOW_ROOT, exits 1 before any dispatch unless that
@@ -49,6 +51,7 @@ function deliveryForm(args) {
     }
   }
   if (command === '--hold-delivery' && args.length === 1) return { mode: /** @type {const} */ ('hold') };
+  if (command === '--delivery-route' && args.length === 1) return { mode: /** @type {const} */ ('route') };
   if (command === '--delivery-ready' && args.length === 2 && positiveInteger(target) && Number(target) <= 590) {
     return { mode: /** @type {const} */ ('ready'), seconds: Number(target) };
   }
@@ -165,6 +168,10 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
       output.log(error instanceof Error ? error.message : String(error));
       return 1;
     }
+  }
+  if (args[0] === '--delivery-route') {
+    output.error('usage: node scripts/merge-watch.mjs --delivery-route');
+    return 2;
   }
   const queueUsage = {
     '--queue-submit': '',

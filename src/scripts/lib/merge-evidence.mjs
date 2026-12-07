@@ -194,7 +194,7 @@ const UNNAMED_RULE_TYPES = new Set(['workflows', 'code_scanning']);
 const BUCKETS = new Set(['pass', 'fail', 'pending', 'skipping', 'cancel']);
 
 const branchArgs = (baseRefName) => ['api', `repos/{owner}/{repo}/branches/${baseRefName}`];
-const rulesArgs = (baseRefName) => ['api', '--paginate', '--slurp', `repos/{owner}/{repo}/rules/branches/${baseRefName}`];
+export const rulesArgs = (baseRefName) => ['api', '--paginate', '--slurp', `repos/{owner}/{repo}/rules/branches/${baseRefName}`];
 
 function classicRequired(branchReply) {
   const branch = JSON.parse(branchReply);
@@ -209,7 +209,7 @@ function classicRequired(branchReply) {
   return classic;
 }
 
-function ruledRequired(rulesReply) {
+export function ruledRequired(rulesReply) {
   const pages = JSON.parse(rulesReply);
   if (!Array.isArray(pages) || pages.length === 0 || !pages.every(Array.isArray)) {
     throw new Error(`unreadable required set: rules ${JSON.stringify(pages)}`);
