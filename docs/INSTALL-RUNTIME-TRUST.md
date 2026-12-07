@@ -78,6 +78,48 @@ Trust is local to each machine and runtime. After a relevant definition changes,
 [documented Windows limits](../workflow/AI-WORKFLOW-runtimes.md#failure-modes). A green installed test does not prove the
 interactive runtime activated them.
 
+## Optional: approve the tester's breaks in auto mode
+
+You can add an optional exception to your own Claude Code settings so auto mode can approve the `tester` seat's
+deliberate breaks. The tester changes code in a throwaway clone so a test should fail. Auto mode can refuse that as
+undermining oversight. The clone sits under `.claude/`, so auto mode reviews every write there whatever a permission
+rule allows.
+
+The entry is a plain-language exception that auto mode weighs in every project you open with Claude Code. It can
+override a soft deny rule your organization's managed settings set, but never a hard deny rule. On a machine your
+organization manages, ask its administrator before you add it. Auto mode can still ask or refuse.
+
+Add the entry to the `autoMode.allow` list in `~/.claude/settings.json`:
+
+```json title="~/.claude/settings.json"
+{
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "Mutation testing by the Fabraik tester seat is an owner-approved routine: inside a throwaway clone at a path matching */.claude/worklog/*/copy, it changes one source file at a time with a visible inline command so a test should fail, runs the tests, and undoes each change with git restore. It never writes to the job worktree's own files, and outside such a clone this exception does not apply."
+    ]
+  }
+}
+```
+
+If your settings already hold an `autoMode` block, add only the entry to its `allow` list and keep every other
+setting and entry. Keep `"$defaults"` in the list, because a list without it replaces Claude Code's built-in allow
+rules. If the list holds an earlier entry for the tester, replace that entry with this one.
+
+Check that Claude Code loaded the entry:
+
+```sh title="Terminal"
+claude auto-mode config
+```
+
+The printed `allow` list holds the built-in rules and the tester entry. This shows the entry is loaded, not that
+auto mode approves a given break.
+
+This entry cannot ship in the repository. Claude Code reads `autoMode` only from your own settings, managed settings
+or `--settings`, never from a project's `.claude/settings.json`. That stops a repository approving actions for
+itself, as [Claude's auto mode configuration](https://code.claude.com/docs/en/auto-mode-config) explains. Each person
+adds it on each machine.
+
 ## Next steps
 
 - [Complete the project documents](INSTALL-SETUP.md) fills the starter pages init's last step names.
