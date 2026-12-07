@@ -94,6 +94,32 @@ test('review pair: a relay with the completion line, a JSON object with a nonbla
   assert.equal(prose.threadId, null);
 });
 
+// new behaviour: the launcher's exact report of a missing role parameter gets a runner cause.
+test('review pair: a relay reporting that spawn_agent has no role parameter is invalid with that exact cause', () => {
+  const report = 'Named Codex seat failed: reviewer: spawn_agent has no role parameter';
+  const events = `${started('th-1')}\n${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: report } })}\n`;
+  const result = validateRelay({ seat: 'reviewer', exitCode: 0, review: `${report}\n`, events });
+  assert.equal(result.valid, false);
+  assert.equal(result.cause,
+    'the runtime\'s spawn_agent has no role parameter, so the launcher cannot start the seat in its role');
+});
+
+// new behaviour: the launcher checks for the role parameter before it starts a child.
+test('review pair: the launcher prompt says to check spawn_agent for a role parameter and start no child without one', () => {
+  const prompt = buildPrompt({
+    seat: 'reviewer',
+    issue: 1190,
+    base: '1111111111111111111111111111111111111111',
+    head: '2222222222222222222222222222222222222222',
+    outDir: '/w/out',
+    peerDir: '/w/out/supplemental',
+    plan: '/w/plan.md',
+    pending: 'full suite and security-reviewer',
+  });
+  assert.ok(prompt.includes('Before starting the child, check that `spawn_agent` exposes a role parameter (`agent_type`); '
+    + 'where it does not, start no child and reply `Named Codex seat failed: reviewer: spawn_agent has no role parameter`.'));
+});
+
 test('review pair: a JSON verdict holding a nested object is relay-valid', () => {
   const review = `${JSON.stringify({ findings: [{ ...{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }, where: { file: 'a.txt', line: 2 } }], dismissed: [], failure_trace: 'trace' })}\n${DONE}\n`;
   const nested = validateRelay({ seat: 'reviewer', exitCode: 0, review, events: receipt('reviewer') });
@@ -237,6 +263,13 @@ if (!process.env.FAKE_SOLO && !waitFor(peer + '.started')) finish(9);
 if (seat === 'primary' && process.env.FAKE_PRIMARY_LAST && !waitFor('supplemental.exited')) finish(9);
 const name = seat === 'primary' ? 'reviewer' : 'reviewer-supplemental';
 const agentPath = '/root/' + taskName;
+if (process.env.FAKE_ROLELESS === seat) {
+  const rolelessReport = 'Named Codex seat failed: ' + name + ': spawn_agent has no role parameter';
+  fs.writeFileSync(result, rolelessReport + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: launcherThreadId }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: rolelessReport } }) + '\\n');
+  finish(0);
+}
 const body = JSON.stringify({ findings: [], dismissed: [], failure_trace: 'traced ' + seat });
 const final = process.env.FAKE_BAD === seat ? body : body + '\\n\\nreview delivered in full';
 fs.writeFileSync(result, final + '\\n');
@@ -1413,6 +1446,20 @@ test('review pair command: Codex launcher failure keeps its private diagnostic p
   assert.match(outcome.cause ?? '', /Named Codex seat failed \(see private launcher events\)/);
   assert.ok(!(JSON.stringify(outcome) + result.stdout + result.stderr).includes(PRIVATE_LAUNCHER_DIAGNOSTIC),
     'private diagnostic appeared in the outcome or command output');
+});
+
+// new behaviour: the launcher's exact report of a missing role parameter keeps the seat owed with a runner cause.
+test('review pair command: a Codex launcher reporting that spawn_agent has no role parameter leaves the seat owed with that exact cause', () => {
+  const fixture = makeFixture('roleless-launcher');
+  const result = runCommand(fixture, pairArgs(fixture, '--seats', 'primary'),
+    { FAKE_SOLO: '1', FAKE_ROLELESS: 'primary' });
+  const outcome = savedOutcome(fixture, 'primary');
+  assert.equal(result.status, 1);
+  assert.equal(outcome.exitCode, 0);
+  assert.equal(outcome.valid, false);
+  assert.equal(outcome.cause,
+    'the runtime\'s spawn_agent has no role parameter, so the launcher cannot start the seat in its role');
+  assert.equal(outcome.nativeVerification, 'not-run');
 });
 
 test('review pair command: a seat with no completion line exits 1 naming that seat after its peer exits', () => {
