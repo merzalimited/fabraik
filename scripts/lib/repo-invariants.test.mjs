@@ -475,9 +475,14 @@ test('ANTI-REGRESSION: home startup discloses external npm dependency sources', 
 });
 
 // The runtime trust guide is where an owner learns how far the tester's auto mode exception reaches before adding it.
-// Mutation: delete or reword any of the three disclosure sentences in docs/INSTALL-RUNTIME-TRUST.md and this goes red.
+// Mutation: delete or reword any of the three disclosure sentences in docs/INSTALL-RUNTIME-TRUST.md, or wrap the paragraph
+// holding them in an HTML comment, and this goes red.
+// Recurring cost: one read and parse of the runtime trust guide.
 test('ANTI-REGRESSION: the runtime trust guide discloses the tester auto mode exception\'s reach and managed precedence', () => {
-  const text = readFileSync('docs/INSTALL-RUNTIME-TRUST.md', 'utf8').replace(/\s+/g, ' ');
+  const tree = fromMarkdown(readFileSync('docs/INSTALL-RUNTIME-TRUST.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const inline = (node) => (node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
+  const paragraphs = (node) => (node.type === 'paragraph' ? [inline(node)] : (node.children ?? []).flatMap(paragraphs));
+  const text = paragraphs(tree).join(' ').replace(/\s+/g, ' ');
   assert.ok(
     text.includes('The entry is a plain-language exception that auto mode weighs in every project you open with Claude Code.'),
     'the guide must disclose that the entry applies in every project opened with Claude Code',
