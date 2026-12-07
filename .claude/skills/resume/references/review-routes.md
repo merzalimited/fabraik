@@ -61,7 +61,7 @@ with one fresh native context and the primary seat's configured settings. For a 
 After an evidenced Claude Code primary outage on a Codex-built job, use the [Antigravity Claude
 fallback](#antigravity-claude-fallback) where eligible, then the [Codex primary fallback](#codex-primary-fallback) if
 Antigravity is ineligible or did not complete. Retain any valid supplemental evidence and keep its findings private
-from either retry. For other primary-provider outages, run the same `reviewer` charter on this family's own seat.
+from either retry. After an evidenced Codex primary outage on a Claude-built job, use the [Claude Code primary fallback](#claude-code-primary-fallback).
 Record in the pull request body which family reviewed, which was unavailable, how that was established, and that
 the cross-family gate was unmet. This route launches only a primary. An undeclared substitution is a skip.
 
@@ -192,8 +192,7 @@ this declaration.
 Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.
 ```
 
-Use `quota`, `login` or `service` for the observed cause. After `evidence=`, write a redacted, nonblank observation
-from the actual attempt in one line, free of control characters, format characters and Unicode line separators.
+Use `quota`, `login` or `service` for the observed cause. After `evidence=`, write a redacted observation from the actual attempt in one line that starts with a visible letter or number and is free of control characters, format characters and Unicode line separators.
 Keep the review line in the template's base or add-on form as applicable. In the add-on form all three external
 review counts are zero. The classifier validates the shape of this account-controlled declaration and the reviewer
 verifies the underlying evidence and verdict. The [check contract](merge-on-evidence.md#7-push-authorisation-merging-on-evidence)
@@ -223,15 +222,31 @@ settings hold delivery.
 
 In both copies, start `## Review` with the same visible, settled six-field `sign-off` review line with `deferred=0`.
 Copy it verbatim. Put the single visible outage declaration immediately after it and before the collapsed findings.
-Start the observation after `evidence=` with a visible letter or number.
 Keep that slot to the outage declaration alone and leave `## Review` free of `Greptile review:` declarations.
 
 #### Sign-off fallback after a completed external review
 
 Use this route only with the Antigravity declaration, when fetched `main` has the add-on enabled and its review line is
 the settled add-on form with the Antigravity primary and at least one external round counted separately. Put the
-declaration alone in the slot after the review line, with no `Greptile review:` line and no Codex declaration. The
+declaration alone in the slot after the review line, with no `Greptile review:` line and no Codex or Claude Code declaration. The
 same review line belongs in the saved write-up and published body.
+
+### Claude Code primary fallback
+
+Use this fallback on the already-authorized dual-runtime route for a Claude-built job when the actual Codex primary
+dispatch reports a usage limit, a login failure or a service interruption. Run one fresh, independent native Claude
+Code `reviewer` pass on the frozen final tree and validate the completed verdict under `cross-review` section 1. The
+other rules of the [Codex primary fallback](#codex-primary-fallback) apply unchanged: its tier forms, declaration
+slot, visibility, causes, evidence and `Reviewed commit:` rules, and its
+[owner-skip](#sign-off-fallback-with-an-owner-skip) and [add-on-off](#sign-off-fallback-with-the-add-on-off)
+`sign-off` forms. For a usage limit, write this declaration.
+
+```text
+Primary review fallback: completed=claude-code unavailable=codex cause=quota evidence=Codex reported its usage limit on dispatch.
+```
+
+The [completed-external form](#sign-off-fallback-after-a-completed-external-review) and the Antigravity Claude
+fallback do not apply to a Codex outage.
 
 ### Security review
 

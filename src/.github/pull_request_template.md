@@ -113,9 +113,9 @@ when its tier requests no external review, or when every attempt was `UNAVAILABL
 did not look, never that it found the change clean.
 
 For each sign-off fallback form, use a settled, visible `sign-off` review line with `deferred=0`. In both the
-saved write-up and published body, immediately below the review line and before the collapsed findings, record the
-actual failed Claude Code dispatch using `Primary review fallback: completed=codex unavailable=claude-code cause=<quota|login|service> evidence=<redacted observation>`
+saved write-up and published body, immediately below the review line and before the collapsed findings, record the actual failed primary dispatch. For a failed Claude Code dispatch use `Primary review fallback: completed=codex unavailable=claude-code cause=<quota|login|service> evidence=<redacted observation>`
 or, for the Antigravity Claude fallback, `Primary review fallback: completed=antigravity model=<ID> unavailable=claude-code cause=<quota|login|service> evidence=<redacted observation>`.
+For a failed Codex dispatch use `Primary review fallback: completed=claude-code unavailable=codex cause=<quota|login|service> evidence=<redacted observation>`.
 Keep this declaration unindented and outside comments, code fences and collapsed sections. Copy it verbatim. For
 Antigravity sign-off forms, also copy the visible review line verbatim in both copies.
 Record the fresh independent verdict in Review findings and the current `Reviewed commit:` under Evidence.
