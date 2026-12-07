@@ -1,0 +1,44 @@
+# Floor
+
+The Floor is an overlay that shows every project the panel reads as one row. Each row has the project's name, its
+Coordinator line and its Open board control, then its cards as tiles under the stage columns "Suggested", "Ready to
+build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens its side sheet.
+
+## Sub-features
+
+- `floor.read`: the header's "Read at" time, with Refresh and Close.
+- `floor.row`: one row per project, named by its folder, with Open board.
+- `floor.tile`: a card's tile under its stage; an In progress card sits under "Building".
+- `floor.sheet`: a tile opens the card's side sheet, and Esc closes it.
+
+## How to get to it (user POV)
+
+- The Floor control in the Inbox header.
+
+## Driving it with the private sway seat
+
+Preconditions: the Inbox shows, as in [inbox.md](inbox.md). The job's card `<n>` is In progress on the board, read
+with `gh issue view <n> --json projectItems`, and `<folder>` is the worktree's folder name: card 52 and `job-52` when
+this page was proved.
+
+- Open the Floor: take a fresh `shot`, find the "Floor" control at the Inbox header's right end, then `swaymsg -s
+  $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The overlay shows.
+- Open card `<n>`'s sheet: take a fresh `shot`, find the tile marked `#<n>` under "Building" in the `<folder>` row and
+  press it the same way. The side sheet slides in over a shade, headed "<folder> card #<n>".
+- Close the sheet: `wtype -k Escape` on the private display. The sheet goes, the Floor shows again and the tile holds
+  the focus ring.
+- Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-floor -- herdr-app shot $R/floor/view.png`.
+- Frozen observation: the header's "Read at" time, a row named `<folder>`, and card `<n>`'s tile under "Building", with
+  Refresh drawn at full strength and no `Problem:` line.
+- Failed read: a fresh "Read at" with a `Problem:` line, or a `<folder>` row whose stage cell is a problem line such as
+  "Board unreadable: ...". That fails the proof even with the grid drawn.
+
+## Gotchas
+
+- The Floor reads the live board through the worktree's `scripts/owner-queue.mjs` as it opens. Draft card titles on
+  it are unpublished, so the session covers them on a copy before a capture leaves the worklog.
+- The sheet's answer, put aside, Show me first and open coordinator controls write to the live board or start a
+  session. They are unverified here: the run cannot safely write to live data.
+- Press positions come from the latest `shot` only; the row height changes with the board's cards.
+- Esc reached the panel through `wtype -k Escape` only while the input probe held its own virtual keyboard. Without
+  it, the headless seat has no keyboard and the sheet stays open.

@@ -69,6 +69,7 @@ test('the profile holds the four headings and the five convention rows, and its 
 
   // Mechanical facts only: the starter prefix, the link and the rule path each answer brings, never the sentences.
   const MANUAL_LINK = '](../AGENTS.md#review-and-visual-verification)';
+  const SKILL_LINK = '](skills/create-verification-skill/SKILL.md)';
   const BROWSER_RULE = '`.codex/rules/playwright.rules`';
 
   for (const directDocs of [undefined, true, false]) {
@@ -89,6 +90,8 @@ test('the profile holds the four headings and the five convention rows, and its 
 
   const none = visualRow(NO_INTERFACE);
   assert.ok(!none.startsWith('Starter:') && !none.includes(MANUAL_LINK) && !none.includes('playwright.rules'), 'no user interface leaves nothing to fill and no browser guidance');
+  assert.ok(web.includes(SKILL_LINK) && claudeOnly.includes(SKILL_LINK) && screen.includes(SKILL_LINK), 'every interface answer links the verification skill');
+  assert.ok(!none.includes(SKILL_LINK), 'no user interface links no verification skill');
   assert.equal(new Set([web, claudeOnly, screen, none]).size, 4, 'each answer gets a row of its own');
 
   const routinesRow = (profile) => profile.split('\n').find((line) => line.startsWith('| documentation routines |'));

@@ -63,6 +63,10 @@ through these planning and presentation steps before dispatching affected work.
   interaction and its relevant visual risks, with at most ten screenshots total per pull request and fewer when
   sufficient. Reuse captures from required verification; do not rerun tests solely to collect screenshots. Visual
   verification coverage does not require an image for every screen, state, language or viewport.
+- **The verification skill.** For each screen the change affects, launch, drive, capture and clean up as the
+  `visual verification` row says for that screen: with the verification skill it names there, or with the other
+  instructions it gives there. Update in the same pull request every feature page of that skill the change affects.
+  A screen the row covers with neither gets a verification skill first, from the `create-verification-skill` skill.
 - **Capture destination.** Set the capture path or output directory inside the job's ignored worklog when the
   browser tool supports it. Otherwise, promptly move each accessible local capture into the worklog, leaving
   no temporary copy, to keep screenshots from accumulating in system temp.
