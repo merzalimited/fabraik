@@ -278,9 +278,14 @@ Where `.agents/factory-settings.json` sets `"supplementalReviewer": { "runtime":
 The `fabraik-guard` plugin's git guard also runs in the supplemental review and decides nothing else.
 
 For the normal pair, the [review runner](../../cross-review/SKILL.md#run-the-pair) launches and validates this seat.
-For manual fallback, launch `agy` non-interactively with terminal sandboxing, slash commands disabled and a session-only permission policy
-denying direct file writes, peer-folder file reads and external MCP/URL tools (known limit: sandboxed shell commands
-keep workspace access, so shell-level isolation relies on the reviewer charter). Write the session-only policy to
+For manual fallback, launch `agy` non-interactively with terminal sandboxing, slash commands disabled and a
+session-only permission policy that allows read-only git inspection and a read-only mount of the repository's git
+common directory, and denies direct file writes, peer-folder file reads and external MCP/URL tools (known limit:
+sandboxed shell commands keep workspace access, so shell-level isolation relies on the reviewer charter).
+`<git-common-dir>` is the physical path of what `git rev-parse --path-format=absolute --git-common-dir` prints in
+the job worktree, without its line ending, written as a JSON string; without it, git inside the sandbox cannot reach
+the repository from a linked worktree. A path containing `*` cannot be granted, because the rule would match every
+file; the review cannot run on this route from such a checkout. Write the session-only policy to
 `<seat-out>/settings.json`:
 
 ```json
@@ -294,7 +299,8 @@ keep workspace access, so shell-level isolation relies on the reviewer charter).
       "command(git rev-parse)",
       "command(git merge-base)",
       "command(git ls-files)",
-      "command(git ls-tree)"
+      "command(git ls-tree)",
+      "read_file(<git-common-dir>)"
     ],
     "deny": [
       "write_file(*)",
