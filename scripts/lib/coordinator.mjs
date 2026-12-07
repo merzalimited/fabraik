@@ -2779,7 +2779,7 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
 
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
 // A home updating the project at `root` passes its own root as `coordinatorRoot`, whose space holds the sole Coordinator.
-// `gh` and `deliveryState` locate the repository's delivery lane records, read only when a shared contract changes, on
+// `gh` and `deliveryState` locate the repository's delivery lane, read and locked only when a shared contract changes, on
 // `platform`; a caller that supplies no `gh` cannot advance such a change.
 /** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string }[] }} options */
 export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [] }) {
@@ -2868,6 +2868,14 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       let gitDir;
       let localChanges;
       let lane;
+      const laneHold = () => {
+        if (lane.readiness()) return hold('a delivery readiness record must drain before a shared contract changes.');
+        if (lane.watcher()) return hold('a merge-watch record must drain before a shared contract changes.');
+        if (localChanges.includes(DELIVERY_LANE_CONTRACT) && lane.receipt()) {
+          return hold('a retained delivery receipt must settle before the delivery-lane contract changes; this goes to the owner.');
+        }
+        return undefined;
+      };
       const drainHold = ({ pins, unpinned, invalid }) => {
         if (invalid) return report(1, `Root update unavailable: ${invalid}.`);
         try {
@@ -2879,12 +2887,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           if (!localChanges.length) return undefined;
           if (unpinned) return pinHold(unpinned);
           lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform } });
-          if (lane.readiness()) return hold('a delivery readiness record must drain before a shared contract changes.');
-          if (lane.watcher()) return hold('a merge-watch record must drain before a shared contract changes.');
-          if (localChanges.includes(DELIVERY_LANE_CONTRACT) && lane.receipt()) {
-            return hold('a retained delivery receipt must settle before the delivery-lane contract changes; this goes to the owner.');
-          }
-          return undefined;
+          return laneHold();
         } catch (error) {
           return report(1, `Root update unavailable: ${reasonOf(error)}`);
         }
@@ -2931,14 +2934,32 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       }
 
       // Native observation can outlast the early Git checks. Verify the branch closest to the write.
-      if (!recordedRefsMatch()) return hold('the recorded main refs no longer match.');
-      if (status()) return hold('the root checkout is dirty.');
-      if (!onMain()) return hold('the root is not attached to main.');
-      git(['merge', '--ff-only', '--no-overwrite-ignore', fetchedOid]);
-      if (!onMain() || read('rev-parse', '--verify', main) !== fetchedOid || status()) {
-        throw new Error('the root tip or clean status could not be verified after the fast-forward');
+      const advance = () => {
+        if (!recordedRefsMatch()) return hold('the recorded main refs no longer match.');
+        if (status()) return hold('the root checkout is dirty.');
+        if (!onMain()) return hold('the root is not attached to main.');
+        git(['merge', '--ff-only', '--no-overwrite-ignore', fetchedOid]);
+        if (!onMain() || read('rev-parse', '--verify', main) !== fetchedOid || status()) {
+          throw new Error('the root tip or clean status could not be verified after the fast-forward');
+        }
+        return report(0, `Root advanced from ${localOid} to ${fetchedOid}.`);
+      };
+      if (!localChanges.length) return advance();
+      // A contract change waits out any delivery: under the lane's locks no reservation, watcher or receipt can appear
+      // between the drain checks and the write. Nothing is archived, settled or deleted here.
+      const { context: deliveryLane } = lane;
+      deliveryLane.lane(true);
+      const lock = await lockLeadFile(deliveryLane.lockPath, { waitMs: 0 });
+      if (!lock) return report(1, 'Root update unavailable: the delivery lock is held. Finish the current delivery before updating.');
+      try {
+        return await withReceiptWriteLock({ ...deliveryLane, signal: undefined }, async (receiptLock) => {
+          lock.check();
+          receiptLock.check();
+          return laneHold() ?? advance();
+        });
+      } finally {
+        lock.release();
       }
-      return report(0, `Root advanced from ${localOid} to ${fetchedOid}.`);
     });
   } catch (error) {
     return report(1, `Root update unavailable: ${reasonOf(error)}`);
