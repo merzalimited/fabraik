@@ -12567,7 +12567,8 @@ test('ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without 
   }
 });
 
-// existing behaviour: each case is an orphan the sweep cannot tell apart from one of the job's own, so retirement holds.
+// existing behaviour: retirement holds on H5's cycle, H6's verified descendant and each other case's orphan, whose
+// chain could belong to the job or is unreadable.
 test('ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const card = 5;
@@ -12591,6 +12592,10 @@ test('ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still
       reason: unreadable },
     { name: 'H9', records: (f) => [orphan({ cwd: `${f.root}/docs-site` })], elsewhere: [['t67', 'p-else']],
       reason: unreadable },
+    { name: 'H10', records: () => [orphan({ parent: 't70 x' }), orphan({ address: 't70 x', parent: 't66', state: 'finished' })],
+      elsewhere: [['t67', 'p-else']], reason: unreadable },
+    { name: 'H11', records: () => [orphan({ parent: 'w1:t70' }),
+      orphan({ address: 'w1:t70', cwd: '', parent: 't66', state: 'finished' })], elsewhere: [['t67', 'p-else']], reason: unreadable },
   ];
   const placed = (entries) => entries.map(([terminal, pane]) => ({ terminal, pane }));
   const failed = [];

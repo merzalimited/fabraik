@@ -505,7 +505,9 @@ well-formed local address that is neither placed in the project's space nor on t
 terminal on its readable chain is placed in the project's space, has a working folder inside the project root or the
 job's worktree, or is on the job's own parent chain. Herdr places a terminal independently of its parent, so an
 orphan in another space whose removed parent descended from the job is passed over too; that is the accepted limit.
-A live descendant of the job, a cyclic or malformed chain and an unplaced orphan still hold.
+A working folder reached through a symbolic link into the project is compared as spelled, not resolved; worktree
+removal still checks each process's physical folder. A live descendant of the job, a cyclic, malformed or non-local
+chain and an unplaced orphan still hold.
 `ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space`,
 `ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job`,
 `ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent` and
