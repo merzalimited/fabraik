@@ -251,8 +251,10 @@ const dispatchMarker = '\\nBEGIN REVIEW DISPATCH\\n';
 const dispatchStart = prompt.lastIndexOf(dispatchMarker);
 const dispatch = dispatchStart === -1 ? ${JSON.stringify(NATIVE_PRIVATE_MESSAGE)} : prompt.slice(dispatchStart + dispatchMarker.length);
 const assignment = dispatchStart === -1 && defect === 'wrong-dispatch' ? prompt : dispatch;
+const encryptedMessage = 'gAAAAAB' + 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_'.repeat(4).slice(0, 120) + '=';
 const spawnMessage = defect === 'wrong-dispatch'
-  ? assignment.replaceAll(process.env.FAKE_REVIEW_HEAD, process.env.FAKE_REVIEW_BASE) : assignment;
+  ? 'gAAAAAabcdefghij' + assignment.replaceAll(process.env.FAKE_REVIEW_HEAD, process.env.FAKE_REVIEW_BASE)
+  : defect === 'encrypted-dispatch' ? encryptedMessage : assignment;
 if (defect === 'wrong-dispatch' && spawnMessage === assignment) throw new Error('fixture did not change the frozen head');
 const seatToml = fs.readFileSync(path.join('.codex', 'agents', name + '.toml'), 'utf8');
 const model = seatToml.match(/^model = "([^"]+)"/m)[1];
@@ -992,6 +994,15 @@ test('review pair command: both seats start before either exits and a valid pair
   assert.match(result.stdout, new RegExp(`^reviewer-supplemental: relay-valid thread_id=${supplementalCall.launcherThreadId} .*\\bnative-verified\\b`, 'm'));
   assert.match(result.stdout, /\blaunched=\d{4}-\d\d-\d\dT[\d:.]+Z exited=\d{4}-\d\d-\d\dT[\d:.]+Z\b/m);
   assert.doesNotMatch(result.stdout, /native-child verification.*still the coordinator/i);
+});
+
+test('review pair command: refuses an encrypted named assignment with its cause', () => {
+  const { actual, allowed, cause } = observeNativeReview({
+    ...summerLaunch, name: 'native-encrypted-dispatch', seat: 'supplemental', defect: 'encrypted-dispatch',
+  });
+  assert.deepEqual(actual, { ...nativeRefusal, opened: [allowed.launcher] },
+    'an encrypted native spawn assignment must be refused before the child rollout is opened');
+  assert.ok(cause?.includes('the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch'), cause);
 });
 
 test('review pair command: rejects a relay without matching native child evidence', async (t) => {
