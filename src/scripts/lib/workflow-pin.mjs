@@ -27,6 +27,8 @@ const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 // The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
 const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', DELIVERY_LANE_CONTRACT];
+// The marker naming what a workflow version's code supports; a version without it supports nothing it names.
+const CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
 
 /**
  * @param {string} cwd
@@ -404,15 +406,16 @@ export function workflowDrift({ cwd, commit, root }) {
 }
 
 /**
- * Reads one shared contract at `commit`: undefined only when `git ls-tree` succeeds without the path, otherwise the
- * regular-file blob's ID and bytes. Throws an Error naming `<commit>:<path>` when the commit, the entry or its object
- * cannot be read, or the entry is not a regular file.
+ * Reads one tracked file at `commit`, a shared contract unless `what` names it otherwise: undefined only when
+ * `git ls-tree` succeeds without the path, otherwise the regular-file blob's ID and bytes. Throws an Error naming
+ * `<commit>:<path>` when the commit, the entry or its object cannot be read, or the entry is not a regular file.
  * @param {string} cwd
  * @param {string} commit
  * @param {string} path
+ * @param {string} [what]
  * @returns {{ object: string, bytes: Buffer } | undefined}
  */
-const readContract = (cwd, commit, path) => {
+const readContract = (cwd, commit, path, what = 'the shared contract') => {
   try {
     const entries = gitBytes(cwd, ['ls-tree', '-z', '--full-tree', '--end-of-options', `${commit}^{commit}`, '--', path])
       .toString('utf8').split('\0').filter(Boolean);
@@ -422,7 +425,7 @@ const readContract = (cwd, commit, path) => {
     if (!FILE_MODES.has(mode)) throw new Error(`mode ${mode} is not a regular file`);
     return { object, bytes: /** @type {Buffer} */ (readBlobs(cwd, [object]).get(object)) };
   } catch (error) {
-    throw new Error(`${commit}:${path}: cannot read the shared contract (${/** @type {Error} */ (error).message})`);
+    throw new Error(`${commit}:${path}: cannot read ${what} (${/** @type {Error} */ (error).message})`);
   }
 };
 
@@ -441,6 +444,33 @@ export function contractChanges({ cwd, from, to }) {
     if (path !== SETTINGS) return before.object !== after.object;
     return !isDeepStrictEqual(settingsHooks(`${from}:${path}`, before.bytes), settingsHooks(`${to}:${path}`, after.bytes));
   });
+}
+
+/**
+ * Returns the capabilities the workflow version `commit` declares in its marker file: an empty Set only when
+ * `git ls-tree` succeeds without the file. Throws an Error naming `<commit>:<path>` when the marker cannot be read, is
+ * not a regular file, or is not a JSON object whose `capabilities` lists distinct non-empty strings.
+ * @param {{ cwd: string, commit: string }} options
+ * @returns {Set<string>}
+ */
+export function pinCapabilities({ cwd, commit }) {
+  const marker = readContract(cwd, commit, CAPABILITIES, 'the capability marker');
+  if (marker === undefined) return new Set();
+  /** @type {unknown} */
+  let parsed;
+  try {
+    if (!isUtf8(marker.bytes)) throw new Error('it is not valid UTF-8');
+    parsed = JSON.parse(marker.bytes.toString('utf8'));
+  } catch (error) {
+    throw new Error(`${commit}:${CAPABILITIES}: cannot parse the capability marker (${/** @type {Error} */ (error).message})`);
+  }
+  const capabilities = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? /** @type {{ capabilities?: unknown }} */ (parsed).capabilities : undefined;
+  if (!Array.isArray(capabilities) || capabilities.some((name) => typeof name !== 'string' || !name)
+    || new Set(capabilities).size !== capabilities.length) {
+    throw new Error(`${commit}:${CAPABILITIES}: the capability marker does not list distinct capability names`);
+  }
+  return new Set(capabilities);
 }
 
 /**

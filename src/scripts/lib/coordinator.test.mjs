@@ -10370,10 +10370,11 @@ test('on Windows a job starts in a tab that runs the launch-job command with the
   assert.equal(await job.start(5, { platform: 'win32' }), 0, job.lines.join('\n'));
   // Git prints the profile's long name where the temporary folder may hold its 8.3 short one, and the pinned root is built from git's.
   const common = pinGit(root, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const pin = join(common, 'fabraik-workflow', pinGit(root, 'rev-parse', 'refs/heads/main'));
   const linux = jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root).map((word) => word.startsWith('FABRAIK_WORKFLOW_ROOT=')
-    ? `FABRAIK_WORKFLOW_ROOT=${join(common, 'fabraik-workflow', pinGit(root, 'rev-parse', 'refs/heads/main'))}` : word);
+    ? `FABRAIK_WORKFLOW_ROOT=${pin}` : word);
   const env = linux.indexOf('/usr/bin/env');
-  assert.deepEqual(job.runs(), [[...linux.slice(0, env), process.execPath, win32.join(root, 'scripts', 'coordinator.mjs'), 'launch-job', ...linux.slice(env + 1)]]);
+  assert.deepEqual(job.runs(), [[...linux.slice(0, env), process.execPath, win32.join(pin, 'scripts', 'coordinator.mjs'), 'launch-job', ...linux.slice(env + 1)]]);
   assert.equal(job.helpPanes.size, 0);
 });
 

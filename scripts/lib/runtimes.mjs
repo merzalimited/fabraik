@@ -94,6 +94,7 @@ const HERDR_PATHS = [
   'scripts/lib/delivery-lane-contract.test.mjs',
   'scripts/lib/cap-lock.mjs',
   'scripts/lib/herdr-cleanup.mjs',
+  'scripts/lib/workflow-capabilities.json',
   'scripts/local-retro.mjs',
   'scripts/lib/local-retro.mjs',
   'scripts/lib/local-retro.test.mjs',

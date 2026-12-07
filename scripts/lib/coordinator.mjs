@@ -29,7 +29,7 @@ import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
-import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, repairWorkflowSnapshot, selectWorkflowVersion, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
+import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
 
@@ -1533,6 +1533,8 @@ const CODEX_JOB_FLAGS = ['--no-daemon', '--enable', 'default_mode_request_user_i
 const CODEX_LAUNCH_HELD = 'Codex child launch is held pending job binding and guard activation';
 const WORKFLOW_ROOT_MARK = 'FABRAIK_WORKFLOW_ROOT=';
 export const ENVIRONMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
+// hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for `suffix`.
+const jobTerminalName = (root, suffix) => basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
 // The launch marks of a job; only a Claude job carries its pinned workflow root `workflowRoot`.
 export const jobLaunchMarks = (card, runStart, workflowRoot) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
   `PRE_APPROVED_RUN_CARD=${card}`, 'FABRAIK_COORDINATED_JOB=1', ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];
@@ -1547,19 +1549,22 @@ function ensureWorkflowSnapshot(root, commit, dir) {
 }
 
 // The workflow version one Claude job record claims: `{ commit, mark }` from the workflow root mark its retained launch argv
-// carries, which its `fabraik.workflow` label must match; `{ commit }` from the label alone where Herdr kept no launch argv,
-// as on a restored shell; null for a pre-pin record, which has neither; or `{ cause }`.
+// carries, through env or a Windows tab's launch-job command at either the pinned or the root's script, which its
+// `fabraik.workflow` label must match; `{ commit }` from the label alone where Herdr kept no launch argv, as on a restored
+// shell; null for a pre-pin record, which has neither; or `{ cause }`.
 function recordWorkflow({ address, native, labels }) {
   const label = labels?.['fabraik.workflow'];
   const argv = Array.isArray(native?.argv) ? native.argv : [];
-  const launched = argv[0] === LAUNCH_PROGRAM;
-  const program = argv.findIndex((word, i) => i > 0 && !ENVIRONMENT_WORD.test(word));
-  const environment = launched ? argv.slice(1, program === -1 ? argv.length : program) : [];
+  const windowsLauncher = isLaunchCommand(argv, 'launch-job');
+  const launched = windowsLauncher || argv[0] === LAUNCH_PROGRAM;
+  const first = windowsLauncher ? 3 : 1;
+  const program = argv.findIndex((word, i) => i >= first && !ENVIRONMENT_WORD.test(word));
+  const environment = launched ? argv.slice(first, program === -1 ? argv.length : program) : [];
   const marks = environment.filter((word) => word.startsWith(WORKFLOW_ROOT_MARK)).map((word) => word.slice(WORKFLOW_ROOT_MARK.length));
   if (marks.length > 1) return { cause: `its record ${address} carries more than one workflow root mark` };
   const [mark] = marks;
   if (mark !== undefined) {
-    const commit = basename(mark);
+    const commit = windowsLauncher ? win32.basename(mark) : basename(mark);
     if (!FULL_COMMIT.test(commit)) return { cause: `its record ${address} carries the workflow root mark ${mark}, which names no commit` };
     if (label !== commit) return { cause: `its record ${address} carries the workflow root mark ${mark} but the fabraik.workflow label ${label}` };
     return { commit, mark };
@@ -1618,8 +1623,11 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
 
   let runtime = jobRuntimeName(foreground.name);
   if (launcher) {
+    // The tab runs the coordinator of the job's own recorded workflow version, or the root's for a job launched before pins.
+    const workflow = recordWorkflow({ address: '', native: { argv }, labels });
+    const scripts = [win32.join(root, 'scripts', 'coordinator.mjs'), ...(workflow?.mark ? [win32.join(workflow.mark, 'scripts', 'coordinator.mjs')] : [])];
     if (retained !== 'claude' || !windowsAbsolutePath(argv[0]) || !windowsAbsolutePath(node) || !sameFolder(argv[0], node, 'win32')
-      || !windowsAbsolutePath(argv[1]) || !sameFolder(argv[1], win32.join(root, 'scripts', 'coordinator.mjs'), 'win32')) return undefined;
+      || !windowsAbsolutePath(argv[1]) || !scripts.some((script) => sameFolder(argv[1], script, 'win32'))) return undefined;
     const live = foreground.argv;
     if (runtime === undefined && isLaunchCommand(live, 'launch-job') && typeof foreground.name === 'string'
       && foreground.name.toLowerCase() === win32.basename(argv[0]).toLowerCase()
@@ -2582,10 +2590,22 @@ function linuxScopeGenerations(scope, handles) {
   return generations;
 }
 
-/** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], folders: string[], platform: NodeJS.Platform, coordinatorPid: number, scope: PosixScope, currentScope: () => PosixScope, enterStage: (stage: string) => void }} options */
-function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordinatorPid, scope, currentScope, enterStage }) {
+// The terminal holding the root as `{ address, reason? }`, or undefined. A `settling` job is settled, and holds nothing,
+// only when its process environment carries its workflow root mark and every live process of its terminal works in its
+// worktree; otherwise it holds with the reason. A settled job's `timers` entry holds nothing while every live process of
+// that terminal runs exactly the timer's argv in the job's worktree. Settlement is read on Linux only.
+/** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], folders: string[], platform: NodeJS.Platform, coordinatorPid: number, scope: PosixScope, currentScope: () => PosixScope, enterStage: (stage: string) => void, settling?: Map<string, { worktree: string, mark: string }>, timers?: Map<string, { job: string, argv: string[] }> }} options
+ * @returns {{ address: string, reason?: string } | undefined} */
+function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordinatorPid, scope, currentScope, enterStage, settling = new Map(), timers = new Map() }) {
   const linux = platform === 'linux';
   const groups = scope.groups.filter(({ terminal }) => Number(terminal.pid) !== coordinatorPid);
+  const pidOf = (address) => {
+    const terminal = terminals.find((entry) => entry.address === address);
+    if (!terminal) throw new Error();
+    return String(terminal.pid);
+  };
+  const settlingPids = new Map([...settling].map(([address, job]) => [pidOf(address), { address, ...job }]));
+  const timerPids = new Map([...timers].map(([address, timer]) => [pidOf(address), { job: pidOf(timer.job), argv: timer.argv }]));
   enterStage('working directories');
   const canonicalFolders = groups.length ? folders.map(manualDirectory) : [];
   const inWorktree = (path) => canonicalFolders.some((folder) => beneath(path, folder));
@@ -2603,6 +2623,8 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     return process;
   };
   const sample = () => {
+    /** @type {Map<string, boolean>} */
+    const bound = new Map();
     if (linux) {
       enterStage('terminal markers');
       const socket = ops.socket;
@@ -2613,6 +2635,8 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
           const matched = markers.filter((entry) => entry.startsWith(`${key}=`));
           if (matched.length !== 1 || matched[0] !== `${key}=${value}`) throw new Error();
         }
+        const job = settlingPids.get(String(pid));
+        if (job) bound.set(String(pid), isDeepStrictEqual(markers.filter((entry) => entry.startsWith(WORKFLOW_ROOT_MARK)), [`${WORKFLOW_ROOT_MARK}${job.mark}`]));
       }
     }
     const idle = new Set();
@@ -2637,7 +2661,9 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
       }
     }
     const active = groups.filter(({ terminal }) => !idle.has(terminal.pid));
-    const pids = active.flatMap(({ members }) => live(members).map(({ pid }) => pid));
+    // A settling job and its timer are judged on every live member, idle or not.
+    const observed = groups.filter(({ terminal }) => !idle.has(terminal.pid) || settlingPids.has(terminal.pid) || timerPids.has(terminal.pid));
+    const pids = observed.flatMap(({ members }) => live(members).map(({ pid }) => pid));
     enterStage('working directories');
     if (!linux && pids.length) verifyScope();
     const directories = linux
@@ -2651,7 +2677,14 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
         launches.set(terminal.pid, launchFolder(launch.cwd, manualDirectory, posixPath));
       }
     }
-    return { idle, directories, launches };
+    /** @type {Map<string, boolean>} */
+    const commands = new Map();
+    if (timerPids.size) enterStage('wait timers');
+    for (const { terminal, members } of groups) {
+      const timer = timerPids.get(terminal.pid);
+      if (timer) commands.set(terminal.pid, live(members).every(({ pid }) => isDeepStrictEqual(linuxProcessFields(handle(pid), 'cmdline'), timer.argv)));
+    }
+    return { idle, directories, launches, bound, commands };
   };
 
   try {
@@ -2677,18 +2710,48 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     verify();
     enterStage('sample comparison');
     if (!isDeepStrictEqual(first, second)) throw new Error();
-    const holder = groups.find(({ terminal, members }) => !second.idle.has(terminal.pid)
+    const groupOf = (pid) => {
+      const group = groups.find(({ terminal }) => terminal.pid === pid);
+      if (!group) throw new Error();
+      return group;
+    };
+    const within = (pid, worktree) => {
+      const folder = manualDirectory(worktree);
+      return live(groupOf(pid).members).every((member) => beneath(/** @type {string} */ (second.directories.get(member.pid)), folder));
+    };
+    const exempt = new Set();
+    for (const [pid, { address, worktree }] of settlingPids) {
+      if (!second.bound.get(pid)) return { address, reason: NOT_BOUND };
+      if (!within(pid, worktree)) return { address, reason: NOT_SETTLED };
+      exempt.add(pid);
+    }
+    for (const [pid, { job }] of timerPids) {
+      if (second.commands.get(pid) && within(pid, /** @type {{ worktree: string }} */ (settlingPids.get(job)).worktree)) exempt.add(pid);
+    }
+    const holder = groups.find(({ terminal, members }) => !exempt.has(terminal.pid) && !second.idle.has(terminal.pid)
       && (live(members).some(({ pid }) => inWorktree(second.directories.get(pid))) || inWorktree(second.launches.get(terminal.pid))));
-    return holder && terminals.find(({ pid }) => String(pid) === holder.terminal.pid)?.address;
+    const address = holder && terminals.find(({ pid }) => String(pid) === holder.terminal.pid)?.address;
+    return address === undefined ? undefined : { address };
   } finally {
     for (const process of handles.values()) process.close();
   }
 }
 
-// Unlike cap accounting, a blocked or stopped-but-running job still uses its project. `pins` maps each job record that
-// claims a workflow version to that commit; `unpinned` is the first job record that claims none; `invalid` is the cause of the first unreadable claim.
-/** @param {{ hc: HerdrCommand, space: string, worktrees: Map<number, string>, platform: NodeJS.Platform, coordinator?: { address: string, pid: number, createdMs: number } }} options */
-async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) {
+const SETTLED_ROOT_ADVANCE = 'settled-root-advance';
+const NOT_SETTLED = 'not yet settled in its worktree';
+const PREDATES_SETTLEMENT = 'its workflow version predates settled root updates';
+const NOT_BOUND = 'its live process is not bound to its recorded workflow version';
+const CODEX_HOLDS = 'Codex jobs hold the root in this release';
+const SETTLED_LINUX_ONLY = 'settled root updates are verified only on Linux in this release';
+
+// Unlike cap accounting, a blocked or stopped-but-running job still uses its project. A running job is `held` with the
+// first one's named reason, or, on Linux, `settling` when its record binds it to the store's copy of its recorded version
+// and its card has a registered worktree, which the native observation and the version's capability marker must still
+// prove; `timers` are the local terminals that look like a settling job's own wait timer. `pins` maps each job record
+// that claims a workflow version to that commit; `unpinned` is the first job record that claims none; `invalid` is the
+// cause of the first unreadable claim.
+/** @param {{ hc: HerdrCommand, space: string, root: string, worktrees: Map<number, string>, platform: NodeJS.Platform, coordinator?: { address: string, pid: number, createdMs: number } }} options */
+async function rootJobActivity({ hc, space, root, worktrees, platform, coordinator }) {
   const index = (rows) => {
     const terminals = new Map();
     for (const row of rows) {
@@ -2710,11 +2773,17 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
     }
   }
 
-  let running;
+  /** @type {{ address: string, reason: string } | undefined} */
+  let held;
   let unpinned;
   let invalid;
+  let store;
   /** @type {Map<string, string>} */
   const pins = new Map();
+  /** @type {Map<string, { card: number, worktree: string, mark: string, commit: string }>} */
+  const settling = new Map();
+  /** @type {{ address: string, parent: unknown, name: unknown, argv: unknown }[]} */
+  const waits = [];
   /** @type {ManualTerminal[]} */
   const manual = [];
   /** @type {PosixTerminal[]} */
@@ -2728,29 +2797,50 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
   for (const [address, { state, cwd }] of candidates) {
     const live = isLive(address, state);
     const job = projectJobs.has(address);
-    const observed = await readRecord(hc, address, 'verify the terminal identity and activity', (record) => {
+    await readRecord(hc, address, 'verify the terminal identity and activity', (record) => {
       if (record.address !== address || record.state !== state || !nonempty(record.cwd) || !sameFolder(record.cwd, cwd, platform)
         || (job && (record.labels?.['fabraik.role'] !== 'job' || record.labels['fabraik.space'] !== space))) throw new Error();
+      const workflow = job ? recordWorkflow({ address, native: record, labels: record.labels }) : undefined;
       if (job) {
-        const workflow = recordWorkflow({ address, native: record, labels: record.labels });
         if (!workflow) unpinned ??= address;
         else if (workflow.commit === undefined) invalid ??= workflow.cause;
         else pins.set(address, workflow.commit);
       }
-      if (!live) return false;
+      if (!live) return;
       if (job) {
         const { running } = interpretTerminal(record, true);
+        const managed = ['claude', 'codex'].includes(record.foreground.name) || ['claude', 'codex'].includes(record.status?.app);
+        let active;
         if (platform === 'win32') {
           const shell = ['powershell', 'pwsh', 'cmd'].includes(win32.basename(record.argv[0]).toLowerCase().replace(/\.exe$/, ''));
           const nativeObservation = folders.length > 0 && LOCAL_HERDR_TERMINAL.test(address);
-          const managed = ['claude', 'codex'].includes(record.foreground.name) || ['claude', 'codex'].includes(record.status?.app);
-          if (running && (!shell || !nativeObservation || managed)) return true;
           // The job wrapper can be its own cached foreground while it waits for its runtime.
           const { argv } = record.foreground;
-          if (isLaunchCommand(record.argv, 'launch-job') && Array.isArray(argv) && nonempty(argv[0])
-            && argv.every((arg) => typeof arg === 'string') && isLaunchCommand(argv, 'launch-job')) return true;
-        } else if (running && !INTERACTIVE_SHELLS.has(interactiveShellName(record.argv[0], platform))) {
-          return true;
+          active = (running && (!shell || !nativeObservation || managed)) || (isLaunchCommand(record.argv, 'launch-job') && Array.isArray(argv)
+            && nonempty(argv[0]) && argv.every((arg) => typeof arg === 'string') && isLaunchCommand(argv, 'launch-job'));
+        } else {
+          active = running && (managed || !INTERACTIVE_SHELLS.has(interactiveShellName(record.argv[0], platform)));
+        }
+        if (active) {
+          const reason = (() => {
+            if (isCodexJobRecord({ native: record })) return CODEX_HOLDS;
+            // macOS and Windows observers cannot bind a live process to its launch, so the platform decides first.
+            if (platform !== 'linux') return SETTLED_LINUX_ONLY;
+            if (!workflow) return PREDATES_SETTLEMENT;
+            // A label-only record stays a retained claim, but nothing binds its live process to the version.
+            if (workflow.mark === undefined || workflow.commit === undefined) return NOT_BOUND;
+            store ??= workflowStore(root);
+            if (workflow.mark !== join(store, workflow.commit)) return NOT_BOUND;
+            const card = Number(record.labels['fabraik.card']);
+            const worktree = worktrees.get(card);
+            if (worktree === undefined || !LOCAL_HERDR_TERMINAL.test(address)) return NOT_SETTLED;
+            settling.set(address, { card, worktree, mark: workflow.mark, commit: workflow.commit });
+            return undefined;
+          })();
+          if (reason !== undefined) {
+            held ??= { address, reason };
+            return;
+          }
         }
       }
       if (coordinator && folders.length > 0 && LOCAL_HERDR_TERMINAL.test(address)) {
@@ -2767,14 +2857,20 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
           if (!positiveNumber(pid) || !positiveNumber(createdMs) || !posixPath.isAbsolute(cwd)
             || (reason !== null && typeof reason !== 'string')) throw new Error();
           local.push({ address, pid, cwd, createdMs, reason });
+          if (!job) waits.push({ address, parent: record.parent, name: record.name, argv: record.argv });
         }
       }
-      return false;
     });
-    if (observed) running ??= address;
   }
   local.sort(byNativePid);
-  return { running, retained: projectJobs.keys().next().value, pins, unpinned, invalid, manual, local };
+  /** @type {Map<string, { job: string, argv: string[] }>} */
+  const timers = new Map();
+  for (const { address, parent, name, argv } of waits) {
+    const job = typeof parent === 'string' ? settling.get(parent) : undefined;
+    if (job && name === jobTerminalName(root, `-job-${job.card}-wait`) && Array.isArray(argv) && argv.length === 2
+      && argv[0] === 'sleep' && typeof argv[1] === 'string' && /^[0-9]+$/.test(argv[1])) timers.set(address, { job: /** @type {string} */ (parent), argv });
+  }
+  return { held, settling, timers, retained: projectJobs.keys().next().value, pins, unpinned, invalid, manual, local };
 }
 
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
@@ -2811,7 +2907,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       if (!sole) return report(1, 'Root update unavailable: the sole Coordinator could not be verified for this terminal.');
       const { coordinator } = sole;
       const worktrees = registeredWorktrees(root, git, platform);
-      const initial = await rootJobActivity({ hc: observe, space: space.id, worktrees, platform }).catch(() => undefined);
+      const initial = await rootJobActivity({ hc: observe, space: space.id, root, worktrees, platform }).catch(() => undefined);
       if (!initial) return terminalUnavailable();
       // A coordinated project's jobs carry that project's space, so they hold this root through their own inventory.
       let projectRunning;
@@ -2823,15 +2919,29 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         if (!projectSpaceOf) continue;
         if (seenSpaces.has(projectSpaceOf.id)) return report(1, inventoryFailure);
         seenSpaces.add(projectSpaceOf.id);
-        const activity = await rootJobActivity({ hc: observe, space: projectSpaceOf.id, worktrees: new Map(), platform }).catch(() => undefined);
+        const activity = await rootJobActivity({ hc: observe, space: projectSpaceOf.id, root: project.root, worktrees: new Map(), platform }).catch(() => undefined);
         if (!activity) return terminalUnavailable();
-        if (activity.running && !projectRunning) projectRunning = { name: project.name, address: activity.running };
+        if (activity.held && !projectRunning) projectRunning = { name: project.name, address: activity.held.address };
         projectRetained ??= activity.retained;
       }
-      const { running } = initial;
       const read = (...args) => git(args).trim();
       const hold = (reason) => report(7, `Root update held: ${reason}`);
       const holdTerminal = (address) => hold(`a live job or worktree holder is running in terminal ${address}.`);
+      const holdJob = ({ address, reason }) => hold(`the live job in terminal ${address} is running: ${reason}.`);
+      // The comparisons read the git directory the injected runner names, read once, so they follow that runner's checkout.
+      let gitDir;
+      // A settling job's version must declare that its code supports a root that moves under it.
+      const settlementHold = (settling) => {
+        try {
+          for (const [address, { commit }] of settling) {
+            gitDir ??= read('rev-parse', '--absolute-git-dir');
+            if (!pinCapabilities({ cwd: gitDir, commit }).has(SETTLED_ROOT_ADVANCE)) return holdJob({ address, reason: PREDATES_SETTLEMENT });
+          }
+          return undefined;
+        } catch (error) {
+          return report(1, `Root update unavailable: ${reasonOf(error)}`);
+        }
+      };
       const main = 'refs/heads/main';
       const recordedRefsMatch = () => read('rev-parse', '--verify', main) === localOid
         && read('rev-parse', '--verify', 'refs/remotes/origin/main') === fetchedOid;
@@ -2851,7 +2961,9 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       if (!recordedRefsMatch()) return hold('the recorded main refs no longer match.');
       if (status()) return hold('the root checkout is dirty.');
       if (localOid === fetchedOid) return report(0, `Root already current at ${localOid}.`);
-      if (running) return holdTerminal(running);
+      if (initial.held) return holdJob(initial.held);
+      const initialSettlement = settlementHold(initial.settling);
+      if (initialSettlement !== undefined) return initialSettlement;
       if (projectRunning) return hold(`a live job of project ${projectRunning.name} is running in terminal ${projectRunning.address}.`);
 
       if (read('cat-file', '-t', fetchedOid) !== 'commit') throw new Error('fetched main does not name a commit');
@@ -2864,8 +2976,6 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       const pinHold = (record) => hold(`retained job record ${record} must drain before the workflow pin contract changes.`);
       // A pinned job runs its own commit's contracts, so they are compared from that commit; every other record and the
       // delivery lane run the root's, so they hold only a change from local main.
-      // The comparison reads the git directory the injected runner names, read once, so it follows that runner's checkout.
-      let gitDir;
       let localChanges;
       let lane;
       const laneHold = () => {
@@ -2898,8 +3008,10 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       try {
         stage = 'job inventory';
         const currentWorktrees = registeredWorktrees(root, git, platform);
-        const current = await rootJobActivity({ hc, space: space.id, worktrees: currentWorktrees, platform, coordinator });
-        if (current.running) return holdTerminal(current.running);
+        const current = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, coordinator });
+        if (current.held) return holdJob(current.held);
+        const currentSettlement = settlementHold(current.settling);
+        if (currentSettlement !== undefined) return currentSettlement;
         const currentHold = drainHold(current);
         if (currentHold !== undefined) return currentHold;
         const folders = [...currentWorktrees.values()];
@@ -2918,16 +3030,18 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           const scope = currentScope();
           if (platform === 'darwin') {
             stage = 'job inventory';
-            const confirmed = await rootJobActivity({ hc, space: space.id, worktrees: currentWorktrees, platform, coordinator });
-            if (confirmed.running) return holdTerminal(confirmed.running);
+            const confirmed = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, coordinator });
+            if (confirmed.held) return holdJob(confirmed.held);
             const confirmedHold = drainHold(confirmed);
             if (confirmedHold !== undefined) return confirmedHold;
             if (!isDeepStrictEqual(current.local, confirmed.local)) throw new Error();
             stage = 'Herdr server list';
             if (!isDeepStrictEqual(holders, await posixHolders(hc))) throw new Error();
           }
-          const holder = posixManualWorktreeHolder({ ...options, folders, scope, currentScope, enterStage: (next) => { stage = next; } });
-          if (holder) return platform === 'darwin' ? hold('a live worktree holder is running.') : holdTerminal(holder);
+          const holder = posixManualWorktreeHolder({ ...options, folders, scope, currentScope, enterStage: (next) => { stage = next; },
+            settling: current.settling, timers: current.timers });
+          if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
+          if (holder) return platform === 'darwin' ? hold('a live worktree holder is running.') : holdTerminal(holder.address);
         }
       } catch {
         return terminalUnavailable();
@@ -3087,9 +3201,7 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
       return 1;
     }
   }
-  // hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for the card.
-  const suffix = `-job-${card}`;
-  const name = basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
+  const name = jobTerminalName(root, `-job-${card}`);
   let earlierRecords;
   try {
     earlierRecords = await jobRecords({ hc, space: space.id, card });
@@ -3390,8 +3502,8 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
       const fallback = claudeSessionOf(settings);
       const { model, effort } = recorded ? { model: recorded.model ?? fallback.model, effort: recorded.effort ?? fallback.effort } : jobChoice ?? fallback;
       const labels = { 'fabraik.card': String(card), 'fabraik.session': session, 'fabraik.runstart': runStart, 'fabraik.workflow': workflow, 'fabraik.model': model, 'fabraik.effort': effort };
-      // Windows has no /usr/bin/env: its tab runs this repository's launch-job command, which sets the same marks.
-      const launcher = platform === 'win32' ? [node, win32.join(root, 'scripts', 'coordinator.mjs'), 'launch-job'] : marks.slice(0, 1);
+      // Windows has no /usr/bin/env: its tab runs the pinned version's launch-job command, which sets the same marks.
+      const launcher = platform === 'win32' ? [node, win32.join(/** @type {{ dir: string }} */ (pin).dir, 'scripts', 'coordinator.mjs'), 'launch-job'] : marks.slice(0, 1);
       const run = (claude) => launch([`fabraik.session=${session}`, `fabraik.workflow=${workflow}`, `fabraik.model=${model}`, `fabraik.effort=${effort}`], [...launcher, ...marks.slice(1), `ANTHROPIC_MODEL=${model}`,
         `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'claude', '--permission-mode', 'auto', ...claude]);
       if (!recorded) {
