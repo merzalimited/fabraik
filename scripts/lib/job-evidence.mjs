@@ -67,7 +67,7 @@ class InputError extends Error {}
 /** @typedef {{ argv: string[], command: string, status: 'reusable' | 'owed', reason: string, receipt: ReceiptEntry | null, carriedFrom: string | null, changedPaths: string[], failed: boolean }} CheckResult */
 /** @typedef {{ from: string, to: string, changedPaths: string[], receipts: string[] }} CarriedGroup */
 /** @typedef {NonNullable<ReturnType<typeof parseCodexRelayEvents>['usage']>} LauncherUsage */
-/** @typedef {{ attempt?: string, transport?: 'herdr-direct', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null }} SeatReport */
+/** @typedef {{ attempt?: string, transport?: 'herdr-direct' | 'direct-exec', seat: string, dir: string, runtime: 'codex' | 'claude' | 'antigravity' | 'unknown', valid: boolean, outcomeReadable: boolean, recordedFailure: boolean, verificationState: 'valid' | 'relay-valid' | 'invalid', cause: string | null, head: string | null, base: string | null, issue: number | null, threadId: string | null, verdict: { findings: Record<string, unknown>[], dismissed: Record<string, unknown>[], failure_trace: string } | null, usage: LauncherUsage | null }} SeatReport */
 /** @typedef {{ attempt: string, seat: string, dir: string, cause: string }} PromptFailure */
 
 function messageOf(error) {
@@ -408,8 +408,8 @@ function parseSeatOutcome(outcomeText, seat) {
   }
   const spawnError = typeof parsed.spawnError === 'string' && parsed.spawnError.trim() !== '' ? parsed.spawnError : null;
   const { nativeVerification, nativeProof, transport } = parsed;
-  if (transport !== undefined && (transport !== 'herdr-direct' || parsed.runtime !== 'codex' || seat !== 'reviewer'
-    || nativeVerification === undefined)) {
+  if (transport !== undefined && (!STANDALONE_TRANSPORTS.includes(transport) || parsed.runtime !== 'codex'
+    || !['reviewer', 'reviewer-supplemental'].includes(seat) || nativeVerification === undefined)) {
     return { ok: false, cause: 'outcome.json has an invalid transport for its seat or native verification status' };
   }
   if (nativeVerification === undefined) {
@@ -422,8 +422,8 @@ function parseSeatOutcome(outcomeText, seat) {
     if (verified && nativeProof === undefined) {
       return { ok: false, cause: 'outcome.json is missing the verified native Codex proof' };
     }
-    if (verified && (transport === 'herdr-direct' || nativeProof?.version === 2)
-      && (transport !== 'herdr-direct' || nativeProof?.version !== 2 || nativeProof.transport !== transport)) {
+    if (verified && (transport !== undefined || nativeProof?.version === 2)
+      && (transport === undefined || nativeProof?.version !== 2 || nativeProof.transport !== transport)) {
       return { ok: false, cause: 'outcome.json transport conflicts with its native Codex proof version' };
     }
     if (verified !== parsed.valid || (!verified && nativeProof !== undefined)
@@ -441,11 +441,15 @@ function parseSeatOutcome(outcomeText, seat) {
     threadId: typeof parsed.threadId === 'string' ? parsed.threadId : null,
     model: parsed.model,
     effort: parsed.effort,
-    transport: /** @type {'herdr-direct' | undefined} */ (transport),
+    transport: /** @type {'herdr-direct' | 'direct-exec' | undefined} */ (transport),
+    launchedAt: parsed.launchedAt,
+    exitedAt: parsed.exitedAt,
     nativeProof,
     nativeVerification,
   };
 }
+
+const STANDALONE_TRANSPORTS = ['herdr-direct', 'direct-exec'];
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -484,6 +488,25 @@ function nativeProofCause({ proof, attempt, seat, recordedThreadId, threadIds, p
 
 const nonblank = (value) => typeof value === 'string' && value.trim() !== '';
 
+/** Codex allocates UUIDv7 thread IDs with Unix milliseconds in the first 48 bits; null when not a standard UUIDv7. */
+function uuidV7Ms(threadId) {
+  if (threadId[14] !== '7' || !/^[89ab]$/.test(threadId[19])) return null;
+  return Number.parseInt(threadId.slice(0, 13).replace('-', ''), 16);
+}
+
+function directExecCause(outcome, expectedCwd) {
+  if (expectedCwd === undefined || outcome.nativeProof.physicalCwd !== expectedCwd) {
+    return 'the named proof is missing its physical checkout or it differs from the current physical checkout';
+  }
+  const createdMs = uuidV7Ms(outcome.nativeProof.threadId);
+  if (createdMs === null) return 'standalone thread ID is not a standard UUIDv7';
+  const launched = Date.parse(outcome.launchedAt);
+  const exited = Date.parse(outcome.exitedAt);
+  if (!Number.isFinite(launched) || !Number.isFinite(exited)) return 'outcome.json lacks the launch interval';
+  if (createdMs < launched || createdMs > exited) return 'standalone thread was created outside the launch interval';
+  return null;
+}
+
 function standaloneTerminalCause(terminal, attempt, expectedCwd, threadId) {
   let witness;
   try {
@@ -507,9 +530,8 @@ function standaloneTerminalCause(terminal, attempt, expectedCwd, threadId) {
     || finish.exit_code !== 0 || finish.signal !== null) {
     return 'terminal.json does not show the same terminal exiting successfully';
   }
-  if (threadId[14] !== '7' || !/^[89ab]$/.test(threadId[19])) return 'standalone thread ID is not a standard UUIDv7';
-  // Codex allocates UUIDv7 thread IDs with Unix milliseconds in the first 48 bits.
-  const createdMs = Number.parseInt(threadId.slice(0, 13).replace('-', ''), 16);
+  const createdMs = uuidV7Ms(threadId);
+  if (createdMs === null) return 'standalone thread ID is not a standard UUIDv7';
   if (createdMs < start.created_ms || createdMs > finish.finished_ms) {
     return 'standalone thread was created outside the terminal interval';
   }
@@ -526,22 +548,28 @@ function inspectStandaloneProof({ attempt, seat, outcome, prompt, review, events
   if (!nonblank(proof.model) || proof.model !== outcome.model || !nonblank(proof.effort) || proof.effort !== outcome.effort) {
     return invalid('standalone model or effort is missing or conflicts with the outcome');
   }
-  let terminal;
-  try {
-    terminal = readTerminal?.() ?? null;
-  } catch (error) {
-    if (!(error instanceof InputError)) throw error;
-    return invalid(error.message);
-  }
-  if (terminal === null) return invalid('terminal.json is missing');
-  const terminalCause = standaloneTerminalCause(terminal, attempt, expectedCwd, proof.threadId);
-  if (terminalCause) return invalid(terminalCause);
-  for (const [file, bytes, digest] of [
+  const digests = [
     ['review.md', review, proof.reviewSha256],
     ['prompt.md', prompt, proof.promptSha256],
     ['events.jsonl', events, proof.eventsSha256],
-    ['terminal.json', terminal, proof.terminalSha256],
-  ]) {
+  ];
+  if (outcome.transport === 'direct-exec') {
+    const directCause = directExecCause(outcome, expectedCwd);
+    if (directCause) return invalid(directCause);
+  } else {
+    let terminal;
+    try {
+      terminal = readTerminal?.() ?? null;
+    } catch (error) {
+      if (!(error instanceof InputError)) throw error;
+      return invalid(error.message);
+    }
+    if (terminal === null) return invalid('terminal.json is missing');
+    const terminalCause = standaloneTerminalCause(terminal, attempt, expectedCwd, proof.threadId);
+    if (terminalCause) return invalid(terminalCause);
+    digests.push(['terminal.json', terminal, proof.terminalSha256]);
+  }
+  for (const [file, bytes, digest] of digests) {
     if (digest !== sha256(bytes)) return invalid(`SHA-256 digest does not match ${file}`);
   }
 
@@ -599,7 +627,7 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
   if (outcome.spawnError) {
     return invalidReport(outcome.runtime, `seat failed to run: ${outcome.spawnError}`, { outcomeReadable: true, recordedFailure: true });
   }
-  if (outcome.transport === 'herdr-direct' && outcome.nativeVerification === 'refused') {
+  if (outcome.transport !== undefined && outcome.nativeVerification === 'refused') {
     const cause = outcome.recordedCause ?? 'no cause recorded';
     return invalidReport('codex', `standalone native verification refused: ${cause}`, {
       transport: outcome.transport, outcomeReadable: true, threadId: outcome.threadId,
@@ -637,14 +665,14 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
   if (eventsText === null) return invalidReport('codex', 'events.jsonl is missing for Codex seat', { outcomeReadable: true, recordedFailure });
   const { reviewText } = input;
   if (reviewText === null) return invalidReport('codex', 'review.md is missing for Codex seat', { outcomeReadable: true, recordedFailure });
-  if (outcome.nativeVerification === 'verified' && outcome.transport === 'herdr-direct') {
+  if (outcome.nativeVerification === 'verified' && outcome.transport !== undefined) {
     const { cause, verdict, usage } = inspectStandaloneProof({
       attempt, seat, outcome, prompt: promptText, review: reviewText, events: eventsText, readTerminal, expectedCwd,
     });
     const { threadId } = outcome;
     if (cause !== null) return invalidReport('codex', `invalid standalone Codex proof: ${cause}`, { outcomeReadable: true, threadId });
     return {
-      seat, dir, runtime: 'codex', transport: 'herdr-direct', valid: true, outcomeReadable: true,
+      seat, dir, runtime: 'codex', transport: outcome.transport, valid: true, outcomeReadable: true,
       recordedFailure: false, verificationState: 'valid', cause: null, head, base, issue, threadId, verdict, usage,
     };
   }
@@ -889,13 +917,13 @@ function renderReviewMarkdown({ reviewLine, seats, extraRounds }) {
       if (s.verificationState === 'relay-valid') {
         stateTag = ', native-child verified by coordinator';
       } else if (s.runtime === 'codex' && s.verificationState === 'valid') {
-        stateTag = s.transport === 'herdr-direct' ? ', standalone verified by runner' : ', native-child verified by runner';
+        stateTag = s.transport !== undefined ? ', standalone verified by runner' : ', native-child verified by runner';
       }
       details.push(`- ${attemptLabel}\`${s.seat}\` (${s.runtime}${stateTag}, head=${shortHead(s.head)}): ${count} finding(s)`);
       if (s.runtime === 'codex' && s.usage) {
         const u = s.usage;
         details.push(
-          `  Usage, ${attemptLabel}Codex ${s.seat} ${s.transport === 'herdr-direct' ? 'standalone' : 'launcher'} turn: ` +
+          `  Usage, ${attemptLabel}Codex ${s.seat} ${s.transport !== undefined ? 'standalone' : 'launcher'} turn: ` +
           `input_tokens=${u.input_tokens ?? 'unavailable'} cached_input_tokens=${u.cached_input_tokens ?? 'unavailable'} ` +
           `output_tokens=${u.output_tokens ?? 'unavailable'} reasoning_output_tokens=${u.reasoning_output_tokens ?? 'unavailable'}`,
         );
@@ -1249,7 +1277,7 @@ function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair
   }
 
   const codexRoutes = [...new Set(selectedSeats.filter((s) => s.runtime === 'codex').map((s) => (
-    s.transport === 'herdr-direct' ? 'standalone' : 'native-child'
+    s.transport !== undefined ? 'standalone' : 'native-child'
   )))];
   const summary = `${selectedSeats.length} seat(s) across ${attemptNames.join(', ')} on ${shortHead(head)}` +
     (codexRoutes.length > 0 ? ` (Codex ${codexRoutes.join(' and ')} verification confirmed)` : '');
