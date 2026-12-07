@@ -22,6 +22,7 @@ export function timestamp(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return NaN;
   // Date.parse rolls an impossible date such as 2026-11-31 over to the next month; the wall-clock fields must survive.
   const time = Date.parse(value);
+  if (Number.isNaN(time)) return NaN;
   return new Date(time + offsetMs(value)).toISOString().slice(0, 19) === value.slice(0, 19) ? time : NaN;
 }
 
