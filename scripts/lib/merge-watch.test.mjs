@@ -2688,7 +2688,7 @@ function waitGone(pid) {
   return !isAlive(pid);
 }
 
-// From the start of the test's cleanup until its hooks have finished, every process reads as alive and every SIGKILL finds its process already exited: the real signal ends any process still running, then process.kill throws what Node throws for an exited one. Call it before registering the cleanup hook.
+// From the start of the test's cleanup until its hooks have finished, every process reads as alive and every SIGKILL finds its process already exited: the real signal is sent first and an error it throws surfaces unchanged; once it returns, process.kill throws what Node throws for an exited process. Call it before registering the cleanup hook.
 function exitedBeforeSignal(t) {
   const realKill = process.kill;
   t.after(() => {
@@ -2696,15 +2696,20 @@ function exitedBeforeSignal(t) {
     t.mock.method(process, 'kill', (pid, signal) => {
       if (signal === 0) return true;
       if (signal !== 'SIGKILL') return realKill.call(process, pid, signal);
-      try {
-        realKill.call(process, pid, signal);
-      } catch {
-        // the process had already exited
-      }
+      realKill.call(process, pid, signal);
       throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', errno: -3, syscall: 'kill' });
     });
   });
 }
+
+test('leftover-process cleanup ends a process that is still running', async (t) => {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
+  killLeftover(child.pid);
+  // Windows ends the process with exit code 1 and no signal name, so the check is only that it did not finish on its own.
+  assert.notDeepEqual(await exited, { code: 0, signal: null });
+});
 
 // 2 ** 31 - 1 is the largest 32-bit signed pid, above Linux's maximum (2^22), macOS's (99999) and Windows' 2^26 pid ceiling, so no process holds it and each platform answers ESRCH.
 test('leftover-process cleanup treats a process id no process holds as already ended', () => {
