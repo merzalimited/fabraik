@@ -2481,12 +2481,14 @@ const fixtureHolders = (pid) => ({ code: 0, stdout: JSON.stringify({ holders: [{
  * puts the job's processes at the root; `record` 'label-only' keeps a restored shell's argv; `mark` 'outside' names a
  * copy of the snapshot outside the store in both the argv mark and the process environment; `environ` 'other-root'
  * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
- * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree.
+ * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree. With `home`, the repository is instead
+ * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
+ * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card', processesAt?: 'worktree' | 'root', record?: 'launched' | 'label-only', mark?: 'store' | 'outside', environ?: 'mark' | 'other-root', wait?: 'timer' | 'work' }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card', processesAt?: 'worktree' | 'root', record?: 'launched' | 'label-only', mark?: 'store' | 'outside', environ?: 'mark' | 'other-root', wait?: 'timer' | 'work', home?: boolean }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', record = 'launched', mark = 'store', environ = 'mark', wait } = {}) {
+  processesAt = 'worktree', record = 'launched', mark = 'store', environ = 'mark', wait, home = false } = {}) {
   const root = workflowRepository(t);
   if (marker !== null) {
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
@@ -2519,14 +2521,17 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     cpSync(pinnedRoot(root, pin), markRoot, { recursive: true });
   }
   const environRoot = environ === 'other-root' ? pinnedRoot(join(scratch, 'other'), pin) : markRoot;
+  const homeRoot = home ? committedRoot(join(scratch, 'home')) : undefined;
+  const coordinatorFolder = homeRoot ?? root;
 
-  const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
+  const job = jobFixture({ root, coordinatorFolder, pages: [],
+    spaces: [...(homeRoot ? [space('sphome', 'home', [], null, homeRoot)] : []), space('spproject1', basename(root), [], null, root)] });
   const created = Date.parse('2026-11-27T10:00:00Z');
   const socket = '/tmp/fixture-herdr.sock';
   const [holderPid, coordinatorPid, callerPid, jobPid, toolPid, waitPid] = [80, 100, 101, 4100, 4101, 4200];
-  job.details.t1 = { ...job.details.t0, address: 't1', created_ms: created };
+  job.details.t1 = { ...job.details.t0, address: 't1', created_ms: created, cwd: coordinatorFolder };
   job.coordinatorAddresses = ['t1'];
-  job.terminals.push({ address: 't1', cwd: root, state: 'live' });
+  job.terminals.push({ address: 't1', cwd: coordinatorFolder, state: 'live' });
   const folder = basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-');
   const claude = runtime === 'claude';
   const { 'fabraik.session': _session, 'fabraik.workflow': _workflow, ...codexLabels } = workflowLabels(pin);
@@ -2562,13 +2567,23 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv });
   const manualProcessOps = settledProcessOps({ rows, socket, callerPid });
   const hc = async (args) => (args.join(' ') === 'server status --json' ? fixtureHolders(holderPid) : job.hc(args));
-  const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+  const gitIn = (cwd) => (args) => execFileSync('git', args, { cwd, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+  const git = gitIn(root);
+  const follow = { root, git, localOid, fetchedOid };
+  if (homeRoot) {
+    mkdirSync(join(homeRoot, '.agents'), { recursive: true });
+    writeFileSync(join(homeRoot, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: root,
+      repository: `${ENROLLED_OWNER}/enrolled`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
+    const behind = homeRootBehind(homeRoot, () => pinGit(homeRoot, 'commit', '--allow-empty', '-m', 'Fetched main'));
+    Object.assign(follow, { root: homeRoot, git: gitIn(homeRoot), ...behind,
+      enrolledProjects: () => [{ name: 'enrolled', root, git }] });
+  }
   const code = await Reflect.get(coordinator, 'followMain')({
-    root, herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), git, print: (line) => job.lines.push(line),
-    platform, localOid, fetchedOid, manualProcessOps,
+    herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), print: (line) => job.lines.push(line),
+    platform, manualProcessOps, ...follow,
   });
-  const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
-  return { code, line: job.lines.join(' | '), tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' };
+  const tip = pinGit(follow.root, 'rev-parse', 'refs/heads/main');
+  return { code, line: job.lines.join(' | '), tip: tip === follow.localOid ? 'local' : tip === follow.fetchedOid ? 'fetched' : 'unexpected' };
 }
 
 // new behaviour: a pinned job holds the root with a named reason until every condition of settlement is proven
@@ -10831,12 +10846,21 @@ function homeRootBehind(root, commit) {
   pinGit(root, 'reset', '--hard', localOid);
   return { localOid, fetchedOid };
 }
+// Commits the home's project list as `edit` changes its parsed projects.
+function editCoordinatedList(home, edit) {
+  const path = join(home, '.agents', 'home-projects.json');
+  const list = JSON.parse(readFileSync(path, 'utf8'));
+  edit(list.projects);
+  writeFileSync(path, JSON.stringify(list));
+  pinGit(home, 'commit', '-am', 'Edit the home project list');
+}
 
 // new behaviour
 test("coordinator home: follow-main holds the home's root while a job of an enrolled project uses it", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // The job belongs to the second of two coordinated projects, the first being idle. Its folder is only compared between its
-  // listing and its record, so any one absolute path serves.
+  // listing and its record, so any one absolute path serves. A live job holds the home's root while fetched main changes
+  // the home's project list, here the first project's board number; a retained one while it changes a shared contract.
   const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
     space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
     space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
@@ -10847,8 +10871,6 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
   const jobKey = 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json';
   const empty = (root) => pinGit(root, 'commit', '--allow-empty', '-m', 'Fetched main');
   for (const { label, status, report, replies, commit } of [
-    { label: 'live', status: 7, report: /project other\b.*\bt5\b/, commit: empty,
-      replies: { [jobKey]: listed('live'), 'ls:--json': listed('live'), 'get:t5:--json': record('live') } },
     { label: 'retained', status: 7, report: /retained job record t5\b/,
       replies: { [jobKey]: listed('finished'), 'get:t5:--json': record('finished') },
       commit: (root) => {
@@ -10858,6 +10880,9 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
         pinGit(root, 'commit', '-m', 'Fetched main');
       } },
     { label: 'idle', status: 0, report: ROOT_ADVANCED, replies: {}, commit: empty },
+    { label: 'live', status: 7, report: /^Root update held: the home's project list changes while a job of project other is live or retained\.$/m,
+      commit: (root) => editCoordinatedList(root, (projects) => { projects[0].board.project = 9; }),
+      replies: { [jobKey]: listed('live'), 'ls:--json': listed('live'), 'get:t5:--json': record('live') } },
   ]) {
     const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'],
       hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, ...replies } });
@@ -10914,6 +10939,178 @@ test("coordinator home: follow-main leaves the home's root untouched when its pr
   assert.ok(said.startsWith('Root update unavailable:'), said);
   assert.ok(said.includes('home-projects.json'), said);
   assert.equal(pinGit(root, 'rev-parse', 'refs/heads/main'), localOid, said);
+});
+
+// The two home drain holds, as the plan fixes them, naming the first project in list order whose job is live or retained.
+const HOME_LIST_HOLD = (name) => `Root update held: the home's project list changes while a job of project ${name} is live or retained.`;
+const HOME_CONTRACT_HOLD = (name) => `Root update held: a home coordinator contract changes while a job of project ${name} is live or retained.`;
+const FRESH_STARTS_PAUSE = 'fresh starts pause while a workflow contract change drains';
+// The first line of a follow-main report, or the whole output where none starts as one.
+const rootReport = (output) => output.split('\n').find((line) => line.startsWith('Root ')) ?? output;
+// Commits a home coordinator contract, the coordinator's cleanup module, to the home `root`.
+function commitHomeCleanup(root) {
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(root, 'scripts', 'lib', 'herdr-cleanup.mjs'), '// cleanup\n');
+  pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
+  pinGit(root, 'commit', '-m', 'Change the home coordinator contract');
+}
+
+// new behaviour: a fresh start waits out a contract drain its own root or, for a project, its home's root still owes
+test("ANTI-REGRESSION: a pending contract drain pauses fresh starts in its scope and its home's projects, and still resumes a recorded job", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Own scope: card 5's retained job is pinned to local main, and origin/main changes a shared contract after it, so the
+  // root's follow-main would hold. A fresh start of card 6 pauses; card 5's own resume continues.
+  const ownScope = async (card) => {
+    const root = workflowRepository(t);
+    const local = pinGit(root, 'rev-parse', 'refs/heads/main');
+    repairWorkflowSnapshot({ cwd: root, commit: local });
+    writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin changed\n');
+    pinGit(root, 'commit', '-am', 'Change a shared contract');
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    pinGit(root, 'reset', '--hard', local);
+    pinGit(root, 'branch', 'job/5');
+    const job = pinnedFixture(root);
+    addRetained(job, 't11', retainedArgv([pinMark(root, local)]), workflowLabels(local));
+    launchesReplacement(job, 't20', workflowLabels(local));
+    const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    const code = await job.start(card, { git, ...resumeOptions('file') });
+    return { code, launches: job.runs().length, paused: job.lines.some((line) => line.includes(FRESH_STARTS_PAUSE)), said: job.lines.join(' | ') };
+  };
+  // Home scope: the home's origin/main changes only its coordinator contract while project other keeps a retained job t5,
+  // so the home's follow-main would hold; a fresh start of the enrolled project's card 5 pauses.
+  const projectStart = () => {
+    const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+      space('spenrolled', 'enrolled', [['tbjob5', 'job 5']], null, join(dirname(home), 'enrolled')),
+      space('spother', 'other', [['tbotherjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+    const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'finished', cwd: '/other' }] });
+    const record = JSON.stringify({ ...liveRecord({ state: 'finished' }), address: 't5', cwd: '/other',
+      labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
+    const { root, calls, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], useRealGit: true,
+      hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, run: JSON.stringify({ address: 't10' }),
+        'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed, 'get:t5:--json': record },
+      tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
+    writeCoordinatedList(root, ['enrolled', 'other']);
+    homeRootBehind(root, () => commitHomeCleanup(root));
+    const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0' });
+    const said = `${ran.stdout}${ran.stderr}`;
+    return { code: ran.status, launches: calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run').length,
+      paused: said.includes(FRESH_STARTS_PAUSE), said };
+  };
+  const observed = { ownScopeFreshStart: await ownScope(6), projectFreshStart: projectStart(), ownScopeResume: await ownScope(5) };
+  const reports = Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...rest }]) => [row, rest])), {
+    ownScopeFreshStart: { code: 1, launches: 0, paused: true },
+    projectFreshStart: { code: 1, launches: 0, paused: true },
+    ownScopeResume: { code: 0, launches: 1, paused: false },
+  }, reports);
+});
+
+// new behaviour: a settled job of an enrolled project no longer holds the home's root on a non-contract change
+test('coordinator home: follow-main advances past a settled enrolled-project job on a non-contract change', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, line, tip } = await settledJobFollow(t, { home: true });
+  assert.deepStrictEqual({ code, tip }, { code: 0, tip: 'fetched' }, line);
+});
+
+// new behaviour: an incoming change to the home's project list or its coordinator contract waits for every project's jobs
+test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Job t5 of project other is live in its own space; its folder is only compared between its listing and its record.
+  const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+    space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
+    space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+  const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'live', cwd: '/other' }] });
+  const record = JSON.stringify({ ...liveRecord({ state: 'live' }), address: 't5', cwd: '/other',
+    labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
+  const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed,
+    'ls:--json': listed, 'get:t5:--json': record };
+  // Each row's local project list, absent where null, and the commit that makes fetched main.
+  /** @type {Record<string, { local: string[] | null, fetched: (root: string) => void }>} */
+  const rows = {
+    firstEnrollment: { local: null, fetched: (root) => {
+      writeCoordinatedList(root, ['enrolled', 'other']);
+      pinGit(root, 'add', '.agents/home-projects.json');
+      pinGit(root, 'commit', '-m', 'Enroll the projects');
+    } },
+    listEdit: { local: ['enrolled', 'other'], fetched: (root) => editCoordinatedList(root, (projects) => { projects[0].board.project = 9; }) },
+    coordinatorContract: { local: ['enrolled', 'other'], fetched: commitHomeCleanup },
+    // One commit changing both: the project-list reason is the one printed.
+    bothChange: { local: ['enrolled', 'other'], fetched: (root) => {
+      mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+      writeFileSync(join(root, 'scripts', 'lib', 'herdr-cleanup.mjs'), '// cleanup\n');
+      pinGit(root, 'add', 'scripts/lib/herdr-cleanup.mjs');
+      editCoordinatedList(root, (projects) => { projects[0].board.project = 9; });
+    } },
+  };
+  const observed = {};
+  const reports = [];
+  for (const [row, { local, fetched }] of Object.entries(rows)) {
+    const { root, main, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], hc });
+    let localOid = main;
+    let fetchedOid;
+    if (local) {
+      writeCoordinatedList(root, local);
+      ({ localOid, fetchedOid } = homeRootBehind(root, () => fetched(root)));
+    } else {
+      fetched(root);
+      fetchedOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+      pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetchedOid);
+      pinGit(root, 'reset', '--hard', localOid);
+    }
+    const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
+    const said = `${followed.stdout}${followed.stderr}`;
+    const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
+    observed[row] = { code: followed.status, report: rootReport(said), tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' };
+    reports.push(`${row}: ${said}`);
+  }
+  assert.deepStrictEqual(observed, {
+    firstEnrollment: { code: 7, report: HOME_LIST_HOLD('other'), tip: 'local' },
+    listEdit: { code: 7, report: HOME_LIST_HOLD('other'), tip: 'local' },
+    coordinatorContract: { code: 7, report: HOME_CONTRACT_HOLD('other'), tip: 'local' },
+    bothChange: { code: 7, report: HOME_LIST_HOLD('other'), tip: 'local' },
+  }, reports.join('\n'));
+});
+
+// new behaviour: a fetched project list the home cannot trust stops its root update before any write
+test('ANTI-REGRESSION: coordinator home: a malformed or symlinked fetched project list leaves the home root untouched', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Local main holds a valid list coordinating `enrolled`; each row's fetched main replaces it. No job runs.
+  const listPath = (root) => join(root, '.agents', 'home-projects.json');
+  /** @type {Record<string, (root: string) => void>} */
+  const rows = {
+    malformed: (root) => {
+      writeFileSync(listPath(root), '{');
+      pinGit(root, 'commit', '-am', 'Break the home project list');
+    },
+    symlinked: (root) => {
+      writeFileSync(join(root, '.agents', 'home-projects-copy.json'), readFileSync(listPath(root)));
+      rmSync(listPath(root));
+      symlinkSync('home-projects-copy.json', listPath(root));
+      pinGit(root, 'add', '-A', '.agents');
+      pinGit(root, 'commit', '-m', 'Link the home project list');
+    },
+    // A second coordinated clone whose folder name gives the same project key as `enrolled`.
+    collidingCoordinatedKey: (root) => editCoordinatedList(root, (projects) => {
+      mkdirSync(join(dirname(root), 'elsewhere', 'enrolled'), { recursive: true });
+      projects.push({ name: 'enrolled-elsewhere', path: join(dirname(root), 'elsewhere', 'enrolled'),
+        repository: `${ENROLLED_OWNER}/enrolled-elsewhere`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 9 }, coordinated: true });
+    }),
+  };
+  const observed = {};
+  const reports = [];
+  for (const [row, fetched] of Object.entries(rows)) {
+    const { root, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS } });
+    writeCoordinatedList(root, ['enrolled']);
+    const { localOid, fetchedOid } = homeRootBehind(root, () => fetched(root));
+    const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
+    const said = `${followed.stdout}${followed.stderr}`;
+    const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
+    observed[row] = { code: followed.status, unavailable: said.startsWith('Root update unavailable:'),
+      tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' };
+    reports.push(`${row}: ${said}`);
+  }
+  const untouched = { code: 1, unavailable: true, tip: 'local' };
+  assert.deepStrictEqual(observed, { malformed: untouched, symlinked: untouched, collidingCoordinatedKey: untouched }, reports.join('\n'));
 });
 
 // new behaviour
