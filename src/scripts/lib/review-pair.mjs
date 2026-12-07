@@ -912,7 +912,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
 /**
  * Prepares a seat to run `codex exec` directly under its committed read-only sandbox where no Herdr binding applies.
  * The one command PATH gives the job runs every native call; there is no foreground process image to bind. The seat's
- * private folder under the caller's attempt staging root holds its own native index.
+ * private folder under the caller's attempt staging root holds only its outputs; the native index is the pinned one.
  * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
  * @param {{platform?: NodeJS.Platform, commandOnPath?: (name: string) => NativeCommand | null,
  *   listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, runSync?: RunSync}} [dependencies]
@@ -937,21 +937,18 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, stagingRo
     const command = resolveCommand('codex');
     if (!command) throw new Error();
 
-    cause = 'the physical native Codex home could not be pinned';
-    const home = process.env.CODEX_HOME ?? join(homedir(), '.codex');
-    if (!isAbsolute(home)) throw new Error();
-    const codexHome = longRealpath(home);
-    if (!statSync(codexHome).isDirectory()) throw new Error();
+    cause = 'the physical native Codex home or SQLite index could not be pinned';
+    const { codexHome, sqliteHome, indexPath } = nativeIndex(process.env, new Set([cwd]));
 
     cause = 'a private direct-exec staging directory could not be created';
     const seatStaging = join(stagingRoot, seatDir);
     mkdirSync(seatStaging, { mode: 0o700 });
     staging = seatStaging;
     /** @type {NodeJS.ProcessEnv} */
-    const env = { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: staging, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
+    const env = { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
     for (const name of HOOK_ENV_UNSET) delete env[name];
     const options = { cwd, env };
-    const flags = [...DIRECT_REVIEWER_FLAGS, '-c', `sqlite_home=${tomlString(staging)}`,
+    const flags = [...DIRECT_REVIEWER_FLAGS, '-c', `sqlite_home=${tomlString(sqliteHome)}`,
       '-c', `model=${tomlString(model)}`, '-c', `model_reasoning_effort=${tomlString(effort)}`,
       '-c', `developer_instructions=${tomlString(charter)}`];
 
@@ -965,7 +962,7 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, stagingRo
     cause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
     if (!probeInstalledHook({ ...options, command }, { platform, hookCommand: reportedHook, runSync })) throw new Error();
 
-    return { cause: null, context: { cwd, codexHome, indexPath: join(staging, 'state_5.sqlite'), command, flags, env, staging, charter } };
+    return { cause: null, context: { cwd, codexHome, indexPath, command, flags, env, staging, charter } };
   } catch {
     if (staging) discardDirectStaging(staging);
     return { cause, context: null };

@@ -151,11 +151,11 @@ Before starting a direct route, the runner checks:
 | The installed handoff hook blocks on failure, and the committed charter, entrypoints and requested model and effort match the integration checkout | yes | yes |
 | Every MCP server is disabled | yes | yes |
 | `hooks/list` reports the one project handoff hook active and trusted, and the hook runs with its expected behavior | yes | yes |
-| A private per-seat native index, with the Codex home pinned | yes | no |
+| The physical native Codex home and SQLite index pinned | yes | yes |
 | The live Herdr binding, the bound terminal's exact Codex executable and the same-job execution receipts | no | yes |
-| The physical native index pinned, and the effective permission profile and shell policy matching the pinned profile | no | yes |
+| The effective permission profile and shell policy matching the pinned profile | no | yes |
 
-A Herdr seat whose native index cannot be pinned stays owed with that cause, never downgraded. Each seat's outcome
+A seat whose native index cannot be pinned stays owed with that cause, never downgraded. Each seat's outcome
 records its `transport` and its `nativeVerification`: `verified`, `refused` where the run finished but its proof was
 refused, or `not-run`.
 
