@@ -216,25 +216,41 @@ test('parseWorklog preserves valid root siblings alongside scope=unknown receipt
   assert.equal(ok.receipts[1].label, 'nested | scope=unknown | check');
   assert.equal(ok.receipts[2].outcome, 'exit 1');
 
-  // Latest scope=unknown receipt for a required check makes that check owed while root-scoped siblings remain reusable
-  const unknownLint = makeReceipt({ label: 'nested lint', command: ['npm', 'run', 'lint'], scope: 'unknown' });
-  const scriptsPass = makeReceipt({ label: 'scripts', command: ['npm', 'run', 'test:scripts'], scope: 'root' });
-  const mixed = evaluateChecks({
-    receipts: parseWorklog(`${r1}\n${unknownLint}\n${scriptsPass}\n`).receipts,
-    state: { head: HEAD_A, status: '', diff: 'none' },
-    requiredChecks: FIXTURE_CHECKS,
-    allowDirty: false,
-    verifyCarry: () => assert.fail('no carry selected'),
-  });
-  assert.equal(mixed.checks[0].status, 'owed');
-  assert.match(mixed.checks[0].reason, /scope=unknown/);
-  assert.equal(mixed.checks[1].status, 'reusable');
-
   const truncated = parseWorklog(`${r1}`);
   assert.match(truncated.error ?? '', /trailing newline/i);
 
   const corrupt = parseWorklog(`${r1}\n- 2026-12-01T10:00:00.000Z | bad | not-a-receipt\n`);
   assert.match(corrupt.error ?? '', /line 2/i);
+});
+
+test('evaluateChecks selects the latest root receipt for a required check over a later subfolder receipt with the same command', () => {
+  const at = (n) => ({ started: `2026-12-01T10:0${n}:00.000Z`, completed: `2026-12-01T10:0${n}:01.000Z` });
+  const lint = (n, scope, outcome) => makeReceipt({ ...at(n), label: 'lint', command: ['npm', 'run', 'lint'], scope, outcome });
+  const scriptsPass = makeReceipt({ ...at(0), label: 'scripts', command: ['npm', 'run', 'test:scripts'] });
+  const check = (...lintReceipts) => evaluateChecks({
+    receipts: parseWorklog(`${scriptsPass}\n${lintReceipts.join('\n')}\n`).receipts,
+    state: { head: HEAD_A, status: '', diff: 'none' },
+    requiredChecks: FIXTURE_CHECKS,
+    allowDirty: false,
+    verifyCarry: () => assert.fail('no carry selected'),
+  }).checks;
+
+  // A later scope=unknown receipt does not displace the latest successful root receipt
+  const later = check(lint(1, 'root', 'exit 0'), lint(2, 'unknown', 'exit 0'));
+  assert.equal(later[0].status, 'reusable');
+  assert.equal(later[0].receipt?.scope, 'root');
+  assert.equal(later[1].status, 'reusable');
+  assert.equal(check(lint(1, 'root', 'exit 0'), lint(2, 'unknown', 'exit 1'))[0].status, 'reusable');
+
+  // Non-root receipts alone leave the check owed, naming the scope
+  const only = check(lint(1, 'unknown', 'exit 0'))[0];
+  assert.equal(only.status, 'owed');
+  assert.match(only.reason, /scope=unknown/);
+
+  // A failed root receipt is not rescued by a later passing subfolder receipt
+  const failed = check(lint(1, 'root', 'exit 1'), lint(2, 'unknown', 'exit 0'))[0];
+  assert.equal(failed.status, 'owed');
+  assert.equal(failed.failed, true);
 });
 
 test('evaluateChecks handles clean-head reuse, dirty-tree invalidation, --allow-dirty exact-diff reuse, missing/failed receipts, and commit-on-top lint carry', () => {
