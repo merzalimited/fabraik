@@ -10963,7 +10963,7 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
       `sweep #6 nothing-own: removed: ${f.checkout(6)}: no commits of its own outside fetched main`,
       `sweep #7 open: untouched: ${f.checkout(7)}: its card is open`,
       ...summary(3, '1 open, 1 merged-pr, 0 direct, 1 nothing-own, 0 unmerged, 0 unknown',
-        'cleanup sweep: incomplete, 0 finished job(s) left; 1 native record(s) held: t6')]);
+        'cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 1 job(s): t6')]);
     assert.equal(holds(said).length, 1, said);
     assert.match(holds(said)[0], /^sweep record t6: held: \S/);
     assert.deepEqual(f.targets(6), absent);
@@ -11033,7 +11033,7 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     surviving(f, after, 9);
     assert.deepEqual(cleanupLines(said), [`sweep #9 direct: removed: ${f.checkout(9)}: commit ${f.heads.get(9)} in fetched main`,
       ...summary(1, '0 open, 0 merged-pr, 1 direct, 0 nothing-own, 0 unmerged, 0 unknown',
-        'cleanup sweep: incomplete, 0 finished job(s) left; 1 native record(s) held: t9')]);
+        'cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 1 job(s): t9')]);
     assert.equal(holds(said).length, 1, said);
     assert.match(holds(said)[0], /^sweep record t9: held: \S/);
     const { checkpoint, witness } = f.coordinates.bytes(9);
@@ -11050,7 +11050,7 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     assert.equal(wakeBytes(f.coordinates.bytes(8).witness), f.original.get(8));
     assert.equal(result.status, 4, said);
     assert.deepEqual(cleanupLines(said), [`sweep #8 merged-pr: held: ${f.checkout(8)}: 1 target(s) retained`,
-      ...summary(1, '0 open, 1 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 0 unknown', 'cleanup sweep: incomplete, 1 finished job(s) left; 1 native record(s) held: t8')]);
+      ...summary(1, '0 open, 1 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 0 unknown', 'cleanup sweep: incomplete, 1 finished job(s) left; native cleanup held for 1 job(s): t8')]);
     assert.equal(holds(said).length, 1, said);
     assert.match(holds(said)[0], /^sweep record t8: held: \S/);
   });
@@ -11063,7 +11063,7 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     assert.equal(held.length, 2, said);
     assert.match(held[0], /^sweep record t5: held: \S/);
     assert.match(held[1], /^sweep record t6: held: \S/);
-    assert.equal(cleanupLines(said).at(-1), 'cleanup sweep: incomplete, 1 finished job(s) left; 2 native record(s) held: t5, t6');
+    assert.equal(cleanupLines(said).at(-1), 'cleanup sweep: incomplete, 1 finished job(s) left; native cleanup held for 2 job(s): t5, t6');
   });
 });
 
@@ -11616,7 +11616,7 @@ test('ANTI-REGRESSION: coordinator holds legacy live jobs and stale delivery bef
     assert.deepEqual(trace.filter(wakeGitEffect), []);
     assert.deepEqual(f.targets(card), wakeAbsent);
     assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
-    assert.ok(said.split('\n').includes(`cleanup sweep: incomplete, 0 finished job(s) left; 1 native record(s) held: ${address}`), said);
+    assert.ok(said.split('\n').includes(`cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 1 job(s): ${address}`), said);
     wakeHeld(observed, address);
     assert.match(said, /no original local cleanup checkpoint/);
   });
@@ -11633,7 +11633,7 @@ test('ANTI-REGRESSION: coordinator holds legacy live jobs and stale delivery bef
     const lines = said.split('\n');
     assert.equal(result.status, 4, said);
     assert.equal(lines.filter((line) => /^sweep record job\/5: held: \S/.test(line)).length, 1, said);
-    assert.ok(lines.includes('cleanup sweep: incomplete, 0 finished job(s) left; 1 native record(s) held: job/5'), said);
+    assert.ok(lines.includes('cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 1 job(s): job/5'), said);
     assert.ok(!lines.includes(forged), said);
   });
 
@@ -11680,6 +11680,7 @@ test('ANTI-REGRESSION: coordinator holds legacy live jobs and stale delivery bef
       assert.deepEqual(f.targets(card), wakeAbsent);
       assert.deepEqual(wakeProofBytes(proof), original, 'stale delivery does not clear the original proof');
       wakeHeld(observed, address);
+      assert.ok(said.split('\n').includes(`cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 1 job(s): ${address}`), said);
       assert.match(said, /sweep record t5: held: .+delivery proof/i);
       assert.ok(readIssue(f, trace.slice(reopenedAt + 1), 'OPEN'));
     });
