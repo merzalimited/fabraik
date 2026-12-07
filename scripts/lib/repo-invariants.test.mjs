@@ -475,14 +475,25 @@ test('ANTI-REGRESSION: home startup discloses external npm dependency sources', 
 });
 
 // The runtime trust guide is where an owner learns how far the tester's auto mode exception reaches before adding it.
-// Mutation: delete or reword any of the three disclosure sentences in docs/INSTALL-RUNTIME-TRUST.md, or wrap the paragraph
-// holding them in an HTML comment, and this goes red.
+// Mutation: any of these turns this red: (A) delete the soft-deny sentence, (B) wrap the disclosure paragraph in an HTML comment,
+// (C) wrap the soft-deny sentence in `~~`, (D) move the disclosure paragraph below the settings example, (E) move the
+// soft-deny sentence into a footnote definition at the end of the section.
 // Recurring cost: one read and parse of the runtime trust guide.
 test('ANTI-REGRESSION: the runtime trust guide discloses the tester auto mode exception\'s reach and managed precedence', () => {
   const tree = fromMarkdown(readFileSync('docs/INSTALL-RUNTIME-TRUST.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  const inline = (node) => (node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
-  const paragraphs = (node) => (node.type === 'paragraph' ? [inline(node)] : (node.children ?? []).flatMap(paragraphs));
-  const text = paragraphs(tree).join(' ').replace(/\s+/g, ' ');
+  // Unlike the file's other walkers, this one drops struck-through text, which a reader sees as withdrawn.
+  const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
+  const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
+  const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === "Optional: approve the tester's breaks in auto mode");
+  assert.notEqual(start, -1, 'the guide must keep the section "Optional: approve the tester\'s breaks in auto mode"');
+  const settingsExample = tree.children.findIndex((node, index) => index > start && node.type === 'code');
+  assert.notEqual(settingsExample, -1, 'the section must keep its settings example code block');
+  const text = tree.children
+    .slice(start + 1, settingsExample)
+    .filter((node) => node.type === 'paragraph' && !holdsHtml(node))
+    .map(inline)
+    .join(' ')
+    .replace(/\s+/g, ' ');
   assert.ok(
     text.includes('The entry is a plain-language exception that auto mode weighs in every project you open with Claude Code.'),
     'the guide must disclose that the entry applies in every project opened with Claude Code',

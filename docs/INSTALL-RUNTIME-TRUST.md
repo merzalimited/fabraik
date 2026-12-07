@@ -117,6 +117,9 @@ claude auto-mode config
 The printed `allow` list holds the tester entry, and the built-in rules where your list keeps `"$defaults"`. This
 shows the entry is loaded, not that auto mode approves a given break.
 
+If the entry is missing, check that it sits in `~/.claude/settings.json` rather than a project's settings file, and
+that the file is valid JSON.
+
 This entry cannot ship in the repository. Claude Code reads `autoMode` only from your own settings, managed settings
 or `--settings`, never from a project's `.claude/settings.json`. That stops a repository approving actions for
 itself, as [Claude's auto mode configuration](https://code.claude.com/docs/en/auto-mode-config) explains. Each person
