@@ -927,6 +927,9 @@ test('subprocess wire proof: a declared release-update check receipt converges a
   const staleRender = declared(['--render-evidence', '--publish-receipt', '1']);
   assert.equal(staleRender.status, EXIT_OWED, staleRender.stdout + staleRender.stderr);
   assert.match(staleRender.stderr, /unmatched release check: line 1/);
+  const staleJson = declared(['--checks-only', '--format', 'json']);
+  assert.equal(staleJson.status, EXIT_OWED, staleJson.stdout + staleJson.stderr);
+  assert.equal(JSON.parse(staleJson.stdout).releaseUnmatched, 'unmatched release check: line 1 is no accepted fabraik check receipt at the current clean head');
   writeCheck('.');
 
   const wrongDrift = runCli(dir, ['--checks-only', '--no-checks', '--release-check', JSON.stringify({ receipt: 1, drift: 'drift: 1 finding' })]);
@@ -943,6 +946,7 @@ test('subprocess wire proof: a declared release-update check receipt converges a
   assert.equal(json.acceptedFailures[0].drift, 'drift: healthy; no action needed');
   assert.equal(json.acceptedFailures[0].label, 'fabraik check');
   assert.deepEqual(json.unresolvedFailures, []);
+  assert.equal(json.releaseUnmatched, null);
 
   const unselected = declared(['--render-evidence']);
   assert.equal(unselected.status, EXIT_OWED);
