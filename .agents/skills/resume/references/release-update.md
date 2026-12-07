@@ -24,7 +24,7 @@ change. A true finding whose only fix changes a shared file's released bytes is 
 the manifest names, and **Repair** under "6. Verify and review" says how it is filed and recorded and whether it holds
 the update.
 
-A release update's `check` receipt that this rule accepts exits 1 or 4 with the healthy drift line. Pass
+Where a release update's `check` receipt that this rule accepts exits 1 or 4, pass
 `--release-check '{"receipt":<line>,"drift":"drift: healthy; no action needed"}'` with that receipt's worklog line
 and the drift line copied from that run's output, when reading and rendering under **Receipt reuse** in
 [deliver.md](deliver.md). The reader accepts only the latest receipt of

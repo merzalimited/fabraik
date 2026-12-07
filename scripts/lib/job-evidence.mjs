@@ -1544,7 +1544,10 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
     const checksOwed = evaluation.owed.length > 0;
     const unresolvedOtherFailures = evaluation.otherFailed.length > 0;
     const reviewOwed = review.status === 'owed';
-    const allPresent = !checksOwed && !unresolvedOtherFailures && !reviewOwed;
+    const releaseUnmatched = opts.releaseCheck && !evaluation.releaseAccepted
+      ? `unmatched release check: line ${opts.releaseCheck.receipt} is no accepted fabraik check receipt at the current clean head`
+      : null;
+    const allPresent = !checksOwed && !unresolvedOtherFailures && !reviewOwed && !releaseUnmatched;
     const hasCodexSeat = review.seats.some((s) => s.verificationState === 'relay-valid');
     const codexPending = hasCodexSeat && !opts.codexNativeVerified;
 
@@ -1584,6 +1587,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
           ...evaluation.owed.map((c) => `${c.command}: ${c.reason}`),
           ...evaluation.otherFailed.map((r) => `failed check (${r.label}): ${r.outcome} on ${shortHead(r.head)}`),
           ...(reviewOwed ? [`review: ${review.reason}`] : []),
+          ...(releaseUnmatched ? [releaseUnmatched] : []),
           ...missingSelections.map((c) => `select the receipt for ${c.command} with --publish-receipt ${c.receipt?.line}`),
           ...(releaseUnselected
             ? [`select the receipt for ${formatCommand(releaseUnselected.command)} with --publish-receipt ${releaseUnselected.line}`]
@@ -1641,6 +1645,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       ...(evaluation.releaseAccepted
         ? [`accepted failure (${evaluation.releaseAccepted.label}): ${evaluation.releaseAccepted.outcome} for ${formatCommand(evaluation.releaseAccepted.command)}; release-update rule, ${opts.releaseCheck?.drift}`]
         : []),
+      ...(releaseUnmatched ? [releaseUnmatched] : []),
     ];
     if (!opts.checksOnly) {
       lines.push(`review: ${review.status} (${review.reason})`);
