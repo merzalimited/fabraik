@@ -462,13 +462,13 @@ function standaloneNativeFixture(t, name, transport) {
   const childId = '019f1d1f-06f4-7000-8000-000000000123';
   const childPath = join(sessionDir, `rollout-${localSecond}-${childId}.jsonl`);
   const childAgentPath = '/root/explore_scope';
-  /** @param {{role?: string, agentType?: string, encryptedArgs?: boolean, parent?: string, corrupt?: boolean, edges?: boolean}} [child] */
+  /** @param {{role?: string, metaRole?: string, agentType?: string, encryptedArgs?: boolean, parent?: string, corrupt?: boolean, edges?: boolean}} [child] */
   const placeChild = (child) => {
     index.exec(`DROP TABLE IF EXISTS thread_spawn_edges; ${spawnEdgesTable}`);
     index.prepare('DELETE FROM threads WHERE id = ?').run(childId);
     if (!child) return [];
-    const { role = 'explorer', agentType = 'explorer', encryptedArgs = false, parent = threadId, corrupt = false,
-      edges = true } = child;
+    const { role = 'explorer', metaRole = 'explorer', agentType = 'explorer', encryptedArgs = false, parent = threadId,
+      corrupt = false, edges = true } = child;
     index.prepare('INSERT INTO threads (id, rollout_path, agent_path, agent_role) VALUES (?, ?, ?, ?)')
       .run(childId, childPath, childAgentPath, role);
     index.prepare('INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, ?)')
@@ -476,7 +476,7 @@ function standaloneNativeFixture(t, name, transport) {
     if (!edges) index.exec('DROP TABLE thread_spawn_edges');
     const childRows = [
       JSON.stringify(record('session_meta', { id: childId, timestamp, cwd, source: { subagent: { thread_spawn: {
-        parent_thread_id: parent, depth: 1, agent_path: childAgentPath, agent_nickname: 'Fixture', agent_role: 'explorer',
+        parent_thread_id: parent, depth: 1, agent_path: childAgentPath, agent_nickname: 'Fixture', agent_role: metaRole,
       } } } })),
       ...(corrupt ? ['{"timestamp":'] : []),
       JSON.stringify(message('assistant', 'output_text', 'Synthetic explorer findings.')),
@@ -655,12 +655,32 @@ test('review pair: a direct Herdr review refuses a non-explorer child', (t) => {
     { witness: 'explorer child', child: {} },
     { witness: 'non-explorer index edge', child: { role: 'worker' }, refuse: true },
     { witness: 'non-explorer spawn agent_type', child: { agentType: 'worker' }, refuse: true },
+    { witness: 'child rollout names a non-explorer role', child: { metaRole: 'worker' }, refuse: true },
     { witness: 'encrypted spawn arguments', child: { encryptedArgs: true }, refuse: true },
     { witness: 'child names a foreign parent', child: { parent: '019f1d1f-06f4-7000-8000-000000000199' }, refuse: true },
     { witness: 'missing edges table', child: { edges: false }, refuse: true },
     { witness: 'corrupt child rollout line', child: { corrupt: true }, refuse: true },
   ]);
   assert.equal(failures.length, 0, failures.join(' | '));
+});
+
+// new behaviour: a standalone review proves only through a named transport; a missing or other value is refused.
+test('review pair: a direct review refuses a missing or unknown transport', (t) => {
+  for (const transport of /** @type {const} */ (['herdr-direct', 'direct-exec'])) {
+    const { input, writeRollout, verifyDirectNativeReview } = standaloneNativeFixture(t, `direct-transport-${transport}`,
+      transport);
+    writeRollout({ child: {} });
+    const accepted = verifyDirectNativeReview(input);
+    assert.equal(accepted.cause, null, transport);
+    assert.equal(accepted.proof?.role, 'reviewer', transport);
+    const refused = { 'missing transport': undefined, 'unknown transport': 'herdr' };
+    for (const [refusal, value] of Object.entries(refused)) {
+      const witness = `${transport} ${refusal}`;
+      const { proof, cause } = verifyDirectNativeReview({ ...input, transport: value });
+      assert.equal(proof, null, witness);
+      assert.ok(typeof cause === 'string' && cause.trim(), witness);
+    }
+  }
 });
 
 // new behaviour: a direct-exec review is verified against the observed Codex `-s read-only` record shapes.
