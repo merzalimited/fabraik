@@ -1230,22 +1230,24 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
   });
 
   // new behaviour: an outer standalone transport outside the two known values is refused for each Codex seat.
-  await t.test('rejects an unknown outer standalone transport on the primary reviewer', () => {
+  await t.test('rejects a consistent unknown standalone transport on the primary reviewer', () => {
     assert.equal(runFixtureCli(dir, args).status, EXIT_OK, 'baseline herdr-direct primary bundle was refused');
     try {
-      writeProof({}, { transport: 'unknown-transport' });
+      writeProof({ transport: 'unknown-transport' }, { transport: 'unknown-transport' });
       const refused = runFixtureCli(dir, args);
-      assert.equal(refused.status, EXIT_INVALID, 'the primary reviewer was credited with an unknown standalone transport');
+      assert.equal(refused.status, EXIT_INVALID, 'the primary reviewer was credited with a consistent unknown standalone transport');
       assert.match(refused.stderr, /r1\/reviewer\b/i);
     } finally {
       writeProof();
     }
   });
 
-  await t.test('rejects an unknown outer standalone transport on the supplemental reviewer', () => {
+  await t.test('rejects a consistent unknown standalone transport on the supplemental reviewer', () => {
     acceptedDirectSupplemental();
-    const refused = runDirectSupplemental({ outcomeChanges: { transport: 'unknown-transport' } });
-    assert.equal(refused.status, EXIT_INVALID, 'the supplemental reviewer was credited with an unknown standalone transport');
+    const refused = runDirectSupplemental({
+      proofChanges: { transport: 'unknown-transport' }, outcomeChanges: { transport: 'unknown-transport' },
+    });
+    assert.equal(refused.status, EXIT_INVALID, 'the supplemental reviewer was credited with a consistent unknown standalone transport');
     assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
   });
 
@@ -1474,6 +1476,39 @@ require('node:module').syncBuiltinESMExports();
     assert.doesNotMatch(refused.stdout + refused.stderr, /outage/i);
     assert.ok(refused.stderr.includes(cause), `the standalone refusal cause must be reported: ${refused.stderr}`);
   });
+});
+
+// new behaviour: a direct-exec proof binds to a checkout only when the proof or the caller names it.
+test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof nor the caller names the checkout', () => {
+  const attempt = 'r1';
+  const physicalCwd = join(scratch, 'direct-unit-checkout');
+  const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
+  const reviewText = `${JSON.stringify({ findings: [], dismissed: [], failure_trace: 'Traced direct path.' })}\n\n${DONE}\n`;
+  const threadId = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z
+  const eventsText = [
+    { type: 'thread.started', thread_id: threadId },
+    { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: reviewText } },
+    { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3 } },
+  ].map((event) => JSON.stringify(event)).join('\n') + '\n';
+  const outcomeText = (proofChanges = {}) => JSON.stringify({
+    seat: 'reviewer-supplemental', runtime: 'codex', model: 'gpt-6.2-sol', effort: 'high', exitCode: 0, spawnError: null,
+    valid: true, cause: null, threadId, transport: 'direct-exec', nativeVerification: 'verified',
+    launchedAt: '2026-12-01T10:00:00.000Z', exitedAt: '2026-12-01T10:00:05.000Z',
+    nativeProof: {
+      version: 2, transport: 'direct-exec', attempt, threadId, role: 'reviewer-supplemental', model: 'gpt-6.2-sol', effort: 'high',
+      physicalCwd, reviewSha256: sha256(reviewText), promptSha256: sha256(promptText), eventsSha256: sha256(eventsText),
+      ...proofChanges,
+    },
+  });
+  const inspect = (input) => inspectSeatArtifacts({
+    attempt, seat: 'reviewer-supplemental', dir: 'supplemental', promptText, reviewText, eventsText, resultText: null, ...input,
+  });
+
+  const bound = inspect({ outcomeText: outcomeText(), expectedCwd: physicalCwd });
+  assert.equal(bound.valid, true, `baseline direct-exec proof was refused: ${bound.cause}`);
+  const unbound = inspect({ outcomeText: outcomeText({ physicalCwd: undefined }) });
+  assert.equal(unbound.valid, false, 'a direct-exec proof with no checkout named by proof or caller was accepted');
 });
 
 // new behaviour: an incomplete fresh receipt cannot take the manual legacy route.
