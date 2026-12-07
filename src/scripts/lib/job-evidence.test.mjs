@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CODEX_NATIVE_CAVEAT,
@@ -1152,6 +1152,81 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
         if (bytes === null) rmSync(path, { force: true });
         else writeFileSync(path, bytes);
       }
+    }
+  });
+
+  // new behaviour: a supplemental Codex seat run directly (no terminal) is bound to the checkout by its proof.
+  const directSeat = 'reviewer-supplemental';
+  const directThread = '01a2310c-04e8-7000-8000-000000000007'; // 1,796,119,201,000 ms
+  /** Writes a direct-exec supplemental bundle, runs the CLI, restores the bundle and returns the run. */
+  const runDirectSupplemental = ({ thread = directThread, proofChanges = {}, outcomeChanges = {}, cwd = dir } = {}) => {
+    const supplementalDir = join(attemptDir, 'supplemental');
+    const directEvents = events.replace(threadId, thread);
+    const artifacts = {
+      'review.md': review, 'events.jsonl': directEvents,
+      'outcome.json': JSON.stringify({ ...outcome, seat: directSeat, threadId: thread, transport: 'direct-exec',
+        nativeProof: {
+          version: 2, transport: 'direct-exec', attempt, threadId: thread, role: directSeat, model, effort,
+          physicalCwd: longRealpath(dir), reviewSha256: sha256(review),
+          promptSha256: sha256(readFileSync(join(supplementalDir, 'prompt.md'))), eventsSha256: sha256(directEvents),
+          ...proofChanges,
+        }, ...outcomeChanges }),
+    };
+    const previous = Object.keys(artifacts).map((file) => ({ path: join(supplementalDir, file), bytes: readFileSync(join(supplementalDir, file)) }));
+    try {
+      for (const [file, bytes] of Object.entries(artifacts)) writeFileSync(join(supplementalDir, file), bytes);
+      if (cwd !== dir) cpSync(attemptDir, join(cwd, relative(dir, attemptDir)), { recursive: true, force: true });
+      return runFixtureCli(cwd, args);
+    } finally {
+      for (const { path, bytes } of previous) writeFileSync(path, bytes);
+    }
+  };
+  const acceptedDirectSupplemental = () => {
+    const run = runDirectSupplemental();
+    assert.equal(run.status, EXIT_OK, `baseline direct-exec supplemental bundle was refused: ${run.stderr}`);
+    return run;
+  };
+
+  await t.test('accepts a supplemental direct-exec bundle bound to the checkout without terminal.json', () => {
+    const run = acceptedDirectSupplemental();
+    const seats = JSON.parse(run.stdout).review.seats;
+    assert.deepEqual(seatAttribution(seats), [
+      originalSeats[0],
+      { attempt, seat: directSeat, runtime: 'codex', verificationState: 'valid', threadId: directThread },
+    ]);
+  });
+
+  await t.test('rejects a direct-exec thread minted outside the launch interval', () => {
+    acceptedDirectSupplemental();
+    for (const [label, minted] of [
+      ['before', '01a2310b-04e8-7000-8000-000000000008'],
+      ['after', '01a2310c-4f20-7000-8000-000000000008'],
+    ]) {
+      const refused = runDirectSupplemental({ thread: minted });
+      assert.equal(refused.status, EXIT_INVALID, `a direct-exec thread minted ${label} the launch was accepted`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+    }
+  });
+
+  await t.test('rejects a direct-exec bundle copied to another physical checkout', () => {
+    acceptedDirectSupplemental();
+    const copied = join(scratch, 'copied-direct-exec-checkout');
+    cpSync(dir, copied, { recursive: true });
+    assert.equal(git('-C', copied, 'status', '--porcelain'), '', 'the copied checkout must be clean');
+    const refused = runDirectSupplemental({ cwd: copied });
+    assert.equal(refused.status, EXIT_INVALID, 'the direct-exec review was credited to a different physical checkout');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+  });
+
+  await t.test('rejects a transport and proof mismatch', () => {
+    acceptedDirectSupplemental();
+    for (const [label, proofChanges, outcomeChanges] of [
+      ['proof herdr-direct under outer direct-exec', { transport: 'herdr-direct' }, {}],
+      ['outer herdr-direct over a direct-exec proof', {}, { transport: 'herdr-direct' }],
+    ]) {
+      const refused = runDirectSupplemental({ proofChanges, outcomeChanges });
+      assert.equal(refused.status, EXIT_INVALID, `a transport mismatch was accepted: ${label}`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
     }
   });
 
