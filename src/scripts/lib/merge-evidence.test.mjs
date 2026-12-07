@@ -322,6 +322,8 @@ test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review h
   const malformed = [
     ['the collapsed summary and declaration', edit(CLEAR, REVIEW, edit(findings, explanation, `${REVIEW}\n\n${declaration}\n\n<details>\n\n</details>`))],
     ['variation-selector-only evidence', edit(fallback, evidence, '\uFE0F')],
+    ['a comment inside the declaration', edit(fallback, 'completed=codex', 'completed=co<!-- note -->dex')],
+    ['formatting-only evidence', edit(fallback, evidence, '<br>')],
     ['the summary and declaration below closed findings', edit(CLEAR, REVIEW, `${findings}\n\n${REVIEW}\n\n${declaration}`)],
     ['unclosed test receipts', edit(writeUp, '\n\n</details>\n\n## Review', '\n\n## Review')],
     ['unclosed test receipts with a literal closer', edit(writeUp, '\n\n</details>\n\n## Review', '\n\nThe example uses `</details>` in prose.\n\n## Review'), writeUp],
@@ -442,6 +444,63 @@ test('ANTI-REGRESSION: Antigravity sign-off with a completed external review req
   const published = current(`${REVIEW} greptile_rounds=0 greptile_raised=0 greptile_true=0`);
   assert.deepEqual(held(published, published, settings), [], 'matching code reviews with zero external rounds');
   assert.deepEqual(held(saved, published, settings), ['check', 'sign-off'], 'published code review with the same Antigravity declaration');
+});
+
+const CLAUDE_CODE_FALLBACK_EVIDENCE = 'Codex reported its usage limit on dispatch.';
+const CLAUDE_CODE_FALLBACK = `Primary review fallback: completed=claude-code unavailable=codex cause=quota evidence=${CLAUDE_CODE_FALLBACK_EVIDENCE}`;
+
+// new behaviour: a Claude Code primary may stand in for an unavailable Codex primary.
+test('ANTI-REGRESSION: an evidenced Claude Code fallback for a Codex outage clears only the routine review hold', (t) => {
+  const { current, held } = antigravityReviewFolder(t);
+  const declaration = CLAUDE_CODE_FALLBACK;
+  const evidence = CLAUDE_CODE_FALLBACK_EVIDENCE;
+  const codexDeclaration = `Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=${evidence}`;
+  // The native line reads no claudeReviewFallback, so settings only choose the Greptile mode.
+  const greptileOffSettings = antigravitySettings(false);
+  const greptileOnSettings = antigravitySettings(true);
+  const fallback = edit(CLEAR, REVIEW, `${REVIEW}\n\n${declaration}`);
+  const greptileOff = edit(current(SIGN_OFF_REVIEW), ANTIGRAVITY_FALLBACK, declaration);
+  const ownerSkip = edit(current(`${SIGN_OFF_REVIEW} greptile_rounds=0 greptile_raised=0 greptile_true=0`), ANTIGRAVITY_FALLBACK, `${declaration}\nGreptile review: skipped by owner`);
+  const completedExternal = edit(current(SIGN_OFF_WITH_EXTERNAL_ROUND), ANTIGRAVITY_FALLBACK, declaration);
+  const commentSplit = (body) => edit(body, 'completed=claude-code', 'completed=claude-<!-- note -->code');
+  const explanation = 'A fresh independent Claude Code reviewer completed the review after Codex reported its usage limit.';
+  const findings = `<details>\n\n<summary>Review findings</summary>\n\n${explanation}\n\n</details>`;
+
+  const routes = readFileSync(new URL('../../.agents/skills/resume/references/review-routes.md', import.meta.url), 'utf8');
+  const documented = routes.split('\n').filter((line) => line.startsWith('Primary review fallback: completed=claude-code '));
+  assert.equal(documented.length, 1, 'review-routes.md holds exactly one Claude Code declaration line');
+
+  /** @type {[string, string, string | undefined, object, string[]][]} */
+  const rows = [
+    ['A1 code tier, saved only', fallback, undefined, {}, []],
+    ['A2 code tier, matching saved and published', fallback, fallback, {}, []],
+    ['A3 cause login', edit(fallback, 'cause=quota', 'cause=login'), undefined, {}, []],
+    ['A4 cause service', edit(fallback, 'cause=quota', 'cause=service'), undefined, {}, []],
+    ['A5 sign-off with Greptile off', greptileOff, greptileOff, greptileOffSettings, ['sign-off']],
+    ['A5b sign-off with an owner skip', ownerSkip, ownerSkip, greptileOnSettings, ['sign-off']],
+    ['A6 the line review-routes.md documents', edit(fallback, declaration, documented[0]), undefined, {}, []],
+    ['R1 codex unavailable and completing', edit(fallback, 'completed=claude-code', 'completed=codex'), undefined, {}, ['check']],
+    ['R2 claude-code unavailable and completing', edit(fallback, 'unavailable=codex', 'unavailable=claude-code'), undefined, {}, ['check']],
+    ['R3 another completing family', edit(fallback, 'completed=claude-code', 'completed=gemini'), undefined, {}, ['check']],
+    ['R4 the Antigravity line naming codex unavailable', edit(fallback, declaration, ANTIGRAVITY_FALLBACK.replace('unavailable=claude-code', 'unavailable=codex')), undefined, greptileOffSettings, ['check']],
+    ['R5 an unknown cause', edit(fallback, 'cause=quota', 'cause=skipped'), undefined, {}, ['check']],
+    ['R6 empty evidence', edit(fallback, `evidence=${evidence}`, 'evidence='), undefined, {}, ['check']],
+    ['R7 variation-selector-only evidence', edit(fallback, evidence, '\uFE0F'), undefined, {}, ['check']],
+    ['R8 formatting-only evidence', edit(fallback, evidence, '<br>'), undefined, {}, ['check']],
+    ['R9 owner-skip sign-off with formatting-only evidence', edit(ownerSkip, evidence, '<br>'), edit(ownerSkip, evidence, '<br>'), greptileOnSettings, ['check', 'sign-off']],
+    ['R10 a zero-width character in the evidence', edit(fallback, evidence, 'Codex\u200B reported'), undefined, {}, ['check']],
+    ['R10 a control character in the evidence', edit(fallback, evidence, 'Codex\u0007 reported'), undefined, {}, ['check']],
+    ['R10 a bidirectional format character in the evidence', edit(fallback, evidence, 'Codex\u202E reported'), undefined, {}, ['check']],
+    ['R11 a comment inside the saved declaration', commentSplit(fallback), undefined, {}, ['check']],
+    ['R12 a comment inside the published sign-off declaration', greptileOff, commentSplit(greptileOff), greptileOffSettings, ['check', 'sign-off']],
+    ['R13 a second copy inside the findings', `${fallback}\n${edit(findings, explanation, declaration)}\n`, undefined, {}, ['check']],
+    ['R14 published evidence differs from saved', fallback, edit(fallback, evidence, 'Codex reported its usage limit when the reviewer started.'), {}, ['check']],
+    ['R15 the completed-external form', completedExternal, completedExternal, greptileOnSettings, ['check', 'sign-off']],
+    ['R16 the Codex line beside the new line', edit(fallback, declaration, `${declaration}\n${codexDeclaration}`), undefined, {}, ['check']],
+    ['R17 document tier', edit(fallback, 'tier=code', 'tier=document'), undefined, {}, ['check']],
+  ];
+  assert.deepEqual(rows.map(([label, saved, published, options]) => ({ label, held: held(saved, published, options) })),
+    rows.map(([label, , , , expected]) => ({ label, held: expected })));
 });
 
 test('ANTI-REGRESSION: work on screen with no current screenshot, or one not attached to its pull request, holds under screenshot', (t) => {

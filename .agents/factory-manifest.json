@@ -1365,7 +1365,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "0d1fee9d553510b951abea6756bfc97e2a4a23bee7ea62e6046851dea7ce1f9f"
+      "sha256": "12c2f7f36ce7e2be28f14990f6109853ead19136cadf6b7f9d99a075d86d12ab"
     },
     {
       "path": "scripts/lib/azure-api.mjs",
