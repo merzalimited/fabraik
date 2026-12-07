@@ -12499,6 +12499,29 @@ function wakeHeld(observed, address) {
     line.slice(`sweep record ${address}: held: `.length).trim()), observed.said);
 }
 
+// Taken before the native world changes: `held` asserts the sweep held the card for `reason` and left its checkout,
+// branch, witness, targets and the native world `start` exactly as they were.
+function wakeHoldCheck(f, card) {
+  const address = f.addressOf(card);
+  const proof = f.coordinates.bytes(card);
+  const witness = f.original.get(card);
+  const admin = f.git(f.checkout(card), 'rev-parse', '--absolute-git-dir');
+  const branchLog = f.inRoot('rev-parse', '--path-format=absolute', '--git-path', `logs/refs/heads/job/${card}`);
+  const protectedPaths = [f.checkout(card), admin, branchLog, proof.witness];
+  const identities = protectedPaths.map(wakeIdentity);
+  const held = (observed, start, reason) => {
+    wakeHeld(observed, address);
+    assert.match(observed.said, reason);
+    assert.deepEqual(observed.writes, []);
+    assert.deepEqual(observed.trace.filter(wakeGitEffect), []);
+    assert.deepEqual(f.targets(card), f.before.get(card));
+    assert.deepEqual(protectedPaths.map(wakeIdentity), identities);
+    assert.equal(wakeBytes(proof.witness), witness);
+    assert.deepEqual(observed.after, start);
+  };
+  return { proof, witness, held };
+}
+
 // new behaviour
 test('ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without admitting live descendants', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -12514,12 +12537,7 @@ test('ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without 
     const f = wakeSweepFixture(t);
     const address = f.addressOf(card);
     const pane = f.paneOf(card);
-    const proof = f.coordinates.bytes(card);
-    const witness = f.original.get(card);
-    const admin = f.git(f.checkout(card), 'rev-parse', '--absolute-git-dir');
-    const branchLog = f.inRoot('rev-parse', '--path-format=absolute', '--git-path', 'logs/refs/heads/job/5');
-    const protectedPaths = [f.checkout(card), admin, branchLog, proof.witness];
-    const identities = protectedPaths.map(wakeIdentity);
+    const { proof, witness, held } = wakeHoldCheck(f, card);
     wakeChangeNative(f, (world) => {
       world.records[review] = { address: review, name: 'Review', cwd: f.root,
         parent: descendant ? address : 't66', state, created_ms: 1795089990000 };
@@ -12533,14 +12551,7 @@ test('ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without 
     const { result, said, writes, trace, after } = observed;
     const gitEffects = trace.filter(wakeGitEffect);
     if (reason) {
-      wakeHeld(observed, address);
-      assert.match(said, reason);
-      assert.deepEqual(writes, []);
-      assert.deepEqual(gitEffects, []);
-      assert.deepEqual(f.targets(card), f.before.get(card));
-      assert.deepEqual(protectedPaths.map(wakeIdentity), identities);
-      assert.equal(wakeBytes(proof.witness), witness);
-      assert.deepEqual(after, start);
+      held(observed, start, reason);
       continue;
     }
     assert.equal(result.status, 0, said);
@@ -12554,6 +12565,73 @@ test('ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without 
     assert.equal(wakePane(after.listings, address, pane), false);
     assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
   }
+});
+
+// existing behaviour: each case is an orphan the sweep cannot tell apart from one of the job's own, so retirement holds.
+test('ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const unreadable = /the native parent chain of t67 is unreadable/;
+  const orphan = (fields) => ({ address: 't67', name: 'Review', cwd: '/srv/elsewhere', parent: 't66', state: 'live',
+    created_ms: 1795089990000, ...fields });
+  const child = { address: 't68', name: 'Follow-up', cwd: '/srv/elsewhere', parent: 't67', state: 'live',
+    created_ms: 1795089990001 };
+  const cases = [
+    { name: 'H1', records: (f) => [orphan({ cwd: f.root })], elsewhere: [['t67', 'p-else']], reason: unreadable },
+    { name: 'H2', records: () => [orphan({ state: 'finished' }), child], notes: [['t67', 'p-notes']],
+      elsewhere: [['t68', 'p-else']], reason: /the native parent chain of t68 is unreadable/ },
+    { name: 'H3', records: () => [orphan()], elsewhere: [['t67', 'p-else']], notes: [['t66', 'p-notes']], reason: unreadable },
+    { name: 'H4', records: () => [orphan()], reason: unreadable },
+    { name: 'H5', records: () => [orphan({ parent: 't68' }), child], elsewhere: [['t67', 'p-else'], ['t68', 'p-else2']],
+      reason: unreadable },
+    { name: 'H6', records: (f) => [orphan({ state: 'finished', parent: f.addressOf(card) }), child],
+      elsewhere: [['t68', 'p-else']], reason: /native descendant t68 is live or unreadable/ },
+    { name: 'H7', records: () => [orphan({ parent: 't5 unknown' })], elsewhere: [['t67', 'p-else']], reason: unreadable },
+  ];
+  const placed = (entries) => entries.map(([terminal, pane]) => ({ terminal, pane }));
+  const failed = [];
+  for (const { name, records, elsewhere = [], notes = [], reason } of cases) {
+    const f = wakeSweepFixture(t);
+    const { held } = wakeHoldCheck(f, card);
+    wakeChangeNative(f, (world) => {
+      for (const record of records(f)) world.records[record.address] = record;
+      if (elsewhere.length) {
+        world.listings.spaces.push({ ...space('s-else', 'elsewhere', [], null, '/srv/elsewhere'),
+          tabs: [{ id: 'tab-else', name: 'shell', terminals: placed(elsewhere) }] });
+      }
+      if (notes.length) {
+        world.listings.spaces.find(({ folder }) => folder === f.root).tabs
+          .push({ id: 'tab-notes', name: 'notes', terminals: placed(notes) });
+      }
+    });
+    const start = f.readNative();
+    try {
+      held(wakeOutcome(f.effect()), start, reason);
+    } catch (error) {
+      failed.push(`${name}: ${/** @type {Error} */ (error).message}`);
+    }
+  }
+  assert.deepEqual(failed, []);
+});
+
+// existing behaviour: a missing ancestor of the coordinator that launched the job leaves the job's own lineage unreadable.
+test('ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 6;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', addressPrefix: 't1' });
+  const projects = [{ name: 'selected', path: f.root, repository: `${ENROLLED_OWNER}/selected`,
+    board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }];
+  mkdirSync(join(f.launchRoot, '.agents'));
+  writeFileSync(join(f.launchRoot, '.agents', 'home-projects.json'), JSON.stringify({ projects }));
+  writeFileSync(join(f.launchRoot, '.agents', 'factory-settings.json'), settingsText());
+  f.git(f.launchRoot, 'add', '--', '.agents');
+  f.git(f.launchRoot, 'commit', '-qm', 'enroll the fixture repository');
+  const { held } = wakeHoldCheck(f, card);
+  wakeChangeNative(f, (world) => {
+    world.records[WAKE_PARENT].parent = 't66';
+  });
+  const start = f.readNative();
+  held(wakeOutcome(f.effect(['sweep', '--project', 'selected'])), start, /the native parent chain of t99 is unreadable/);
 });
 
 // The app and core lists can arrive in either order. The exact get must follow that inspection's lists.
