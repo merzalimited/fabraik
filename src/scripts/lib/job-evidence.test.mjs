@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CODEX_NATIVE_CAVEAT,
@@ -1159,7 +1159,7 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
   const directSeat = 'reviewer-supplemental';
   const directThread = '01a2310c-04e8-7000-8000-000000000007'; // 1,796,119,201,000 ms
   /** Writes a direct-exec supplemental bundle, runs the CLI, restores the bundle and returns the run. */
-  const runDirectSupplemental = ({ thread = directThread, proofChanges = {}, outcomeChanges = {}, cwd = dir } = {}) => {
+  const runDirectSupplemental = ({ thread = directThread, proofChanges = {}, outcomeChanges = {} } = {}) => {
     const supplementalDir = join(attemptDir, 'supplemental');
     const directEvents = events.replace(threadId, thread);
     const artifacts = {
@@ -1175,8 +1175,7 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
     const previous = Object.keys(artifacts).map((file) => ({ path: join(supplementalDir, file), bytes: readFileSync(join(supplementalDir, file)) }));
     try {
       for (const [file, bytes] of Object.entries(artifacts)) writeFileSync(join(supplementalDir, file), bytes);
-      if (cwd !== dir) cpSync(attemptDir, join(cwd, relative(dir, attemptDir)), { recursive: true, force: true });
-      return runFixtureCli(cwd, args);
+      return runFixtureCli(dir, args);
     } finally {
       for (const { path, bytes } of previous) writeFileSync(path, bytes);
     }
@@ -1208,12 +1207,12 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
     }
   });
 
-  await t.test('rejects a direct-exec bundle copied to another physical checkout', () => {
+  await t.test('rejects a direct-exec proof bound to another physical checkout', () => {
     acceptedDirectSupplemental();
     const copied = join(scratch, 'copied-direct-exec-checkout');
     cpSync(dir, copied, { recursive: true });
     assert.equal(git('-C', copied, 'status', '--porcelain'), '', 'the copied checkout must be clean');
-    const refused = runDirectSupplemental({ cwd: copied });
+    const refused = runDirectSupplemental({ proofChanges: { physicalCwd: longRealpath(copied) } });
     assert.equal(refused.status, EXIT_INVALID, 'the direct-exec review was credited to a different physical checkout');
     assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
   });
