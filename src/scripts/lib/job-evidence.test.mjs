@@ -597,6 +597,10 @@ test('evaluateChecks accepts only the declared release-update check receipt at t
   assertHeld([receipt({ command: [...CHECK, '--target', '/elsewhere'] })]);
   assertHeld([receipt({ command: [...CHECK, '--from', 'v1'] })]);
   assertHeld([receipt({ command: ['bash', '/dist/scripts/fabraik.mjs', 'check'] })]);
+  assertHeld([receipt({ command: ['node', '/dist/xscripts/fabraik.mjs', 'check'] })]);
+  assertHeld([receipt({ command: ['node', '/dist/scripts/fabraik.mjs.bak', 'check'] })]);
+  assertHeld([receipt({ command: [...CHECK, '--target', '.', 'extra'] })]);
+  assertHeld([receipt({ command: [...CHECK, '--from', '.'] })]);
   assertHeld([receipt()], { receipt: 2 });
   assertHeld([receipt()], { declare: false });
   // A receipt outside the current root state never reaches the failure list, and is never accepted.
@@ -917,6 +921,9 @@ test('subprocess wire proof: a declared release-update check receipt converges a
 
   const wrongDrift = runCli(dir, ['--checks-only', '--no-checks', '--release-check', JSON.stringify({ receipt: 1, drift: 'drift: 1 finding' })]);
   assert.equal(wrongDrift.status, EXIT_INVALID);
+
+  const extraKey = runCli(dir, ['--checks-only', '--no-checks', '--release-check', JSON.stringify({ receipt: 1, drift: 'drift: healthy; no action needed', extra: true })]);
+  assert.equal(extraKey.status, EXIT_INVALID);
 
   const accepted = declared(['--checks-only']);
   assert.equal(accepted.status, EXIT_OK, accepted.stderr);
