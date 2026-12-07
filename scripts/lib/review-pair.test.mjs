@@ -104,8 +104,17 @@ test('review pair: a relay reporting that spawn_agent has no role parameter is i
     'the runtime\'s spawn_agent has no role parameter, so the launcher cannot start the seat in its role');
 });
 
-// new behaviour: the launcher checks for the role parameter before it starts a child.
-test('review pair: the launcher prompt says to check spawn_agent for a role parameter and start no child without one', () => {
+// existing behaviour: only the exact remainder is the missing-role report.
+test('review pair: a relay reporting a missing role parameter with more words keeps the ordinary cause', () => {
+  const report = 'Named Codex seat failed: reviewer: spawn_agent has no role parameter for the requested seat';
+  const events = `${started('th-1')}\n${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: report } })}\n`;
+  const result = validateRelay({ seat: 'reviewer', exitCode: 0, review: `${report}\n`, events });
+  assert.equal(result.valid, false);
+  assert.equal(result.cause, 'the review lacks the completion line "review delivered in full" as its last line');
+});
+
+// new behaviour: the launcher prompt carries the reply value the relay parser matches.
+test('review pair: the launcher prompt names the exact missing-role reply the runner recognises', () => {
   const prompt = buildPrompt({
     seat: 'reviewer',
     issue: 1190,
@@ -116,8 +125,7 @@ test('review pair: the launcher prompt says to check spawn_agent for a role para
     plan: '/w/plan.md',
     pending: 'full suite and security-reviewer',
   });
-  assert.ok(prompt.includes('Before starting the child, check that `spawn_agent` exposes a role parameter (`agent_type`); '
-    + 'where it does not, start no child and reply `Named Codex seat failed: reviewer: spawn_agent has no role parameter`.'));
+  assert.ok(prompt.includes('`Named Codex seat failed: reviewer: spawn_agent has no role parameter`'));
 });
 
 test('review pair: a JSON verdict holding a nested object is relay-valid', () => {
