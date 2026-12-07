@@ -2686,7 +2686,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
 }
 
 // Unlike cap accounting, a blocked or stopped-but-running job still uses its project. `pins` maps each job record that
-// claims a workflow version to that commit; `unpinned` is the first job record that claims none or an unreadable one.
+// claims a workflow version to that commit; `unpinned` is the first job record that claims none; `invalid` is the cause of the first unreadable claim.
 /** @param {{ hc: HerdrCommand, space: string, worktrees: Map<number, string>, platform: NodeJS.Platform, coordinator?: { address: string, pid: number, createdMs: number } }} options */
 async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) {
   const index = (rows) => {
@@ -2712,6 +2712,7 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
 
   let running;
   let unpinned;
+  let invalid;
   /** @type {Map<string, string>} */
   const pins = new Map();
   /** @type {ManualTerminal[]} */
@@ -2731,9 +2732,10 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
       if (record.address !== address || record.state !== state || !nonempty(record.cwd) || !sameFolder(record.cwd, cwd, platform)
         || (job && (record.labels?.['fabraik.role'] !== 'job' || record.labels['fabraik.space'] !== space))) throw new Error();
       if (job) {
-        const commit = recordWorkflow({ address, native: record, labels: record.labels })?.commit;
-        if (commit === undefined) unpinned ??= address;
-        else pins.set(address, commit);
+        const workflow = recordWorkflow({ address, native: record, labels: record.labels });
+        if (!workflow) unpinned ??= address;
+        else if (workflow.commit === undefined) invalid ??= workflow.cause;
+        else pins.set(address, workflow.commit);
       }
       if (!live) return false;
       if (job) {
@@ -2772,7 +2774,7 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
     if (observed) running ??= address;
   }
   local.sort(byNativePid);
-  return { running, retained: projectJobs.keys().next().value, pins, unpinned, manual, local };
+  return { running, retained: projectJobs.keys().next().value, pins, unpinned, invalid, manual, local };
 }
 
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
@@ -2866,7 +2868,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       // A pinned job runs its own commit's contracts, so they are compared from that commit; any other record from the root.
       // The comparison reads the git directory the injected runner names, read once, so it follows that runner's checkout.
       let gitDir;
-      const drainHold = ({ pins, unpinned }) => {
+      const drainHold = ({ pins, unpinned, invalid }) => {
+        if (invalid) return report(1, `Root update unavailable: ${invalid}.`);
         for (const [address, commit] of pins) {
           let changed;
           try {
@@ -2879,7 +2882,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         }
         return unpinned && pinChanges() ? pinHold(unpinned) : undefined;
       };
-      const initialHold = drainHold({ pins: initial.pins, unpinned: initial.unpinned ?? projectRetained });
+      const initialHold = drainHold({ ...initial, unpinned: initial.unpinned ?? projectRetained });
       if (initialHold !== undefined) return initialHold;
 
       try {
