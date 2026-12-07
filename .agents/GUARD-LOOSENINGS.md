@@ -498,6 +498,22 @@ project's own clone inventory, and holds while the project list or the home clea
 `ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change`
 in `scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.
 
+Forty-eighth, on card #82 the owner approved that the Coordinator's `sweep` retires a finished job past a live
+terminal whose parent is missing from the native inventory, where before any such orphan on the machine held every
+retirement. The orphan is passed over only when it is placed in a local Herdr space, its missing parent is a
+well-formed local address that is neither placed in the project's space nor on the job's own parent chain, and no
+terminal on its readable chain is placed in the project's space, has a working folder inside the project root or the
+job's worktree, or is on the job's own parent chain. Herdr places a terminal independently of its parent, so an
+orphan in another space whose removed parent descended from the job is passed over too; that is the accepted limit.
+A working folder reached through a symbolic link into the project is compared as spelled, not resolved. A live
+descendant of the job, a cyclic or malformed chain, an orphan whose chain holds a non-local terminal and an unplaced
+orphan still hold.
+`ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space`,
+`ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job`,
+`ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent` and
+`ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without admitting live descendants` in
+`scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.
+
 Security note. `.claude/settings.json` lets `gh pr ready *`, `gh pr merge --auto --squash --delete-branch *` and
 `gh pr merge --squash --delete-branch --match-head-commit *` run with no permission prompt. Only the keep-list refusals
 of `scripts/lib/unsafe-git.mjs` bound them. In every session they refuse an `--admin` merge, even quoted or escaped, and a
