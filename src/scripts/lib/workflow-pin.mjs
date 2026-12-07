@@ -306,7 +306,8 @@ export const workflowStore = (cwd) => join(commonDir(cwd), STORE);
  * is written and verified in a staging directory inside the store before anything at the canonical path moves; a copy
  * already there is kept at the lowest unused `<commit>.damaged-<n>`. Prints the kept path, then the canonical path.
  * Throws an Error naming the canonical path and the cause when the commit cannot be copied, verified or installed,
- * removing the staging directory and leaving every other store entry as it was.
+ * removing the staging directory and putting a moved copy back at the canonical path; when that restore fails too, the
+ * copy stays at its kept path and the Error names both paths. Every other store entry stays as it was.
  * @param {{ cwd: string, commit: string }} options
  */
 export function repairWorkflowSnapshot({ cwd, commit }) {
@@ -314,19 +315,19 @@ export function repairWorkflowSnapshot({ cwd, commit }) {
   const canonical = join(store, commit);
   /** @type {string | undefined} */
   let staging;
+  /** @type {string | undefined} */
+  let kept;
   try {
     mkdirSync(store, { recursive: true });
     staging = mkdtempSync(join(store, `${commit}.staging-`));
     workflowSnapshot({ cwd, commit, into: staging });
     verifyWorkflowSnapshot({ cwd, commit, dir: staging });
     setWritable(staging, false);
-    /** @type {string | undefined} */
-    let kept;
     if (occupied(canonical)) {
       let n = 1;
       while (occupied(`${canonical}.damaged-${n}`)) n += 1;
+      renameSync(canonical, `${canonical}.damaged-${n}`);
       kept = `${canonical}.damaged-${n}`;
-      renameSync(canonical, kept);
     }
     renameSync(staging, canonical);
     if (kept !== undefined) console.log(kept);
@@ -336,7 +337,15 @@ export function repairWorkflowSnapshot({ cwd, commit }) {
       setWritable(staging, true);
       rmSync(staging, { recursive: true, force: true });
     }
-    throw new Error(`${canonical}: cannot repair the workflow snapshot of ${commit} (${/** @type {Error} */ (error).message})`);
+    let stranded = '';
+    if (kept !== undefined) {
+      try {
+        renameSync(kept, canonical);
+      } catch (restoreError) {
+        stranded = `; the previous copy stays at ${kept} (${/** @type {Error} */ (restoreError).message})`;
+      }
+    }
+    throw new Error(`${canonical}: cannot repair the workflow snapshot of ${commit} (${/** @type {Error} */ (error).message})${stranded}`);
   }
 }
 
