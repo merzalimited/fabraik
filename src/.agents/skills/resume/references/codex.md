@@ -139,8 +139,8 @@ the first row that fits:
 
 | Situation | Route |
 |---|---|
-| Herdr on, on Linux, inside a Herdr terminal (`HC_TERMINAL_ID` set) | The pinned profile only (`herdr-direct`). A failed preflight leaves the seat owed with its cause and never downgrades. |
-| Not inside a Herdr terminal (`HC_TERMINAL_ID` unset), `herdr` off, or not Linux | `direct-exec`: `codex exec -s read-only` under the seat's committed charter, model and effort. |
+| Herdr on, on Linux, in a Codex Herdr job (`HC_TERMINAL_ID` and `CODEX_THREAD_ID` set) | The pinned profile only (`herdr-direct`). A failed preflight leaves the seat owed with its cause and never downgrades. |
+| Not in a Codex Herdr job (a Claude Herdr job included), `herdr` off, or not Linux | `direct-exec`: `codex exec -s read-only` under the seat's committed charter, model and effort. |
 | A failed `direct-exec` preflight | The [named read-only seat launcher](#named-read-only-seat-launcher), logged as `<seat>: fallback to named Codex reviewer (<cause>)`. |
 
 Before starting a direct route, the runner checks:

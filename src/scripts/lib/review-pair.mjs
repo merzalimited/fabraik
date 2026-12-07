@@ -1414,9 +1414,9 @@ export async function main(args = process.argv.slice(2), {
     writeFileSync(join(outDir, 'card.md'), card);
     writeFileSync(join(outDir, 'settled.md'), settledText);
 
-    // A Codex seat in a Herdr job on Linux, inside a Herdr terminal, launches directly, or stays owed with its preflight
-    // cause and launches nothing. Anywhere else it runs `direct-exec`, or the named launcher once its direct-exec
-    // preflight has refused.
+    // A Codex seat in a Codex Herdr job on Linux, inside a Herdr terminal with a Codex thread, launches directly, or stays
+    // owed with its preflight cause and launches nothing. Anywhere else, including a Claude Herdr job, it runs
+    // `direct-exec`, or the named launcher once its direct-exec preflight has refused.
     /** @type {Map<string, DirectContext>} */
     const direct = new Map();
     /** @type {Map<string, DirectExecContext>} */
@@ -1424,7 +1424,7 @@ export async function main(args = process.argv.slice(2), {
     /** @type {Map<string, ReturnType<typeof owedDirect>>} */
     const owed = new Map();
     if (launchers.some(({ runtime }) => runtime === 'codex')) {
-      const herdrRoute = herdr && process.platform === 'linux' && Boolean(process.env.HC_TERMINAL_ID);
+      const herdrRoute = herdr && process.platform === 'linux' && Boolean(process.env.HC_TERMINAL_ID) && Boolean(process.env.CODEX_THREAD_ID);
       if (herdrRoute) directRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-review-'));
       for (const entry of launchers) {
         // Only a Codex launcher carries requested seat settings.
