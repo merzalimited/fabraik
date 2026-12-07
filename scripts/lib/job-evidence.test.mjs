@@ -1229,6 +1229,106 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
     }
   });
 
+  // new behaviour: an outer standalone transport outside the two known values is refused for each Codex seat.
+  await t.test('rejects an unknown outer standalone transport on the primary reviewer', () => {
+    assert.equal(runFixtureCli(dir, args).status, EXIT_OK, 'baseline herdr-direct primary bundle was refused');
+    try {
+      writeProof({}, { transport: 'unknown-transport' });
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'the primary reviewer was credited with an unknown standalone transport');
+      assert.match(refused.stderr, /r1\/reviewer\b/i);
+    } finally {
+      writeProof();
+    }
+  });
+
+  await t.test('rejects an unknown outer standalone transport on the supplemental reviewer', () => {
+    acceptedDirectSupplemental();
+    const refused = runDirectSupplemental({ outcomeChanges: { transport: 'unknown-transport' } });
+    assert.equal(refused.status, EXIT_INVALID, 'the supplemental reviewer was credited with an unknown standalone transport');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+  });
+
+  // new behaviour: a direct-exec proof must name its physical checkout, a UUIDv7 thread and a parseable launch interval.
+  await t.test('rejects a direct-exec proof with no physicalCwd', () => {
+    acceptedDirectSupplemental();
+    const refused = runDirectSupplemental({ proofChanges: { physicalCwd: undefined } });
+    assert.equal(refused.status, EXIT_INVALID, 'a direct-exec review without its physical checkout was accepted');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+  });
+
+  await t.test('rejects a direct-exec thread that is not a UUIDv7', () => {
+    acceptedDirectSupplemental();
+    const refused = runDirectSupplemental({ thread: '01a2310c-04e8-4000-8000-000000000007' }); // UUIDv4 layout
+    assert.equal(refused.status, EXIT_INVALID, 'a direct-exec thread that is not a UUIDv7 was accepted');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+  });
+
+  for (const [field, value, label] of /** @type {const} */ ([
+    ['launchedAt', undefined, 'missing'],
+    ['launchedAt', 'not-a-time', 'unparseable'],
+    ['exitedAt', undefined, 'missing'],
+    ['exitedAt', 'not-a-time', 'unparseable'],
+  ])) {
+    await t.test(`rejects a direct-exec outcome with ${label} ${field}`, () => {
+      acceptedDirectSupplemental();
+      const refused = runDirectSupplemental({ outcomeChanges: { [field]: value } });
+      assert.equal(refused.status, EXIT_INVALID, `a direct-exec outcome with ${label} ${field} was accepted`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+    });
+  }
+
+  // new behaviour: the launch and exit instants are inclusive bounds of the direct-exec interval.
+  await t.test('accepts a direct-exec thread created at exactly launchedAt', () => {
+    const atLaunch = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z
+    const run = runDirectSupplemental({ thread: atLaunch });
+    assert.equal(run.status, EXIT_OK, run.stderr);
+    assert.deepEqual(seatAttribution(JSON.parse(run.stdout).review.seats), [
+      originalSeats[0],
+      { attempt, seat: directSeat, runtime: 'codex', verificationState: 'valid', threadId: atLaunch },
+    ]);
+  });
+
+  await t.test('accepts a direct-exec thread created at exactly exitedAt', () => {
+    const atExit = '01a2310c-1488-7000-8000-000000000009'; // 2026-12-01T10:00:05.000Z
+    const run = runDirectSupplemental({ thread: atExit });
+    assert.equal(run.status, EXIT_OK, run.stderr);
+    assert.deepEqual(seatAttribution(JSON.parse(run.stdout).review.seats), [
+      originalSeats[0],
+      { attempt, seat: directSeat, runtime: 'codex', verificationState: 'valid', threadId: atExit },
+    ]);
+  });
+
+  // new behaviour: a herdr-direct primary is bound to a UUIDv7 thread and to the exact terminal.json bytes its proof digests.
+  await t.test('rejects a herdr-direct thread that is not a UUIDv7', () => {
+    assert.equal(runFixtureCli(dir, args).status, EXIT_OK, 'baseline herdr-direct primary bundle was refused');
+    const nonV7 = '01a2310c-04e8-4000-8000-000000000005'; // UUIDv4 layout
+    const nonV7Events = events.replace(threadId, nonV7);
+    writeFileSync(eventsPath, nonV7Events);
+    try {
+      writeProof({ threadId: nonV7, eventsSha256: sha256(nonV7Events) }, { threadId: nonV7 });
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'a herdr-direct thread that is not a UUIDv7 was accepted');
+      assert.match(refused.stderr, /r1\/reviewer\b/i);
+    } finally {
+      writeFileSync(eventsPath, events);
+      writeProof();
+    }
+  });
+
+  await t.test('rejects a herdr-direct terminal.json whose bytes differ from its proof digest', () => {
+    assert.equal(runFixtureCli(dir, args).status, EXIT_OK, 'baseline herdr-direct primary bundle was refused');
+    try {
+      writeFileSync(terminalPath, `${terminal}\n`);
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'a herdr-direct terminal.json with bytes outside its proof digest was accepted');
+      assert.match(refused.stderr, /r1\/reviewer\b/i);
+    } finally {
+      writeFileSync(terminalPath, terminal);
+      writeProof();
+    }
+  });
+
   await t.test('rejects a copied standalone reservation', () => {
     const refused = runFixtureCli(dir, ['--format', 'json', '--review-attempt', transplantedAttempt]);
     assert.equal(refused.status, EXIT_INVALID, refused.stderr);
