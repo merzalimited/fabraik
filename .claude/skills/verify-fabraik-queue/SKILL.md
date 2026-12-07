@@ -15,20 +15,23 @@ Throughout, `R` is the job's verify folder, `.claude/worklog/<branch>-verify/` i
 run name of letters, digits, `-`, `_` and `.` only, such as `job52v` for the branch `job/52`: `hc` refuses a session
 name holding `/`, and a long name pushes the socket path past the limit Launch step 3 gives. `P` is the private
 runtime folder `/run/user/$UID/<run>`. Every command below runs with the private environment unless it says it reads
-the owner's.
+the owner's. Every pid the run records is written under `$P/pids/`, so no later run reads it, and is stopped
+only once its `/proc/<pid>/environ` holds `XDG_RUNTIME_DIR=$P`.
 
 ## Launch
 
 1. Read `herdr-app --skill` and `hc --skill` from the installed build. Stop if either no longer says that
    `HERDR_APP_HOME` selects the window and its socket, or that a test core needs its own `HC_SESSION` and XDG paths.
 2. Record the owner's state with the owner's environment: `herdr-app status > $R/owner-status-before.json`.
-3. Make `P` with mode 700 and `P/home` inside it. The Herdr home must sit at a short path: the window serves its
+3. Make `P` with mode 700, and stop if it already exists: a folder an earlier run left belongs to that run's Cleanup.
+   Then make `P/home`, `P/state` and `P/pids` inside it. The Herdr home must sit at a short path: the window serves its
    control socket at `$HERDR_APP_HOME/herdr-app.sock`, and Linux refuses a socket path over about 108 bytes, so a home
    under the job worktree leaves the window with no socket and `status` fails with "path must be shorter than
    SUN_LEN".
 4. Write the private environment to a throwaway `$R/env.sh` and source it for every later command:
-   - `unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE DISPLAY`;
-   - `HC_SESSION=<run>`, `XDG_RUNTIME_DIR=$P` and `HERDR_APP_HOME=$P/home`;
+   - `unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE DISPLAY WAYLAND_DISPLAY SWAYSOCK`;
+   - `HC_SESSION=<run>`, `XDG_RUNTIME_DIR=$P`, `XDG_STATE_HOME=$P/state`, where the core keeps its state, and
+     `HERDR_APP_HOME=$P/home`;
    - once the compositor is up, `WAYLAND_DISPLAY=$P/wayland-1` and `SWAYSOCK=$P/sway-ipc.<uid>.<pid>.sock`, both
      absolute.
 5. Start the compositor: `WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 setsid sway -c $R/sway.conf`, with a
@@ -103,14 +106,15 @@ that resource was never started or is already gone, so one failed check never sk
 
 1. Close an open view with its own Close control. `herdr-app do overlay.close`, with or without
    `--id fabraik-queue`, answers ok but leaves the `fabraik-queue` overlay open, so it is no cleanup.
-2. If private `herdr-app status` answers and the identity checks pass, run `herdr-app do app.quit`. It ends the
-   private window on Linux, although `herdr-app commands` describes it as macOS-only. If `status` does not answer,
-   as after a launch whose window never served its socket, or the window's pid stays up after `app.quit`, stop that
-   one recorded pid once its `/proc/<pid>/environ` holds `HERDR_APP_HOME=$P/home`.
+2. If private `herdr-app status` answers and the doctor's window check passes, run `herdr-app do app.quit`. It ends
+   the private window on Linux, although `herdr-app commands` describes it as macOS-only. Whenever `app.quit` was
+   not sent, or the window's pid stays up after it, stop that one recorded pid once its `/proc/<pid>/environ` holds
+   `HERDR_APP_HOME=$P/home`.
 3. Stop the probe by its recorded pid.
 4. If private `hc server status` prints a pid, check that pid's environment, then run `hc server stop` with the
    private environment.
-5. `swaymsg -s $SWAYSOCK exit`, then remove `$P`, which holds the home. Never stop a process by name, and never stop
-   the owner's core or window.
+5. If `SWAYSOCK` names a socket under `$P`, run `swaymsg -s $SWAYSOCK exit`; otherwise stop the compositor's recorded
+   pid. Then remove `$P`, which holds the home, the core's state and the pid records. Never stop a process by name,
+   and never stop the owner's core or window.
 6. Confirm the captures remain under `$R`, and compare the owner's `herdr-app status` with the recorded one. The
    owner may move between tabs during the run; the run sent the owner's window nothing but `status` reads.

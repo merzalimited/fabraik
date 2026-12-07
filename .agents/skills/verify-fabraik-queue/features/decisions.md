@@ -15,7 +15,8 @@ its Coordinator line, which says what the project's Coordinator is doing or why 
 - "Read it in Decisions" on a deliver menu that holds no decision card. Unverified here: the private core runs no
   agent, so no deliver menu waits.
 - "N more" at the end of the Board's "Also waiting on you" strip, shown when more than three items from other
-  projects wait. Unverified here: the run reads one project, so the strip never shows.
+  projects wait on the owner and are not yet handled, waiting menus left out. Unverified here: the run reads one
+  project, so the strip never shows.
 
 ## Driving it with the private sway seat
 
