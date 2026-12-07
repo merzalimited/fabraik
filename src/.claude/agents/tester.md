@@ -37,13 +37,15 @@ changed, and the exact focused test command and test count that claim to cover i
    `failing before any break` or `untested`, and that behaviour is not broken.
 3. For a behaviour the dispatch marks `reusable`, the break is exactly the one the dispatch names for it. For each
    behaviour, make the one plausible break a wrong implementation would most likely make in the code the test
-   covers. Apply it with one visible inline command in the copy, never through a script: the command changes the one
-   file, checks that it replaced exactly one occurrence, and, where the runtime takes a description with a command,
-   that description names it as the owner-authorized break of the named behaviour in the throwaway clone. Only once
-   that command has changed the file, run the behaviour's command through
-   `node scripts/run-log.mjs tester break -- <command>`. A break that a permission check or a hook refuses, or that
-   does not replace exactly one occurrence, is never applied another way and its tests are not run: that behaviour is
-   `untested`, with the refusal text or the failure as its reason, because the refusal is the permission decision. The verdict is `red` only
+   covers. Apply it with one visible inline command in the copy, never through a script, because auto mode can refuse a
+   hidden helper script as undermining oversight. The command checks that its target occurs exactly once in the one file
+   before it writes, then changes only that occurrence, and, where the runtime takes a description with a command, that
+   description names it as the owner-authorized break of the named behaviour in the throwaway clone. Where the target
+   does not occur exactly once, the command writes nothing: read the file and run a corrected command whose target does,
+   and where none can, that behaviour is `untested` with that reason. Only once a command has changed the file, run the
+   behaviour's command through `node scripts/run-log.mjs tester break -- <command>`. A break that a permission check or
+   a hook refuses is never applied another way and its tests are not run: that behaviour is `untested`, with the refusal
+   text as its reason, because the refusal is the permission decision. The verdict is `red` only
    when the expected tests ran and at least one failed on an assertion, `green` when they all ran and passed, and
    `untested` otherwise, with the reason. Undo the break with `git restore <file>` and confirm with
    `git status --porcelain` that the copy is clean before the next one. For a behaviour the dispatch marks `reusable`

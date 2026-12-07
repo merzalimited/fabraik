@@ -86,8 +86,9 @@ undermining oversight. The clone sits under `.claude/`, so auto mode reviews eve
 rule allows.
 
 The entry is a plain-language exception that auto mode weighs in every project you open with Claude Code. It can
-override a soft deny rule your organization's managed settings set, but never a hard deny rule. On a machine your
-organization manages, ask its administrator before you add it. Auto mode can still ask or refuse.
+override a soft deny rule your organization's managed settings set, but never a hard deny rule. If your organization
+manages your Claude Code settings, on its machines or through your account, ask its administrator before you add it.
+Auto mode can still ask or refuse.
 
 Add the entry to the `autoMode.allow` list in `~/.claude/settings.json`:
 
@@ -102,9 +103,10 @@ Add the entry to the `autoMode.allow` list in `~/.claude/settings.json`:
 }
 ```
 
-If your settings already hold an `autoMode` block, add only the entry to its `allow` list and keep every other
-setting and entry. Keep `"$defaults"` in the list, because a list without it replaces Claude Code's built-in allow
-rules. If the list holds an earlier entry for the tester, replace that entry with this one.
+If your settings already hold an `autoMode` block, add the entry to its `allow` list and keep every other setting
+and entry. If that block has no `allow` list, add the list as shown, with `"$defaults"` first. A list without it
+replaces Claude Code's built-in allow rules. If your list leaves out `"$defaults"` on purpose, keep it out. If the list
+holds an earlier entry for the tester, replace that entry with this one.
 
 Check that Claude Code loaded the entry:
 
@@ -112,8 +114,8 @@ Check that Claude Code loaded the entry:
 claude auto-mode config
 ```
 
-The printed `allow` list holds the built-in rules and the tester entry. This shows the entry is loaded, not that
-auto mode approves a given break.
+The printed `allow` list holds the tester entry, and the built-in rules where your list keeps `"$defaults"`. This
+shows the entry is loaded, not that auto mode approves a given break.
 
 This entry cannot ship in the repository. Claude Code reads `autoMode` only from your own settings, managed settings
 or `--settings`, never from a project's `.claude/settings.json`. That stops a repository approving actions for

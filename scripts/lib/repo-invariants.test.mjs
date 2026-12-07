@@ -474,6 +474,24 @@ test('ANTI-REGRESSION: home startup discloses external npm dependency sources', 
   );
 });
 
+// The runtime trust guide is where an owner learns how far the tester's auto mode exception reaches before adding it.
+// Mutation: delete or reword any of the three disclosure sentences in docs/INSTALL-RUNTIME-TRUST.md and this goes red.
+test('ANTI-REGRESSION: the runtime trust guide discloses the tester auto mode exception\'s reach and managed precedence', () => {
+  const text = readFileSync('docs/INSTALL-RUNTIME-TRUST.md', 'utf8').replace(/\s+/g, ' ');
+  assert.ok(
+    text.includes('The entry is a plain-language exception that auto mode weighs in every project you open with Claude Code.'),
+    'the guide must disclose that the entry applies in every project opened with Claude Code',
+  );
+  assert.ok(
+    text.includes("It can override a soft deny rule your organization's managed settings set, but never a hard deny rule."),
+    'the guide must disclose that the entry can override a managed soft deny rule but never a hard deny rule',
+  );
+  assert.ok(
+    text.includes('If your organization manages your Claude Code settings, on its machines or through your account, ask its administrator before you add it.'),
+    'the guide must tell a reader whose settings an organization manages to ask the administrator first',
+  );
+});
+
 // The Coordinator alarm and job wait timers stay unlabelled.
 test('Herdr job wait, coordinator alarm and loss watch carry no window label', () => {
   const text = ['herdr-lead.md', 'herdr-job.md']
