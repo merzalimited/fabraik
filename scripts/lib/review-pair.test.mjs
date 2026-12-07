@@ -1005,6 +1005,16 @@ test('review pair command: refuses an encrypted named assignment with its cause'
   assert.ok(cause?.includes('the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch'), cause);
 });
 
+test('review pair command: keeps the ordinary cause for an encrypted look-alike assignment', () => {
+  const { actual, allowed, cause } = observeNativeReview({
+    ...summerLaunch, name: 'native-lookalike-dispatch', seat: 'supplemental', defect: 'wrong-dispatch',
+  });
+  assert.deepEqual(actual, { ...nativeRefusal, opened: [allowed.launcher] },
+    'a look-alike assignment that is not a full encrypted token must be refused before the child rollout is opened');
+  assert.ok(cause?.includes('the native child assignment does not match the frozen review dispatch'), cause);
+  assert.ok(!cause?.includes('encrypted'), cause);
+});
+
 test('review pair command: rejects a relay without matching native child evidence', async (t) => {
   await t.test('refuses the wrong frozen head before opening the child rollout', () => {
     const { actual, allowed, cause, stdout } = observeNativeReview({
