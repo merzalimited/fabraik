@@ -235,19 +235,16 @@ test('evaluateChecks selects the latest root receipt for a required check over a
     verifyCarry: () => assert.fail('no carry selected'),
   }).checks;
 
-  // A later scope=unknown receipt does not displace the latest successful root receipt
   const later = check(lint(1, 'root', 'exit 0'), lint(2, 'unknown', 'exit 0'));
   assert.equal(later[0].status, 'reusable');
   assert.equal(later[0].receipt?.scope, 'root');
   assert.equal(later[1].status, 'reusable');
   assert.equal(check(lint(1, 'root', 'exit 0'), lint(2, 'unknown', 'exit 1'))[0].status, 'reusable');
 
-  // Non-root receipts alone leave the check owed, naming the scope
   const only = check(lint(1, 'unknown', 'exit 0'))[0];
   assert.equal(only.status, 'owed');
   assert.match(only.reason, /scope=unknown/);
 
-  // A failed root receipt is not rescued by a later passing subfolder receipt
   const failed = check(lint(1, 'root', 'exit 1'), lint(2, 'unknown', 'exit 0'))[0];
   assert.equal(failed.status, 'owed');
   assert.equal(failed.failed, true);
