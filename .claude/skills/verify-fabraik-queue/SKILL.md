@@ -11,9 +11,11 @@ drives it with pointer and key events on that private display only. The owner's 
 sent input, switched, captured or stopped; `herdr-app --skill` forbids pointer and key automation on the person's
 real display. The feature map is [features/README.md](features/README.md).
 
-Throughout, `R` is the job's verify folder, `.claude/worklog/<branch>-verify/` in the job worktree, and `P` is the
-private runtime folder `/run/user/$UID/<branch>v`. Every command below runs with the private environment unless it
-says it reads the owner's.
+Throughout, `R` is the job's verify folder, `.claude/worklog/<branch>-verify/` in the job worktree. `<run>` is a short
+run name of letters, digits, `-`, `_` and `.` only, such as `job52v` for the branch `job/52`: `hc` refuses a session
+name holding `/`, and a long name pushes the socket path past the limit Launch step 3 gives. `P` is the private
+runtime folder `/run/user/$UID/<run>`. Every command below runs with the private environment unless it says it reads
+the owner's.
 
 ## Launch
 
@@ -26,7 +28,7 @@ says it reads the owner's.
    SUN_LEN".
 4. Write the private environment to a throwaway `$R/env.sh` and source it for every later command:
    - `unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE DISPLAY`;
-   - `HC_SESSION=<branch>v`, `XDG_RUNTIME_DIR=$P` and `HERDR_APP_HOME=$P/home`;
+   - `HC_SESSION=<run>`, `XDG_RUNTIME_DIR=$P` and `HERDR_APP_HOME=$P/home`;
    - once the compositor is up, `WAYLAND_DISPLAY=$P/wayland-1` and `SWAYSOCK=$P/sway-ipc.<uid>.<pid>.sock`, both
      absolute.
 5. Start the compositor: `WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 setsid sway -c $R/sway.conf`, with a
@@ -46,7 +48,8 @@ says it reads the owner's.
 
 ## Doctor
 
-Run it before the install, before every capture and before the quit; any failure stops the run before it acts.
+Run it before the install and before every capture; any failure stops the run before it acts and sends it to
+Cleanup.
 
 - The driving tools are present: `herdr-app --version`, `hc --version`, `sway --version`, `swaymsg`, `wtype`, `gcc`
   and `wayland-scanner` resolve on the path. A missing one fails the doctor; install it with the system package
@@ -54,7 +57,7 @@ Run it before the install, before every capture and before the quit; any failure
 - The window answering is this run's: private `herdr-app status` answers, and its space and tab differ from the
   owner's recorded ones. The pid recorded at launch has `HERDR_APP_HOME=$P/home` in `/proc/<pid>/environ`.
 - The core answering is this run's: private `hc server status` prints a `pid`, and that process's environment holds
-  `HC_SESSION=<branch>v` and `XDG_RUNTIME_DIR=$P`. The command prints no socket path, so the pid stands for it.
+  `HC_SESSION=<run>` and `XDG_RUNTIME_DIR=$P`. The command prints no socket path, so the pid stands for it.
 
 ## Drive
 
@@ -78,7 +81,9 @@ Never use `ydotool` or anything else that writes kernel input (uinput): it reach
 - **Esc:** `wtype -k Escape` with the private environment. It lands while the probe's keyboard is held.
 - **Read state:** private `herdr-app status` lists open overlays: the Decisions, Floor and Board views are the
   overlay `fabraik-queue`.
-- Wait for a view's read before judging it: a view reads the board as it opens, which takes several seconds.
+- Wait for a view's read before judging it. An overlay draws its saved read at once and reads the board again as it
+  opens. That read has finished when the header's Refresh is drawn at full strength, not dimmed, and no
+  "Refresh failed: ..." line shows. A capture with Refresh dimmed, or with that line, is no proof.
 
 ## Evidence
 
@@ -93,13 +98,18 @@ Never use `ydotool` or anything else that writes kernel input (uinput): it reach
 
 ## Cleanup
 
+Cleanup runs after every run, a stopped or partial one included. Each step checks its own resource and moves on when
+that resource was never started or is already gone, so one failed check never skips the others.
+
 1. Close an open view with its own Close control. `herdr-app do overlay.close`, with or without
    `--id fabraik-queue`, answers ok but leaves the `fabraik-queue` overlay open, so it is no cleanup.
-2. Run the identity checks, then `herdr-app do app.quit`. It ends the private window on Linux, although
-   `herdr-app commands` describes it as macOS-only. Only if the window's pid stays up, stop that one recorded pid after
-   checking its environment.
+2. If private `herdr-app status` answers and the identity checks pass, run `herdr-app do app.quit`. It ends the
+   private window on Linux, although `herdr-app commands` describes it as macOS-only. If `status` does not answer,
+   as after a launch whose window never served its socket, or the window's pid stays up after `app.quit`, stop that
+   one recorded pid once its `/proc/<pid>/environ` holds `HERDR_APP_HOME=$P/home`.
 3. Stop the probe by its recorded pid.
-4. Check the core's pid environment, then `hc server stop` with the private environment.
+4. If private `hc server status` prints a pid, check that pid's environment, then run `hc server stop` with the
+   private environment.
 5. `swaymsg -s $SWAYSOCK exit`, then remove `$P`, which holds the home. Never stop a process by name, and never stop
    the owner's core or window.
 6. Confirm the captures remain under `$R`, and compare the owner's `herdr-app status` with the recorded one. The

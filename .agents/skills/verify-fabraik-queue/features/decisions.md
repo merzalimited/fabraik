@@ -12,7 +12,10 @@ its Coordinator line, which says what the project's Coordinator is doing or why 
 ## How to get to it (user POV)
 
 - The Decisions control in the Inbox header.
-- "Read it in Decisions" on a deliver menu that holds no decision card.
+- "Read it in Decisions" on a deliver menu that holds no decision card. Unverified here: the private core runs no
+  agent, so no deliver menu waits.
+- "N more" at the end of the Board's "Also waiting on you" strip, shown when more than three items from other
+  projects wait. Unverified here: the run reads one project, so the strip never shows.
 
 ## Driving it with the private sway seat
 
@@ -23,7 +26,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-decisions -- herdr-app shot
   $R/decisions/view.png`.
 - Frozen observation: a tile for `<folder>`, the worktree's folder name, with the Coordinator line "No Herdr space for this project", since the
-  private window has no space for the worktree, and no problem line.
+  private window has no space for the worktree, and no problem line, with Refresh drawn at full strength.
 - Failed read: a fresh "Read at" with a `Problem:` line, or "Coordinator state unread: ...". That fails the proof even
   with the tile drawn.
 - Return: press Close in the header. The overlay closes and the Inbox shows.

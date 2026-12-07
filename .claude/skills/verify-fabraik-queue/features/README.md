@@ -6,7 +6,7 @@ for one view.
 ## Baseline preconditions
 
 - A private headless Herdr launched as the skill's Launch section says: its own compositor, herdr-core
-  (`HC_SESSION=<branch>v`) and home under `/run/user/$UID/<branch>v/`. Its data starts empty and is removed at
+  (`HC_SESSION=<run>`) and home under `/run/user/$UID/<run>/`. Its data starts empty and is removed at
   cleanup.
 - The input probe holds a virtual pointer and keyboard on the private display.
 - The panel installed from the latest release with `--repository <worktree root>`, so the panel reads one project,

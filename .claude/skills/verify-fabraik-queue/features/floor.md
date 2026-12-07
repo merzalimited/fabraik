@@ -28,8 +28,8 @@ this page was proved.
 - Close the sheet: `wtype -k Escape` on the private display. The sheet goes, the Floor shows again and the tile holds
   the focus ring.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-floor -- herdr-app shot $R/floor/view.png`.
-- Frozen observation: the header's "Read at" time, a row named `<folder>`, and card `<n>`'s tile under "Building", with no
-  `Problem:` line.
+- Frozen observation: the header's "Read at" time, a row named `<folder>`, and card `<n>`'s tile under "Building", with
+  Refresh drawn at full strength and no `Problem:` line.
 - Failed read: a fresh "Read at" with a `Problem:` line, or a `<folder>` row whose stage cell is a problem line such as
   "Board unreadable: ...". That fails the proof even with the grid drawn.
 

@@ -27,7 +27,8 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 - Read the view: run the identity read-back, then `herdr-app shot $R/inbox/view.png`, logged as `node scripts/run-log.mjs
   <slice>-inbox -- herdr-app shot $R/inbox/view.png`, and look at the picture.
 - Frozen observation: the heading "Inbox", the "Decisions" and "Floor" controls, "Needs you" with "Nobody needs you.
-  0 running.", since the private core runs no agent, and no problem line.
+  0 running.", since the private core runs no agent, and no problem line. This proves the entry point and the empty
+  display only: the Inbox draws the same text before its waiting-menu read returns, so that read is unverified here.
 - Failed read: a problem line such as "Queue cache unreadable: ..." or "Waiting menus unread: ..." in place of or above
   "Needs you". That fails the proof even with the header drawn.
 

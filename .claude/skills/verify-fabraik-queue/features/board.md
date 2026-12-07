@@ -24,7 +24,8 @@ progress on the board.
   the Board.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-board -- herdr-app shot $R/board/view.png`.
 - Frozen observation: the five columns "Needs you", "Backlog", "Ready to build", "In progress" and "Merged", card `<n>`
-  under "In progress" by its title, since a Board card shows no number, and no "No board read for this project".
+  under "In progress" by its title, since a Board card shows no number, no "No board read for this project", and
+  Refresh drawn at full strength.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
   unreadable. That fails the proof even with the columns drawn.
 - Return: press Close in the header. The overlay closes and the Inbox shows.
