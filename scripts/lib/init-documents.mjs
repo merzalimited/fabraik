@@ -63,9 +63,9 @@ export function manualTail({ docSweep } = /** @type {{ docSweep?: boolean }} */ 
   ]);
 }
 
-const WEB_VERIFICATION = 'Starter: a changed interaction is driven in a browser with Playwright and a current screenshot displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification). Name the command that starts the preview and the command that runs the browser.';
+const WEB_VERIFICATION = 'Starter: a changed interaction is driven in a browser with Playwright and a current screenshot displayed inline, under [AGENTS.md](../AGENTS.md#review-and-visual-verification). Name the command that starts the preview and the command that runs the browser. Generate this repository\'s verification skill and feature map with [create-verification-skill](skills/create-verification-skill/SKILL.md), drive every feature page, and name the skill here.';
 const CODEX_BROWSER_SENTENCE = 'Codex prompts before a browser run through `.codex/rules/playwright.rules`.';
-const OTHER_INTERFACE_VERIFICATION = 'Starter: say how a changed screen is driven and how its screenshot is taken. No browser guidance is installed, because the interface is not a web interface.';
+const OTHER_INTERFACE_VERIFICATION = 'Starter: say how a changed screen is driven and how its screenshot is taken. No browser guidance is installed, because the interface is not a web interface. Generate this repository\'s verification skill and feature map with [create-verification-skill](skills/create-verification-skill/SKILL.md), drive every feature page, and name the skill here.';
 const NO_INTERFACE_VERIFICATION = 'None: this project has no user interface.';
 
 function visualVerification({ userInterface, webInterface, runtimes }) {
