@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "041c12708cd05d806fe1055313d9128532ae92a7957bdc052f62b3cd092ecdc7"
+      "sha256": "c39c23061fc3d7ff17a407548f865c30d3376be520c88fcf0d60228bf5dd82fa"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",

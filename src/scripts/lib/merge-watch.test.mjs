@@ -2688,13 +2688,21 @@ function waitGone(pid) {
   return !isAlive(pid);
 }
 
-// Makes every SIGKILL the test's cleanup hooks send find its process already exited: the real signal ends the process, then process.kill throws what Node throws for an exited one. Active until the test's hooks have run.
+// From the start of the test's cleanup until its hooks have finished, every process reads as alive and every SIGKILL finds its process already exited: the real signal ends any process still running, then process.kill throws what Node throws for an exited one. Call it before registering the cleanup hook.
 function exitedBeforeSignal(t) {
   const realKill = process.kill;
-  t.mock.method(process, 'kill', (pid, signal) => {
-    realKill.call(process, pid, signal);
-    if (signal === 'SIGKILL') throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', errno: -3, syscall: 'kill' });
-    return true;
+  t.after(() => {
+    if (/** @type {any} any because node:test's mock adds .mock to the function without typing it */ (process.kill).mock) return; // an earlier call of this test has installed it; the mocks would restore out of order
+    t.mock.method(process, 'kill', (pid, signal) => {
+      if (signal === 0) return true;
+      if (signal !== 'SIGKILL') return realKill.call(process, pid, signal);
+      try {
+        realKill.call(process, pid, signal);
+      } catch {
+        // the process had already exited
+      }
+      throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', errno: -3, syscall: 'kill' });
+    });
   });
 }
 
