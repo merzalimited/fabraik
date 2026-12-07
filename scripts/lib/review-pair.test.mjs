@@ -479,13 +479,13 @@ function standaloneNativeFixture(t, name, transport) {
   const childId = '019f1d1f-06f4-7000-8000-000000000123';
   const childPath = join(sessionDir, `rollout-${localSecond}-${childId}.jsonl`);
   const childAgentPath = '/root/explore_scope';
-  /** @param {{role?: string, metaRole?: string, agentType?: string, encryptedArgs?: boolean, parent?: string, corrupt?: boolean, edges?: boolean, edge?: boolean}} [child] */
+  /** @param {{role?: string, metaRole?: string, agentType?: string, encryptedArgs?: boolean, parent?: string, corrupt?: boolean, edges?: boolean, edge?: boolean, spawn?: boolean}} [child] */
   const placeChild = (child) => {
     index.exec(`DROP TABLE IF EXISTS thread_spawn_edges; ${spawnEdgesTable}`);
     index.prepare('DELETE FROM threads WHERE id = ?').run(childId);
     if (!child) return [];
     const { role = 'explorer', metaRole = 'explorer', agentType = 'explorer', encryptedArgs = false, parent = threadId,
-      corrupt = false, edges = true, edge = true } = child;
+      corrupt = false, edges = true, edge = true, spawn = true } = child;
     index.prepare('INSERT INTO threads (id, rollout_path, agent_path, agent_role) VALUES (?, ?, ?, ?)')
       .run(childId, childPath, childAgentPath, role);
     // `edge: false` keeps the edges table and the child's thread row but indexes no edge for the successful spawn.
@@ -502,6 +502,8 @@ function standaloneNativeFixture(t, name, transport) {
       JSON.stringify(message('assistant', 'output_text', 'Synthetic explorer findings.')),
     ];
     writeFileSync(childPath, childRows.join('\n') + '\n');
+    // `spawn: false` leaves the parent rollout with no `spawn_agent` row for the indexed child.
+    if (!spawn) return [];
     return [
       record('response_item', { type: 'function_call', name: 'spawn_agent', namespace: 'collaboration',
         call_id: 'call_explore', arguments: JSON.stringify({ task_name: 'explore_scope', agent_type: agentType,
@@ -674,6 +676,7 @@ test('review pair: a direct Herdr review refuses a non-explorer child', (t) => {
   const failures = directChildOutcomes(verifyDirectNativeReview, input, writeRollout, [
     { witness: 'explorer child', child: {} },
     { witness: 'non-explorer index edge', child: { role: 'worker' }, refuse: true },
+    { witness: 'non-explorer index child with no parent spawn row', child: { role: 'worker', spawn: false }, refuse: true },
     { witness: 'non-explorer spawn agent_type', child: { agentType: 'worker' }, refuse: true },
     { witness: 'child rollout names a non-explorer role', child: { metaRole: 'worker' }, refuse: true },
     { witness: 'encrypted spawn arguments', child: { encryptedArgs: true }, refuse: true },
@@ -2702,9 +2705,8 @@ test('review pair: direct-exec preflight carries the resolved command and maps e
   const npmEntry = join(dirname(fixture.bin), 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
   const evaluate = `
-import { mkdtempSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
 const require = createRequire(${JSON.stringify(moduleUrl)});
 const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
@@ -2714,35 +2716,30 @@ const [cwd, sourcePath, posixHook, windowsHook, npmEntry] = process.argv.slice(1
 const prepare = async (platform, resolved, reportedHook) => {
   const native = [];
   const shells = [];
-  const stagingRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-exec-test-'));
-  try {
-    const { cause, context } = await prepareDirectExec({ cwd, issue: '1190', seat: 'reviewer',
-      requested: { model: 'gpt-6.2-sol', effort: 'high' }, stagingRoot }, {
-      platform,
-      ...(resolved ? { commandOnPath: () => resolved } : {}),
-      listHooks: (command, flags, options) => {
-        native.push({ call: 'app-server', command });
-        return execHookList({ cwd, hook: trustedHook(sourcePath, reportedHook) })(command, flags, options);
-      },
-      listMcp: (command) => {
-        native.push({ call: 'mcp list', command });
-        return new Map();
-      },
-      runSync: (file, args) => {
-        if (args.at(-1) === '--version') {
-          native.push({ call: '--version', command: { file, prefix: args.slice(0, -1) } });
-          return { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' };
-        }
-        shells.push([file, args]);
-        return { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
-      },
-    });
-    if (context) native.push({ call: 'exec', command: context.command });
-    return { cause, admitted: context !== null, calls: [...new Set(native.map(({ call }) => call))].sort(),
-      commands: [...new Set(native.map(({ command }) => JSON.stringify([command?.file, command?.prefix])))], shells };
-  } finally {
-    rmSync(stagingRoot, { recursive: true, force: true });
-  }
+  const { cause, context } = await prepareDirectExec({ cwd, issue: '1190', seat: 'reviewer',
+    requested: { model: 'gpt-6.2-sol', effort: 'high' } }, {
+    platform,
+    ...(resolved ? { commandOnPath: () => resolved } : {}),
+    listHooks: (command, flags, options) => {
+      native.push({ call: 'app-server', command });
+      return execHookList({ cwd, hook: trustedHook(sourcePath, reportedHook) })(command, flags, options);
+    },
+    listMcp: (command) => {
+      native.push({ call: 'mcp list', command });
+      return new Map();
+    },
+    runSync: (file, args) => {
+      if (args.at(-1) === '--version') {
+        native.push({ call: '--version', command: { file, prefix: args.slice(0, -1) } });
+        return { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' };
+      }
+      shells.push([file, args]);
+      return { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
+    },
+  });
+  if (context) native.push({ call: 'exec', command: context.command });
+  return { cause, admitted: context !== null, calls: [...new Set(native.map(({ call }) => call))].sort(),
+    commands: [...new Set(native.map(({ command }) => JSON.stringify([command?.file, command?.prefix])))], shells };
 };
 const npmPair = { file: process.execPath, prefix: [npmEntry] };
 console.log(JSON.stringify({
@@ -2772,8 +2769,8 @@ console.log(JSON.stringify({
 
 // new behaviour: the direct-exec preflight admits only the exact registered job checkout, a committed reviewer seat charter
 // that is read-only, a Codex at or above the verified version, and the one command it was given for every native call; it
-// pins the native SQLite home Codex resolves and makes no staging folder.
-test('review pair: direct-exec preflight refuses a wrong checkout, seat, sandbox or version and makes no staging folder', {
+// pins the native SQLite home Codex resolves.
+test('review pair: direct-exec preflight refuses a wrong checkout, seat, sandbox or version', {
   skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
 }, async (t) => {
   const { fixture, root, cwd, sqliteHome, codexHome, hookPath, command, env, git } = directPreflightFixture('direct-exec-refusals',
@@ -2787,9 +2784,8 @@ process.stdout.write(JSON.stringify([{ name: 'fixture-connector', enabled: !args
 `);
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
   const evaluate = `
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
 const require = createRequire(${JSON.stringify(moduleUrl)});
 const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
@@ -2798,24 +2794,18 @@ ${DIRECT_PREFLIGHT_DOUBLES}
 const [cwd, sourcePath, command, caseJson] = process.argv.slice(1);
 const { issue = '1190', seat = 'reviewer', requested = { model: 'gpt-6.2-sol', effort: 'high' },
   version = 'codex-cli 0.174.0', resolved } = JSON.parse(caseJson);
-const stagingRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-exec-test-'));
 const counts = { hooks: 0, connectors: 0, runs: 0 };
 const listHooks = execHookList({ cwd, hook: trustedHook(sourcePath, command) });
-try {
-  const { cause, context } = await prepareDirectExec({ cwd, issue, seat, requested, stagingRoot }, {
-    ...(resolved ? { commandOnPath: () => resolved } : { listMcp: () => { counts.connectors++; return new Map(); } }),
-    listHooks: (...args) => { counts.hooks++; return listHooks(...args); },
-    runSync: (_file, args) => {
-      counts.runs++;
-      return args.at(-1) === '--version' ? { status: 0, stdout: version + '\\n', stderr: '' }
-        : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
-    },
-  });
-  console.log(JSON.stringify({ cause, admitted: context !== null, ...counts, staging: readdirSync(stagingRoot),
-    indexPath: context?.indexPath ?? null }));
-} finally {
-  rmSync(stagingRoot, { recursive: true, force: true });
-}
+const { cause, context } = await prepareDirectExec({ cwd, issue, seat, requested }, {
+  ...(resolved ? { commandOnPath: () => resolved } : { listMcp: () => { counts.connectors++; return new Map(); } }),
+  listHooks: (...args) => { counts.hooks++; return listHooks(...args); },
+  runSync: (_file, args) => {
+    counts.runs++;
+    return args.at(-1) === '--version' ? { status: 0, stdout: version + '\\n', stderr: '' }
+      : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
+  },
+});
+console.log(JSON.stringify({ cause, admitted: context !== null, ...counts, indexPath: context?.indexPath ?? null }));
 `;
   const prepare = (input = {}, extraEnv = {}) => {
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
@@ -2901,8 +2891,6 @@ try {
     assert.ok(!calls[0].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
     assert.ok(calls[1].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
   });
-
-  assert.deepEqual(accepted.staging, [], 'direct-exec creates no private staging folder');
 });
 
 // new behaviour: the hooks/list app-server must report this platform's OS, and a Herdr seat's process image must be the

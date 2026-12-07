@@ -1319,6 +1319,8 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
   for (const [label, bounds] of /** @type {const} */ ([
     ['numeric', { launchedAt: 2026, exitedAt: 2027 }],
     ['object', { launchedAt: { toString: 1 }, exitedAt: { toString: 1 } }],
+    // Date.parse rolls November 31 over to December 1, so a bound that does not round-trip is not a real date.
+    ['calendar-invalid', { launchedAt: '2026-11-31T10:00:00.000Z', exitedAt: '2026-11-31T10:00:05.000Z' }],
   ])) {
     await t.test(`rejects a direct-exec outcome with ${label} launch bounds and still credits the valid seat`, () => {
       acceptedDirectSupplemental();
@@ -1525,6 +1527,43 @@ require('node:module').syncBuiltinESMExports();
     assert.doesNotMatch(refused.stdout + refused.stderr, /outage/i);
     assert.ok(refused.stderr.includes(cause), `the standalone refusal cause must be reported: ${refused.stderr}`);
   });
+});
+
+// new behaviour: job evidence repeats the cause a Codex runner recorded for a seat that never produced a review.
+test('subprocess wire proof: an owed herdr-direct seat with no prompt.md reports its recorded cause', () => {
+  const { dir, head, base } = makeGitFixture('owed-herdr-direct-cause');
+  const attemptDir = writeValidReviewAttempt(dir, { base, head });
+  const cause = 'the current Codex Herdr job binding could not be verified';
+  for (const seat of ['reviewer', 'reviewer-supplemental']) {
+    const seatDir = join(attemptDir, seat === 'reviewer' ? 'primary' : 'supplemental');
+    for (const file of ['prompt.md', 'review.md', 'events.jsonl']) rmSync(join(seatDir, file), { force: true });
+    writeFileSync(join(seatDir, 'outcome.json'), JSON.stringify({
+      ...JSON.parse(makeOutcome({ seat, threadId: null, exitCode: null, valid: false, cause })),
+      transport: 'herdr-direct', nativeVerification: 'not-run',
+    }));
+  }
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--review-attempt', 'r1']);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.includes(cause), `the recorded cause of an owed herdr-direct seat must be reported: ${output}`);
+  assert.doesNotMatch(output, /no launched seat prompts/i);
+});
+
+test('subprocess wire proof: a direct-exec seat that exited non-zero with no review.md reports its recorded cause', () => {
+  const { dir, head, base } = makeGitFixture('direct-exec-exit-cause');
+  const supplemental = join(writeValidReviewAttempt(dir, { base, head }), 'supplemental');
+  const cause = 'codex exited with code 1 before it produced a review';
+  const threadId = '019a0000-0000-7000-8000-000000000006';
+  rmSync(join(supplemental, 'review.md'));
+  writeFileSync(join(supplemental, 'events.jsonl'), `${JSON.stringify({ type: 'thread.started', thread_id: threadId })}\n`);
+  writeFileSync(join(supplemental, 'outcome.json'), JSON.stringify({
+    ...JSON.parse(makeOutcome({ seat: 'reviewer-supplemental', threadId, exitCode: 1, valid: false, cause })),
+    transport: 'direct-exec', nativeVerification: 'not-run',
+  }));
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--review-attempt', 'r1']);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.includes(cause), `the recorded exit cause of a direct-exec seat must be reported: ${output}`);
 });
 
 // new behaviour: a direct-exec proof binds to a checkout only when the proof or the caller names it.
