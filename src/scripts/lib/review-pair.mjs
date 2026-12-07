@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
   readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -24,7 +24,7 @@ import { parseReceipt, worklogFileName } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
-import { isNativeThreadId, verifyDirectNativeReview, verifyNativeReview } from './review-pair-native.mjs';
+import { isNativeThreadId, resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview } from './review-pair-native.mjs';
 import { cardRef, LINEAR_IDENTIFIER } from './tracker.mjs';
 
 export const REVIEW_PAIR_USAGE =
@@ -538,12 +538,12 @@ function readExecutionReceipts(file) {
   }
 }
 
-function nativeIndex(env, readable) {
-  const home = env.CODEX_HOME ?? join(homedir(), '.codex');
-  const sqlite = env.CODEX_SQLITE_HOME ?? home;
-  if (!isAbsolute(home) || !isAbsolute(sqlite)) throw new Error('nonabsolute native location');
+// Pins the SQLite home Codex resolves: `sqlite_home` in the home's configuration, then CODEX_SQLITE_HOME, then the home.
+function nativeIndex(readable) {
+  const home = process.env.CODEX_HOME ?? join(homedir(), '.codex');
+  if (!isAbsolute(home)) throw new Error('nonabsolute native location');
   const codexHome = longRealpath(home);
-  const sqliteHome = longRealpath(sqlite);
+  const sqliteHome = longRealpath(resolveSqliteHome(codexHome));
   if ([codexHome, sqliteHome].some((native) => [...readable].some((path) => within(path, native) || within(native, path)))) {
     throw new Error('native storage overlaps the reviewer read scope');
   }
@@ -850,7 +850,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
 
     const readable = new Set([cwd, executable, gitCommon]);
     cause = 'the physical native Codex home or SQLite index could not be pinned';
-    const { codexHome, sqliteHome, indexPath } = nativeIndex(process.env, readable);
+    const { codexHome, sqliteHome, indexPath } = nativeIndex(readable);
     const hookPath = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).join(delimiter);
     /** @type {NodeJS.ProcessEnv} */
     const env = { ...process.env, PATH: hookPath, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
@@ -911,25 +911,23 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
 
 /**
  * Prepares a seat to run `codex exec` directly under its committed read-only sandbox where no Herdr binding applies.
- * The one command PATH gives the job runs every native call; there is no foreground process image to bind. The seat's
- * private folder under the caller's attempt staging root holds only its outputs; the native index is the pinned one.
- * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
+ * The one command PATH gives the job runs every native call; there is no foreground process image to bind. The seat
+ * writes only into its reserved worklog folder; the native index is the pinned one.
+ * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>}} input
  * @param {{platform?: NodeJS.Platform, commandOnPath?: (name: string) => NativeCommand | null,
  *   listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, runSync?: RunSync}} [dependencies]
  */
-export async function prepareDirectExec({ cwd, issue, seat, requested, stagingRoot }, {
+export async function prepareDirectExec({ cwd, issue, seat, requested }, {
   platform = process.platform, commandOnPath: resolveCommand = commandOnPath, listHooks = directHookList,
   listMcp = mcpInventory, runSync = spawnSync,
 } = {}) {
   let cause = 'the exact registered job checkout could not be verified';
   const step = (next) => { cause = next; };
-  let staging;
   try {
     const { root } = await registeredJobCheckout(cwd, issue);
 
     cause = 'the installed integration hook or reviewer charter differs or cannot be read';
-    const seatDir = SEATS.find((entry) => entry.seat === seat)?.dir;
-    if (!seatDir) throw new Error();
+    if (!SEATS.some((entry) => entry.seat === seat)) throw new Error();
     const { charter, model, effort, reportedHook } = verifyInstalledReviewer({ root, cwd, seat, requested, platform,
       trustArgs: [] }, step);
 
@@ -938,12 +936,8 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, stagingRo
     if (!command) throw new Error();
 
     cause = 'the physical native Codex home or SQLite index could not be pinned';
-    const { codexHome, sqliteHome, indexPath } = nativeIndex(process.env, new Set([cwd]));
+    const { codexHome, sqliteHome, indexPath } = nativeIndex(new Set([cwd]));
 
-    cause = 'a private direct-exec staging directory could not be created';
-    const seatStaging = join(stagingRoot, seatDir);
-    mkdirSync(seatStaging, { mode: 0o700 });
-    staging = seatStaging;
     /** @type {NodeJS.ProcessEnv} */
     const env = { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
     for (const name of HOOK_ENV_UNSET) delete env[name];
@@ -962,9 +956,8 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, stagingRo
     cause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
     if (!probeInstalledHook({ ...options, command }, { platform, hookCommand: reportedHook, runSync })) throw new Error();
 
-    return { cause: null, context: { cwd, codexHome, indexPath, command, flags, env, staging, charter } };
+    return { cause: null, context: { cwd, codexHome, indexPath, command, flags, env, charter } };
   } catch {
-    if (staging) discardDirectStaging(staging);
     return { cause, context: null };
   }
 }
@@ -1281,7 +1274,7 @@ export async function main(args = process.argv.slice(2), {
   cwd = process.cwd(), output = console, prepareDirectReviewer: prepareDirect = prepareDirectReviewer,
   prepareDirectExec: prepareExec = prepareDirectExec,
 } = {}) {
-  // The private attempt staging root that holds each direct seat's folder.
+  // The private attempt staging root that holds each Herdr-direct seat's folder.
   /** @type {string | undefined} */
   let directRoot;
   try {
@@ -1421,8 +1414,9 @@ export async function main(args = process.argv.slice(2), {
     writeFileSync(join(outDir, 'card.md'), card);
     writeFileSync(join(outDir, 'settled.md'), settledText);
 
-    // A Codex seat in a Herdr job on Linux launches directly, or stays owed with its preflight cause and launches nothing.
-    // Anywhere else it runs `direct-exec`, or the named launcher once its direct-exec preflight has refused.
+    // A Codex seat in a Herdr job on Linux, inside a Herdr terminal, launches directly, or stays owed with its preflight
+    // cause and launches nothing. Anywhere else it runs `direct-exec`, or the named launcher once its direct-exec
+    // preflight has refused.
     /** @type {Map<string, DirectContext>} */
     const direct = new Map();
     /** @type {Map<string, DirectExecContext>} */
@@ -1430,15 +1424,15 @@ export async function main(args = process.argv.slice(2), {
     /** @type {Map<string, ReturnType<typeof owedDirect>>} */
     const owed = new Map();
     if (launchers.some(({ runtime }) => runtime === 'codex')) {
-      const herdrRoute = herdr && process.platform === 'linux';
-      directRoot = mkdtempSync(join(longRealpath(herdrRoute ? '/tmp' : tmpdir()), 'fabraik-direct-review-'));
+      const herdrRoute = herdr && process.platform === 'linux' && Boolean(process.env.HC_TERMINAL_ID);
+      if (herdrRoute) directRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-review-'));
       for (const entry of launchers) {
         // Only a Codex launcher carries requested seat settings.
         const requested = 'requested' in entry ? entry.requested : null;
         if (!requested) continue;
-        const input = { cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat, requested, stagingRoot: directRoot };
-        if (herdrRoute) {
-          const { cause, context } = await prepareDirect(input);
+        const input = { cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat, requested };
+        if (directRoot) {
+          const { cause, context } = await prepareDirect({ ...input, stagingRoot: directRoot });
           if (context) direct.set(entry.dir, context);
           else owed.set(entry.dir, owedDirect(entry, requested, cause));
         } else {

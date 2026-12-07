@@ -12,7 +12,8 @@ const THREAD_ID = new RegExp(`^${UUID}$`);
 const ROLLOUT = new RegExp(
   `^rollout-(\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))T(?:[01]\\d|2[0-3])-[0-5]\\d-[0-5]\\d-(${UUID})\\.jsonl$`,
 );
-const ENCRYPTED = /^gAAAAA[A-Za-z0-9_-]{94,}={0,2}$/u;
+// The same encrypted-token form as its twin in .codex/hooks/record-factory-dispatch.mjs.
+const ENCRYPTED = /^gAAAAA[A-Za-z0-9_-]{92,}={0,2}$/u;
 const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 class NativeRefusal extends Error {}
@@ -38,7 +39,7 @@ function sessionDirectory(root, parts) {
   return dir;
 }
 
-function resolveSqliteHome(root) {
+export function resolveSqliteHome(root) {
   let contents;
   try {
     contents = readFileSync(join(root, 'config.toml'), 'utf8');
@@ -414,7 +415,7 @@ function indexedDirectThreads(db, threadId) {
     throw new NativeRefusal('the native index has no spawn edges for the standalone review');
   }
   const children = db.prepare(`
-    SELECT thread_spawn_edges.child_thread_id AS id, threads.rollout_path, threads.agent_role
+    SELECT thread_spawn_edges.child_thread_id AS id, threads.rollout_path, threads.agent_path, threads.agent_role
     FROM thread_spawn_edges
     LEFT JOIN threads ON threads.id = thread_spawn_edges.child_thread_id
     WHERE thread_spawn_edges.parent_thread_id = ?
@@ -430,6 +431,16 @@ function verifyExplorerChildren(records, children, { threadId, codexHome }, inte
     }
     if (json(payload.arguments)?.agent_type !== 'explorer') {
       throw new NativeRefusal('the standalone review spawned a child that is not an explorer');
+    }
+    // A successful spawn's output names the child's logical path, which must be one of the indexed children.
+    const key = payload.call_id;
+    const outputs = typeof key === 'string' && key !== '' ? records.filter((row) =>
+      row.payload?.type === 'function_call_output' && row.payload.call_id === key) : [];
+    for (const { payload: output } of outputs) {
+      const path = json(output.output)?.task_name;
+      if (typeof path === 'string' && path !== '' && !children.some((child) => child.agent_path === path)) {
+        throw new NativeRefusal('the native index has no child edge for a successful spawn of the standalone review');
+      }
     }
   }
   for (const child of children) {

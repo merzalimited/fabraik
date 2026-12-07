@@ -139,8 +139,8 @@ the first row that fits:
 
 | Situation | Route |
 |---|---|
-| Herdr on and a live binding, on Linux | The pinned profile only (`herdr-direct`). A failed preflight leaves the seat owed with its cause and never downgrades. |
-| No Herdr binding (`herdr` off, or not Linux) | `direct-exec`: `codex exec -s read-only` under the seat's committed charter, model and effort. |
+| Herdr on, on Linux, inside a Herdr terminal (`HC_TERMINAL_ID` set) | The pinned profile only (`herdr-direct`). A failed preflight leaves the seat owed with its cause and never downgrades. |
+| Not inside a Herdr terminal (`HC_TERMINAL_ID` unset), `herdr` off, or not Linux | `direct-exec`: `codex exec -s read-only` under the seat's committed charter, model and effort. |
 | A failed `direct-exec` preflight | The [named read-only seat launcher](#named-read-only-seat-launcher), logged as `<seat>: fallback to named Codex reviewer (<cause>)`. |
 
 Before starting a direct route, the runner checks:
@@ -155,7 +155,8 @@ Before starting a direct route, the runner checks:
 | The live Herdr binding, the bound terminal's exact Codex executable and the same-job execution receipts | no | yes |
 | The effective permission profile and shell policy matching the pinned profile | no | yes |
 
-A seat whose native index cannot be pinned stays owed with that cause, never downgraded. Each seat's outcome
+A `herdr-direct` seat whose native index cannot be pinned stays owed with that cause, never downgraded; a
+`direct-exec` seat falls back to the named launcher. Each seat's outcome
 records its `transport` and its `nativeVerification`: `verified`, `refused` where the run finished but its proof was
 refused, or `not-run`.
 
@@ -165,7 +166,7 @@ seat stays owed.
 
 Accept a standalone result only when the exact reserved attempt has a clean native success, the requested role,
 prompt, model and effort in the native record, and the exact final review bytes. Refuse an explicit terminal error or a
-model reroute reported by Codex, even when the saved review is readable. For an unsuccessful standalone launch,
+model reroute reported by Codex, even when the saved review is readable. For an unsuccessful `herdr-direct` launch,
 confirm the child with the matching attempt label under the bound Herdr job has finished before retrying or using the
 manual route. Retry with the same frozen inputs and a new attempt name.
 
