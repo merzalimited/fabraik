@@ -1618,6 +1618,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         acceptedFailures: evaluation.releaseAccepted
           ? [{ label: evaluation.releaseAccepted.label, command: formatCommand(evaluation.releaseAccepted.command), outcome: evaluation.releaseAccepted.outcome, raw: evaluation.releaseAccepted.raw, drift: opts.releaseCheck?.drift }]
           : [],
+        releaseUnmatched,
         carried: evaluation.carried,
         review: {
           status: review.status,
