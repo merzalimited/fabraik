@@ -1701,7 +1701,7 @@
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
-      "sha256": "9654e82c3805a36624b2dec8f1d03f3ef3f2998aed6db45ee8919e3c6933b250"
+      "sha256": "353b5409fd22e32fefa8b1f4a61470882e98fbdb28530b6228bda113eaab97e8"
     },
     {
       "path": "scripts/lib/review-pair.mjs",

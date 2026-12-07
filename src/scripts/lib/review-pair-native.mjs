@@ -12,6 +12,7 @@ const THREAD_ID = new RegExp(`^${UUID}$`);
 const ROLLOUT = new RegExp(
   `^rollout-(\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))T(?:[01]\\d|2[0-3])-[0-5]\\d-[0-5]\\d-(${UUID})\\.jsonl$`,
 );
+const ENCRYPTED = /^gAAAAA[A-Za-z0-9_-]{94,}={0,2}$/u;
 const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 class NativeRefusal extends Error {}
@@ -198,6 +199,9 @@ function verifySpawn(records, interval, launcherId, agentPath, seat, requested, 
     throw new NativeRefusal('the native spawn request has a mismatched model or effort');
   }
   if (expectedDispatch !== undefined && args.message !== expectedDispatch) {
+    if (typeof args.message === 'string' && ENCRYPTED.test(args.message)) {
+      throw new NativeRefusal('the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch');
+    }
     throw new NativeRefusal('the native child assignment does not match the frozen review dispatch');
   }
   const started = records.flatMap(({ type, payload, timestamp: recordedAt }) => {
