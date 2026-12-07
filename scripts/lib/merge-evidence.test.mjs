@@ -434,6 +434,9 @@ test('ANTI-REGRESSION: Antigravity sign-off with a completed external review req
   const externalOnly = SIGN_OFF_WITH_EXTERNAL_ROUND.replace('rounds=2', 'rounds=1');
   assert.deepEqual(held(current(SIGN_OFF_WITH_EXTERNAL_ROUND), undefined, settings), ['sign-off'], 'one primary and one external round');
   assert.deepEqual(held(current(externalOnly), undefined, settings), ['check', 'sign-off'], 'the external round cannot be the primary round');
+  // Below the declaration slot, so only the section-wide marker scan can refuse it.
+  const withOwnerSkip = `${current(SIGN_OFF_WITH_EXTERNAL_ROUND)}\n<details>\n\n<summary>Review findings</summary>\n\nGreptile review: skipped by owner\n\n</details>\n`;
+  assert.deepEqual(held(withOwnerSkip, withOwnerSkip, settings), ['check', 'sign-off'], 'a Greptile review line in the Review section beside the completed external form');
 });
 
 // new behaviour: a matching declaration cannot replace the completed external sign-off form in the published body.
@@ -487,6 +490,7 @@ test('ANTI-REGRESSION: an evidenced Claude Code fallback for a Codex outage clea
     ['R6 empty evidence', edit(fallback, `evidence=${evidence}`, 'evidence='), undefined, {}, ['check']],
     ['R7 variation-selector-only evidence', edit(fallback, evidence, '\uFE0F'), undefined, {}, ['check']],
     ['R8 formatting-only evidence', edit(fallback, evidence, '<br>'), undefined, {}, ['check']],
+    ['R8b evidence opening with a default-ignorable letter', edit(fallback, evidence, '\u3164Codex reported its usage limit on dispatch.'), undefined, {}, ['check']],
     ['R9 owner-skip sign-off with formatting-only evidence', edit(ownerSkip, evidence, '<br>'), edit(ownerSkip, evidence, '<br>'), greptileOnSettings, ['check', 'sign-off']],
     ['R10 a zero-width character in the evidence', edit(fallback, evidence, 'Codex\u200B reported'), undefined, {}, ['check']],
     ['R10 a control character in the evidence', edit(fallback, evidence, 'Codex\u0007 reported'), undefined, {}, ['check']],
