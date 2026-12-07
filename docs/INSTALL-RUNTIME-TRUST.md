@@ -82,8 +82,8 @@ interactive runtime activated them.
 
 You can add an optional exception to your own Claude Code settings so auto mode can approve the `tester` seat's
 deliberate breaks. The tester changes code in a throwaway clone so a test should fail. Auto mode can refuse that as
-undermining oversight. The clone sits under `.claude/`, so auto mode reviews every write there whatever a permission
-rule allows.
+undermining oversight. The clone sits under `.claude/`, a protected path, and in auto
+mode a permission allow rule does not pre-approve writes to a protected path.
 
 The entry is a plain-language exception that auto mode weighs in every project you open with Claude Code. It can
 override a soft deny rule your organization's managed settings set, but never a hard deny rule. If your organization

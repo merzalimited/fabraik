@@ -478,7 +478,7 @@ test('ANTI-REGRESSION: home startup discloses external npm dependency sources', 
 // Mutation: any of these turns this red: (A) delete the soft-deny sentence, (B) wrap the disclosure paragraph in an HTML comment,
 // (C) wrap the soft-deny sentence in `~~`, (D) move the disclosure paragraph below the settings example, (E) move the
 // soft-deny sentence into a footnote definition at the end of the section, (F) nest the settings example in a numbered list step with the
-// disclosure paragraph below that list, (G) delete the settings example.
+// disclosure paragraph below that list, (G) delete the settings example, (H) fold the disclosure paragraph into a `<details>` block.
 // Recurring cost: one read and parse of the runtime trust guide.
 test('ANTI-REGRESSION: the runtime trust guide discloses the tester auto mode exception\'s reach and managed precedence', () => {
   const tree = fromMarkdown(readFileSync('docs/INSTALL-RUNTIME-TRUST.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
@@ -492,8 +492,10 @@ test('ANTI-REGRESSION: the runtime trust guide discloses the tester auto mode ex
     (node, index) => index > start && (sectionEnd === -1 || index < sectionEnd) && node.type === 'code' && node.lang === 'json' && node.meta === 'title="~/.claude/settings.json"',
   );
   assert.notEqual(settingsExample, -1, 'the section must keep its titled `~/.claude/settings.json` settings example as a top-level block');
+  // Raw HTML can fold or hide the prose after it, so only prose before any HTML block counts.
+  const firstHtml = tree.children.findIndex((node, index) => index > start && index < settingsExample && node.type === 'html');
   const text = tree.children
-    .slice(start + 1, settingsExample)
+    .slice(start + 1, firstHtml === -1 ? settingsExample : firstHtml)
     .filter((node) => node.type === 'paragraph' && !holdsHtml(node))
     .map(inline)
     .join(' ')
