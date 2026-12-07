@@ -48,7 +48,8 @@ remains live and may depend on the root's pinned workflow. The project's coordin
 
 ## Delivery in the job
 
-On the [pinned route](#the-merge-route), reserve delivery once the review is settled and before the final rebase,
+On the [pinned route](#the-merge-route), taken by a direct push or a `reserved` [verdict](#choose-the-delivery-route),
+reserve delivery once the review is settled and before the final rebase,
 as [Deliver](deliver.md#delivery) says. Jobs sharing a GitHub repository on that route deliver one at a time.
 The reservation and merge watch run inside the job's one Herdr terminal. The job's Agents row shows
 a green **Open** or purple **Merged** pull request icon with its state in words and a link to that pull request.
@@ -112,17 +113,35 @@ from `hc get $HC_TERMINAL_ID --json`. A merged job stays live at its prompt, so 
 place. If Herdr refuses the send because the coordinator is blocked, end the turn with `Card <N> merged.`
 as the last line of the reply. Forcing the send would type into the owner's question.
 
+## Choose the delivery route
+
+A coordinated Herdr job delivering a pull request runs `node scripts/merge-watch.mjs --delivery-route`, as
+`node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-route` in Claude Code. A direct push takes no
+verdict and reserves. Only exit 0 with the one line `queue` or `reserved` is a verdict. Any other result stops
+delivery while draft, releases a held reservation as **Release while waiting** in [Deliver](deliver.md#delivery)
+says and reports the printed reason.
+
+- `queue`: fetched `main` sets `deliveryLane` to `false` and GitHub confirms one native squash merge queue rule on
+  `main`. Take [the native queue route](#deliver-through-the-native-merge-queue) without a reservation.
+- `reserved`: GitHub confirms no merge queue rule on `main`. Take [the merge route](#the-merge-route).
+
+An active queue without `deliveryLane` set to `false`, or one that does not squash, holds.
+
+Run it once review is settled and nothing waits on the owner, and again after the final fetch and rebase while
+draft, before `gh pr ready`; the later run governs. A `queue` job whose second run prints `reserved` leaves the
+native route before publishing, reserves, takes the reserved final rebase and runs it a third time. A job holding
+the reservation continues only on `reserved`.
+
 ## Deliver through the native merge queue
 
-A coordinated Herdr job uses this route when the product directs it and GitHub confirms one active native queue
-rule on `main` with squash merging for the verified origin. If that read fails, hold delivery. Deliver through the
-job's reviewed pull request without a local reservation or held watch.
+A coordinated Herdr job uses this route on a `queue` verdict from [Choose the delivery route](#choose-the-delivery-route).
+Deliver through the job's reviewed pull request without a local reservation or held watch.
 [GitHub merge queue rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
 
 1. Prepare the pull request through [Deliver](deliver.md#the-pull-request-route) steps 1 and 2 and step 3 through
    its draft review and evidence checks. Follow the marker verdict and owner wait in [the merge route](#the-merge-route)
-   and use the native question menu on the job's runtime. For the final attempt, recheck the verdict, fetch
-   `main` and rebase while draft. Apply the review carry and receipt rules from the pinned route's step 1.
+   and use the native question menu on the job's runtime. For the final attempt, recheck the verdict, fetch `main`, rebase while draft and rerun the
+   [route verdict](#choose-the-delivery-route); on `reserved`, leave this route there as that section says. Apply the review carry and receipt rules from the pinned route's step 1.
    Use the draft publication instructions under **Final rebase** in [Deliver](deliver.md#delivery) to publish the
    head, body and screenshots. Keep this turn outside the local reservation and settle any renewed review before Ready.
 2. Confirm the open draft belongs to the job's branch in the verified origin, targets `main` and has no queue
@@ -172,7 +191,8 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
 - **1 means refusal or a stopped outcome.** Read the reason. For an evicted, failed or closed entry, confirm the
   outcome against GitHub's queue and pull request timeline. For a replacement, hold and report the mismatch.
   Retry only after resolving the old entry and its cause and settling fresh review and checks. Queue commands
-  do not resubmit.
+  do not resubmit. A submit refused for a missing queue rule ends the attempt:
+  run `gh pr ready <number> --undo` and report.
 - **Withdraw before a planned hold.** To add `show-me-first` to a queued card, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
   exit 0 confirming the exact withdrawal and an open, unqueued pull request. If a late marker or moved head is
@@ -191,11 +211,11 @@ tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-
 a repair after a first head starts no question. `node scripts/board.mjs --waits <card> --herdr` prints the
 ordinary verdict.
 
-1. **Review, then reserve.** Rebase onto fetched `main` before dispatching the review. Reserve as
-   [Deliver](deliver.md#delivery) says only once the review is settled with every finding closed, the write-up is saved
+1. **Review, then reserve.** Rebase onto fetched `main` before dispatching the review. Reserve as [Deliver](deliver.md#delivery) says, a pull request only on a `reserved` [verdict](#choose-the-delivery-route),
+   only once the review is settled with every finding closed, the write-up is saved
    naming its head and `node scripts/board.mjs --waits <card> --herdr` prints `merges <card>` or the declared
    check clears the [Ready verdict](merge-on-evidence.md#before-ready). Settle a hold or failed command without
-   the reservation. Re-read the external review add-on setting on the `main` the
+   the reservation. After the final rebase, rerun a pull request's [route verdict](#choose-the-delivery-route). Re-read the external review add-on setting on the `main` the
    final rebase used, as section 6 says. The review stands only if the add-on's skill requires no unsettled attempt for
    the rebased head. Revalidate any owner-directed skip for that head under [Deliver step 2](deliver.md#delivery).
    If the head moved, the Receipt reuse rule's rebase comparisons in [Deliver](deliver.md#delivery) must also hold

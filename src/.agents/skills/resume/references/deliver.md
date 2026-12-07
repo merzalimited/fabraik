@@ -19,7 +19,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 [its SKILL.md](../SKILL.md).
 
 When the product directs [native queue delivery](herdr-job.md#deliver-through-the-native-merge-queue), use a pull request.
-A coordinated Herdr job uses the queue without a reservation. Other sessions stop after
+A coordinated Herdr job follows its [verdict](herdr-job.md#choose-the-delivery-route). Other sessions stop after
 [draft review](#the-pull-request-route) in step 3 and leave the draft for coordinated Herdr delivery.
 
 ### A coordinated Herdr job
@@ -196,7 +196,7 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    [sign-off fallback](review-routes.md#sign-off-fallback-with-an-owner-skip). Rebase while draft, settle checks
    under **Receipt reuse** and push. On a moved head, refresh the saved and draft evidence after validating
    review for that head, revalidate any skip and repeat step 2 if needed.
-   A coordinated Herdr job pushes here only as **Release while waiting** in step 4 allows, then reserves, takes the
+   A coordinated Herdr job on the pinned route pushes here only as **Release while waiting** in step 4 allows, then reserves, takes the
    final rebase and publishes the
    draft's **Open** state as step 4 says before Ready. For a Codex Herdr job,
    continue with its [checked pull request route](herdr-job.md#deliver-a-pull-request) from `before ready` through

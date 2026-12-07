@@ -213,7 +213,7 @@ test('source files: every source matches its manifest entry', () => {
 test('source files: the settings file here turns the Greptile add-on off, the Herdr add-on and the pre-approved run on and overrides no seat, and the manifest records no seat defaults', () => {
   const source = join('src', SETTINGS_PATH);
   assert.equal(lstatSync(source, { throwIfNoEntry: false }), undefined, `nothing of any kind may sit at ${source}`);
-  assert.deepEqual(JSON.parse(readFileSync(SETTINGS_PATH, 'utf8')), { version: 1, seats: {}, greptile: false, herdr: true, coordinator: { runtime: 'antigravity' }, crossFamilyReview: true, waitForOwner: 'when-needed', docsSite: 'online', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' } });
+  assert.deepEqual(JSON.parse(readFileSync(SETTINGS_PATH, 'utf8')), { version: 1, seats: {}, greptile: false, herdr: true, deliveryLane: false, coordinator: { runtime: 'antigravity' }, crossFamilyReview: true, waitForOwner: 'when-needed', docsSite: 'online', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' } });
   assert.deepEqual([...seatDefaults.keys()], [], 'the manifest must record no seat defaults');
 });
 

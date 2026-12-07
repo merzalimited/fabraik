@@ -160,6 +160,16 @@ refusing an edited one. The steps each machine follows once to run the repositor
 skill's, which no install or update runs; a machine's unit and queue panel stay its owner's when the add-on is turned
 off, and the `herdr-setup` skill says how a machine stops listing the repository or removes the panel.
 
+**How a repository using GitHub's merge queue lets Herdr jobs skip the delivery lane.** The same settings file may
+carry `deliveryLane`, `true` or `false`. Without it, as with `true`, coordinated Herdr jobs deliver one at a time
+through the local delivery reservation, and a job holds where GitHub's merge queue is active on `main`. With
+`false`, a job whose `--delivery-route` verdict is `queue` enqueues without the reservation, as
+[Choose the delivery route](../resume/references/herdr-job.md#choose-the-delivery-route) says; where GitHub shows
+no merge queue rule it keeps the reservation. Set it only once the installed release knows the key, since older
+code refuses a settings key it does not know. A repository whose coordinated jobs already deliver through a
+working native queue adds the key in the same reviewed update pull request, after applying the new files in that
+worktree; otherwise its jobs hold once the update merges.
+
 **How a repository turns the documentation sweep off.** The same settings file may carry `docSweep`, `true` or
 `false`; without it, as with `true`, the sweep is on. Turning it off leaves out the sweep's shared files: the six of
 the `sweep-scope` check, which are its workflow, its command and that command's modules and test, and the
