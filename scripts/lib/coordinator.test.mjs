@@ -11637,6 +11637,24 @@ test('ANTI-REGRESSION: coordinator holds legacy live jobs and stale delivery bef
     assert.ok(!lines.includes(forged), said);
   });
 
+  await t.test('two held jobs sharing one terminal address are each named by their card', (t) => {
+    const f = wakeSweepFixture(t);
+    const address = f.addressOf(card);
+    const proof = f.coordinates.bytes(card);
+    wakeRemoveLocal(f, card);
+    unlinkSync(proof.witness);
+    wakeChangeNative(f, (world) => {
+      world.listings.spaces[0].tabs.find(({ id }) => id === f.tabOf(card)).name = 'job 6';
+    });
+    const world = f.readNative();
+    const tab = world.listings.spaces[0].tabs.find(({ terminals }) => terminals?.some((entry) => entry.terminal === address));
+    assert.equal(tab.name, 'job 6');
+    assert.equal(world.records[address].labels['fabraik.card'], String(card));
+    const { result, said } = wakeOutcome(f.effect());
+    assert.equal(result.status, 4, said);
+    assert.ok(said.split('\n').includes('cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 2 job(s): job/5, job/6'), said);
+  });
+
   for (const { stage, name, paneRemains, recordRemains } of [
     { stage: 'before-pane', name: 'an issue reopened during pane inspection keeps the original pane', paneRemains: true, recordRemains: true },
     { stage: 'before-record', name: 'an issue reopened during record inspection keeps the original terminal record', paneRemains: false, recordRemains: true },
