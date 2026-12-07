@@ -23,6 +23,7 @@
 // recovery case starts Node twice. The pinned cleanup case initializes one Git repository with a worktree, writes its
 // commit's snapshot, and starts the command twice from that snapshot. The held-read case starts Node about five times,
 // once for the stand-in `hc` and once for each faked gh call, in one to two seconds.
+// The delivery route's early-failure case starts the command four times, twice from a temporary settings folder.
 // Removal condition: retire with scripts/merge-watch.mjs, and the draft-wait tests with its `--draft` mode.
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -350,6 +351,7 @@ function runCli(args, steps = [MERGED], options) {
       GIT_CONFIG_GLOBAL: join(dir, 'no-global-config'),
       GIT_CONFIG_NOSYSTEM: '1',
       ...(options?.draft ? { GH_REPO: 'foreign/elsewhere' } : {}),
+      ...options?.env,
     },
     ['GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'],
   );
@@ -360,7 +362,7 @@ function runCli(args, steps = [MERGED], options) {
     }
   }
   const run = spawnSync(process.execPath, [CLI, ...args], {
-    ...(options?.draft ? { cwd: dir } : {}),
+    ...(options?.draft ? { cwd: dir } : options?.cwd ? { cwd: options.cwd } : {}),
     encoding: 'utf8',
     timeout: 30_000,
     env,
@@ -2977,6 +2979,36 @@ test('ANTI-REGRESSION: delivery stops on a changed or drifted workflow version',
     'drift, a retained record and an open draft': { ended: true, forwards: 0, recordLeft: false },
     'drift and no retained record': { ended: true, forwards: 0, recordLeft: false },
   }, [watched.output, refused.output, intactDraft.output, drifted.output, driftedBare.output].join('\n---\n'));
+});
+
+// new behaviour: the delivery route's standard output is always exactly one line, so a failure before its route branch
+// prints `hold` with one fixed sentence and never the refusal it caught; wrong arity keeps its usage line under any pin.
+test('ANTI-REGRESSION: the delivery route prints hold with a fixed sentence on every early failure', (t) => {
+  const MARKER = 'SECRET-MARKER-98';
+  const unverified = 'The live job or its origin repository could not be verified.';
+  const unavailable = 'Herdr delivery is unavailable in this checkout.';
+  // The refused pin names its workflow root, so a printed refusal would carry the marker.
+  const refusedPin = { cwd: CODE_ROOT, env: { FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: join(tmpdir(), MARKER) } };
+  const checkout = (settings) => {
+    const dir = mkdtempSync(join(tmpdir(), 'delivery-route-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, '.agents'));
+    writeFileSync(join(dir, '.agents/factory-settings.json'), JSON.stringify(settings));
+    return { cwd: dir };
+  };
+  for (const [row, args, options, exit, stdout, stderr] of /** @type {[string, string[], { cwd: string, env?: object }, number, string, string][]} */ ([
+    ['refused pin', ['--delivery-route'], refusedPin, 1, 'hold\n', `${unverified}\n`],
+    ['malformed deliveryLane', ['--delivery-route'], checkout({ version: 1, herdr: true, deliveryLane: MARKER }), 1, 'hold\n', `${unavailable}\n`],
+    ['Herdr add-on off', ['--delivery-route'], checkout({ version: 1, herdr: false }), 1, 'hold\n', `${unavailable}\n`],
+    ['wrong arity under a refused pin', ['--delivery-route', 'extra'], refusedPin, 2, '', 'usage: node scripts/merge-watch.mjs --delivery-route\n'],
+  ])) {
+    const run = runCli(args, [MERGED], options);
+    const condition = `${row}: exit ${run.status}, stdout ${JSON.stringify(run.stdout)}, stderr ${JSON.stringify(run.stderr)}`;
+    assert.equal(run.status, exit, condition);
+    assert.equal(run.stdout, stdout, condition);
+    assert.equal(run.stderr, stderr, condition);
+    assert.ok(!run.stdout.includes(MARKER) && !run.stderr.includes(MARKER), condition);
+  }
 });
 
 // new behaviour: the delivery hold matcher accepts only the exact three-word `node scripts/merge-watch.mjs --hold-delivery` command.

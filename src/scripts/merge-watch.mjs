@@ -9,6 +9,8 @@
 // number; 1 for foreign or unreadable provenance, multiple pull requests, or a failed read.
 // Herdr delivery also supports --hold-delivery, --delivery-ready, --delivery-pr and --held-delivery; a held delivery's
 // watch exits 0 once the pull request is open at its armed head with every required check passed or skipped.
+// --delivery-route is read-only and exits 0 only after printing queue or reserved; it prints hold, with its fixed reason on
+// the error stream, when the route cannot be confirmed.
 // Native queue submit, status and withdrawal exit 0 on confirmation. Exit 74 means unknown, 75 means pending,
 // and 3 means the Herdr add-on is off.
 // A coordinated Claude job's run from its workflow version, FABRAIK_WORKFLOW_ROOT, exits 1 before any dispatch unless that
@@ -31,6 +33,7 @@ import { LINEAR_IDENTIFIER } from './lib/tracker.mjs';
 import { verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
 
 const USAGE = 'usage: node scripts/merge-watch.mjs <pull-request-number> | --draft job/<issue>';
+const ROUTE_USAGE = 'usage: node scripts/merge-watch.mjs --delivery-route';
 const positiveInteger = (value) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 
 function deliveryForm(args) {
@@ -49,6 +52,7 @@ function deliveryForm(args) {
     }
   }
   if (command === '--hold-delivery' && args.length === 1) return { mode: /** @type {const} */ ('hold') };
+  if (command === '--delivery-route' && args.length === 1) return { mode: /** @type {const} */ ('route') };
   if (command === '--delivery-ready' && args.length === 2 && positiveInteger(target) && Number(target) <= 590) {
     return { mode: /** @type {const} */ ('ready'), seconds: Number(target) };
   }
@@ -147,9 +151,12 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
   }
   const delivery = deliveryForm(args);
   if (delivery) {
+    // The route form prints only its verdict line, so its unavailability is a hold with a fixed sentence.
+    const routeUnavailable = () => routeHold(output, 'Herdr delivery is unavailable in this checkout.');
     try {
       // The job's settings may add a key this pinned copy does not know; the pull request's own required check judges it.
       if (!treeSettings(dependencies.cwd ?? process.cwd(), { admitUnknownKeys: true }).herdr) {
+        if (delivery.mode === 'route') return routeUnavailable();
         output.log('Herdr delivery is unavailable: the Herdr add-on is off.');
         return 3;
       }
@@ -162,9 +169,14 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
       });
       return await coordinator.runDelivery(delivery, { ...dependencies, output, ghExec, ghRead, watch: dependencies.watch ?? watchPullRequest });
     } catch (error) {
+      if (delivery.mode === 'route') return routeUnavailable();
       output.log(error instanceof Error ? error.message : String(error));
       return 1;
     }
+  }
+  if (args[0] === '--delivery-route') {
+    output.error(ROUTE_USAGE);
+    return 2;
   }
   const queueUsage = {
     '--queue-submit': '',
@@ -182,6 +194,13 @@ const untilSignal = () => new Promise((resolveSignal) => {
 });
 
 const messageOf = (error) => error instanceof Error ? error.message : String(error);
+
+// The delivery route's hold: its fixed sentence on the error stream and the one verdict line, never a caught refusal.
+function routeHold(output, sentence) {
+  output.error(sentence);
+  output.log('hold');
+  return 1;
+}
 
 // A pinned run's standing: `{ refusal }` with the cause its workflow version fails to verify for, or `{ cleanupOnly }`, true
 // for the one-argument cleanup, which verifies with drift allowed; an unpinned run gets `{}`.
@@ -213,8 +232,11 @@ async function clearPinnedWatch() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
-  const { refusal, cleanupOnly } = pinStanding(args);
-  if (refusal !== undefined) {
+  const routeForm = args[0] === '--delivery-route';
+  const { refusal, cleanupOnly } = routeForm && args.length !== 1 ? {} : pinStanding(args);
+  if (refusal !== undefined && routeForm) {
+    process.exitCode = routeHold(console, 'The live job or its origin repository could not be verified.');
+  } else if (refusal !== undefined) {
     console.log(`merge watch refused: ${refusal}`);
     process.exitCode = 1;
   } else {

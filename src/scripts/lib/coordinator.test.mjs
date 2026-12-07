@@ -5895,7 +5895,8 @@ function deliveryWorld(t, { previous = OPEN_PR } = {}) {
   };
 
   function job(card, { address = `t${card}`, parent = 't1', codex = false, repo = DELIVERY_REPO, simulatedHolder = false,
-    pid = simulatedHolder ? ++nextHolderPid : process.pid, terminalPid = process.pid, watchDir = watchStateDir, head = OID, thread = SESSION } = {}) {
+    pid = simulatedHolder ? ++nextHolderPid : process.pid, terminalPid = process.pid, watchDir = watchStateDir, head = OID, thread = SESSION,
+    fetched = settingsText() } = {}) {
     if (simulatedHolder) holderProcesses.set(pid, '101');
     const root = repo === DELIVERY_REPO ? originalRepo : otherRepo;
     const id = repo === DELIVERY_REPO ? DELIVERY_ID : 'R_example_two';
@@ -5915,7 +5916,7 @@ function deliveryWorld(t, { previous = OPEN_PR } = {}) {
     };
     terminals.set(address, terminal);
     const gitCalls = [];
-    const worktrees = gitFor(settingsText(), gitCalls, { root, registered: [{ path: worktree, branch: `refs/heads/job/${card}`, head }] });
+    const worktrees = gitFor(fetched, gitCalls, { root, registered: [{ path: worktree, branch: `refs/heads/job/${card}`, head }] });
     const gitExec = (args) => {
       if (args[0] === 'remote' && args[1] === 'get-url' && args.at(-1) === 'origin') return origin + '\n';
       if (args[0] === 'rev-parse' && args.includes('--show-toplevel')) return worktree + '\n';
@@ -6056,9 +6057,12 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     workflowLabel = '', missingWorkflowRoot = false,
     existingJob = /** @type {ReturnType<ReturnType<typeof deliveryWorld>['job']> | undefined} */ (undefined),
     mode = '--queue-submit', entryId = '', admissionReceipt = '', enqueueReply = '', dequeueReply = '',
-    observations = /** @type {{ pull?: { mergeQueueEntry?: object, timelineItems?: ReturnType<typeof queueTimeline> }, repoId?: string, unreadable?: boolean }[]} */ ([]) } = {}) => {
+    observations = /** @type {{ pull?: { mergeQueueEntry?: object, timelineItems?: ReturnType<typeof queueTimeline> }, repoId?: string, unreadable?: boolean }[]} */ ([]),
+    args = /** @type {string[] | undefined} */ (undefined), fetched = /** @type {string | undefined} */ (undefined),
+    rulesReply = '', rulesError = /** @type {Error | undefined} */ (undefined), originChanges = /** @type {Partial<typeof repo>} */ ({}),
+    output = /** @type {{ log: (line: string) => void, error: (line: string) => void } | undefined} */ (undefined) } = {}) => {
     const { card, number, id, head, entry, additionId, thread } = fixture;
-    const job = existingJob ?? world.job(card, { codex: !claude, head, thread });
+    const job = existingJob ?? world.job(card, { codex: !claude, head, thread, fetched });
     const launch = pinnedWorld?.pinned(job);
     /** @type {NodeJS.ProcessEnv | undefined} */
     const env = launch?.env;
@@ -6080,7 +6084,7 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
       const [tool, verb] = args;
       if (tool === 'repo' && verb === 'view' && args.includes(DELIVERY_ORIGIN)) {
         seen.add('origin');
-        return originUnavailable ? '{' : JSON.stringify(repo);
+        return originUnavailable ? '{' : JSON.stringify({ ...repo, ...originChanges });
       }
       const explicitRepo = args.includes(`github.com/${DELIVERY_REPO}`);
       const scopedRepo = env?.GH_HOST === 'github.com' && env.GH_REPO === `github.com/${DELIVERY_REPO}`;
@@ -6155,6 +6159,8 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
         assert.ok(route?.startsWith(`repos/${DELIVERY_REPO}/`) || (scopedRepo && route?.startsWith('repos/{owner}/{repo}/')), args.join(' '));
         if (route.endsWith('/rules/branches/main')) {
           seen.add('rules');
+          if (rulesError) throw rulesError;
+          if (rulesReply) return rulesReply;
           const rules = [
             ...(method ? [{ type: 'merge_queue', parameters: { merge_method: method } }] : []),
             ...(!noRequiredChecks ? [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'sweep-scope' }] } }] : []),
@@ -6186,14 +6192,15 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
       try {
         return ghReply(args, env);
       } catch (error) {
-        unexpectedCalls.push({ args, error });
+        // A provider failure the case injects is the case's subject, not an unexpected call.
+        if (error !== rulesError) unexpectedCalls.push({ args, error });
         throw error;
       }
     };
     const initialLength = job.history().length;
     const initialOutput = job.output.length;
-    const result = job.run([mode, String(number), head, ...[entryId, admissionReceipt].filter(Boolean)], {
-      ...launch, ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
+    const result = job.run(args ?? [mode, String(number), head, ...[entryId, admissionReceipt].filter(Boolean)], {
+      ...launch, ...(output && { output }), ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
       ...(unbound && { readLiveCodexBinding: async () => {
         if (unbound === 'throws') throw new Error('no live Codex job binding');
         return undefined;
@@ -6207,6 +6214,60 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
   };
   return { command, reached, release, mutationAttempts, assertNoReservation, unexpectedCalls, checks, repository: world.repository };
 }
+
+// new behaviour: a coordinated job skips the local delivery lane only where fetched main opts out of it and GitHub
+// confirms one active native squash merge queue rule on main; any other answer holds with a fixed sentence.
+test('ANTI-REGRESSION: Herdr delivery route serializes unless fetched main opts out and GitHub confirms a squash merge queue', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const { command, mutationAttempts, assertNoReservation, unexpectedCalls } = queueDeliveryWorld(t);
+  const [fixture] = QUEUE_PULLS;
+  const RULES = 'repos/{owner}/{repo}/rules/branches/main';
+  const ROUTE = ['--delivery-route'];
+  const optedOut = settingsText({ deliveryLane: false });
+  const squashQueue = { type: 'merge_queue', parameters: { merge_method: 'SQUASH' } };
+  const activeQueue = 'GitHub\'s merge queue is active on main: set deliveryLane to false in .agents/factory-settings.json on main to deliver through it.';
+  const unconfirmed = 'GitHub did not confirm one native squash merge queue rule on main, or that none applies.';
+  const unread = 'GitHub\'s rules for main could not be read.';
+  const unverified = 'The live job or its origin repository could not be verified.';
+  const settingsUnavailable = 'pre-approved run setting unavailable on fetched main; fetch origin and verify .agents/factory-settings.json on main';
+  const hostile = 'boom\nqueue\nqueue: confirmed';
+  const rulesError = Object.assign(new Error(hostile), { code: 1, stderr: hostile });
+  for (const [row, changes, exit, stdout, stderr, rulesRead, anyProviderCall = true] of /** @type {[number, NonNullable<Parameters<typeof command>[1]>, number, string[], string[], boolean, boolean?][]} */ ([
+    [1, { fetched: settingsText() }, 1, ['hold'], [activeQueue], true],
+    [2, { fetched: settingsText({ deliveryLane: true }) }, 1, ['hold'], [activeQueue], true],
+    [3, { fetched: optedOut }, 0, ['queue'], [], true],
+    [4, { fetched: optedOut, method: '' }, 0, ['reserved'], [], true],
+    [5, { fetched: settingsText(), method: '' }, 0, ['reserved'], [], true],
+    [6, { fetched: optedOut, method: 'MERGE' }, 1, ['hold'], [unconfirmed], true],
+    [7, { fetched: optedOut, rulesReply: JSON.stringify([[squashQueue, null]]) }, 1, ['hold'], [unconfirmed], true],
+    [8, { fetched: optedOut, rulesReply: JSON.stringify([[squashQueue, squashQueue]]) }, 1, ['hold'], [unconfirmed], true],
+    [9, { fetched: optedOut, rulesError }, 1, ['hold'], [unread], true],
+    [10, { fetched: settingsText({ deliveryLane: 'false' }) }, 1, ['hold'], [settingsUnavailable], false],
+    [11, { fetched: optedOut, unbound: 'missing' }, 1, ['hold'], [unverified], false, false],
+    [12, { fetched: optedOut, originChanges: { nameWithOwner: 'example/two' } }, 1, ['hold'], [unverified], false],
+    [13, { args: [...ROUTE, 'extra'] }, 2, [], ['usage: node scripts/merge-watch.mjs --delivery-route'], false, false],
+    // A failed binding lookup throws into runDelivery's shared catch after the label exists, before the route branch.
+    [14, { fetched: optedOut, unbound: 'throws' }, 1, ['hold'], [unverified], false, false],
+  ])) {
+    const log = [];
+    const error = [];
+    const { result, queueCalls, providerCalls, invocationHistory } = command(fixture, {
+      args: ROUTE, ...changes, output: { log: (line) => log.push(line), error: (line) => error.push(line) },
+    });
+    const observed = await result;
+    const condition = `row ${row}: stdout ${JSON.stringify(log)}, stderr ${JSON.stringify(error)}`;
+    assert.equal(observed, exit, condition);
+    assert.deepEqual(log, stdout, condition);
+    assert.deepEqual(error, stderr, condition);
+    assert.equal(providerCalls.some((call) => call.at(-1) === RULES), rulesRead, condition);
+    if (!anyProviderCall) assert.deepEqual(providerCalls, [], condition);
+    assertNoReservation();
+    assert.deepEqual(mutationAttempts, [], condition);
+    assert.deepEqual(queueCalls.filter(({ operation }) => operation === 'enqueue'), [], condition);
+    assert.equal(invocationHistory().some(({ phase }) => phase === 'stopped'), false, condition);
+    assert.deepEqual(unexpectedCalls, [], condition);
+  }
+});
 
 // new behaviour: a native queue accepts independent pinned entries without the repository-wide delivery lane.
 test('ANTI-REGRESSION: bound Herdr jobs submit two checked queue entries without a local reservation', async (t) => {

@@ -8,9 +8,10 @@ import { readSettingsHeader, SETTINGS_KEYS } from './runtimes.mjs';
 
 // ── the closing feature summary ───────────────────────────────────────────────
 // Every expected line is typed out here by hand, never built from the module's own table; the settings keys that are
-// not features are listed test-side.
+// not features are listed test-side; `deliveryLane`, like `coordinator`, tunes the Herdr add-on rather than turning a
+// feature on.
 
-const NOT_FEATURES = ['version', 'runtimes', 'seats', 'coordinator', 'externalReviewUnavailable', 'workflowGuides', 'supplementalReviewer', 'claudeReviewFallback'];
+const NOT_FEATURES = ['version', 'runtimes', 'seats', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'workflowGuides', 'supplementalReviewer', 'claudeReviewFallback'];
 const HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
 const SWEEP_CLAUSE = '. Turn the documentation sweep on too, so it keeps the documents in its scope current';
 const DOCS_SITE_HOW = 'set `"docsSite": "local"`, or `"online"` to build it on each push to `main` as the build output `docs-site`, run a release update with that change uncommitted. Then write the site profile, and for `online` publish that output with a workflow of your own, as the distribution\'s `docs/INSTALL-DOCS-SITE.md` says';

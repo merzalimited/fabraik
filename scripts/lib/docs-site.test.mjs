@@ -1897,7 +1897,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
 
   assert.deepEqual(tables.settingsKeys, {
     path: '.agents/factory-settings.json',
-    keys: ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'docSweep', 'workflowGuides', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback'],
+    keys: ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'workflowGuides', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback'],
   });
 });
 

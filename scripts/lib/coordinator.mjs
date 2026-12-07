@@ -24,7 +24,7 @@ import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
 import { checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
-  readCardMarker, readCoordinator, readOrigin, requiredCheckArgs, showFirstAmong, SHOW_FIRST } from './merge-evidence.mjs';
+  readCardMarker, readCoordinator, readFetchedSettings, readOrigin, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
@@ -4682,6 +4682,20 @@ async function queueResponse(request, args) {
   }
 }
 
+// Main's merge queue rule in a rules reply: `squash` for exactly one squash queue rule, `none` for a readable reply with
+// no queue rule, and `unknown` for anything else, an unreadable reply included.
+function mainQueueRule(rulesReply) {
+  let rules;
+  try {
+    rules = validRules(rulesReply);
+  } catch {
+    return 'unknown';
+  }
+  const queues = rules.filter((rule) => rule.type === 'merge_queue');
+  if (queues.length === 0) return 'none';
+  return queues.length === 1 && queues[0].parameters?.merge_method === 'SQUASH' ? 'squash' : 'unknown';
+}
+
 async function queueRequiredReports(pr, read) {
   let rules = '';
   const { classic, ruled } = await awaitRequiredSet('main', async (args) => {
@@ -4689,8 +4703,7 @@ async function queueRequiredReports(pr, read) {
     if (args.at(-1) === 'repos/{owner}/{repo}/rules/branches/main') rules = reply;
     return reply;
   });
-  const queues = JSON.parse(rules).flat().filter((rule) => rule.type === 'merge_queue');
-  if (queues.length !== 1 || queues[0].parameters?.merge_method !== 'SQUASH') {
+  if (mainQueueRule(rules) !== 'squash') {
     throw deliveryError('GitHub could not confirm one effective native squash merge queue on main.');
   }
   if (ruled.some((entry) => typeof entry !== 'string')) {
@@ -4888,7 +4901,38 @@ async function runQueueDelivery(/** @type {QueueForm} */ options, { card, bindin
     : withdrawQueuePull(entryId, pull, context);
 }
 
-/** @typedef {{ mode: 'hold' } | { mode: 'watch', pr: number } | { mode: 'pr', pr: number, head: string, arm: boolean } | { mode: 'ready', seconds: number } | QueueForm} DeliveryForm */
+const ROUTE_UNVERIFIED = 'The live job or its origin repository could not be verified.';
+
+// The verdict line on stdout, and the hold's fixed sentence on stderr; exit 0 only for `queue` or `reserved`.
+function routeVerdict(output, verdict, sentence = '') {
+  if (sentence) output.error(sentence);
+  output.log(verdict);
+  return verdict === 'hold' ? 1 : 0;
+}
+
+// Read-only: the delivery route of a verified job. Only an opt-out on fetched main with one confirmed native squash
+// queue rule takes the queue; no queue rule reserves the lane. GitHub's error text is never printed.
+async function deliveryRoute({ git, ghRead, env, repo, output }) {
+  let settings;
+  try {
+    settings = readFetchedSettings({ git, herdr: true });
+  } catch (error) {
+    return routeVerdict(output, 'hold', reasonOf(error));
+  }
+  let rules;
+  try {
+    rules = await ghRead(rulesArgs('main'), { ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${repo}` });
+  } catch {
+    return routeVerdict(output, 'hold', 'GitHub\'s rules for main could not be read.');
+  }
+  const queue = mainQueueRule(rules);
+  if (queue === 'none') return routeVerdict(output, 'reserved');
+  if (queue === 'unknown') return routeVerdict(output, 'hold', 'GitHub did not confirm one native squash merge queue rule on main, or that none applies.');
+  if (settings.deliveryLane === false) return routeVerdict(output, 'queue');
+  return routeVerdict(output, 'hold', 'GitHub\'s merge queue is active on main: set deliveryLane to false in .agents/factory-settings.json on main to deliver through it.');
+}
+
+/** @typedef {{ mode: 'hold' } | { mode: 'watch', pr: number } | { mode: 'pr', pr: number, head: string, arm: boolean } | { mode: 'ready', seconds: number } | { mode: 'route' } | QueueForm} DeliveryForm */
 
 // The shared launcher supplies its watcher callback. State overrides are in-process fixture seams only.
 export async function runDelivery(/** @type {DeliveryForm} */ options, dependencies) {
@@ -5007,22 +5051,24 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     if (options.mode !== 'pr') {
       void untilSignal().then((name) => controller.abort(deliveryError(`stopped by ${name}.`)));
     }
-    if (options.mode === 'queue-submit' || options.mode === 'queue-status' || options.mode === 'queue-withdraw') {
-      if (!binding) {
-        if (codex) throw deliveryError('native queue delivery requires a live Codex job binding.');
-        if (!pinned || verifyJobPin({ env, cwd: root, drift: true }).commit !== labels['fabraik.workflow']) {
-          throw deliveryError('native queue delivery requires the pinned workflow version of the live Claude job.');
-        }
-      }
+    if (options.mode === 'route' || options.mode === 'queue-submit' || options.mode === 'queue-status' || options.mode === 'queue-withdraw') {
       const originGh = (args) => gh(args, { ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${slug}` });
       let verified;
       try {
+        if (!binding) {
+          if (codex) throw deliveryError('native queue delivery requires a live Codex job binding.');
+          if (!pinned || verifyJobPin({ env, cwd: root, drift: true }).commit !== labels['fabraik.workflow']) {
+            throw deliveryError('native queue delivery requires the pinned workflow version of the live Claude job.');
+          }
+        }
         verified = verifyDeliveryOrigin({ git, gh: originGh, origin, slug, binding });
       } catch (error) {
+        if (options.mode === 'route') return routeVerdict(output, 'hold', ROUTE_UNVERIFIED);
         if (options.mode === 'queue-submit' || !(error instanceof OriginLookupUnavailable)) throw error;
         output.log(`Unknown queue status for ${slug}#${options.pr}: ${error.message}`);
         return 74;
       }
+      if (options.mode === 'route') return await deliveryRoute({ git, ghRead, env, repo: verified.nameWithOwner, output });
       return await runQueueDelivery(options, { card, binding, worktree, verified, git, gh, ghRead, env, assertLive, label, output });
     }
     const leaseContext = { lockRoot, accountHome, platform, worktree, generation, origin, assertLive, signal };
@@ -5062,6 +5108,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     if (options.mode === 'pr') return await observeDeliveryPull(context, options);
     return await watchHeldDelivery(context, options.pr);
   } catch (error) {
+    // The route form prints only its verdict line, whatever failed before its branch.
+    if (options.mode === 'route') return routeVerdict(output, 'hold', ROUTE_UNVERIFIED);
     const reason = deliveryError(reasonOf(error)).message;
     if (label && options.mode !== 'ready') {
       try {

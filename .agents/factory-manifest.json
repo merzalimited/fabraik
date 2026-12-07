@@ -247,7 +247,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "0f985753cdf57956cb7a5eb7c03e7394b2a2c7183fa6ff8c4386ddfb9e2f66e9"
+      "sha256": "75ee2e83b11a1bcb6dcb1cedbb91726d6ecf6b9138a799299155603c2980ef19"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -263,7 +263,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "259d0ba09b8b7e6ba7e242a98fe9965a2c7332585431f6c8eda85e43b50ab8e4"
+      "sha256": "2f5615b10adfb387062428b6c17dc51dc877901bc4a9bf57259af5c1c06d7e20"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -371,7 +371,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "5512b230a6611870520bfff0799ae832c812aa11b78415b88c6ae6b732ccd56e"
+      "sha256": "940bba153460d7f4f551443715ab62f075c640b7b267f7a3aac25a5f7d46187d"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -875,7 +875,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "0f985753cdf57956cb7a5eb7c03e7394b2a2c7183fa6ff8c4386ddfb9e2f66e9"
+      "sha256": "75ee2e83b11a1bcb6dcb1cedbb91726d6ecf6b9138a799299155603c2980ef19"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -891,7 +891,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "259d0ba09b8b7e6ba7e242a98fe9965a2c7332585431f6c8eda85e43b50ab8e4"
+      "sha256": "2f5615b10adfb387062428b6c17dc51dc877901bc4a9bf57259af5c1c06d7e20"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "5512b230a6611870520bfff0799ae832c812aa11b78415b88c6ae6b732ccd56e"
+      "sha256": "940bba153460d7f4f551443715ab62f075c640b7b267f7a3aac25a5f7d46187d"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1361,7 +1361,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "e2231a210c288f7906aaef574428d5ba52afc890e33ee5934a9f6e421bd16e8b"
+      "sha256": "811be3fe82da98dc98c0c271f1faf8d2ba04589fcdfde8c2bb9678d91e18d8b3"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1525,11 +1525,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "bcaa83129673ffd541e89819a510403b7ac52107a81d780c7f4c57c1e9a7fcdd"
+      "sha256": "fea132ae353e67b6344a5b50a3e9e8d7680cc1e27186f63343c7c49660ca34e9"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "300456d40205146da715dfc026d196fb22956fbd43b13e214c2d1a9d1d9f7fdf"
+      "sha256": "ceaa062617ffa480a674c486a1acc065634051baea17368f2f2a1838ff05b5d2"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "39008cd409420ec1e1992388cdd0952dfd1e91a99ef0ed31126e8d3e62d60598"
+      "sha256": "17f8b9f3e683fb4bc3fb2b54ff2c266536e63d0e3a88595ab4c3d5ce13ce8ad6"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1733,11 +1733,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "498749ddbaea28914ac312360557ff2445cafcef155d316d0766dff2303d57e9"
+      "sha256": "d6755b5dd5a19029d4e3bd4354c69c83f794a8d04720a5518ae0b62a117cdbb2"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "6194ccd79145cf305ffcd6cf7a953cba3c8654f64a46630eb1425dd1c4db5399"
+      "sha256": "cfbbb0a90463dc99d857fa6fff45ce5c76dec7c0845db9a748d62cc01c40168c"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -1745,7 +1745,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "80ac31d37a500fb2b7fb57a643c1cf56197d8a65f6589e72e5c6532935989c73"
+      "sha256": "063f61789c70624321193c3f7c964d4b7d24bfb77f4d7cd54e7e1b05288ef4b3"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
@@ -1822,7 +1822,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "e073f560e2a255e217bd7ab600784581fb94c53720bd097553ae90c47bdac241"
+      "sha256": "750631a4c5e1a0beafb1aa5da7018bc0aedd437530b9a98305c5df1522d7f1b0"
     },
     {
       "path": "scripts/owner-queue.mjs",

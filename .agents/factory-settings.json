@@ -3,6 +3,7 @@
   "seats": {},
   "greptile": false,
   "herdr": true,
+  "deliveryLane": false,
   "coordinator": { "runtime": "antigravity" },
   "crossFamilyReview": true,
   "waitForOwner": "when-needed",
