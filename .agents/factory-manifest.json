@@ -1801,7 +1801,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "1c49ebe53471543968240af48d9bcb00dc7ed4992236ffb9cca02898dbea99f3"
+      "sha256": "c9d03e1da4915edacc17f14bd26f9cdd14d4c2ca2e1c1bb3120a8918c4a927ee"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",

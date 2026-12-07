@@ -17,6 +17,7 @@ const env = () => (gitEnv ??= { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1'
 // A workflow tree is far smaller; the bound stops a runaway read before it exhausts memory.
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const SYMLINK_MODE = '120000';
+const MAX_LINK_HOPS = 40;
 const FILE_MODES = new Map([['100644', 0o644], ['100755', 0o755]]);
 const SETTINGS = '.claude/settings.json';
 const STORE = 'fabraik-workflow';
@@ -208,6 +209,38 @@ const snapshotMode = (stat, expected, platform) => {
 const blobId = (format, bytes) => createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 
 /**
+ * Returns whether the symbolic link at `path` under `dir` resolves inside `dir`, following every tracked link on the
+ * way, so a chained relative link is judged by where it ends and not by how it is written. A component that does not
+ * exist is taken as written, and a loop of links is taken as an escape.
+ * @param {string} dir
+ * @param {string} path the link's `/`-separated path from `dir`
+ * @returns {boolean}
+ */
+const linkStaysInside = (dir, path) => {
+  const resolved = path.split('/').slice(0, -1);
+  const pending = readlinkSync(join(dir, path)).split('/');
+  if (pending[0] === '') return false;
+  for (let hops = 0; pending.length > 0;) {
+    const part = /** @type {string} */ (pending.shift());
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (resolved.length === 0) return false;
+      resolved.pop();
+      continue;
+    }
+    resolved.push(part);
+    if (lstatSync(join(dir, ...resolved), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      const target = readlinkSync(join(dir, ...resolved)).split('/');
+      hops += 1;
+      if (hops > MAX_LINK_HOPS || target[0] === '') return false;
+      resolved.pop();
+      pending.unshift(...target);
+    }
+  }
+  return true;
+};
+
+/**
  * Throws when `dir` holds a path the commit's tree lacks or lacks one it holds, or when a path's mode or content
  * differs from the tree's.
  * @param {{ cwd: string, commit: string, dir: string, platform?: NodeJS.Platform }} options
@@ -230,6 +263,7 @@ export function verifyWorkflowSnapshot({ cwd, commit, dir, platform = process.pl
     const bytes = mode === SYMLINK_MODE ? readlinkSync(target, { encoding: 'buffer' }) : readFileSync(target);
     const id = blobId(format, bytes);
     if (id !== object) throw new Error(`${target}: content ${id} differs from ${object} in ${commit}`);
+    if (mode === SYMLINK_MODE && !linkStaysInside(dir, path)) throw new Error(`${target}: link ${bytes.toString('utf8')} resolves outside the snapshot of ${commit}`);
   }
 }
 
