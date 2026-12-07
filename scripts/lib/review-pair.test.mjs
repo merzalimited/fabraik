@@ -2413,7 +2413,8 @@ const { randomBytes } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null }) + '\\n');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null,
+  sqliteHome: process.env.CODEX_SQLITE_HOME ?? null }) + '\\n');
 if (!args.includes('exec')) process.exit(1);
 if (process.env.FAKE_EXEC_EXITS) process.exit(Number(process.env.FAKE_EXEC_EXITS));
 const option = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
@@ -2495,15 +2496,23 @@ event({ type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0
 `;
 
 // new behaviour: off Herdr both Codex seats run `codex exec` directly under the read-only sandbox with their committed
-// charter, each in its own private SQLite home, and each is proved as a `direct-exec` review bound to the checkout; a
+// charter, both on the physical native SQLite home, and each is proved as a `direct-exec` review bound to the checkout; a
 // post-launch refusal fails the pair and launches no named reviewer.
 test('review pair command: both Codex seats run direct-exec off Herdr', {
   skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
 }, () => {
-  const { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, codexHome, worklog, hookPath, command, env } =
+  const { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, worklog, hookPath, command, env } =
     directPreflightFixture('direct-exec-pair', { herdr: false });
   const codexLog = join(fixture.marks, 'direct-exec-codex.jsonl');
   writeFileSync(join(fixture.bin, 'codex'), fakeDirectExecCodex(codexLog), { mode: 0o755 });
+  // The native index both fake seats add their rows to, with the columns Codex 0.174.0 gives `threads`.
+  const nativeDb = new DatabaseSync(join(sqliteHome, 'state_5.sqlite'));
+  try {
+    nativeDb.exec('DROP TABLE threads; CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT, agent_role TEXT)');
+  } finally {
+    nativeDb.close();
+  }
+  const physicalSqliteHome = longRealpath(sqliteHome);
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
   const evaluate = `
 import { rmSync } from 'node:fs';
@@ -2558,7 +2567,7 @@ try {
   for (const { seat, charter } of seats) {
     const launches = launchOf(pair.invocations, charter);
     assert.equal(launches.length, 1, `${seat} must launch with its committed charter\n${pair.output}`);
-    const [{ args, direct }] = launches;
+    const [{ args, direct, sqliteHome: launchSqliteHome }] = launches;
     const missing = [['-s', 'read-only'], ['--ask-for-approval', 'never'], ['--disable', 'apps'], ['--disable', 'plugins'],
       ['--disable', 'memories'], ['-c', 'shell_environment_policy.inherit="none"'], ['-c', 'agents.max_depth=1'],
       ['-c', 'agents.max_concurrent_threads_per_session=1'],
@@ -2567,13 +2576,13 @@ try {
     assert.deepEqual({ missing, exec: args.includes('exec'), named: args.includes('-m'), direct },
       { missing: [], exec: true, named: false, direct: '1' }, `${seat} launch flags: ${JSON.stringify(args)}`);
     const sqliteArgs = args.filter((arg, index) => args[index - 1] === '-c' && arg.startsWith('sqlite_home='));
-    assert.equal(sqliteArgs.length, 1, `${seat} must name one private SQLite home`);
+    assert.equal(sqliteArgs.length, 1, `${seat} must name one SQLite home`);
     const home = JSON.parse(sqliteArgs[0].slice('sqlite_home='.length));
-    assert.ok(![cwd, root, sqliteHome, codexHome].some((shared) => home === shared || home.startsWith(`${shared}/`)),
-      `${seat} SQLite home ${home} must be private staging, not the checkout or a shared native home`);
+    assert.equal(home, physicalSqliteHome, `${seat} -c sqlite_home must be the physical native SQLite home`);
+    assert.equal(launchSqliteHome, physicalSqliteHome, `${seat} CODEX_SQLITE_HOME must be the physical native SQLite home`);
     sqliteHomes.add(home);
   }
-  assert.equal(sqliteHomes.size, 2, 'each seat stages its own SQLite home');
+  assert.deepEqual([...sqliteHomes], [physicalSqliteHome], 'both seats use the one native SQLite home');
   assert.equal(pair.result.status, 0, pair.output);
   for (const { dir, seat, model, effort } of seats) {
     const seatDir = join(pair.out, dir);
@@ -2742,13 +2751,15 @@ try {
   rmSync(stagingRoot, { recursive: true, force: true });
 }
 `;
-  const prepare = (input = {}) => {
+  const prepare = (input = {}, extraEnv = {}) => {
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
-      JSON.stringify(input)], { cwd, encoding: 'utf8', env });
+      JSON.stringify(input)], { cwd, encoding: 'utf8', env: { ...env, ...extraEnv } });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
+  const unindexedHome = join(dirname(root), 'unindexed-sqlite-home');
+  mkdirSync(unindexedHome);
   // Both checkouts hold the same bytes, and the integration commit holds them too, as the preflight demands.
   const commitSeat = (file, text) => {
     for (const checkout of [root, cwd]) writeFileSync(join(checkout, '.codex', 'agents', file), text);
@@ -2793,6 +2804,11 @@ try {
       { cause: hookCause, admitted: false, staging: [] }, 'a refusal after the seat folder was made must remove it');
     const floor = prepare({ version: 'codex-cli 0.173.0' });
     assert.deepEqual({ cause: floor.cause, admitted: floor.admitted }, { cause: null, admitted: true });
+  });
+  await t.test('refuses a native SQLite home with no index, with no hook list and no seat folder left', () => {
+    const refused = prepare({}, { CODEX_SQLITE_HOME: unindexedHome });
+    assert.deepEqual({ cause: refused.cause, admitted: refused.admitted, hooks: refused.hooks, staging: refused.staging },
+      { cause: 'the physical native Codex home or SQLite index could not be pinned', admitted: false, hooks: 0, staging: [] });
   });
   await t.test('runs the real connector inventory through the command prefix before its flags', () => {
     const real = prepare({ resolved: { file: process.execPath, prefix: [prefixed] } });
