@@ -10962,7 +10962,8 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     assert.deepEqual(cleanupLines(said), [squashLine(f),
       `sweep #6 nothing-own: removed: ${f.checkout(6)}: no commits of its own outside fetched main`,
       `sweep #7 open: untouched: ${f.checkout(7)}: its card is open`,
-      ...summary(3, '1 open, 1 merged-pr, 0 direct, 1 nothing-own, 0 unmerged, 0 unknown')]);
+      ...summary(3, '1 open, 1 merged-pr, 0 direct, 1 nothing-own, 0 unmerged, 0 unknown',
+        'cleanup sweep: incomplete, 0 finished job(s) left; 1 native record(s) held: t6')]);
     assert.equal(holds(said).length, 1, said);
     assert.match(holds(said)[0], /^sweep record t6: held: \S/);
     assert.deepEqual(f.targets(6), absent);
@@ -11031,7 +11032,8 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     assert.deepEqual(f.targets(9), absent);
     surviving(f, after, 9);
     assert.deepEqual(cleanupLines(said), [`sweep #9 direct: removed: ${f.checkout(9)}: commit ${f.heads.get(9)} in fetched main`,
-      ...summary(1, '0 open, 0 merged-pr, 1 direct, 0 nothing-own, 0 unmerged, 0 unknown')]);
+      ...summary(1, '0 open, 0 merged-pr, 1 direct, 0 nothing-own, 0 unmerged, 0 unknown',
+        'cleanup sweep: incomplete, 0 finished job(s) left; 1 native record(s) held: t9')]);
     assert.equal(holds(said).length, 1, said);
     assert.match(holds(said)[0], /^sweep record t9: held: \S/);
     const { checkpoint, witness } = f.coordinates.bytes(9);
@@ -11048,7 +11050,9 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     assert.equal(wakeBytes(f.coordinates.bytes(8).witness), f.original.get(8));
     assert.equal(result.status, 4, said);
     assert.deepEqual(cleanupLines(said), [`sweep #8 merged-pr: held: ${f.checkout(8)}: 1 target(s) retained`,
-      ...summary(1, '0 open, 1 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 0 unknown', 'cleanup sweep: incomplete, 1 finished job(s) left')]);
+      ...summary(1, '0 open, 1 merged-pr, 0 direct, 0 nothing-own, 0 unmerged, 0 unknown', 'cleanup sweep: incomplete, 1 finished job(s) left; 1 native record(s) held: t8')]);
+    assert.equal(holds(said).length, 1, said);
+    assert.match(holds(said)[0], /^sweep record t8: held: \S/);
   });
 });
 
