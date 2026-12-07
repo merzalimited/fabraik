@@ -462,6 +462,22 @@ data before publication. The shared-file name test no longer carries those exact
 consumer, owner and repository-specific names in shared files still applies. The private audit markers are
 checked against the tracked tree for this card and the final publication scan belongs to #1124.
 
+Forty-sixth, on card #95 the owner approved clearing only the reviewer part of `check` on a declaration that a fresh
+independent Claude Code primary completed the review of a Claude-built job's frozen final tree after Codex reported
+a usage limit, a login failure or a service interruption:
+`Primary review fallback: completed=claude-code unavailable=codex cause=<quota|login|service> evidence=<observation>`.
+The judgement reads the same settled review line, slot, visibility, plain-start, invisible-character, comment and
+details checks as the Codex primary fallback of the twelfth, nineteenth and twenty-first entries. It clears that
+hold for routine `code` tier work and for both sign-off forms those entries admit, never the completed-external form.
+It holds `check` for any other pairing of families, an unknown cause, evidence that is empty or opens with no
+visible letter or number, control or format characters, a declaration split by comment markup, and a declaration
+that differs between the saved write-up and the published body. The judgement checks only the shape of this
+account-controlled declaration and cannot tell which family built the job. Reviewers verify the failed Codex
+dispatch, the building family and the Claude Code verdict. It never clears `sign-off` or `show-me-first`.
+Applicable security review, owner authorization and sign-off, required checks, screenshots and owner holds still
+apply. `ANTI-REGRESSION: an evidenced Claude Code fallback for a Codex outage clears only the routine review hold`
+in `scripts/lib/merge-evidence.test.mjs` pins these bounds. This grants no other permission.
+
 Security note. `.claude/settings.json` lets `gh pr ready *`, `gh pr merge --auto --squash --delete-branch *` and
 `gh pr merge --squash --delete-branch --match-head-commit *` run with no permission prompt. Only the keep-list refusals
 of `scripts/lib/unsafe-git.mjs` bound them. In every session they refuse an `--admin` merge, even quoted or escaped, and a

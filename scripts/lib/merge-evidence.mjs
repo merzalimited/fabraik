@@ -439,12 +439,11 @@ export function withHolds(reasons, { level, onScreen, marked, herdr = false }) {
 const COUNT = String.raw`(0|[1-9]\d*)`;
 const REVIEW_LINE = new RegExp(`^Review: tier=(document|code|sign-off) rounds=${COUNT} raised=${COUNT} fixed=${COUNT} dismissed=${COUNT} deferred=${COUNT}`
   + `(?: greptile_rounds=${COUNT} greptile_raised=${COUNT} greptile_true=${COUNT})?$`);
-const FALLBACK_LINE = /^Primary review fallback: completed=codex unavailable=claude-code cause=(?:quota|login|service) evidence=([\s\S]*)$/u;
+const FALLBACK_LINE = /^Primary review fallback: completed=(?:codex unavailable=claude-code|claude-code unavailable=codex) cause=(?:quota|login|service) evidence=([\s\S]*)$/u;
 const ANTIGRAVITY_FALLBACK_LINE = /^Primary review fallback: completed=antigravity model=(\S+) unavailable=claude-code cause=(?:quota|login|service) evidence=([\s\S]*)$/u;
 const GREPTILE_OWNER_SKIP = 'Greptile review: skipped by owner';
 const INVISIBLE_EVIDENCE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-const VISIBLE_EVIDENCE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
-// A plain opening character keeps hidden markup from standing in for an outage observation.
+// A plain opening character keeps hidden markup or formatting from standing in for an outage observation.
 const PLAIN_EVIDENCE_START = /^\p{White_Space}*(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u;
 const DETAILS_TAG = /<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
 
@@ -562,8 +561,8 @@ const detailsBalancedBefore = (text, name, line) => {
 // its model is admitted and matches the authorized fallback.
 /** @param {ClaudeReviewFallback} [claudeReviewFallback] */
 const fallbackEvidence = (line, claudeReviewFallback) => {
-  const codex = FALLBACK_LINE.exec(line);
-  if (codex) return { evidence: codex[1], antigravity: false };
+  const native = FALLBACK_LINE.exec(line);
+  if (native) return { evidence: native[1], antigravity: false };
   const [, model, evidence] = ANTIGRAVITY_FALLBACK_LINE.exec(line) ?? [];
   return CLAUDE_FALLBACK_MODELS.includes(model) && model === claudeReviewFallback?.model ? { evidence, antigravity: true } : undefined;
 };
@@ -606,9 +605,7 @@ const reviewSettled = (text, source, greptile, claudeReviewFallback) => {
   const afterExternal = declared?.antigravity === true && signOff && greptile === true && onRounds > 0n && rounds > onRounds
     && declarations.length === 1 && greptileMarkers.length === 0;
   const evidence = (eligible || afterExternal) && declared?.evidence;
-  const needsPlainStart = declared?.antigravity === true || (signOff && greptile === false);
-  if (evidence && VISIBLE_EVIDENCE.test(evidence) && !INVISIBLE_EVIDENCE.test(evidence)
-    && (!needsPlainStart || PLAIN_EVIDENCE_START.test(evidence))
+  if (evidence && PLAIN_EVIDENCE_START.test(evidence) && !INVISIBLE_EVIDENCE.test(evidence)
     && lines.find((line) => line.trim() !== '') === reviewLine && detailsBalancedBefore(text, 'Review')) {
     return { settled: true, reviewLine, fallback, greptileSkip, acceptedSignOffFallback: signOff };
   }
@@ -732,8 +729,8 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   const greptile = current || historical ? signOffFallback?.greptile : undefined;
   let review = reviewSettled(text, source, greptile, claudeReviewFallback);
   if (review.acceptedSignOffFallback && !signOffFallbackVisible(body, text, source, review, greptile, claudeReviewFallback)) review = { settled: false };
-  // Mask comments so pieces of a code-tier declaration cannot join into authorized fallback evidence.
-  if (!review.acceptedSignOffFallback && ANTIGRAVITY_FALLBACK_LINE.test(review.fallback ?? '')
+  // Mask comments so pieces of a code-tier declaration cannot join into fallback evidence.
+  if (!review.acceptedSignOffFallback && review.fallback !== undefined
     && reviewSettled(literalEvidence(body), source, greptile, claudeReviewFallback).fallback !== review.fallback) {
     review = { settled: false };
   }

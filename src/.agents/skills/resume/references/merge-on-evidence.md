@@ -68,8 +68,9 @@ with no leading zeros. It is settled when `raised` equals `fixed` plus `dismisse
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
 A declaration of how the review ran holds `check` except for a valid
-[Codex primary fallback](review-routes.md#codex-primary-fallback) or a valid
-[Antigravity Claude fallback](review-routes.md#antigravity-claude-fallback). For this fallback, validated fetched
+[Codex primary fallback](review-routes.md#codex-primary-fallback), a valid
+[Claude Code primary fallback](review-routes.md#claude-code-primary-fallback) or a valid
+[Antigravity Claude fallback](review-routes.md#antigravity-claude-fallback). For the Antigravity fallback, validated fetched
 `main` must authorize cross-family review in both runtimes and name the model in `claudeReviewFallback`. For the
 `code` tier, the saved declaration suffices for the review part of `check` before publication. When judging an open pull request, a fallback in either copy
 requires the same valid declaration in both the saved write-up and published body. A missing or different
@@ -145,7 +146,7 @@ the published body show that the write-up is true.
 ## Fallback revalidation
 
 If either the saved write-up or
-published body declares the Antigravity Claude fallback, require the same literal declaration in both copies.
+published body declares the Antigravity Claude fallback or the [Claude Code primary fallback](review-routes.md#claude-code-primary-fallback), require the same literal declaration in both copies.
 Each copy must meet the [check contract](#7-push-authorisation-merging-on-evidence) for the
 head being delivered. Re-read both copies and repeat this check before Ready, before ordinary merge submission
 (including an auto-merge request), and during the Codex Herdr revalidation.

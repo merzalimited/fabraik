@@ -224,9 +224,10 @@ that block as saved, with any screenshot inline, then blocks 6 and 7.
    `screenshots under Evidence` or `no visual change`.
 3. **What a yes accepts:** any `**Taste calls I made**` and `**Needs your ears**` lists whole, then the opening sentence
    of every other Not done item in the body's order, then how the review ran where Review carries a declaration.
-   Copy ordinary declarations whole. For a [Codex](review-routes.md#codex-primary-fallback) or
+   Copy ordinary declarations whole. For a [Codex](review-routes.md#codex-primary-fallback),
+   [Claude Code](review-routes.md#claude-code-primary-fallback) or
    [Antigravity](review-routes.md#antigravity-claude-fallback) primary fallback, write a standalone sentence in Review
-   findings identifying who completed the review and why Claude Code was unavailable.
+   findings identifying who completed the review and which family was unavailable and why.
    Copy that sentence verbatim into this block. Keep the structured fallback line only in its declaration slot.
    Where Not done says `Nothing` and Review carries no declaration, write `Nothing`.
 4. **Risk:** the `Undo:` and `Reach:` lines whole, with any sentence that follows them.

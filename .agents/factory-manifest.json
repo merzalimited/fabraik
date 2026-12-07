@@ -291,7 +291,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "9685a21f757663348c0c644a2d67c171e4117ed005fb31f75f6cc625ee9096af"
+      "sha256": "699e3301a868c507b44b2309f6e4fbbd4131b6f1e03c775386da7419b2ebe42c"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -335,11 +335,11 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "66cb764a18a12bbda260c945a38cd2f093d39912bf6d3dec1fed7416c0014887"
+      "sha256": "80ff87b8d498541cbaf5121cfce39c2a0d55f9621059ac82ff18574d423c3ab5"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "5ab224e3ee5c9f0e20be1ae0655b405dcedff5be26b777e66a8410969e7b341b"
+      "sha256": "76930e62b8b9e5ff620d6dcf4411ab4b6fd0a8a11938540028896b07430d8be5"
     },
     {
       "path": ".agents/skills/resume/references/runs.md",
@@ -919,7 +919,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "9685a21f757663348c0c644a2d67c171e4117ed005fb31f75f6cc625ee9096af"
+      "sha256": "699e3301a868c507b44b2309f6e4fbbd4131b6f1e03c775386da7419b2ebe42c"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -963,11 +963,11 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "66cb764a18a12bbda260c945a38cd2f093d39912bf6d3dec1fed7416c0014887"
+      "sha256": "80ff87b8d498541cbaf5121cfce39c2a0d55f9621059ac82ff18574d423c3ab5"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "5ab224e3ee5c9f0e20be1ae0655b405dcedff5be26b777e66a8410969e7b341b"
+      "sha256": "76930e62b8b9e5ff620d6dcf4411ab4b6fd0a8a11938540028896b07430d8be5"
     },
     {
       "path": ".claude/skills/resume/references/runs.md",
@@ -1146,7 +1146,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "2f0f2263e8747ad3db367839d970dfe18d88fd66a81347cd7507a5b9aa84b199"
+      "sha256": "1c71bfdbd177cd2f6ee60d9e49b367ce18542cff06700d5d5176a04640c3281c"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
@@ -1361,11 +1361,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "a5ae3f0aed3b7d30fff33da1c4af47b42b20465fbf40d7e037274949f45ebdec"
+      "sha256": "e2231a210c288f7906aaef574428d5ba52afc890e33ee5934a9f6e421bd16e8b"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "0d1fee9d553510b951abea6756bfc97e2a4a23bee7ea62e6046851dea7ce1f9f"
+      "sha256": "df47465403cbbf022ffeab90d795c1173174a4f87be72b17a98cd9cd0d2c551a"
     },
     {
       "path": "scripts/lib/azure-api.mjs",
