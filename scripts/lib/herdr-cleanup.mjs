@@ -221,30 +221,41 @@ async function inspectWakeGeneration(inventory, hc, checkpoint, witness, { stopp
   if (!listed) {
     if (stopping) throw new Error('the original generation is missing after hc kill');
     if (place) throw refuse();
-    return { place, raw: undefined, terminals, savedTab };
+    return { place, raw: undefined, terminals, placements, project, savedTab };
   }
   // The pane can disappear before the just-stopped record settles.
   if (!place && listed.state !== 'finished' && !stopping) throw refuse();
   const match = await readNativeGeneration(hc, witness.root, card, address, listed, placement, { stopping });
   if (match.generation !== generation || !agreesWithWitness(match, witness)) throw refuse();
-  return { place, raw: match.raw, finished: match.finished, terminals, savedTab };
+  return { place, raw: match.raw, finished: match.finished, terminals, placements, project, savedTab };
 }
 
-function requireNoLiveDescendants(terminals, address) {
+function requireNoLiveDescendants({ terminals, placements, project }, { terminalAddress: address, parentAddress, root, worktree }) {
   const records = new Map(terminals.map((row) => [row.address, row]));
+  // Wake mode refuses duplicate placement addresses, so each address has at most one space.
+  const spaceOf = new Map(placements.map(({ address: placed, space }) => [placed, space]));
+  const lineage = new Set();
+  for (let up = parentAddress; up != null && !lineage.has(up); up = records.get(up)?.parent) lineage.add(up);
   for (const row of terminals) {
     if (row.address === address || row.state === 'finished') continue;
     const seen = new Set([row.address]);
+    const chain = [row];
     let parent = row.parent;
     while (parent != null) {
       if (parent === address) {
         throw new Error(`native descendant ${row.address} is live or unreadable`);
       }
+      // Herdr places a terminal independently of its parent, so an orphan's placement clears it only when nothing on its chain touches this project or the job's own ancestry.
+      if (LOCAL_HERDR_TERMINAL.test(parent) && !records.has(parent) && spaceOf.get(row.address)?.machine === null
+          && spaceOf.get(parent) !== project && !lineage.has(parent)
+          && !chain.some((r) => r.cwd === root || r.cwd === worktree.path || spaceOf.get(r.address) === project
+            || lineage.has(r.address))) break;
       const ancestor = records.get(parent);
       if (!nativeId(parent) || !ancestor || seen.has(parent)) {
         throw new Error(`the native parent chain of ${row.address} is unreadable`);
       }
       seen.add(parent);
+      chain.push(ancestor);
       parent = ancestor.parent;
     }
   }
@@ -373,7 +384,7 @@ function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verif
       verifyBefore();
       const phase = await inspect();
       if (phase.raw?.state !== 'live') {
-        requireNoLiveDescendants(phase.terminals, address);
+        requireNoLiveDescendants(phase, witness);
         return;
       }
       const report = await native.hc(['read', address, '--lines', '40']);
@@ -382,7 +393,7 @@ function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verif
       const current = await inspect();
       if (!current.raw) throw new Error('the live generation disappeared before it could be stopped');
       if (current.raw.state === 'live' && !wake.liveStopAllowed(current.raw, runtime)) throw new Error('the live job has no verified idle or done runtime or restored shell');
-      requireNoLiveDescendants(current.terminals, address);
+      requireNoLiveDescendants(current, witness);
       if (current.raw.state === 'finished') return;
       verifyBefore();
       const inspectStopping = () => native.inspect(checkpoint, witness, { stopping: true });
@@ -392,12 +403,12 @@ function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verif
         after = await inspectStopping();
       }
       if (!after.finished) throw new Error('the original generation is still live');
-      requireNoLiveDescendants(after.terminals, address);
+      requireNoLiveDescendants(after, witness);
       wake.print(`sweep terminal ${address}: stopped`);
     },
     async retire() {
       let phase = stopped(await inspect());
-      requireNoLiveDescendants(phase.terminals, address);
+      requireNoLiveDescendants(phase, witness);
       if (phase.place) {
         if (!phase.place.space.tabs.some(({ id }) => id !== placement.tab)) {
           throw new Error('closing the saved pane could close the last tab in its space');
@@ -413,7 +424,7 @@ function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verif
         phase = stopped(await inspect());
         if (phase.place) throw new Error('the saved pane reappeared before native record removal');
         if (phase.raw) {
-          requireNoLiveDescendants(phase.terminals, address);
+          requireNoLiveDescendants(phase, witness);
           verifyAbsent();
           phase = stopped(await observeNativeEffect(native.hc, ['rm', address], inspect));
         }
@@ -421,7 +432,7 @@ function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore, verif
       if (phase.place || phase.raw) throw new Error('the native inventories did not confirm retirement');
       const final = await inspect();
       if (final.place || final.raw) throw new Error('the saved native generation or pane reappeared before proof clearance');
-      requireNoLiveDescendants(final.terminals, address);
+      requireNoLiveDescendants(final, witness);
       verifyAbsent();
       clear();
       wake.print(`sweep terminal ${address}: retired`);
