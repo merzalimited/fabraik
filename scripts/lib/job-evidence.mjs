@@ -64,6 +64,7 @@ class InputError extends Error {}
  *   { kind: 'rebase-then-commit', from: string, to: string, via: string, changedPaths: string[] }} Carry */
 /** @typedef {{ argv: string[], invalidated?: true, carry?: Carry }} Check */
 /** @typedef {{ comparison: number, mutations: number[][] }} TesterRecovery */
+/** @typedef {{ receipt: number, drift: string }} ReleaseCheck */
 /** @typedef {{ argv: string[], command: string, status: 'reusable' | 'owed', reason: string, receipt: ReceiptEntry | null, carriedFrom: string | null, changedPaths: string[], failed: boolean }} CheckResult */
 /** @typedef {{ from: string, to: string, changedPaths: string[], receipts: string[] }} CarriedGroup */
 /** @typedef {NonNullable<ReturnType<typeof parseCodexRelayEvents>['usage']>} LauncherUsage */
@@ -217,6 +218,16 @@ function isTesterReuse(receipt) {
     git === 'git' && diff === 'diff' && quiet === '--quiet' && isCommitId(testerHead) && target === 'HEAD';
 }
 
+// Only the release-update check (exit 1 or 4) can be declared accepted; any other failed command, or a check aimed at another directory, stays unresolved.
+/** @param {ReceiptEntry} receipt @param {(dir: string) => boolean} isRepositoryRoot */
+function isReleaseCheckReceipt(receipt, isRepositoryRoot) {
+  const [node, script, check, flag, target] = receipt.command;
+  const length = receipt.command.length;
+  return node === 'node' && /(?:^|[\\/])scripts[\\/]fabraik\.mjs$/.test(script ?? '') && check === 'check' &&
+    (length === 3 || (length === 5 && flag === '--target' && isRepositoryRoot(target))) &&
+    (receipt.outcome === 'exit 1' || receipt.outcome === 'exit 4');
+}
+
 /**
  * The claim table supplies which mutations are owed. Each triplet must bind three independent runs after the
  * exact failed comparison and prove the mutation was already present when the red run began.
@@ -259,6 +270,7 @@ function hasTesterMutationProof(receipts, comparison, mutations) {
  *   requiredChecks: Check[],
  *   allowDirty: boolean,
  *   testerRecovery?: TesterRecovery | null,
+ *   releaseCheck?: (ReleaseCheck & { isRepositoryRoot: (dir: string) => boolean }) | null,
  *   verifyCarry: (carry: Carry) => string | null,
  *   worklogAbsent?: boolean,
  * }} input
@@ -269,6 +281,7 @@ export function evaluateChecks({
   requiredChecks,
   allowDirty,
   testerRecovery = null,
+  releaseCheck = null,
   verifyCarry,
   worklogAbsent = false,
 }) {
@@ -350,6 +363,10 @@ export function evaluateChecks({
         receipt.outcome === 'exit 1' && isTesterReuse(receipt) &&
         hasTesterMutationProof(receipts, receipt, testerRecovery.mutations))
     : undefined;
+  const releaseAccepted = isClean && releaseCheck
+    ? other.find((receipt) => receipt.line === releaseCheck.receipt &&
+        isReleaseCheckReceipt(receipt, releaseCheck.isRepositoryRoot)) ?? null
+    : null;
   /** @type {CarriedGroup[]} */
   const carried = [...carriedMap.entries()].map(([from, group]) => ({
     from,
@@ -362,7 +379,8 @@ export function evaluateChecks({
     checks,
     owed: checks.filter((c) => c.status === 'owed'),
     otherPassed: other.filter((receipt) => receipt.outcome === 'exit 0'),
-    otherFailed: other.filter((receipt) => receipt !== recovered && receipt.outcome !== 'exit 0'),
+    otherFailed: other.filter((receipt) => receipt !== recovered && receipt !== releaseAccepted && receipt.outcome !== 'exit 0'),
+    releaseAccepted,
     carried,
   };
 }
