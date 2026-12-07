@@ -1298,7 +1298,7 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
     acceptedDirectSupplemental();
     const refused = runDirectSupplemental({ thread: '01a2310c-04e8-4000-8000-000000000007' }); // UUIDv4 layout
     assert.equal(refused.status, EXIT_INVALID, 'a direct-exec thread that is not a UUIDv7 was accepted');
-    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b.*standalone thread ID is not a standard UUIDv7/i);
   });
 
   for (const [field, value, label] of /** @type {const} */ ([
@@ -1360,7 +1360,7 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
       writeProof({ threadId: nonV7, eventsSha256: sha256(nonV7Events) }, { threadId: nonV7 });
       const refused = runFixtureCli(dir, args);
       assert.equal(refused.status, EXIT_INVALID, 'a herdr-direct thread that is not a UUIDv7 was accepted');
-      assert.match(refused.stderr, /r1\/reviewer\b/i);
+      assert.match(refused.stderr, /r1\/reviewer\b.*standalone thread ID is not a standard UUIDv7/i);
     } finally {
       writeFileSync(eventsPath, events);
       writeProof();

@@ -1357,7 +1357,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "862ba78c3290c7e90c35f389a1bb02e346d11ca4782739ae7974adebc6019fd3"
+      "sha256": "7b45673e585c869f324c5c84c6a98017271247700b605763ff864f44057f3f1d"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
