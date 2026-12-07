@@ -371,8 +371,9 @@ test('workflow pin: keeps the canonical copy when the staged copy fails verifica
 });
 
 test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the canonical path', { skip: OFF_LINUX }, (t) => {
-  // Each row repairs a fresh fixture once, then repairs again while chosen renames fail; the oracle is the store on disk.
-  const attempt = (failRestore) => {
+  // Each row repairs a fresh fixture once, then repairs again while chosen renames, or the staging cleanup, fail; the
+  // oracle is the store on disk.
+  const attempt = (failRestore, failCleanup = false) => {
     const cwd = repository(t);
     const commitId = literalCommit(cwd);
     const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
@@ -388,6 +389,11 @@ test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the
         if (String(from).includes('.staging-') || (failRestore && String(from) === kept)) throw Object.assign(new Error(`EACCES: ${from}`), { code: 'EACCES' });
         return rename(from, to);
       });
+      const remove = fs.rmSync;
+      const cleanup = t.mock.method(fs, 'rmSync', (path, options) => {
+        if (failCleanup && String(path).includes('.staging-')) throw Object.assign(new Error(`EBUSY: ${path}`), { code: 'EBUSY' });
+        return remove(path, options);
+      });
       syncBuiltinESMExports();
       let message;
       try {
@@ -396,12 +402,14 @@ test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the
         message = error.message;
       } finally {
         mocked.mock.restore();
+        cleanup.mock.restore();
         syncBuiltinESMExports();
       }
       return {
-        store: readdirSync(store).map((name) => name.replace(commitId, '<commit>')),
+        store: readdirSync(store).map((name) => name.replace(commitId, '<commit>').replace(/\.staging-.*$/, '.staging')).sort(),
         canonicalIsTheSameCopy: existsSync(canonical) && lstatSync(canonical).ino === copy && isDeepStrictEqual(fileBytes(canonical), bytes),
         errorNamesCanonical: message?.includes(canonical),
+        errorNamesInstallFailure: message?.includes('EACCES'),
         errorNamesKeptPath: message?.includes(kept),
       };
     } finally {
@@ -409,20 +417,29 @@ test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the
     }
   };
 
-  assert.deepStrictEqual({ installFails: attempt(false), installAndRestoreFail: attempt(true) }, {
-    installFails: { store: ['<commit>'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesKeptPath: false },
-    installAndRestoreFail: { store: ['<commit>.damaged-1'], canonicalIsTheSameCopy: false, errorNamesCanonical: true, errorNamesKeptPath: true },
+  assert.deepStrictEqual({ installFails: attempt(false), installAndRestoreFail: attempt(true), installAndCleanupFail: attempt(false, true) }, {
+    installFails: { store: ['<commit>'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
+    installAndRestoreFail: { store: ['<commit>.damaged-1'], canonicalIsTheSameCopy: false, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: true },
+    // A staging copy that cannot be removed stays behind, but never in place of the restored copy or the install's error.
+    installAndCleanupFail: { store: ['<commit>', '<commit>.staging'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
   });
 });
 
 test('ANTI-REGRESSION: the workflow snapshot refuses a symlink that resolves outside the pin and keeps one inside it', { skip: OFF_LINUX }, (t) => {
-  // Each row is its own commit of real tracked links; the oracle is where each link resolves on disk, not the module.
+  // Each row is its own commit of real tracked links; the oracle is where each link resolves on disk, not the module. A
+  // `win32` row is verified as Windows reads a link target, where `\` also separates and a drive or UNC prefix is rooted.
   const rows = {
     absolute: { escapes: true, links: { escape: '/etc/hostname' } },
     relative: { escapes: true, links: { escape: '../outside' } },
     // sub/up is inside the pin, but `sub/up/..` resolves through it to the parent of the snapshot.
     chained: { escapes: true, links: { 'sub/up': '..', chain: 'sub/up/..' } },
     inside: { escapes: false, links: { 'sub/up': '..', inside: 'sub/file' } },
+    windowsBackslashParent: { platform: 'win32', escapes: true, links: { escape: '..\\outside' } },
+    windowsDrive: { platform: 'win32', escapes: true, links: { escape: 'C:\\x' } },
+    windowsDriveSlash: { platform: 'win32', escapes: true, links: { escape: 'C:/x' } },
+    windowsUnc: { platform: 'win32', escapes: true, links: { escape: '\\\\server\\x' } },
+    windowsRooted: { platform: 'win32', escapes: true, links: { escape: '\\x' } },
+    windowsInside: { platform: 'win32', escapes: false, links: { 'sub/up': '..', inside: 'sub\\file' } },
   };
   const outcome = (row, call) => {
     try {
@@ -445,10 +462,13 @@ test('ANTI-REGRESSION: the workflow snapshot refuses a symlink that resolves out
     mkdirSync(dir);
     pin.workflowSnapshot({ cwd, commit: commitId, into: dir });
     try {
-      observed[name] = {
-        verify: outcome(row, () => pin.verifyWorkflowSnapshot({ cwd, commit: commitId, dir })),
-        repair: outcome(row, () => pin.repairWorkflowSnapshot({ cwd, commit: commitId })),
-      };
+      // Repair reads links as this host does, so a `win32` row is judged by verification alone.
+      observed[name] = row.platform
+        ? { verify: outcome(row, () => pin.verifyWorkflowSnapshot({ cwd, commit: commitId, dir, platform: row.platform })) }
+        : {
+          verify: outcome(row, () => pin.verifyWorkflowSnapshot({ cwd, commit: commitId, dir })),
+          repair: outcome(row, () => pin.repairWorkflowSnapshot({ cwd, commit: commitId })),
+        };
     } finally {
       writable(store);
     }
@@ -458,6 +478,12 @@ test('ANTI-REGRESSION: the workflow snapshot refuses a symlink that resolves out
     relative: { verify: 'refused', repair: 'refused' },
     chained: { verify: 'refused', repair: 'refused' },
     inside: { verify: 'kept', repair: 'kept' },
+    windowsBackslashParent: { verify: 'refused' },
+    windowsDrive: { verify: 'refused' },
+    windowsDriveSlash: { verify: 'refused' },
+    windowsUnc: { verify: 'refused' },
+    windowsRooted: { verify: 'refused' },
+    windowsInside: { verify: 'kept' },
   });
 });
 

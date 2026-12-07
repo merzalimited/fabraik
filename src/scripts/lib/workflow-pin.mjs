@@ -20,7 +20,7 @@ const SYMLINK_MODE = '120000';
 const MAX_LINK_HOPS = 40;
 const FILE_MODES = new Map([['100644', 0o644], ['100755', 0o755]]);
 const SETTINGS = '.claude/settings.json';
-const STORE = 'fabraik-workflow';
+export const STORE = 'fabraik-workflow';
 // A full object ID in either object format, sha1 or sha256.
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 // The shared contract whose change a retained delivery receipt holds for the owner.
@@ -215,15 +215,19 @@ const blobId = (format, bytes) => createHash(format).update(`blob ${bytes.length
 /**
  * Returns whether the symbolic link at `path` under `dir` resolves inside `dir`, following every tracked link on the
  * way, so a chained relative link is judged by where it ends and not by how it is written. A component that does not
- * exist is taken as written, and a loop of links is taken as an escape.
+ * exist is taken as written, and a loop of links is taken as an escape. On Windows `\` also separates a target, and one
+ * that starts with a drive letter is an escape, as one that starts with a separator, a UNC or rooted target, is anywhere.
  * @param {string} dir
  * @param {string} path the link's `/`-separated path from `dir`
+ * @param {NodeJS.Platform} platform
  * @returns {boolean}
  */
-const linkStaysInside = (dir, path) => {
+const linkStaysInside = (dir, path, platform) => {
+  const parts = (target) => target.split(platform === 'win32' ? /[\\/]/ : '/');
+  const rooted = ([first]) => first === '' || (platform === 'win32' && /^[A-Za-z]:/.test(first));
   const resolved = path.split('/').slice(0, -1);
-  const pending = readlinkSync(join(dir, path)).split('/');
-  if (pending[0] === '') return false;
+  const pending = parts(readlinkSync(join(dir, path)));
+  if (rooted(pending)) return false;
   for (let hops = 0; pending.length > 0;) {
     const part = /** @type {string} */ (pending.shift());
     if (part === '' || part === '.') continue;
@@ -234,9 +238,9 @@ const linkStaysInside = (dir, path) => {
     }
     resolved.push(part);
     if (lstatSync(join(dir, ...resolved), { throwIfNoEntry: false })?.isSymbolicLink()) {
-      const target = readlinkSync(join(dir, ...resolved)).split('/');
+      const target = parts(readlinkSync(join(dir, ...resolved)));
       hops += 1;
-      if (hops > MAX_LINK_HOPS || target[0] === '') return false;
+      if (hops > MAX_LINK_HOPS || rooted(target)) return false;
       resolved.pop();
       pending.unshift(...target);
     }
@@ -267,7 +271,7 @@ export function verifyWorkflowSnapshot({ cwd, commit, dir, platform = process.pl
     const bytes = mode === SYMLINK_MODE ? readlinkSync(target, { encoding: 'buffer' }) : readFileSync(target);
     const id = blobId(format, bytes);
     if (id !== object) throw new Error(`${target}: content ${id} differs from ${object} in ${commit}`);
-    if (mode === SYMLINK_MODE && !linkStaysInside(dir, path)) throw new Error(`${target}: link ${bytes.toString('utf8')} resolves outside the snapshot of ${commit}`);
+    if (mode === SYMLINK_MODE && !linkStaysInside(dir, path, platform)) throw new Error(`${target}: link ${bytes.toString('utf8')} resolves outside the snapshot of ${commit}`);
   }
 }
 
@@ -310,8 +314,9 @@ export const workflowStore = (cwd) => join(commonDir(cwd), STORE);
  * is written and verified in a staging directory inside the store before anything at the canonical path moves; a copy
  * already there is kept at the lowest unused `<commit>.damaged-<n>`. Prints the kept path, then the canonical path.
  * Throws an Error naming the canonical path and the cause when the commit cannot be copied, verified or installed,
- * removing the staging directory and putting a moved copy back at the canonical path; when that restore fails too, the
- * copy stays at its kept path and the Error names both paths. Every other store entry stays as it was.
+ * putting a moved copy back at the canonical path and then removing the staging directory; when that restore fails too,
+ * the copy stays at its kept path and the Error names both paths, and a staging directory that cannot be removed stays
+ * and is named. Every other store entry stays as it was.
  * @param {{ cwd: string, commit: string }} options
  */
 export function repairWorkflowSnapshot({ cwd, commit }) {
@@ -337,16 +342,20 @@ export function repairWorkflowSnapshot({ cwd, commit }) {
     if (kept !== undefined) console.log(kept);
     console.log(canonical);
   } catch (error) {
-    if (staging !== undefined && occupied(staging)) {
-      setWritable(staging, true);
-      rmSync(staging, { recursive: true, force: true });
-    }
     let stranded = '';
     if (kept !== undefined) {
       try {
         renameSync(kept, canonical);
       } catch (restoreError) {
         stranded = `; the previous copy stays at ${kept} (${/** @type {Error} */ (restoreError).message})`;
+      }
+    }
+    if (staging !== undefined && occupied(staging)) {
+      try {
+        setWritable(staging, true);
+        rmSync(staging, { recursive: true, force: true });
+      } catch (cleanupError) {
+        stranded += `; the staging copy stays at ${staging} (${/** @type {Error} */ (cleanupError).message})`;
       }
     }
     throw new Error(`${canonical}: cannot repair the workflow snapshot of ${commit} (${/** @type {Error} */ (error).message})${stranded}`);

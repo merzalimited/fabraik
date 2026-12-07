@@ -30,7 +30,7 @@ import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
-import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
+import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
 
@@ -1622,9 +1622,11 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
 
   let runtime = jobRuntimeName(foreground.name);
   if (launcher) {
-    // The tab runs the coordinator of the job's own recorded workflow version, or the root's for a job launched before pins.
+    // The tab runs the coordinator of the job's own recorded workflow version in this root's store, whose common dir is the
+    // integration root's `.git`, or the root's for a job launched before pins; the record's mark never names the path.
     const workflow = recordWorkflow({ address: '', native: { argv }, labels });
-    const scripts = [win32.join(root, 'scripts', 'coordinator.mjs'), ...(workflow?.mark ? [win32.join(workflow.mark, 'scripts', 'coordinator.mjs')] : [])];
+    const scripts = [win32.join(root, 'scripts', 'coordinator.mjs'),
+      ...(workflow?.mark ? [win32.join(root, '.git', STORE, /** @type {string} */ (workflow.commit), 'scripts', 'coordinator.mjs')] : [])];
     if (retained !== 'claude' || !windowsAbsolutePath(argv[0]) || !windowsAbsolutePath(node) || !sameFolder(argv[0], node, 'win32')
       || !windowsAbsolutePath(argv[1]) || !scripts.some((script) => sameFolder(argv[1], script, 'win32'))) return undefined;
     const live = foreground.argv;
@@ -2616,6 +2618,8 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
   /** @type {Set<string>} */
   const exited = new Set();
   const live = (members) => members.filter(({ pid }) => !exited.has(pid));
+  // A settling job's own terminal process counts even while a child owns its foreground, since its runtime may run there.
+  const judged = ({ terminal, members }) => live(settlingPids.has(terminal.pid) && !members.includes(terminal) ? [terminal, ...members] : members);
   const handle = (pid) => {
     const process = handles.get(pid);
     if (!process) throw new Error();
@@ -2662,7 +2666,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     const active = groups.filter(({ terminal }) => !idle.has(terminal.pid));
     // A settling job and its timer are judged on every live member, idle or not.
     const observed = groups.filter(({ terminal }) => !idle.has(terminal.pid) || settlingPids.has(terminal.pid) || timerPids.has(terminal.pid));
-    const pids = observed.flatMap(({ members }) => live(members).map(({ pid }) => pid));
+    const pids = observed.flatMap((group) => judged(group).map(({ pid }) => pid));
     enterStage('working directories');
     if (!linux && pids.length) verifyScope();
     const directories = linux
@@ -2716,7 +2720,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     };
     const within = (pid, worktree) => {
       const folder = manualDirectory(worktree);
-      return live(groupOf(pid).members).every((member) => beneath(/** @type {string} */ (second.directories.get(member.pid)), folder));
+      return judged(groupOf(pid)).every((member) => beneath(/** @type {string} */ (second.directories.get(member.pid)), folder));
     };
     const exempt = new Set();
     for (const [pid, { address, worktree }] of settlingPids) {
@@ -2808,7 +2812,8 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, coordinat
       if (!live) return;
       if (job) {
         const { running } = interpretTerminal(record, true);
-        const managed = ['claude', 'codex'].includes(record.foreground.name) || ['claude', 'codex'].includes(record.status?.app);
+        // Herdr names a runtime's process `claude` but its status app `claude-code`.
+        const managed = ['claude', 'codex'].includes(record.foreground.name) || ['claude-code', 'codex'].includes(record.status?.app);
         let active;
         if (platform === 'win32') {
           const shell = ['powershell', 'pwsh', 'cmd'].includes(win32.basename(record.argv[0]).toLowerCase().replace(/\.exe$/, ''));
@@ -2869,7 +2874,7 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, coordinat
     if (job && name === jobTerminalName(root, `-job-${job.card}-wait`) && Array.isArray(argv) && argv.length === 2
       && argv[0] === 'sleep' && typeof argv[1] === 'string' && /^[0-9]+$/.test(argv[1])) timers.set(address, { job: /** @type {string} */ (parent), argv });
   }
-  return { held, settling, timers, retained: projectJobs.keys().next().value, pins, unpinned, invalid, manual, local };
+  return { held, settling, timers, pins, unpinned, invalid, manual, local };
 }
 
 const HOME_PROJECT_LIST = '.agents/home-projects.json';
@@ -3009,13 +3014,14 @@ async function pendingRootDrain({ root, git, gh, hc, herdrApp, platform }) {
 
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
 // A home updating the project at `root` passes its own root as `coordinatorRoot`, whose space holds the sole Coordinator.
-// `gh` and `deliveryState` locate the repository's delivery lane, read and locked only when a shared contract changes, on
-// `platform`; a caller that supplies no `gh` cannot advance such a change. A home names its coordinated projects in
+// `gh` and `deliveryState` locate the repository's delivery lane, read only when a shared contract changes, on `platform`,
+// and then locked on Linux and Windows; a caller that supplies no `gh` cannot advance such a change. A home names its coordinated projects in
 // `enrolledProjects`, each with a `git` runner bound to its clone, whose jobs hold this root until settled in that clone.
 /** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[] }} options */
 export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [] }) {
+  const REPORT_LIMIT = 300;
   const report = (code, line) => {
-    print(oneLine(line).slice(0, 300));
+    print(oneLine(line).slice(0, REPORT_LIMIT));
     return code;
   };
   if (!parent) return report(1, 'Root update unavailable: HC_TERMINAL_ID names no coordinator terminal.');
@@ -3117,6 +3123,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       if (!recordedRefsMatch()) return hold('the recorded main refs no longer match.');
       if (status()) return hold('the root checkout is dirty.');
       if (localOid === fetchedOid) return report(0, `Root already current at ${localOid}.`);
+      // An unreadable workflow claim leaves the drain unreadable, which no job's hold may hide.
+      if (initial.invalid) return drainHold(initial);
       if (initial.held) return holdJob(initial.held);
       const initialSettlement = settlementHold(initial.settling);
       if (initialSettlement !== undefined) return initialSettlement;
@@ -3137,6 +3145,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         stage = 'job inventory';
         const currentWorktrees = registeredWorktrees(root, git, platform);
         const current = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, coordinator });
+        if (current.invalid) return drainHold(current);
         if (current.held) return holdJob(current.held);
         const currentSettlement = settlementHold(current.settling);
         if (currentSettlement !== undefined) return currentSettlement;
@@ -3177,6 +3186,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           if (platform === 'darwin') {
             stage = 'job inventory';
             const confirmed = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, coordinator });
+            if (confirmed.invalid) return drainHold(confirmed);
             if (confirmed.held) return holdJob(confirmed.held);
             const confirmedHold = await drainHold(confirmed);
             if (confirmedHold !== undefined) return confirmedHold;
@@ -3202,8 +3212,13 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           git(['-c', 'core.hooksPath=', '-c', 'gc.auto=0', 'merge', '--ff-only', '--no-overwrite-ignore', fetchedOid]);
         } catch {
           const names = (...args) => read(...args).split('\n').filter(Boolean).join(', ');
-          return report(1, `Root update unavailable: the fast-forward to ${fetchedOid} failed; main is at ${read('rev-parse', '--verify', main)}; `
-            + `staged: ${names('diff', '--cached', '--name-only')}; changed: ${names('diff', '--name-only')}; nothing was reset or restored.`);
+          const tip = read('rev-parse', '--verify', main);
+          const failure = (staged, changed) => `Root update unavailable: the fast-forward to ${fetchedOid} failed; main is at ${tip}; `
+            + `staged: ${staged}; changed: ${changed}; nothing was reset or restored.`;
+          // Each list gets half the room the report leaves, so a long staged list cannot cut off the changed one.
+          const room = Math.floor((REPORT_LIMIT - failure('', '').length) / 2);
+          const bounded = (list) => list.length > room ? `${list.slice(0, room - 1)}…` : list;
+          return report(1, failure(bounded(names('diff', '--cached', '--name-only')), bounded(names('diff', '--name-only'))));
         }
         if (!onMain() || read('rev-parse', '--verify', main) !== fetchedOid || status()) {
           throw new Error('the root tip or clean status could not be verified after the fast-forward');
@@ -3211,6 +3226,12 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         return report(0, `Root advanced from ${localOid} to ${fetchedOid}.`);
       };
       if (!drain.localChanges().length) return advance();
+      // Only Linux and Windows keep a locked delivery lane, as withDeliveryReceiptForUpdate reads it; elsewhere the drain's
+      // lane hold is read again, with no lane created or locked.
+      if (platform !== 'linux' && platform !== 'win32') {
+        const laneHold = drain.laneHold();
+        return laneHold ? hold(laneHold.reason) : advance();
+      }
       // A contract change waits out any delivery: under the lane's locks no reservation, watcher or receipt can appear
       // between the drain checks and the write. Nothing is archived, settled or deleted here.
       const { context: deliveryLane } = drain.lane();

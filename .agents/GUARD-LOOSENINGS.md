@@ -489,10 +489,13 @@ Windows still hold, with the reason `settled root updates are verified only on L
 decision on card #80, settlement platforms; follow-up cards #107 and #108). The Coordinator starts no fresh job while
 it reports an activation hold, an instruction rule that no code enforces. The root update still holds a contract
 change against every retained pinned version, a delivery record and a held delivery lock, and a failed fast-forward
-resets and restores nothing.
+resets and restores nothing. The home's root likewise advances past an enrolled project's job settled in that
+project's own clone inventory, and holds while the project list or the home cleanup contract changes.
 `ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its own worktree`,
-`follow-main advances past a settled pinned Claude job` and
-`ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does`
+`follow-main advances past a settled pinned Claude job`,
+`ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does`,
+`coordinator home: follow-main advances past a settled enrolled-project job on a non-contract change` and
+`ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change`
 in `scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.
 
 Security note. `.claude/settings.json` lets `gh pr ready *`, `gh pr merge --auto --squash --delete-branch *` and

@@ -66,11 +66,10 @@ listed project, as [home-job.md](home-job.md) item 4a says.
   home code's `sweep --project <name>`, then [Update local main](../../closeout/references/update-local-main.md)
   step 2's holds and step 3's activation check for the project's incoming commits, then `follow-main --project
   <name>`; the home's verified root is the verifier, and a project's own copy of the scripts never runs it. An
-  activation hold found there is reported as that project's root update reporting one. The home's own root check,
-  `follow-main` with no `--project`, also reads the jobs of every coordinated project: a live job of any of them holds
-  it with exit 7, naming the project and its terminal, a retained one holds it as the drain in
-  [Update local main](../../closeout/references/update-local-main.md) says, and a list it cannot read leaves the root
-  untouched with exit 1. The home's root catches up at the first root check that finds none of them.
+  activation hold found there is reported as that project's root update reporting one. The home's own root check, `follow-main` with no `--project`, applies
+  [Update local main](../../closeout/references/update-local-main.md) step 2's holds and drain to the jobs of every
+  coordinated project; a list it cannot read leaves the root untouched with exit 1. The home's root catches up at the
+  first root check that finds no hold.
 - **Wake gap.** A Ready move made from a project's own copy sends no wake to the home, which sees the card at its next
   wake.
 - **A project's own Coordinator.** `start` refuses while the project's own space runs a Coordinator tab, and prints
