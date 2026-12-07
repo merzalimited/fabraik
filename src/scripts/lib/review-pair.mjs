@@ -744,12 +744,12 @@ function verifyDirectHookTrustArgs(args, root, parse) {
 /**
  * The physical git common directory of `cwd`. The path becomes a read grant, so it must be exactly the directory git
  * named: git ends its output with one LF, and only on Windows, where a path cannot hold a carriage return, is a CR
- * before it stripped, while a POSIX path may end in CR or space and both belong to it. Undecodable, blank or relative
- * output would grant a different directory and throws.
+ * before it stripped, while a POSIX path may end in CR or space and both belong to it. Undecodable, blank, relative or
+ * byte-order-marked output would grant a different directory and throws.
  * @param {string} cwd
  */
 function gitCommonDirectory(cwd) {
-  const reported = new TextDecoder('utf-8', { fatal: true })
+  const reported = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
     .decode(boundedRead('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd }))
     .replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
   if (!isAbsolute(reported)) throw new Error();
