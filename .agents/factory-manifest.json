@@ -1805,7 +1805,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "e21aec7f4a838ebb2e9ac887832ee59adcc97284fdfc9372f840ee2b4772d21c"
+      "sha256": "b450757be3c65989cb94149d9d21e0a19c57bf6bba141922f3a8b864f2342ad4"
     },
     {
       "path": "scripts/linear-card.mjs",

@@ -1,10 +1,13 @@
 // @ts-nocheck
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import assert from 'node:assert/strict';
 import { gitEnvironment } from './factory-sync.mjs';
 import * as pin from './workflow-pin.mjs';
@@ -365,6 +368,51 @@ test('workflow pin: keeps the canonical copy when the staged copy fails verifica
   } finally {
     writable(store);
   }
+});
+
+test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the canonical path', { skip: OFF_LINUX }, (t) => {
+  // Each row repairs a fresh fixture once, then repairs again while chosen renames fail; the oracle is the store on disk.
+  const attempt = (failRestore) => {
+    const cwd = repository(t);
+    const commitId = literalCommit(cwd);
+    const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
+    const canonical = join(store, commitId);
+    const kept = `${canonical}.damaged-1`;
+    try {
+      pin.repairWorkflowSnapshot({ cwd, commit: commitId });
+      const copy = lstatSync(canonical).ino;
+      const bytes = fileBytes(canonical);
+
+      const rename = fs.renameSync;
+      const mocked = t.mock.method(fs, 'renameSync', (from, to) => {
+        if (String(from).includes('.staging-') || (failRestore && String(from) === kept)) throw Object.assign(new Error(`EACCES: ${from}`), { code: 'EACCES' });
+        return rename(from, to);
+      });
+      syncBuiltinESMExports();
+      let message;
+      try {
+        pin.repairWorkflowSnapshot({ cwd, commit: commitId });
+      } catch (error) {
+        message = error.message;
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+      return {
+        store: readdirSync(store).map((name) => name.replace(commitId, '<commit>')),
+        canonicalIsTheSameCopy: existsSync(canonical) && lstatSync(canonical).ino === copy && isDeepStrictEqual(fileBytes(canonical), bytes),
+        errorNamesCanonical: message?.includes(canonical),
+        errorNamesKeptPath: message?.includes(kept),
+      };
+    } finally {
+      writable(store);
+    }
+  };
+
+  assert.deepStrictEqual({ installFails: attempt(false), installAndRestoreFail: attempt(true) }, {
+    installFails: { store: ['<commit>'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesKeptPath: false },
+    installAndRestoreFail: { store: ['<commit>.damaged-1'], canonicalIsTheSameCopy: false, errorNamesCanonical: true, errorNamesKeptPath: true },
+  });
 });
 
 test('ANTI-REGRESSION: the workflow snapshot refuses a symlink that resolves outside the pin and keeps one inside it', { skip: OFF_LINUX }, (t) => {
