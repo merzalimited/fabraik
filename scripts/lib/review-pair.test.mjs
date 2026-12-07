@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  antigravityArgs, antigravitySettings, buildAntigravityPrompt, buildPrompt, buildReviewDispatch, claudeArgs,
+  antigravityArgs, buildAntigravityPrompt, buildPrompt, buildReviewDispatch, claudeArgs,
   launcherSettings, launchArgs, parseReviewVerdict, seatSettings, validateAntigravityResult, validateClaudeResult, validateRelay,
 } from './review-pair.mjs';
 import * as nativeReview from './review-pair-native.mjs';
@@ -1665,6 +1665,124 @@ function installFakeAgy(fixture) {
   chmodSync(join(fixture.bin, 'agy'), 0o755);
 }
 
+const AGY_READ_COMMANDS = ['command(git diff)', 'command(git show)', 'command(git log)', 'command(git status)',
+  'command(git rev-parse)', 'command(git merge-base)', 'command(git ls-files)', 'command(git ls-tree)'];
+const AGY_FLAGS = ['--model', '--sandbox', '--disable-slash-commands', '--settings', '--output-format', '-p'];
+
+// new behaviour: a sandboxed git in a linked worktree needs the common directory, which lives outside the checkout.
+test('ANTI-REGRESSION: review pair lets the Antigravity supplemental in a linked worktree read only the common directory and keeps every denial', () => {
+  const fixture = makeFixture('agy-common-dir');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  const root = dirname(fixture.repo);
+  const git = (...args) => execFileSync('git', args, { cwd: fixture.repo, encoding: 'utf8', env: cleanEnv() });
+  git('init', '-q', '--separate-git-dir', join(root, 'store '));
+  const wt = join(root, 'wt');
+  git('worktree', 'add', '-q', '-b', 'job-1190', wt);
+  const result = runCommand({ ...fixture, repo: wt }, pairArgs(fixture, '--seats', 'supplemental'), { FAKE_SOLO: '1' });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const { args } = calls(fixture, 'supplemental');
+  assert.deepEqual(args.filter((arg) => arg.startsWith('-')), AGY_FLAGS);
+  assert.deepEqual(JSON.parse(args[args.indexOf('--settings') + 1]), { permissions: {
+    allow: [...AGY_READ_COMMANDS, `read_file(${longRealpath(join(root, 'store '))})`],
+    deny: ['write_file(*)', `read_file(${longRealpath(wt)}/.claude/worklog/job-1190-cross-review/a1/primary)`,
+      'mcp(*)', 'execute_url(*)', 'download_url(*)'],
+  } });
+});
+
+const FAKE_COMMON_GIT = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') {
+  if (process.env.FAKE_COMMON_HEX === undefined) process.exit(128);
+  process.stdout.write(Buffer.from(process.env.FAKE_COMMON_HEX, 'hex'));
+  process.exit(0);
+}
+process.exit(spawnSync(${JSON.stringify(realTool('git'))}, args, { stdio: 'inherit' }).status);
+`;
+
+// new behaviour, corrupt input: an unreadable or wildcard common directory must never become a read grant.
+test('review pair refuses to launch Antigravity when the common directory cannot be read or holds a wildcard', () => {
+  const fixture = makeFixture('agy-common-dir-refused');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  writeFileSync(join(fixture.bin, 'git'), FAKE_COMMON_GIT);
+  chmodSync(join(fixture.bin, 'git'), 0o755);
+  const root = dirname(fixture.repo);
+  const starDir = join(root, 'common*dir');
+  mkdirSync(starDir);
+  const cases = [
+    { attempt: 't2-fail', env: {}, cause: 'review-pair: the git common directory cannot be read for the Antigravity read-only rule' },
+    { attempt: 't2-star', env: { FAKE_COMMON_HEX: Buffer.from(starDir + '\n').toString('hex') },
+      cause: `review-pair: the git common directory ${longRealpath(starDir)} contains *, which an Antigravity read rule treats as a wildcard` },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { attempt, env, cause } of cases) {
+    const marks = join(root, `marks-${attempt}`);
+    mkdirSync(marks);
+    const result = runCommand({ ...fixture, marks }, ['--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
+      '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', ...env });
+    observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(cause),
+      launched: existsSync(join(marks, 'supplemental.call.json')),
+      attemptFolder: existsSync(join(dirname(fixture.out), attempt)) });
+    expected.push({ attempt, status: 1, cause: true, launched: false, attemptFolder: false });
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour, exact bytes: the grant is the directory git reports, decoded as UTF-8 with one line terminator removed.
+test('ANTI-REGRESSION: review pair grants Antigravity exactly the common directory git reports and refuses blank, relative or undecodable output', () => {
+  const fixture = makeFixture('agy-common-dir-exact');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  writeFileSync(join(fixture.bin, 'git'), FAKE_COMMON_GIT);
+  chmodSync(join(fixture.bin, 'git'), 0o755);
+  const root = dirname(fixture.repo);
+  const unreadable = 'review-pair: the git common directory cannot be read for the Antigravity read-only rule';
+  mkdirSync(join(root, 'bad�'));
+  mkdirSync(join(root, 'common\r'));
+  mkdirSync(join(root, 'common'));
+  const cases = [
+    { attempt: 'x-blank', bytes: Buffer.from('\n'), cause: unreadable },
+    { attempt: 'x-relative', bytes: Buffer.from('.\n'), cause: unreadable },
+    { attempt: 'x-undecodable', bytes: Buffer.concat([Buffer.from(join(root, 'bad')), Buffer.from([0xff]), Buffer.from('\n')]),
+      cause: unreadable },
+    { attempt: 'x-bom', bytes: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(join(root, 'common') + '\n')]),
+      cause: unreadable },
+    { attempt: 'x-carriage-return', bytes: Buffer.from(join(root, 'common\r') + '\n'),
+      allow: [...AGY_READ_COMMANDS, `read_file(${longRealpath(join(root, 'common\r'))})`] },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { attempt, bytes, cause, allow } of cases) {
+    const marks = join(root, `marks-${attempt}`);
+    mkdirSync(marks);
+    const result = runCommand({ ...fixture, marks }, ['--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
+      '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', FAKE_COMMON_HEX: bytes.toString('hex') });
+    const launched = existsSync(join(marks, 'supplemental.call.json'));
+    const { args } = launched ? JSON.parse(readFileSync(join(marks, 'supplemental.call.json'), 'utf8')) : { args: [] };
+    observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(unreadable), launched,
+      allow: launched ? JSON.parse(args[args.indexOf('--settings') + 1]).permissions.allow : null,
+      attemptFolder: existsSync(join(dirname(fixture.out), attempt)) });
+    expected.push({ attempt, status: cause ? 1 : 0, cause: Boolean(cause), launched: !cause, allow: allow ?? null,
+      attemptFolder: !cause });
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// existing behaviour: the lookup belongs to the Antigravity seat alone, so a run with none must not need it.
+test('review pair skips the common-directory lookup when no Antigravity seat runs', () => {
+  const fixture = makeFixture('agy-common-dir-skipped');
+  installFakeClaude(fixture);
+  writeFileSync(join(fixture.bin, 'git'), FAKE_COMMON_GIT);
+  chmodSync(join(fixture.bin, 'git'), 0o755);
+  const result = runCommand(fixture, pairArgs(fixture, '--writer', 'codex'));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(calls(fixture, 'primary').runtime, 'claude');
+  assert.equal(calls(fixture, 'supplemental').runtime, 'claude');
+});
+
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
@@ -1706,15 +1824,15 @@ function installFakeClaude(fixture) {
 }
 
 test('review pair: Antigravity args, enforced read-only settings, prompt and stream-json validation follow the review contract without a Codex receipt', () => {
-  const settings = antigravitySettings('/w/out/primary');
-  assert.ok(settings.permissions.deny.includes('write_file(*)'));
-  assert.ok(settings.permissions.deny.includes('read_file(/w/out/primary)'));
-  assert.ok(settings.permissions.allow.includes('command(git diff)'));
-  assert.deepEqual(antigravityArgs({ model: 'gemini-4-neon-high', prompt: 'review it', peerDir: '/w/out/primary' }), [
-    '--model', 'gemini-4-neon-high', '--sandbox', '--disable-slash-commands',
-    '--settings', JSON.stringify(settings),
+  const argv = antigravityArgs({ model: 'gemini-4-neon-high', prompt: 'review it', gitCommonDir: '/w/repo/.git', peerDir: '/w/out/primary' });
+  assert.deepEqual([...argv.slice(0, 5), ...argv.slice(6)], [
+    '--model', 'gemini-4-neon-high', '--sandbox', '--disable-slash-commands', '--settings',
     '--output-format', 'stream-json', '-p', 'review it',
   ]);
+  assert.deepEqual(JSON.parse(argv[5]), { permissions: {
+    allow: [...AGY_READ_COMMANDS, 'read_file(/w/repo/.git)'],
+    deny: ['write_file(*)', 'read_file(/w/out/primary)', 'mcp(*)', 'execute_url(*)', 'download_url(*)'],
+  } });
   assert.deepEqual(claudeArgs({ seat: 'reviewer', prompt: 'check it' }), [
     '-p', '--agent', 'reviewer', '--permission-mode', 'plan', '--output-format', 'json', 'check it',
   ]);
@@ -3622,7 +3740,10 @@ test('ANTI-REGRESSION: review pair sends the Claude fallback to agy only sandbox
     const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]);
     const peerReadDenials = settings.permissions.deny.filter((rule) => rule.startsWith('read_file('));
     settings.permissions.deny = settings.permissions.deny.filter((rule) => !rule.startsWith('read_file('));
-    assert.deepEqual(settings, antigravitySettings(), name);
+    assert.deepEqual(settings, { permissions: {
+      allow: [...AGY_READ_COMMANDS, `read_file(${longRealpath(join(fixture.repo, '.git'))})`],
+      deny: ['write_file(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)'],
+    } }, name);
     assert.equal(argv[argv.indexOf('--output-format') + 1], 'stream-json');
     assert.ok(call.prompt.includes('.claude/agents/reviewer.md'));
     assert.ok(call.prompt.includes('You are the primary reviewer (`reviewer`).'));
