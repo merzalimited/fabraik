@@ -12614,6 +12614,45 @@ test('ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still
   assert.deepEqual(failed, []);
 });
 
+// new behaviour
+test('ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const orphan = 't67';
+  const cases = [
+    { name: 'C1', options: { finished: true, lastTab: false }, kill: false },
+    { name: 'C2', options: {}, kill: true },
+  ];
+  const failed = [];
+  for (const { name, options, kill } of cases) {
+    const f = wakeSweepFixture(t, options);
+    const address = f.addressOf(card);
+    const pane = f.paneOf(card);
+    const proof = f.coordinates.bytes(card);
+    wakeChangeNative(f, (world) => {
+      world.records[orphan] = { address: orphan, name: 'Review', cwd: '/srv/elsewhere', parent: 't66', state: 'live',
+        created_ms: 1795089990000 };
+      world.listings.spaces.push({ ...space('s-else', 'elsewhere', [], null, '/srv/elsewhere'),
+        tabs: [{ id: 'tab-else', name: 'shell', terminals: [{ terminal: orphan, pane: 'p-else' }] }] });
+    });
+    const start = f.readNative();
+    try {
+      const { result, said, writes, trace, after } = wakeOutcome(f.effect());
+      assert.equal(result.status, 0, said);
+      assert.deepEqual(writes, [...kill ? [['hc', 'kill', address]] : [], wakeClose(pane), ['hc', 'rm', address]]);
+      assert.deepEqual(trace.filter(wakeGitEffect).map(({ command }) => [command[0], command[1], command.at(-1)]),
+        [['worktree', 'remove', f.checkout(card)], ['branch', '-d', 'job/5'], ['branch', '-D', 'job/5']]);
+      assert.deepEqual(f.targets(card), wakeAbsent);
+      assert.deepEqual(after.records[orphan], start.records[orphan]);
+      assert.equal(wakePane(after.listings, orphan, 'p-else'), true);
+      assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
+    } catch (error) {
+      failed.push(`${name}: ${/** @type {Error} */ (error).message}`);
+    }
+  }
+  assert.deepEqual(failed, []);
+});
+
 // existing behaviour: a missing ancestor of the coordinator that launched the job leaves the job's own lineage unreadable.
 test('ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
