@@ -478,6 +478,23 @@ Applicable security review, owner authorization and sign-off, required checks, s
 apply. `ANTI-REGRESSION: an evidenced Claude Code fallback for a Codex outage clears only the routine review hold`
 in `scripts/lib/merge-evidence.test.mjs` pins these bounds. This grants no other permission.
 
+Forty-seventh, on card #80 the owner approved that the Coordinator's root update advances local `main` past a pinned
+Claude Code job on Linux once that job is settled, where before any live job using the root's worktree or retained
+with a pin held the root. Settled means the job's recorded launch mark equals the canonical store copy of its workflow
+version and the environment of its live process names that copy, its version declares settled root advance, it has a
+registered worktree in the root's inventory, and every live process of the job runs inside that worktree. The job's own
+`<folder>-job-<card>-wait` terminal, a child of the settled job running `sleep`, no longer holds the root; a
+same-parent `-wait` terminal running other work still does. A Codex job, a label-only record and a job on macOS or
+Windows still hold, with the reason `settled root updates are verified only on Linux in this release` off Linux (owner
+decision on card #80, settlement platforms; follow-up cards #107 and #108). The Coordinator starts no fresh job while
+it reports an activation hold, an instruction rule that no code enforces. The root update still holds a contract
+change against every retained pinned version, a delivery record and a held delivery lock, and a failed fast-forward
+resets and restores nothing.
+`ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its own worktree`,
+`follow-main advances past a settled pinned Claude job` and
+`ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does`
+in `scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.
+
 Security note. `.claude/settings.json` lets `gh pr ready *`, `gh pr merge --auto --squash --delete-branch *` and
 `gh pr merge --squash --delete-branch --match-head-commit *` run with no permission prompt. Only the keep-list refusals
 of `scripts/lib/unsafe-git.mjs` bound them. In every session they refuse an `--admin` merge, even quoted or escaped, and a

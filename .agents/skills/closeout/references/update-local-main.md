@@ -24,11 +24,16 @@ independent cleanup or work selection.
    requesting the write. Check all other root holders and the activity of project jobs and holders of registered
    project job worktrees. A blocked runtime still uses the project. Defer if another task owns or uses `main`,
    actual use cannot be resolved, or observations conflict.
-   Before step 3 or 4, drain: where the commits this update brings change `.claude/settings.json` hooks,
-   `scripts/lib/workflow-pin.mjs` or the delivery-lane contract test, defer and report while a Herdr job
-   record of the repository, a `ready.json` reservation or a watcher record, live or retained, exists; a change to
-   the delivery-lane contract also defers on a retained receipt and goes to the owner. The pinned jobs this protects
-   are described under
+   Before step 3 or 4, drain. Compare fetched `main` with each retained Herdr job's pinned workflow version, and with
+   local `main` for a job record that has no pin, a Codex job record, a `ready.json` reservation or a watcher record.
+   Where a compared change touches `.claude/settings.json` hooks, `scripts/lib/workflow-pin.mjs` or the delivery-lane
+   contract test, defer and report the holder's own reason; a change to the delivery-lane contract also defers on a
+   retained receipt and goes to the owner. A job record whose workflow claim is damaged, or a comparison that cannot
+   be read, leaves the root untouched and reports why. A pinned Claude job on Linux whose live processes are all
+   inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a version
+   that declares settled root advance, is settled and holds nothing, and neither does its own `-wait` timer; any
+   other pinned job, a Codex job and every job off Linux holds, and the reason names what is missing. The pinned jobs
+   this protects are described under
    [the guard and capability activation procedure](../../shared-files/SKILL.md#guard-and-capability-activation).
    For the Coordinator, go to step 5 if `main` is checked out elsewhere or has no checkout.
 3. When `main` is checked out, corroborate a passive folder reference with native working-directory, open-file
@@ -56,8 +61,10 @@ independent cleanup or work selection.
    sessions alone. Immediately before the write, recheck exact ownership, activity, branch, tip, operation state
    and status.
 
-   For the Coordinator, where incoming commits carry a guard with the capability it bounds, report the
-   [activation hold](../../shared-files/SKILL.md#guard-and-capability-activation) and go to step 5.
+   For the Coordinator, run `sweep` first, under its own authorisation, with the verifier step 5 selects. Then apply
+   step 2's holds. Where incoming commits carry a guard with the capability it bounds, report the
+   [activation hold](../../shared-files/SKILL.md#guard-and-capability-activation) and go to step 5. While the
+   Coordinator reports an activation hold, it starts no fresh job; resumes and closeouts continue.
    With the preflight clear, use step 5 to select and verify a checkout at the recorded target before the write.
    Confirm that the verifier checkout provides the Coordinator command `follow-main` shown below. If the verifier
    evidence or the command is unavailable, report why, keep the root intact and finish step 5. Repeat the immediate-write recheck after
@@ -70,7 +77,9 @@ independent cleanup or work selection.
 
    A home coordinator updating the root of an enrolled project runs the home's
    `node scripts/coordinator.mjs follow-main --project <name> <recorded-local-main> <recorded-origin-main>` from the
-   home root, the home's verified root being the verifier; every recheck above is unchanged.
+   home root, the home's verified root being the verifier; every recheck above is unchanged. For a project's
+   incoming commits it runs the verified home code's `sweep --project <name>`, then step 2's holds and this step's
+   activation check for that project, then that `follow-main`. An activation hold found there is that project's.
 
    For the ordinary checked-out `main` update, follow
    [the separate guard and capability activation procedure](../../shared-files/SKILL.md#guard-and-capability-activation)
@@ -83,14 +92,15 @@ independent cleanup or work selection.
 5. After an update, verify local `main` equals the recorded target and, when a checkout was updated, that it
    remains clean. Use that refreshed checkout as the verifier. A Coordinator root confirmed eligible and already
    clean at the target serves as the verifier without a refresh. In other cases without a refreshed `main` checkout,
-   select a verifier at the recorded target for the Coordinator's step 3 call or for board operations. Reuse a
+   select a verifier at the recorded target for the Coordinator's `sweep` and step 3 call, selected before the
+   sweep runs, or for board operations. Reuse a
    verifier already selected this run or a usable existing isolated checkout first. Otherwise create a fresh
    verifier-only worktree without duplicating a job. If none is available, report board freshness unavailable and
    do not execute stale board operations. Require the selected verifier's `HEAD` to equal the recorded target
    and its checkout to be clean before running its code.
    During resume and a Coordinator root check, remove any verifier-only worktree this run created with
    `git worktree remove <path>` at the end of the same run, after its last use. This includes a worktree created
-   for the Coordinator's step 3 call even if the refreshed root becomes the verifier. During closeout, retain
+   for the Coordinator's `sweep` and step 3 call even if the refreshed root becomes the verifier. During closeout, retain
    that verifier until closeout step 5's job cleanup has finished, then remove it in the same run with
    `git worktree remove <path>`. A reused existing checkout is left alone. Report the old and new commits, or the
    precise preserved path, branch and reason. For the Coordinator, follow

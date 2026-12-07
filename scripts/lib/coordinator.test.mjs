@@ -2477,7 +2477,8 @@ const fixtureHolders = (pid) => ({ code: 0, stdout: JSON.stringify({ holders: [{
  * Runs follow-main once over a real repository whose main is the pinned commit of card 5's live Claude job t5, working
  * in its registered worktree, and whose origin/main is one non-contract commit ahead. Each option breaks one settled
  * condition: `marker` is the marker file's text, null for none or 'symlink' for a link to a valid copy; `worktree`
- * 'none' registers no worktree, 'other-card' registers only card 9's, where the job then works; `processesAt` 'root'
+ * 'none' registers no worktree, 'other-card' registers only card 9's, where the job then works, 'both' registers card 5's
+ * and card 9's, where the job works; `processesAt` 'root'
  * puts the job's processes at the root; `record` 'label-only' keeps a restored shell's argv; `mark` 'outside' names a
  * copy of the snapshot outside the store in both the argv mark and the process environment; `environ` 'other-root'
  * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
@@ -2485,7 +2486,7 @@ const fixtureHolders = (pid) => ({ code: 0, stdout: JSON.stringify({ holders: [{
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
  * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card', processesAt?: 'worktree' | 'root', record?: 'launched' | 'label-only', mark?: 'store' | 'outside', environ?: 'mark' | 'other-root', wait?: 'timer' | 'work', home?: boolean }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root', record?: 'launched' | 'label-only', mark?: 'store' | 'outside', environ?: 'mark' | 'other-root', wait?: 'timer' | 'work', home?: boolean }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
   processesAt = 'worktree', record = 'launched', mark = 'store', environ = 'mark', wait, home = false } = {}) {
@@ -2514,7 +2515,9 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   });
   const checkout = join(scratch, 'job-5');
   if (worktree !== 'none') pinGit(root, 'worktree', 'add', '-b', worktree === 'other-card' ? 'job/9' : 'job/5', checkout, localOid);
-  const processDir = processesAt === 'root' || worktree === 'none' ? root : checkout;
+  const otherCheckout = join(scratch, 'job-9');
+  if (worktree === 'both') pinGit(root, 'worktree', 'add', '-b', 'job/9', otherCheckout, localOid);
+  const processDir = processesAt === 'root' || worktree === 'none' ? root : worktree === 'both' ? otherCheckout : checkout;
   let markRoot = pinnedRoot(root, pin);
   if (mark === 'outside') {
     markRoot = join(scratch, 'copy', pin);
@@ -2595,6 +2598,7 @@ test('ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its
     noMarker: { marker: null },
     codex: { runtime: 'codex' },
     unregisteredWorktree: { worktree: 'other-card' },
+    otherCardsWorktree: { worktree: 'both' },
     labelOnlyRestoredShell: { record: 'label-only' },
     markOutsideStore: { mark: 'outside' },
     environNamesAnotherRoot: { environ: 'other-root' },
@@ -2617,6 +2621,7 @@ test('ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its
     noMarker: held('its workflow version predates settled root updates'),
     codex: held('Codex jobs hold the root in this release'),
     unregisteredWorktree: held('not yet settled in its worktree'),
+    otherCardsWorktree: held('not yet settled in its worktree'),
     labelOnlyRestoredShell: held('its live process is not bound to its recorded workflow version'),
     markOutsideStore: held('its live process is not bound to its recorded workflow version'),
     environNamesAnotherRoot: held('its live process is not bound to its recorded workflow version'),

@@ -75,7 +75,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "52bfbb721ea0f7d968f808e151bc28ae46501f66084db7ff5ebe5ab224b06d19"
+      "sha256": "41bf000eca12f25fa40d096c309d2e13ead108639df2c8b68c0476f08c18c359"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -259,7 +259,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "00e8458d57e80b86dfa6058bb9b4335ba137e94aea4f617d6b70312c4d457795"
+      "sha256": "440c4f5037a565208803e56845fcd6e8fae40aaa6e38e3dd184030e42a9f4cd3"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -267,7 +267,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "fadea09a57f5fc834425580d19e9fa6fa570a8a7f9f626ee3ac94b002b4e9113"
+      "sha256": "6e8d142077f1a44273012483269139a1ff190cfe69a5c92119a731fd7f78e2d2"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -703,7 +703,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "52bfbb721ea0f7d968f808e151bc28ae46501f66084db7ff5ebe5ab224b06d19"
+      "sha256": "41bf000eca12f25fa40d096c309d2e13ead108639df2c8b68c0476f08c18c359"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -887,7 +887,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "00e8458d57e80b86dfa6058bb9b4335ba137e94aea4f617d6b70312c4d457795"
+      "sha256": "440c4f5037a565208803e56845fcd6e8fae40aaa6e38e3dd184030e42a9f4cd3"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -895,7 +895,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "fadea09a57f5fc834425580d19e9fa6fa570a8a7f9f626ee3ac94b002b4e9113"
+      "sha256": "6e8d142077f1a44273012483269139a1ff190cfe69a5c92119a731fd7f78e2d2"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1529,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "c240b3b1984240192a42b1bf5c4a2a0c02afcb9db4e77b1f44693cd2f7aa1a46"
+      "sha256": "9b9db646449e3c972a0bc22bf41c767327433ca03ca1a6effa71987a85b457f2"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
