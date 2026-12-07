@@ -7470,6 +7470,33 @@ test('ANTI-REGRESSION: delivery routes check drift before the lease', async (t) 
   }, [...a.output, '---', ...b.output].join('\n'));
 });
 
+// existing behaviour: the pin is checked against the job's own commit, so a root that moved past a non-contract merge still passes
+test('a settled job passes its pinned delivery check after root advanced past a non-contract merge, and a contract change still refuses it', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = pinnedDeliveryWorld(t);
+  const contract = 'scripts/lib/workflow-pin.mjs';
+  // Runs the readiness route to its first wait, ticked past its deadline, or to the refusal.
+  const readiness = async (job) => {
+    const operation = job.go(READY, world.pinned(job));
+    await world.observed(() => operation.done || world.sleeping(job));
+    if (!operation.done) world.tick(1_000);
+    const status = await operation.result;
+    const line = job.output.at(-1);
+    return { status, reason: line?.startsWith('Delivery stopped: ') && line.includes(contract) ? 'the drift reason' : line };
+  };
+
+  advanceMain(world.repository, 'M2');
+  const advanced = await readiness(world.job(17));
+  writeFileSync(join(world.repository, contract), '// moved on\n');
+  pinGit(world.repository, 'commit', '-am', 'Contract change');
+  const changed = await readiness(world.job(18));
+
+  assert.deepStrictEqual({ advanced, changed }, {
+    advanced: { status: 75, reason: 'Waiting for delivery readiness.' },
+    changed: { status: 1, reason: 'the drift reason' },
+  });
+});
+
 // The labels of the `steps` that `text` names in order, stopping at the first it does not name after the one before.
 function namedInOrder(text, steps) {
   const named = [];
@@ -7884,6 +7911,136 @@ test('coordinator command advances only the clean idle project root', (t) => {
   assert.equal(advanced.fetched, fetchedOid);
   assert.equal(refused.changes, '');
   assert.equal(advanced.changes, '');
+});
+
+// existing behaviour: a forwarder's launch folder is the coordinating root, outside every registered job worktree, so it never holds main
+test('a forward-ready forwarder at the coordinating root does not hold main, and a command in a registered job worktree does', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = workflowRepository(t);
+  pinGit(root, 'config', 'core.autocrlf', 'false');
+  const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  const fetchedOid = advanceMain(root, 'M2');
+  pinGit(root, 'reset', '--hard', localOid);
+  const worktree = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-follow-job-')));
+  t.after(() => rmSync(worktree, { recursive: true, force: true }));
+  pinGit(root, 'worktree', 'add', '-b', 'job/9', worktree);
+  const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
+  const socket = '/tmp/fixture-herdr.sock';
+  const holderPid = 80;
+  const callerPid = 101;
+  const created = Date.parse('2026-11-27T10:00:00Z');
+  const pidFor = (address) => 1000 + 2 * Number(address.slice(1));
+  job.details.t1 = { ...job.details.t0, address: 't1', pid: pidFor('t1'), created_ms: created };
+  job.coordinatorAddresses = ['t1'];
+  job.terminals.push({ address: 't1', cwd: root, state: 'live' });
+  /** @type {Map<number, { address: string, cwd: string, foregroundPid: number, terminalArgv?: string[], executable?: string }>} */
+  const natives = new Map([[pidFor('t1'), { address: 't1', cwd: root, foregroundPid: pidFor('t1'), terminalArgv: ['/bin/bash', '-i'], executable: '/bin/bash' }]]);
+  // A live terminal `address` whose foreground command runs in `cwd`, as Herdr records `detail`.
+  const addTerminal = (address, cwd, detail) => {
+    job.terminals.push({ address, cwd, state: 'live' });
+    job.details[address] = { ...detail, address, cwd, pid: pidFor(address), created_ms: created, foreground: { ...detail.foreground, pid: pidFor(address) + 1, cwd } };
+    natives.set(pidFor(address), { address, cwd, foregroundPid: pidFor(address) + 1 });
+  };
+  const processes = () => [
+    { pid: holderPid, parent: 1, group: holderPid, fg: -1, tty: '?', session: holderPid, device: 0, tick: 100, time: '09:59:59' },
+    { pid: callerPid, parent: pidFor('t1'), group: callerPid, fg: -1, tty: '?', session: callerPid, device: 0, tick: 300, time: '10:00:01' },
+    ...[...natives].flatMap(([pid, { foregroundPid }]) => {
+      const terminal = { pid, parent: holderPid, group: pid, fg: foregroundPid, tty: `pts/${pid}`, session: pid, device: 34816 + pid, tick: 200, time: '10:00:00' };
+      return foregroundPid === pid ? [terminal] : [terminal, { ...terminal, pid: foregroundPid, parent: pid, group: foregroundPid, tick: 300, time: '10:00:01' }];
+    }),
+  ];
+  const manualProcessOps = {
+    socket, callerPid,
+    run(tool, argv) {
+      if (tool !== 'ps') throw new Error('unexpected native process tool');
+      const scoped = argv[0] === '-ww' && argv[1] === '-p';
+      const requested = new Set(scoped ? argv[2].split(',').map(Number) : []);
+      const stdout = processes().filter(({ pid }) => !scoped || requested.has(pid)).map(({ pid, parent, group, fg, tty, time }) =>
+        `${pid} ${parent} ${group} ${fg} ${tty} Fri Nov 27 ${time} 2026\n`).join('');
+      return { status: 0, stdout, stderr: '' };
+    },
+    openProcess(pid) {
+      const row = processes().find((entry) => entry.pid === pid);
+      if (!row) throw new Error('unexpected native process');
+      return {
+        readFile(field) {
+          if (field === 'stat') return Buffer.from(`${pid} (command) ${['S', row.parent, row.group, row.session, row.device, row.fg, ...Array(13).fill(0), row.tick].join(' ')}\n`);
+          const terminal = natives.get(pid);
+          if (field === 'environ' && terminal) return Buffer.from(`HC_TERMINAL_ID=${terminal.address}\0HC_TERMINAL_SOCKET=${socket}\0`);
+          if (field === 'cmdline' && terminal?.terminalArgv) return Buffer.from(`${terminal.terminalArgv.join('\0')}\0`);
+          throw new Error('unexpected scoped process file read');
+        },
+        readLink(field) {
+          const terminal = [...natives.values()].find(({ foregroundPid }) => foregroundPid === pid);
+          if (field === 'cwd' && terminal) return terminal.cwd;
+          if (field === 'exe' && terminal?.executable) return terminal.executable;
+          throw new Error('unexpected scoped process link');
+        },
+        close() {},
+      };
+    },
+  };
+  const hc = async (args) => args.join(' ') === 'server status --json'
+    ? { code: 0, stdout: JSON.stringify({ holders: [{ pid: holderPid, instance: 'fixture-holder', current: true }] }), stderr: '' }
+    : job.hc(args);
+  const followMain = Reflect.get(coordinator, 'followMain');
+  const observe = async () => {
+    const lines = [];
+    const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    const code = await followMain({ root, herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), git, print: (line) => lines.push(line),
+      platform: 'linux', localOid, fetchedOid, manualProcessOps });
+    return { code, report: lines.join('\n'), main: pinGit(root, 'rev-parse', 'refs/heads/main') };
+  };
+
+  const watch = ['forward-watch', '--coordinator', 't1', '--space', 'spproject1'];
+  addTerminal('t7', root, forwardWatcherRecord('t7', 't1', root, 'spproject1', watch));
+  const forwarder = await observe();
+  pinGit(root, 'reset', '--hard', localOid);
+  addTerminal('t8', worktree, liveRecord({ status: { state: 'working' } }));
+  const command = await observe();
+  assert.deepStrictEqual({
+    forwarder: { code: forwarder.code, advanced: forwarder.main === fetchedOid, reported: ROOT_ADVANCED.test(forwarder.report) },
+    command: { code: command.code, advanced: command.main === fetchedOid, holder: /\bterminal t8\b/.test(command.report) },
+  }, {
+    forwarder: { code: 0, advanced: true, reported: true },
+    command: { code: 7, advanced: false, holder: true },
+  }, `${forwarder.report}\n${command.report}`);
+});
+
+// existing behaviour: a routine change under src/ leaves the installed contracts equal, so a retained contract-equal job record does not hold the root
+test('follow-main advances a self-hosting root past a routine src change while a contract-equal job is retained', (t) => {
+  if (NO_EXTENSIONLESS_FAKES) return t.skip(NO_EXTENSIONLESS_FAKES);
+  const jobCwd = '/job';
+  const retained = { ...liveRecord({ state: 'finished' }), address: 't5', cwd: jobCwd, labels: { 'fabraik.role': 'job', 'fabraik.space': 'spproject1' } };
+  const { root, run } = wireFixture(t, {
+    listing: (name, folder) => ({ spaces: [withCoordinator(space('spproject1', name, [], null, folder))] }),
+    hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS,
+      'ls:--label:fabraik.role=job:--label:fabraik.space=spproject1:--all:--json': JSON.stringify({ terminals: [{ address: 't5', state: 'finished', cwd: jobCwd }] }),
+      'get:t5:--json': JSON.stringify(retained) },
+  });
+  const commit = (message, files) => {
+    for (const [path, text] of files) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    pinGit(root, 'add', '.');
+    pinGit(root, 'commit', '-m', message);
+    return pinGit(root, 'rev-parse', 'refs/heads/main');
+  };
+  // The root installs each shared contract from its own src/ copy.
+  const contracts = ['.claude/settings.json', 'scripts/lib/workflow-pin.mjs', LANE_CONTRACT];
+  const text = (path) => (path === '.claude/settings.json' ? '{"hooks":{}}\n' : `// ${path}\n`);
+  const localOid = commit('Self-hosting root', [...contracts.flatMap((path) => [[path, text(path)], [`src/${path}`, text(path)]]),
+    ['src/scripts/lib/routine.mjs', '// before\n']]);
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', localOid);
+  const fetchedOid = commit('Routine src change', [['src/scripts/lib/routine.mjs', '// after\n']]);
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetchedOid);
+  pinGit(root, 'reset', '--hard', localOid);
+  const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
+  const report = followed.stdout + followed.stderr;
+  assert.equal(followed.status, 0, report);
+  assertRootFollowReport(report, ROOT_ADVANCED);
+  assert.equal(pinGit(root, 'rev-parse', 'refs/heads/main'), fetchedOid, report);
 });
 
 test('ANTI-REGRESSION: waking the coordinator makes no tracker request', (t) => {
