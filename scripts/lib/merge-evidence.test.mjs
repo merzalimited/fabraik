@@ -494,7 +494,7 @@ test('ANTI-REGRESSION: an evidenced Claude Code fallback for a Codex outage clea
     ['R9 owner-skip sign-off with formatting-only evidence', edit(ownerSkip, evidence, '<br>'), edit(ownerSkip, evidence, '<br>'), greptileOnSettings, ['check', 'sign-off']],
     ['R10 a zero-width character in the evidence', edit(fallback, evidence, 'Codex\u200B reported'), undefined, {}, ['check']],
     ['R10 a control character in the evidence', edit(fallback, evidence, 'Codex\u0007 reported'), undefined, {}, ['check']],
-    ['R10 a bidirectional format character in the evidence', edit(fallback, evidence, 'Codex\u202E reported'), undefined, {}, ['check']],
+    ['R10 a Unicode line separator in the evidence', edit(fallback, evidence, 'Codex\u2028 reported'), undefined, {}, ['check']],
     ['R11 a comment inside the saved declaration', commentSplit(fallback), undefined, {}, ['check']],
     ['R12 a comment inside the published sign-off declaration', greptileOff, commentSplit(greptileOff), greptileOffSettings, ['check', 'sign-off']],
     ['R13 a second copy inside the findings', `${fallback}\n${edit(findings, explanation, declaration)}\n`, undefined, {}, ['check']],
