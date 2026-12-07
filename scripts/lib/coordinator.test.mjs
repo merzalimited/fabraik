@@ -8154,6 +8154,82 @@ test('follow-main advances a self-hosting root past a routine src change while a
   assert.equal(pinGit(root, 'rev-parse', 'refs/heads/main'), fetchedOid, report);
 });
 
+// new behaviour: a retained job's pin is compared with fetched main object by object, and a contract object that cannot be
+// read as a regular blob makes the comparison fail rather than count as unchanged
+test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects with fetched main", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const followMain = Reflect.get(coordinator, 'followMain');
+  const gitWith = (root, input, ...args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', input }).trim();
+  // Commits `files` on main and returns the new commit.
+  const commit = (root, message, files) => {
+    for (const [path, text] of files) writeFileSync(join(root, path), text);
+    pinGit(root, 'commit', '-am', message);
+    return pinGit(root, 'rev-parse', 'refs/heads/main');
+  };
+  // The tree `tree` with the entry at `path` replaced by `entry` ('<mode> <type> <object>'); mktree --missing writes it
+  // whether or not the object exists.
+  const withEntry = (root, tree, path, entry) => {
+    const [name, ...rest] = path.split('/');
+    const lines = pinGit(root, 'ls-tree', tree).split('\n');
+    const current = lines.find((line) => line.endsWith(`\t${name}`)) ?? '';
+    const replaced = rest.length ? `040000 tree ${withEntry(root, current.split(/\s/)[2], rest.join('/'), entry)}` : entry;
+    return gitWith(root, [...lines.filter((line) => line !== current), `${replaced}\t${name}`].join('\n') + '\n', 'mktree', '--missing');
+  };
+  // A commit on `parent` whose tree is the parent's with `path` replaced by `entry`.
+  const commitEntry = (root, parent, path, entry) =>
+    pinGit(root, 'commit-tree', withEntry(root, `${parent}^{tree}`, path, entry), '-p', parent, '-m', `replace ${path}`);
+  const PIN = 'scripts/lib/workflow-pin.mjs';
+  const SETTINGS = '.claude/settings.json';
+  // Each row returns the retained job's pinned commit and fetched main, whose parent is local main.
+  const rows = {
+    olderPinContractChangedBeforeLocal: (root, m1) => {
+      commit(root, 'Contract change before local', [[PIN, '// pin v2\n']]);
+      return { pin: m1, fetched: commit(root, 'Routine change', [['notes.txt', 'M3\n']]) };
+    },
+    crlfOnlyBlobChange: (root, m1) => ({ pin: m1, fetched: commit(root, 'CRLF only', [[PIN, '// pin\r\n']]) }),
+    unreadablePinCommit: (root) => ({ pin: 'deadbeef'.repeat(5), fetched: commit(root, 'Routine change', [['notes.txt', 'M2\n']]) }),
+    missingBlobBehindReadableTree: (root, m1) => ({ pin: m1, fetched: commitEntry(root, m1, PIN, `100644 blob ${'deadbeef'.repeat(5)}`) }),
+    treeAtBlobMode: (root, m1) => {
+      // mktree refuses a type it can see, so the entry names the tree before the tree is written.
+      const tree = Buffer.concat([Buffer.from('100644 notes.txt\0'), Buffer.from(pinGit(root, 'rev-parse', `${m1}:notes.txt`), 'hex')]);
+      const fetched = commitEntry(root, m1, PIN, `100644 blob ${gitWith(root, tree, 'hash-object', '-t', 'tree', '--stdin')}`);
+      gitWith(root, tree, 'hash-object', '-w', '-t', 'tree', '--stdin');
+      return { pin: m1, fetched };
+    },
+    settingsSymlinkToBraces: (root, m1) => ({ pin: m1, fetched: commitEntry(root, m1, SETTINGS, `120000 blob ${gitWith(root, '{}', 'hash-object', '-w', '--stdin')}`) }),
+    nonHooksSettingsChange: (root, m1) => ({ pin: m1, fetched: commit(root, 'Settings', [[SETTINGS, '{"hooks":{},"model":"opus"}\n']]) }),
+    hooksChange: (root, m1) => ({ pin: m1, fetched: commit(root, 'Hooks', [[SETTINGS, '{"hooks":{"Stop":[]}}\n']]) }),
+  };
+  const reports = [];
+  const codes = {};
+  for (const [row, build] of Object.entries(rows)) {
+    const root = workflowRepository(t);
+    pinGit(root, 'config', 'core.autocrlf', 'false');
+    const m1 = pinGit(root, 'rev-parse', 'refs/heads/main');
+    const { pin, fetched } = build(root, m1);
+    const localOid = pinGit(root, 'rev-parse', `${fetched}^`);
+    pinGit(root, 'reset', '--hard', localOid);
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetched);
+    const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
+    addKept(job, 't5', 5, 'finished', workflowLabels(pin));
+    const lines = [];
+    const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    codes[row] = await followMain({ root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git,
+      print: (line) => lines.push(line), platform: 'linux', localOid, fetchedOid: fetched });
+    reports.push(`${row}: ${lines.join(' ')}`);
+  }
+  assert.deepStrictEqual(codes, {
+    olderPinContractChangedBeforeLocal: 7,
+    crlfOnlyBlobChange: 7,
+    unreadablePinCommit: 1,
+    missingBlobBehindReadableTree: 1,
+    treeAtBlobMode: 1,
+    settingsSymlinkToBraces: 1,
+    nonHooksSettingsChange: 0,
+    hooksChange: 7,
+  }, reports.join('\n'));
+});
+
 test('ANTI-REGRESSION: waking the coordinator makes no tracker request', (t) => {
   if (NO_EXTENSIONLESS_FAKES) return t.skip(NO_EXTENSIONLESS_FAKES);
   const { calls, run } = wireFixture(t, { listing: (name, root) => ({ spaces: [{ ...space('spproject1', name, [], null, root), tabs: [{ id: 'tbc', name: 'Coordinator', terminals: [{ terminal: 't9' }] }] }] }),
