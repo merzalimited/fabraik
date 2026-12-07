@@ -1321,6 +1321,7 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
     ['object', { launchedAt: { toString: 1 }, exitedAt: { toString: 1 } }],
     // Date.parse rolls November 31 over to December 1, so a bound that does not round-trip is not a real date.
     ['calendar-invalid', { launchedAt: '2026-11-31T10:00:00.000Z', exitedAt: '2026-11-31T10:00:05.000Z' }],
+    ['out-of-range', { launchedAt: '2026-13-01T00:00:00.000Z', exitedAt: '2026-13-01T00:00:05.000Z' }],
   ])) {
     await t.test(`rejects a direct-exec outcome with ${label} launch bounds and still credits the valid seat`, () => {
       acceptedDirectSupplemental();
