@@ -8341,6 +8341,74 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
   }, reports.join('\n'));
 });
 
+// new behaviour: while a delivery reservation, watcher record or retained receipt remains, a root update that changes a
+// shared contract is held; a receipt holds only a lane-contract change, and the hold sends it to the owner
+test('ANTI-REGRESSION: follow-main holds a contract change while a delivery record or receipt remains', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const followMain = Reflect.get(coordinator, 'followMain');
+  const contractChange = {
+    pin: ['scripts/lib/workflow-pin.mjs', '// pin v2\n'],
+    lane: [LANE_CONTRACT, '// lane v2\n'],
+    hooks: ['.claude/settings.json', '{"hooks":{"Stop":[]}}\n'],
+  };
+  // A private record at `path`, in folders only the account can enter, as the delivery lane keeps them.
+  const placeRecord = (path, value) => {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, JSON.stringify(value), { mode: 0o600 });
+  };
+  const placeReceipt = (world) => placeRecord(world.durable, { base: 'main', branch: 'job/17', card: 17, head: OID,
+    holder: { pid: process.pid, start: '1' }, pr: 17, repo: DELIVERY_REPO, repositoryId: DELIVERY_ID,
+    watchDigest: createHash('sha256').update(world.watchStateDir).digest('hex') });
+  // Each row names the contract its fetched commit changes and places what the delivery lane still holds.
+  const rows = {
+    readyWithNoHerdrRecord: { change: contractChange.pin, place: (world) => placeRecord(join(world.lockRoot, DELIVERY_LOCK_LEAF, 'ready.json'), {}) },
+    watcherRecord: { change: contractChange.pin,
+      place: (world) => placeRecord(world.watchFile, { ...replacementRecord(), launcher: null, forwarder: null, hookId: null }) },
+    laneContractWithReceipt: { change: contractChange.lane, place: placeReceipt },
+    hooksOnlyWithReceipt: { change: contractChange.hooks, place: placeReceipt },
+    allCleared: { change: contractChange.lane, place: () => {} },
+  };
+  const reports = [];
+  const observed = {};
+  for (const [row, { change: [path, text], place }] of Object.entries(rows)) {
+    const root = workflowRepository(t);
+    pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+    const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+    writeFileSync(join(root, path), text);
+    pinGit(root, 'commit', '-am', `Change ${path}`);
+    const fetchedOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetchedOid);
+    pinGit(root, 'reset', '--hard', localOid);
+    const world = deliveryWorld(t);
+    place(world);
+    const receiptBefore = existsSync(world.durable) ? readFileSync(world.durable, 'utf8') : undefined;
+    const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
+    const lines = [];
+    const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    const gh = (args) => {
+      assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', DELIVERY_ORIGIN]);
+      return JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } });
+    };
+    const delivery = { gh,
+      deliveryState: { platform: 'linux', accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } };
+    const code = await followMain({ root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git, ...delivery,
+      print: (line) => lines.push(line), platform: 'linux', localOid, fetchedOid });
+    const report = lines.join(' ');
+    reports.push(`${row}: ${report}`);
+    if (row === 'laneContractWithReceipt') observed[row] = { code, ownerRoute: /\bowner\b/i.test(report) };
+    else if (row === 'hooksOnlyWithReceipt') {
+      observed[row] = { code, receipt: existsSync(world.durable) && readFileSync(world.durable, 'utf8') === receiptBefore ? 'kept' : 'changed' };
+    } else observed[row] = code;
+  }
+  assert.deepStrictEqual(observed, {
+    readyWithNoHerdrRecord: 7,
+    watcherRecord: 7,
+    laneContractWithReceipt: { code: 7, ownerRoute: true },
+    hooksOnlyWithReceipt: { code: 0, receipt: 'kept' },
+    allCleared: 0,
+  }, reports.join('\n'));
+});
+
 test('ANTI-REGRESSION: waking the coordinator makes no tracker request', (t) => {
   if (NO_EXTENSIONLESS_FAKES) return t.skip(NO_EXTENSIONLESS_FAKES);
   const { calls, run } = wireFixture(t, { listing: (name, root) => ({ spaces: [{ ...space('spproject1', name, [], null, root), tabs: [{ id: 'tbc', name: 'Coordinator', terminals: [{ terminal: 't9' }] }] }] }),
