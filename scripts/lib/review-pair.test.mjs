@@ -1690,45 +1690,6 @@ test('ANTI-REGRESSION: review pair lets the Antigravity supplemental in a linked
   } });
 });
 
-// new behaviour, corrupt input: an unreadable or wildcard common directory must never become a read grant.
-test('review pair refuses to launch Antigravity when the common directory cannot be read or holds a wildcard', () => {
-  const fixture = makeFixture('agy-common-dir-refused');
-  enableAntigravity(fixture);
-  installFakeAgy(fixture);
-  writeFileSync(join(fixture.bin, 'git'), `#!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2);
-if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') {
-  if (process.env.FAKE_COMMON_DIR === 'fail') process.exit(128);
-  process.stdout.write(process.env.FAKE_COMMON_DIR + '\\n');
-  process.exit(0);
-}
-process.exit(spawnSync(${JSON.stringify(realTool('git'))}, args, { stdio: 'inherit' }).status);
-`);
-  chmodSync(join(fixture.bin, 'git'), 0o755);
-  const root = dirname(fixture.repo);
-  const starDir = join(root, 'common*dir');
-  mkdirSync(starDir);
-  const cases = [
-    { attempt: 't2-fail', commonDir: 'fail', cause: 'review-pair: the git common directory cannot be read for the Antigravity read-only rule' },
-    { attempt: 't2-star', commonDir: starDir,
-      cause: `review-pair: the git common directory ${longRealpath(starDir)} contains *, which an Antigravity read rule treats as a wildcard` },
-  ];
-  const observed = [];
-  const expected = [];
-  for (const { attempt, commonDir, cause } of cases) {
-    const marks = join(root, `marks-${attempt}`);
-    mkdirSync(marks);
-    const result = runCommand({ ...fixture, marks }, ['--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
-      '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', FAKE_COMMON_DIR: commonDir });
-    observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(cause),
-      launched: existsSync(join(marks, 'supplemental.call.json')),
-      attemptFolder: existsSync(join(dirname(fixture.out), attempt)) });
-    expected.push({ attempt, status: 1, cause: true, launched: false, attemptFolder: false });
-  }
-  assert.deepEqual(observed, expected);
-});
-
 const FAKE_COMMON_GIT = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
@@ -1739,6 +1700,36 @@ if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') {
 }
 process.exit(spawnSync(${JSON.stringify(realTool('git'))}, args, { stdio: 'inherit' }).status);
 `;
+
+// new behaviour, corrupt input: an unreadable or wildcard common directory must never become a read grant.
+test('review pair refuses to launch Antigravity when the common directory cannot be read or holds a wildcard', () => {
+  const fixture = makeFixture('agy-common-dir-refused');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  writeFileSync(join(fixture.bin, 'git'), FAKE_COMMON_GIT);
+  chmodSync(join(fixture.bin, 'git'), 0o755);
+  const root = dirname(fixture.repo);
+  const starDir = join(root, 'common*dir');
+  mkdirSync(starDir);
+  const cases = [
+    { attempt: 't2-fail', env: {}, cause: 'review-pair: the git common directory cannot be read for the Antigravity read-only rule' },
+    { attempt: 't2-star', env: { FAKE_COMMON_HEX: Buffer.from(starDir + '\n').toString('hex') },
+      cause: `review-pair: the git common directory ${longRealpath(starDir)} contains *, which an Antigravity read rule treats as a wildcard` },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { attempt, env, cause } of cases) {
+    const marks = join(root, `marks-${attempt}`);
+    mkdirSync(marks);
+    const result = runCommand({ ...fixture, marks }, ['--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
+      '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', ...env });
+    observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(cause),
+      launched: existsSync(join(marks, 'supplemental.call.json')),
+      attemptFolder: existsSync(join(dirname(fixture.out), attempt)) });
+    expected.push({ attempt, status: 1, cause: true, launched: false, attemptFolder: false });
+  }
+  assert.deepEqual(observed, expected);
+});
 
 // new behaviour, exact bytes: the grant is the directory git reports, decoded as UTF-8 with one line terminator removed.
 test('ANTI-REGRESSION: review pair grants Antigravity exactly the common directory git reports and refuses blank, relative or undecodable output', () => {
@@ -1756,6 +1747,8 @@ test('ANTI-REGRESSION: review pair grants Antigravity exactly the common directo
     { attempt: 'x-blank', bytes: Buffer.from('\n'), cause: unreadable },
     { attempt: 'x-relative', bytes: Buffer.from('.\n'), cause: unreadable },
     { attempt: 'x-undecodable', bytes: Buffer.concat([Buffer.from(join(root, 'bad')), Buffer.from([0xff]), Buffer.from('\n')]),
+      cause: unreadable },
+    { attempt: 'x-bom', bytes: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(join(root, 'common') + '\n')]),
       cause: unreadable },
     { attempt: 'x-carriage-return', bytes: Buffer.from(join(root, 'common\r') + '\n'),
       allow: [...AGY_READ_COMMANDS, `read_file(${longRealpath(join(root, 'common\r'))})`] },
