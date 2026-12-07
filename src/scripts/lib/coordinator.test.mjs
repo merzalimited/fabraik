@@ -12548,12 +12548,12 @@ test('ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without 
     });
     const start = f.readNative();
     const observed = wakeOutcome(f.effect());
-    const { result, said, writes, trace, after } = observed;
-    const gitEffects = trace.filter(wakeGitEffect);
     if (reason) {
       held(observed, start, reason);
       continue;
     }
+    const { result, said, writes, trace, after } = observed;
+    const gitEffects = trace.filter(wakeGitEffect);
     assert.equal(result.status, 0, said);
     assert.deepEqual(writes, [['hc', 'kill', address], wakeClose(pane), ['hc', 'rm', address]]);
     assert.deepEqual(gitEffects.map(({ command }) => [command[0], command[1], command.at(-1)]),
@@ -12587,6 +12587,10 @@ test('ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still
     { name: 'H6', records: (f) => [orphan({ state: 'finished', parent: f.addressOf(card) }), child],
       elsewhere: [['t68', 'p-else']], reason: /native descendant t68 is live or unreadable/ },
     { name: 'H7', records: () => [orphan({ parent: 't5 unknown' })], elsewhere: [['t67', 'p-else']], reason: unreadable },
+    { name: 'H8', records: (f) => [orphan({ parent: [f.addressOf(card)] })], elsewhere: [['t67', 'p-else']],
+      reason: unreadable },
+    { name: 'H9', records: (f) => [orphan({ cwd: `${f.root}/docs-site` })], elsewhere: [['t67', 'p-else']],
+      reason: unreadable },
   ];
   const placed = (entries) => entries.map(([terminal, pane]) => ({ terminal, pane }));
   const failed = [];

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { herdrCommand, jobTerminalListing, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
@@ -234,6 +234,9 @@ function requireNoLiveDescendants({ terminals, placements, project }, { terminal
   const records = new Map(terminals.map((row) => [row.address, row]));
   // Wake mode refuses duplicate placement addresses, so each address has at most one space.
   const spaceOf = new Map(placements.map(({ address: placed, space }) => [placed, space]));
+  // An unreadable working folder could be one of the project's own.
+  const ownFolder = (folder) => typeof folder !== 'string'
+    || [root, worktree.path].some((path) => folder === path || folder.startsWith(path + sep));
   const lineage = new Set();
   for (let up = parentAddress; up != null && !lineage.has(up); up = records.get(up)?.parent) lineage.add(up);
   for (const row of terminals) {
@@ -246,9 +249,9 @@ function requireNoLiveDescendants({ terminals, placements, project }, { terminal
         throw new Error(`native descendant ${row.address} is live or unreadable`);
       }
       // Herdr places a terminal independently of its parent, so an orphan's placement clears it only when nothing on its chain touches this project or the job's own ancestry.
-      if (LOCAL_HERDR_TERMINAL.test(parent) && !records.has(parent) && spaceOf.get(row.address)?.machine === null
+      if (typeof parent === 'string' && LOCAL_HERDR_TERMINAL.test(parent) && !records.has(parent) && spaceOf.get(row.address)?.machine === null
           && spaceOf.get(parent) !== project && !lineage.has(parent)
-          && !chain.some((r) => r.cwd === root || r.cwd === worktree.path || spaceOf.get(r.address) === project
+          && !chain.some((r) => ownFolder(r.cwd) || spaceOf.get(r.address) === project
             || lineage.has(r.address))) break;
       const ancestor = records.get(parent);
       if (!nativeId(parent) || !ancestor || seen.has(parent)) {

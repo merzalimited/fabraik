@@ -502,8 +502,8 @@ Forty-eighth, on card #82 the owner approved that the Coordinator's `sweep` reti
 terminal whose parent is missing from the native inventory, where before any such orphan on the machine held every
 retirement. The orphan is passed over only when it is placed in a local Herdr space, its missing parent is a
 well-formed local address that is neither placed in the project's space nor on the job's own parent chain, and no
-terminal on its readable chain is placed in the project's space, has the project root or the job's worktree as its
-working folder, or is on the job's own parent chain. Herdr places a terminal independently of its parent, so an
+terminal on its readable chain is placed in the project's space, has a working folder inside the project root or the
+job's worktree, or is on the job's own parent chain. Herdr places a terminal independently of its parent, so an
 orphan in another space whose removed parent descended from the job is passed over too; that is the accepted limit.
 A live descendant of the job, a cyclic or malformed chain and an unplaced orphan still hold.
 `ANTI-REGRESSION: coordinator sweep retires past a live orphan held only in another local space`,
