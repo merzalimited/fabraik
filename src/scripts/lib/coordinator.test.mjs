@@ -6246,6 +6246,8 @@ test('ANTI-REGRESSION: Herdr delivery route serializes unless fetched main opts 
     [11, { fetched: optedOut, unbound: 'missing' }, 1, ['hold'], [unverified], false, false],
     [12, { fetched: optedOut, originChanges: { nameWithOwner: 'example/two' } }, 1, ['hold'], [unverified], false],
     [13, { args: [...ROUTE, 'extra'] }, 2, [], ['usage: node scripts/merge-watch.mjs --delivery-route'], false, false],
+    // A failed binding lookup throws into runDelivery's shared catch after the label exists, before the route branch.
+    [14, { fetched: optedOut, unbound: 'throws' }, 1, ['Delivery stopped: no live Codex job binding'], [], false, false],
   ])) {
     const log = [];
     const error = [];
