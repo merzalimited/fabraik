@@ -1529,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "9b9db646449e3c972a0bc22bf41c767327433ca03ca1a6effa71987a85b457f2"
+      "sha256": "c08676ac8967a3ee7edc85c299fab2bd28ffe2a2b4a7e1c4f387b871a91aa4b8"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

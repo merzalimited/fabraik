@@ -11087,10 +11087,11 @@ test('ANTI-REGRESSION: coordinator home: a malformed or symlinked fetched projec
       writeFileSync(listPath(root), '{');
       pinGit(root, 'commit', '-am', 'Break the home project list');
     },
+    // The link's stored target text is itself a valid list, so only its kind can refuse it.
     symlinked: (root) => {
-      writeFileSync(join(root, '.agents', 'home-projects-copy.json'), readFileSync(listPath(root)));
+      const target = readFileSync(listPath(root), 'utf8');
       rmSync(listPath(root));
-      symlinkSync('home-projects-copy.json', listPath(root));
+      symlinkSync(target, listPath(root));
       pinGit(root, 'add', '-A', '.agents');
       pinGit(root, 'commit', '-m', 'Link the home project list');
     },
@@ -11116,6 +11117,57 @@ test('ANTI-REGRESSION: coordinator home: a malformed or symlinked fetched projec
   }
   const untouched = { code: 1, unavailable: true, tip: 'local' };
   assert.deepStrictEqual(observed, { malformed: untouched, symlinked: untouched, collidingCoordinatedKey: untouched }, reports.join('\n'));
+});
+
+// new behaviour: a home whose fetched tree lists no project file has no projects, and only a coordinated entry enrolls one
+test('coordinator home: follow-main reads an absent list as no projects and an uncoordinated entry as no enrollment', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+    space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
+    space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+  const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'live', cwd: '/other' }] });
+  const record = JSON.stringify({ ...liveRecord({ state: 'live' }), address: 't5', cwd: '/other',
+    labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
+  const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed,
+    'ls:--json': listed, 'get:t5:--json': record };
+  const rows = {
+    // Local main has an `.agents` folder without the list; fetched main adds it.
+    absentList: (root) => {
+      mkdirSync(join(root, '.agents'), { recursive: true });
+      writeFileSync(join(root, '.agents', 'notes.txt'), 'notes\n');
+      pinGit(root, 'add', '.agents/notes.txt');
+      pinGit(root, 'commit', '-m', 'Add an agents folder');
+      const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+      writeCoordinatedList(root, ['enrolled']);
+      pinGit(root, 'add', '.agents/home-projects.json');
+      pinGit(root, 'commit', '-m', 'Add the home project list');
+      return { localOid, fetchedOid: pinGit(root, 'rev-parse', 'refs/heads/main') };
+    },
+    // `other` has a live job but is not coordinated, so a change to its entry waits for no one.
+    uncoordinatedEntry: (root) => {
+      writeCoordinatedList(root, ['enrolled', 'other']);
+      const path = join(root, '.agents', 'home-projects.json');
+      const list = JSON.parse(readFileSync(path, 'utf8'));
+      delete list.projects[1].coordinated;
+      writeFileSync(path, JSON.stringify(list));
+      return homeRootBehind(root, () => editCoordinatedList(root, (projects) => { projects[1].board.project = 9; }));
+    },
+  };
+  const observed = {};
+  const reports = [];
+  for (const [row, arrange] of Object.entries(rows)) {
+    const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], hc });
+    const { localOid, fetchedOid } = arrange(root);
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetchedOid);
+    pinGit(root, 'reset', '--hard', localOid);
+    const followed = run(['follow-main', localOid, fetchedOid], { HC_TERMINAL_ID: 't0' });
+    const said = `${followed.stdout}${followed.stderr}`;
+    const tip = pinGit(root, 'rev-parse', 'refs/heads/main');
+    observed[row] = { code: followed.status, tip: tip === localOid ? 'local' : tip === fetchedOid ? 'fetched' : 'unexpected' };
+    reports.push(`${row}: ${said}`);
+  }
+  const advanced = { code: 0, tip: 'fetched' };
+  assert.deepStrictEqual(observed, { absentList: advanced, uncoordinatedEntry: advanced }, reports.join('\n'));
 });
 
 // new behaviour
