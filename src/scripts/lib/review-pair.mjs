@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
   readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -475,6 +475,18 @@ const CODEX_ADAPTER = 'scripts/lib/codex-hook-adapters.mjs';
 const HANDOFF_ENTRYPOINT = '.codex/hooks/check-builder-handoff.mjs';
 const HANDOFF_COMMAND = 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/' + HANDOFF_ENTRYPOINT + '"';
 const HOOK_ENV_UNSET = ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV'];
+// Both direct transports run with no approval, no environment inherited into shell commands and one child agent at most.
+const DIRECT_REVIEWER_FLAGS = ['--ask-for-approval', 'never', '--disable', 'apps', '--disable', 'plugins', '--disable', 'memories',
+  '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
+  '-c', 'shell_environment_policy.inherit="none"', '-c', 'agents.max_depth=1',
+  '-c', 'agents.max_concurrent_threads_per_session=1',
+  // V2 counts the root against its native concurrency limit.
+  '-c', 'features.multi_agent_v2={enabled=true,max_concurrent_threads_per_session=2}'];
+// The `platformOs` the app-server reports for each Node platform it runs on.
+const CODEX_PLATFORM_OS = { linux: 'linux', darwin: 'macos', win32: 'windows' };
+// Codex 0.174.0 records `exec -s read-only` as this profile, with no active profile.
+const READ_ONLY_PROFILE = { type: 'managed', file_system: { type: 'restricted',
+  entries: [{ path: { type: 'special', value: { kind: 'root' } }, access: 'read' }] }, network: 'restricted' };
 const DIRECT_SHELL = 'umask 077\nexport CODEX_HOME="$1" CODEX_SQLITE_HOME="$2" FABRAIK_CODEX_DIRECT_REVIEWER=1\n' +
   'exec <"$3" >"$4" 2>"$5"\nshift 5\nexec "$@"';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -549,9 +561,38 @@ function nativeIndex(env, readable) {
   return { codexHome, sqliteHome, indexPath };
 }
 
-// Read the effective profile and active hooks under the pinned launch configuration without starting a thread.
-async function directHookList(program, args, options) {
-  const child = spawn(program, [...args, 'app-server', '--listen', 'stdio://'], { ...options, stdio: ['pipe', 'pipe', 'ignore'] });
+/**
+ * @typedef {{ file: string, prefix: string[] }} NativeCommand The program and leading arguments that run Codex.
+ * @typedef {(file: string, args: string[], options: import('node:child_process').SpawnSyncOptionsWithStringEncoding)
+ *   => { error?: Error, status: number | null, stdout: string, stderr: string }} RunSync
+ */
+
+// Ends every process the launcher started: a wrapper such as the npm `codex.js` leaves its native app-server running.
+function endProcessTree(child, platform, runSync) {
+  if (platform === 'win32') {
+    // taskkill names a pid, so it runs only while that pid is still this child's.
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      runSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { encoding: 'utf8', stdio: 'ignore', timeout: DIRECT_PREFLIGHT_MS });
+    }
+    child.kill('SIGKILL');
+    return;
+  }
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    child.kill('SIGKILL');
+  }
+}
+
+/**
+ * Reads the effective configuration and active hooks under the launch configuration without starting a thread. Only a
+ * Herdr seat has a foreground process image to bind, so only it checks the app-server's image against `command.file`.
+ * @param {NativeCommand} command @param {readonly string[]} flags @param {{ cwd: string, env: NodeJS.ProcessEnv }} options
+ * @param {{ platform?: NodeJS.Platform, runSync?: RunSync, herdr?: boolean }} [dependencies]
+ */
+export async function directHookList(command, flags, options, { platform = process.platform, runSync = spawnSync, herdr = false } = {}) {
+  const child = spawn(command.file, [...command.prefix, ...flags, 'app-server', '--listen', 'stdio://'],
+    { ...options, stdio: ['pipe', 'pipe', 'ignore'], detached: platform !== 'win32' });
   const closed = new Promise((done) => child.once('close', done));
   let timer;
   const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
@@ -582,8 +623,9 @@ async function directHookList(program, args, options) {
               || typeof message.result !== 'object' || Array.isArray(message.result)) return invalid();
             if (id === 3) return done({ config, data: message.result.data });
             if (id === 1) {
-              if (message.result.codexHome !== options.env.CODEX_HOME || message.result.platformOs !== 'linux') return invalid();
-              if (readlinkSync(`/proc/${child.pid}/exe`) !== program) return invalid();
+              if (message.result.codexHome !== options.env.CODEX_HOME
+                || message.result.platformOs !== CODEX_PLATFORM_OS[platform]) return invalid();
+              if (herdr && readlinkSync(`/proc/${child.pid}/exe`) !== command.file) return invalid();
               id = 2;
               send({ method: 'initialized' });
               send({ id, method: 'config/read', params: { cwd: options.cwd, includeLayers: false } });
@@ -608,7 +650,7 @@ async function directHookList(program, args, options) {
     clearTimeout(timer);
     child.stdin.destroy();
     child.stdout.destroy();
-    child.kill('SIGKILL');
+    endProcessTree(child, platform, runSync);
     await closed;
   }
 }
@@ -633,20 +675,29 @@ function matchesDirectShellPolicy(config) {
     || (Object.getPrototypeOf(policy.set) === Object.prototype && Object.keys(policy.set).length === 0));
 }
 
-function probeInstalledHook({ executable, cwd, env }) {
-  // Codex 0.173.0 is the verified baseline for native hook blocking.
-  const version = /^codex-cli (0|[1-9]\d*)\.(0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.exec(
-    boundedRead(executable, ['--version'], { cwd, env }).toString().trimEnd());
-  if (!version || (version[1] === '0' && Number(version[2]) < 173)) return false;
-  accessSync('/usr/bin/env', constants.X_OK);
-  const input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd, tool_name: 'spawn_agent', tool_input: { agent_type: 'oracle' } });
-  const probe = spawnSync('/bin/sh', ['-c', HANDOFF_COMMAND], { cwd, env, input, encoding: 'utf8',
+/**
+ * Runs the hook the platform's Codex runs, the POSIX command through `/bin/sh` or the Windows form through PowerShell.
+ * @param {{ command: NativeCommand, cwd: string, env: NodeJS.ProcessEnv }} options
+ * @param {{ platform?: NodeJS.Platform, hookCommand?: string, runSync?: RunSync }} [dependencies]
+ */
+function probeInstalledHook({ command, cwd, env }, { platform = process.platform, hookCommand = HANDOFF_COMMAND, runSync = spawnSync } = {}) {
+  const run = (file, args, input) => runSync(file, args, { cwd, env, input, encoding: 'utf8',
     timeout: DIRECT_PREFLIGHT_MS, killSignal: 'SIGKILL', maxBuffer: PREFLIGHT_BYTES });
+  const reported = run(command.file, [...command.prefix, '--version']);
+  // Codex 0.173.0 is the verified baseline for native hook blocking.
+  const version = !reported.error && reported.status === 0
+    && /^codex-cli (0|[1-9]\d*)\.(0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.exec(reported.stdout.trimEnd());
+  if (!version || (version[1] === '0' && Number(version[2]) < 173)) return false;
+  if (platform !== 'win32') accessSync('/usr/bin/env', constants.X_OK);
+  const input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd, tool_name: 'spawn_agent', tool_input: { agent_type: 'oracle' } });
+  const probe = platform === 'win32' ? run('powershell.exe', ['-NoProfile', '-Command', hookCommand], input)
+    : run('/bin/sh', ['-c', hookCommand], input);
   return !probe.error && probe.status === 2 && probe.stdout === '' && probe.stderr === 'Blocked: reviewer may start only explorer helpers.\n';
 }
 
-function mcpInventory(executable, flags, options) {
-  const entries = JSON.parse(boundedRead(executable, [...flags, 'mcp', 'list', '--json'], options).toString());
+/** @param {NativeCommand} command @param {readonly string[]} flags @param {{ cwd: string, env: NodeJS.ProcessEnv }} options */
+function mcpInventory(command, flags, options) {
+  const entries = JSON.parse(boundedRead(command.file, [...command.prefix, ...flags, 'mcp', 'list', '--json'], options).toString());
   if (!Array.isArray(entries) || entries.some((row) => typeof row?.name !== 'string' || !row.name.trim()
     || typeof row.enabled !== 'boolean') || new Set(entries.map(({ name }) => name)).size !== entries.length) {
     throw new Error('unverified server inventory');
@@ -677,6 +728,81 @@ function verifyDirectHookTrustArgs(args, root, parse) {
 }
 
 /**
+ * The integration root of the one worktree registered on `job/<issue>`, which must be `cwd` itself. Windows Git lists
+ * forward-slash paths, so each listed path is compared through its long resolution.
+ * @param {string} cwd @param {string} issue
+ */
+async function registeredJobCheckout(cwd, issue) {
+  const { parseWorktreeList } = await import('./job-cards.mjs');
+  const inventory = parseWorktreeList(boundedRead('git', ['worktree', 'list', '--porcelain', '-z'], { cwd }).toString());
+  const listedRoot = inventory?.[0]?.path;
+  const jobs = inventory?.filter((record) => record.branch === `refs/heads/job/${issue}`);
+  const root = listedRoot && longRealpath(listedRoot);
+  if (!root || longRealpath(cwd) !== cwd || root === cwd || jobs?.length !== 1 || longRealpath(jobs[0].path) !== cwd) throw new Error();
+  const gitCommon = longRealpath(boundedRead('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd }).toString().trimEnd());
+  if (gitCommon !== join(root, '.git')) throw new Error();
+  return { root, listedRoot, gitCommon };
+}
+
+/**
+ * Verifies the integration checkout's committed hook, seat charter, handoff entrypoint, hook adapter and seat settings,
+ * naming each step's cause through `step` before it runs. `reportedHook` is the hook command Codex on `platform` reports.
+ * @param {{ root: string, cwd: string, seat: string, requested: ReturnType<typeof seatSettings>, platform: NodeJS.Platform,
+ *   trustArgs: readonly string[] }} input @param {(cause: string) => void} step
+ */
+function verifyInstalledReviewer({ root, cwd, seat, requested, platform, trustArgs }, step) {
+  step('the installed integration hook or reviewer charter differs or cannot be read');
+  const hookGroups = JSON.parse(verifyCommittedEntrypoint(root, cwd, CODEX_HOOKS).toString()).hooks.PreToolUse;
+  const expectedHooks = hookGroups.flatMap(({ matcher, hooks }) => matcher == null
+    ? hooks.filter(({ type, command }) => type === 'command' && command === HANDOFF_COMMAND) : []);
+  // hooks/list verifies active trust but does not expose the native failure policy.
+  if (expectedHooks.length !== 1 || expectedHooks[0].onFailure !== 'block') throw new Error();
+  const reportedHook = platform === 'win32' ? expectedHooks[0].commandWindows : HANDOFF_COMMAND;
+  if (typeof reportedHook !== 'string' || !reportedHook.trim()) throw new Error();
+  const { parse } = createRequire(import.meta.url)('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
+  const { name, sandbox_mode: sandbox, developer_instructions: charter, model, model_reasoning_effort: effort } =
+    parse(verifyCommittedEntrypoint(root, cwd, `.codex/agents/${seat}.toml`).toString());
+  if (name !== seat || sandbox !== 'read-only' || typeof charter !== 'string' || !charter.trim()) throw new Error();
+  verifyDirectHookTrustArgs(trustArgs, root, parse);
+
+  step('the installed handoff hook entrypoint could not be read or differs from the trusted integration commit');
+  verifyCommittedEntrypoint(root, cwd, HANDOFF_ENTRYPOINT);
+
+  step('the installed Codex hook adapter could not be read or differs from the trusted integration commit');
+  verifyCommittedEntrypoint(root, cwd, CODEX_ADAPTER);
+
+  step('the requested model or effort does not match the installed integration reviewer settings');
+  if (typeof model !== 'string' || !model.trim() || typeof effort !== 'string' || !effort.trim()
+    || model !== requested.model || effort !== requested.effort) throw new Error();
+  return { charter, model, effort, reportedHook };
+}
+
+/**
+ * Turns every configured MCP server off in `flags` and confirms the inventory then reports each one off.
+ * @param {typeof mcpInventory} listMcp @param {NativeCommand} command @param {string[]} flags
+ * @param {{ cwd: string, env: NodeJS.ProcessEnv }} options
+ */
+function disableMcpServers(listMcp, command, flags, options) {
+  const servers = listMcp(command, flags, options);
+  const disabled = [...servers.keys()].map((server) => `${tomlString(server)}={enabled=false}`).join(',');
+  flags.push('-c', `mcp_servers={${disabled}}`);
+  const rechecked = listMcp(command, flags, options);
+  if (servers.size !== rechecked.size || [...rechecked].some(([name, enabled]) => enabled !== false || !servers.has(name))) throw new Error();
+}
+
+/** The one active, trusted, blocking project handoff hook hooks/list reports for `cwd`, as `hookCommand`. */
+function verifyListedHook(data, { cwd, sourcePath, hookCommand }) {
+  const { cwd: reportedCwd, errors, hooks } = Array.isArray(data) && data.length === 1 ? data[0] : {};
+  if (reportedCwd !== cwd || !Array.isArray(errors) || errors.length !== 0 || !Array.isArray(hooks)) throw new Error();
+  const matches = hooks.filter((hook) => hook?.sourcePath === sourcePath && hook.eventName === 'preToolUse'
+    && (hook.matcher == null || hook.command === hookCommand));
+  if (matches.length !== 1) throw new Error();
+  const [hook] = matches;
+  if (hook.source !== 'project' || hook.matcher != null || hook.handlerType !== 'command' || hook.async !== false
+    || hook.command !== hookCommand || hook.enabled !== true || hook.trustStatus !== 'trusted') throw new Error();
+}
+
+/**
  * An in-process proof can compose the live binding with a disposable checkout and its trust settings. The seat's
  * private folder is made under the caller's attempt staging root, beside its peer's, which its profile denies.
  * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
@@ -688,17 +814,13 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
 } = {}) {
   const hookTrustArgs = Object.freeze([...codexConfigArgs]);
   let cause = 'the exact registered job checkout could not be verified';
+  const step = (next) => { cause = next; };
   let staging;
   try {
-    const { parseWorktreeList } = await import('./job-cards.mjs');
-    const inventory = parseWorktreeList(boundedRead('git', ['worktree', 'list', '--porcelain', '-z'], { cwd }).toString());
-    const root = inventory?.[0]?.path;
-    const jobs = inventory?.filter((record) => record.branch === `refs/heads/job/${issue}`);
-    if (!/^[1-9]\d*$/.test(issue) || !Number.isSafeInteger(Number(issue)) || !root || longRealpath(root) !== root
-      || longRealpath(cwd) !== cwd || root === cwd || jobs?.length !== 1 || longRealpath(jobs[0].path) !== cwd) throw new Error();
+    if (!/^[1-9]\d*$/.test(issue) || !Number.isSafeInteger(Number(issue))) throw new Error();
+    const { root, listedRoot, gitCommon } = await registeredJobCheckout(cwd, issue);
     const worklog = join(cwd, '.claude', 'worklog');
-    const gitCommon = longRealpath(boundedRead('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd }).toString().trimEnd());
-    if (gitCommon !== join(root, '.git') || longRealpath(worklog) !== worklog) throw new Error();
+    if (listedRoot !== root || longRealpath(worklog) !== worklog) throw new Error();
 
     cause = 'the current Codex Herdr job binding could not be verified';
     const { herdrCommand, readLiveCodexBinding } = await import('./coordinator.mjs');
@@ -720,27 +842,8 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
     cause = 'the installed integration hook or reviewer charter differs or cannot be read';
     const seatDir = SEATS.find((entry) => entry.seat === seat)?.dir;
     if (!seatDir) throw new Error();
-    const hooksBytes = verifyCommittedEntrypoint(root, cwd, CODEX_HOOKS);
-    const hookGroups = JSON.parse(hooksBytes.toString()).hooks.PreToolUse;
-    const expectedHooks = hookGroups.flatMap(({ matcher, hooks }) => matcher == null
-      ? hooks.filter(({ type, command }) => type === 'command' && command === HANDOFF_COMMAND) : []);
-    // hooks/list verifies active trust but does not expose the native failure policy.
-    if (expectedHooks.length !== 1 || expectedHooks[0].onFailure !== 'block') throw new Error();
-    const { parse } = createRequire(import.meta.url)('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
-    const { name, sandbox_mode: sandbox, developer_instructions: charter, model, model_reasoning_effort: effort } =
-      parse(verifyCommittedEntrypoint(root, cwd, `.codex/agents/${seat}.toml`).toString());
-    if (name !== seat || sandbox !== 'read-only' || typeof charter !== 'string' || !charter.trim()) throw new Error();
-    verifyDirectHookTrustArgs(hookTrustArgs, root, parse);
-
-    cause = 'the installed handoff hook entrypoint could not be read or differs from the trusted integration commit';
-    verifyCommittedEntrypoint(root, cwd, HANDOFF_ENTRYPOINT);
-
-    cause = 'the installed Codex hook adapter could not be read or differs from the trusted integration commit';
-    verifyCommittedEntrypoint(root, cwd, CODEX_ADAPTER);
-
-    cause = 'the requested model or effort does not match the installed integration reviewer settings';
-    if (typeof model !== 'string' || !model.trim() || typeof effort !== 'string' || !effort.trim()
-      || model !== requested.model || effort !== requested.effort) throw new Error();
+    const { charter, model, effort } = verifyInstalledReviewer({ root, cwd, seat, requested, platform: process.platform,
+      trustArgs: hookTrustArgs }, step);
 
     cause = 'the same-job execution receipts are missing or could not be safely frozen';
     const receipts = readExecutionReceipts(join(worklog, worklogFileName(`job/${issue}`)));
@@ -753,12 +856,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
     const env = { ...process.env, PATH: hookPath, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
     for (const name of HOOK_ENV_UNSET) delete env[name];
     const options = { cwd, env };
-    const flags = [...hookTrustArgs, '--ask-for-approval', 'never', '--disable', 'apps', '--disable', 'plugins', '--disable', 'memories',
-      '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
-      '-c', 'shell_environment_policy.inherit="none"', '-c', 'agents.max_depth=1',
-      '-c', 'agents.max_concurrent_threads_per_session=1',
-      // V2 counts the root against its native concurrency limit.
-      '-c', 'features.multi_agent_v2={enabled=true,max_concurrent_threads_per_session=2}',
+    const flags = [...hookTrustArgs, ...DIRECT_REVIEWER_FLAGS,
       '-c', `sqlite_home=${tomlString(sqliteHome)}`,
       '-c', `model=${tomlString(model)}`, '-c', `model_reasoning_effort=${tomlString(effort)}`,
       '-c', `developer_instructions=${tomlString(charter)}`];
@@ -785,15 +883,12 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
       '-c', `default_permissions=${tomlString(DIRECT_PROFILE)}`);
 
     cause = 'the native Codex MCP configuration could not be verified disabled';
-    const servers = listMcp(executable, flags, options);
-    const disabled = [...servers.keys()].map((server) => `${tomlString(server)}={enabled=false}`).join(',');
-    flags.push('-c', `mcp_servers={${disabled}}`);
-    const rechecked = listMcp(executable, flags, options);
-    if (servers.size !== rechecked.size || [...rechecked].some(([name, enabled]) => enabled !== false || !servers.has(name))) throw new Error();
+    const command = { file: executable, prefix: [] };
+    disableMcpServers(listMcp, command, flags, options);
 
     const hookCause = 'the installed standalone reviewer hook is missing, untrusted, or unsupported for this checkout';
     cause = hookCause;
-    const { config, data } = await listHooks(executable, flags, options);
+    const { config, data } = await listHooks(command, flags, options, { herdr: true });
     cause = 'the effective standalone reviewer permission profile could not be verified';
     if (!matchesDirectProfile(config, filesystem)) throw new Error();
 
@@ -801,21 +896,76 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
     if (!matchesDirectShellPolicy(config)) throw new Error();
 
     cause = hookCause;
-    const sourcePath = join(root, CODEX_HOOKS);
-    const { cwd: reportedCwd, errors, hooks } = Array.isArray(data) && data.length === 1 ? data[0] : {};
-    if (reportedCwd !== cwd || !Array.isArray(errors) || errors.length !== 0 || !Array.isArray(hooks)) throw new Error();
-    const matches = hooks.filter((hook) => hook?.sourcePath === sourcePath && hook.eventName === 'preToolUse'
-      && (hook.matcher == null || hook.command === HANDOFF_COMMAND));
-    if (matches.length !== 1) throw new Error();
-    const [hook] = matches;
-    if (hook.source !== 'project' || hook.matcher != null || hook.handlerType !== 'command' || hook.async !== false
-      || hook.command !== HANDOFF_COMMAND || hook.enabled !== true || hook.trustStatus !== 'trusted') throw new Error();
+    verifyListedHook(data, { cwd, sourcePath: join(root, CODEX_HOOKS), hookCommand: HANDOFF_COMMAND });
 
     cause = 'the installed standalone reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
-    if (!hookPath || probeHook({ ...options, executable }) !== true) throw new Error();
+    if (!hookPath || probeHook({ ...options, command }) !== true) throw new Error();
 
     return { cause: null, context: { hc, parent, cwd, codexHome, sqliteHome, indexPath, executable, flags, staging, inputs,
       charter, permissionProfile, receipts, hookPath } };
+  } catch {
+    if (staging) discardDirectStaging(staging);
+    return { cause, context: null };
+  }
+}
+
+/**
+ * Prepares a seat to run `codex exec` directly under its committed read-only sandbox where no Herdr binding applies.
+ * The one command PATH gives the job runs every native call; there is no foreground process image to bind. The seat's
+ * private folder under the caller's attempt staging root holds its own native index.
+ * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
+ * @param {{platform?: NodeJS.Platform, commandOnPath?: (name: string) => NativeCommand | null,
+ *   listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, runSync?: RunSync}} [dependencies]
+ */
+export async function prepareDirectExec({ cwd, issue, seat, requested, stagingRoot }, {
+  platform = process.platform, commandOnPath: resolveCommand = commandOnPath, listHooks = directHookList,
+  listMcp = mcpInventory, runSync = spawnSync,
+} = {}) {
+  let cause = 'the exact registered job checkout could not be verified';
+  const step = (next) => { cause = next; };
+  let staging;
+  try {
+    const { root } = await registeredJobCheckout(cwd, issue);
+
+    cause = 'the installed integration hook or reviewer charter differs or cannot be read';
+    const seatDir = SEATS.find((entry) => entry.seat === seat)?.dir;
+    if (!seatDir) throw new Error();
+    const { charter, model, effort, reportedHook } = verifyInstalledReviewer({ root, cwd, seat, requested, platform,
+      trustArgs: [] }, step);
+
+    cause = 'codex could not be resolved on PATH';
+    const command = resolveCommand('codex');
+    if (!command) throw new Error();
+
+    cause = 'the physical native Codex home could not be pinned';
+    const home = process.env.CODEX_HOME ?? join(homedir(), '.codex');
+    if (!isAbsolute(home)) throw new Error();
+    const codexHome = longRealpath(home);
+    if (!statSync(codexHome).isDirectory()) throw new Error();
+
+    cause = 'a private direct-exec staging directory could not be created';
+    const seatStaging = join(stagingRoot, seatDir);
+    mkdirSync(seatStaging, { mode: 0o700 });
+    staging = seatStaging;
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: staging, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
+    for (const name of HOOK_ENV_UNSET) delete env[name];
+    const options = { cwd, env };
+    const flags = [...DIRECT_REVIEWER_FLAGS, '-c', `sqlite_home=${tomlString(staging)}`,
+      '-c', `model=${tomlString(model)}`, '-c', `model_reasoning_effort=${tomlString(effort)}`,
+      '-c', `developer_instructions=${tomlString(charter)}`];
+
+    cause = 'the native Codex MCP configuration could not be verified disabled';
+    disableMcpServers(listMcp, command, flags, options);
+
+    cause = 'the installed direct-exec reviewer hook is missing, untrusted, or unsupported for this checkout';
+    const { data } = await listHooks(command, flags, options, { platform, runSync });
+    verifyListedHook(data, { cwd, sourcePath: join(root, CODEX_HOOKS), hookCommand: reportedHook });
+
+    cause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
+    if (!probeInstalledHook({ ...options, command }, { platform, hookCommand: reportedHook, runSync })) throw new Error();
+
+    return { cause: null, context: { cwd, codexHome, indexPath: join(staging, 'state_5.sqlite'), command, flags, env, staging, charter } };
   } catch {
     if (staging) discardDirectStaging(staging);
     return { cause, context: null };
@@ -1010,29 +1160,66 @@ function saveDirectReview(exit, seatDir) {
     const review = readFileSync(exit.paths.review);
     const events = readFileSync(exit.paths.events);
     const terminal = Buffer.from(`${JSON.stringify(exit.terminal, null, 2)}\n`);
-    const parsed = directEventResult(events, review);
-    if (parsed.cause) return refusal(parsed.cause, parsed.threadId);
-    const { cwd, codexHome, indexPath, charter, permissionProfile } = exit.direct;
-    const { cause, proof } = verifyDirectNativeReview({ transport: 'herdr-direct', cwd, codexHome, indexPath, charter, permissionProfile,
-      seat: exit.seat, requested: exit.requested, launchedAt: exit.launchedAt, exitedAt: exit.exitedAt,
-      prompt: exit.prompt, review, activeProfileId: DIRECT_PROFILE, threadId: parsed.threadId });
-    if (!proof) return refusal(cause, parsed.threadId);
-    const { threadId, role, model, effort, reviewSha256, promptSha256 } = proof;
+    const { charter, permissionProfile } = exit.direct;
+    const verified = verifyStandaloneReview(exit, { transport: 'herdr-direct', events, review, prompt: exit.prompt, charter,
+      permissionProfile, activeProfileId: DIRECT_PROFILE });
+    if (!verified.proof) return verified;
     for (const [name, bytes] of Object.entries({ 'review.md': review, 'events.jsonl': events, 'terminal.json': terminal })) {
       writeFileSync(join(seatDir, name), bytes, { mode: 0o600 });
     }
     discardDirectStaging(exit.direct.staging);
-    return { cause: null, threadId, proof: { version: 2, transport: 'herdr-direct', attempt: exit.attempt,
-      threadId, role, model, effort, reviewSha256, promptSha256, eventsSha256: sha256(events), terminalSha256: sha256(terminal) } };
+    return { ...verified, proof: { ...verified.proof, terminalSha256: sha256(terminal) } };
   } catch {
     return refusal('the private standalone review artifacts could not be read or saved');
   }
 }
 
-// Starts one launcher and returns the promise of its exit; nothing is awaited here.
+/**
+ * Verifies a standalone review's stream and native records, returning the proof fields both transports record.
+ * @param {{ seat: string, requested: ReturnType<typeof seatSettings>, attempt: string, launchedAt: string | null,
+ *   exitedAt: string | null, direct: { cwd: string, codexHome: string, indexPath: string } }} exit
+ * @param {{ transport: 'herdr-direct' | 'direct-exec', events: Buffer, review: Buffer, prompt: Buffer, charter: string,
+ *   permissionProfile: object, activeProfileId?: string }} saved
+ */
+function verifyStandaloneReview(exit, { transport, events, review, prompt, charter, permissionProfile, activeProfileId }) {
+  const parsed = directEventResult(events, review);
+  if (parsed.cause) return { cause: parsed.cause, threadId: parsed.threadId, proof: null };
+  const { cwd, codexHome, indexPath } = exit.direct;
+  const { cause, proof } = verifyDirectNativeReview({ transport, cwd, codexHome, indexPath, charter, permissionProfile,
+    seat: exit.seat, requested: exit.requested, launchedAt: exit.launchedAt, exitedAt: exit.exitedAt,
+    prompt, review, activeProfileId, threadId: parsed.threadId });
+  if (!proof) return { cause, threadId: parsed.threadId, proof: null };
+  const { threadId, role, model, effort, reviewSha256, promptSha256 } = proof;
+  return { cause: null, threadId, proof: { version: 2, transport, attempt: exit.attempt,
+    threadId, role, model, effort, reviewSha256, promptSha256, eventsSha256: sha256(events) } };
+}
+
+/**
+ * Proves a `direct-exec` review from the files Codex wrote into the seat folder, bound to the physical checkout.
+ * @param {Awaited<ReturnType<typeof launch>> & { transport: 'direct-exec', direct: DirectExecContext }} exit
+ * @param {string} seatDir @param {string} attempt
+ */
+function saveDirectExecReview(exit, seatDir, attempt) {
+  if (exit.spawnError || exit.exitCode !== 0) {
+    return { cause: exit.spawnError ?? `the codex exit status was ${exit.exitCode}`, threadId: null, proof: null };
+  }
+  try {
+    const verified = verifyStandaloneReview({ ...exit, attempt }, { transport: 'direct-exec', events: readFileSync(join(seatDir, 'events.jsonl')),
+      review: readFileSync(join(seatDir, 'review.md')), prompt: Buffer.from(exit.promptText), charter: exit.direct.charter,
+      permissionProfile: READ_ONLY_PROFILE });
+    return verified.proof ? { ...verified, proof: { ...verified.proof, physicalCwd: exit.direct.cwd } } : verified;
+  } catch {
+    return { cause: 'the direct-exec review artifacts could not be read', threadId: null, proof: null };
+  }
+}
+
+/** @typedef {NonNullable<Awaited<ReturnType<typeof prepareDirectExec>>['context']>} DirectExecContext */
+
+// Starts one launcher, or a prepared `direct-exec` reviewer, and returns the promise of its exit; nothing is awaited here.
 function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd,
   expectedDispatch = /** @type {string | undefined} */ (undefined),
-  requested = /** @type {ReturnType<typeof seatSettings> | null | undefined} */ (undefined) }) {
+  requested = /** @type {ReturnType<typeof seatSettings> | null | undefined} */ (undefined),
+  direct = /** @type {DirectExecContext | null} */ (null) }) {
   const seatDir = join(outDir, dir);
   const resultPath = join(seatDir, 'review.md');
   const launchedAt = new Date().toISOString();
@@ -1040,9 +1227,10 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
   const physicalCwd = runtime === 'codex' ? longRealpath(cwd) : undefined;
   const isWindows = process.platform === 'win32';
   const promptOnStdin = runtime === 'codex' || (isWindows && runtime === 'claude');
-  const args = runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, peerDir })
-    : runtime === 'claude' ? claudeArgs({ seat, prompt: promptOnStdin ? undefined : promptText })
-      : launchArgs({ ...settings, resultPath });
+  const args = direct ? [...direct.flags, 'exec', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath, '-C', direct.cwd, '-']
+    : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, peerDir })
+      : runtime === 'claude' ? claudeArgs({ seat, prompt: promptOnStdin ? undefined : promptText })
+        : launchArgs({ ...settings, resultPath });
   const fds = [
     ...(promptOnStdin ? [openSync(join(seatDir, 'prompt.md'), 'r')] : []),
     openSync(join(seatDir, runtime === 'claude' ? 'result.json' : 'events.jsonl'), 'w'),
@@ -1054,15 +1242,16 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
       if (settled) return;
       settled = true;
       for (const fd of fds) closeSync(fd);
-      done({ seat, dir, runtime, model: settings?.model ?? null, requested, promptText, expectedDispatch, physicalCwd,
-        launchedAt, exitedAt: new Date().toISOString(), exitCode, spawnError, transport: undefined });
+      done({ seat, dir, runtime, model: direct ? requested?.model ?? null : settings?.model ?? null, requested, promptText,
+        expectedDispatch, physicalCwd, launchedAt, exitedAt: new Date().toISOString(), exitCode, spawnError, direct,
+        transport: direct ? /** @type {const} */ ('direct-exec') : undefined });
     };
     let child;
     try {
-      const command = isWindows ? commandOnPath(name) : { file: name, prefix: [] };
+      const command = direct ? direct.command : isWindows ? commandOnPath(name) : { file: name, prefix: [] };
       if (command) {
         child = spawn(command.file, [...command.prefix, ...args], {
-          cwd: physicalCwd, stdio: promptOnStdin ? fds : ['ignore', ...fds],
+          cwd: physicalCwd, env: direct?.env, stdio: promptOnStdin ? fds : ['ignore', ...fds],
         });
       }
     } catch (error) {
@@ -1087,11 +1276,13 @@ function requirePhysicalAttemptDirectory(path) {
 
 /**
  * @param {string[]} [args]
- * @param {{ cwd?: string, output?: Pick<Console, 'log' | 'error'>, prepareDirectReviewer?: typeof prepareDirectReviewer }} [options]
+ * @param {{ cwd?: string, output?: Pick<Console, 'log' | 'error'>, prepareDirectReviewer?: typeof prepareDirectReviewer,
+ *   prepareDirectExec?: typeof prepareDirectExec }} [options]
  * @returns {Promise<number>}
  */
 export async function main(args = process.argv.slice(2), {
   cwd = process.cwd(), output = console, prepareDirectReviewer: prepareDirect = prepareDirectReviewer,
+  prepareDirectExec: prepareExec = prepareDirectExec,
 } = {}) {
   // The private attempt staging root that holds each direct seat's folder.
   /** @type {string | undefined} */
@@ -1234,25 +1425,36 @@ export async function main(args = process.argv.slice(2), {
     writeFileSync(join(outDir, 'settled.md'), settledText);
 
     // A Codex seat in a Herdr job on Linux launches directly, or stays owed with its preflight cause and launches nothing.
+    // Anywhere else it runs `direct-exec`, or the named launcher once its direct-exec preflight has refused.
     /** @type {Map<string, DirectContext>} */
     const direct = new Map();
+    /** @type {Map<string, DirectExecContext>} */
+    const directExec = new Map();
     /** @type {Map<string, ReturnType<typeof owedDirect>>} */
     const owed = new Map();
-    if (herdr && process.platform === 'linux' && launchers.some(({ runtime }) => runtime === 'codex')) {
-      directRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-review-'));
+    if (launchers.some(({ runtime }) => runtime === 'codex')) {
+      const herdrRoute = herdr && process.platform === 'linux';
+      directRoot = mkdtempSync(join(longRealpath(herdrRoute ? '/tmp' : tmpdir()), 'fabraik-direct-review-'));
       for (const entry of launchers) {
         // Only a Codex launcher carries requested seat settings.
         const requested = 'requested' in entry ? entry.requested : null;
         if (!requested) continue;
-        const { cause, context } = await prepareDirect({ cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat,
-          requested, stagingRoot: directRoot });
-        if (context) direct.set(entry.dir, context);
-        else owed.set(entry.dir, owedDirect(entry, requested, cause));
+        const input = { cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat, requested, stagingRoot: directRoot };
+        if (herdrRoute) {
+          const { cause, context } = await prepareDirect(input);
+          if (context) direct.set(entry.dir, context);
+          else owed.set(entry.dir, owedDirect(entry, requested, cause));
+        } else {
+          const { cause, context } = await prepareExec(input);
+          if (context) directExec.set(entry.dir, context);
+          else output.log(`${entry.seat}: fallback to named Codex reviewer (${cause})`);
+        }
       }
     }
     const running = launchers.map((entry) => {
       const owedExit = owed.get(entry.dir);
-      if (owedExit) return { ...entry, owedExit, directContext: null };
+      if (owedExit) return { ...entry, owedExit, directContext: null, execContext: null };
+      const execContext = directExec.get(entry.dir) ?? null;
       const peerDir = claudeFallbackPeerDir ?? join(outDir, entry.dir === 'primary' ? 'supplemental' : 'primary');
       const directContext = direct.get(entry.dir) ?? null;
       const promptContext = directContext
@@ -1265,17 +1467,17 @@ export async function main(args = process.argv.slice(2), {
       };
       const prompt = entry.runtime === 'antigravity'
         ? { promptText: buildAntigravityPrompt(promptInput) }
-        : entry.runtime === 'claude' || directContext
+        : entry.runtime === 'claude' || directContext || execContext
           ? { promptText: buildReviewDispatch(promptInput) }
           : buildNamedPrompt(promptInput);
       writeFileSync(join(outDir, entry.dir, 'prompt.md'), prompt.promptText);
-      return { ...entry, peerDir, ...prompt, owedExit: undefined, directContext };
+      return { ...entry, peerDir, ...prompt, owedExit: undefined, directContext, execContext };
     });
     if (supplementalFallback) output.log(supplementalFallback);
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext
       ? launchDirect(entry, entry.directContext, options.attempt, { 'card.md': card, 'plan.md': planText, 'settled.md': settledText })
-      : launch({ ...entry, outDir, cwd }))));
+      : launch({ ...entry, outDir, cwd, direct: entry.execContext }))));
 
     let allValid = true;
     for (const exit of exits) {
@@ -1286,7 +1488,8 @@ export async function main(args = process.argv.slice(2), {
        * @param {{ valid: boolean, cause: string|null, threadId: string|null,
        *   nativeProof?: (NonNullable<ReturnType<typeof verifyNativeReview>['proof']> & {
        *     attempt: string, physicalCwd: string, promptSha256: string, eventsSha256: string,
-       *   }) | NonNullable<ReturnType<typeof saveDirectReview>['proof']>,
+       *   }) | NonNullable<ReturnType<typeof saveDirectReview>['proof']>
+       *     | NonNullable<ReturnType<typeof saveDirectExecReview>['proof']>,
        *   nativeVerification?: 'verified' | 'refused' | 'not-run' }} outcome
        */
       const writeOutcome = ({ valid, cause, threadId, nativeProof, nativeVerification }) => {
@@ -1294,8 +1497,8 @@ export async function main(args = process.argv.slice(2), {
           seat: exit.seat,
           runtime: exit.runtime,
           model: exit.model ?? null,
-          effort: exit.transport === 'herdr-direct' ? exit.requested.effort : undefined,
-          transport: exit.transport === 'herdr-direct' ? exit.transport : undefined,
+          effort: exit.transport ? exit.requested?.effort : undefined,
+          transport: exit.transport,
           exitCode: exit.exitCode,
           spawnError: exit.spawnError ?? null,
           valid,
@@ -1307,14 +1510,15 @@ export async function main(args = process.argv.slice(2), {
           exitedAt: exit.exitedAt,
         }, null, 2)}\n`);
       };
-      if (exit.transport === 'herdr-direct') {
-        const { cause, threadId, proof } = exit.direct ? saveDirectReview(exit, seatDir)
-          : { cause: exit.spawnError, threadId: null, proof: null };
+      if (exit.transport) {
+        const { cause, threadId, proof } = exit.transport === 'direct-exec' ? saveDirectExecReview(exit, seatDir, options.attempt)
+          : exit.direct ? saveDirectReview(exit, seatDir) : { cause: exit.spawnError, threadId: null, proof: null };
+        const ran = exit.transport === 'direct-exec' ? exit.exitCode === 0 && !exit.spawnError : Boolean(exit.terminal);
         const valid = proof !== null;
         writeOutcome({ valid, cause, threadId, nativeProof: proof ?? undefined,
-          nativeVerification: valid ? 'verified' : exit.terminal ? 'refused' : 'not-run' });
-        if (valid) output.log(`${exit.seat}: valid runtime=codex transport=herdr-direct thread_id=${threadId} ${times} native-verified`);
-        else output.log(`${exit.seat}: invalid: ${cause} runtime=codex transport=herdr-direct ${times}`);
+          nativeVerification: valid ? 'verified' : ran ? 'refused' : 'not-run' });
+        if (valid) output.log(`${exit.seat}: valid runtime=codex transport=${exit.transport} thread_id=${threadId} ${times} native-verified`);
+        else output.log(`${exit.seat}: invalid: ${cause} runtime=codex transport=${exit.transport} ${times}`);
         allValid &&= valid;
       } else if (exit.runtime === 'antigravity') {
         const result = validateAntigravityResult({ exitCode: exit.exitCode, events: read('events.jsonl') });
