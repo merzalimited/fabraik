@@ -367,7 +367,53 @@ test('workflow pin: keeps the canonical copy when the staged copy fails verifica
   }
 });
 
-test('workflow pin: refuses a path it cannot write byte-exactly', { skip: OFF_LINUX }, (t) => {
+test('ANTI-REGRESSION: the workflow snapshot refuses a symlink that resolves outside the pin and keeps one inside it', { skip: OFF_LINUX }, (t) => {
+  // Each row is its own commit of real tracked links; the oracle is where each link resolves on disk, not the module.
+  const rows = {
+    absolute: { escapes: true, links: { escape: '/etc/hostname' } },
+    relative: { escapes: true, links: { escape: '../outside' } },
+    // sub/up is inside the pin, but `sub/up/..` resolves through it to the parent of the snapshot.
+    chained: { escapes: true, links: { 'sub/up': '..', chain: 'sub/up/..' } },
+    inside: { escapes: false, links: { 'sub/up': '..', inside: 'sub/file' } },
+  };
+  const outcome = (row, call) => {
+    try {
+      call();
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      return 'refused';
+    }
+    return row.escapes ? 'accepted' : 'kept';
+  };
+  const observed = {};
+  for (const [name, row] of Object.entries(rows)) {
+    const cwd = repository(t);
+    stage(cwd, 'sub/file', '100644', 'file\n');
+    for (const [path, target] of Object.entries(row.links)) stage(cwd, path, '120000', target);
+    git(cwd, 'commit', '-m', name);
+    const commitId = git(cwd, 'rev-parse', 'HEAD');
+    const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
+    const dir = join(dirname(cwd), `snapshot-${++copies}`);
+    mkdirSync(dir);
+    pin.workflowSnapshot({ cwd, commit: commitId, into: dir });
+    try {
+      observed[name] = {
+        verify: outcome(row, () => pin.verifyWorkflowSnapshot({ cwd, commit: commitId, dir })),
+        repair: outcome(row, () => pin.repairWorkflowSnapshot({ cwd, commit: commitId })),
+      };
+    } finally {
+      writable(store);
+    }
+  }
+  assert.deepStrictEqual(observed, {
+    absolute: { verify: 'refused', repair: 'refused' },
+    relative: { verify: 'refused', repair: 'refused' },
+    chained: { verify: 'refused', repair: 'refused' },
+    inside: { verify: 'kept', repair: 'kept' },
+  });
+});
+
+test('workflow pin: refuses a path it cannot write byte-exactly',{ skip: OFF_LINUX }, (t) => {
   const cwd = repository(t);
   const name = Buffer.concat([Buffer.from('bad-'), Buffer.from([0xff]), Buffer.from('.txt')]);
   const id = run(cwd, ['hash-object', '-w', '--no-filters', '--stdin'], { encoding: 'utf8', input: 'bad\n' }).trim();
