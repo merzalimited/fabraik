@@ -138,8 +138,15 @@ A release's notes always merge through a pull request, whatever the direct-route
 merges like any other. The release commit is the commit on `main` that contains the notes and passes the manual
 [release candidate workflow](../.github/workflows/release-candidate-windows.yml). That workflow runs on GitHub's
 hosted Windows runner and changes no repository variable. Every other pull request keeps its own Windows route, and
-no other work waits. The owner's standing approval of one hosted run per release covers step 5. Any further run is
-the owner's decision:
+no other work waits. Who approves a run on a release commit depends on whether its runner minutes are billed:
+
+- On public `merzalimited/fabraik`, GitHub-hosted runners are free. The release job dispatches step 5's run, and the
+  run on any later release commit step 6 makes, with no separate owner approval.
+- On private `zaingulel/fabraik`, hosted runner minutes are billed. The owner's standing approval of one hosted run
+  per release covers step 5, and any further run is the owner's decision.
+
+Neither route approves publication: the release itself still needs the owner's yes, as step 3 of
+[Prepare and draft](#prepare-and-draft) says.
 
 1. Pin the drafting baseline: the `main` commit the notes first describe. Draft the notes against it and open them
    as a draft pull request.
@@ -160,8 +167,8 @@ the owner's decision:
    updates the notes to cover everything its merge commit ships. That merge commit becomes the release commit, and
    its run is a further run.
 
-A run on a candidate before the notes merge is a further run, so it happens only with the owner's approval each
-time. Ask for one when the release touches code that behaves differently on Windows.
+A run on a candidate before the notes merge needs the owner's approval each time, on either repository. Ask for one
+when the release touches code that behaves differently on Windows.
 
 Tests that passed on the laptop runner have failed on the hosted runner, whose Windows account reaches its temporary
 folder through a short name.
