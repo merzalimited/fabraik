@@ -1745,7 +1745,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "80ac31d37a500fb2b7fb57a643c1cf56197d8a65f6589e72e5c6532935989c73"
+      "sha256": "063f61789c70624321193c3f7c964d4b7d24bfb77f4d7cd54e7e1b05288ef4b3"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
