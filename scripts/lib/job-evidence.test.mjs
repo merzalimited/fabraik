@@ -897,6 +897,47 @@ test('subprocess wire proof: exit codes 3/0/2, read-only index and object store,
   assert.match(corrupt.stderr, /malformed receipt/i);
 });
 
+// new behaviour: a declared release-update check receipt converges and renders; before it, the CLI rejects the option
+test('subprocess wire proof: a declared release-update check receipt converges and renders on the Failed line with its drift line', () => {
+  const { dir, head } = makeGitFixture('release-check');
+  mkdirSync(join(dir, '.claude', 'worklog'), { recursive: true });
+  const worklogPath = join(dir, '.claude', 'worklog', 'job_1203.md');
+  const writeCheck = (target) => writeFileSync(worklogPath, `${makeReceipt({ label: 'fabraik check', command: ['node', '/dist/scripts/fabraik.mjs', 'check', '--target', target], outcome: 'exit 1', head })}\n`);
+  const declaration = JSON.stringify({ receipt: 1, drift: 'drift: healthy; no action needed' });
+  const declared = (args) => runCli(dir, ['--no-checks', '--release-check', declaration, ...args]);
+  writeCheck('.');
+
+  const undeclared = runCli(dir, ['--checks-only', '--no-checks']);
+  assert.equal(undeclared.status, EXIT_OWED, undeclared.stderr);
+  assert.match(undeclared.stdout, /unresolved failure \(fabraik check\)/);
+
+  writeCheck(join(scratch, 'other-target'));
+  assert.equal(declared(['--checks-only']).status, EXIT_OWED);
+  writeCheck('.');
+
+  const wrongDrift = runCli(dir, ['--checks-only', '--no-checks', '--release-check', JSON.stringify({ receipt: 1, drift: 'drift: 1 finding' })]);
+  assert.equal(wrongDrift.status, EXIT_INVALID);
+
+  const accepted = declared(['--checks-only']);
+  assert.equal(accepted.status, EXIT_OK, accepted.stderr);
+  assert.ok(accepted.stdout.split('\n').includes('accepted failure (fabraik check): exit 1 for node /dist/scripts/fabraik.mjs check --target .; release-update rule, drift: healthy; no action needed'), accepted.stdout);
+
+  const json = JSON.parse(declared(['--checks-only', '--format', 'json']).stdout);
+  assert.equal(json.acceptedFailures[0].drift, 'drift: healthy; no action needed');
+  assert.equal(json.acceptedFailures[0].label, 'fabraik check');
+  assert.deepEqual(json.unresolvedFailures, []);
+
+  const unselected = declared(['--render-evidence']);
+  assert.equal(unselected.status, EXIT_OWED);
+  assert.match(unselected.stderr + unselected.stdout, /--publish-receipt 1/);
+
+  const rendered = declared(['--render-evidence', '--publish-receipt', '1']);
+  assert.equal(rendered.status, EXIT_OK, rendered.stderr);
+  assert.ok(rendered.stdout.split('\n').includes('Failed: `fabraik check`: `node /dist/scripts/fabraik.mjs check --target .` exit 1, accepted by the release-update rule; drift line `drift: healthy; no action needed`'), rendered.stdout);
+  assert.match(rendered.stdout, /Passed: none/);
+  assert.doesNotMatch(rendered.stdout, /Failed: none/);
+});
+
 const sha256 = (/** @type {string | Buffer} */ bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function makeNativeProofFixture(name) {
