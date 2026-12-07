@@ -11,7 +11,8 @@ drafts each document and writes nothing until you confirm it.
 
 Start after you commit and merge the installation. If a setup card already exists, reuse it. Otherwise, use the
 installed [to-tickets skill](../.agents/skills/to-tickets/SKILL.md) to propose one. The card covers completing the
-starter documents and the actual checker verification. There are seven starter documents, and with the documentation
+starter documents and the actual checker verification. For a repository with a screen, it also covers generating
+and driving its verification skill and feature map. There are seven starter documents, and with the documentation
 sweep on, also the three documentation format pages.
 
 Confirm the proposal using the installed tracker convention and board configuration. Where the
@@ -38,7 +39,8 @@ documents, and for the three format pages with the documentation sweep on. It al
 repository lacks, for you to decide on. The [setup skill's proposal
 step](../.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
 It waits for your explicit confirmation before a builder writes each proposal. The normal job workflow commits confirmed
-edits on the setup job branch. Setup grants no new publication authority.
+edits on the setup job branch. Setup grants no new publication authority. For a repository with a screen, setup also
+proposes its verification skill and feature map, and drives every feature page once you confirm them.
 
 If you installed without the workflow explanation guides, use [the shared instruction index](../AGENTS.md#sources-of-truth)
 to find the rules while completing `docs/README.md`.

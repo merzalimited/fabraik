@@ -9,7 +9,8 @@ Turn the installed starter documents into substantive instructions grounded in t
 init's fill-documents step after the installation is committed and merged.
 
 Reuse an existing setup card. If none exists, use the installed [to-tickets](../to-tickets/SKILL.md) skill to propose
-one covering completion of the starter documents and actual checker verification. The owner confirms the
+one covering completion of the starter documents, actual checker verification and, for a repository with a screen,
+generating and driving its verification skill and feature map. The owner confirms the
 proposal and its Workstream using the installed tracker convention and board configuration; ask the owner if that
 convention is unsettled. Then follow to-tickets' approval, publication and verification steps for the issue and board
 placement, without changing board schema, labels or configuration. The owner selects that card through the installed
@@ -70,6 +71,7 @@ edits is not a reviewable proposal. Cover every starter section:
 |---|---|
 | `AGENTS.md` customer tail | Product purpose, hard constraints and their enforcing evidence, architecture seams, every Surfaces row and the standing guarantees. Preserve the installed trust guarantees, required headings, rows and security-review links |
 | `.agents/REPOSITORY.md` | Product/folders, repository-specific seams, grounding authorities and every Conventions row: generated artifacts and regeneration commands, visual verification, fixtures, documentation routines and the step taken just before a pull request is marked ready. Preserve its required structure |
+| `.agents/skills/verify-<app>/`, for a repository with a screen | The verification skill and feature map the installed `create-verification-skill` skill drafts from its interview, and the `visual verification` row's pointer to it. After confirmation the builder writes them and drives every feature page as that skill says; a page whose drive changes it is proposed again |
 | `GLOSSARY.md` | Terms with fixed domain meanings grounded in the product's language; use the installed domain-modeling skill when sharpening the model |
 | `docs/ISSUE-TRACKER.md` | Existing tracker/board, workstream convention, issue-body sections, triage vocabulary and the route for filing work. Derive configured names from the installed board configuration; proposed conventions need confirmation |
 | `docs/CODING-STANDARDS.md` | Naming, structure and local idioms, boundaries/errors, dead code/scope, design quality and test economics appropriate to this codebase, or the existing pointer authority |
