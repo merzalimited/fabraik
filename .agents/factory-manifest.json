@@ -1870,6 +1870,30 @@
       "sha256": "31c8ec11b8bea6adb56d96388c22aaf03db411f63fe684f306adc0edbb18e3ab"
     },
     {
+      "path": ".agents/skills/create-verification-skill/SKILL.md",
+      "sha256": "d863918dabe56fbda0835bee5bd91101a1aa595e07ff0a5bf99f9042d0447757"
+    },
+    {
+      "path": ".claude/skills/create-verification-skill/SKILL.md",
+      "sha256": "d863918dabe56fbda0835bee5bd91101a1aa595e07ff0a5bf99f9042d0447757"
+    },
+    {
+      "path": ".agents/skills/create-verification-skill/LICENSE",
+      "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"
+    },
+    {
+      "path": ".claude/skills/create-verification-skill/LICENSE",
+      "sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"
+    },
+    {
+      "path": ".agents/skills/create-verification-skill/references/feature-map.md",
+      "sha256": "e1d388e5b664cf9115d114775cdeecf8ba1195b14c33389007e0189a838c77e9"
+    },
+    {
+      "path": ".claude/skills/create-verification-skill/references/feature-map.md",
+      "sha256": "e1d388e5b664cf9115d114775cdeecf8ba1195b14c33389007e0189a838c77e9"
+    },
+    {
       "path": "scripts/lib/repository-shape.mjs",
       "sha256": "7603ffe5c3e002fb32043a2101be2476331aef9c5e89f39c32304a12ff0b011a"
     },
