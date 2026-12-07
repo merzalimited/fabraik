@@ -8199,6 +8199,9 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
     settingsSymlinkToBraces: (root, m1) => ({ pin: m1, fetched: commitEntry(root, m1, SETTINGS, `120000 blob ${gitWith(root, '{}', 'hash-object', '-w', '--stdin')}`) }),
     nonHooksSettingsChange: (root, m1) => ({ pin: m1, fetched: commit(root, 'Settings', [[SETTINGS, '{"hooks":{},"model":"opus"}\n']]) }),
     hooksChange: (root, m1) => ({ pin: m1, fetched: commit(root, 'Hooks', [[SETTINGS, '{"hooks":{"Stop":[]}}\n']]) }),
+    // A record whose workflow root mark names no commit has a workflow claim that cannot be read, so it is not unpinned.
+    markNamesNoCommit: (root, m1) => ({ pin: m1, marks: ['FABRAIK_WORKFLOW_ROOT=/not/a/commit'],
+      fetched: commit(root, 'Settings', [[SETTINGS, '{"hooks":{},"model":"opus"}\n']]) }),
   };
   const reports = [];
   const codes = {};
@@ -8206,12 +8209,13 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
     const root = workflowRepository(t);
     pinGit(root, 'config', 'core.autocrlf', 'false');
     const m1 = pinGit(root, 'rev-parse', 'refs/heads/main');
-    const { pin, fetched } = build(root, m1);
+    const { pin, fetched, marks } = build(root, m1);
     const localOid = pinGit(root, 'rev-parse', `${fetched}^`);
     pinGit(root, 'reset', '--hard', localOid);
     pinGit(root, 'update-ref', 'refs/remotes/origin/main', fetched);
     const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
-    addKept(job, 't5', 5, 'finished', workflowLabels(pin));
+    if (marks) addRetained(job, 't5', retainedArgv(marks), workflowLabels(pin));
+    else addKept(job, 't5', 5, 'finished', workflowLabels(pin));
     const lines = [];
     const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
     codes[row] = await followMain({ root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git,
@@ -8227,6 +8231,7 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
     settingsSymlinkToBraces: 1,
     nonHooksSettingsChange: 0,
     hooksChange: 7,
+    markNamesNoCommit: 1,
   }, reports.join('\n'));
 });
 
