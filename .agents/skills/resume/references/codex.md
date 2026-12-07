@@ -76,6 +76,8 @@ Instruct the launcher to start exactly one native child. Use the installed seat 
 accepts, such as `security_reviewer` for `security-reviewer`. Start with fresh context (`fork_turns: none` where the tool
 exposes it) and the requested seat's configured model and effort, or the model the owner named in place of the
 configured one. If the runtime rejects the task label, correct the label and retry with fresh context.
+Before starting the child, the launcher checks that `spawn_agent` exposes a role parameter (`agent_type`). Where it
+does not, it starts no child and replies `Named Codex seat failed: <seat>: spawn_agent has no role parameter`.
 Pass the exact frozen assignment as the spawn message, then wait for the child's terminal result without sending it
 any further instructions, questions or status prompts. The launcher performs no review or specialist judgment.
 The child replies in its final message and receives no output file path because its sandbox is read-only.
@@ -163,6 +165,11 @@ refused, or `not-run`.
 On Codex 0.174.0 and later the runtime encrypts the launcher child's assignment, so the launcher route refuses it
 with `the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch` and the
 seat stays owed.
+
+Where the launcher's `spawn_agent` has no role parameter, the launcher route refuses with `the runtime's spawn_agent
+has no role parameter, so the launcher cannot start the seat in its role` and the seat stays owed. A child started
+without its role never counts as the seat's review: nothing native proves its charter, and the seat's helper limit
+does not bind it.
 
 Accept a standalone result only when the exact reserved attempt has a clean native success, the requested role,
 prompt, model and effort in the native record, and the exact final review bytes. Refuse an explicit terminal error or a
