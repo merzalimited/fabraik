@@ -165,6 +165,8 @@ function buildNamedPrompt(input) {
   const expectedDispatch = buildReviewDispatch(input);
   const lines = [
     `You are the launcher for the named read-only Codex seat \`${input.seat}\`. You perform no review or specialist judgment.`,
+    `Before starting the child, check that \`spawn_agent\` exposes a role parameter (\`agent_type\`); where it does not, start no child ` +
+      `and reply \`Named Codex seat failed: ${input.seat}: spawn_agent has no role parameter\`.`,
     `Start exactly one native child with the installed seat name \`${input.seat}\` as its role and the task label \`${label}\` ` +
       '(correct the label and retry if the runtime rejects it). Start it with fresh context (`fork_turns: none` where the ' +
       'tool exposes it) and the seat\'s configured model and effort. In the `spawn_agent` `message`, pass the entire ' +
@@ -251,6 +253,9 @@ function reviewCause(review) {
   return parseReviewVerdict(review).cause;
 }
 
+const ROLELESS_REMAINDER = 'spawn_agent has no role parameter';
+const ROLELESS_CAUSE = "the runtime's spawn_agent has no role parameter, so the launcher cannot start the seat in its role";
+
 export function parseCodexRelayEvents(seat, events) {
   let malformed = 0;
   /** @type {{ input_tokens?: number, cached_input_tokens?: number, output_tokens?: number, reasoning_output_tokens?: number } | null} */
@@ -258,6 +263,7 @@ export function parseCodexRelayEvents(seat, events) {
   const threadIds = [];
   const paths = [];
   let failed = false;
+  let roleless = false;
   const failurePrefix = `Named Codex seat failed: ${seat}: `;
   // Only a whole progress event counts: text quoted inside the relayed review or another message never does.
   const receipt = new RegExp(`^Named Codex seat completed: ${seat} \\(\\s*(\\S[^]*)\\)$`);
@@ -284,12 +290,14 @@ export function parseCodexRelayEvents(seat, events) {
     const path = receipt.exec(text)?.[1]?.trim();
     if (path) paths.push(path);
     if (text.startsWith(failurePrefix) && text.slice(failurePrefix.length).trim() !== '') failed = true;
+    if (text.startsWith(failurePrefix) && text.slice(failurePrefix.length).trim() === ROLELESS_REMAINDER) roleless = true;
   }
-  return { malformed, threadIds, paths, failed, usage };
+  return { malformed, threadIds, paths, failed, roleless, usage };
 }
 
-function relayCause({ seat, exitCode, review }, { paths, failed }) {
+function relayCause({ seat, exitCode, review }, { paths, failed, roleless }) {
   if (exitCode !== 0) return `the launcher exit status was ${exitCode}`;
+  if (roleless) return ROLELESS_CAUSE;
   const reviewProblem = reviewCause(review);
   if (reviewProblem !== null) return reviewProblem;
   // Launcher diagnostics can quote private records. Their original text stays in the private events.
