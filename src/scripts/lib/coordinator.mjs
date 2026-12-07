@@ -3096,8 +3096,6 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       };
       // The first project job that holds this root in `activities`, aligned with `projects`, reported, or undefined.
       const projectHold = (activities) => {
-        const invalid = projectInvalid(activities);
-        if (invalid !== undefined) return invalid;
         for (const [index, project] of projects.entries()) {
           if (activities[index].held) return holdProject(project.name, activities[index].held);
         }
@@ -3165,6 +3163,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           currentProjects.push(await rootJobActivity({ hc, space: project.space, root: project.root,
             worktrees: registeredWorktrees(project.root, project.git, platform), platform, coordinator }));
         }
+        const currentInvalid = projectInvalid(currentProjects);
+        if (currentInvalid !== undefined) return currentInvalid;
         const currentProjectHold = projectHold(currentProjects);
         if (currentProjectHold !== undefined) return currentProjectHold;
         // A settling project job is proven settled in its own clone's worktree by the same observation, which reads every
