@@ -2688,9 +2688,19 @@ function waitGone(pid) {
   return !isAlive(pid);
 }
 
-// 2 ** 22 + 1 is above Linux's maximum pid (2^22) and macOS's (99999) and not a multiple of 4, so no Windows process holds it; each kernel answers ESRCH, as for a process that has already exited, and no real process can be signalled.
+// Makes every SIGKILL the test's cleanup hooks send find its process already exited: the real signal ends the process, then process.kill throws what Node throws for an exited one. Active until the test's hooks have run.
+function exitedBeforeSignal(t) {
+  const realKill = process.kill;
+  t.mock.method(process, 'kill', (pid, signal) => {
+    realKill.call(process, pid, signal);
+    if (signal === 'SIGKILL') throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', errno: -3, syscall: 'kill' });
+    return true;
+  });
+}
+
+// 2 ** 31 - 1 is the largest 32-bit signed pid, above Linux's maximum (2^22), macOS's (99999) and Windows' 2^26 pid ceiling, so no process holds it and each platform answers ESRCH.
 test('leftover-process cleanup treats a process id no process holds as already ended', () => {
-  assert.doesNotThrow(() => killLeftover(2 ** 22 + 1));
+  assert.doesNotThrow(() => killLeftover(2 ** 31 - 1));
 });
 
 // `dir` reuses an earlier run's scenario folder, so a run can recover from what the earlier one left.
@@ -2715,6 +2725,7 @@ function runRoute(t, mode, forward = 'connects', dir = writeScenario([MERGED])) 
     recordLeft: existsSync(recordPath),
     lastOut: run.stdout.trimEnd().split('\n').at(-1),
   };
+  exitedBeforeSignal(t);
   t.after(() => {
     for (const pid of [extensionPid, ghPid]) if (pid !== undefined) killLeftover(pid);
     rmSync(dir, { recursive: true, force: true });
@@ -2808,6 +2819,7 @@ test('a stopped watch ends its forwarder', { skip: process.platform === 'win32' 
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
   const pidIn = (name) => (existsSync(join(dir, name)) ? Number(readFileSync(join(dir, name), 'utf8')) : undefined);
+  exitedBeforeSignal(t);
   t.after(() => {
     for (const pid of [child.pid, pidIn('extension-pid'), pidIn('gh-pid')]) if (pid !== undefined) killLeftover(pid);
     rmSync(dir, { recursive: true, force: true });
