@@ -865,8 +865,8 @@ export async function prepareDirectReviewer({ cwd, issue, seat, requested, stagi
     const seatStaging = join(stagingRoot, seatDir);
     mkdirSync(seatStaging, { mode: 0o700 });
     staging = seatStaging;
-    if ([stagingRoot, staging].some((folder) => (statSync(folder).mode & 0o777) !== 0o700
-      || [...readable, codexHome, sqliteHome].some((path) => within(path, folder)))) throw new Error();
+    if ((statSync(stagingRoot).mode & 0o777) !== 0o700
+      || [...readable, codexHome, sqliteHome].some((path) => within(path, stagingRoot))) throw new Error();
     const inputs = join(staging, 'inputs');
     mkdirSync(inputs, { mode: 0o700 });
     writeFileSync(join(inputs, EXECUTION_RECEIPTS), receipts, { mode: 0o600 });

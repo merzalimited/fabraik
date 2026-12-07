@@ -2001,7 +2001,7 @@ test('review pair: a Herdr pair launches both Codex seats with distinct profiles
   const { fixture, root, cwd, hookPath, command, terminals, launches, codexInvocations, env } = directPreflightFixture('direct-pair');
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
   const evaluate = `
-import { rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 const require = createRequire(${JSON.stringify(moduleUrl)});
@@ -2011,9 +2011,11 @@ const { main, prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)
 ${DIRECT_PREFLIGHT_DOUBLES}
 const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
 const made = [];
+const roots = [];
 try {
   process.exitCode = await main(args, { cwd, output: console, async prepareDirectReviewer(input) {
     made.push(input.stagingRoot);
+    roots.push(input.stagingRoot);
     const prepared = await prepareDirectReviewer(input, {
       readBinding: async () => binding,
       listHooks: effectiveHookList({ cwd, hook: trustedHook(sourcePath, command) }),
@@ -2026,6 +2028,7 @@ try {
     }
     return prepared;
   } });
+  console.log('STAGING-ROOTS ' + JSON.stringify(roots.map((root) => [root, existsSync(root)])));
 } finally {
   discardPrivate(made);
 }
@@ -2036,7 +2039,8 @@ try {
       cwd, encoding: 'utf8', env,
     });
     assert.ifError(result.error);
-    const observed = { launches: launches(), codexInvocations: codexInvocations(), output: result.stdout + result.stderr };
+    const observed = { launches: launches(), codexInvocations: codexInvocations(), output: result.stdout + result.stderr,
+      stagingRoots: JSON.parse(/^STAGING-ROOTS (.*)$/m.exec(result.stdout)?.[1] ?? 'null') };
     rmSync(terminals, { recursive: true });
     mkdirSync(terminals);
     return observed;
@@ -2056,6 +2060,11 @@ try {
   ].map((markers) => JSON.stringify(markers)).sort(), 'each seat reads its own folder and denies its peer\'s');
   const [first, second] = pair.launches;
   assert.notEqual(first.name, second.name, 'the two seats need distinct terminal names');
+  // The attempt staging root is discarded once `main` returns.
+  for (const { stagingRoots } of [primaryOnly, pair]) {
+    assert.equal(new Set(stagingRoots?.map(([root]) => root)).size, 1, 'main must hand every seat the one attempt staging root');
+    assert.ok(stagingRoots.every(([, exists]) => !exists), `the attempt staging root must be gone after main returns: ${stagingRoots}`);
+  }
 });
 
 // new behaviour: direct preflight admits installed reviewer settings, a verified hook entrypoint and disabled connectors,
@@ -2124,6 +2133,12 @@ const trustedHooks = readFileSync(sourcePath);
 const trustedEntrypoint = readFileSync(integrationEntrypoint);
 const trustedAdapter = readFileSync(integrationAdapter);
 const trustedReviewer = readFileSync(integrationReviewer);
+const agentPaths = (seatName) => [integrationReviewer, jobReviewer].map((path) => join(path, '..', seatName + '.toml'));
+const trustedSupplemental = readFileSync(agentPaths('reviewer-supplemental')[0]);
+const commitAgent = (seatName, message) => {
+  git('add', '.codex/agents/' + seatName + '.toml');
+  git('commit', '-q', '-m', message);
+};
 const hook = trustedHook(sourcePath, command);
 
 // A bound Herdr seat whose preflight refuses an extra read is run through the pair command before any case below
@@ -2160,10 +2175,10 @@ const cases = [
   { entrypoint: 'absent' }, { entrypoint: 'stale' }, { extraRead: true }, { staleAdapter: true },
   { inheritedSet: { FAKE_REVIEW_ONLY_CREDENTIAL: ${JSON.stringify(credentialValue)} } }, { executableHook: false },
   { missingFailurePolicy: true }, { editedCharter: true }, { nestedSqlite: true }, { nativeRead: true },
-  { sharedHome: true }, { missingReceipt: true },
+  { sharedHome: true }, { missingReceipt: true }, { renamedSupplemental: true }, { unknownSeat: true },
 ];
 for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, entrypoint, extraRead, staleAdapter,
-  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome } of cases) {
+  inheritedSet = {}, executableHook = true, missingFailurePolicy, editedCharter, nestedSqlite, nativeRead, sharedHome, renamedSupplemental, unknownSeat } of cases) {
   if (missingReceipt) rmSync(receiptPath);
   if (entrypoint === 'absent') rmSync(integrationEntrypoint);
   if (entrypoint === 'stale') {
@@ -2184,6 +2199,19 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
       const editedReviewer = trustedReviewer.toString().replace(${JSON.stringify(reviewerCharter)}, 'Edited synthetic reviewer charter.');
       for (const path of [integrationReviewer, jobReviewer]) writeFileSync(path, editedReviewer);
     }
+    if (renamedSupplemental) {
+      // Committed, so only the seat-name check can refuse it.
+      for (const path of agentPaths('reviewer-supplemental')) {
+        writeFileSync(path, trustedSupplemental.toString().replace('name = "reviewer-supplemental"', 'name = "reviewer"'));
+      }
+      commitAgent('reviewer-supplemental', 'rename the supplemental seat in fixture');
+    }
+    if (unknownSeat) {
+      for (const path of agentPaths('reviewer-extra')) {
+        writeFileSync(path, trustedSupplemental.toString().replace('name = "reviewer-supplemental"', 'name = "reviewer-extra"'));
+      }
+      commitAgent('reviewer-extra', 'add an unknown seat charter in fixture');
+    }
     if (missingFailurePolicy) {
       const config = JSON.parse(trustedHooks.toString());
       delete config.hooks.PreToolUse[0].hooks[0].onFailure;
@@ -2191,7 +2219,8 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
       git('add', hookPath);
       git('commit', '-q', '-m', 'omit native hook failure policy in fixture');
     }
-    const prepared = await prepareDirectReviewer({ ...input, requested: { ...input.requested, ...settings } }, {
+    const seat = renamedSupplemental ? 'reviewer-supplemental' : unknownSeat ? 'reviewer-extra' : input.seat;
+    const prepared = await prepareDirectReviewer({ ...input, seat, requested: { ...input.requested, ...settings } }, {
       readBinding: async () => binding,
       listHooks: effectiveHookList({ cwd, hook: { ...hook, ...hookChanges }, inheritedSet, onList: () => hookLists++,
         extraReads: [...(extraRead ? [foreignReadable] : []), ...(nativeRead ? [codexHome] : [])] }),
@@ -2217,6 +2246,10 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
     if (nestedSqlite || sharedHome) process.env.CODEX_SQLITE_HOME = sqliteHome;
     if (editedCharter) {
       for (const path of [integrationReviewer, jobReviewer]) writeFileSync(path, trustedReviewer);
+    }
+    if (renamedSupplemental) {
+      for (const path of agentPaths('reviewer-supplemental')) writeFileSync(path, trustedSupplemental);
+      commitAgent('reviewer-supplemental', 'restore the supplemental seat in fixture');
     }
     if (missingFailurePolicy) {
       for (const path of [sourcePath, jobHooksPath]) writeFileSync(path, trustedHooks);
@@ -2245,7 +2278,7 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
   const { outcomes, pair } = JSON.parse(result.stdout);
   const [accepted, disabled, untrusted, enabledConnector, wrongModel, wrongEffort, absentEntrypoint, staleEntrypoint,
     extraPermission, staleAdapter, inheritedEnvironment, failedProbe, missingFailurePolicy, editedCharter, nestedSqlite,
-    nativePermission, sharedHome, missingReceipt] = outcomes;
+    nativePermission, sharedHome, missingReceipt, renamedSupplemental, unknownSeat] = outcomes;
   assert.equal(accepted.cause, null, `Trusted enabled hook with disabled connectors was refused: ${accepted.cause}`);
   assert.equal(accepted.admitted, true);
   const disableArgument = 'mcp_servers={"fixture-connector"={enabled=false}}';
@@ -2332,8 +2365,10 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
     assert.equal(nativePermission.cause, extraPermission.cause);
     const pairOutcome = savedOutcome({ out: join(worklog, 'job', '1190-cross-review', 'extra-read') }, 'primary');
     assert.deepEqual({ exitCode: pair.exitCode, valid: pairOutcome.valid, cause: pairOutcome.cause,
+      transport: pairOutcome.transport, nativeVerification: pairOutcome.nativeVerification,
       herdrLaunches: launches(), codexInvocations: codexInvocations() },
-    { exitCode: 1, valid: false, cause: extraPermission.cause, herdrLaunches: [], codexInvocations: [] },
+    { exitCode: 1, valid: false, cause: extraPermission.cause, transport: 'herdr-direct', nativeVerification: 'not-run',
+      herdrLaunches: [], codexInvocations: [] },
     `a bound Herdr seat whose preflight fails stays owed with its cause, never downgraded\n${pair.output.join('\n')}`);
   });
   await t.test('refuses matching stale standalone adapters before native inventories', () => {
@@ -2345,6 +2380,17 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
     assert.deepEqual({ admitted: editedCharter.admitted, hooks: editedCharter.hookLists, connectors: editedCharter.inventories.length },
       { admitted: false, hooks: 0, connectors: 0 }, 'matching reviewer charters must still match the integration commit');
     assert.match(editedCharter.cause ?? '', /\bcharter\b/i);
+  });
+  await t.test('refuses a seat charter whose name is not the seat before native inventories', () => {
+    assert.deepEqual({ admitted: renamedSupplemental.admitted, hooks: renamedSupplemental.hookLists,
+      connectors: renamedSupplemental.inventories.length }, { admitted: false, hooks: 0, connectors: 0 });
+    assert.equal(renamedSupplemental.cause, 'the installed integration hook or reviewer charter differs or cannot be read');
+    assert.deepEqual(launches(), []);
+  });
+  await t.test('refuses a seat that is not one of the reviewer seats with the charter cause', () => {
+    assert.deepEqual({ admitted: unknownSeat.admitted, hooks: unknownSeat.hookLists, connectors: unknownSeat.inventories.length },
+      { admitted: false, hooks: 0, connectors: 0 });
+    assert.equal(unknownSeat.cause, 'the installed integration hook or reviewer charter differs or cannot be read');
   });
   await t.test('refuses a trusted hook with no native failure policy before probing it', () => {
     const { admitted, cause, hookProbes } = missingFailurePolicy;
