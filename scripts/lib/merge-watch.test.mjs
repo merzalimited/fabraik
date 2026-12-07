@@ -2679,6 +2679,11 @@ function waitGone(pid) {
   return !isAlive(pid);
 }
 
+// 2 ** 22 + 1 is above Linux's maximum pid (2^22) and macOS's (99999) and not a multiple of 4, so no Windows process holds it; each kernel answers ESRCH, as for a process that has already exited, and no real process can be signalled.
+test('leftover-process cleanup treats a process id no process holds as already ended', () => {
+  assert.doesNotThrow(() => killLeftover(2 ** 22 + 1));
+});
+
 // `dir` reuses an earlier run's scenario folder, so a run can recover from what the earlier one left.
 function runRoute(t, mode, forward = 'connects', dir = writeScenario([MERGED])) {
   writeFileSync(join(dir, 'merge-watch-route.mjs'), ROUTE_DRIVER);
