@@ -1723,10 +1723,71 @@ process.exit(spawnSync(${JSON.stringify(realTool('git'))}, args, { stdio: 'inher
       '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', FAKE_COMMON_DIR: commonDir });
     observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(cause),
       launched: existsSync(join(marks, 'supplemental.call.json')),
-      attemptFolder: existsSync(join(fixture.repo, '.claude', 'worklog', 'job-1190-cross-review', attempt)) });
+      attemptFolder: existsSync(join(dirname(fixture.out), attempt)) });
     expected.push({ attempt, status: 1, cause: true, launched: false, attemptFolder: false });
   }
   assert.deepEqual(observed, expected);
+});
+
+const FAKE_COMMON_GIT = `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.join(' ') === 'rev-parse --path-format=absolute --git-common-dir') {
+  if (process.env.FAKE_COMMON_HEX === undefined) process.exit(128);
+  process.stdout.write(Buffer.from(process.env.FAKE_COMMON_HEX, 'hex'));
+  process.exit(0);
+}
+process.exit(spawnSync(${JSON.stringify(realTool('git'))}, args, { stdio: 'inherit' }).status);
+`;
+
+// new behaviour, exact bytes: the grant is the directory git reports, decoded as UTF-8 with one line terminator removed.
+test('ANTI-REGRESSION: review pair grants Antigravity exactly the common directory git reports and refuses blank, relative or undecodable output', () => {
+  const fixture = makeFixture('agy-common-dir-exact');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  writeFileSync(join(fixture.bin, 'git'), FAKE_COMMON_GIT);
+  chmodSync(join(fixture.bin, 'git'), 0o755);
+  const root = dirname(fixture.repo);
+  const unreadable = 'review-pair: the git common directory cannot be read for the Antigravity read-only rule';
+  mkdirSync(join(root, 'bad�'));
+  mkdirSync(join(root, 'common\r'));
+  mkdirSync(join(root, 'common'));
+  const cases = [
+    { attempt: 'x-blank', bytes: Buffer.from('\n'), cause: unreadable },
+    { attempt: 'x-relative', bytes: Buffer.from('.\n'), cause: unreadable },
+    { attempt: 'x-undecodable', bytes: Buffer.concat([Buffer.from(join(root, 'bad')), Buffer.from([0xff]), Buffer.from('\n')]),
+      cause: unreadable },
+    { attempt: 'x-carriage-return', bytes: Buffer.from(join(root, 'common\r') + '\n'),
+      allow: [...AGY_READ_COMMANDS, `read_file(${longRealpath(join(root, 'common\r'))})`] },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { attempt, bytes, cause, allow } of cases) {
+    const marks = join(root, `marks-${attempt}`);
+    mkdirSync(marks);
+    const result = runCommand({ ...fixture, marks }, ['--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
+      '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', FAKE_COMMON_HEX: bytes.toString('hex') });
+    const launched = existsSync(join(marks, 'supplemental.call.json'));
+    const { args } = launched ? JSON.parse(readFileSync(join(marks, 'supplemental.call.json'), 'utf8')) : { args: [] };
+    observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(unreadable), launched,
+      allow: launched ? JSON.parse(args[args.indexOf('--settings') + 1]).permissions.allow : null,
+      attemptFolder: existsSync(join(dirname(fixture.out), attempt)) });
+    expected.push({ attempt, status: cause ? 1 : 0, cause: Boolean(cause), launched: !cause, allow: allow ?? null,
+      attemptFolder: !cause });
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// existing behaviour: the lookup belongs to the Antigravity seat alone, so a run with none must not need it.
+test('review pair skips the common-directory lookup when no Antigravity seat runs', () => {
+  const fixture = makeFixture('agy-common-dir-skipped');
+  installFakeClaude(fixture);
+  writeFileSync(join(fixture.bin, 'git'), FAKE_COMMON_GIT);
+  chmodSync(join(fixture.bin, 'git'), 0o755);
+  const result = runCommand(fixture, pairArgs(fixture, '--writer', 'codex'));
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(calls(fixture, 'primary').runtime, 'claude');
+  assert.equal(calls(fixture, 'supplemental').runtime, 'claude');
 });
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
