@@ -1353,11 +1353,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "f4a544b14d50f3e9e3301884952484d784c25fc62632393ce01d7f8922cf84b3"
+      "sha256": "4794e9616a46349723c137ed6199f392b9b78aad17ad85d750f50e3ddf188ec4"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "669621e7de5aadb8fcdc4b043d652feab757972adfbb5f70aba2ec29ba3fa2c7"
+      "sha256": "216c6278b2359cbc87bead56d7b122fd74c356e21de0ae73750d5f4a7c891e7d"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",

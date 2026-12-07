@@ -311,7 +311,10 @@ export function evaluateChecks({
   const latestOther = new Map();
   for (const receipt of receipts) {
     const key = JSON.stringify(receipt.command);
-    if (checkKeys.has(key)) latestChecks.set(key, receipt);
+    // A required check keeps its latest root receipt; a non-root receipt counts only while none ran at the root.
+    if (checkKeys.has(key) && (receipt.scope === 'root' || latestChecks.get(key)?.scope !== 'root')) {
+      latestChecks.set(key, receipt);
+    }
     if (receipt.scope !== 'root') continue;
     const matchesCurrentState = receipt.head === state.head &&
       (isClean ? receipt.tree === 'clean' && receipt.diff === 'none' : allowDirty && receipt.tree === 'dirty' && receipt.diff === state.diff);
