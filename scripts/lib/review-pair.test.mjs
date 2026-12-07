@@ -1774,85 +1774,30 @@ test('review pair command: on Codex-built jobs (--writer codex), runs Claude pri
   assert.match(fb.stdout, /^reviewer-supplemental: valid runtime=claude session_id=cl-supplemental /m);
 });
 
-// new behaviour: only selected Codex primaries in Herdr jobs can attempt the standalone route.
-test('review pair: preflights only selected Herdr Codex primaries', () => {
-  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
-  const evaluate = `
-import { main } from ${JSON.stringify(moduleUrl)};
-const [cwd, ...args] = process.argv.slice(1);
-const preparations = [];
-process.exitCode = await main(args, {
-  cwd, output: console,
-  prepareDirectReviewer({ cwd, issue, requested }) {
-    preparations.push({ cwd, issue, requested });
-    return { cause: 'synthetic trusted hook mismatch', context: null };
-  },
-});
-console.log(JSON.stringify(preparations));
-`;
-  const scenarios = [
-    { name: 'herdr-off', herdr: false, seat: 'primary', writer: 'claude', runtime: 'codex' },
-    { name: 'codex-supplemental', herdr: true, seat: 'supplemental', writer: 'claude', runtime: 'codex' },
-    { name: 'claude-primary', herdr: true, seat: 'primary', writer: 'codex', runtime: 'claude' },
-    { name: 'herdr-codex-primary', herdr: true, seat: 'primary', writer: 'claude', runtime: 'codex', eligible: process.platform === 'linux' },
-  ];
-  for (const { name, herdr, seat, writer, runtime, eligible } of scenarios) {
-    const fixture = makeFixture(name);
-    mkdirSync(join(fixture.repo, '.agents'));
-    const settingsPath = '.agents/factory-settings.json';
-    writeFileSync(join(fixture.repo, settingsPath), JSON.stringify({ version: 1, seats: {}, herdr }) + '\n');
-    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
-      '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, env: cleanEnv() });
-    git('add', settingsPath);
-    git('commit', '-q', '-m', 'set fixture Herdr eligibility');
+const DIRECT_TOML = fileURLToPath(new URL('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs', import.meta.url));
+const DIRECT_SEAT_MARKER = 'seat-marker';
 
-    installFakeClaude(fixture);
-    symlinkSync(process.execPath, join(fixture.bin, 'node'));
-    symlinkSync(realTool('git'), join(fixture.bin, 'git'));
-    const alias = join(dirname(fixture.repo), 'checkout-alias');
-    symlinkSync(fixture.repo, alias, 'junction');
-    // Legacy launchers inherit the process cwd, while the supplied alias exercises physical preflight identity.
-    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', alias,
-      ...pairArgs(fixture, '--seats', seat, '--writer', writer)], {
-      cwd: fixture.repo,
-      encoding: 'utf8',
-      env: cleanEnv({ PATH: fixture.bin, FAKE_MARKS: fixture.marks, FAKE_SOLO: '1',
-        CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome }),
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, `${name}\n${result.stdout}${result.stderr}`);
-    assert.deepEqual(readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n'),
-      [`start ${seat}`, `exit ${seat}`], name);
-    const outcome = savedOutcome(fixture, seat);
-    assert.equal(outcome.runtime, runtime, name);
-    if (runtime === 'codex') assert.equal(outcome.nativeProof.version, 1, name);
-    const preparationLine = result.stdout.trimEnd().split('\n').at(-1);
-    assert.ok(preparationLine, `${name}: preparation record`);
-    const preparations = JSON.parse(preparationLine);
-    assert.deepEqual(preparations, eligible ? [{
-      cwd: longRealpath(fixture.repo), issue: '1190', requested: { model: 'gpt-6.2-sol', effort: 'high' },
-    }] : [], `${name}: expected preflight calls`);
-    if (eligible) assert.match(result.stdout, /synthetic trusted hook mismatch/);
-  }
-});
-
-// new behaviour: direct preflight admits installed reviewer settings, a verified hook entrypoint and disabled connectors,
-// and freezes the job receipts inside the review sandbox.
-test('review pair: real preflight requires trusted hooks and disabled connectors', { skip: process.platform !== 'linux' }, async (t) => {
+/**
+ * A registered `job/1190` worktree of a Herdr repository with the trusted hook, both direct reviewer seats, same-job
+ * receipts and a native index. `hc` doubles the Herdr parent and each reviewer terminal, recording every launch with
+ * the seat markers its profile reads and denies; `codex` on PATH only records that it ran.
+ */
+function directPreflightFixture(name) {
   const reviewerCharter = 'Synthetic reviewer charter.';
-  const fixture = makeFixture('direct-preflight', {
-    reviewer: 'name = "reviewer"\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n'
-      + `sandbox_mode = "read-only"\ndeveloper_instructions = "${reviewerCharter}"\n`,
+  const seatToml = (seat, model, effort, charter) => `name = "${seat}"\nmodel = "${model}"\nmodel_reasoning_effort = "${effort}"\n`
+    + `sandbox_mode = "read-only"\ndeveloper_instructions = "${charter}"\n`;
+  const fixture = makeFixture(name, {
+    reviewer: seatToml('reviewer', 'gpt-6.2-sol', 'high', reviewerCharter),
+    supplemental: seatToml('reviewer-supplemental', 'gpt-6.1-terra', 'medium', 'Synthetic supplemental reviewer charter.'),
   });
   const root = longRealpath(fixture.repo);
   const cwd = join(dirname(root), 'checkout');
   const sqliteHome = join(dirname(root), 'sqlite-home');
-  const nestedSqliteHome = join(cwd, 'native-sqlite');
-  const foreignReadable = join(dirname(root), 'foreign-readable');
   const hookPath = '.codex/hooks.json';
   const entrypointPath = '.codex/hooks/check-builder-handoff.mjs';
   const adapterPath = 'scripts/lib/codex-hook-adapters.mjs';
   const reviewerPath = '.codex/agents/reviewer.toml';
+  const settingsPath = '.agents/factory-settings.json';
   const command = 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.codex/hooks/check-builder-handoff.mjs"';
   writeFileSync(join(root, hookPath), JSON.stringify({ hooks: {
     PreToolUse: [{ hooks: [{ type: 'command', command, onFailure: 'block' }] }],
@@ -1861,14 +1806,14 @@ test('review pair: real preflight requires trusted hooks and disabled connectors
   copyFileSync(new URL('../../.codex/hooks/check-builder-handoff.mjs', import.meta.url), join(root, entrypointPath));
   mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
   writeFileSync(join(root, adapterPath), readFileSync(new URL('./codex-hook-adapters.mjs', import.meta.url)));
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, settingsPath), JSON.stringify({ version: 1, seats: {}, herdr: true }) + '\n');
   const gitExecutable = realTool('git');
   const git = (...args) => execFileSync(gitExecutable, ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
     '-c', 'commit.gpgsign=false', ...args], { cwd: root, env: cleanEnv() });
-  git('add', hookPath, adapterPath, entrypointPath);
+  git('add', hookPath, adapterPath, entrypointPath, settingsPath);
   git('commit', '-q', '-m', 'install direct review hook fixture');
   git('worktree', 'add', '-q', '-b', 'job/1190', cwd);
-  const committedReviewer = git('show', `HEAD:${reviewerPath}`);
-  for (const checkout of [root, cwd]) assert.deepEqual(readFileSync(join(checkout, reviewerPath)), committedReviewer);
   const worklog = join(cwd, '.claude', 'worklog');
   const receiptPath = join(worklog, 'job_1190.md');
   const runLog = fileURLToPath(new URL('../run-log.mjs', import.meta.url));
@@ -1877,6 +1822,202 @@ test('review pair: real preflight requires trusted hooks and disabled connectors
   });
   assert.ifError(logged.error);
   assert.equal(logged.status, 0, logged.stderr);
+  const sessionDir = join(fixture.codexHome, 'sessions', '2026', '07', '01');
+  mkdirSync(sessionDir, { recursive: true });
+  const codexHome = longRealpath(fixture.codexHome);
+  const nativeThreadId = '019f1d1f-06f4-7000-8000-000000000101';
+  const nativeRollout = join(sessionDir, `rollout-2026-07-01T11-00-00-${nativeThreadId}.jsonl`);
+  writeFileSync(nativeRollout, JSON.stringify({ type: 'session_meta', payload: { id: nativeThreadId } }) + '\n');
+  const writeIndex = (home) => {
+    mkdirSync(home);
+    const index = new DatabaseSync(join(home, 'state_5.sqlite'));
+    try {
+      index.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL)');
+      index.prepare('INSERT INTO threads (id, rollout_path) VALUES (?, ?)').run(nativeThreadId, nativeRollout);
+    } finally {
+      index.close();
+    }
+  };
+  writeIndex(sqliteHome);
+  copyFileSync(join(sqliteHome, 'state_5.sqlite'), join(codexHome, 'state_5.sqlite'));
+
+  const terminals = join(fixture.marks, 'terminals');
+  const codexLog = join(fixture.marks, 'codex-invocations.jsonl');
+  mkdirSync(terminals);
+  symlinkSync(process.execPath, join(fixture.bin, 'node'));
+  symlinkSync(gitExecutable, join(fixture.bin, 'git'));
+  writeFileSync(join(fixture.bin, 'codex'), `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(codexLog)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+process.exit(1);
+`);
+  writeFileSync(join(fixture.bin, 'hc'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const { join } = require('node:path');
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const terminals = ${JSON.stringify(terminals)};
+const args = process.argv.slice(2);
+const reply = (record) => process.stdout.write(JSON.stringify(record));
+const markers = (path) => {
+  let entries;
+  try {
+    entries = fs.readdirSync(path, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((entry) => entry.name === ${JSON.stringify(DIRECT_SEAT_MARKER)} && entry.isFile()
+    ? [fs.readFileSync(join(path, entry.name), 'utf8')] : entry.isDirectory() ? markers(join(path, entry.name)) : []);
+};
+if (args.join(' ') === 'get --json t1') {
+  process.stdout.write(process.env.FAKE_HERDR_LIVE);
+} else if (args[0] === 'run') {
+  const option = (flag) => args[args.indexOf(flag) + 1];
+  let address;
+  for (let number = 2; !address; number++) {
+    try {
+      fs.mkdirSync(join(terminals, 't' + number));
+      address = 't' + number;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
+  const label = option('--label');
+  const split = label.indexOf('=');
+  const record = { address, parent: option('--parent'), cwd: option('--cwd'), name: option('--name'),
+    labels: { [label.slice(0, split)]: label.slice(split + 1) }, created_ms: Date.now() };
+  // Read at launch, while every prepared seat folder still holds its marker.
+  const profile = 'fabraik_direct_review';
+  const { permissions } = parse(args.find((arg) => arg.startsWith('permissions.' + profile + '=')));
+  const reached = { read: [], deny: [] };
+  for (const [path, access] of Object.entries(permissions[profile].filesystem)) reached[access]?.push(...markers(path));
+  const seatMarkers = Object.fromEntries(Object.entries(reached).map(([access, found]) => [access, [...new Set(found)].sort()]));
+  fs.writeFileSync(join(terminals, address, 'record.json'), JSON.stringify(record));
+  fs.writeFileSync(join(terminals, address, 'launch.json'), JSON.stringify({ name: record.name, markers: seatMarkers }));
+  reply({ address });
+} else if (args.length === 3 && args[0] === 'get' && args[1] === '--json' && /^t[2-9]$/.test(args[2])
+  && fs.existsSync(join(terminals, args[2], 'record.json'))) {
+  const record = JSON.parse(fs.readFileSync(join(terminals, args[2], 'record.json'), 'utf8'));
+  const reads = join(terminals, args[2], 'reads');
+  const count = fs.existsSync(reads) ? Number(fs.readFileSync(reads, 'utf8')) : 0;
+  fs.writeFileSync(reads, String(count + 1));
+  reply(count === 0 ? { ...record, state: 'live', finished_ms: null, exit_code: null, signal: null, reason: null }
+    : { ...record, state: 'finished', finished_ms: Date.now(), exit_code: 0, signal: null, reason: 'exited' });
+} else {
+  process.exit(1);
+}
+`, { mode: 0o755 });
+  const launches = () => readdirSync(terminals).map((address) => JSON.parse(readFileSync(join(terminals, address, 'launch.json'), 'utf8')));
+  const codexInvocations = () => (existsSync(codexLog) ? readFileSync(codexLog, 'utf8').trim().split('\n') : []);
+  const env = cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome });
+  return { fixture, reviewerCharter, root, cwd, sqliteHome, codexHome, nativeRollout, worklog, receiptPath, gitExecutable, git,
+    hookPath, entrypointPath, adapterPath, reviewerPath, command, terminals, launches, codexInvocations, env };
+}
+
+// Shared by the direct preflight subprocess scripts, which bind `parse`, `longRealpath` and `rmSync` before it.
+const DIRECT_PREFLIGHT_DOUBLES = `
+const binding = { card: 1190, terminalAddress: 't1', terminalCreatedMs: 2000 };
+process.env.FAKE_HERDR_LIVE = JSON.stringify({
+  address: 't1', state: 'live', created_ms: 2000,
+  foreground: { name: 'codex', pid: process.pid, argv: [process.execPath] },
+});
+const trustedHook = (sourcePath, command) => ({ source: 'project', sourcePath, eventName: 'preToolUse', matcher: null,
+  handlerType: 'command', async: false, command, enabled: true, trustStatus: 'trusted' });
+// hooks/list reports the launch profile as the effective configuration, plus the reads a case injects.
+const effectiveHookList = ({ cwd, hook, extraReads = [], inheritedSet = {}, onList = () => {} }) => async (_program, flags) => {
+  onList();
+  const profile = 'fabraik_direct_review';
+  const { permissions } = parse(flags.find((flag) => flag.startsWith('permissions.' + profile + '=')));
+  const filesystem = { glob_scan_max_depth: null, ...permissions[profile].filesystem };
+  for (const path of extraReads) filesystem[path] = 'read';
+  return {
+    config: { shell_environment_policy: { inherit: 'none', set: inheritedSet },
+      default_permissions: profile, permissions: { [profile]: {
+      description: null, extends: null, workspace_roots: null, filesystem,
+      network: { enabled: false, proxy_url: null }, credentials: null,
+    } } },
+    data: [{ cwd, errors: [], hooks: [hook] }],
+  };
+};
+// Removes only private folders the runs made directly or deeper under the temporary folder.
+const privateTmp = longRealpath('/tmp');
+const discardPrivate = (paths) => {
+  for (const path of paths) {
+    if (typeof path === 'string' && path.startsWith(privateTmp + '/')) rmSync(path, { recursive: true, force: true });
+  }
+};
+`;
+
+// new behaviour: in a Herdr job on Linux both Codex seats launch directly, each in its own Herdr terminal, and each seat's
+// profile reads its own private folder and denies its peer's.
+test('review pair: a Herdr pair launches both Codex seats with distinct profiles and terminals', { skip: process.platform !== 'linux' }, () => {
+  const { fixture, root, cwd, hookPath, command, terminals, launches, codexInvocations, env } = directPreflightFixture('direct-pair');
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const evaluate = `
+import { rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { main, prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
+const made = [];
+try {
+  process.exitCode = await main(args, { cwd, output: console, async prepareDirectReviewer(input) {
+    made.push(input.stagingRoot);
+    const prepared = await prepareDirectReviewer(input, {
+      readBinding: async () => binding,
+      listHooks: effectiveHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+      listMcp: () => new Map(),
+      probeHook: () => true,
+    });
+    if (prepared.context) {
+      made.push(prepared.context.staging);
+      writeFileSync(join(prepared.context.inputs, ${JSON.stringify(DIRECT_SEAT_MARKER)}), String(input.seat), { mode: 0o600 });
+    }
+    return prepared;
+  } });
+} finally {
+  discardPrivate(made);
+}
+`;
+  const run = (attempt, ...more) => {
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+      '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none', ...more], {
+      cwd, encoding: 'utf8', env,
+    });
+    assert.ifError(result.error);
+    const observed = { launches: launches(), codexInvocations: codexInvocations(), output: result.stdout + result.stderr };
+    rmSync(terminals, { recursive: true });
+    mkdirSync(terminals);
+    return observed;
+  };
+
+  // Preservation: a selected primary alone still launches directly, once.
+  const primaryOnly = run('primary-only', '--seats', 'primary');
+  assert.equal(primaryOnly.launches.length, 1, primaryOnly.output);
+  assert.deepEqual(primaryOnly.codexInvocations, [], primaryOnly.output);
+
+  const pair = run('pair');
+  assert.deepEqual(pair.codexInvocations, [], `no seat may fall back to a named Codex launch\n${pair.output}`);
+  assert.equal(pair.launches.length, 2, `both Codex seats must launch in Herdr terminals\n${pair.output}`);
+  assert.deepEqual(pair.launches.map(({ markers }) => JSON.stringify(markers)).sort(), [
+    { read: ['reviewer'], deny: ['reviewer-supplemental'] },
+    { read: ['reviewer-supplemental'], deny: ['reviewer'] },
+  ].map((markers) => JSON.stringify(markers)).sort(), 'each seat reads its own folder and denies its peer\'s');
+  const [first, second] = pair.launches;
+  assert.notEqual(first.name, second.name, 'the two seats need distinct terminal names');
+});
+
+// new behaviour: direct preflight admits installed reviewer settings, a verified hook entrypoint and disabled connectors,
+// and freezes the job receipts inside the review sandbox.
+test('review pair: real preflight requires trusted hooks and disabled connectors', { skip: process.platform !== 'linux' }, async (t) => {
+  const { fixture, reviewerCharter, root, cwd, sqliteHome, codexHome, nativeRollout, worklog, receiptPath, gitExecutable, git,
+    hookPath, entrypointPath, adapterPath, reviewerPath, command, launches, codexInvocations, env } = directPreflightFixture('direct-preflight');
+  const nestedSqliteHome = join(cwd, 'native-sqlite');
+  const foreignReadable = join(dirname(root), 'foreign-readable');
+  const committedReviewer = git('show', `HEAD:${reviewerPath}`);
+  for (const checkout of [root, cwd]) assert.deepEqual(readFileSync(join(checkout, reviewerPath)), committedReviewer);
   const receiptBytes = readFileSync(receiptPath);
   const worklogNote = 'Synthetic coordination note.';
   const reasonsMarker = 'synthetic-disposable-reasons-marker';
@@ -1886,41 +2027,21 @@ test('review pair: real preflight requires trusted hooks and disabled connectors
     receiptBytes,
     Buffer.from(`  reasons: \`${JSON.stringify([['ERR_ASSERTION', reasonsMarker]])}\`\n\nSynthetic settled notes.\n`),
   ]));
-  const sessionDir = join(fixture.codexHome, 'sessions', '2026', '07', '01');
-  mkdirSync(sessionDir, { recursive: true });
-  const codexHome = longRealpath(fixture.codexHome);
-  const nativeThreadId = '019f1d1f-06f4-7000-8000-000000000101';
-  const nativeRollout = join(sessionDir, `rollout-2026-07-01T11-00-00-${nativeThreadId}.jsonl`);
-  writeFileSync(nativeRollout, JSON.stringify({ type: 'session_meta', payload: { id: nativeThreadId } }) + '\n');
   mkdirSync(foreignReadable);
-  for (const home of [sqliteHome, nestedSqliteHome]) {
-    mkdirSync(home);
-    const index = new DatabaseSync(join(home, 'state_5.sqlite'));
-    try {
-      index.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL)');
-      index.prepare('INSERT INTO threads (id, rollout_path) VALUES (?, ?)').run(nativeThreadId, nativeRollout);
-    } finally {
-      index.close();
-    }
-  }
-  copyFileSync(join(sqliteHome, 'state_5.sqlite'), join(codexHome, 'state_5.sqlite'));
-
-  symlinkSync(process.execPath, join(fixture.bin, 'node'));
-  symlinkSync(gitExecutable, join(fixture.bin, 'git'));
-  writeFileSync(join(fixture.bin, 'hc'), `#!/usr/bin/env node
-if (process.argv.slice(2).join(' ') !== 'get --json t1') process.exit(1);
-process.stdout.write(process.env.FAKE_HERDR_LIVE);
-`, { mode: 0o755 });
+  mkdirSync(nestedSqliteHome);
+  copyFileSync(join(sqliteHome, 'state_5.sqlite'), join(nestedSqliteHome, 'state_5.sqlite'));
+  // Excluded so the pair run below still sees a clean job tree.
+  writeFileSync(join(root, '.git', 'info', 'exclude'), 'native-sqlite/\n');
 
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
-  const tomlPath = fileURLToPath(new URL('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs', import.meta.url));
   const evaluate = `
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 const require = createRequire(${JSON.stringify(moduleUrl)});
-const { parse } = require(${JSON.stringify(tomlPath)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
 const fs = require('node:fs');
 const sqlite = require('node:sqlite');
 const nestedSqliteHome = ${JSON.stringify(nestedSqliteHome)};
@@ -1943,7 +2064,8 @@ for (const method of ['openSync', 'readFileSync']) {
   };
 }
 syncBuiltinESMExports();
-const { prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)});
+const { main, prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
 const git = (...args) => execFileSync(${JSON.stringify(gitExecutable)}, ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
   '-c', 'commit.gpgsign=false', ...args], { cwd: ${JSON.stringify(root)} });
 const hookPath = ${JSON.stringify(hookPath)};
@@ -1953,14 +2075,35 @@ const trustedHooks = readFileSync(sourcePath);
 const trustedEntrypoint = readFileSync(integrationEntrypoint);
 const trustedAdapter = readFileSync(integrationAdapter);
 const trustedReviewer = readFileSync(integrationReviewer);
-const binding = { card: 1190, terminalAddress: 't1', terminalCreatedMs: 2000 };
-process.env.FAKE_HERDR_LIVE = JSON.stringify({
-  address: 't1', state: 'live', created_ms: 2000,
-  foreground: { name: 'codex', pid: process.pid, argv: [process.execPath] },
-});
-const hook = { source: 'project', sourcePath, eventName: 'preToolUse', matcher: null, handlerType: 'command',
-  async: false, command, enabled: true, trustStatus: 'trusted' };
-const input = { cwd, issue: '1190', requested: { model: 'gpt-6.2-sol', effort: 'high' } };
+const hook = trustedHook(sourcePath, command);
+
+// A bound Herdr seat whose preflight refuses an extra read is run through the pair command before any case below
+// changes the fixture.
+const pairOutput = [];
+const pairStaging = [];
+let pairExit;
+try {
+  pairExit = await main(${JSON.stringify(['--issue', '1190', '--attempt', 'extra-read', '--plan', fixture.plan,
+    '--pending', 'the full suite', '--settled', 'none', '--seats', 'primary'])}, {
+    cwd, output: { log: (line) => pairOutput.push(line), error: (line) => pairOutput.push(line) },
+    async prepareDirectReviewer(pairInput) {
+      pairStaging.push(pairInput.stagingRoot);
+      const prepared = await prepareDirectReviewer(pairInput, {
+        readBinding: async () => binding,
+        listHooks: effectiveHookList({ cwd, hook, extraReads: [foreignReadable] }),
+        listMcp: () => new Map(),
+        probeHook: () => true,
+      });
+      pairStaging.push(prepared.context?.staging);
+      return prepared;
+    },
+  });
+} finally {
+  discardPrivate(pairStaging);
+}
+
+const stagingRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-review-test-'));
+const input = { cwd, issue: '1190', seat: 'reviewer', requested: { model: 'gpt-6.2-sol', effort: 'high' }, stagingRoot };
 const outcomes = [];
 const cases = [
   {}, { hookChanges: { enabled: false } }, { hookChanges: { trustStatus: 'untrusted' } }, { stillEnabled: true },
@@ -2001,22 +2144,8 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
     }
     const prepared = await prepareDirectReviewer({ ...input, requested: { ...input.requested, ...settings } }, {
       readBinding: async () => binding,
-      listHooks: async (_program, flags) => {
-        hookLists++;
-        const profile = 'fabraik_direct_review';
-        const { permissions } = parse(flags.find((flag) => flag.startsWith('permissions.' + profile + '=')));
-        const filesystem = { glob_scan_max_depth: null, ...permissions[profile].filesystem };
-        if (extraRead) filesystem[foreignReadable] = 'read';
-        if (nativeRead) filesystem[codexHome] = 'read';
-        return {
-          config: { shell_environment_policy: { inherit: 'none', set: inheritedSet },
-            default_permissions: profile, permissions: { [profile]: {
-            description: null, extends: null, workspace_roots: null, filesystem,
-            network: { enabled: false, proxy_url: null }, credentials: null,
-          } } },
-          data: [{ cwd, errors: [], hooks: [{ ...hook, ...hookChanges }] }],
-        };
-      },
+      listHooks: effectiveHookList({ cwd, hook: { ...hook, ...hookChanges }, inheritedSet, onList: () => hookLists++,
+        extraReads: [...(extraRead ? [foreignReadable] : []), ...(nativeRead ? [codexHome] : [])] }),
       listMcp(_program, flags) {
         inventories.push([...flags]);
         return new Map([['fixture-connector', inventories.length === 1 || stillEnabled]]);
@@ -2031,7 +2160,7 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
     const snapshot = context && join(context.inputs, 'execution-receipts.md');
     outcomes.push({
       cause, admitted: context !== null, inventories, hookLists, hookProbes, nativeOpens: [...nativeOpens], inputs: context?.inputs,
-      permissionEntries: context?.permissionProfile.file_system.entries,
+      staging: context?.staging, permissionEntries: context?.permissionProfile.file_system.entries,
       snapshot: snapshot && existsSync(snapshot) && lstatSync(snapshot).isFile()
         ? readFileSync(snapshot).toString('base64') : null,
     });
@@ -2054,18 +2183,20 @@ for (const { hookChanges = {}, stillEnabled = false, settings, missingReceipt, e
     }
   }
 }
-console.log(JSON.stringify(outcomes));
+rmSync(stagingRoot, { recursive: true, force: true });
+console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairOutput } }));
 `;
   const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd,
     join(root, hookPath), join(cwd, hookPath), command, receiptPath, join(root, entrypointPath), join(cwd, entrypointPath),
     join(root, adapterPath), join(cwd, adapterPath), foreignReadable, join(root, reviewerPath), join(cwd, reviewerPath)], {
-    cwd, encoding: 'utf8', env: cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome }),
+    cwd, encoding: 'utf8', env,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
+  const { outcomes, pair } = JSON.parse(result.stdout);
   const [accepted, disabled, untrusted, enabledConnector, wrongModel, wrongEffort, absentEntrypoint, staleEntrypoint,
     extraPermission, staleAdapter, inheritedEnvironment, failedProbe, missingFailurePolicy, editedCharter, nestedSqlite,
-    nativePermission, sharedHome, missingReceipt] = JSON.parse(result.stdout);
+    nativePermission, sharedHome, missingReceipt] = outcomes;
   assert.equal(accepted.cause, null, `Trusted enabled hook with disabled connectors was refused: ${accepted.cause}`);
   assert.equal(accepted.admitted, true);
   const disableArgument = 'mcp_servers={"fixture-connector"={enabled=false}}';
@@ -2118,7 +2249,7 @@ console.log(JSON.stringify(outcomes));
       assert.deepEqual(outcome.nativeOpens, [join(indexHome, 'state_5.sqlite')]);
       assert.deepEqual(paths, new Map([
         [cwd, 'read'], [longRealpath(process.execPath), 'read'], [join(root, '.git'), 'read'],
-        [outcome.inputs, 'read'], [worklog, 'deny'], ...nativeDenies,
+        [outcome.inputs, 'read'], [worklog, 'deny'], ...nativeDenies, [join(dirname(outcome.staging), 'supplemental'), 'deny'],
       ]));
     }
   });
@@ -2150,6 +2281,11 @@ console.log(JSON.stringify(outcomes));
     assert.match(extraPermission.cause ?? '', /permissions?|profile/i);
     assert.equal(nativePermission.admitted, false, 'the effective standalone reviewer profile admitted native storage reads');
     assert.equal(nativePermission.cause, extraPermission.cause);
+    const pairOutcome = savedOutcome({ out: join(worklog, 'job', '1190-cross-review', 'extra-read') }, 'primary');
+    assert.deepEqual({ exitCode: pair.exitCode, valid: pairOutcome.valid, cause: pairOutcome.cause,
+      herdrLaunches: launches(), codexInvocations: codexInvocations() },
+    { exitCode: 1, valid: false, cause: extraPermission.cause, herdrLaunches: [], codexInvocations: [] },
+    `a bound Herdr seat whose preflight fails stays owed with its cause, never downgraded\n${pair.output.join('\n')}`);
   });
   await t.test('refuses matching stale standalone adapters before native inventories', () => {
     assert.deepEqual({ admitted: staleAdapter.admitted, hooks: staleAdapter.hookLists, connectors: staleAdapter.inventories.length },
