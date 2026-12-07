@@ -27,9 +27,9 @@ changed, and the exact focused test command and test count that claim to cover i
    `node_modules`, make it again and run `cp -R <job worktree>/node_modules/. <folder>/copy/node_modules/`. The `/.`
    copies the contents even where the job's `node_modules` is itself a link. Never link the copy's `node_modules` to
    the job's: a test writing through a link would change the job's files.
-   Where Claude Code's worktree check refuses a command as git it cannot verify, write it into a script inside
-   the private folder and run that script on its own; a guard hook's refusal is never rerun as a script, and what it
-   stops is `untested`.
+   Where Claude Code's worktree check refuses a git command in this step as one it cannot verify, write that command
+   into a script inside the private folder and run that script on its own. That never covers applying a break, which
+   step 3 governs. A guard hook's refusal is never rerun as a script, and what it stops is `untested`.
    Run every later command in the copy. Set `TMPDIR`, `TMP` and `TEMP` to the private temporary root for each
    run-log invocation so tests can create fixtures outside Git checkouts.
 2. Run each focused command once through `node scripts/run-log.mjs tester baseline -- <command>` and read its test count
@@ -37,7 +37,15 @@ changed, and the exact focused test command and test count that claim to cover i
    `failing before any break` or `untested`, and that behaviour is not broken.
 3. For a behaviour the dispatch marks `reusable`, the break is exactly the one the dispatch names for it. For each
    behaviour, make the one plausible break a wrong implementation would most likely make in the code the test
-   covers, and run its command through `node scripts/run-log.mjs tester break -- <command>`. The verdict is `red` only
+   covers. Apply it with one visible inline command in the copy, never through a script, because auto mode can refuse a
+   hidden helper script as undermining oversight. The command checks that its target occurs exactly once in the one file
+   before it writes, then changes only that occurrence, and, where the runtime takes a description with a command, that
+   description names it as the owner-authorized break of the named behaviour in the throwaway clone. Where the target
+   does not occur exactly once, the command writes nothing: read the file and run a corrected command whose target does,
+   and where none can, that behaviour is `untested` with that reason. Only once a command has changed the file, run the
+   behaviour's command through `node scripts/run-log.mjs tester break -- <command>`. A break that a permission check or
+   a hook refuses is never applied another way and its tests are not run: that behaviour is `untested`, with the refusal
+   text as its reason, because the refusal is the permission decision. The verdict is `red` only
    when the expected tests ran and at least one failed on an assertion, `green` when they all ran and passed, and
    `untested` otherwise, with the reason. Undo the break with `git restore <file>` and confirm with
    `git status --porcelain` that the copy is clean before the next one. For a behaviour the dispatch marks `reusable`

@@ -631,7 +631,7 @@
     },
     {
       "path": ".claude/agents/tester.md",
-      "sha256": "fb68f85dd3933024f8a052fca6ff84716b7ec1289942cdb9a18d268a69c445ca"
+      "sha256": "805b74e919e72dc3fec11bfeb32d337b02eeaa9e991fdb17837e1051ab469fb9"
     },
     {
       "path": ".claude/hooks/.gitattributes",
@@ -1087,7 +1087,7 @@
     },
     {
       "path": ".codex/agents/tester.toml",
-      "sha256": "b1a4cee96f1c6a5d55aac18ac16966043ee6bcc6af8bfb1b9ae3c6985a2c5c9c"
+      "sha256": "5f2bd7a2b252324c234a492da99fdd08ffd73fe51cc6e671de26681279a960df"
     },
     {
       "path": ".codex/hooks.json",

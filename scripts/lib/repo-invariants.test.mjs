@@ -474,6 +474,46 @@ test('ANTI-REGRESSION: home startup discloses external npm dependency sources', 
   );
 });
 
+// The runtime trust guide is where an owner learns how far the tester's auto mode exception reaches before adding it.
+// Mutation: any of these turns this red: (A) delete the soft-deny sentence, (B) wrap the disclosure paragraph in an HTML comment,
+// (C) wrap the soft-deny sentence in `~~`, (D) move the disclosure paragraph below the settings example, (E) move the
+// soft-deny sentence into a footnote definition at the end of the section, (F) nest the settings example in a numbered list step with the
+// disclosure paragraph below that list, (G) delete the settings example, (H) fold the disclosure paragraph into a `<details>` block.
+// Recurring cost: one read and parse of the runtime trust guide.
+test('ANTI-REGRESSION: the runtime trust guide discloses the tester auto mode exception\'s reach and managed precedence', () => {
+  const tree = fromMarkdown(readFileSync('docs/INSTALL-RUNTIME-TRUST.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  // Unlike the file's other walkers, this one drops struck-through text, which a reader sees as withdrawn.
+  const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
+  const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
+  const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === "Optional: approve the tester's breaks in auto mode");
+  assert.notEqual(start, -1, 'the guide must keep the section "Optional: approve the tester\'s breaks in auto mode"');
+  const sectionEnd = tree.children.findIndex((node, index) => index > start && node.type === 'heading' && node.depth <= 2);
+  const settingsExample = tree.children.findIndex(
+    (node, index) => index > start && (sectionEnd === -1 || index < sectionEnd) && node.type === 'code' && node.lang === 'json' && node.meta === 'title="~/.claude/settings.json"',
+  );
+  assert.notEqual(settingsExample, -1, 'the section must keep its titled `~/.claude/settings.json` settings example as a top-level block');
+  // Raw HTML can fold or hide the prose after it, so only prose before any HTML block counts.
+  const firstHtml = tree.children.findIndex((node, index) => index > start && index < settingsExample && node.type === 'html');
+  const text = tree.children
+    .slice(start + 1, firstHtml === -1 ? settingsExample : firstHtml)
+    .filter((node) => node.type === 'paragraph' && !holdsHtml(node))
+    .map(inline)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+  assert.ok(
+    text.includes('The entry is a plain-language exception that auto mode weighs in every project you open with Claude Code.'),
+    'the guide must disclose that the entry applies in every project opened with Claude Code',
+  );
+  assert.ok(
+    text.includes("It can override a soft deny rule your organization's managed settings set, but never a hard deny rule."),
+    'the guide must disclose that the entry can override a managed soft deny rule but never a hard deny rule',
+  );
+  assert.ok(
+    text.includes('If your organization manages your Claude Code settings, on its machines or through your account, ask its administrator before you add it.'),
+    'the guide must tell a reader whose settings an organization manages to ask the administrator first',
+  );
+});
+
 // The Coordinator alarm and job wait timers stay unlabelled.
 test('Herdr job wait, coordinator alarm and loss watch carry no window label', () => {
   const text = ['herdr-lead.md', 'herdr-job.md']
