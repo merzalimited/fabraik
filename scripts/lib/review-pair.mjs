@@ -160,13 +160,16 @@ export function buildPrompt(input) {
   return buildNamedPrompt(input).promptText;
 }
 
+const ROLELESS_REMAINDER = 'spawn_agent has no role parameter';
+const ROLELESS_CAUSE = "the runtime's spawn_agent has no role parameter, so the launcher cannot start the seat in its role";
+
 function buildNamedPrompt(input) {
   const label = input.seat.replaceAll('-', '_');
   const expectedDispatch = buildReviewDispatch(input);
   const lines = [
     `You are the launcher for the named read-only Codex seat \`${input.seat}\`. You perform no review or specialist judgment.`,
     `Before starting the child, check that \`spawn_agent\` exposes a role parameter (\`agent_type\`); where it does not, start no child ` +
-      `and reply \`Named Codex seat failed: ${input.seat}: spawn_agent has no role parameter\`.`,
+      `and reply \`Named Codex seat failed: ${input.seat}: ${ROLELESS_REMAINDER}\`.`,
     `Start exactly one native child with the installed seat name \`${input.seat}\` as its role and the task label \`${label}\` ` +
       '(correct the label and retry if the runtime rejects it). Start it with fresh context (`fork_turns: none` where the ' +
       'tool exposes it) and the seat\'s configured model and effort. In the `spawn_agent` `message`, pass the entire ' +
@@ -253,9 +256,6 @@ function reviewCause(review) {
   return parseReviewVerdict(review).cause;
 }
 
-const ROLELESS_REMAINDER = 'spawn_agent has no role parameter';
-const ROLELESS_CAUSE = "the runtime's spawn_agent has no role parameter, so the launcher cannot start the seat in its role";
-
 export function parseCodexRelayEvents(seat, events) {
   let malformed = 0;
   /** @type {{ input_tokens?: number, cached_input_tokens?: number, output_tokens?: number, reasoning_output_tokens?: number } | null} */
@@ -289,8 +289,11 @@ export function parseCodexRelayEvents(seat, events) {
     const text = event.item.text.trim();
     const path = receipt.exec(text)?.[1]?.trim();
     if (path) paths.push(path);
-    if (text.startsWith(failurePrefix) && text.slice(failurePrefix.length).trim() !== '') failed = true;
-    if (text.startsWith(failurePrefix) && text.slice(failurePrefix.length).trim() === ROLELESS_REMAINDER) roleless = true;
+    if (text.startsWith(failurePrefix)) {
+      const remainder = text.slice(failurePrefix.length).trim();
+      if (remainder !== '') failed = true;
+      if (remainder === ROLELESS_REMAINDER) roleless = true;
+    }
   }
   return { malformed, threadIds, paths, failed, roleless, usage };
 }
