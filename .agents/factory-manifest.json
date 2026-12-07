@@ -95,7 +95,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "79b6b3bdb1c35f832a5433ef4fa0e16e20d898dac722d38d90cf1c614617f5de"
+      "sha256": "9cb0ddfd4466ec2a2c66dc9fae7be1a1dd246467aa11289b4b2f29713cbbb0a0"
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
@@ -239,7 +239,7 @@
     },
     {
       "path": ".agents/skills/resume/references/codex.md",
-      "sha256": "df398f987b3a2781cce1078b1ecd10c395416a195ab56582c8217eb482077f20"
+      "sha256": "0f64fff3b69c672601e84d04ee6eb982fb4270e2d7daa96f3bf1a900e3187b36"
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
@@ -339,7 +339,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "b0c1958e0d711f2eb66aa2817806b0fdddb6498ef98f09add3df2b195ff33247"
+      "sha256": "5ab224e3ee5c9f0e20be1ae0655b405dcedff5be26b777e66a8410969e7b341b"
     },
     {
       "path": ".agents/skills/resume/references/runs.md",
@@ -723,7 +723,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "79b6b3bdb1c35f832a5433ef4fa0e16e20d898dac722d38d90cf1c614617f5de"
+      "sha256": "9cb0ddfd4466ec2a2c66dc9fae7be1a1dd246467aa11289b4b2f29713cbbb0a0"
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",
@@ -867,7 +867,7 @@
     },
     {
       "path": ".claude/skills/resume/references/codex.md",
-      "sha256": "df398f987b3a2781cce1078b1ecd10c395416a195ab56582c8217eb482077f20"
+      "sha256": "0f64fff3b69c672601e84d04ee6eb982fb4270e2d7daa96f3bf1a900e3187b36"
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
@@ -967,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "b0c1958e0d711f2eb66aa2817806b0fdddb6498ef98f09add3df2b195ff33247"
+      "sha256": "5ab224e3ee5c9f0e20be1ae0655b405dcedff5be26b777e66a8410969e7b341b"
     },
     {
       "path": ".claude/skills/resume/references/runs.md",

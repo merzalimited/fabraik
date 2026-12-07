@@ -44,8 +44,9 @@ unplanned returns.
 
 ## Named read-only seat launcher
 
-The normal paired code review uses [the review runner](../../cross-review/SKILL.md#run-the-pair). This launcher
-serves specialist, single-seat, focused and manual fallback routes.
+The normal paired code review uses [the review runner](../../cross-review/SKILL.md#run-the-pair), whose
+[Codex review routes](#codex-review-routes) say when a `reviewer` or `reviewer-supplemental` seat reaches this
+launcher. It also serves specialist, single-seat, focused and manual fallback routes.
 
 Run from the job worktree using the [shell command form in Start the job](#3-start-the-job). An owner-requested
 opinion asked outside a card runs from the checkout the session is in. Verify the installed matching hooks are active
@@ -114,12 +115,13 @@ Before opening any child record, verify the following in that launcher record.
 - Require the absence of recorded `send_input`, `send_message` and `followup_task` calls.
 
 For a manual paired review, also decode the spawn message and compare its bytes with the frozen assignment,
-including whitespace and line endings. An assignment available only as ciphertext leaves that review owed.
+including whitespace and line endings. An assignment available only as ciphertext leaves that review owed; the runner
+refuses it with the cause in [Codex review routes](#codex-review-routes).
 
 Open only that exact child record, once, after the applicable checks pass. This avoids exposing unrelated private
 sessions. Missing or contradictory evidence leaves the review owed.
-Retry with the same frozen inputs through the standalone Herdr route where it is available and can produce its own
-exact proof.
+Retry with the same frozen inputs through a standalone route of [Codex review routes](#codex-review-routes) where
+one is available and can produce its own exact proof.
 
 If managed Codex configuration puts the index outside the runner's lookup, use the
 [manual fallback](../../cross-review/SKILL.md#manual-fallback) on the same frozen inputs. Obtain the same exact
@@ -130,13 +132,36 @@ effort, and successful terminal completion. Compare the exact final message byte
 the line ending added by the output writer. Verify an unplanned return against the same native identity and message.
 Missing or contradictory completion, identity, settings or message evidence leaves the result unverified.
 
-#### Standalone reviewer in Herdr
+#### Codex review routes
 
-The ordinary review runner attempts a standalone Codex primary only when that primary is selected in an enabled,
-bound Codex Herdr job. Before starting a terminal, it verifies the trusted installed hook blocks on failure, the
-runtime supports that policy, and the native index and effective permissions can support exact proof. If preflight is
-unavailable, the runner records the cause and uses the existing [named read-only seat launcher](#named-read-only-seat-launcher).
-A managed native index that the runner cannot pin keeps the existing manual exact-proof branch above.
+The review runner starts each Codex seat, `reviewer` and `reviewer-supplemental`, directly where it can. A seat takes
+the first row that fits:
+
+| Situation | Route |
+|---|---|
+| Herdr on and a live binding, on Linux | The pinned profile only (`herdr-direct`). A failed preflight leaves the seat owed with its cause and never downgrades. |
+| No Herdr binding (`herdr` off, or not Linux) | `direct-exec`: `codex exec -s read-only` under the seat's committed charter, model and effort. |
+| A failed `direct-exec` preflight | The [named read-only seat launcher](#named-read-only-seat-launcher), logged as `<seat>: fallback to named Codex reviewer (<cause>)`. |
+
+Before starting a direct route, the runner checks:
+
+| Check | `direct-exec` | `herdr-direct` |
+|---|---|---|
+| The exact registered job checkout | yes | yes |
+| The installed handoff hook blocks on failure, and the committed charter, entrypoints and requested model and effort match the integration checkout | yes | yes |
+| Every MCP server is disabled | yes | yes |
+| `hooks/list` reports the one project handoff hook active and trusted, and the hook runs with its expected behavior | yes | yes |
+| A private per-seat native index, with the Codex home pinned | yes | no |
+| The live Herdr binding, the bound terminal's exact Codex executable and the same-job execution receipts | no | yes |
+| The physical native index pinned, and the effective permission profile and shell policy matching the pinned profile | no | yes |
+
+A Herdr seat whose native index cannot be pinned stays owed with that cause, never downgraded. Each seat's outcome
+records its `transport` and its `nativeVerification`: `verified`, `refused` where the run finished but its proof was
+refused, or `not-run`.
+
+On Codex 0.174.0 and later the runtime encrypts the launcher child's assignment, so the launcher route refuses it
+with `the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch` and the
+seat stays owed.
 
 Accept a standalone result only when the exact reserved attempt has a clean native success, the requested role,
 prompt, model and effort in the native record, and the exact final review bytes. Refuse an explicit terminal error or a
