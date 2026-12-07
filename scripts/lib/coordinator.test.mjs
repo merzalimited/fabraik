@@ -11054,6 +11054,17 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     assert.equal(holds(said).length, 1, said);
     assert.match(holds(said)[0], /^sweep record t8: held: \S/);
   });
+
+  await t.test('two held native records are both named in the summary', (t) => {
+    const f = wakeSweepFixture(t, { local: [5, 6, 7], visible: [5, 6, 7, 8], foreground: 'active' });
+    const { result, said } = f.effect();
+    assert.equal(result.status, 4, said);
+    const held = holds(said);
+    assert.equal(held.length, 2, said);
+    assert.match(held[0], /^sweep record t5: held: \S/);
+    assert.match(held[1], /^sweep record t6: held: \S/);
+    assert.equal(cleanupLines(said).at(-1), 'cleanup sweep: incomplete, 1 finished job(s) left; 2 native record(s) held: t5, t6');
+  });
 });
 
 // These inputs are the reviewed saved proof, assembled from the original files and commits before real local removal.
