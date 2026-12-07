@@ -191,7 +191,7 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
 - **1 means refusal or a stopped outcome.** Read the reason. For an evicted, failed or closed entry, confirm the
   outcome against GitHub's queue and pull request timeline. For a replacement, hold and report the mismatch.
   Retry only after resolving the old entry and its cause and settling fresh review and checks. Queue commands
-  do not resubmit. A submit refused for a missing queue rule ends the attempt:
+  do not resubmit. A refused submit ends the attempt:
   run `gh pr ready <number> --undo` and report.
 - **Withdraw before a planned hold.** To add `show-me-first` to a queued card, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
