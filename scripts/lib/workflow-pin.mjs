@@ -402,6 +402,46 @@ export function workflowDrift({ cwd, commit, root }) {
 }
 
 /**
+ * Reads one shared contract at `commit`: undefined only when `git ls-tree` succeeds without the path, otherwise the
+ * regular-file blob's ID and bytes. Throws an Error naming `<commit>:<path>` when the commit, the entry or its object
+ * cannot be read, or the entry is not a regular file.
+ * @param {string} cwd
+ * @param {string} commit
+ * @param {string} path
+ * @returns {{ object: string, bytes: Buffer } | undefined}
+ */
+const readContract = (cwd, commit, path) => {
+  try {
+    const entries = gitBytes(cwd, ['ls-tree', '-z', '--full-tree', '--end-of-options', `${commit}^{commit}`, '--', path])
+      .toString('utf8').split('\0').filter(Boolean);
+    const entry = entries.find((line) => line.slice(line.indexOf('\t') + 1) === path);
+    if (entry === undefined) return undefined;
+    const [mode, , object] = entry.slice(0, entry.indexOf('\t')).split(' ');
+    if (!FILE_MODES.has(mode)) throw new Error(`mode ${mode} is not a regular file`);
+    return { object, bytes: /** @type {Buffer} */ (readBlobs(cwd, [object]).get(object)) };
+  } catch (error) {
+    throw new Error(`${commit}:${path}: cannot read the shared contract (${/** @type {Error} */ (error).message})`);
+  }
+};
+
+/**
+ * Returns the shared contracts, as repository-relative paths, that differ between the commits `from` and `to`. The
+ * settings file is compared by its parsed `hooks` value, every other path by its blob ID, so a line-ending-only change
+ * counts. A path absent at both is unchanged. Throws an Error naming `<commit>:<path>` for any contract it cannot read.
+ * @param {{ cwd: string, from: string, to: string }} options
+ * @returns {string[]}
+ */
+export function contractChanges({ cwd, from, to }) {
+  return SHARED_CONTRACTS.filter((path) => {
+    const before = readContract(cwd, from, path);
+    const after = readContract(cwd, to, path);
+    if (before === undefined || after === undefined) return before !== after;
+    if (path !== SETTINGS) return before.object !== after.object;
+    return !isDeepStrictEqual(settingsHooks(`${from}:${path}`, before.bytes), settingsHooks(`${to}:${path}`, after.bytes));
+  });
+}
+
+/**
  * True only for the exact watcher cleanup `merge-watch.mjs <n>`: one argument, a pull request number.
  * @param {string[]} args
  * @returns {boolean}

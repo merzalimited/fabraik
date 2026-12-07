@@ -29,7 +29,7 @@ import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
-import { onReviewedMain, repairWorkflowSnapshot, selectWorkflowVersion, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
+import { contractChanges, onReviewedMain, repairWorkflowSnapshot, selectWorkflowVersion, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
 
@@ -2685,7 +2685,8 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
   }
 }
 
-// Unlike cap accounting, a blocked or stopped-but-running job still uses its project.
+// Unlike cap accounting, a blocked or stopped-but-running job still uses its project. `pins` maps each job record that
+// claims a workflow version to that commit; `unpinned` is the first job record that claims none or an unreadable one.
 /** @param {{ hc: HerdrCommand, space: string, worktrees: Map<number, string>, platform: NodeJS.Platform, coordinator?: { address: string, pid: number, createdMs: number } }} options */
 async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) {
   const index = (rows) => {
@@ -2710,6 +2711,9 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
   }
 
   let running;
+  let unpinned;
+  /** @type {Map<string, string>} */
+  const pins = new Map();
   /** @type {ManualTerminal[]} */
   const manual = [];
   /** @type {PosixTerminal[]} */
@@ -2726,6 +2730,11 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
     const observed = await readRecord(hc, address, 'verify the terminal identity and activity', (record) => {
       if (record.address !== address || record.state !== state || !nonempty(record.cwd) || !sameFolder(record.cwd, cwd, platform)
         || (job && (record.labels?.['fabraik.role'] !== 'job' || record.labels['fabraik.space'] !== space))) throw new Error();
+      if (job) {
+        const commit = recordWorkflow({ address, native: record, labels: record.labels })?.commit;
+        if (commit === undefined) unpinned ??= address;
+        else pins.set(address, commit);
+      }
       if (!live) return false;
       if (job) {
         const { running } = interpretTerminal(record, true);
@@ -2763,7 +2772,7 @@ async function rootJobActivity({ hc, space, worktrees, platform, coordinator }) 
     if (observed) running ??= address;
   }
   local.sort(byNativePid);
-  return { running, retained: projectJobs.keys().next().value, manual, local };
+  return { running, retained: projectJobs.keys().next().value, pins, unpinned, manual, local };
 }
 
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
@@ -2816,7 +2825,6 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         projectRetained ??= activity.retained;
       }
       const { running } = initial;
-      const retained = initial.retained ?? projectRetained;
       const read = (...args) => git(args).trim();
       const hold = (reason) => report(7, `Root update held: ${reason}`);
       const holdTerminal = (address) => hold(`a live job or worktree holder is running in terminal ${address}.`);
@@ -2855,14 +2863,32 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         return drift.length && git(['diff', '--name-only', '--no-renames', localOid, fetchedOid, '--', ...drift]);
       };
       const pinHold = (record) => hold(`retained job record ${record} must drain before the workflow pin contract changes.`);
-      if (retained && pinChanges()) return pinHold(retained);
+      // A pinned job runs its own commit's contracts, so they are compared from that commit; any other record from the root.
+      // The comparison reads the git directory the injected runner names, read once, so it follows that runner's checkout.
+      let gitDir;
+      const drainHold = ({ pins, unpinned }) => {
+        for (const [address, commit] of pins) {
+          let changed;
+          try {
+            gitDir ??= read('rev-parse', '--absolute-git-dir');
+            changed = contractChanges({ cwd: gitDir, from: commit, to: fetchedOid }).length > 0;
+          } catch (error) {
+            return report(1, `Root update unavailable: ${reasonOf(error)}`);
+          }
+          if (changed) return pinHold(address);
+        }
+        return unpinned && pinChanges() ? pinHold(unpinned) : undefined;
+      };
+      const initialHold = drainHold({ pins: initial.pins, unpinned: initial.unpinned ?? projectRetained });
+      if (initialHold !== undefined) return initialHold;
 
       try {
         stage = 'job inventory';
         const currentWorktrees = registeredWorktrees(root, git, platform);
         const current = await rootJobActivity({ hc, space: space.id, worktrees: currentWorktrees, platform, coordinator });
         if (current.running) return holdTerminal(current.running);
-        if (!retained && current.retained && pinChanges()) return pinHold(current.retained);
+        const currentHold = drainHold(current);
+        if (currentHold !== undefined) return currentHold;
         const folders = [...currentWorktrees.values()];
         if (platform === 'win32') {
           stage = 'native process observation';
@@ -2881,7 +2907,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             stage = 'job inventory';
             const confirmed = await rootJobActivity({ hc, space: space.id, worktrees: currentWorktrees, platform, coordinator });
             if (confirmed.running) return holdTerminal(confirmed.running);
-            if (!retained && confirmed.retained && pinChanges()) return pinHold(confirmed.retained);
+            const confirmedHold = drainHold(confirmed);
+            if (confirmedHold !== undefined) return confirmedHold;
             if (!isDeepStrictEqual(current.local, confirmed.local)) throw new Error();
             stage = 'Herdr server list';
             if (!isDeepStrictEqual(holders, await posixHolders(hc))) throw new Error();

@@ -1525,7 +1525,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "fb9860deffd0d07deb3008c5f5c4f981d2c7cf89fecceeecc59141fcfdf06b09"
+      "sha256": "c6f6e4f1ca755981a8177ae5e557899be356755a4cb0da3aa3e3460bd8dcca07"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1801,7 +1801,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "0fcecc12c509cab821ae264811c72150e616c9ca2991f44d6c5add0e4dbc9807"
+      "sha256": "de384f39b6464ac976a85c63848eb09d73630647dea177d2c497358d503d67b4"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
