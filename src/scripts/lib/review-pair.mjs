@@ -997,7 +997,7 @@ function saveDirectReview(exit, seatDir) {
     const parsed = directEventResult(events, review);
     if (parsed.cause) return refusal(parsed.cause, parsed.threadId);
     const { cwd, codexHome, indexPath, charter, permissionProfile } = exit.direct;
-    const { cause, proof } = verifyDirectNativeReview({ cwd, codexHome, indexPath, charter, permissionProfile,
+    const { cause, proof } = verifyDirectNativeReview({ transport: 'herdr-direct', cwd, codexHome, indexPath, charter, permissionProfile,
       seat: exit.seat, requested: exit.requested, launchedAt: exit.launchedAt, exitedAt: exit.exitedAt,
       prompt: exit.prompt, review, activeProfileId: DIRECT_PROFILE, threadId: parsed.threadId });
     if (!proof) return refusal(cause, parsed.threadId);

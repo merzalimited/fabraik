@@ -317,6 +317,18 @@ function verifyDirectSettings(settings, effort, { cwd, requested, activeProfileI
   }
 }
 
+// Codex `exec -s read-only` writes its sandbox policy only in `turn_context`, never in `thread_settings_applied`.
+function verifyExecSettings(settings, effort, { cwd, requested, permissionProfile }, context) {
+  if ((context && settings.cwd !== cwd) || settings.model !== requested.model || effort !== requested.effort) {
+    throw new NativeRefusal('the standalone review used a mismatched checkout, model or effort');
+  }
+  if (settings.approval_policy !== 'never' || !isDeepStrictEqual(settings.permission_profile, permissionProfile)
+    || (context && (!isDeepStrictEqual(settings.sandbox_policy, { type: 'read-only' })
+      || settings.active_permission_profile != null))) {
+    throw new NativeRefusal('the standalone review did not use the read-only no-approval sandbox');
+  }
+}
+
 function exactMessageText(payload, type) {
   if (!Array.isArray(payload.content) || payload.content.length !== 1) return null;
   const [item] = payload.content;
@@ -376,14 +388,17 @@ function verifyDirectTurn(records, interval, input, expectedPermissions) {
     if (payload?.turn_id !== turn || !['v1', 'v2'].includes(payload.multi_agent_version)) {
       throw new NativeRefusal('the standalone review has a mismatched native turn context');
     }
-    verifyDirectSettings(payload, payload.effort, input, expectedPermissions);
+    if (input.transport === 'herdr-direct') verifyDirectSettings(payload, payload.effort, input, expectedPermissions);
+    else verifyExecSettings(payload, payload.effort, input, true);
   }
   for (const { payload } of settingsEvents) {
     const settings = payload.thread_settings;
     if (payload.thread_id !== input.threadId || !settings) {
       throw new NativeRefusal('the standalone review has a mismatched native settings update');
     }
-    verifyDirectSettings(settings, settings.reasoning_effort, input, expectedPermissions);
+    if (input.transport === 'herdr-direct') {
+      verifyDirectSettings(settings, settings.reasoning_effort, input, expectedPermissions);
+    } else verifyExecSettings(settings, settings.reasoning_effort, input, false);
   }
   verifyDirectMessages(turnRecords.filter((row) => during(row.timestamp, turnInterval)), input,
     complete.payload.last_agent_message);
@@ -391,6 +406,47 @@ function verifyDirectTurn(records, interval, input, expectedPermissions) {
 }
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+// Code Mode can spawn from an exec cell with no parent `spawn_agent` call, so the index edges are checked on their own.
+function indexedDirectThreads(db, threadId) {
+  const path = indexedRollout(db, threadId, 'standalone review');
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_spawn_edges'").get()) {
+    throw new NativeRefusal('the native index has no spawn edges for the standalone review');
+  }
+  const children = db.prepare(`
+    SELECT thread_spawn_edges.child_thread_id AS id, threads.rollout_path, threads.agent_role
+    FROM thread_spawn_edges
+    LEFT JOIN threads ON threads.id = thread_spawn_edges.child_thread_id
+    WHERE thread_spawn_edges.parent_thread_id = ?
+  `).all(threadId);
+  return { path, children };
+}
+
+function verifyExplorerChildren(records, children, { threadId, codexHome }, interval) {
+  for (const { payload } of records) {
+    if (payload?.type !== 'function_call' || payload.name !== 'spawn_agent') continue;
+    if (payload.encrypted_function_args != null) {
+      throw new NativeRefusal('the standalone review spawned a child whose arguments the runtime encrypted');
+    }
+    if (json(payload.arguments)?.agent_type !== 'explorer') {
+      throw new NativeRefusal('the standalone review spawned a child that is not an explorer');
+    }
+  }
+  for (const child of children) {
+    if (!isNativeThreadId(child.id) || child.rollout_path == null) {
+      throw new NativeRefusal('the native index has no record for a child of the standalone review');
+    }
+    if (child.agent_role !== 'explorer') {
+      throw new NativeRefusal('the native index names a child of the standalone review that is not an explorer');
+    }
+    const [meta] = readSession(codexHome, codexHome, child.rollout_path, child.id, interval);
+    const spawn = childSource(meta);
+    if (!freshMetadata(meta, child.id, interval) || spawn?.agent_role !== 'explorer'
+      || spawn.parent_thread_id !== threadId) {
+      throw new NativeRefusal('a child of the standalone review is not an explorer spawned by it');
+    }
+  }
+}
 
 export function verifyDirectNativeReview(input) {
   try {
@@ -401,12 +457,17 @@ export function verifyDirectNativeReview(input) {
       || longRealpath(indexPath) !== indexPath || !lstatSync(indexPath).isFile()) {
       throw new NativeRefusal('the standalone review has no trusted native thread or pinned index');
     }
+    if (!['herdr-direct', 'direct-exec'].includes(input.transport)) {
+      throw new NativeRefusal('the standalone review names no known transport');
+    }
     const expectedPermissions = restrictedPermissionEntries(permissionProfile);
-    if (!expectedPermissions?.some(([path, access]) => path === cwd && access === 'read')
-      || typeof input.activeProfileId !== 'string' || !input.activeProfileId) {
+    if (input.transport === 'herdr-direct'
+      ? !expectedPermissions?.some(([path, access]) => path === cwd && access === 'read')
+        || typeof input.activeProfileId !== 'string' || !input.activeProfileId
+      : typeof permissionProfile !== 'object' || permissionProfile === null) {
       throw new NativeRefusal('the standalone review has no pinned read profile for its checkout');
     }
-    const path = queryNativeIndex(() => indexPath, (db) => indexedRollout(db, threadId, 'standalone review'));
+    const { path, children } = queryNativeIndex(() => indexPath, (db) => indexedDirectThreads(db, threadId));
     const records = readSession(codexHome, codexHome, path, threadId, interval);
     const [meta] = records;
     if (!freshMetadata(meta, threadId, interval) || meta.payload.source !== 'exec' || meta.payload.cwd !== cwd
@@ -414,6 +475,7 @@ export function verifyDirectNativeReview(input) {
       throw new NativeRefusal('the standalone review metadata does not match the fresh exec launch');
     }
     const turnId = verifyDirectTurn(records, interval, input, expectedPermissions);
+    verifyExplorerChildren(records, children, input, interval);
     return { cause: null, proof: { threadId, turnId, role: seat, ...requested,
       reviewSha256: sha256(review), promptSha256: sha256(prompt) } };
   } catch (error) {
