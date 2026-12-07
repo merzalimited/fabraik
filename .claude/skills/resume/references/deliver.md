@@ -98,6 +98,8 @@ If exit 1 shows tracked files differ, log fresh mutations before push and pass `
 comparison line and each fresh baseline, break and restore line. Diagnose other nonzero results and rerun the
 comparison.
 
+A release update's `check` receipt that the [release-update rule](release-update.md) accepts exits 1 or 4 with the healthy drift line. Pass `--release-check '{"receipt":<line>,"drift":"drift: healthy; no action needed"}'` with that receipt's worklog line and the drift line copied from that run's output, when reading and rendering. The reader accepts only the latest receipt of `node <distribution>/scripts/fabraik.mjs check`, with no option or with `--target` naming this root, at the current clean head; rendering requires its `--publish-receipt` and puts it on `Failed:` with that drift line, which holds merging on evidence under `check`.
+
 Use the applicable carry form with the actual IDs and path set. `from` names the receipt head and `to` the current head.
 
 ```sh

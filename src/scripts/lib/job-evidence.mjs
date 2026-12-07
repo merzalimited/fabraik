@@ -38,12 +38,14 @@ export const CODEX_NATIVE_CAVEAT =
 export const JOB_EVIDENCE_USAGE =
   'usage: node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
   "                                     (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]\n" +
-  "                                     [--publish-receipt <line> ...] [--tester-recovery '<JSON>']\n" +
+  "                                     [--publish-receipt <line> ...] [--tester-recovery '<JSON>'] [--release-check '<JSON>']\n" +
   '                                     [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]\n' +
   '                                     [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]\n' +
   '                                     [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]\n' +
   '                                     [--format text|json]';
 
+// The healthy drift line scripts/lib/fabraik-check.mjs prints; that module is distribution-only, so it is not imported.
+const HEALTHY_DRIFT = 'drift: healthy; no action needed';
 const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ATTEMPT_NAME_RE = /^[\w][\w.-]*$/;
 const RECEIPT_LINE_START_RE = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| /;
@@ -201,6 +203,22 @@ function parseTesterRecovery(raw) {
     throw new InputError('--tester-recovery requires a comparison line and mutation triplets of positive line numbers');
   }
   return { comparison: record.comparison, mutations: record.mutations };
+}
+
+/** @param {string | undefined} raw @returns {ReleaseCheck | null} */
+function parseReleaseCheck(raw) {
+  if (raw === undefined) return null;
+  /** @type {unknown} */
+  let record;
+  try {
+    record = JSON.parse(raw);
+  } catch {
+    throw new InputError('--release-check is not valid JSON');
+  }
+  if (!isRecord(record) || Object.keys(record).length !== 2 || !isLineNumber(record.receipt) || record.drift !== HEALTHY_DRIFT) {
+    throw new InputError(`--release-check requires a positive receipt line and the drift line "${HEALTHY_DRIFT}"`);
+  }
+  return { receipt: record.receipt, drift: record.drift };
 }
 
 /** @param {ReceiptEntry} receipt */
@@ -874,9 +892,11 @@ function summarizeReceipt(receipt) {
  *   publishedReceipts: ReceiptEntry[],
  *   carried: CarriedGroup[],
  *   noVisualChange: boolean,
+ *   releaseAccepted: ReceiptEntry | null,
+ *   releaseDrift: string | null,
  * }} input
  */
-function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, carried, noVisualChange }) {
+function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, carried, noVisualChange, releaseAccepted, releaseDrift }) {
   const selected = new Set(publishedReceipts.map((receipt) => receipt.line));
   const passedParts = [];
   for (const check of checks) {
@@ -903,7 +923,9 @@ function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, 
     `Reviewed commit: ${head}`,
     '',
     `Passed: ${passedParts.length ? passedParts.join('; ') : 'none'}`,
-    'Failed: none',
+    releaseAccepted
+      ? `Failed: ${inlineCode(releaseAccepted.label)}: ${summarizeReceipt(releaseAccepted)} ${releaseAccepted.outcome}, accepted by the release-update rule; drift line ${inlineCode(releaseDrift ?? '')}`
+      : 'Failed: none',
     'Untested: none',
     '',
     '<details>',
@@ -1343,6 +1365,7 @@ function parseCliArgs(args) {
         'render-evidence': { type: 'boolean', default: false },
         'publish-receipt': { type: 'string', multiple: true, default: [] },
         'tester-recovery': { type: 'string' },
+        'release-check': { type: 'string' },
         'allow-dirty': { type: 'boolean', default: false },
         tier: { type: 'string', default: 'code' },
         check: { type: 'string', multiple: true, default: [] },
@@ -1402,6 +1425,7 @@ function parseCliArgs(args) {
     renderEvidence: values['render-evidence'],
     publishLines,
     testerRecovery: parseTesterRecovery(values['tester-recovery']),
+    releaseCheck: parseReleaseCheck(values['release-check']),
     allowDirty: values['allow-dirty'],
     tier: /** @type {'document' | 'code' | 'sign-off'} */ (values.tier),
     checks: parseChecks(values.check, values['no-checks']),
@@ -1490,6 +1514,16 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       allowDirty: opts.allowDirty,
       worklogAbsent,
       testerRecovery: opts.testerRecovery,
+      releaseCheck: opts.releaseCheck && {
+        ...opts.releaseCheck,
+        isRepositoryRoot: (dir) => {
+          try {
+            return longRealpath(resolve(root, dir)) === longRealpath(root);
+          } catch {
+            return false;
+          }
+        },
+      },
       verifyCarry: (carry) => verifyGitCarry(root, env, carry),
     });
 
@@ -1538,21 +1572,28 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
 
     if (publishing) {
       const selectedLines = new Set(opts.publishLines);
+      const releaseDrift = opts.releaseCheck?.drift ?? null;
+      const releaseUnselected = evaluation.releaseAccepted && !selectedLines.has(evaluation.releaseAccepted.line)
+        ? evaluation.releaseAccepted
+        : null;
       const missingSelections = evaluation.checks.filter((check) =>
         check.status === 'reusable' && check.receipt && !selectedLines.has(check.receipt.line));
-      if (!isClean || !allPresent || missingSelections.length > 0) {
+      if (!isClean || !allPresent || missingSelections.length > 0 || releaseUnselected) {
         const missing = [
           ...(!isClean ? ['pull request evidence requires a clean tree'] : []),
           ...evaluation.owed.map((c) => `${c.command}: ${c.reason}`),
           ...evaluation.otherFailed.map((r) => `failed check (${r.label}): ${r.outcome} on ${shortHead(r.head)}`),
           ...(reviewOwed ? [`review: ${review.reason}`] : []),
           ...missingSelections.map((c) => `select the receipt for ${c.command} with --publish-receipt ${c.receipt?.line}`),
+          ...(releaseUnselected
+            ? [`select the receipt for ${formatCommand(releaseUnselected.command)} with --publish-receipt ${releaseUnselected.line}`]
+            : []),
         ];
         output.error(`job-evidence: cannot render PR blocks while required evidence is owed:\n- ${missing.join('\n- ')}`);
         return EXIT_OWED;
       }
       const evidence = renderEvidenceMarkdown({
-        head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, ...evaluation,
+        head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, releaseDrift, ...evaluation,
       });
       const sections = [evidence];
       if (reviewLine) sections.push(renderReviewMarkdown({ reviewLine, seats: review.seats, extraRounds: opts.extraRounds }));
@@ -1570,6 +1611,9 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         worklog: relative(root, worklogPath) || worklogPath,
         checks: evaluation.checks.map(({ receipt, ...rest }) => ({ ...rest, receipt: receipt?.raw ?? null })),
         unresolvedFailures: evaluation.otherFailed.map((r) => ({ label: r.label, command: formatCommand(r.command), outcome: r.outcome, raw: r.raw })),
+        acceptedFailures: evaluation.releaseAccepted
+          ? [{ label: evaluation.releaseAccepted.label, command: formatCommand(evaluation.releaseAccepted.command), outcome: evaluation.releaseAccepted.outcome, raw: evaluation.releaseAccepted.raw, drift: opts.releaseCheck?.drift }]
+          : [],
         carried: evaluation.carried,
         review: {
           status: review.status,
@@ -1594,6 +1638,9 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       `Head: ${before.head} (${isClean ? 'clean' : `dirty diff=${before.diff}`}) | Branch: ${before.branch} | Worklog: ${relative(root, worklogPath) || worklogPath}`,
       ...evaluation.checks.map((c) => `${c.command}: ${c.status} (${c.reason})`),
       ...evaluation.otherFailed.map((r) => `unresolved failure (${r.label}): ${r.outcome} for ${formatCommand(r.command)}`),
+      ...(evaluation.releaseAccepted
+        ? [`accepted failure (${evaluation.releaseAccepted.label}): ${evaluation.releaseAccepted.outcome} for ${formatCommand(evaluation.releaseAccepted.command)}; release-update rule, ${opts.releaseCheck?.drift}`]
+        : []),
     ];
     if (!opts.checksOnly) {
       lines.push(`review: ${review.status} (${review.reason})`);
