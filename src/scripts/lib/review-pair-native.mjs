@@ -17,7 +17,7 @@ const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 class NativeRefusal extends Error {}
 
-function timestamp(value) {
+export function timestamp(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
     ? Date.parse(value) : NaN;
 }

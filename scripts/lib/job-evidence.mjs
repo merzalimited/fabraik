@@ -25,7 +25,7 @@ import {
   validateClaudeResult,
   validateRelay,
 } from './review-pair.mjs';
-import { isNativeAgentPath, isNativeThreadId } from './review-pair-native.mjs';
+import { isNativeAgentPath, isNativeThreadId, timestamp } from './review-pair-native.mjs';
 
 export const EXIT_OK = 0;
 export const EXIT_INVALID = 2;
@@ -500,8 +500,8 @@ function directExecCause(outcome, expectedCwd) {
   }
   const createdMs = uuidV7Ms(outcome.nativeProof.threadId);
   if (createdMs === null) return 'standalone thread ID is not a standard UUIDv7';
-  const launched = Date.parse(outcome.launchedAt);
-  const exited = Date.parse(outcome.exitedAt);
+  const launched = timestamp(outcome.launchedAt);
+  const exited = timestamp(outcome.exitedAt);
   if (!Number.isFinite(launched) || !Number.isFinite(exited)) return 'outcome.json lacks the launch interval';
   if (createdMs < launched || createdMs > exited) return 'standalone thread was created outside the launch interval';
   return null;
