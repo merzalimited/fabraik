@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import {
   antigravityArgs, antigravitySettings, buildAntigravityPrompt, buildPrompt, buildReviewDispatch, claudeArgs,
@@ -163,9 +164,11 @@ function makeFixture(name, seatFiles = {}) {
   git('init', '-q', '-b', 'main');
   writeFileSync(join(repo, '.gitignore'), '.claude/worklog/\n');
   writeFileSync(join(repo, '.codex', 'agents', 'reviewer.toml'), seatFiles.reviewer
-    ?? 'name = "reviewer"\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n');
+    ?? 'name = "reviewer"\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n'
+      + 'sandbox_mode = "read-only"\ndeveloper_instructions = "Synthetic reviewer charter."\n');
   writeFileSync(join(repo, '.codex', 'agents', 'reviewer-supplemental.toml'), seatFiles.supplemental
-    ?? 'name = "reviewer-supplemental"\nmodel = "gpt-6.1-terra"\nmodel_reasoning_effort = "medium"\n');
+    ?? 'name = "reviewer-supplemental"\nmodel = "gpt-6.1-terra"\nmodel_reasoning_effort = "medium"\n'
+      + 'sandbox_mode = "read-only"\ndeveloper_instructions = "Synthetic supplemental reviewer charter."\n');
   writeFileSync(join(repo, 'a.txt'), 'one\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
@@ -398,6 +401,19 @@ function runCommand(fixture, args, extra = {}, preload) {
     env: cleanEnv({ PATH: `${fixture.bin}${delimiter}${process.env.PATH}`, FAKE_MARKS: fixture.marks,
       CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...extra }),
   });
+}
+
+// makeFixture's `job-77` checkout is no registered job worktree, so each Codex seat's direct-exec preflight refuses and
+// the seat logs its fallback before its named launch reports.
+function assertNamedFallback(stdout, seats) {
+  const lines = stdout.split('\n');
+  const fallbacks = lines.filter((line) => /^[\w-]+: fallback to named Codex reviewer \(/.test(line));
+  assert.equal(fallbacks.length, seats.length, stdout);
+  for (const seat of seats) {
+    const fallback = lines.findIndex((line) => new RegExp(`^${seat}: fallback to named Codex reviewer \\(.+\\)$`).test(line));
+    const named = lines.findIndex((line, index) => index > fallback && line.startsWith(`${seat}: `));
+    assert.ok(fallback !== -1 && named !== -1, `${seat} must log its fallback before its named result\n${stdout}`);
+  }
 }
 
 const pairArgs = (fixture, ...more) => ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan,
@@ -1007,6 +1023,7 @@ test('review pair command: prints the count of malformed events lines a seat ski
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /^reviewer: skipped 1 malformed events lines$/m);
   assert.match(result.stdout, /^reviewer-supplemental: skipped 1 malformed events lines$/m);
+  assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
 });
 
 test('review pair command: isolates the fake Codex home from the caller', () => {
@@ -1083,6 +1100,7 @@ test('review pair command: both seats start before either exits and a valid pair
   assert.ok(marked(solo, 'primary.started'));
   assert.ok(!marked(solo, 'supplemental.started'));
   assert.doesNotMatch(one.stdout, /reviewer-supplemental:/);
+  assertNamedFallback(one.stdout, ['reviewer']);
 
   // The review digests cover the fixture relay bytes, including the newline written by exec -o.
   const savedSha256 = (seat, artifact) => createHash('sha256')
@@ -1120,6 +1138,7 @@ test('review pair command: both seats start before either exits and a valid pair
   assert.match(result.stdout, new RegExp(`^reviewer-supplemental: relay-valid thread_id=${supplementalCall.launcherThreadId} .*\\bnative-verified\\b`, 'm'));
   assert.match(result.stdout, /\blaunched=\d{4}-\d\d-\d\dT[\d:.]+Z exited=\d{4}-\d\d-\d\dT[\d:.]+Z\b/m);
   assert.doesNotMatch(result.stdout, /native-child verification.*still the coordinator/i);
+  assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
 });
 
 test('review pair command: refuses an encrypted named assignment with its cause', () => {
@@ -1393,6 +1412,7 @@ test('review pair command: a seat with no completion line exits 1 naming that se
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /^reviewer-supplemental: invalid: .*completion line/m);
   assert.match(result.stdout, /^reviewer: relay-valid /m);
+  assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
   // The command waited for the peer: its exit marker exists and its relay was read and reported valid.
   assert.ok(marked(fixture, 'primary.exited'));
   const order = readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n');
@@ -1417,6 +1437,7 @@ test('review pair command: a codex executable that cannot start reports each sea
     assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
     assert.match(result.stdout, /^reviewer: invalid: .*(ENOENT|EACCES)/m, name);
     assert.match(result.stdout, /^reviewer-supplemental: invalid: .*(ENOENT|EACCES)/m, name);
+    assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
     assert.doesNotMatch(result.stderr, /EBADF|Uncaught|node:internal/, name);
   }
 });
@@ -1747,6 +1768,7 @@ test('review pair command: runs primary on Codex and supplemental on Antigravity
   assert.equal(readFileSync(join(fixture.out, 'supplemental', 'review.md'), 'utf8').includes('traced supplemental via agy'), true);
   assert.match(result.stdout, new RegExp(`^reviewer: relay-valid thread_id=${calls(fixture, 'primary').launcherThreadId} `, 'm'));
   assert.match(result.stdout, /^reviewer-supplemental: valid runtime=antigravity model=gemini-4-neon-high conversation_id=conv-agy-1 /m);
+  assertNamedFallback(result.stdout, ['reviewer']);
 });
 
 test('review pair command: on Codex-built jobs (--writer codex), runs Claude primary + Antigravity supplemental and falls back to Claude when agy is unavailable', () => {
@@ -1776,19 +1798,26 @@ test('review pair command: on Codex-built jobs (--writer codex), runs Claude pri
 
 const DIRECT_TOML = fileURLToPath(new URL('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs', import.meta.url));
 const DIRECT_SEAT_MARKER = 'seat-marker';
+// The installed no-matcher handoff hook's Windows form, which Codex 0.174.0 on Windows reports from hooks/list as the
+// hook's `command` (observed on a Windows guest reporting platformOs "windows").
+const COMMITTED_WINDOWS_HANDOFF = JSON.parse(readFileSync(new URL('../../.codex/hooks.json', import.meta.url), 'utf8'))
+  .hooks.PreToolUse.find(({ matcher }) => matcher == null).hooks[0].commandWindows;
+const OBSERVED_WINDOWS_HANDOFF = '$r = Split-Path -Parent (git rev-parse --path-format=absolute --git-common-dir); '
+  + "if (-not $r) { $r = '.' }; $h = \"$r/.codex/hooks/check-builder-handoff.mjs\"; $LASTEXITCODE = 1; node $h; exit $LASTEXITCODE";
 
 /**
  * A registered `job/1190` worktree of a Herdr repository with the trusted hook, both direct reviewer seats, same-job
  * receipts and a native index. `hc` doubles the Herdr parent and each reviewer terminal, recording every launch with
  * the seat markers its profile reads and denies; `codex` on PATH only records that it ran.
  */
-function directPreflightFixture(name) {
+function directPreflightFixture(name, { herdr = true } = {}) {
   const reviewerCharter = 'Synthetic reviewer charter.';
+  const supplementalCharter = 'Synthetic supplemental reviewer charter.';
   const seatToml = (seat, model, effort, charter) => `name = "${seat}"\nmodel = "${model}"\nmodel_reasoning_effort = "${effort}"\n`
     + `sandbox_mode = "read-only"\ndeveloper_instructions = "${charter}"\n`;
   const fixture = makeFixture(name, {
     reviewer: seatToml('reviewer', 'gpt-6.2-sol', 'high', reviewerCharter),
-    supplemental: seatToml('reviewer-supplemental', 'gpt-6.1-terra', 'medium', 'Synthetic supplemental reviewer charter.'),
+    supplemental: seatToml('reviewer-supplemental', 'gpt-6.1-terra', 'medium', supplementalCharter),
   });
   const root = longRealpath(fixture.repo);
   const cwd = join(dirname(root), 'checkout');
@@ -1800,14 +1829,14 @@ function directPreflightFixture(name) {
   const settingsPath = '.agents/factory-settings.json';
   const command = 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.codex/hooks/check-builder-handoff.mjs"';
   writeFileSync(join(root, hookPath), JSON.stringify({ hooks: {
-    PreToolUse: [{ hooks: [{ type: 'command', command, onFailure: 'block' }] }],
+    PreToolUse: [{ hooks: [{ type: 'command', command, commandWindows: COMMITTED_WINDOWS_HANDOFF, onFailure: 'block' }] }],
   } }));
   mkdirSync(join(root, '.codex', 'hooks'));
   copyFileSync(new URL('../../.codex/hooks/check-builder-handoff.mjs', import.meta.url), join(root, entrypointPath));
   mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
   writeFileSync(join(root, adapterPath), readFileSync(new URL('./codex-hook-adapters.mjs', import.meta.url)));
   mkdirSync(join(root, '.agents'));
-  writeFileSync(join(root, settingsPath), JSON.stringify({ version: 1, seats: {}, herdr: true }) + '\n');
+  writeFileSync(join(root, settingsPath), JSON.stringify({ version: 1, seats: {}, herdr }) + '\n');
   const gitExecutable = realTool('git');
   const git = (...args) => execFileSync(gitExecutable, ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
     '-c', 'commit.gpgsign=false', ...args], { cwd: root, env: cleanEnv() });
@@ -1908,7 +1937,7 @@ if (args.join(' ') === 'get --json t1') {
   const launches = () => readdirSync(terminals).map((address) => JSON.parse(readFileSync(join(terminals, address, 'launch.json'), 'utf8')));
   const codexInvocations = () => (existsSync(codexLog) ? readFileSync(codexLog, 'utf8').trim().split('\n') : []);
   const env = cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome });
-  return { fixture, reviewerCharter, root, cwd, sqliteHome, codexHome, nativeRollout, worklog, receiptPath, gitExecutable, git,
+  return { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, codexHome, nativeRollout, worklog, receiptPath, gitExecutable, git,
     hookPath, entrypointPath, adapterPath, reviewerPath, command, terminals, launches, codexInvocations, env };
 }
 
@@ -1936,6 +1965,26 @@ const effectiveHookList = ({ cwd, hook, extraReads = [], inheritedSet = {}, onLi
     } } },
     data: [{ cwd, errors: [], hooks: [hook] }],
   };
+};
+// Off Herdr, hooks/list reports the configuration the launch flags request: each \`-c\` value, the sandbox and approval.
+const mergeConfig = (target, source) => {
+  for (const [key, value] of Object.entries(source)) {
+    const nested = value && typeof value === 'object' && !Array.isArray(value) && target[key] && typeof target[key] === 'object';
+    target[key] = nested ? mergeConfig(target[key], value) : value;
+  }
+  return target;
+};
+const execHookList = ({ cwd, hook }) => async (_command, flags) => {
+  const config = {};
+  for (let index = 0; index < flags.length; index++) {
+    const value = flags[index + 1];
+    if (flags[index] === '-c') mergeConfig(config, parse(value));
+    else if (flags[index] === '-s') config.sandbox_mode = value;
+    else if (flags[index] === '--ask-for-approval') config.approval_policy = value;
+    else continue;
+    index++;
+  }
+  return { config, data: [{ cwd, errors: [], hooks: [hook] }] };
 };
 // Removes only private folders the runs made directly or deeper under the temporary folder.
 const privateTmp = longRealpath('/tmp');
@@ -2305,6 +2354,354 @@ console.log(JSON.stringify({ outcomes, pair: { exitCode: pairExit, output: pairO
   });
 });
 
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+// A direct-exec `codex` double: it records each invocation and, for `exec`, writes the native records Codex 0.174.0
+// writes, derived only from the arguments it received. Only an explicit `-s read-only` records the read-only sandbox,
+// so a launch without it leaves a record the direct-exec verifier refuses. FAKE_NON_EXPLORER_MODEL names the seat model
+// whose one child is not an explorer.
+const fakeDirectExecCodex = (log) => `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null }) + '\\n');
+if (!args.includes('exec')) process.exit(1);
+const option = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+const config = {};
+args.forEach((arg, index) => {
+  if (args[index - 1] === '-c') Object.assign(config, parse(arg));
+});
+const cwd = option('-C');
+const readOnly = option('-s') === 'read-only';
+const approval = option('--ask-for-approval') ?? 'on-request';
+const permissionProfile = { type: 'managed', file_system: { type: 'restricted', entries: [
+  { path: { type: 'special', value: { kind: 'root' } }, access: readOnly ? 'read' : 'write' }] }, network: 'restricted' };
+const sandboxPolicy = readOnly ? { type: 'read-only' } : { type: 'workspace-write', writable_roots: [cwd], network_access: false };
+const activeProfile = config.default_permissions ? { id: config.default_permissions } : undefined;
+const { model, model_reasoning_effort: effort, developer_instructions: charter } = config;
+const prompt = fs.readFileSync(0, 'utf8');
+const now = new Date();
+const epochHex = now.getTime().toString(16).padStart(12, '0');
+const nativeId = () => epochHex.slice(0, 8) + '-' + epochHex.slice(8) + '-7000-8000-' + randomBytes(6).toString('hex');
+const [threadId, childId, turnId] = [nativeId(), nativeId(), nativeId()];
+const pad = (part) => String(part).padStart(2, '0');
+const day = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())];
+const second = day.join('-') + 'T' + [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join('-');
+const sessionDir = path.join(process.env.CODEX_HOME, 'sessions', ...day);
+fs.mkdirSync(sessionDir, { recursive: true });
+const rolloutPath = (id) => path.join(sessionDir, 'rollout-' + second + '-' + id + '.jsonl');
+const timestamp = now.toISOString();
+const record = (type, payload) => JSON.stringify({ timestamp, type, payload });
+const message = (role, type, text) => record('response_item', { type: 'message', role, content: [{ type, text }] });
+const childRole = process.env.FAKE_NON_EXPLORER_MODEL === model ? 'worker' : 'explorer';
+const childPath = '/root/explore_scope';
+const final = JSON.stringify({ findings: [], dismissed: [], failure_trace: 'traced ' + model }) + '\\n\\n' + ${JSON.stringify(DONE)};
+fs.writeFileSync(rolloutPath(childId), [
+  record('session_meta', { id: childId, timestamp, cwd, source: { subagent: { thread_spawn: {
+    parent_thread_id: threadId, depth: 1, agent_path: childPath, agent_nickname: 'Fixture', agent_role: childRole } } } }),
+  message('assistant', 'output_text', 'Synthetic explorer findings.'),
+].join('\\n') + '\\n');
+fs.writeFileSync(rolloutPath(threadId), [
+  record('session_meta', { id: threadId, timestamp, cwd, source: 'exec' }),
+  record('event_msg', { type: 'task_started', turn_id: turnId }),
+  record('turn_context', { turn_id: turnId, cwd, model, effort, approval_policy: approval, sandbox_policy: sandboxPolicy,
+    permission_profile: permissionProfile, active_permission_profile: activeProfile, multi_agent_version: 'v2' }),
+  record('event_msg', { type: 'thread_settings_applied', thread_id: threadId, thread_settings: { model,
+    model_provider_id: 'openai', service_tier: null, approval_policy: approval, approvals_reviewer: 'user',
+    requested_approvals_reviewer: 'user', permission_profile: permissionProfile, active_permission_profile: activeProfile,
+    cwd, runtime_workspace_roots: [cwd], collaboration_mode: null, disabled_plugin_ids: [], reasoning_effort: effort } }),
+  message('developer', 'input_text', 'Synthetic runtime instructions.'),
+  ...(charter === undefined ? [] : [message('developer', 'input_text', charter)]),
+  message('user', 'input_text', prompt),
+  record('response_item', { type: 'function_call', name: 'spawn_agent', namespace: 'collaboration', call_id: 'call_explore',
+    arguments: JSON.stringify({ task_name: 'explore_scope', agent_type: childRole, fork_turns: 'none',
+      message: ${JSON.stringify(fernetToken)} }) }),
+  record('response_item', { type: 'function_call_output', call_id: 'call_explore', output: JSON.stringify({ task_name: childPath }) }),
+  message('assistant', 'output_text', final),
+  record('event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: final }),
+].join('\\n') + '\\n');
+const sqliteHome = config.sqlite_home ?? process.env.CODEX_SQLITE_HOME ?? process.env.CODEX_HOME;
+fs.mkdirSync(sqliteHome, { recursive: true });
+const index = new DatabaseSync(path.join(sqliteHome, 'state_5.sqlite'), { timeout: 5000 });
+try {
+  index.exec('BEGIN IMMEDIATE;'
+    + 'CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT, agent_role TEXT);'
+    + ${JSON.stringify(`${spawnEdgesTable.replace('CREATE TABLE', 'CREATE TABLE IF NOT EXISTS')};`)});
+  const addThread = index.prepare('INSERT INTO threads (id, rollout_path, agent_path, agent_role) VALUES (?, ?, ?, ?)');
+  addThread.run(threadId, rolloutPath(threadId), null, null);
+  addThread.run(childId, rolloutPath(childId), childPath, childRole);
+  index.prepare('INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, ?)')
+    .run(threadId, childId, 'closed');
+  index.exec('COMMIT');
+} finally {
+  index.close();
+}
+fs.writeFileSync(option('-o'), final + '\\n');
+const event = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+event({ type: 'thread.started', thread_id: threadId });
+event({ type: 'turn.started' });
+event({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: final } });
+event({ type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0 } });
+`;
+
+// new behaviour: off Herdr both Codex seats run `codex exec` directly under the read-only sandbox with their committed
+// charter, each in its own private SQLite home, and each is proved as a `direct-exec` review bound to the checkout; a
+// post-launch refusal fails the pair and launches no named reviewer.
+test('review pair command: both Codex seats run direct-exec off Herdr', {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, () => {
+  const { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, codexHome, worklog, hookPath, command, env } =
+    directPreflightFixture('direct-exec-pair', { herdr: false });
+  const codexLog = join(fixture.marks, 'direct-exec-codex.jsonl');
+  writeFileSync(join(fixture.bin, 'codex'), fakeDirectExecCodex(codexLog), { mode: 0o755 });
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const evaluate = `
+import { rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { main, prepareDirectExec } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
+const made = [];
+try {
+  process.exitCode = await main(args, { cwd, output: console, async prepareDirectExec(input) {
+    made.push(input.stagingRoot);
+    const prepared = await prepareDirectExec(input, {
+      listHooks: execHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+      listMcp: () => new Map(),
+      runSync: (_file, args) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
+        : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' },
+    });
+    made.push(prepared.context?.staging);
+    return prepared;
+  } });
+} finally {
+  discardPrivate(made);
+}
+`;
+  const run = (attempt, extra = {}) => {
+    rmSync(codexLog, { force: true });
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+      '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none'], {
+      cwd, encoding: 'utf8', env: { ...env, ...extra },
+    });
+    assert.ifError(result.error);
+    const invocations = existsSync(codexLog)
+      ? readFileSync(codexLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+    return { result, invocations, out: join(worklog, 'job', '1190-cross-review', attempt), output: result.stdout + result.stderr };
+  };
+  const pairOf = (args, flag, value) => args.some((arg, index) => arg === flag && args[index + 1] === value);
+  const seats = [
+    { dir: 'primary', seat: 'reviewer', charter: reviewerCharter, model: 'gpt-6.2-sol', effort: 'high' },
+    { dir: 'supplemental', seat: 'reviewer-supplemental', charter: supplementalCharter, model: 'gpt-6.1-terra', effort: 'medium' },
+  ];
+  const launchOf = (invocations, charter) => invocations.filter(({ args }) =>
+    pairOf(args, '-c', `developer_instructions=${JSON.stringify(charter)}`));
+
+  const pair = run('pair');
+  assert.equal(pair.invocations.length, 2, `each seat launches codex once, with no named fallback\n${pair.output}`);
+  const sqliteHomes = new Set();
+  for (const { seat, charter } of seats) {
+    const launches = launchOf(pair.invocations, charter);
+    assert.equal(launches.length, 1, `${seat} must launch with its committed charter\n${pair.output}`);
+    const [{ args, direct }] = launches;
+    const missing = [['-s', 'read-only'], ['--ask-for-approval', 'never'], ['--disable', 'apps'], ['--disable', 'plugins'],
+      ['--disable', 'memories']].filter(([flag, value]) => !pairOf(args, flag, value));
+    assert.deepEqual({ missing, exec: args.includes('exec'), named: args.includes('-m'), direct },
+      { missing: [], exec: true, named: false, direct: '1' }, `${seat} launch flags: ${JSON.stringify(args)}`);
+    const sqliteArgs = args.filter((arg, index) => args[index - 1] === '-c' && arg.startsWith('sqlite_home='));
+    assert.equal(sqliteArgs.length, 1, `${seat} must name one private SQLite home`);
+    const home = JSON.parse(sqliteArgs[0].slice('sqlite_home='.length));
+    assert.ok(![cwd, root, sqliteHome, codexHome].some((shared) => home === shared || home.startsWith(`${shared}/`)),
+      `${seat} SQLite home ${home} must be private staging, not the checkout or a shared native home`);
+    sqliteHomes.add(home);
+  }
+  assert.equal(sqliteHomes.size, 2, 'each seat stages its own SQLite home');
+  assert.equal(pair.result.status, 0, pair.output);
+  for (const { dir, seat, model, effort } of seats) {
+    const seatDir = join(pair.out, dir);
+    const saved = (name) => readFileSync(join(seatDir, name));
+    const outcome = JSON.parse(saved('outcome.json').toString());
+    assert.deepEqual({ runtime: outcome.runtime, transport: outcome.transport, model: outcome.model, effort: outcome.effort,
+      exitCode: outcome.exitCode, valid: outcome.valid, cause: outcome.cause, verification: outcome.nativeVerification },
+    { runtime: 'codex', transport: 'direct-exec', model, effort, exitCode: 0, valid: true, cause: null, verification: 'verified' }, seat);
+    assert.deepEqual(outcome.nativeProof, { version: 2, transport: 'direct-exec', attempt: 'pair', threadId: outcome.threadId,
+      role: seat, model, effort, physicalCwd: cwd, reviewSha256: sha256(saved('review.md')),
+      promptSha256: sha256(saved('prompt.md')), eventsSha256: sha256(saved('events.jsonl')) }, seat);
+    assert.equal(existsSync(join(seatDir, 'terminal.json')), false, `${seat} has no terminal`);
+    assert.match(pair.result.stdout, new RegExp(`^${seat}: valid runtime=codex transport=direct-exec thread_id=${outcome.threadId} `, 'm'));
+  }
+
+  const refused = run('non-explorer', { FAKE_NON_EXPLORER_MODEL: 'gpt-6.1-terra' });
+  const outcomeOf = (dir) => JSON.parse(readFileSync(join(refused.out, dir, 'outcome.json'), 'utf8'));
+  const [primary, supplemental] = [outcomeOf('primary'), outcomeOf('supplemental')];
+  assert.deepEqual({ status: refused.result.status, launches: refused.invocations.length,
+    named: refused.invocations.some(({ args }) => args.includes('-m')),
+    primary: [primary.transport, primary.valid], supplemental: [supplemental.transport, supplemental.valid, supplemental.nativeVerification] },
+  { status: 1, launches: 2, named: false, primary: ['direct-exec', true], supplemental: ['direct-exec', false, 'refused'] }, refused.output);
+  assert.match(supplemental.cause ?? '', /not an explorer/);
+});
+
+// new behaviour: the direct-exec preflight carries the one resolved command through every native call, and checks and
+// probes the hook form each platform runs: the POSIX command through `/bin/sh`, or on Windows the committed
+// `commandWindows`, which hooks/list reports as the hook's command, through PowerShell.
+test('review pair: direct-exec preflight carries the resolved command and maps each platform\'s hook', {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, () => {
+  assert.equal(OBSERVED_WINDOWS_HANDOFF, COMMITTED_WINDOWS_HANDOFF, 'the committed Windows hook form is the observed one');
+  const { fixture, root, cwd, hookPath, command, env } = directPreflightFixture('direct-exec-preflight', { herdr: false });
+  // A PATH entry that dispatches elsewhere, as a version-manager shim does.
+  const shim = join(fixture.bin, 'codex');
+  const dispatcher = join(dirname(fixture.bin), 'shims', 'dispatch');
+  mkdirSync(dirname(dispatcher));
+  writeFileSync(dispatcher, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  rmSync(shim);
+  symlinkSync(dispatcher, shim);
+  const npmEntry = join(dirname(fixture.bin), 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const evaluate = `
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { prepareDirectExec } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, posixHook, windowsHook, npmEntry] = process.argv.slice(1);
+const prepare = async (platform, resolved, reportedHook) => {
+  const native = [];
+  const shells = [];
+  const stagingRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-exec-test-'));
+  try {
+    const { cause, context } = await prepareDirectExec({ cwd, issue: '1190', seat: 'reviewer',
+      requested: { model: 'gpt-6.2-sol', effort: 'high' }, stagingRoot }, {
+      platform,
+      ...(resolved ? { commandOnPath: () => resolved } : {}),
+      listHooks: (command, flags, options) => {
+        native.push({ call: 'app-server', command });
+        return execHookList({ cwd, hook: trustedHook(sourcePath, reportedHook) })(command, flags, options);
+      },
+      listMcp: (command) => {
+        native.push({ call: 'mcp list', command });
+        return new Map();
+      },
+      runSync: (file, args) => {
+        if (args.at(-1) === '--version') {
+          native.push({ call: '--version', command: { file, prefix: args.slice(0, -1) } });
+          return { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' };
+        }
+        shells.push([file, args]);
+        return { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
+      },
+    });
+    if (context) native.push({ call: 'exec', command: context.command });
+    return { cause, admitted: context !== null, calls: [...new Set(native.map(({ call }) => call))].sort(),
+      commands: [...new Set(native.map(({ command }) => JSON.stringify([command?.file, command?.prefix])))], shells };
+  } finally {
+    rmSync(stagingRoot, { recursive: true, force: true });
+  }
+};
+const npmPair = { file: process.execPath, prefix: [npmEntry] };
+console.log(JSON.stringify({
+  linux: await prepare('linux', null, posixHook),
+  windows: await prepare('win32', npmPair, windowsHook),
+  windowsReportsPosixHook: await prepare('win32', npmPair, posixHook),
+  linuxReportsWindowsHook: await prepare('linux', null, windowsHook),
+}));
+`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+    OBSERVED_WINDOWS_HANDOFF, npmEntry], { cwd, encoding: 'utf8', env });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { linux, windows, windowsReportsPosixHook, linuxReportsWindowsHook } = JSON.parse(result.stdout);
+  const everyCall = ['--version', 'app-server', 'exec', 'mcp list'];
+  assert.deepEqual(linux, { cause: null, admitted: true, calls: everyCall, commands: [JSON.stringify([shim, []])],
+    shells: [['/bin/sh', ['-c', command]]] }, 'the PATH entry itself runs every native call and the POSIX hook probe');
+  assert.deepEqual(windows, { cause: null, admitted: true, calls: everyCall,
+    commands: [JSON.stringify([process.execPath, [npmEntry]])],
+    shells: [['powershell.exe', ['-NoProfile', '-Command', COMMITTED_WINDOWS_HANDOFF]]] },
+  'the npm pair runs every native call and the committed Windows hook form is probed through PowerShell');
+  for (const [witness, refused] of Object.entries({ windowsReportsPosixHook, linuxReportsWindowsHook })) {
+    assert.deepEqual({ admitted: refused.admitted, shells: refused.shells }, { admitted: false, shells: [] }, witness);
+    assert.match(refused.cause ?? '', /hook/, witness);
+  }
+});
+
+// new behaviour: ending the hooks/list app-server ends every process its launcher started: the POSIX process group, or
+// on Windows one `taskkill /T` issued while the launcher still runs.
+test('review pair: the hooks/list app-server tree ends with its wrapper', async () => {
+  const directHookList = Reflect.get(await import('./review-pair.mjs'), 'directHookList');
+  const dir = mkdtempSync(join(scratch, 'app-server-tree-'));
+  const refusal = `${JSON.stringify({ id: 1, error: { code: -32603, message: 'synthetic refusal' } })}\n`;
+  const scripts = {
+    // Records its own pid, refuses the request and keeps running past stdin EOF.
+    launcher: `require('node:fs').writeFileSync(process.env.FAKE_TREE_PID, String(process.pid));
+process.stdin.resume();
+process.stdout.write(${JSON.stringify(refusal)});
+setInterval(() => {}, 1000);
+`,
+    // Starts a long-lived child sharing its stdio that ignores stdin EOF, as an npm launcher starts the native app-server.
+    wrapper: `const child = require('node:child_process').spawn(process.execPath,
+  ['-e', 'process.stdin.resume(); setInterval(() => {}, 1000);'], { stdio: 'inherit' });
+require('node:fs').writeFileSync(process.env.FAKE_TREE_PID, String(child.pid));
+process.stdout.write(${JSON.stringify(refusal)});
+setInterval(() => {}, 1000);
+`,
+  };
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH') return false;
+      throw error;
+    }
+  };
+  /** @param {'launcher' | 'wrapper'} name @param {object} [deps] */
+  const listFrom = async (name, deps) => {
+    const script = join(dir, `${name}.cjs`);
+    const pidFile = join(dir, `${name}.pid`);
+    writeFileSync(script, scripts[name]);
+    await assert.rejects(directHookList({ file: process.execPath, prefix: [script] }, [],
+      { cwd: dir, env: { ...process.env, FAKE_TREE_PID: pidFile } }, deps));
+    return Number(readFileSync(pidFile, 'utf8'));
+  };
+
+  /** @type {{ file: string, args: string[], running: boolean }[]} */
+  const taskkills = [];
+  const launcher = await listFrom('launcher', { platform: 'win32', runSync(file, args) {
+    const pid = Number(args[1]);
+    taskkills.push({ file, args, running: running(pid) });
+    if (file === 'taskkill' && Number.isSafeInteger(pid) && running(pid)) process.kill(pid, 'SIGKILL');
+    return { status: 0, stdout: '', stderr: '' };
+  } });
+  try {
+    assert.deepEqual(taskkills, [{ file: 'taskkill', args: ['/PID', String(launcher), '/T', '/F'], running: true }],
+      'Windows ends the launcher tree with one taskkill while the launcher runs');
+  } finally {
+    if (running(launcher)) process.kill(launcher, 'SIGKILL');
+  }
+
+  if (process.platform === 'win32') return;
+  const appServer = await listFrom('wrapper');
+  try {
+    let ended = !running(appServer);
+    for (let waited = 0; !ended && waited < 2000; waited += 20) {
+      await delay(20);
+      ended = !running(appServer);
+    }
+    assert.equal(ended, true, 'the app-server the wrapper started must end with it');
+  } finally {
+    if (running(appServer)) process.kill(appServer, 'SIGKILL');
+  }
+});
+
 test('review pair command: falls back to Codex supplemental and reports the fallback when agy is absent or a directory', () => {
   const fixture = makeFixture('agy-fallback');
   enableAntigravity(fixture);
@@ -2317,6 +2714,7 @@ test('review pair command: falls back to Codex supplemental and reports the fall
   assert.match(result.stdout, /^reviewer-supplemental: fallback to codex \(agy unavailable on PATH\)$/m);
   assert.match(result.stdout, new RegExp(`^reviewer-supplemental: relay-valid thread_id=${calls(fixture, 'supplemental').launcherThreadId} `, 'm'));
   assert.match(result.stdout, new RegExp(`^reviewer: relay-valid thread_id=${calls(fixture, 'primary').launcherThreadId} `, 'm'));
+  assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
 });
 
 test('review pair command: when agy fails, exits 1 naming the cause, records outcome.json, and leaves primary intact', () => {
@@ -2327,6 +2725,7 @@ test('review pair command: when agy fails, exits 1 naming the cause, records out
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, new RegExp(`^reviewer: relay-valid thread_id=${calls(fixture, 'primary').launcherThreadId} `, 'm'));
   assert.match(result.stdout, /^reviewer-supplemental: invalid: .*quota exceeded.*runtime=antigravity/m);
+  assertNamedFallback(result.stdout, ['reviewer']);
   const primaryOutcome = JSON.parse(readFileSync(join(fixture.out, 'primary/outcome.json'), 'utf8'));
   const suppOutcome = JSON.parse(readFileSync(join(fixture.out, 'supplemental/outcome.json'), 'utf8'));
   assert.equal(primaryOutcome.exitCode, 0);
@@ -2344,6 +2743,7 @@ test('review pair command: stays on Codex supplemental when supplementalReviewer
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(calls(fixture, 'supplemental').runtime, undefined);
   assert.match(result.stdout, new RegExp(`^reviewer-supplemental: relay-valid thread_id=${calls(fixture, 'supplemental').launcherThreadId} `, 'm'));
+  assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
 });
 
 test('review pair: refuses evidence from another Herdr attempt', async (t) => {
@@ -2547,6 +2947,7 @@ test('review pair command: Windows selection runs a Codex npm shim through Node'
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /^reviewer: relay-valid .* native-verified$/m);
   assert.match(result.stdout, /^reviewer-supplemental: relay-valid .* native-verified$/m);
+  assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
   for (const dir of ['primary', 'supplemental']) {
     assert.deepEqual(Buffer.from(calls(fixture, dir).prompt), readFileSync(join(fixture.out, dir, 'prompt.md')), dir);
   }
@@ -2600,6 +3001,7 @@ test('review pair command: Windows selection reports a broken npm shim as an inv
   assert.equal(result.status, 1, result.stdout + result.stderr);
   for (const [dir, seat] of [['primary', 'reviewer'], ['supplemental', 'reviewer-supplemental']]) {
     assert.match(result.stdout, new RegExp('^' + seat + ': invalid: \\S', 'm'));
+    assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
     const outcome = savedOutcome(fixture, dir);
     assert.equal(outcome.runtime, 'codex', seat);
     assert.equal(outcome.valid, false, seat);
@@ -2666,7 +3068,8 @@ test('review pair command: Windows selection uses provider fallback when the Ant
   assert.match(fallback.stdout, /^reviewer-supplemental: fallback to claude \([^)\n]*terminal sandboxing could not be verified[^)\n]*\)$/m);
   assert.match(unavailable.stdout + unavailable.stderr,
     /^reviewer: antigravity fallback unavailable \([^)\n]*terminal sandboxing could not be verified[^)\n]*\)$/m);
-  assert.doesNotMatch(noOptIn.stdout + noOptIn.stderr, /fallback|antigravity/i);
+  assert.doesNotMatch(noOptIn.stdout + noOptIn.stderr, /antigravity|fallback to (?:claude|codex)\b|fallback unavailable/i);
+  assertNamedFallback(noOptIn.stdout, ['reviewer', 'reviewer-supplemental']);
   assert.match(invalidSettings.stderr, /pre-approved run setting unavailable on fetched main/);
   assert.doesNotMatch(invalidSettings.stdout + invalidSettings.stderr, /fallback unavailable/i);
   for (const dir of ['primary', 'supplemental']) {
@@ -2716,6 +3119,7 @@ require('node:module').syncBuiltinESMExports();
   for (const { label, result } of results) {
     assert.match(result.stdout, /^reviewer: relay-valid /m, label);
     assert.match(result.stdout, /^reviewer-supplemental: relay-valid /m, label);
+    assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
   }
 });
 
@@ -2744,6 +3148,7 @@ test('review pair command: accepts writable POSIX ancestors', {
   for (const [label, result] of results) {
     assert.match(result.stdout, /^reviewer: relay-valid /m, label);
     assert.match(result.stdout, /^reviewer-supplemental: relay-valid /m, label);
+    assertNamedFallback(result.stdout, ['reviewer', 'reviewer-supplemental']);
   }
 });
 
