@@ -563,6 +563,64 @@ test('a failed tester reuse comparison stays owed until valid fresh mutation rec
   assert.deepEqual(published.stdout.split('\n').filter((line) => /^- \d{4}-/.test(line)), proof);
 });
 
+// new behaviour: only the declared release-update `check` receipt at the current clean head leaves the unresolved failures.
+test('evaluateChecks accepts only the declared release-update check receipt at the current clean head', () => {
+  const DRIFT = 'drift: healthy; no action needed';
+  const CHECK = ['node', '/dist/scripts/fabraik.mjs', 'check'];
+  const clean = { head: HEAD_A, status: '', diff: 'none' };
+  const evaluate = (lines, { receipt = 1, state = clean, allowDirty = false, declare = true } = {}) => evaluateChecks({
+    receipts: parseWorklog(`${lines.join('\n')}\n`).receipts,
+    state,
+    requiredChecks: [],
+    allowDirty,
+    verifyCarry: () => assert.fail('no carry selected'),
+    ...(declare ? { releaseCheck: { receipt, drift: DRIFT, isRepositoryRoot: (d) => d === '.' } } : {}),
+  });
+  const labels = (result) => result.otherFailed.map(({ label }) => label);
+  const assertAccepted = (lines, options) => {
+    const result = evaluate(lines, options);
+    assert.deepEqual(result.otherFailed, []);
+    assert.equal(result.releaseAccepted?.line, 1);
+  };
+  const assertHeld = (lines, options) => {
+    const result = evaluate(lines, options);
+    assert.deepEqual(labels(result), ['fabraik check']);
+    assert.equal(result.releaseAccepted, null);
+  };
+  const receipt = (overrides = {}) => makeReceipt({ label: 'fabraik check', command: CHECK, outcome: 'exit 1', ...overrides });
+
+  assertAccepted([receipt()]);
+  assertAccepted([receipt({ command: [...CHECK, '--target', '.'], outcome: 'exit 4' })]);
+
+  assertHeld([receipt({ outcome: 'exit 2' })]);
+  assertHeld([receipt({ command: ['node', '/dist/scripts/fabraik.mjs', 'update'] })]);
+  assertHeld([receipt({ command: [...CHECK, '--target', '/elsewhere'] })]);
+  assertHeld([receipt({ command: [...CHECK, '--from', 'v1'] })]);
+  assertHeld([receipt({ command: ['bash', '/dist/scripts/fabraik.mjs', 'check'] })]);
+  assertHeld([receipt({ command: ['node', '/dist/xscripts/fabraik.mjs', 'check'] })]);
+  assertHeld([receipt({ command: ['node', '/dist/scripts/fabraik.mjs.bak', 'check'] })]);
+  assertHeld([receipt({ command: [...CHECK, '--target', '.', 'extra'] })]);
+  assertHeld([receipt({ command: [...CHECK, '--from', '.'] })]);
+  assertHeld([receipt()], { receipt: 2 });
+  assertHeld([receipt()], { declare: false });
+  // A receipt outside the current root state never reaches the failure list, and is never accepted.
+  for (const stale of [receipt({ scope: 'unknown' }), receipt({ head: HEAD_B })]) {
+    const result = evaluate([stale]);
+    assert.deepEqual(result.otherFailed, []);
+    assert.equal(result.releaseAccepted, null);
+  }
+  assertHeld(
+    [receipt({ tree: 'dirty', diff: '0123456789abcdef' })],
+    { allowDirty: true, state: { head: HEAD_A, status: ' M a.mjs', diff: '0123456789abcdef' } },
+  );
+  assertHeld([receipt(), receipt({ started: '2026-12-01T10:01:00.000Z', completed: '2026-12-01T10:01:01.000Z' })]);
+
+  const unrelated = makeReceipt({ label: 'unrelated failure', command: ['node', 'other-check.mjs'], outcome: 'exit 1' });
+  const beside = evaluate([receipt(), unrelated]);
+  assert.deepEqual(labels(beside), ['unrelated failure']);
+  assert.equal(beside.releaseAccepted?.line, 1);
+});
+
 test('rendered Evidence and Review Markdown retains mutation-red proof receipts, preserves authored slots, and passes assessReviewBody', () => {
   const { dir, base, head } = makeGitFixture('markdown-publication');
   const focusedArgv = ['node', '--test', 'scripts/lib/sample.test.mjs'];
@@ -841,6 +899,64 @@ test('subprocess wire proof: exit codes 3/0/2, read-only index and object store,
   const corrupt = runFixtureCli(dir, ['--checks-only']);
   assert.equal(corrupt.status, EXIT_INVALID);
   assert.match(corrupt.stderr, /malformed receipt/i);
+});
+
+// new behaviour: a declared release-update check receipt converges and renders; before it, the CLI rejects the option
+test('subprocess wire proof: a declared release-update check receipt converges and renders on the Failed line with its drift line', () => {
+  const { dir, head } = makeGitFixture('release-check');
+  mkdirSync(join(dir, '.claude', 'worklog'), { recursive: true });
+  const worklogPath = join(dir, '.claude', 'worklog', 'job_1203.md');
+  const writeCheck = (target, receiptHead = head) => writeFileSync(worklogPath, `${makeReceipt({ label: 'fabraik check', command: ['node', '/dist/scripts/fabraik.mjs', 'check', '--target', target], outcome: 'exit 1', head: receiptHead })}\n`);
+  const declaration = JSON.stringify({ receipt: 1, drift: 'drift: healthy; no action needed' });
+  const declared = (args) => runCli(dir, ['--no-checks', '--release-check', declaration, ...args]);
+  writeCheck('.');
+
+  const undeclared = runCli(dir, ['--checks-only', '--no-checks']);
+  assert.equal(undeclared.status, EXIT_OWED, undeclared.stderr);
+  assert.match(undeclared.stdout, /unresolved failure \(fabraik check\)/);
+
+  mkdirSync(join(scratch, 'other-target'), { recursive: true });
+  writeCheck(join(scratch, 'other-target'));
+  assert.equal(declared(['--checks-only']).status, EXIT_OWED);
+  writeCheck('.');
+
+  writeCheck('.', 'f'.repeat(40));
+  const stale = declared(['--checks-only']);
+  assert.equal(stale.status, EXIT_OWED, stale.stdout + stale.stderr);
+  assert.ok(stale.stdout.split('\n').includes('unmatched release check: line 1 is no accepted fabraik check receipt at the current clean head'), stale.stdout);
+  const staleRender = declared(['--render-evidence', '--publish-receipt', '1']);
+  assert.equal(staleRender.status, EXIT_OWED, staleRender.stdout + staleRender.stderr);
+  assert.match(staleRender.stderr, /unmatched release check: line 1/);
+  const staleJson = declared(['--checks-only', '--format', 'json']);
+  assert.equal(staleJson.status, EXIT_OWED, staleJson.stdout + staleJson.stderr);
+  assert.equal(JSON.parse(staleJson.stdout).releaseUnmatched, 'unmatched release check: line 1 is no accepted fabraik check receipt at the current clean head');
+  writeCheck('.');
+
+  const wrongDrift = runCli(dir, ['--checks-only', '--no-checks', '--release-check', JSON.stringify({ receipt: 1, drift: 'drift: 1 finding' })]);
+  assert.equal(wrongDrift.status, EXIT_INVALID);
+
+  const extraKey = runCli(dir, ['--checks-only', '--no-checks', '--release-check', JSON.stringify({ receipt: 1, drift: 'drift: healthy; no action needed', extra: true })]);
+  assert.equal(extraKey.status, EXIT_INVALID);
+
+  const accepted = declared(['--checks-only']);
+  assert.equal(accepted.status, EXIT_OK, accepted.stderr);
+  assert.ok(accepted.stdout.split('\n').includes('accepted failure (fabraik check): exit 1 for node /dist/scripts/fabraik.mjs check --target .; release-update rule, drift: healthy; no action needed'), accepted.stdout);
+
+  const json = JSON.parse(declared(['--checks-only', '--format', 'json']).stdout);
+  assert.equal(json.acceptedFailures[0].drift, 'drift: healthy; no action needed');
+  assert.equal(json.acceptedFailures[0].label, 'fabraik check');
+  assert.deepEqual(json.unresolvedFailures, []);
+  assert.equal(json.releaseUnmatched, null);
+
+  const unselected = declared(['--render-evidence']);
+  assert.equal(unselected.status, EXIT_OWED);
+  assert.match(unselected.stderr + unselected.stdout, /--publish-receipt 1/);
+
+  const rendered = declared(['--render-evidence', '--publish-receipt', '1']);
+  assert.equal(rendered.status, EXIT_OK, rendered.stderr);
+  assert.ok(rendered.stdout.split('\n').includes('Failed: `fabraik check`: `node /dist/scripts/fabraik.mjs check --target .` exit 1, accepted by the release-update rule; drift line `drift: healthy; no action needed`'), rendered.stdout);
+  assert.match(rendered.stdout, /Passed: none/);
+  assert.doesNotMatch(rendered.stdout, /Failed: none/);
 });
 
 const sha256 = (/** @type {string | Buffer} */ bytes) => createHash('sha256').update(bytes).digest('hex');

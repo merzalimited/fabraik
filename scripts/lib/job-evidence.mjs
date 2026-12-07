@@ -38,12 +38,14 @@ export const CODEX_NATIVE_CAVEAT =
 export const JOB_EVIDENCE_USAGE =
   'usage: node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
   "                                     (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]\n" +
-  "                                     [--publish-receipt <line> ...] [--tester-recovery '<JSON>']\n" +
+  "                                     [--publish-receipt <line> ...] [--tester-recovery '<JSON>'] [--release-check '<JSON>']\n" +
   '                                     [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]\n' +
   '                                     [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]\n' +
   '                                     [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]\n' +
   '                                     [--format text|json]';
 
+// The healthy drift line `fabraik check` prints; its module ships only in the distribution, so it is not imported.
+const HEALTHY_DRIFT = 'drift: healthy; no action needed';
 const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ATTEMPT_NAME_RE = /^[\w][\w.-]*$/;
 const RECEIPT_LINE_START_RE = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| /;
@@ -64,6 +66,7 @@ class InputError extends Error {}
  *   { kind: 'rebase-then-commit', from: string, to: string, via: string, changedPaths: string[] }} Carry */
 /** @typedef {{ argv: string[], invalidated?: true, carry?: Carry }} Check */
 /** @typedef {{ comparison: number, mutations: number[][] }} TesterRecovery */
+/** @typedef {{ receipt: number, drift: string }} ReleaseCheck */
 /** @typedef {{ argv: string[], command: string, status: 'reusable' | 'owed', reason: string, receipt: ReceiptEntry | null, carriedFrom: string | null, changedPaths: string[], failed: boolean }} CheckResult */
 /** @typedef {{ from: string, to: string, changedPaths: string[], receipts: string[] }} CarriedGroup */
 /** @typedef {NonNullable<ReturnType<typeof parseCodexRelayEvents>['usage']>} LauncherUsage */
@@ -202,6 +205,22 @@ function parseTesterRecovery(raw) {
   return { comparison: record.comparison, mutations: record.mutations };
 }
 
+/** @param {string | undefined} raw @returns {ReleaseCheck | null} */
+function parseReleaseCheck(raw) {
+  if (raw === undefined) return null;
+  /** @type {unknown} */
+  let record;
+  try {
+    record = JSON.parse(raw);
+  } catch {
+    throw new InputError('--release-check is not valid JSON');
+  }
+  if (!isRecord(record) || Object.keys(record).length !== 2 || !isLineNumber(record.receipt) || record.drift !== HEALTHY_DRIFT) {
+    throw new InputError(`--release-check requires a positive receipt line and the drift line "${HEALTHY_DRIFT}"`);
+  }
+  return { receipt: record.receipt, drift: record.drift };
+}
+
 /** @param {ReceiptEntry} receipt */
 function startingFingerprint(receipt) {
   if (receipt.tree === 'clean') return receipt.diff === 'none' ? 'none' : null;
@@ -215,6 +234,16 @@ function isTesterReuse(receipt) {
   const [git, diff, quiet, testerHead, target] = receipt.command;
   return receipt.label === 'tester reuse' && receipt.command.length === 5 &&
     git === 'git' && diff === 'diff' && quiet === '--quiet' && isCommitId(testerHead) && target === 'HEAD';
+}
+
+// Only the release-update check (exit 1 or 4) can be declared accepted; any other failed command, or a check aimed at another directory, stays unresolved.
+/** @param {ReceiptEntry} receipt @param {(dir: string) => boolean} isRepositoryRoot */
+function isReleaseCheckReceipt(receipt, isRepositoryRoot) {
+  const [node, script, check, flag, target] = receipt.command;
+  const length = receipt.command.length;
+  return node === 'node' && /(?:^|[\\/])scripts[\\/]fabraik\.mjs$/.test(script ?? '') && check === 'check' &&
+    (length === 3 || (length === 5 && flag === '--target' && isRepositoryRoot(target))) &&
+    (receipt.outcome === 'exit 1' || receipt.outcome === 'exit 4');
 }
 
 /**
@@ -259,6 +288,7 @@ function hasTesterMutationProof(receipts, comparison, mutations) {
  *   requiredChecks: Check[],
  *   allowDirty: boolean,
  *   testerRecovery?: TesterRecovery | null,
+ *   releaseCheck?: (ReleaseCheck & { isRepositoryRoot: (dir: string) => boolean }) | null,
  *   verifyCarry: (carry: Carry) => string | null,
  *   worklogAbsent?: boolean,
  * }} input
@@ -269,6 +299,7 @@ export function evaluateChecks({
   requiredChecks,
   allowDirty,
   testerRecovery = null,
+  releaseCheck = null,
   verifyCarry,
   worklogAbsent = false,
 }) {
@@ -350,6 +381,10 @@ export function evaluateChecks({
         receipt.outcome === 'exit 1' && isTesterReuse(receipt) &&
         hasTesterMutationProof(receipts, receipt, testerRecovery.mutations))
     : undefined;
+  const releaseAccepted = isClean && releaseCheck
+    ? other.find((receipt) => receipt.line === releaseCheck.receipt &&
+        isReleaseCheckReceipt(receipt, releaseCheck.isRepositoryRoot)) ?? null
+    : null;
   /** @type {CarriedGroup[]} */
   const carried = [...carriedMap.entries()].map(([from, group]) => ({
     from,
@@ -362,7 +397,8 @@ export function evaluateChecks({
     checks,
     owed: checks.filter((c) => c.status === 'owed'),
     otherPassed: other.filter((receipt) => receipt.outcome === 'exit 0'),
-    otherFailed: other.filter((receipt) => receipt !== recovered && receipt.outcome !== 'exit 0'),
+    otherFailed: other.filter((receipt) => receipt !== recovered && receipt !== releaseAccepted && receipt.outcome !== 'exit 0'),
+    releaseAccepted,
     carried,
   };
 }
@@ -856,9 +892,11 @@ function summarizeReceipt(receipt) {
  *   publishedReceipts: ReceiptEntry[],
  *   carried: CarriedGroup[],
  *   noVisualChange: boolean,
+ *   releaseAccepted: ReceiptEntry | null,
+ *   releaseDrift: string | null,
  * }} input
  */
-function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, carried, noVisualChange }) {
+function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, carried, noVisualChange, releaseAccepted, releaseDrift }) {
   const selected = new Set(publishedReceipts.map((receipt) => receipt.line));
   const passedParts = [];
   for (const check of checks) {
@@ -885,7 +923,9 @@ function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, 
     `Reviewed commit: ${head}`,
     '',
     `Passed: ${passedParts.length ? passedParts.join('; ') : 'none'}`,
-    'Failed: none',
+    releaseAccepted
+      ? `Failed: ${inlineCode(releaseAccepted.label)}: ${summarizeReceipt(releaseAccepted)} ${releaseAccepted.outcome}, accepted by the release-update rule; drift line ${inlineCode(releaseDrift ?? '')}`
+      : 'Failed: none',
     'Untested: none',
     '',
     '<details>',
@@ -1325,6 +1365,7 @@ function parseCliArgs(args) {
         'render-evidence': { type: 'boolean', default: false },
         'publish-receipt': { type: 'string', multiple: true, default: [] },
         'tester-recovery': { type: 'string' },
+        'release-check': { type: 'string' },
         'allow-dirty': { type: 'boolean', default: false },
         tier: { type: 'string', default: 'code' },
         check: { type: 'string', multiple: true, default: [] },
@@ -1384,6 +1425,7 @@ function parseCliArgs(args) {
     renderEvidence: values['render-evidence'],
     publishLines,
     testerRecovery: parseTesterRecovery(values['tester-recovery']),
+    releaseCheck: parseReleaseCheck(values['release-check']),
     allowDirty: values['allow-dirty'],
     tier: /** @type {'document' | 'code' | 'sign-off'} */ (values.tier),
     checks: parseChecks(values.check, values['no-checks']),
@@ -1472,6 +1514,16 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       allowDirty: opts.allowDirty,
       worklogAbsent,
       testerRecovery: opts.testerRecovery,
+      releaseCheck: opts.releaseCheck && {
+        ...opts.releaseCheck,
+        isRepositoryRoot: (dir) => {
+          try {
+            return longRealpath(resolve(root, dir)) === longRealpath(root);
+          } catch {
+            return false;
+          }
+        },
+      },
       verifyCarry: (carry) => verifyGitCarry(root, env, carry),
     });
 
@@ -1492,7 +1544,10 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
     const checksOwed = evaluation.owed.length > 0;
     const unresolvedOtherFailures = evaluation.otherFailed.length > 0;
     const reviewOwed = review.status === 'owed';
-    const allPresent = !checksOwed && !unresolvedOtherFailures && !reviewOwed;
+    const releaseUnmatched = opts.releaseCheck && !evaluation.releaseAccepted
+      ? `unmatched release check: line ${opts.releaseCheck.receipt} is no accepted fabraik check receipt at the current clean head`
+      : null;
+    const allPresent = !checksOwed && !unresolvedOtherFailures && !reviewOwed && !releaseUnmatched;
     const hasCodexSeat = review.seats.some((s) => s.verificationState === 'relay-valid');
     const codexPending = hasCodexSeat && !opts.codexNativeVerified;
 
@@ -1520,21 +1575,29 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
 
     if (publishing) {
       const selectedLines = new Set(opts.publishLines);
+      const releaseDrift = opts.releaseCheck?.drift ?? null;
+      const releaseUnselected = evaluation.releaseAccepted && !selectedLines.has(evaluation.releaseAccepted.line)
+        ? evaluation.releaseAccepted
+        : null;
       const missingSelections = evaluation.checks.filter((check) =>
         check.status === 'reusable' && check.receipt && !selectedLines.has(check.receipt.line));
-      if (!isClean || !allPresent || missingSelections.length > 0) {
+      if (!isClean || !allPresent || missingSelections.length > 0 || releaseUnselected) {
         const missing = [
           ...(!isClean ? ['pull request evidence requires a clean tree'] : []),
           ...evaluation.owed.map((c) => `${c.command}: ${c.reason}`),
           ...evaluation.otherFailed.map((r) => `failed check (${r.label}): ${r.outcome} on ${shortHead(r.head)}`),
           ...(reviewOwed ? [`review: ${review.reason}`] : []),
+          ...(releaseUnmatched ? [releaseUnmatched] : []),
           ...missingSelections.map((c) => `select the receipt for ${c.command} with --publish-receipt ${c.receipt?.line}`),
+          ...(releaseUnselected
+            ? [`select the receipt for ${formatCommand(releaseUnselected.command)} with --publish-receipt ${releaseUnselected.line}`]
+            : []),
         ];
         output.error(`job-evidence: cannot render PR blocks while required evidence is owed:\n- ${missing.join('\n- ')}`);
         return EXIT_OWED;
       }
       const evidence = renderEvidenceMarkdown({
-        head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, ...evaluation,
+        head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, releaseDrift, ...evaluation,
       });
       const sections = [evidence];
       if (reviewLine) sections.push(renderReviewMarkdown({ reviewLine, seats: review.seats, extraRounds: opts.extraRounds }));
@@ -1552,6 +1615,10 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         worklog: relative(root, worklogPath) || worklogPath,
         checks: evaluation.checks.map(({ receipt, ...rest }) => ({ ...rest, receipt: receipt?.raw ?? null })),
         unresolvedFailures: evaluation.otherFailed.map((r) => ({ label: r.label, command: formatCommand(r.command), outcome: r.outcome, raw: r.raw })),
+        acceptedFailures: evaluation.releaseAccepted
+          ? [{ label: evaluation.releaseAccepted.label, command: formatCommand(evaluation.releaseAccepted.command), outcome: evaluation.releaseAccepted.outcome, raw: evaluation.releaseAccepted.raw, drift: opts.releaseCheck?.drift }]
+          : [],
+        releaseUnmatched,
         carried: evaluation.carried,
         review: {
           status: review.status,
@@ -1576,6 +1643,10 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       `Head: ${before.head} (${isClean ? 'clean' : `dirty diff=${before.diff}`}) | Branch: ${before.branch} | Worklog: ${relative(root, worklogPath) || worklogPath}`,
       ...evaluation.checks.map((c) => `${c.command}: ${c.status} (${c.reason})`),
       ...evaluation.otherFailed.map((r) => `unresolved failure (${r.label}): ${r.outcome} for ${formatCommand(r.command)}`),
+      ...(evaluation.releaseAccepted
+        ? [`accepted failure (${evaluation.releaseAccepted.label}): ${evaluation.releaseAccepted.outcome} for ${formatCommand(evaluation.releaseAccepted.command)}; release-update rule, ${opts.releaseCheck?.drift}`]
+        : []),
+      ...(releaseUnmatched ? [releaseUnmatched] : []),
     ];
     if (!opts.checksOnly) {
       lines.push(`review: ${review.status} (${review.reason})`);

@@ -3,7 +3,7 @@
 //
 //   node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]
 //                                 (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]
-//                                 [--publish-receipt <line> ...] [--tester-recovery '<JSON>']
+//                                 [--publish-receipt <line> ...] [--tester-recovery '<JSON>'] [--release-check '<JSON>']
 //                                 [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]
 //                                 [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]
 //                                 [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]

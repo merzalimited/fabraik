@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/release-update.md",
-      "sha256": "642b3e574da64eeb137591b0d5ca9a8a9e0ae4dbdbcf9ff13c04f901c4ece3ac"
+      "sha256": "d04534c5b03a4fd6d71716b92ba4420ff8f19343486a1c723bf3227456f1d581"
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
@@ -959,7 +959,7 @@
     },
     {
       "path": ".claude/skills/resume/references/release-update.md",
-      "sha256": "642b3e574da64eeb137591b0d5ca9a8a9e0ae4dbdbcf9ff13c04f901c4ece3ac"
+      "sha256": "d04534c5b03a4fd6d71716b92ba4420ff8f19343486a1c723bf3227456f1d581"
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
@@ -1337,7 +1337,7 @@
     },
     {
       "path": "scripts/job-evidence.mjs",
-      "sha256": "e20a974a2421a7a8dc003343fef256a900ae21b1a60c1e17df347a36e25200e9"
+      "sha256": "54782eb61de496794414d721baaf17f45b17558061806854070a10fabf65419a"
     },
     {
       "path": "scripts/lib/child-dispatch-archive.mjs",
@@ -1353,11 +1353,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "57868232bd9219ff0eff1a1d6762cd1f04bd5311d01a83dcfb4ad5cb2ad9a754"
+      "sha256": "f4a544b14d50f3e9e3301884952484d784c25fc62632393ce01d7f8922cf84b3"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "4ed96dc55cceb2222b9445962f23c7c4f97291d9e6e739fc0f818ec1bad387a2"
+      "sha256": "669621e7de5aadb8fcdc4b043d652feab757972adfbb5f70aba2ec29ba3fa2c7"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
