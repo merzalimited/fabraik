@@ -5107,8 +5107,10 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     if (options.mode === 'pr') return await observeDeliveryPull(context, options);
     return await watchHeldDelivery(context, options.pr);
   } catch (error) {
+    // The route form prints only its verdict line, whatever failed before its branch.
+    if (options.mode === 'route') return routeVerdict(output, 'hold', ROUTE_UNVERIFIED);
     const reason = deliveryError(reasonOf(error)).message;
-    if (label && options.mode !== 'ready' && options.mode !== 'route') {
+    if (label && options.mode !== 'ready') {
       try {
         await label('stopped', { reason }, true);
       } catch (markError) {
