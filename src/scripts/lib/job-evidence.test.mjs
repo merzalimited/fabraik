@@ -1124,6 +1124,41 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
     });
   }
 
+  // existing behaviour: a valid herdr-direct supplemental proof is credited beside the primary.
+  await t.test('accepts a valid herdr-direct supplemental proof', () => {
+    const seat = 'reviewer-supplemental';
+    const supplementalDir = join(attemptDir, 'supplemental');
+    const supplementalThread = '01a2310c-04e8-7000-8000-000000000006';
+    const supplementalEvents = events.replace(threadId, supplementalThread);
+    const supplementalIdentity = { address: 't4', name: 'reviewer-supplemental-r1' };
+    const supplementalTerminal = JSON.stringify({ start: { ...start, ...supplementalIdentity },
+      finish: { ...finish, ...supplementalIdentity } });
+    const artifacts = {
+      'review.md': review, 'events.jsonl': supplementalEvents, 'terminal.json': supplementalTerminal,
+      'outcome.json': JSON.stringify({ ...outcome, seat, threadId: supplementalThread,
+        nativeProof: { ...nativeProof, role: seat, threadId: supplementalThread,
+          promptSha256: sha256(readFileSync(join(supplementalDir, 'prompt.md'))),
+          eventsSha256: sha256(supplementalEvents), terminalSha256: sha256(supplementalTerminal) } }),
+    };
+    const previous = Object.keys(artifacts).map((file) => ({
+      path: join(supplementalDir, file), bytes: file === 'terminal.json' ? null : readFileSync(join(supplementalDir, file)),
+    }));
+    try {
+      for (const [file, bytes] of Object.entries(artifacts)) writeFileSync(join(supplementalDir, file), bytes);
+      const run = runFixtureCli(dir, args);
+      assert.equal(run.status, EXIT_OK, run.stderr);
+      assert.deepEqual(seatAttribution(JSON.parse(run.stdout).review.seats), [
+        originalSeats[0],
+        { attempt, seat, runtime: 'codex', verificationState: 'valid', threadId: supplementalThread },
+      ]);
+    } finally {
+      for (const { path, bytes } of previous) {
+        if (bytes === null) rmSync(path, { force: true });
+        else writeFileSync(path, bytes);
+      }
+    }
+  });
+
   await t.test('rejects a supplemental version-2 bundle without the outer transport', () => {
     const seat = 'reviewer-supplemental';
     const supplementalDir = join(attemptDir, 'supplemental');
@@ -1152,6 +1187,199 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
         if (bytes === null) rmSync(path, { force: true });
         else writeFileSync(path, bytes);
       }
+    }
+  });
+
+  // new behaviour: a supplemental Codex seat run directly (no terminal) is bound to the checkout by its proof.
+  const directSeat = 'reviewer-supplemental';
+  const directThread = '01a2310c-04e8-7000-8000-000000000007'; // 1,796,119,201,000 ms
+  /** Writes a direct-exec supplemental bundle, runs the CLI, restores the bundle and returns the run. */
+  const runDirectSupplemental = ({ thread = directThread, proofChanges = {}, outcomeChanges = {} } = {}) => {
+    const supplementalDir = join(attemptDir, 'supplemental');
+    const directEvents = events.replace(threadId, thread);
+    const artifacts = {
+      'review.md': review, 'events.jsonl': directEvents,
+      'outcome.json': JSON.stringify({ ...outcome, seat: directSeat, threadId: thread, transport: 'direct-exec',
+        nativeProof: {
+          version: 2, transport: 'direct-exec', attempt, threadId: thread, role: directSeat, model, effort,
+          physicalCwd: longRealpath(dir), reviewSha256: sha256(review),
+          promptSha256: sha256(readFileSync(join(supplementalDir, 'prompt.md'))), eventsSha256: sha256(directEvents),
+          ...proofChanges,
+        }, ...outcomeChanges }),
+    };
+    const previous = Object.keys(artifacts).map((file) => ({ path: join(supplementalDir, file), bytes: readFileSync(join(supplementalDir, file)) }));
+    try {
+      for (const [file, bytes] of Object.entries(artifacts)) writeFileSync(join(supplementalDir, file), bytes);
+      return runFixtureCli(dir, args);
+    } finally {
+      for (const { path, bytes } of previous) writeFileSync(path, bytes);
+    }
+  };
+  const acceptedDirectSupplemental = () => {
+    const run = runDirectSupplemental();
+    assert.equal(run.status, EXIT_OK, `baseline direct-exec supplemental bundle was refused: ${run.stderr}`);
+    return run;
+  };
+
+  await t.test('accepts a supplemental direct-exec bundle bound to the checkout without terminal.json', () => {
+    const run = acceptedDirectSupplemental();
+    const seats = JSON.parse(run.stdout).review.seats;
+    assert.deepEqual(seatAttribution(seats), [
+      originalSeats[0],
+      { attempt, seat: directSeat, runtime: 'codex', verificationState: 'valid', threadId: directThread },
+    ]);
+  });
+
+  await t.test('rejects a direct-exec thread minted outside the launch interval', () => {
+    acceptedDirectSupplemental();
+    for (const [label, minted] of [
+      ['before', '01a2310b-04e8-7000-8000-000000000008'],
+      ['after', '01a2310c-4f20-7000-8000-000000000008'],
+    ]) {
+      const refused = runDirectSupplemental({ thread: minted });
+      assert.equal(refused.status, EXIT_INVALID, `a direct-exec thread minted ${label} the launch was accepted`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+    }
+  });
+
+  await t.test('rejects a direct-exec proof bound to another physical checkout', () => {
+    acceptedDirectSupplemental();
+    const copied = join(scratch, 'copied-direct-exec-checkout');
+    cpSync(dir, copied, { recursive: true });
+    assert.equal(git('-C', copied, 'status', '--porcelain'), '', 'the copied checkout must be clean');
+    const refused = runDirectSupplemental({ proofChanges: { physicalCwd: longRealpath(copied) } });
+    assert.equal(refused.status, EXIT_INVALID, 'the direct-exec review was credited to a different physical checkout');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+  });
+
+  await t.test('rejects a transport and proof mismatch', () => {
+    acceptedDirectSupplemental();
+    for (const [label, proofChanges, outcomeChanges] of [
+      ['proof herdr-direct under outer direct-exec', { transport: 'herdr-direct' }, {}],
+      ['outer herdr-direct over a direct-exec proof', {}, { transport: 'herdr-direct' }],
+    ]) {
+      const refused = runDirectSupplemental({ proofChanges, outcomeChanges });
+      assert.equal(refused.status, EXIT_INVALID, `a transport mismatch was accepted: ${label}`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+    }
+  });
+
+  // new behaviour: an outer standalone transport outside the two known values is refused for each Codex seat.
+  await t.test('rejects a consistent unknown standalone transport on the primary reviewer', () => {
+    assert.equal(runFixtureCli(dir, args).status, EXIT_OK, 'baseline herdr-direct primary bundle was refused');
+    try {
+      writeProof({ transport: 'unknown-transport' }, { transport: 'unknown-transport' });
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'the primary reviewer was credited with a consistent unknown standalone transport');
+      assert.match(refused.stderr, /r1\/reviewer\b/i);
+    } finally {
+      writeProof();
+    }
+  });
+
+  await t.test('rejects a consistent unknown standalone transport on the supplemental reviewer', () => {
+    acceptedDirectSupplemental();
+    const refused = runDirectSupplemental({
+      proofChanges: { transport: 'unknown-transport' }, outcomeChanges: { transport: 'unknown-transport' },
+    });
+    assert.equal(refused.status, EXIT_INVALID, 'the supplemental reviewer was credited with a consistent unknown standalone transport');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+  });
+
+  // new behaviour: a direct-exec proof must name its physical checkout, a UUIDv7 thread and a parseable launch interval.
+  await t.test('rejects a direct-exec proof with no physicalCwd', () => {
+    acceptedDirectSupplemental();
+    const refused = runDirectSupplemental({ proofChanges: { physicalCwd: undefined } });
+    assert.equal(refused.status, EXIT_INVALID, 'a direct-exec review without its physical checkout was accepted');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+  });
+
+  await t.test('rejects a direct-exec thread that is not a UUIDv7', () => {
+    acceptedDirectSupplemental();
+    const refused = runDirectSupplemental({ thread: '01a2310c-04e8-4000-8000-000000000007' }); // UUIDv4 layout
+    assert.equal(refused.status, EXIT_INVALID, 'a direct-exec thread that is not a UUIDv7 was accepted');
+    assert.match(refused.stderr, /r1\/reviewer-supplemental\b.*standalone thread ID is not a standard UUIDv7/i);
+  });
+
+  for (const [field, value, label] of /** @type {const} */ ([
+    ['launchedAt', undefined, 'missing'],
+    ['launchedAt', 'not-a-time', 'unparseable'],
+    ['exitedAt', undefined, 'missing'],
+    ['exitedAt', 'not-a-time', 'unparseable'],
+  ])) {
+    await t.test(`rejects a direct-exec outcome with ${label} ${field}`, () => {
+      acceptedDirectSupplemental();
+      const refused = runDirectSupplemental({ outcomeChanges: { [field]: value } });
+      assert.equal(refused.status, EXIT_INVALID, `a direct-exec outcome with ${label} ${field} was accepted`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+    });
+  }
+
+  // new behaviour: launchedAt and exitedAt must be the runner's toISOString strings; the seat alone is refused.
+  for (const [label, bounds] of /** @type {const} */ ([
+    ['numeric', { launchedAt: 2026, exitedAt: 2027 }],
+    ['object', { launchedAt: { toString: 1 }, exitedAt: { toString: 1 } }],
+    // Date.parse rolls November 31 over to December 1, so a bound that does not round-trip is not a real date.
+    ['calendar-invalid', { launchedAt: '2026-11-31T10:00:00.000Z', exitedAt: '2026-11-31T10:00:05.000Z' }],
+    ['out-of-range', { launchedAt: '2026-13-01T00:00:00.000Z', exitedAt: '2026-13-01T00:00:05.000Z' }],
+  ])) {
+    await t.test(`rejects a direct-exec outcome with ${label} launch bounds and still credits the valid seat`, () => {
+      acceptedDirectSupplemental();
+      const refused = runDirectSupplemental({ outcomeChanges: bounds });
+      assert.equal(refused.status, EXIT_INVALID, `a direct-exec outcome with ${label} launch bounds was accepted`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b.*outcome\.json lacks the launch interval/i);
+      assert.doesNotMatch(refused.stderr, /r1\/reviewer\b(?!-)/, 'the valid primary seat was refused with the supplemental one');
+    });
+  }
+
+  // new behaviour: the launch and exit instants are inclusive bounds of the direct-exec interval.
+  await t.test('accepts a direct-exec thread created at exactly launchedAt', () => {
+    const atLaunch = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z
+    const run = runDirectSupplemental({ thread: atLaunch });
+    assert.equal(run.status, EXIT_OK, run.stderr);
+    assert.deepEqual(seatAttribution(JSON.parse(run.stdout).review.seats), [
+      originalSeats[0],
+      { attempt, seat: directSeat, runtime: 'codex', verificationState: 'valid', threadId: atLaunch },
+    ]);
+  });
+
+  await t.test('accepts a direct-exec thread created at exactly exitedAt', () => {
+    const atExit = '01a2310c-1488-7000-8000-000000000009'; // 2026-12-01T10:00:05.000Z
+    const run = runDirectSupplemental({ thread: atExit });
+    assert.equal(run.status, EXIT_OK, run.stderr);
+    assert.deepEqual(seatAttribution(JSON.parse(run.stdout).review.seats), [
+      originalSeats[0],
+      { attempt, seat: directSeat, runtime: 'codex', verificationState: 'valid', threadId: atExit },
+    ]);
+  });
+
+  // new behaviour: a herdr-direct primary is bound to a UUIDv7 thread and to the exact terminal.json bytes its proof digests.
+  await t.test('rejects a herdr-direct thread that is not a UUIDv7', () => {
+    assert.equal(runFixtureCli(dir, args).status, EXIT_OK, 'baseline herdr-direct primary bundle was refused');
+    const nonV7 = '01a2310c-04e8-4000-8000-000000000005'; // UUIDv4 layout
+    const nonV7Events = events.replace(threadId, nonV7);
+    writeFileSync(eventsPath, nonV7Events);
+    try {
+      writeProof({ threadId: nonV7, eventsSha256: sha256(nonV7Events) }, { threadId: nonV7 });
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'a herdr-direct thread that is not a UUIDv7 was accepted');
+      assert.match(refused.stderr, /r1\/reviewer\b.*standalone thread ID is not a standard UUIDv7/i);
+    } finally {
+      writeFileSync(eventsPath, events);
+      writeProof();
+    }
+  });
+
+  await t.test('rejects a herdr-direct terminal.json whose bytes differ from its proof digest', () => {
+    assert.equal(runFixtureCli(dir, args).status, EXIT_OK, 'baseline herdr-direct primary bundle was refused');
+    try {
+      writeFileSync(terminalPath, `${terminal}\n`);
+      const refused = runFixtureCli(dir, args);
+      assert.equal(refused.status, EXIT_INVALID, 'a herdr-direct terminal.json with bytes outside its proof digest was accepted');
+      assert.match(refused.stderr, /r1\/reviewer\b/i);
+    } finally {
+      writeFileSync(terminalPath, terminal);
+      writeProof();
     }
   });
 
@@ -1300,6 +1528,76 @@ require('node:module').syncBuiltinESMExports();
     assert.doesNotMatch(refused.stdout + refused.stderr, /outage/i);
     assert.ok(refused.stderr.includes(cause), `the standalone refusal cause must be reported: ${refused.stderr}`);
   });
+});
+
+// new behaviour: job evidence repeats the cause a Codex runner recorded for a seat that never produced a review.
+test('subprocess wire proof: an owed herdr-direct seat with no prompt.md reports its recorded cause', () => {
+  const { dir, head, base } = makeGitFixture('owed-herdr-direct-cause');
+  const attemptDir = writeValidReviewAttempt(dir, { base, head });
+  const cause = 'the current Codex Herdr job binding could not be verified';
+  for (const seat of ['reviewer', 'reviewer-supplemental']) {
+    const seatDir = join(attemptDir, seat === 'reviewer' ? 'primary' : 'supplemental');
+    for (const file of ['prompt.md', 'review.md', 'events.jsonl']) rmSync(join(seatDir, file), { force: true });
+    writeFileSync(join(seatDir, 'outcome.json'), JSON.stringify({
+      ...JSON.parse(makeOutcome({ seat, threadId: null, exitCode: null, valid: false, cause })),
+      transport: 'herdr-direct', nativeVerification: 'not-run',
+    }));
+  }
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--review-attempt', 'r1']);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.includes(cause), `the recorded cause of an owed herdr-direct seat must be reported: ${output}`);
+  assert.doesNotMatch(output, /no launched seat prompts/i);
+});
+
+test('subprocess wire proof: a direct-exec seat that exited non-zero with no review.md reports its recorded cause', () => {
+  const { dir, head, base } = makeGitFixture('direct-exec-exit-cause');
+  const supplemental = join(writeValidReviewAttempt(dir, { base, head }), 'supplemental');
+  const cause = 'codex exited with code 1 before it produced a review';
+  const threadId = '019a0000-0000-7000-8000-000000000006';
+  rmSync(join(supplemental, 'review.md'));
+  writeFileSync(join(supplemental, 'events.jsonl'), `${JSON.stringify({ type: 'thread.started', thread_id: threadId })}\n`);
+  writeFileSync(join(supplemental, 'outcome.json'), JSON.stringify({
+    ...JSON.parse(makeOutcome({ seat: 'reviewer-supplemental', threadId, exitCode: 1, valid: false, cause })),
+    transport: 'direct-exec', nativeVerification: 'not-run',
+  }));
+
+  const result = runFixtureCli(dir, ['--format', 'json', '--review-attempt', 'r1']);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.includes(cause), `the recorded exit cause of a direct-exec seat must be reported: ${output}`);
+});
+
+// new behaviour: a direct-exec proof binds to a checkout only when the proof or the caller names it.
+test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof nor the caller names the checkout', () => {
+  const attempt = 'r1';
+  const physicalCwd = join(scratch, 'direct-unit-checkout');
+  const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
+  const reviewText = `${JSON.stringify({ findings: [], dismissed: [], failure_trace: 'Traced direct path.' })}\n\n${DONE}\n`;
+  const threadId = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z
+  const eventsText = [
+    { type: 'thread.started', thread_id: threadId },
+    { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: reviewText } },
+    { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3 } },
+  ].map((event) => JSON.stringify(event)).join('\n') + '\n';
+  const outcomeText = (proofChanges = {}) => JSON.stringify({
+    seat: 'reviewer-supplemental', runtime: 'codex', model: 'gpt-6.2-sol', effort: 'high', exitCode: 0, spawnError: null,
+    valid: true, cause: null, threadId, transport: 'direct-exec', nativeVerification: 'verified',
+    launchedAt: '2026-12-01T10:00:00.000Z', exitedAt: '2026-12-01T10:00:05.000Z',
+    nativeProof: {
+      version: 2, transport: 'direct-exec', attempt, threadId, role: 'reviewer-supplemental', model: 'gpt-6.2-sol', effort: 'high',
+      physicalCwd, reviewSha256: sha256(reviewText), promptSha256: sha256(promptText), eventsSha256: sha256(eventsText),
+      ...proofChanges,
+    },
+  });
+  const inspect = (input) => inspectSeatArtifacts({
+    attempt, seat: 'reviewer-supplemental', dir: 'supplemental', promptText, reviewText, eventsText, resultText: null, ...input,
+  });
+
+  const bound = inspect({ outcomeText: outcomeText(), expectedCwd: physicalCwd });
+  assert.equal(bound.valid, true, `baseline direct-exec proof was refused: ${bound.cause}`);
+  const unbound = inspect({ outcomeText: outcomeText({ physicalCwd: undefined }) });
+  assert.equal(unbound.valid, false, 'a direct-exec proof with no checkout named by proof or caller was accepted');
 });
 
 // new behaviour: an incomplete fresh receipt cannot take the manual legacy route.

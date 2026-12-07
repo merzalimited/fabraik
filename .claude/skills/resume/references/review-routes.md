@@ -54,8 +54,8 @@ reason. An undeclared single-family review is a skip.
 ## The review of the final tree
 
 For each primary-only dispatch here, use `cross-review` section 1's frozen inputs, pending list and validation,
-with one fresh native context and the primary seat's configured settings. For a Codex primary, use the
-[named read-only seat launcher](codex.md#named-read-only-seat-launcher) with the frozen review dispatch from
+with one fresh native context and the primary seat's configured settings. For a Codex primary, follow the
+[Codex review routes](codex.md#codex-review-routes) with the frozen review dispatch from
 `cross-review` section 1. These routes proceed on the one validated result.
 
 After an evidenced Claude Code primary outage on a Codex-built job, use the [Antigravity Claude

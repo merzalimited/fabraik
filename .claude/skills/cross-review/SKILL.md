@@ -48,7 +48,7 @@ node scripts/review-pair.mjs --issue <n|key> --attempt <name> --writer <claude|c
   --plan <file> --pending <text> --settled <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental]
 ```
 
-Before launching a Codex seat, verify the matching hooks are active and trusted as the [Codex launcher procedure](../resume/references/codex.md#named-read-only-seat-launcher) requires. For the standalone Herdr primary path and its exact proof or fallback, see [Standalone reviewer in Herdr](../resume/references/codex.md#standalone-reviewer-in-herdr).
+Before launching a Codex seat, verify the matching hooks are active and trusted as the [Codex launcher procedure](../resume/references/codex.md#named-read-only-seat-launcher) requires. The runner starts both Codex seats directly where it can; [Codex review routes](../resume/references/codex.md#codex-review-routes) own the route rule, the exact proof and the fallback.
 
 Set `--writer` to the family that wrote the diff. Give the command a fresh attempt name. Supply the approved plan,
 the pending checks and reviews, and the settled findings described in [Freeze the inputs](#freeze-the-inputs). It freezes the base,
@@ -108,8 +108,8 @@ included, so each reviewer reports only on what is already settled.
 
 ### Manual fallback
 
-For a Codex seat, use the [named read-only seat launcher](../resume/references/codex.md#named-read-only-seat-launcher) once per
-seat. Use the private `<seat-out>` folder for the separate frozen child assignment and the launcher's `prompt.md`,
+For a Codex seat run by hand, use the [named read-only seat launcher](../resume/references/codex.md#named-read-only-seat-launcher) once per
+seat; it refuses an encrypted child assignment as [Codex review routes](../resume/references/codex.md#codex-review-routes) say. Use the private `<seat-out>` folder for the separate frozen child assignment and the launcher's `prompt.md`,
 `review.md` and `events.jsonl`.
 Give each child the frozen base, head, issue, pending list, card/comments snapshot and settled list plus any frozen
 plan material. Tell each child that both reviewers hold the same settled list, that it comes from earlier passes and
