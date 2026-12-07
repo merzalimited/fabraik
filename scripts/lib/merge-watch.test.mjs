@@ -2669,6 +2669,15 @@ const isAlive = (pid) => {
   }
 };
 
+// Ends a process a test left running; one that has exited since its pid was read is already ended.
+const killLeftover = (pid) => {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'ESRCH') throw err;
+  }
+};
+
 // True once the process has ended, checked every 50 ms for up to 5 seconds while the system reaps it.
 function waitGone(pid) {
   const pause = new Int32Array(new SharedArrayBuffer(4));
@@ -2678,6 +2687,34 @@ function waitGone(pid) {
   }
   return !isAlive(pid);
 }
+
+// From the start of the test's cleanup until its hooks have finished, every process reads as alive and every SIGKILL finds its process already exited: the real signal is sent first and an error it throws surfaces unchanged; once it returns, process.kill throws what Node throws for an exited process. Call it before registering the cleanup hook.
+function exitedBeforeSignal(t) {
+  const realKill = process.kill;
+  t.after(() => {
+    if (/** @type {any} any because node:test's mock adds .mock to the function without typing it */ (process.kill).mock) return; // an earlier call of this test has installed it; the mocks would restore out of order
+    t.mock.method(process, 'kill', (pid, signal) => {
+      if (signal === 0) return true;
+      if (signal !== 'SIGKILL') return realKill.call(process, pid, signal);
+      realKill.call(process, pid, signal);
+      throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', errno: -3, syscall: 'kill' });
+    });
+  });
+}
+
+test('leftover-process cleanup ends a process that is still running', async (t) => {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
+  killLeftover(child.pid);
+  // Windows ends the process with exit code 1 and no signal name, so the check is only that it did not finish on its own.
+  assert.notDeepEqual(await exited, { code: 0, signal: null });
+});
+
+// 2 ** 31 - 1 is the largest 32-bit signed pid, above Linux's maximum (2^22), macOS's (99999) and Windows' 2^26 pid ceiling, so no process holds it and each platform answers ESRCH.
+test('leftover-process cleanup treats a process id no process holds as already ended', () => {
+  assert.doesNotThrow(() => killLeftover(2 ** 31 - 1));
+});
 
 // `dir` reuses an earlier run's scenario folder, so a run can recover from what the earlier one left.
 function runRoute(t, mode, forward = 'connects', dir = writeScenario([MERGED])) {
@@ -2701,8 +2738,9 @@ function runRoute(t, mode, forward = 'connects', dir = writeScenario([MERGED])) 
     recordLeft: existsSync(recordPath),
     lastOut: run.stdout.trimEnd().split('\n').at(-1),
   };
+  exitedBeforeSignal(t);
   t.after(() => {
-    for (const pid of [extensionPid, ghPid]) if (pid !== undefined && isAlive(pid)) process.kill(pid, 'SIGKILL');
+    for (const pid of [extensionPid, ghPid]) if (pid !== undefined) killLeftover(pid);
     rmSync(dir, { recursive: true, force: true });
   });
   return result;
@@ -2794,8 +2832,9 @@ test('a stopped watch ends its forwarder', { skip: process.platform === 'win32' 
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
   const pidIn = (name) => (existsSync(join(dir, name)) ? Number(readFileSync(join(dir, name), 'utf8')) : undefined);
+  exitedBeforeSignal(t);
   t.after(() => {
-    for (const pid of [child.pid, pidIn('extension-pid'), pidIn('gh-pid')]) if (pid !== undefined && isAlive(pid)) process.kill(pid, 'SIGKILL');
+    for (const pid of [child.pid, pidIn('extension-pid'), pidIn('gh-pid')]) if (pid !== undefined) killLeftover(pid);
     rmSync(dir, { recursive: true, force: true });
   });
 
