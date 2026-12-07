@@ -2433,6 +2433,7 @@ function launchFolder(path, resolve, paths) {
 
 const hasControllingTerminal = ({ tty }) => !/^\?+$/.test(tty);
 const byNativePid = (left, right) => Number(left.pid) - Number(right.pid);
+const inForeground = (terminal, row) => row.tty === terminal.tty && row.pgid === terminal.tpgid;
 
 /** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], holders: PosixHolder[], coordinatorPid: number, platform: NodeJS.Platform }} options */
 function posixScope({ ops, terminals, holders, coordinatorPid, platform }) {
@@ -2458,13 +2459,24 @@ function posixScope({ ops, terminals, holders, coordinatorPid, platform }) {
   const roots = rows.filter((row) => parentPids.has(row.ppid) && row.pid === row.pgid && hasControllingTerminal(row)).sort(byNativePid);
   if (!isDeepStrictEqual(roots.map(({ pid }) => Number(pid)), terminals.map(({ pid }) => pid))) throw new Error();
 
+  const children = Map.groupBy(rows, ({ ppid }) => ppid);
   const ttys = new Set();
   const groups = roots.map((terminal) => {
     if (birth(terminal) < birth(byPid.get(terminal.ppid))
       || !positiveNumber(Number(terminal.tpgid)) || ttys.has(terminal.tty)) throw new Error();
     ttys.add(terminal.tty);
-    const members = rows.filter(({ tty, pgid }) => tty === terminal.tty && pgid === terminal.tpgid).sort(byNativePid);
-    if (!members.length || members.some((member) => member.tpgid !== terminal.tpgid || birth(member) < birth(terminal))) throw new Error();
+    const foreground = rows.filter((row) => inForeground(terminal, row));
+    if (!foreground.length || foreground.some((member) => member.tpgid !== terminal.tpgid)) throw new Error();
+    // A command can detach into its own session and keep working in a worktree, so every descendant counts; the
+    // terminal itself counts only while it is in the foreground. The Coordinator's own descendants are this check's
+    // own processes and change between reads, so its terminal is never expanded.
+    const tree = new Set([terminal, ...foreground]);
+    if (Number(terminal.pid) !== coordinatorPid) {
+      for (const row of tree) for (const child of children.get(row.pid) ?? []) tree.add(child);
+    }
+    if (!inForeground(terminal, terminal)) tree.delete(terminal);
+    const members = [...tree].sort(byNativePid);
+    if (members.some((member) => birth(member) < birth(terminal))) throw new Error();
     return { terminal, members };
   });
   const chain = [];
@@ -2555,14 +2567,17 @@ function linuxScopeGenerations(scope, handles) {
     if (!handle) throw new Error();
     generations.set(pid, linuxGeneration(handle, row, !fixed.has(pid)));
   }
+  // A descendant may run in its own session; only the foreground group must share the terminal's session and device.
   for (const { terminal, members } of scope.groups) {
     const root = generations.get(terminal.pid);
+    const foreground = members.filter((row) => inForeground(terminal, row));
     if (root.session !== terminal.pid || Number(root.device) === 0 || generations.get(terminal.ppid).start > root.start
-      || members.every(({ pid }) => generations.get(pid).exited)
-      || members.some(({ pid }) => {
+      || foreground.every(({ pid }) => generations.get(pid).exited)
+      || foreground.some(({ pid }) => {
         const member = generations.get(pid);
-        return member.session !== root.session || member.device !== root.device || member.start < root.start;
-      })) throw new Error();
+        return member.session !== root.session || member.device !== root.device;
+      })
+      || members.some(({ pid }) => generations.get(pid).start < root.start)) throw new Error();
   }
   return generations;
 }
