@@ -2938,7 +2938,13 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         if (!recordedRefsMatch()) return hold('the recorded main refs no longer match.');
         if (status()) return hold('the root checkout is dirty.');
         if (!onMain()) return hold('the root is not attached to main.');
-        git(['merge', '--ff-only', '--no-overwrite-ignore', fetchedOid]);
+        try {
+          git(['-c', 'core.hooksPath=', '-c', 'gc.auto=0', 'merge', '--ff-only', '--no-overwrite-ignore', fetchedOid]);
+        } catch {
+          const names = (...args) => read(...args).split('\n').filter(Boolean).join(', ');
+          return report(1, `Root update unavailable: the fast-forward to ${fetchedOid} failed; main is at ${read('rev-parse', '--verify', main)}; `
+            + `staged: ${names('diff', '--cached', '--name-only')}; changed: ${names('diff', '--name-only')}; nothing was reset or restored.`);
+        }
         if (!onMain() || read('rev-parse', '--verify', main) !== fetchedOid || status()) {
           throw new Error('the root tip or clean status could not be verified after the fast-forward');
         }

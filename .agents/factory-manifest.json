@@ -1525,11 +1525,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "ef462f8ca6a275d16217c79b113cd9c3f5d1cd5dbc3a5cc6f37d5a1eda1af9b6"
+      "sha256": "c62aaa5db296dd2138ba0879ee11f131b0e7929a3f67d94f112959db5f69c35f"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "4f2edcdcf3ccc66380d6820979f2dd91accbfb0f3fa2668139a42f6fac3ad68c"
+      "sha256": "01ba608d83be3dcb7563399cfada794c44e8663d514589d44aa3ee5ce3a7f7f1"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

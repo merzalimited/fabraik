@@ -2503,7 +2503,7 @@ test('coordinator holds main for an uncached Windows worktree command', async (t
       }
     };
     const git = (args) => {
-      if (args[0] === 'merge') {
+      if (isFastForward(args)) {
         record('merge');
         if (scenario.late) throw new Error('test fixture blocked late-state merge');
       }
@@ -2859,7 +2859,7 @@ async function assertWindowsJobLauncherHoldsMain(t, executable) {
 
   let merges = 0;
   const git = (args) => {
-    if (args[0] === 'merge') merges += 1;
+    if (isFastForward(args)) merges += 1;
     return execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
   };
   const rootState = () => ({
