@@ -1816,6 +1816,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/lib/coordinator.test.mjs',
     'scripts/lib/delivery-lane-contract.test.mjs',
     'scripts/lib/herdr-cleanup.mjs',
+    'scripts/lib/workflow-capabilities.json',
     'scripts/lib/herdr-queue.test.mjs',
     'scripts/lib/cap-lock.mjs',
     'scripts/lib/local-retro.mjs',

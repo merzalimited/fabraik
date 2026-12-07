@@ -418,9 +418,10 @@ async function main(args) {
       const authenticate = forwardAuthentication({ root, coordinatorRoot, herdrApp, hc, coordinator, space, watcher: process.env.HC_TERMINAL_ID, print });
       return await forwardNotes({ hc, events: herdrLines, coordinator, space, print, authenticate });
     }
-    const git = (gitArgs) => execFileSync('git', gitArgs, { cwd: root,
+    const gitAt = (folder) => (gitArgs) => execFileSync('git', gitArgs, { cwd: folder,
       env: options.command === 'follow-main' ? { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } : gitEnvironment(),
       encoding: 'utf8', stdio: 'pipe', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+    const git = gitAt(root);
     const state = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
     // This command uses the shared fabraik-lead state folder only for the cap lock, so it makes the folder where the lock is taken.
     const lockCap = async (work) => {
@@ -429,7 +430,7 @@ async function main(args) {
     };
     if (options.command === 'follow-main') {
       return await followMain({ ...options, root, coordinatorRoot, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID,
-        capLock: lockCap, git, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot) }) });
+        capLock: lockCap, git, gh: runGh, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
     }
     if (options.command === 'open') {
       if (chooser && configuredTracker() !== 'github') throw new Error('opening from the Herdr chooser requires a GitHub tracker');
@@ -492,7 +493,7 @@ async function main(args) {
     };
     return await startJob({ root, coordinatorRoot, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, cap: () => readCap(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'fabraik', 'lead.json')),
-      capLock: lockCap, git, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, ...tracker });
+      capLock: lockCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, ...tracker });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';
     const reason = /** @type {Error} */ (error).message;

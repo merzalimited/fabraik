@@ -51,16 +51,13 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   in that reconciliation. Report pending questions as **A job that needs the owner** says. Then follow this order.
 
   1. Read [herdr-stopped-job.md](herdr-stopped-job.md) whole, run `unfinished` when board reads can proceed, and inspect stopped and earlier-parent jobs as needed to verify merges. Reconcile observed merges under [A merged job](#a-merged-job), which reports each once.
-  2. Run the [root check](#root-check) once, including when board reads are unavailable. Every job start or
-     continuation follows it, including an alarm recovery or a retry of `start`. At the canonical integration
-     root run `node scripts/coordinator.mjs sweep` when that root is the verified checkout. If the root check
-     selects a separate verifier, keep the integration root as the working directory and use the verified
-     script's absolute path.
-     Run the sweep even when board reads are unavailable. A home also runs
-     [the scoped project sweeps](herdr-home.md) at this step. Report results under [A merged job](#a-merged-job),
-     then end the wake if board reads remain unavailable.
+  2. Run the [root check](#root-check) once, including when board reads are unavailable; it holds the sweep.
+     Every job start or continuation, an alarm recovery or a retry of `start` included, follows it. A
+     home also runs [the scoped project sweeps](herdr-home.md) here. Report results under
+     [A merged job](#a-merged-job), then end the wake if board reads remain unavailable.
   3. Handle **A stale claim** and eligible stopped jobs.
   4. Run `start` for the next startable card from `cards` and repeat until a start refuses or no card is startable.
+     While the root check reports an activation hold, start no fresh job; resumes and closeouts continue.
 
   A home with coordinated projects also reads each, per [herdr-home.md](herdr-home.md).
 
@@ -329,14 +326,14 @@ that the cleanup state is unknown and why. A later verified wake sweeps again.
 
 ### Root check
 
-Run [Update local main](../../closeout/references/update-local-main.md) for the project root when **Moments to read
-the board** reaches the root check. A merge notice uses that wake's check. If the update is held or fails, continue
-work selection where that procedure provides a verified checkout at the fetched target.
+Run [Update local main](../../closeout/references/update-local-main.md) for the root in this order: the verified
+executable (its step 5), `node scripts/coordinator.mjs sweep` (a separate verifier runs it by its absolute path from the integration root) on its own authorisation, its step 2 holds and step 3 activation check,
+`follow-main`. A merge notice uses that wake's check. If it is held or fails, continue work selection where that
+procedure provides a verified checkout at the fetched target.
 
-A command active in a live Herdr terminal and using a registered job worktree holds the update. A verified idle
-shell can stay open. If the coordinator cannot verify terminal activity, it leaves the root untouched. On Windows,
-enable the root observer using the Windows setup instructions for the Herdr add-on.
+A command active in a live Herdr terminal and using a registered job worktree holds the update; a verified idle
+shell can stay open. Where it cannot verify terminal activity, it leaves the root untouched. On Windows,
+enable the root observer as the Herdr add-on's Windows setup says.
 
-Keep the current verified dirty or divergent reason in this session and report it once while it continues.
-A different verified root state clears the remembered reason. An unavailable observation leaves it in place.
-A clean root already at the target needs no report.
+Report the current verified dirty or divergent reason once while it continues. A different verified root state
+clears it, an unavailable observation leaves it, and a clean root at the target needs no report.

@@ -17,13 +17,18 @@ const env = () => (gitEnv ??= { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1'
 // A workflow tree is far smaller; the bound stops a runaway read before it exhausts memory.
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const SYMLINK_MODE = '120000';
+const MAX_LINK_HOPS = 40;
 const FILE_MODES = new Map([['100644', 0o644], ['100755', 0o755]]);
 const SETTINGS = '.claude/settings.json';
-const STORE = 'fabraik-workflow';
+export const STORE = 'fabraik-workflow';
 // A full object ID in either object format, sha1 or sha256.
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+// The shared contract whose change a retained delivery receipt holds for the owner.
+export const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 // The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
-const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', 'scripts/lib/delivery-lane-contract.test.mjs'];
+const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', DELIVERY_LANE_CONTRACT];
+// The marker naming what a workflow version's code supports; a version without it supports nothing it names.
+const CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
 
 /**
  * @param {string} cwd
@@ -208,6 +213,42 @@ const snapshotMode = (stat, expected, platform) => {
 const blobId = (format, bytes) => createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 
 /**
+ * Returns whether the symbolic link at `path` under `dir` resolves inside `dir`, following every tracked link on the
+ * way, so a chained relative link is judged by where it ends and not by how it is written. A component that does not
+ * exist is taken as written, and a loop of links is taken as an escape. On Windows `\` also separates a target, and one
+ * that starts with a drive letter is an escape, as one that starts with a separator, a UNC or rooted target, is anywhere.
+ * @param {string} dir
+ * @param {string} path the link's `/`-separated path from `dir`
+ * @param {NodeJS.Platform} platform
+ * @returns {boolean}
+ */
+const linkStaysInside = (dir, path, platform) => {
+  const parts = (target) => target.split(platform === 'win32' ? /[\\/]/ : '/');
+  const rooted = ([first]) => first === '' || (platform === 'win32' && /^[A-Za-z]:/.test(first));
+  const resolved = path.split('/').slice(0, -1);
+  const pending = parts(readlinkSync(join(dir, path)));
+  if (rooted(pending)) return false;
+  for (let hops = 0; pending.length > 0;) {
+    const part = /** @type {string} */ (pending.shift());
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (resolved.length === 0) return false;
+      resolved.pop();
+      continue;
+    }
+    resolved.push(part);
+    if (lstatSync(join(dir, ...resolved), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      const target = parts(readlinkSync(join(dir, ...resolved)));
+      hops += 1;
+      if (hops > MAX_LINK_HOPS || rooted(target)) return false;
+      resolved.pop();
+      pending.unshift(...target);
+    }
+  }
+  return true;
+};
+
+/**
  * Throws when `dir` holds a path the commit's tree lacks or lacks one it holds, or when a path's mode or content
  * differs from the tree's.
  * @param {{ cwd: string, commit: string, dir: string, platform?: NodeJS.Platform }} options
@@ -230,6 +271,7 @@ export function verifyWorkflowSnapshot({ cwd, commit, dir, platform = process.pl
     const bytes = mode === SYMLINK_MODE ? readlinkSync(target, { encoding: 'buffer' }) : readFileSync(target);
     const id = blobId(format, bytes);
     if (id !== object) throw new Error(`${target}: content ${id} differs from ${object} in ${commit}`);
+    if (mode === SYMLINK_MODE && !linkStaysInside(dir, path, platform)) throw new Error(`${target}: link ${bytes.toString('utf8')} resolves outside the snapshot of ${commit}`);
   }
 }
 
@@ -272,7 +314,9 @@ export const workflowStore = (cwd) => join(commonDir(cwd), STORE);
  * is written and verified in a staging directory inside the store before anything at the canonical path moves; a copy
  * already there is kept at the lowest unused `<commit>.damaged-<n>`. Prints the kept path, then the canonical path.
  * Throws an Error naming the canonical path and the cause when the commit cannot be copied, verified or installed,
- * removing the staging directory and leaving every other store entry as it was.
+ * putting a moved copy back at the canonical path and then removing the staging directory; when that restore fails too,
+ * the copy stays at its kept path and the Error names both paths, and a staging directory that cannot be removed stays
+ * and is named. Every other store entry stays as it was.
  * @param {{ cwd: string, commit: string }} options
  */
 export function repairWorkflowSnapshot({ cwd, commit }) {
@@ -280,29 +324,43 @@ export function repairWorkflowSnapshot({ cwd, commit }) {
   const canonical = join(store, commit);
   /** @type {string | undefined} */
   let staging;
+  /** @type {string | undefined} */
+  let kept;
   try {
     mkdirSync(store, { recursive: true });
     staging = mkdtempSync(join(store, `${commit}.staging-`));
     workflowSnapshot({ cwd, commit, into: staging });
     verifyWorkflowSnapshot({ cwd, commit, dir: staging });
     setWritable(staging, false);
-    /** @type {string | undefined} */
-    let kept;
     if (occupied(canonical)) {
       let n = 1;
       while (occupied(`${canonical}.damaged-${n}`)) n += 1;
+      renameSync(canonical, `${canonical}.damaged-${n}`);
       kept = `${canonical}.damaged-${n}`;
-      renameSync(canonical, kept);
     }
     renameSync(staging, canonical);
     if (kept !== undefined) console.log(kept);
     console.log(canonical);
   } catch (error) {
-    if (staging !== undefined && occupied(staging)) {
-      setWritable(staging, true);
-      rmSync(staging, { recursive: true, force: true });
+    let stranded = '';
+    if (kept !== undefined) {
+      try {
+        renameSync(kept, canonical);
+      } catch (restoreError) {
+        stranded = `; the previous copy stays at ${kept} (${/** @type {Error} */ (restoreError).message})`;
+      }
     }
-    throw new Error(`${canonical}: cannot repair the workflow snapshot of ${commit} (${/** @type {Error} */ (error).message})`);
+    if (staging !== undefined) {
+      try {
+        if (occupied(staging)) {
+          setWritable(staging, true);
+          rmSync(staging, { recursive: true, force: true });
+        }
+      } catch (cleanupError) {
+        stranded += `; the staging copy stays at ${staging} (${/** @type {Error} */ (cleanupError).message})`;
+      }
+    }
+    throw new Error(`${canonical}: cannot repair the workflow snapshot of ${commit} (${/** @type {Error} */ (error).message})${stranded}`);
   }
 }
 
@@ -356,6 +414,74 @@ export function workflowDrift({ cwd, commit, root }) {
     if (path !== SETTINGS) return !sameLines(pinned, current);
     return !isDeepStrictEqual(settingsHooks(`${commit}:${path}`, pinned), settingsHooks(join(root, path), current));
   });
+}
+
+/**
+ * Reads one tracked file at `commit`, a shared contract unless `what` names it otherwise: undefined only when
+ * `git ls-tree` succeeds without the path, otherwise the regular-file blob's ID and bytes. Throws an Error naming
+ * `<commit>:<path>` when the commit, the entry or its object cannot be read, or the entry is not a regular file.
+ * @param {string} cwd
+ * @param {string} commit
+ * @param {string} path
+ * @param {string} [what]
+ * @returns {{ object: string, bytes: Buffer } | undefined}
+ */
+const readContract = (cwd, commit, path, what = 'the shared contract') => {
+  try {
+    const entries = gitBytes(cwd, ['ls-tree', '-z', '--full-tree', '--end-of-options', `${commit}^{commit}`, '--', path])
+      .toString('utf8').split('\0').filter(Boolean);
+    const entry = entries.find((line) => line.slice(line.indexOf('\t') + 1) === path);
+    if (entry === undefined) return undefined;
+    const [mode, , object] = entry.slice(0, entry.indexOf('\t')).split(' ');
+    if (!FILE_MODES.has(mode)) throw new Error(`mode ${mode} is not a regular file`);
+    return { object, bytes: /** @type {Buffer} */ (readBlobs(cwd, [object]).get(object)) };
+  } catch (error) {
+    throw new Error(`${commit}:${path}: cannot read ${what} (${/** @type {Error} */ (error).message})`);
+  }
+};
+
+/**
+ * Returns the shared contracts, as repository-relative paths, that differ between the commits `from` and `to`. The
+ * settings file is compared by its parsed `hooks` value, every other path by its blob ID, so a line-ending-only change
+ * counts. A path absent at both is unchanged. Throws an Error naming `<commit>:<path>` for any contract it cannot read.
+ * @param {{ cwd: string, from: string, to: string }} options
+ * @returns {string[]}
+ */
+export function contractChanges({ cwd, from, to }) {
+  return SHARED_CONTRACTS.filter((path) => {
+    const before = readContract(cwd, from, path);
+    const after = readContract(cwd, to, path);
+    if (before === undefined || after === undefined) return before !== after;
+    if (path !== SETTINGS) return before.object !== after.object;
+    return !isDeepStrictEqual(settingsHooks(`${from}:${path}`, before.bytes), settingsHooks(`${to}:${path}`, after.bytes));
+  });
+}
+
+/**
+ * Returns the capabilities the workflow version `commit` declares in its marker file: an empty Set only when
+ * `git ls-tree` succeeds without the file. Throws an Error naming `<commit>:<path>` when the marker cannot be read, is
+ * not a regular file, or is not a JSON object whose `capabilities` lists distinct non-empty strings.
+ * @param {{ cwd: string, commit: string }} options
+ * @returns {Set<string>}
+ */
+export function pinCapabilities({ cwd, commit }) {
+  const marker = readContract(cwd, commit, CAPABILITIES, 'the capability marker');
+  if (marker === undefined) return new Set();
+  /** @type {unknown} */
+  let parsed;
+  try {
+    if (!isUtf8(marker.bytes)) throw new Error('it is not valid UTF-8');
+    parsed = JSON.parse(marker.bytes.toString('utf8'));
+  } catch (error) {
+    throw new Error(`${commit}:${CAPABILITIES}: cannot parse the capability marker (${/** @type {Error} */ (error).message})`);
+  }
+  const capabilities = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? /** @type {{ capabilities?: unknown }} */ (parsed).capabilities : undefined;
+  if (!Array.isArray(capabilities) || capabilities.some((name) => typeof name !== 'string' || !name)
+    || new Set(capabilities).size !== capabilities.length) {
+    throw new Error(`${commit}:${CAPABILITIES}: the capability marker does not list distinct capability names`);
+  }
+  return new Set(capabilities);
 }
 
 /**

@@ -1,10 +1,13 @@
 // @ts-nocheck
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import assert from 'node:assert/strict';
 import { gitEnvironment } from './factory-sync.mjs';
 import * as pin from './workflow-pin.mjs';
@@ -367,7 +370,135 @@ test('workflow pin: keeps the canonical copy when the staged copy fails verifica
   }
 });
 
-test('workflow pin: refuses a path it cannot write byte-exactly', { skip: OFF_LINUX }, (t) => {
+test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the canonical path', { skip: OFF_LINUX }, (t) => {
+  // Each row repairs a fresh fixture once, then repairs again while chosen renames, the staging cleanup, or the check that
+  // the staging copy exists fail; the oracle is the store on disk.
+  const attempt = (failRestore, failCleanup = false, failStagingCheck = false) => {
+    const cwd = repository(t);
+    const commitId = literalCommit(cwd);
+    const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
+    const canonical = join(store, commitId);
+    const kept = `${canonical}.damaged-1`;
+    try {
+      pin.repairWorkflowSnapshot({ cwd, commit: commitId });
+      const copy = lstatSync(canonical).ino;
+      const bytes = fileBytes(canonical);
+
+      const rename = fs.renameSync;
+      const mocked = t.mock.method(fs, 'renameSync', (from, to) => {
+        if (String(from).includes('.staging-') || (failRestore && String(from) === kept)) throw Object.assign(new Error(`EACCES: ${from}`), { code: 'EACCES' });
+        return rename(from, to);
+      });
+      const remove = fs.rmSync;
+      const cleanup = t.mock.method(fs, 'rmSync', (path, options) => {
+        if (failCleanup && String(path).includes('.staging-')) throw Object.assign(new Error(`EBUSY: ${path}`), { code: 'EBUSY' });
+        return remove(path, options);
+      });
+      syncBuiltinESMExports();
+      // Once the install has failed, the staging copy's own metadata cannot be read.
+      const stat = fs.lstatSync;
+      const metadata = t.mock.method(fs, 'lstatSync', (path, options) => {
+        if (failStagingCheck && mocked.mock.callCount() > 0 && /\.staging-[^/]*$/.test(String(path))) throw Object.assign(new Error(`EIO: ${path}`), { code: 'EIO' });
+        return stat(path, options);
+      });
+      syncBuiltinESMExports();
+      let message;
+      try {
+        pin.repairWorkflowSnapshot({ cwd, commit: commitId });
+      } catch (error) {
+        message = error.message;
+      } finally {
+        mocked.mock.restore();
+        cleanup.mock.restore();
+        metadata.mock.restore();
+        syncBuiltinESMExports();
+      }
+      return {
+        store: readdirSync(store).map((name) => name.replace(commitId, '<commit>').replace(/\.staging-.*$/, '.staging')).sort(),
+        canonicalIsTheSameCopy: existsSync(canonical) && lstatSync(canonical).ino === copy && isDeepStrictEqual(fileBytes(canonical), bytes),
+        errorNamesCanonical: message?.includes(canonical),
+        errorNamesInstallFailure: message?.includes('EACCES'),
+        errorNamesKeptPath: message?.includes(kept),
+      };
+    } finally {
+      writable(store);
+    }
+  };
+
+  assert.deepStrictEqual({ installFails: attempt(false), installAndRestoreFail: attempt(true), installAndCleanupFail: attempt(false, true),
+    installAndStagingCheckFail: attempt(false, false, true) }, {
+    installFails: { store: ['<commit>'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
+    installAndRestoreFail: { store: ['<commit>.damaged-1'], canonicalIsTheSameCopy: false, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: true },
+    // A staging copy that cannot be removed stays behind, but never in place of the restored copy or the install's error.
+    installAndCleanupFail: { store: ['<commit>', '<commit>.staging'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
+    // A staging copy whose existence cannot be checked is left alone, and the install's error is still the one thrown.
+    installAndStagingCheckFail: { store: ['<commit>', '<commit>.staging'], canonicalIsTheSameCopy: true, errorNamesCanonical: true, errorNamesInstallFailure: true, errorNamesKeptPath: false },
+  });
+});
+
+test('ANTI-REGRESSION: the workflow snapshot refuses a symlink that resolves outside the pin and keeps one inside it', { skip: OFF_LINUX }, (t) => {
+  // Each row is its own commit of real tracked links; the oracle is where each link resolves on disk, not the module. A
+  // `win32` row is verified as Windows reads a link target, where `\` also separates and a drive or UNC prefix is rooted.
+  const rows = {
+    absolute: { escapes: true, links: { escape: '/etc/hostname' } },
+    relative: { escapes: true, links: { escape: '../outside' } },
+    // sub/up is inside the pin, but `sub/up/..` resolves through it to the parent of the snapshot.
+    chained: { escapes: true, links: { 'sub/up': '..', chain: 'sub/up/..' } },
+    inside: { escapes: false, links: { 'sub/up': '..', inside: 'sub/file' } },
+    windowsBackslashParent: { platform: 'win32', escapes: true, links: { escape: '..\\outside' } },
+    windowsDrive: { platform: 'win32', escapes: true, links: { escape: 'C:\\x' } },
+    windowsDriveSlash: { platform: 'win32', escapes: true, links: { escape: 'C:/x' } },
+    windowsUnc: { platform: 'win32', escapes: true, links: { escape: '\\\\server\\x' } },
+    windowsRooted: { platform: 'win32', escapes: true, links: { escape: '\\x' } },
+    windowsInside: { platform: 'win32', escapes: false, links: { 'sub/up': '..', inside: 'sub\\file' } },
+  };
+  const outcome = (row, call) => {
+    try {
+      call();
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      return 'refused';
+    }
+    return row.escapes ? 'accepted' : 'kept';
+  };
+  const observed = {};
+  for (const [name, row] of Object.entries(rows)) {
+    const cwd = repository(t);
+    stage(cwd, 'sub/file', '100644', 'file\n');
+    for (const [path, target] of Object.entries(row.links)) stage(cwd, path, '120000', target);
+    git(cwd, 'commit', '-m', name);
+    const commitId = git(cwd, 'rev-parse', 'HEAD');
+    const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
+    const dir = join(dirname(cwd), `snapshot-${++copies}`);
+    mkdirSync(dir);
+    pin.workflowSnapshot({ cwd, commit: commitId, into: dir });
+    try {
+      // Repair reads links as this host does, so a `win32` row is judged by verification alone.
+      observed[name] = row.platform
+        ? { verify: outcome(row, () => pin.verifyWorkflowSnapshot({ cwd, commit: commitId, dir, platform: row.platform })) }
+        : {
+          verify: outcome(row, () => pin.verifyWorkflowSnapshot({ cwd, commit: commitId, dir })),
+          repair: outcome(row, () => pin.repairWorkflowSnapshot({ cwd, commit: commitId })),
+        };
+    } finally {
+      writable(store);
+    }
+  }
+  assert.deepStrictEqual(observed, {
+    absolute: { verify: 'refused', repair: 'refused' },
+    relative: { verify: 'refused', repair: 'refused' },
+    chained: { verify: 'refused', repair: 'refused' },
+    inside: { verify: 'kept', repair: 'kept' },
+    windowsBackslashParent: { verify: 'refused' },
+    windowsDrive: { verify: 'refused' },
+    windowsDriveSlash: { verify: 'refused' },
+    windowsUnc: { verify: 'refused' },
+    windowsRooted: { verify: 'refused' },
+    windowsInside: { verify: 'kept' },
+  });
+});
+
+test('workflow pin: refuses a path it cannot write byte-exactly',{ skip: OFF_LINUX }, (t) => {
   const cwd = repository(t);
   const name = Buffer.concat([Buffer.from('bad-'), Buffer.from([0xff]), Buffer.from('.txt')]);
   const id = run(cwd, ['hash-object', '-w', '--no-filters', '--stdin'], { encoding: 'utf8', input: 'bad\n' }).trim();

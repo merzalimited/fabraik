@@ -45,7 +45,9 @@ listed project, as [home-job.md](home-job.md) item 4a says.
 - **Reads of every project.** At its startup, on each wake and before it ends its turn to sleep, the home runs
   `unfinished --project <name>` and `cards --project <name>` for each coordinated entry of `home-projects.json`, beside
   its own `unfinished` and `cards`, and starts a startable card of any project, so a home with no Ready card of its own
-  still starts a project's. At startup and on each wake, run `sweep --project <name>` for each coordinated entry
+  still starts a project's. While the home's root update reports an activation hold, it starts no fresh job of any
+  project, and while a project's root update reports one, no fresh job of that project; resumes and closeouts
+  continue. At startup and on each wake, run `sweep --project <name>` for each coordinated entry
   from the home root with the verified home code. Use the verified script's absolute path if the verifier is
   separate. The command selects only that entry and performs the six [preflight reads](home-job.md) before
   reading the clone's origin or inventory. Run these sweeps even when board
@@ -55,17 +57,19 @@ listed project, as [home-job.md](home-job.md) item 4a says.
   project's job only, once the read-back shows the card open without the label. Where the edit or the read fails or
   the label remains, it answers nothing and tells him which step failed, what printed and that it has not answered.
 - **A merge notice.** `Card <N> merged.` belongs to the project of the sender's `fabraik.space`. Reconcile
-  the notice and run its root update in that project. Then take the normal wake order, including the home's
-  root check and each project sweep. The sweep uses the [verified wake proof](herdr-lead.md#a-merged-job).
+  the notice, then take the normal wake order: the home's root check and each project's sweep, then that
+  project's root update under **Root update**. The sweep uses the [verified wake proof](herdr-lead.md#a-merged-job).
 - **A stale claim** on an enrolled project's card reads and writes only `<repository>`, through the routes above and
   with every verified-target and read-back check of [herdr-stale-claim.md](herdr-stale-claim.md); the home's own issue
   of the same number is never read or edited.
-- **Root update.** When a project's `main` has advanced, the home runs `follow-main --project <name>`; the home's
-  verified root is the verifier, and a project's own copy of the scripts never runs it. The home's own root check,
-  `follow-main` with no `--project`, also reads the jobs of every coordinated project: a live job of any of them holds
-  it with exit 7, naming the project and its terminal, a retained one holds it as the drain in
-  [Update local main](../../closeout/references/update-local-main.md) says, and a list it cannot read leaves the root
-  untouched with exit 1. The home's root catches up at the first root check that finds none of them.
+- **Root update.** When a project's `main` has advanced, the home runs for that project, in this order, the verified
+  home code's `sweep --project <name>`, then [Update local main](../../closeout/references/update-local-main.md)
+  step 2's holds and step 3's activation check for the project's incoming commits, then `follow-main --project
+  <name>`; the home's verified root is the verifier, and a project's own copy of the scripts never runs it. An
+  activation hold found there is reported as that project's root update reporting one. The home's own root check, `follow-main` with no `--project`, applies
+  [Update local main](../../closeout/references/update-local-main.md) step 2's holds and drain to the jobs of every
+  coordinated project; a list it cannot read leaves the root untouched with exit 1. The home's root catches up at the
+  first root check that finds no hold.
 - **Wake gap.** A Ready move made from a project's own copy sends no wake to the home, which sees the card at its next
   wake.
 - **A project's own Coordinator.** `start` refuses while the project's own space runs a Coordinator tab, and prints
