@@ -1529,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "5d80f967119a1d85a39d04932e99e11a9a8b90417800dd65503e3442340430be"
+      "sha256": "300456d40205146da715dfc026d196fb22956fbd43b13e214c2d1a9d1d9f7fdf"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1585,7 +1585,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "e0d62454466625b3421c9dc4d99aa13ac1e5329b76bb4c591e39d850fc3d69fb"
+      "sha256": "5251398015bcce94725d56d9923d6eb0bae579df85a193034c331bad470f9633"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",

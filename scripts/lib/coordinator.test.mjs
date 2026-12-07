@@ -12595,7 +12595,7 @@ test('ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still
     { name: 'H10', records: () => [orphan({ parent: 't70 x' }), orphan({ address: 't70 x', parent: 't66', state: 'finished' })],
       elsewhere: [['t67', 'p-else']], reason: unreadable },
     { name: 'H11', records: () => [orphan({ parent: 'w1:t70' }),
-      orphan({ address: 'w1:t70', cwd: '', parent: 't66', state: 'finished' })], elsewhere: [['t67', 'p-else']], reason: unreadable },
+      orphan({ address: 'w1:t70', parent: 't66', state: 'finished' })], elsewhere: [['t67', 'p-else']], reason: unreadable },
   ];
   const placed = (entries) => entries.map(([terminal, pane]) => ({ terminal, pane }));
   const failed = [];

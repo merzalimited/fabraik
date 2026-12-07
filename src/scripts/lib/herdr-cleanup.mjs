@@ -246,7 +246,7 @@ function requireNoLiveDescendants({ terminals, placements, project }, { terminal
       if (parent === address) {
         throw new Error(`native descendant ${row.address} is live or unreadable`);
       }
-      // Known limit: a working folder spelled through a symbolic link into the project is compared as spelled; worktree removal's own use check reads the physical folder.
+      // Known limit: a working folder spelled through a symbolic link into the project is compared as spelled, not resolved.
       // Herdr places a terminal independently of its parent, so an orphan's placement clears it only when nothing on its chain touches this project or the job's own ancestry.
       if (typeof parent === 'string' && LOCAL_HERDR_TERMINAL.test(parent) && !records.has(parent) && spaceOf.get(row.address)?.machine === null
           && spaceOf.get(parent) !== project && !lineage.has(parent)
