@@ -2415,6 +2415,7 @@ const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null }) + '\\n');
 if (!args.includes('exec')) process.exit(1);
+if (process.env.FAKE_EXEC_EXITS) process.exit(Number(process.env.FAKE_EXEC_EXITS));
 const option = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 const config = {};
 args.forEach((arg, index) => {
@@ -2524,6 +2525,8 @@ try {
         : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' },
     });
     made.push(prepared.context?.staging);
+    // The preflight admitted the command, but it cannot start at launch.
+    if (process.env.FAKE_UNSTARTABLE_CODEX && prepared.context) prepared.context.command = { file: '/nonexistent/codex', prefix: [] };
     return prepared;
   } });
 } finally {
@@ -2594,6 +2597,18 @@ try {
     primary: [primary.transport, primary.valid], supplemental: [supplemental.transport, supplemental.valid, supplemental.nativeVerification] },
   { status: 1, launches: 2, named: false, primary: ['direct-exec', true], supplemental: ['direct-exec', false, 'refused'] }, refused.output);
   assert.match(supplemental.cause ?? '', /not an explorer/);
+
+  // A seat whose codex never ran, whether it exits at once or cannot start, is not-run, never a refused review.
+  for (const [attempt, extra, spawnFailed] of [['exec-exits', { FAKE_EXEC_EXITS: '1' }, false],
+    ['exec-unstartable', { FAKE_UNSTARTABLE_CODEX: '1' }, true]]) {
+    const unrun = run(attempt, extra);
+    for (const { dir, seat } of seats) {
+      const outcome = JSON.parse(readFileSync(join(unrun.out, dir, 'outcome.json'), 'utf8'));
+      assert.deepEqual({ transport: outcome.transport, valid: outcome.valid, spawnFailed: outcome.spawnError !== null,
+        verification: outcome.nativeVerification }, { transport: 'direct-exec', valid: false, spawnFailed, verification: 'not-run' },
+      `${attempt} ${seat}\n${unrun.output}`);
+    }
+  }
 });
 
 // new behaviour: the direct-exec preflight carries the one resolved command through every native call, and checks and
@@ -2682,6 +2697,157 @@ console.log(JSON.stringify({
   }
 });
 
+// new behaviour: the direct-exec preflight admits only the exact registered job checkout, a committed reviewer seat charter
+// that is read-only, a Codex at or above the verified version, and the one command it was given for every native call, and
+// it leaves no seat folder behind when it refuses after making one.
+test('review pair: direct-exec preflight refuses a wrong checkout, seat, sandbox or version and cleans up', {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, async (t) => {
+  const { fixture, root, cwd, hookPath, command, env, git } = directPreflightFixture('direct-exec-refusals', { herdr: false });
+  const mcpLog = join(fixture.marks, 'mcp-inventory.jsonl');
+  const prefixed = join(dirname(fixture.bin), 'prefixed', 'codex.js');
+  mkdirSync(dirname(prefixed));
+  writeFileSync(prefixed, `const args = process.argv.slice(2);
+require('node:fs').appendFileSync(${JSON.stringify(mcpLog)}, JSON.stringify(args) + '\\n');
+process.stdout.write(JSON.stringify([{ name: 'fixture-connector', enabled: !args.some((arg) => arg.startsWith('mcp_servers=')) }]));
+`);
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const evaluate = `
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { prepareDirectExec } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, caseJson] = process.argv.slice(1);
+const { issue = '1190', seat = 'reviewer', requested = { model: 'gpt-6.2-sol', effort: 'high' },
+  version = 'codex-cli 0.174.0', resolved } = JSON.parse(caseJson);
+const stagingRoot = mkdtempSync(join(longRealpath('/tmp'), 'fabraik-direct-exec-test-'));
+const counts = { hooks: 0, connectors: 0, runs: 0 };
+const listHooks = execHookList({ cwd, hook: trustedHook(sourcePath, command) });
+try {
+  const { cause, context } = await prepareDirectExec({ cwd, issue, seat, requested, stagingRoot }, {
+    ...(resolved ? { commandOnPath: () => resolved } : { listMcp: () => { counts.connectors++; return new Map(); } }),
+    listHooks: (...args) => { counts.hooks++; return listHooks(...args); },
+    runSync: (_file, args) => {
+      counts.runs++;
+      return args.at(-1) === '--version' ? { status: 0, stdout: version + '\\n', stderr: '' }
+        : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' };
+    },
+  });
+  console.log(JSON.stringify({ cause, admitted: context !== null, ...counts, staging: readdirSync(stagingRoot) }));
+} finally {
+  rmSync(stagingRoot, { recursive: true, force: true });
+}
+`;
+  const prepare = (input = {}) => {
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+      JSON.stringify(input)], { cwd, encoding: 'utf8', env });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  // Both checkouts hold the same bytes, and the integration commit holds them too, as the preflight demands.
+  const commitSeat = (file, text) => {
+    for (const checkout of [root, cwd]) writeFileSync(join(checkout, '.codex', 'agents', file), text);
+    git('add', `.codex/agents/${file}`);
+    git('commit', '-q', '-m', `change ${file} in fixture`);
+  };
+  const seatText = (file) => readFileSync(join(root, '.codex', 'agents', file), 'utf8');
+  const charterRefusal = 'the installed integration hook or reviewer charter differs or cannot be read';
+  const hookCause = 'the installed direct-exec reviewer hook could not be executed with its expected behavior on a supporting Codex runtime';
+
+  const accepted = prepare();
+  assert.deepEqual({ cause: accepted.cause, admitted: accepted.admitted, staging: accepted.staging },
+    { cause: null, admitted: true, staging: ['primary'] }, 'the control case admits the fixture and keeps its seat folder');
+
+  await t.test('refuses a worktree registered on another job branch before any native call', () => {
+    // job/1190 begins with job/119, so only the exact branch name tells them apart.
+    const refused = prepare({ issue: '119' });
+    assert.deepEqual({ cause: refused.cause, admitted: refused.admitted, hooks: refused.hooks, connectors: refused.connectors,
+      runs: refused.runs, staging: refused.staging },
+    { cause: 'the exact registered job checkout could not be verified', admitted: false, hooks: 0, connectors: 0, runs: 0, staging: [] });
+  });
+  await t.test('refuses a seat that is not one of the reviewer seats with the charter cause', () => {
+    commitSeat('reviewer-extra.toml', seatText('reviewer-supplemental.toml').replace('name = "reviewer-supplemental"', 'name = "reviewer-extra"'));
+    const refused = prepare({ seat: 'reviewer-extra', requested: { model: 'gpt-6.1-terra', effort: 'medium' } });
+    assert.deepEqual({ cause: refused.cause, admitted: refused.admitted, hooks: refused.hooks, connectors: refused.connectors },
+      { cause: charterRefusal, admitted: false, hooks: 0, connectors: 0 });
+  });
+  await t.test('refuses a committed seat charter that is not read-only with the charter cause', () => {
+    const original = seatText('reviewer.toml');
+    commitSeat('reviewer.toml', original.replace('sandbox_mode = "read-only"', 'sandbox_mode = "workspace-write"'));
+    try {
+      const refused = prepare();
+      assert.deepEqual({ cause: refused.cause, admitted: refused.admitted, hooks: refused.hooks, connectors: refused.connectors },
+        { cause: charterRefusal, admitted: false, hooks: 0, connectors: 0 });
+    } finally {
+      commitSeat('reviewer.toml', original);
+    }
+  });
+  await t.test('refuses Codex 0.172.0, admits 0.173.0, and leaves no seat folder after a refusal', () => {
+    const old = prepare({ version: 'codex-cli 0.172.0' });
+    assert.deepEqual({ cause: old.cause, admitted: old.admitted, staging: old.staging },
+      { cause: hookCause, admitted: false, staging: [] }, 'a refusal after the seat folder was made must remove it');
+    const floor = prepare({ version: 'codex-cli 0.173.0' });
+    assert.deepEqual({ cause: floor.cause, admitted: floor.admitted }, { cause: null, admitted: true });
+  });
+  await t.test('runs the real connector inventory through the command prefix before its flags', () => {
+    const real = prepare({ resolved: { file: process.execPath, prefix: [prefixed] } });
+    assert.deepEqual({ cause: real.cause, admitted: real.admitted }, { cause: null, admitted: true });
+    const calls = readFileSync(mcpLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(calls.length, 2, 'the inventory is read, then read again with the connectors disabled');
+    for (const args of calls) assert.deepEqual(args.slice(-3), ['mcp', 'list', '--json']);
+    assert.ok(!calls[0].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
+    assert.ok(calls[1].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
+  });
+});
+
+// new behaviour: the hooks/list app-server must report this platform's OS, and a Herdr seat's process image must be the
+// bound executable.
+test('review pair: the hooks/list app-server must report the running platform and, for Herdr, the bound image', async (t) => {
+  const directHookList = Reflect.get(await import('./review-pair.mjs'), 'directHookList');
+  const dir = mkdtempSync(join(scratch, 'app-server-identity-'));
+  const script = join(dir, 'app-server.cjs');
+  writeFileSync(script, `let buffered = '';
+const reply = (id, result) => process.stdout.write(JSON.stringify({ id, result }) + '\\n');
+process.stdin.on('data', (chunk) => {
+  buffered += chunk;
+  const lines = buffered.split('\\n');
+  buffered = lines.pop();
+  for (const line of lines) {
+    const { id, method } = JSON.parse(line);
+    if (method === 'initialize') reply(id, { codexHome: process.env.CODEX_HOME, platformOs: process.env.FAKE_PLATFORM_OS });
+    else if (method === 'config/read') reply(id, { config: {} });
+    else if (method === 'hooks/list') reply(id, { data: [] });
+  }
+});
+`);
+  const platformOs = { linux: 'linux', darwin: 'macos', win32: 'windows' };
+  const list = (command, reported, deps) => directHookList(command, [], { cwd: dir,
+    env: { ...process.env, CODEX_HOME: dir, FAKE_PLATFORM_OS: reported } }, deps);
+  const unverified = /unverified native app-server response/;
+
+  await t.test('refuses an app-server reporting another platform', async () => {
+    const node = { file: process.execPath, prefix: [script] };
+    assert.deepEqual((await list(node, platformOs[process.platform])).data, [], 'the control app-server answers every request');
+    await assert.rejects(list(node, process.platform === 'linux' ? 'windows' : 'linux'), unverified);
+  });
+  await t.test('refuses a Herdr seat whose process image is not the bound executable', {
+    skip: process.platform !== 'linux' && 'reads /proc',
+  }, async () => {
+    const image = longRealpath(process.execPath);
+    const bound = { file: image, prefix: [script] };
+    // The shell replaces itself with node, so the process image is node while the bound executable is /bin/sh.
+    const interpreted = { file: '/bin/sh', prefix: ['-c', 'exec "$0" "$@"', image, script] };
+    assert.deepEqual((await list(bound, 'linux', { herdr: true })).data, [], 'the control image is the bound executable');
+    await assert.rejects(list(interpreted, 'linux', { herdr: true }), unverified);
+    assert.deepEqual((await list(interpreted, 'linux')).data, [], 'only a Herdr seat binds its process image');
+  });
+});
+
 // new behaviour: ending the hooks/list app-server ends every process its launcher started: the POSIX process group, or
 // on Windows one `taskkill /T` issued while the launcher still runs.
 test('review pair: the hooks/list app-server tree ends with its wrapper', async () => {
@@ -2736,6 +2902,18 @@ setInterval(() => {}, 1000);
   } finally {
     if (running(launcher)) process.kill(launcher, 'SIGKILL');
   }
+
+  // A launcher that has already exited leaves no pid for taskkill to name, since Windows may reuse it.
+  const exited = join(dir, 'exited.cjs');
+  writeFileSync(exited, '');
+  /** @type {{ file: string, args: string[] }[]} */
+  const exitedKills = [];
+  await assert.rejects(directHookList({ file: process.execPath, prefix: [exited] }, [], { cwd: dir, env: process.env },
+    { platform: 'win32', runSync(file, args) {
+      exitedKills.push({ file, args });
+      return { status: 0, stdout: '', stderr: '' };
+    } }));
+  assert.deepEqual(exitedKills, [], 'Windows issues no taskkill for a launcher that has already exited');
 
   if (process.platform === 'win32') return;
   const appServer = await listFrom('wrapper');
