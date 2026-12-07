@@ -410,7 +410,14 @@ const summerLaunch = { launchTime: '2026-07-01T10:00:00.500Z', localSecond: '202
 const concurrentPrivateSession = { id: '019f1d1f-06f4-7000-8000-000000000101',
   timestamp: summerLaunch.launchTime, second: summerLaunch.localSecond };
 
-function standaloneNativeFixture(t, name) {
+const spawnEdgesTable = 'CREATE TABLE thread_spawn_edges (parent_thread_id TEXT NOT NULL, child_thread_id TEXT PRIMARY KEY, status TEXT NOT NULL)';
+const fernetToken = 'gAAAAAB' + 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_'.repeat(4).slice(0, 120) + '=';
+// Codex 0.174.0 `-s read-only` records this profile with no active profile.
+const readOnlyProfile = { type: 'managed', file_system: { type: 'restricted',
+  entries: [{ path: { type: 'special', value: { kind: 'root' } }, access: 'read' }] }, network: 'restricted' };
+
+/** @param {'herdr-direct' | 'direct-exec'} transport */
+function standaloneNativeFixture(t, name, transport) {
   const root = join(longRealpath(scratch), name);
   const codexHome = join(root, 'codex-home');
   const cwd = join(root, 'checkout');
@@ -426,7 +433,8 @@ function standaloneNativeFixture(t, name) {
   const openIndex = (path, indexedRollout) => {
     const db = new DatabaseSync(path);
     t.after(() => db.close());
-    db.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT)');
+    db.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT, agent_role TEXT)');
+    db.exec(spawnEdgesTable);
     db.prepare('INSERT INTO threads (id, rollout_path) VALUES (?, ?)').run(threadId, indexedRollout);
     return db;
   };
@@ -451,29 +459,80 @@ function standaloneNativeFixture(t, name) {
   const message = (role, type, ...texts) => record('response_item', {
     type: 'message', role, content: texts.map((text) => ({ type, text })),
   });
-  /** @param {{developer?: string, developerItems?: string[], settingsEvent?: boolean, user?: string, context?: object, final?: string, error?: unknown, path?: string}} [options] */
-  const writeRollout = ({ developer = charter, developerItems = [developer], settingsEvent = false,
+  const childId = '019f1d1f-06f4-7000-8000-000000000123';
+  const childPath = join(sessionDir, `rollout-${localSecond}-${childId}.jsonl`);
+  const childAgentPath = '/root/explore_scope';
+  /** @param {{role?: string, agentType?: string, encryptedArgs?: boolean, parent?: string, corrupt?: boolean, edges?: boolean}} [child] */
+  const placeChild = (child) => {
+    index.exec(`DROP TABLE IF EXISTS thread_spawn_edges; ${spawnEdgesTable}`);
+    index.prepare('DELETE FROM threads WHERE id = ?').run(childId);
+    if (!child) return [];
+    const { role = 'explorer', agentType = 'explorer', encryptedArgs = false, parent = threadId, corrupt = false,
+      edges = true } = child;
+    index.prepare('INSERT INTO threads (id, rollout_path, agent_path, agent_role) VALUES (?, ?, ?, ?)')
+      .run(childId, childPath, childAgentPath, role);
+    index.prepare('INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, ?)')
+      .run(threadId, childId, 'closed');
+    if (!edges) index.exec('DROP TABLE thread_spawn_edges');
+    const childRows = [
+      JSON.stringify(record('session_meta', { id: childId, timestamp, cwd, source: { subagent: { thread_spawn: {
+        parent_thread_id: parent, depth: 1, agent_path: childAgentPath, agent_nickname: 'Fixture', agent_role: 'explorer',
+      } } } })),
+      ...(corrupt ? ['{"timestamp":'] : []),
+      JSON.stringify(message('assistant', 'output_text', 'Synthetic explorer findings.')),
+    ];
+    writeFileSync(childPath, childRows.join('\n') + '\n');
+    return [
+      record('response_item', { type: 'function_call', name: 'spawn_agent', namespace: 'collaboration',
+        call_id: 'call_explore', arguments: JSON.stringify({ task_name: 'explore_scope', agent_type: agentType,
+          fork_turns: 'none', message: fernetToken }),
+        ...(encryptedArgs ? { encrypted_function_args: fernetToken } : {}) }),
+      record('response_item', { type: 'function_call_output', call_id: 'call_explore',
+        output: JSON.stringify({ task_name: childAgentPath }) }),
+      record('event_msg', { type: 'agent_message', message: 'Synthetic explorer findings.' }),
+    ];
+  };
+  // Herdr's pinned profile feeds both records. Codex 0.174.0 `-s read-only` writes the sandbox policy only in
+  // `turn_context` and adds its runtime fields to `thread_settings_applied`.
+  const settingsRecords = (context) => {
+    if (transport === 'herdr-direct') {
+      const settings = { cwd, model: 'gpt-6.2-sol', approval_policy: 'never', permission_profile: permissionProfile,
+        active_permission_profile: { id: 'fabraik_witness' }, ...context };
+      return { turnContext: settings, threadSettings: settings };
+    }
+    return {
+      turnContext: { cwd, model: 'gpt-6.2-sol', approval_policy: 'never', sandbox_policy: { type: 'read-only' },
+        permission_profile: readOnlyProfile, ...context },
+      threadSettings: { model: 'gpt-6.2-sol', model_provider_id: 'openai', service_tier: null,
+        approval_policy: 'never', approvals_reviewer: 'user', requested_approvals_reviewer: 'user',
+        permission_profile: readOnlyProfile, cwd, runtime_workspace_roots: [cwd], collaboration_mode: null,
+        disabled_plugin_ids: [] },
+    };
+  };
+  /** @param {{developer?: string, developerItems?: string[], settingsEvent?: boolean, user?: string, context?: object, final?: string, error?: unknown, path?: string, child?: object}} [options] */
+  const writeRollout = ({ developer = charter, developerItems = [developer], settingsEvent = transport === 'direct-exec',
     user = promptText, context = {}, final = finalMessage,
-    error, path = rolloutPath } = {}) => {
-    const settings = { cwd, model: 'gpt-6.2-sol', approval_policy: 'never', permission_profile: permissionProfile,
-      active_permission_profile: { id: 'fabraik_witness' }, ...context };
+    error, path = rolloutPath, child } = {}) => {
+    const { turnContext, threadSettings } = settingsRecords(context);
     const rows = [
       record('session_meta', { id: threadId, timestamp, cwd, source: 'exec' }),
       record('event_msg', { type: 'task_started', turn_id: turnId }),
-      record('turn_context', { turn_id: turnId, effort: 'low', multi_agent_version: 'v2', ...settings }),
+      record('turn_context', { turn_id: turnId, effort: 'low', multi_agent_version: 'v2', ...turnContext }),
       ...(settingsEvent ? [record('event_msg', { type: 'thread_settings_applied', thread_id: threadId,
-        thread_settings: { ...settings, reasoning_effort: 'low' } })] : []),
+        thread_settings: { ...threadSettings, reasoning_effort: 'low' } })] : []),
       message('developer', 'input_text', 'Synthetic runtime instructions.'),
       message('developer', 'input_text', ...developerItems),
       message('user', 'input_text', user),
+      ...placeChild(child),
       message('assistant', 'output_text', final),
       record('event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: final, error }, completed),
     ];
     writeFileSync(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
   };
-  const input = { threadId, codexHome, indexPath, cwd, seat, requested, prompt: Buffer.from(promptText), charter,
-    permissionProfile, activeProfileId, review: Buffer.from(finalMessage),
-    launchedAt: '2026-07-01T10:00:00.400Z', exitedAt: '2026-07-01T10:00:00.800Z' };
+  const input = { transport, threadId, codexHome, indexPath, cwd, seat, requested, prompt: Buffer.from(promptText),
+    charter, review: Buffer.from(finalMessage),
+    launchedAt: '2026-07-01T10:00:00.400Z', exitedAt: '2026-07-01T10:00:00.800Z',
+    ...(transport === 'herdr-direct' ? { permissionProfile, activeProfileId } : { permissionProfile: readOnlyProfile }) };
   return { root, input, index, openIndex, rolloutPath, sessionDir, turnId, promptText, finalMessage, writeRollout,
     verifyDirectNativeReview: Reflect.get(nativeReview, 'verifyDirectNativeReview') };
 }
@@ -481,7 +540,7 @@ function standaloneNativeFixture(t, name) {
 // new behaviour: a standalone review is bound to its exact fresh native thread and frozen inputs.
 test('review pair: verifies a direct Herdr reviewer', (t) => {
   const { root, input, index, openIndex, rolloutPath, sessionDir, turnId, promptText, finalMessage, writeRollout,
-    verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-native');
+    verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-native', 'herdr-direct');
   const { threadId, permissionProfile } = input;
   const wrongPath = join(sessionDir, `rollout-${summerLaunch.localSecond}-${turnId}.jsonl`);
   const ambientHome = join(root, 'ambient-index');
@@ -538,7 +597,8 @@ test('review pair: verifies a direct Herdr reviewer', (t) => {
 
 // new behaviour: the native record can add a generated read and sibling developer items while preserving the pinned protections.
 test('review pair: verifies observed standalone native message and permission shapes', (t) => {
-  const { root, input, writeRollout, verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-native-real-shape');
+  const { root, input, writeRollout, verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-native-real-shape',
+    'herdr-direct');
   const { codexHome, charter, permissionProfile } = input;
   const entry = (path, access) => ({ path: { type: 'path', path }, access });
   const withEntries = (...entries) => ({ ...permissionProfile, file_system: { type: 'restricted',
@@ -571,6 +631,52 @@ test('review pair: verifies observed standalone native message and permission sh
       failures.push(`${witness}: ${cause ?? (refuse ? 'unexpected native proof' : 'missing reviewer proof')}`);
     }
   }
+  assert.equal(failures.length, 0, failures.join(' | '));
+});
+
+// Each case changes one record of a valid explorer child; collects every unexpected outcome before asserting.
+function directChildOutcomes(verifyDirectNativeReview, input, writeRollout, cases) {
+  const failures = [];
+  for (const { witness, refuse, ...change } of cases) {
+    writeRollout(change);
+    const { proof, cause } = verifyDirectNativeReview(input);
+    if (refuse ? proof !== null || typeof cause !== 'string' || !cause.trim()
+      : proof?.role !== 'reviewer' || cause !== null) {
+      failures.push(`${witness}: ${cause ?? (refuse ? 'unexpected native proof' : 'missing reviewer proof')}`);
+    }
+  }
+  return failures;
+}
+
+// new behaviour: a direct review admits only explorer children, read from both the parent call and the native index.
+test('review pair: a direct Herdr review refuses a non-explorer child', (t) => {
+  const { input, writeRollout, verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-child', 'herdr-direct');
+  const failures = directChildOutcomes(verifyDirectNativeReview, input, writeRollout, [
+    { witness: 'explorer child', child: {} },
+    { witness: 'non-explorer index edge', child: { role: 'worker' }, refuse: true },
+    { witness: 'non-explorer spawn agent_type', child: { agentType: 'worker' }, refuse: true },
+    { witness: 'encrypted spawn arguments', child: { encryptedArgs: true }, refuse: true },
+    { witness: 'child names a foreign parent', child: { parent: '019f1d1f-06f4-7000-8000-000000000199' }, refuse: true },
+    { witness: 'missing edges table', child: { edges: false }, refuse: true },
+    { witness: 'corrupt child rollout line', child: { corrupt: true }, refuse: true },
+  ]);
+  assert.equal(failures.length, 0, failures.join(' | '));
+});
+
+// new behaviour: a direct-exec review is verified against the observed Codex `-s read-only` record shapes.
+test('review pair: verifies a direct-exec reviewer with an explorer child', (t) => {
+  const { input, promptText, writeRollout, verifyDirectNativeReview } = standaloneNativeFixture(t, 'direct-exec',
+    'direct-exec');
+  const { charter, cwd } = input;
+  const failures = directChildOutcomes(verifyDirectNativeReview, input, writeRollout, [
+    { witness: 'observed direct-exec shapes', child: {} },
+    { witness: 'workspace-write turn context', child: {}, refuse: true, context: { sandbox_policy: {
+      type: 'workspace-write', writable_roots: [cwd], network_access: false } } },
+    { witness: 'active profile', child: {}, refuse: true,
+      context: { active_permission_profile: { id: 'fabraik_witness' } } },
+    { witness: '1-byte charter drift', child: {}, refuse: true, developer: `${charter.slice(0, -1)}!` },
+    { witness: '1-byte prompt drift', child: {}, refuse: true, user: promptText.replace('Review', 'review') },
+  ]);
   assert.equal(failures.length, 0, failures.join(' | '));
 });
 
