@@ -1,0 +1,38 @@
+# Board
+
+The Board is an overlay that shows one project's board in five columns: "Needs you", "Backlog", "Ready to build", "In
+progress" and "Merged". Its header names the project and its Coordinator line, with the "Read at" time, Refresh and
+Close.
+
+## Sub-features
+
+- `board.columns`: the five columns, each with its cards or its empty line.
+- `board.card`: each open card under its column; In progress, In review and Awaiting push cards sit under "In progress".
+- `board.missing`: "No board read for this project" where the read holds no board for the project.
+
+## How to get to it (user POV)
+
+- Open board in a project's row on the Floor.
+
+## Driving it with the private sway seat
+
+Preconditions: the Floor shows with a `<folder>` row, as in [floor.md](floor.md), and the job's card `<n>` is In
+progress on the board.
+
+- Open the Board: take a fresh `shot`, find "Open board" in the `<folder>` row, and press it with `swaymsg -s $SWAYSOCK
+  seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The Floor overlay is replaced by
+  the Board.
+- Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-board -- herdr-app shot $R/board/view.png`.
+- Frozen observation: the five columns "Needs you", "Backlog", "Ready to build", "In progress" and "Merged", card `<n>`
+  under "In progress" by its title, since a Board card shows no number, and no "No board read for this project".
+- Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
+  unreadable. That fails the proof even with the columns drawn.
+- Return: press Close in the header. The overlay closes and the Inbox shows.
+
+## Gotchas
+
+- Move to Ready, Back to Backlog, Move up, a drag between columns and the Show me first switch write to the live
+  board. They are unverified here: the run cannot safely write to live data.
+- A press that starts on a card and moves begins a drag. Press and release at the same position.
+- The Merged column's note "Not every hidden merge has been checked, ..." is the panel's own caution about collapsed
+  merges, not a problem line.
