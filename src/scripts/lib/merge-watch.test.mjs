@@ -2669,6 +2669,15 @@ const isAlive = (pid) => {
   }
 };
 
+// Ends a process a test left running; one that has exited since its pid was read is already ended.
+const killLeftover = (pid) => {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'ESRCH') throw err;
+  }
+};
+
 // True once the process has ended, checked every 50 ms for up to 5 seconds while the system reaps it.
 function waitGone(pid) {
   const pause = new Int32Array(new SharedArrayBuffer(4));
@@ -2707,7 +2716,7 @@ function runRoute(t, mode, forward = 'connects', dir = writeScenario([MERGED])) 
     lastOut: run.stdout.trimEnd().split('\n').at(-1),
   };
   t.after(() => {
-    for (const pid of [extensionPid, ghPid]) if (pid !== undefined && isAlive(pid)) process.kill(pid, 'SIGKILL');
+    for (const pid of [extensionPid, ghPid]) if (pid !== undefined) killLeftover(pid);
     rmSync(dir, { recursive: true, force: true });
   });
   return result;
@@ -2800,7 +2809,7 @@ test('a stopped watch ends its forwarder', { skip: process.platform === 'win32' 
   const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
   const pidIn = (name) => (existsSync(join(dir, name)) ? Number(readFileSync(join(dir, name), 'utf8')) : undefined);
   t.after(() => {
-    for (const pid of [child.pid, pidIn('extension-pid'), pidIn('gh-pid')]) if (pid !== undefined && isAlive(pid)) process.kill(pid, 'SIGKILL');
+    for (const pid of [child.pid, pidIn('extension-pid'), pidIn('gh-pid')]) if (pid !== undefined) killLeftover(pid);
     rmSync(dir, { recursive: true, force: true });
   });
 
