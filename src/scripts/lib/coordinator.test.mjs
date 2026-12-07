@@ -11652,7 +11652,7 @@ test('ANTI-REGRESSION: coordinator holds legacy live jobs and stale delivery bef
     assert.equal(world.records[address].labels['fabraik.card'], String(card));
     const { result, said } = wakeOutcome(f.effect());
     assert.equal(result.status, 4, said);
-    assert.ok(said.split('\n').includes('cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 2 job(s): job/5, job/6'), said);
+    assert.ok(said.split('\n').includes('cleanup sweep: incomplete, 0 finished job(s) left; native cleanup held for 2 job(s): job/6, job/5'), said);
   });
 
   for (const { stage, name, paneRemains, recordRemains } of [

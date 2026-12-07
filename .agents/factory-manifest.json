@@ -1505,7 +1505,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "3b5a56be945309d3eb32314c22857ec092a8f31b038e6d4f15aea97c351137c4"
+      "sha256": "43154a1ed607a337414ce59c33117725553b9bf6a8ea2e8b4b6ced311619c401"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1529,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "ebaf64e7163136683cb8ec3c44e871ad0052bc06936756d8bad9fdbbcea91bcb"
+      "sha256": "75340909448fab25c0f48a4f5c9092b2de238b7ca0b268c3aae5e1cdad44c6de"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
