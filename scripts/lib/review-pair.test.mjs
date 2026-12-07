@@ -1945,8 +1945,13 @@ if (args.join(' ') === 'get --json t1') {
   // A Herdr fixture runs inside the bound terminal the doubles' binding names; any other runs outside every Herdr terminal.
   /** @type {NodeJS.ProcessEnv} */
   const env = cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome });
-  if (herdr) env.HC_TERMINAL_ID = 't1';
-  else delete env.HC_TERMINAL_ID;
+  if (herdr) {
+    env.HC_TERMINAL_ID = 't1';
+    env.CODEX_THREAD_ID = nativeThreadId;
+  } else {
+    delete env.HC_TERMINAL_ID;
+    delete env.CODEX_THREAD_ID;
+  }
   return { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, codexHome, nativeRollout, worklog, receiptPath, gitExecutable, git,
     hookPath, entrypointPath, adapterPath, reviewerPath, command, terminals, launches, codexInvocations, env };
 }
@@ -2649,11 +2654,22 @@ console.log('TMP-ENTRIES ' + JSON.stringify([...new Set(tmpEntries)].sort()));
         { transport: 'direct-exec', valid: true, verification: 'verified' }, `${seat}\n${unbound.output}`);
     }
   });
+  // Only a Codex Herdr job, whose binding read needs HC_TERMINAL_ID and CODEX_THREAD_ID, takes the pinned route.
+  await t.test('a Claude Herdr job runs both seats direct-exec', () => {
+    const claude = run('herdr-claude', { HC_TERMINAL_ID: 't1', CODEX_THREAD_ID: undefined }, herdrOn);
+    assert.equal(claude.invocations.length, 2, `a Claude Herdr job runs each seat direct-exec once\n${claude.output}`);
+    assert.equal(claude.result.status, 0, claude.output);
+    for (const { dir, seat } of seats) {
+      const outcome = savedOutcome({ out: claude.out }, dir);
+      assert.deepEqual({ transport: outcome.transport, valid: outcome.valid, verification: outcome.nativeVerification },
+        { transport: 'direct-exec', valid: true, verification: 'verified' }, `${seat}\n${claude.output}`);
+    }
+  });
   // The pinned route is Linux-only, so elsewhere a Herdr terminal changes nothing.
-  await t.test('a Herdr terminal whose binding cannot be read leaves both seats owed', {
+  await t.test('a Codex Herdr job whose binding cannot be read leaves both seats owed', {
     skip: process.platform !== 'linux' && 'the pinned route is Linux-only',
   }, () => {
-    const bound = run('herdr-bound-unread', { HC_TERMINAL_ID: 't1', CODEX_THREAD_ID: undefined }, herdrOn);
+    const bound = run('herdr-bound-unread', { HC_TERMINAL_ID: 't1', CODEX_THREAD_ID: '019f1d1f-06f4-7000-8000-000000000999' }, herdrOn);
     assert.deepEqual({ status: bound.result.status, launches: bound.invocations.length }, { status: 1, launches: 0 },
       `a seat inside a Herdr terminal whose binding cannot be read is never downgraded\n${bound.output}`);
     for (const { dir, seat } of seats) {
