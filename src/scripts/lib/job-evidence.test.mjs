@@ -1124,6 +1124,41 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
     });
   }
 
+  // existing behaviour: a valid herdr-direct supplemental proof is credited beside the primary.
+  await t.test('accepts a valid herdr-direct supplemental proof', () => {
+    const seat = 'reviewer-supplemental';
+    const supplementalDir = join(attemptDir, 'supplemental');
+    const supplementalThread = '01a2310c-04e8-7000-8000-000000000006';
+    const supplementalEvents = events.replace(threadId, supplementalThread);
+    const supplementalIdentity = { address: 't4', name: 'reviewer-supplemental-r1' };
+    const supplementalTerminal = JSON.stringify({ start: { ...start, ...supplementalIdentity },
+      finish: { ...finish, ...supplementalIdentity } });
+    const artifacts = {
+      'review.md': review, 'events.jsonl': supplementalEvents, 'terminal.json': supplementalTerminal,
+      'outcome.json': JSON.stringify({ ...outcome, seat, threadId: supplementalThread,
+        nativeProof: { ...nativeProof, role: seat, threadId: supplementalThread,
+          promptSha256: sha256(readFileSync(join(supplementalDir, 'prompt.md'))),
+          eventsSha256: sha256(supplementalEvents), terminalSha256: sha256(supplementalTerminal) } }),
+    };
+    const previous = Object.keys(artifacts).map((file) => ({
+      path: join(supplementalDir, file), bytes: file === 'terminal.json' ? null : readFileSync(join(supplementalDir, file)),
+    }));
+    try {
+      for (const [file, bytes] of Object.entries(artifacts)) writeFileSync(join(supplementalDir, file), bytes);
+      const run = runFixtureCli(dir, args);
+      assert.equal(run.status, EXIT_OK, run.stderr);
+      assert.deepEqual(seatAttribution(JSON.parse(run.stdout).review.seats), [
+        originalSeats[0],
+        { attempt, seat, runtime: 'codex', verificationState: 'valid', threadId: supplementalThread },
+      ]);
+    } finally {
+      for (const { path, bytes } of previous) {
+        if (bytes === null) rmSync(path, { force: true });
+        else writeFileSync(path, bytes);
+      }
+    }
+  });
+
   await t.test('rejects a supplemental version-2 bundle without the outer transport', () => {
     const seat = 'reviewer-supplemental';
     const supplementalDir = join(attemptDir, 'supplemental');
@@ -1277,6 +1312,20 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
       const refused = runDirectSupplemental({ outcomeChanges: { [field]: value } });
       assert.equal(refused.status, EXIT_INVALID, `a direct-exec outcome with ${label} ${field} was accepted`);
       assert.match(refused.stderr, /r1\/reviewer-supplemental\b/i);
+    });
+  }
+
+  // new behaviour: launchedAt and exitedAt must be the runner's toISOString strings; the seat alone is refused.
+  for (const [label, bounds] of /** @type {const} */ ([
+    ['numeric', { launchedAt: 2026, exitedAt: 2027 }],
+    ['object', { launchedAt: { toString: 1 }, exitedAt: { toString: 1 } }],
+  ])) {
+    await t.test(`rejects a direct-exec outcome with ${label} launch bounds and still credits the valid seat`, () => {
+      acceptedDirectSupplemental();
+      const refused = runDirectSupplemental({ outcomeChanges: bounds });
+      assert.equal(refused.status, EXIT_INVALID, `a direct-exec outcome with ${label} launch bounds was accepted`);
+      assert.match(refused.stderr, /r1\/reviewer-supplemental\b.*outcome\.json lacks the launch interval/i);
+      assert.doesNotMatch(refused.stderr, /r1\/reviewer\b(?!-)/, 'the valid primary seat was refused with the supplemental one');
     });
   }
 
