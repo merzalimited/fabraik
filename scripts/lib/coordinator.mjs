@@ -24,7 +24,7 @@ import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
 import { checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
-  readCardMarker, readCoordinator, readFetchedSettings, readOrigin, requiredCheckArgs, ruledRequired, rulesArgs, showFirstAmong, SHOW_FIRST } from './merge-evidence.mjs';
+  readCardMarker, readCoordinator, readFetchedSettings, readOrigin, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
@@ -4685,12 +4685,13 @@ async function queueResponse(request, args) {
 // Main's merge queue rule in a rules reply: `squash` for exactly one squash queue rule, `none` for a readable reply with
 // no queue rule, and `unknown` for anything else, an unreadable reply included.
 function mainQueueRule(rulesReply) {
+  let rules;
   try {
-    ruledRequired(rulesReply);
+    rules = validRules(rulesReply);
   } catch {
     return 'unknown';
   }
-  const queues = JSON.parse(rulesReply).flat().filter((rule) => rule.type === 'merge_queue');
+  const queues = rules.filter((rule) => rule.type === 'merge_queue');
   if (queues.length === 0) return 'none';
   return queues.length === 1 && queues[0].parameters?.merge_method === 'SQUASH' ? 'squash' : 'unknown';
 }

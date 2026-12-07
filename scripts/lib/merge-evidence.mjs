@@ -209,20 +209,30 @@ function classicRequired(branchReply) {
   return classic;
 }
 
-export function ruledRequired(rulesReply) {
+// The branch rules reply, parsed and validated: its flattened rules, each with a named type.
+export function validRules(rulesReply) {
   const pages = JSON.parse(rulesReply);
   if (!Array.isArray(pages) || pages.length === 0 || !pages.every(Array.isArray)) {
     throw new Error(`unreadable required set: rules ${JSON.stringify(pages)}`);
   }
-  const ruled = [];
-  for (const rule of pages.flat()) {
+  const rules = pages.flat();
+  for (const rule of rules) {
     if (!isText(rule?.type) || rule.type === '') throw new Error(`unreadable required set: rule ${JSON.stringify(rule)}`);
     if (rule.type === 'required_status_checks') {
       const checks = rule.parameters?.required_status_checks;
       if (!Array.isArray(checks) || !checks.every((check) => isText(check?.context) && check.context !== '')) {
         throw new Error(`unreadable required set: rule ${JSON.stringify(rule)}`);
       }
-      ruled.push(...checks.map((check) => check.context));
+    }
+  }
+  return rules;
+}
+
+export function ruledRequired(rulesReply) {
+  const ruled = [];
+  for (const rule of validRules(rulesReply)) {
+    if (rule.type === 'required_status_checks') {
+      ruled.push(...rule.parameters.required_status_checks.map((check) => check.context));
     } else if (UNNAMED_RULE_TYPES.has(rule.type)) {
       ruled.push({ unnamed: rule.type });
     }
