@@ -268,7 +268,7 @@ function taggedClone(canonical = CANONICAL, { fresh = false } = {}) {
   assert.equal(git(dir, 'rev-parse', 'HEAD'), git(SOURCE, 'rev-parse', 'HEAD'));
   const manifest = JSON.parse(readFileSync(join(dir, MANIFEST), 'utf8'));
   writeFileSync(join(dir, MANIFEST), `${JSON.stringify({ ...manifest, canonical }, null, 2)}\n`);
-  const overlay = ['scripts/fabraik.mjs', 'scripts/lib/init.mjs', 'scripts/lib/fabraik-check.mjs', 'scripts/lib/fabraik-update.mjs', 'scripts/lib/fabraik-release.mjs'];
+  const overlay = ['scripts/fabraik.mjs', 'scripts/lib/init.mjs', 'scripts/lib/fabraik-check.mjs', 'scripts/lib/fabraik-update.mjs', 'scripts/lib/fabraik-release.mjs', 'scripts/lib/activation.mjs'];
   for (const path of overlay) writeFileSync(join(dir, path), readFileSync(join(SOURCE, path)));
   git(dir, 'add', '--', MANIFEST, ...overlay);
   git(dir, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'Tag synthetic distribution');

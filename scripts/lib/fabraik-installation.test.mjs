@@ -2807,7 +2807,9 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       assert.deepEqual(readFileSync(join(target, indexPath)), Buffer.from(prefix + suffix + localNotes), 'preserve all raw bytes surrounding the stock row');
       const updatedIndex = lstatSync(join(target, indexPath), { bigint: true });
       assert.ok(updatedIndex.isFile());
-      assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
+      // A removed row is published as a new file; an index left untouched stays the same file.
+      if (noRow) assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
+      else assert.notEqual(updatedIndex.ino, originalIndex.ino);
       assert.equal(updatedIndex.mode, originalIndex.mode);
       assert.equal(gitAt(target, 'ls-files', '--stage', '--', indexPath, 'unrelated.txt'), stage);
       assert.deepEqual(keepCustomerFiles(), customers);
@@ -2853,7 +2855,8 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       assert.equal(await runUpdate({ target, tag: NEXT_TAG, exec: fixtureExec(replies), log: (line) => output.push(line) }), 0, output.join('\n'));
       assert.ok(readFileSync(full).equals(retainedIndex), 'preserve the comment and surrounding raw bytes');
       const updatedIndex = lstatSync(full, { bigint: true });
-      assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
+      if (liveRow) assert.notEqual(updatedIndex.ino, originalIndex.ino);
+      else assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
       assert.equal(gitAt(target, 'ls-files', '--stage', '--', indexPath, 'unrelated.txt'), stage);
       assert.equal(lstatSync(join(target, guide), { throwIfNoEntry: false }), undefined);
     });
@@ -2925,20 +2928,31 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
     const mode = lstatSync(full).mode;
     const savedBytes = Buffer.from(exact + '\nEditor saved local project notes.\n');
     const nativeSpawn = childProcess.spawnSync;
+    const nativeTemp = fs.mkdtempSync;
+    const nativeLstat = fs.lstatSync;
     let indexStatuses = 0;
+    let activating = false;
     let saved = false;
     const processes = child.mock.method(childProcess, 'spawnSync', (file, args, spawnOptions) => {
       const result = nativeSpawn(file, args, spawnOptions);
       if (file === 'git' && args[0] === '-C' && args[1] === root && args[2] === '--literal-pathspecs'
         && args[3] === 'status' && args.at(-2) === '--' && args.at(-1) === indexPath) {
         indexStatuses += 1;
-        // Plan and general preflight have already checked the index before this final Git observation.
-        if (indexStatuses === 3 && result.status === 0 && result.stdout?.length === 0) {
-          fx.put(indexPath, savedBytes);
-          saved = true;
-        }
       }
       return result;
+    });
+    // The plan's Git proof and the final recheck's have both checked the index before activation starts.
+    const staging = child.mock.method(fs, 'mkdtempSync', (prefix, ...rest) => {
+      if (indexStatuses === 2 && String(prefix).endsWith('.fabraik-activation-')) activating = true;
+      return nativeTemp(prefix, ...rest);
+    });
+    // The save lands at the look activation takes at the index just before moving it aside.
+    const looking = child.mock.method(fs, 'lstatSync', (path, ...rest) => {
+      if (activating && !saved && path === full) {
+        fx.put(indexPath, savedBytes);
+        saved = true;
+      }
+      return nativeLstat(path, ...rest);
     });
     syncBuiltinESMExports();
     const lines = [];
@@ -2947,10 +2961,12 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       status = await runUpdate({ target: fx.target, tag: NEXT_TAG, exec: fixtureExec(fx.replies), log: (line) => lines.push(line) });
     } finally {
       processes.mock.restore();
+      staging.mock.restore();
+      looking.mock.restore();
       syncBuiltinESMExports();
     }
     const output = lines.join('\n');
-    assert.ok(saved, 'the final clean, index-scoped Git status must precede the editor save');
+    assert.ok(saved, 'the editor save must land before the guide index is moved aside');
     assert.equal(status, 1, output);
     assert.match(output, /docs\/README\.md[^\n]*changed/i);
     assert.match(output, /nothing was written/i);
@@ -2958,20 +2974,14 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
     assert.deepEqual(snapshot(fx.target), { ...before, [indexPath]: `${mode}:${hash(savedBytes)}` });
   });
 
-  await t.test('reports an interrupted write to the existing index before any managed changes', async (child) => {
+  await t.test('refuses an interrupted staging write to the existing index before any managed changes', async (child) => {
     const fx = retirement(child);
-    const full = join(fx.target, indexPath);
-    const identity = lstatSync(full, { bigint: true });
     const before = snapshot(fx.target);
-    const nativeWrite = fs.writeSync;
+    const nativeWrite = fs.writeFileSync;
+    const stagedIndex = join('staged', indexPath);
     let interrupted = false;
-    const writing = child.mock.method(fs, 'writeSync', (...args) => {
-      const [fd] = args;
-      const opened = fs.fstatSync(fd, { bigint: true });
-      if (!interrupted && opened.dev === identity.dev && opened.ino === identity.ino) {
-        // Write part of the retained suffix before simulating a reported I/O interruption.
-        const partial = Buffer.from(suffix).subarray(0, 8);
-        nativeWrite(fd, partial, 0, partial.length, Buffer.byteLength(prefix));
+    const writing = child.mock.method(fs, 'writeFileSync', (...args) => {
+      if (!interrupted && typeof args[0] === 'string' && args[0].endsWith(stagedIndex)) {
         interrupted = true;
         throw Object.assign(new Error('fixture index write interrupted'), { code: 'EIO' });
       }
@@ -2987,10 +2997,9 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       syncBuiltinESMExports();
     }
     const output = lines.join('\n');
-    assert.equal(status, 4, output);
-    assert.ok(interrupted, 'the write failure must be on the original index inode');
-    assert.match(output, /update: incomplete[^\n]*docs\/README\.md/i);
-    assert.deepEqual({ ...snapshot(fx.target), [indexPath]: before[indexPath] }, before);
+    assert.equal(status, 1, output);
+    assert.ok(interrupted, 'the write failure must be on the staged index');
+    assert.deepEqual(snapshot(fx.target), before);
   });
 
   await t.test('preserves edited shared copies and gives the recovery steps before writing', async (child) => {
@@ -3473,8 +3482,6 @@ test('update recovers from a retired seat override through render and commit', a
 });
 
 test('update reports partial I/O failure honestly', async (t) => {
-  const config = '.codex/config.toml';
-  const defaults = 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n';
   const { runUpdate } = await import('./fabraik-update.mjs');
   const failModeRecording = (target) => {
     gitAt(target, 'config', 'core.fileMode', 'false');
@@ -3485,18 +3492,15 @@ test('update reports partial I/O failure honestly', async (t) => {
   const f = updateInstallation(t);
   f.put('.gitattributes', attrs); commitFixture(f.target);
   failModeRecording(f.target);
-  const customers = customerSnapshot(f.target); const oldManifest = readFileSync(join(f.target, MANIFEST_PATH)); const lines = [];
-  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 4, lines.join('\n'));
-  const output = lines.join('\n');
-  assert.match(output, /incomplete.*cannot record/); assert.doesNotMatch(output, /nothing was written|zero writes|rolled back/);
-  for (const path of ['shared/retired.txt', 'AGENTS.md', '.githooks/fixture', SEAT_PATH, 'shared/new.txt', config]) assert.ok(output.includes(JSON.stringify(path)), `missing affected path ${path}: ${output}`);
-  assert.match(output, /review.*affected.*restore.*retry/i);
-  assert.equal(readFileSync(join(f.target, '.githooks/fixture'), 'utf8'), NEW_HOOK);
-  assert.equal(readFileSync(join(f.target, SEAT_PATH), 'utf8'), NEW_RENDERED);
-  assert.equal(lstatSync(join(f.target, 'shared/retired.txt'), { throwIfNoEntry: false }), undefined);
-  assert.equal(readFileSync(join(f.target, 'shared/new.txt'), 'utf8'), 'New shared bytes.\n');
-  assert.ok(readFileSync(join(f.target, MANIFEST_PATH)).equals(oldManifest));
-  assert.deepEqual(customerSnapshot(f.target), { ...customers, [config]: `${DEFAULT_CODEX_CONFIG_MODE}:${hash(defaults)}` });
+  // A rollback leaves the loose objects activation wrote unreferenced, for git gc; the index rows are compared below.
+  const withoutObjects = (files) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.startsWith('.git/objects/')));
+  const customers = customerSnapshot(f.target); const before = withoutObjects(snapshot(f.target)); const rows = gitAt(f.target, 'ls-files', '--stage'); const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 1, lines.join('\n'));
+  const restored = /refused and the previous files were restored: cannot record [^"\r\n]*shared\/new\.txt as /;
+  assert.match(lines.join('\n'), restored);
+  assert.deepEqual(withoutObjects(snapshot(f.target)), before);
+  assert.deepEqual(customerSnapshot(f.target), customers);
+  assert.equal(gitAt(f.target, 'ls-files', '--stage'), rows);
 
   const guide = 'docs/AI-WORKFLOW.md';
   const index = 'docs/README.md';
@@ -3509,13 +3513,14 @@ test('update reports partial I/O failure honestly', async (t) => {
   retiring.put('.gitattributes', attrs); commitFixture(retiring.target);
   failModeRecording(retiring.target);
   const next = withoutPaths(retiring.next, [guide]);
+  const retiringRows = gitAt(retiring.target, 'ls-files', '--stage');
   const retiringLines = [];
   const exec = fixtureExec(updateReplies(retiring.previous, next));
-  assert.equal(await runUpdate({ target: retiring.target, tag: NEXT_TAG, exec, log: (line) => retiringLines.push(line) }), 4, retiringLines.join('\n'));
-  const retiringOutput = retiringLines.join('\n');
-  assert.match(retiringOutput, /incomplete.*cannot record [^"\r\n]*shared\/new\.txt as /);
-  assert.match(retiringOutput, /affected paths [^;\n]*"docs\/README\.md"/);
-  assert.equal(readFileSync(join(retiring.target, index), 'utf8'), indexHeader + retained);
+  assert.equal(await runUpdate({ target: retiring.target, tag: NEXT_TAG, exec, log: (line) => retiringLines.push(line) }), 1, retiringLines.join('\n'));
+  assert.match(retiringLines.join('\n'), restored);
+  assert.equal(readFileSync(join(retiring.target, index), 'utf8'), indexHeader + stockRow + '\n' + retained);
+  assert.equal(readFileSync(join(retiring.target, guide), 'utf8'), '# Verified old guide\n');
+  assert.equal(gitAt(retiring.target, 'ls-files', '--stage'), retiringRows);
 });
 
 

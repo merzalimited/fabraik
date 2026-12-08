@@ -34,7 +34,7 @@ import { parseContentOnlyMarkdown, parseMayEdit } from './sweep-scope.mjs';
 import { CLI_ENTRY_POINTS, TOOLKIT_LIB } from './board-toolkit-copy.mjs';
 
 /** @typedef {ReturnType<typeof fixture>} Fixture */
-/** @typedef {Error & { incomplete?: boolean, written?: string[], differences?: ReturnType<typeof import('./factory-sync.mjs').verifyManifest> }} InstallError */
+/** @typedef {Error & { incomplete?: boolean, restored?: boolean }} InstallError */
 
 const CANONICAL = 'example-owner/example-workflow';
 const BOARD_CONFIG = 'scripts/lib/board-config.mjs';
@@ -171,13 +171,13 @@ const SETTING = `[desktop]\n${ROOT_KEY} = "/srv/worktrees"\n`;
 const loadParser = (target) => createRequire(import.meta.url)(join(target, PARSER, 'dist/index.cjs'));
 
 // Two installs, because require caches a module it has loaded.
-test('ANTI-REGRESSION: an install delivers a TOML parser that loads in a CommonJS repository, and fails to load once its file is missing', (t) => {
+test('ANTI-REGRESSION: an install delivers a TOML parser that loads in a CommonJS repository, and fails to load once its file is missing', async (t) => {
   const loaded = fixture(t, PARSER_FILES);
-  install(loaded, answersFor());
+  await install(loaded, answersFor());
   write(loaded.target, 'package.json', '{"type":"commonjs"}\n');
   assert.equal(loadParser(loaded.target).parse(SETTING).desktop[ROOT_KEY], '/srv/worktrees');
   const missing = fixture(t, PARSER_FILES);
-  install(missing, answersFor());
+  await install(missing, answersFor());
   rmSync(join(missing.target, PARSER, 'dist/index.cjs'));
   const path = `${PARSER}/dist/index.cjs`;
   assert.deepEqual(verifyManifest(missing.target), [{ path, expected: missing.manifest.entries.find((entry) => entry.path === path).sha256, actual: 'missing' }]);
@@ -194,11 +194,11 @@ function plan(fx, answers) {
 }
 
 // Installs into a target the preflight accepts and returns what was written.
-function install(fx, answers) {
+async function install(fx, answers) {
   const { refusals, state } = check(fx, answers);
   assert.deepEqual(refusals, []);
   const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
-  applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env });
+  await applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env });
   return writes;
 }
 
@@ -231,13 +231,34 @@ function treeDigest(root) {
   return digest;
 }
 
+// Runs `run` with `plant` done at the first look applyInstall takes at `full`, the one just before it is put live there.
+async function plantedAtPublication(t, full, plant, run) {
+  const lstat = fs.lstatSync;
+  let planted = false;
+  const looking = t.mock.method(fs, 'lstatSync', (/** @type {Parameters<typeof lstat>} */ ...args) => {
+    if (!planted && args[0] === full) {
+      planted = true;
+      plant();
+    }
+    return lstat(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await run();
+  } finally {
+    looking.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(planted, `${full} was planted before its publication`);
+}
+
 // Runs a case against a target that holds no manifest and against one already installed with `base`: a rule about a
 // file must give the same outcome whichever run meets the file.
-function inBothStates(t, base, run) {
+async function inBothStates(t, base, run) {
   for (const installed of [false, true]) {
     const fx = fixture(t);
-    if (installed) install(fx, base);
-    run(fx, installed ? 'a target already installed' : 'a target that holds no manifest');
+    if (installed) await install(fx, base);
+    await run(fx, installed ? 'a target already installed' : 'a target that holds no manifest');
   }
 }
 
@@ -472,10 +493,10 @@ test('init refuses a target that already holds a different manifest', (t) => {
   assert.equal(read(fx.target, MANIFEST_PATH), text);
 });
 
-test('after an install the target passes the installed manifest check, and a plan that leaves a shared file out is reported as incomplete', (t) => {
+test('after an install the target passes the installed manifest check, and a plan that leaves a shared file out is refused and restored', async (t) => {
   const answers = answersFor();
   const whole = fixture(t);
-  const writes = install(whole, answers);
+  const writes = await install(whole, answers);
   assert.deepEqual(verifyManifest(whole.target), []);
   for (const { path, data } of writes) assert.ok(readFileSync(join(whole.target, path)).equals(Buffer.from(data)), path);
   if (honoursFileModes(whole.target)) assert.equal(statSync(join(whole.target, EXECUTABLE)).mode & 0o777, 0o755);
@@ -488,21 +509,12 @@ test('after an install the target passes the installed manifest check, and a pla
   const partial = planned.filter(({ path }) => path !== LEFT_OUT);
   assert.equal(partial.length, planned.length - 1);
   const missing = [{ path: LEFT_OUT, expected: short.manifest.entries.find((entry) => entry.path === LEFT_OUT).sha256, actual: 'missing' }];
-  assert.throws(
-    () => applyInstall({ target: short.target, manifest: short.manifest, writes: partial, state, env: short.env }),
-    (err) => {
-      const thrown = /** @type {InstallError} */ (err);
-      assert.equal(thrown.incomplete, true);
-      assert.deepEqual(thrown.differences, missing);
-      assert.deepEqual(thrown.written, pathsOf(partial));
-      assert.ok(thrown.message.includes(`${LEFT_OUT}: expected ${missing[0].expected}, found missing`), thrown.message);
-      return true;
-    },
-  );
-  assert.deepEqual(verifyManifest(short.target), missing);
+  const before = treeDigest(short.target);
+  await assert.rejects(applyInstall({ target: short.target, manifest: short.manifest, writes: partial, state, env: short.env }), (/** @type {InstallError} */ err) => err.restored === true && err.message.includes(`${LEFT_OUT}: expected ${missing[0].expected}, found missing`));
+  assert.deepEqual(treeDigest(short.target), before);
 });
 
-test('applyInstall refuses a link that appeared at a path after the preflight and writes nothing through it', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, (t) => {
+test('applyInstall refuses a link that appeared at a path after the preflight and writes nothing through it', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, async (t) => {
   const answers = answersFor();
   const LINKED = 'GLOSSARY.md';
   const OUTSIDE = 'outside.txt';
@@ -516,27 +528,24 @@ test('applyInstall refuses a link that appeared at a path after the preflight an
     const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
     const before = pathsOf(writes).slice(0, pathsOf(writes).indexOf(LINKED));
     assert.ok(before.length > 0, 'a path is written before the link');
-    symlinkSync(outside, join(fx.target, LINKED), 'file');
 
-    assert.throws(
-      () => applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
+    await plantedAtPublication(t, join(fx.target, LINKED), () => symlinkSync(outside, join(fx.target, LINKED), 'file'), () => assert.rejects(
+      applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
       (err) => {
         const thrown = /** @type {InstallError} */ (err);
-        assert.equal(thrown.incomplete, true, name);
-        assert.ok(thrown.message.includes(LINKED), thrown.message);
-        assert.ok(thrown.message.includes(`${LINKED} is a symlink that appeared since the preflight, so nothing was written through it; remove the link`), thrown.message);
-        assert.deepEqual(thrown.written, before, name);
+        assert.equal(thrown.restored, true, name);
+        assert.equal(thrown.message, `The install was refused and the previous files were restored: ${LINKED} is a symlink that appeared since the preflight, so nothing was written through it; remove the link.`);
         return true;
       },
       name,
-    );
+    ));
     assert.ok(lstatSync(join(fx.target, LINKED)).isSymbolicLink(), name);
     if (outsideText === undefined) assert.equal(existsSync(outside), false, name);
     else assert.equal(readFileSync(outside, 'utf8'), outsideText, name);
   }
 });
 
-test('applyInstall never replaces a file that appeared or changed after the preflight: it stops as incomplete and leaves the file as it was', (t) => {
+test('applyInstall never replaces a file that appeared or changed after the preflight: it refuses, restores the prior tree and leaves the file as it was', async (t) => {
   const answers = answersFor();
   const THEIRS = 'bytes that belong to someone else\n';
   const appeared = (path) => `${path} appeared since the preflight, so it was not overwritten; move it aside`;
@@ -557,23 +566,19 @@ test('applyInstall never replaces a file that appeared or changed after the pref
     const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
     const planned = pathsOf(writes);
     assert.ok(planned.includes(path), name);
-    const done = planned.slice(0, planned.indexOf(path));
-    const after = planned.slice(planned.indexOf(path) + 1);
-    write(fx.target, path, then);
 
-    assert.throws(
-      () => applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
+    await plantedAtPublication(t, join(fx.target, path), () => write(fx.target, path, then), () => assert.rejects(
+      applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
       (err) => {
         const thrown = /** @type {InstallError} */ (err);
-        assert.equal(thrown.incomplete, true, name);
-        assert.ok(thrown.message.startsWith(`The install stopped before it was complete: ${message}. These files were written: ${done.join(', ')}.`), thrown.message);
-        assert.deepEqual(thrown.written, done, name);
+        assert.equal(thrown.restored, true, name);
+        assert.ok(thrown.message.startsWith(`The install was refused and the previous files were restored: ${message}`), thrown.message);
         return true;
       },
       name,
-    );
+    ));
     assert.equal(read(fx.target, path), then, name);
-    assert.deepEqual(after.filter((later) => existsSync(join(fx.target, later))), [], name);
+    assert.deepEqual(planned.filter((other) => other !== path && existsSync(join(fx.target, other))), [], name);
   }
 
   // The manual is read once: an edit saved after that read must still be what the write is held against. The
@@ -597,11 +602,11 @@ test('applyInstall never replaces a file that appeared or changed after the pref
     reads.mock.restore();
     syncBuiltinESMExports();
   }
-  assert.equal(manual.held, MINE);
+  assert.equal(manual.prior.data.toString('utf8'), MINE);
   assert.ok(manual.data.startsWith(MINE), 'the text written was merged from the text held');
 });
 
-test('init turns the hooks on, leaves a hooks path that is already right, and refuses any other hooks path, whichever scope sets it', (t) => {
+test('init turns the hooks on, leaves a hooks path that is already right, and refuses any other hooks path, whichever scope sets it', async (t) => {
   const answers = answersFor();
   const localConfig = (fx) => read(fx.target, '.git/config');
   const localHooksPath = (fx) => {
@@ -613,14 +618,14 @@ test('init turns the hooks on, leaves a hooks path that is already right, and re
 
   const none = fixture(t);
   assert.equal(check(none, answers).state.hooksPath, undefined);
-  install(none, answers);
+  await install(none, answers);
   assert.equal(localHooksPath(none), '.githooks');
 
   const right = fixture(t);
   setLocal(right, '.githooks');
   const configured = localConfig(right);
   assert.equal(check(right, answers).state.hooksPath, '.githooks');
-  install(right, answers);
+  await install(right, answers);
   assert.equal(localConfig(right), configured);
 
   const local = fixture(t);
@@ -699,14 +704,14 @@ test('preflight refuses a path whose parent folder is a link or a file, and plan
   }
 });
 
-test('a linked document gets a pointer page at the fixed path and is itself left as it was; a document answered at its own fixed path is kept with no pointer; a link to a file that does not exist, a link through a linked folder, or a different file already at the fixed path, is refused', (t) => {
+test('a linked document gets a pointer page at the fixed path and is itself left as it was; a document answered at its own fixed path is kept with no pointer; a link to a file that does not exist, a link through a linked folder, or a different file already at the fixed path, is refused', async (t) => {
   const FIXED = 'docs/CODING-STANDARDS.md';
   const LINKED = 'policy/coding.md';
   const OURS = '# How we write code\n\nCarefully.\n';
   const POINTER = '# Coding standards\n\nThe authority for this is [policy/coding.md](../policy/coding.md). The shared workflow reads the path of this page,\nso this page only points there.\n';
   const link = answersFor({ codingStandards: LINKED });
 
-  inBothStates(t, answersFor(), (fx, state) => {
+  await inBothStates(t, answersFor(), (fx, state) => {
     rmSync(join(fx.target, FIXED), { force: true });
     write(fx.target, LINKED, OURS);
     const first = plan(fx, link);
@@ -721,7 +726,7 @@ test('a linked document gets a pointer page at the fixed path and is itself left
     assert.equal(read(fx.target, LINKED), OURS, state);
   });
 
-  inBothStates(t, answersFor(), (fx, state) => {
+  await inBothStates(t, answersFor(), (fx, state) => {
     const own = 'docs/TESTING-STRATEGY.md';
     write(fx.target, own, OURS);
     const { writes, kept } = plan(fx, answersFor({ testingStrategy: own }));
@@ -737,16 +742,16 @@ test('a linked document gets a pointer page at the fixed path and is itself left
     assert.equal(existsSync(join(fx.target, FIXED)) ? read(fx.target, FIXED) : undefined, held, state);
   });
 
-  refuses(() => {}, LINKED, /holds no regular file there/, undefined);
+  await refuses(() => {}, LINKED, /holds no regular file there/, undefined);
 
   // Security invariant: no pointer ever names a file outside the repository.
-  refuses((fx) => {
+  await refuses((fx) => {
     const outside = join(fx.base, 'outside');
     write(outside, 'coding.md', OURS);
     symlinkSync(outside, join(fx.target, 'policy'), 'junction');
   }, LINKED, /a parent folder of this path is a link or a file/, undefined);
 
-  refuses((fx) => {
+  await refuses((fx) => {
     write(fx.target, LINKED, OURS);
     write(fx.target, FIXED, '# Something else\n');
   }, FIXED, /answer with the fixed path itself, docs\/CODING-STANDARDS\.md, which keeps that file as the document, or move that file aside/, '# Something else\n');
@@ -758,10 +763,10 @@ const OWN_PROFILE = [
   '## Conventions', '', '| Convention | Widgets |', '|---|---|', '| generated artifacts | None |', '| visual verification | By hand, for now |', '| fixtures | None |', '| documentation routines | None |', '',
 ].join('\n');
 
-test('an existing profile is kept where it holds the headings and rows the installed test requires, and its notice prints the visual verification text the answers call for', (t) => {
+test('an existing profile is kept where it holds the headings and rows the installed test requires, and its notice prints the visual verification text the answers call for', async (t) => {
   for (const answers of [answersFor(), answersFor(WEB)]) {
     const cell = starterProfile(answers).split('\n').find((line) => line.startsWith('| visual verification |'))?.split('|')[2].trim();
-    inBothStates(t, answers, (fx, state) => {
+    await inBothStates(t, answers, (fx, state) => {
       write(fx.target, PROFILE, OWN_PROFILE);
       const { writes, kept } = plan(fx, answers);
       assert.ok(!pathsOf(writes).includes(PROFILE), state);
@@ -774,7 +779,7 @@ test('an existing profile is kept where it holds the headings and rows the insta
   }
 });
 
-test('init refuses a profile that lacks the headings or rows the installed test requires, and a design system page that contradicts the interface answer', (t) => {
+test('init refuses a profile that lacks the headings or rows the installed test requires, and a design system page that contradicts the interface answer', async (t) => {
   const DESIGN = 'docs/DESIGN-SYSTEM.md';
   const withInterface = answersFor({ userInterface: true, designSystem: 'starter' });
   const refuses = (path, text, answers, pattern) => inBothStates(t, answersFor(), (fx, state) => {
@@ -790,16 +795,16 @@ test('init refuses a profile that lacks the headings or rows the installed test 
   const noGrounding = OWN_PROFILE.replace('## Grounding\n\nThe framework manual.\n\n', '');
   const noFixtures = OWN_PROFILE.replace('| fixtures | None |\n', '');
   assert.ok(noGrounding !== OWN_PROFILE && noFixtures !== OWN_PROFILE);
-  refuses(PROFILE, noGrounding, answersFor(), /The profile must hold exactly the headings Product, Architecture seams, Grounding, Conventions/);
-  refuses(PROFILE, noFixtures, answersFor(), /The Conventions table must hold exactly the rows generated artifacts, visual verification, fixtures, documentation routines/);
+  await refuses(PROFILE, noGrounding, answersFor(), /The profile must hold exactly the headings Product, Architecture seams, Grounding, Conventions/);
+  await refuses(PROFILE, noFixtures, answersFor(), /The Conventions table must hold exactly the rows generated artifacts, visual verification, fixtures, documentation routines/);
 
-  refuses(DESIGN, '# Our design system\n', answersFor(), /no user interface/);
-  refuses(DESIGN, noInterfacePage(), withInterface, /no user interface/);
-  accepts(DESIGN, noInterfacePage(), answersFor());
-  accepts(DESIGN, '# Our design system\n', withInterface);
+  await refuses(DESIGN, '# Our design system\n', answersFor(), /no user interface/);
+  await refuses(DESIGN, noInterfacePage(), withInterface, /no user interface/);
+  await accepts(DESIGN, noInterfacePage(), answersFor());
+  await accepts(DESIGN, '# Our design system\n', withInterface);
 });
 
-test('an existing browser rule is kept where it still holds the two rules this command writes, and refused where it does not', (t) => {
+test('an existing browser rule is kept where it still holds the two rules this command writes, and refused where it does not', async (t) => {
   const RULE = '.codex/rules/playwright.rules';
   const answers = answersFor(WEB);
   const ownRule = 'prefix_rule(\n    pattern = ["npm", "run", "e2e"],\n    decision = "prompt",\n)\n';
@@ -817,21 +822,21 @@ test('an existing browser rule is kept where it still holds the two rules this c
     assertRefused(check(fx, answers).refusals, RULE, /Move it aside, run again, and add the rules of the project beneath the two this command writes\./, state);
   });
 
-  keeps(starterBrowserRule(), []);
-  keeps(`${starterBrowserRule()}\n${ownRule}`, [`${RULE}: kept, it is your own file.`]);
-  keeps(`# The rules of Widgets.\n\n${BROWSER_RULES}\n${ownRule}`, [`${RULE}: kept, it is your own file.`]);
+  await keeps(starterBrowserRule(), []);
+  await keeps(`${starterBrowserRule()}\n${ownRule}`, [`${RULE}: kept, it is your own file.`]);
+  await keeps(`# The rules of Widgets.\n\n${BROWSER_RULES}\n${ownRule}`, [`${RULE}: kept, it is your own file.`]);
 
   // One of the two rules changed, the header comment left as it was.
   const allowing = starterBrowserRule().replace(BROWSER_RULES, BROWSER_RULES.replace('decision = "prompt"', 'decision = "allow"'));
   assert.notEqual(allowing, starterBrowserRule());
-  refuses(allowing);
-  refuses(ownRule);
+  await refuses(allowing);
+  await refuses(ownRule);
 });
 
-test('a carried file that differs from this copy is refused, naming the file and the way out, and an identical one is left alone', (t) => {
+test('a carried file that differs from this copy is refused, naming the file and the way out, and an identical one is left alone', async (t) => {
   const answers = answersFor();
   for (const [path, text] of Object.entries(CARRIED_FILES)) {
-    inBothStates(t, answers, (fx, state) => {
+    await inBothStates(t, answers, (fx, state) => {
       const edited = `${text}// Our own change.\n`;
       write(fx.target, path, edited);
       assertRefused(check(fx, answers).refusals, path, /Move the file aside, run again, and make the changes of the project in the file this command writes\./, `${path}, ${state}`);
@@ -968,7 +973,7 @@ test('init refuses a manual that would reach 32768 bytes and reports the measure
   assert.equal(read(at.target, 'AGENTS.md'), manual);
 });
 
-test('a second run plans no write and leaves every file as it was', (t) => {
+test('a second run plans no write and leaves every file as it was', async (t) => {
   const cases = /** @type {[string, ReturnType<typeof answersFor>, (fx: Fixture) => void][]} */ ([
     ['an empty target', answersFor(), () => {}],
     ['a target with a manual and a package.json of its own, both runtimes and a web interface', answersFor(WEB), (fx) => {
@@ -980,17 +985,17 @@ test('a second run plans no write and leaves every file as it was', (t) => {
   for (const [what, answers, arrange] of cases) {
     const fx = fixture(t);
     arrange(fx);
-    assert.ok(install(fx, answers).length > 0, what);
+    assert.ok((await await install(fx, answers)).length > 0, what);
     const before = treeDigest(fx.target);
     assert.ok('.git/config' in before && 'AGENTS.md' in before, what);
 
     assert.deepEqual(plan(fx, answers), { writes: [], kept: [] }, what);
-    assert.deepEqual(install(fx, answers), [], what);
+    assert.deepEqual(await install(fx, answers), [], what);
     assert.deepEqual(treeDigest(fx.target), before, what);
   }
 });
 
-test('init keeps a customer-owned file that differs, says so, and writes the ones that are missing', (t) => {
+test('init keeps a customer-owned file that differs, says so, and writes the ones that are missing', async (t) => {
   const fx = fixture(t);
   const answers = answersFor();
   const own = {
@@ -1006,7 +1011,7 @@ test('init keeps a customer-owned file that differs, says so, and writes the one
   assert.deepEqual(pathsOf(writes).filter((path) => path in own), []);
   for (const path of missing) assert.ok(pathsOf(writes).includes(path), path);
 
-  install(fx, answers);
+  await install(fx, answers);
   for (const [path, text] of Object.entries(own)) assert.equal(read(fx.target, path), text, path);
   for (const path of missing) assert.ok(existsSync(join(fx.target, path)), path);
 });
@@ -1032,7 +1037,7 @@ test('the web-interface answer decides the Codex browser rule and the visual ver
 // The sentence every refusal of a settings file that disagrees with the answers ends on.
 const RECORD = 'An existing settings file is the record and is never rewritten: change it or the answer and run again.';
 
-test('the settings an install writes name the answered runtimes and add-on, and a target whose settings file disagrees with the answers is refused', (t) => {
+test('the settings an install writes name the answered runtimes and add-on, and a target whose settings file disagrees with the answers is refused', async (t) => {
   const settingsOf = (changes) => JSON.parse(plan(fixture(t), answersFor(changes)).writes.find(({ path }) => path === SETTINGS).data);
   assert.deepEqual(settingsOf({}), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false });
   assert.deepEqual(settingsOf({ runtimes: ['codex'], greptile: true }), { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: false, docSweep: false });
@@ -1045,7 +1050,7 @@ test('the settings an install writes name the answered runtimes and add-on, and 
   const agreeing = fixture(t);
   const ownLayout = '{"docSweep":false,"greptile":false,"runtimes":["claude"],"seats":{},"version":1}\n';
   write(agreeing.target, SETTINGS, ownLayout);
-  assert.ok(!pathsOf(install(agreeing, answersFor({}))).includes(SETTINGS));
+  assert.ok(!pathsOf(await install(agreeing, answersFor({}))).includes(SETTINGS));
   assert.equal(read(agreeing.target, SETTINGS), ownLayout);
 
   const refuses = (held, sentence, what, extraShared, answers = answersFor()) => {
@@ -1180,13 +1185,13 @@ test('something other than a regular file at a documentation sweep page is refus
   }
 });
 
-test('a target whose checkout does not honour file modes gets the mode of each executable file recorded in its index', (t) => {
+test('a target whose checkout does not honour file modes gets the mode of each executable file recorded in its index', async (t) => {
   const fx = fixture(t);
   const config = spawnSync('git', ['-C', fx.target, 'config', 'core.fileMode', 'false'], { encoding: 'utf8', env: fx.env });
   assert.equal(config.status, 0, config.stderr);
   assert.equal(indexMode(fx, EXECUTABLE), '', 'the index of the target must start without the file');
 
-  install(fx, answersFor());
+  await install(fx, answersFor());
   assert.equal(indexMode(fx, EXECUTABLE), '100755');
   assert.equal(indexMode(fx, 'docs/AI-WORKFLOW.md'), '100644');
   assert.equal(indexMode(fx, 'CLAUDE.md'), '100644');
@@ -1364,12 +1369,16 @@ test('init adds Codex compaction settings without owning the project config', as
   for (const [what, original, threshold, expectedText] of cases) {
     try {
       const fx = fixture(t, PARSER_FILES);
+      // A prior config readable only by its owner stays so: a merged write keeps the mode of the file it replaces.
+      const ownerOnly = original !== undefined && process.platform !== 'win32';
       if (original !== undefined) write(fx.target, path, original);
+      if (ownerOnly) chmodSync(join(fx.target, path), 0o600);
       const answers = answersFor({ runtimes: ['codex'], board: MARKDOWN });
       const first = await command(fx, answers, []);
       assert.equal(first.code, 0, `${what}: ${first.lines.join('\n')}`);
       assert.deepEqual(first.calls, []);
       assert.ok(existsSync(join(fx.target, path)), `${what}: init must create the owner config`);
+      if (ownerOnly) assert.equal(statSync(join(fx.target, path)).mode & 0o777, 0o600, what);
       const text = read(fx.target, path);
       assert.deepEqual(structuredClone(loadParser(fx.source).parse(text, { integersAsBigInt: true })), {
         ...(original === undefined ? {} : unrelated), model_auto_compact_token_limit: BigInt(threshold), model_auto_compact_token_limit_scope: 'total',
@@ -1465,7 +1474,7 @@ test('ANTI-REGRESSION: init refuses unsafe Codex config without writes or value 
   assert.deepEqual(failures, [], failures.join('\n'));
 });
 
-test('applyInstall refuses a Codex config that became hard-linked after the preflight and writes nothing through it', (t) => {
+test('applyInstall refuses a Codex config that became hard-linked after the preflight and writes nothing through it', async (t) => {
   const path = '.codex/config.toml';
   const SHARED = 'secret = "kept"\n';
   const fx = fixture(t, PARSER_FILES);
@@ -1478,20 +1487,20 @@ test('applyInstall refuses a Codex config that became hard-linked after the pref
   const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
   const planned = pathsOf(writes);
   assert.ok(planned.includes(path), 'the config is planned for a write');
-  const done = planned.slice(0, planned.indexOf(path));
-  rmSync(join(fx.target, path));
-  linkSync(alias, join(fx.target, path));
+  const relink = () => {
+    rmSync(join(fx.target, path));
+    linkSync(alias, join(fx.target, path));
+  };
 
-  assert.throws(
-    () => applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
+  await plantedAtPublication(t, join(fx.target, path), relink, () => assert.rejects(
+    applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
     (err) => {
       const thrown = /** @type {InstallError} */ (err);
-      assert.equal(thrown.incomplete, true);
-      assert.ok(thrown.message.includes(`${path} is hard-linked, so it was not overwritten; replace the link with an independent file`), thrown.message);
-      assert.deepEqual(thrown.written, done);
+      assert.equal(thrown.restored, true);
+      assert.equal(thrown.message, `The install was refused and the previous files were restored: ${path} is hard-linked, so it was not overwritten; replace the link with an independent file.`);
       return true;
     },
-  );
+  ));
   assert.equal(readFileSync(alias, 'utf8'), SHARED);
   assert.equal(read(fx.target, path), SHARED);
 });
@@ -2023,7 +2032,7 @@ test('init verifies the board before it writes anything: a board that fails the 
   assert.deepEqual(verifyManifest(accepted.target), []);
 });
 
-test('a final manifest check that cannot run is an incomplete install, exit 4, naming the files written, where the board already existed', async (t) => {
+test('a final manifest check that cannot run restores the prior tree and hooks setting, exit 1, where the board already existed', async (t) => {
   const answers = answersFor();
   const fx = fixture(t);
   const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
@@ -2033,11 +2042,12 @@ test('a final manifest check that cannot run is an incomplete install, exit 4, n
     return projectReply(BOARD.project);
   }]);
 
-  assert.equal(run.code, 4, run.lines.join('\n'));
+  assert.equal(run.code, 1, run.lines.join('\n'));
   assert.equal(creations(run.calls).length, 0);
-  assert.equal(run.lines.at(-1), `The install stopped before it was complete: the installed manifest check could not be run (${SETTINGS}: is not valid JSON). These files were written: ${planned.join(', ')}. Put that right and run again; a second run writes only what is missing.`);
+  assert.equal(run.lines.at(-1), `The install was refused and the previous files were restored: the installed manifest check could not be run (${SETTINGS}: is not valid JSON).`);
   assert.equal(read(fx.target, SETTINGS), 'not json');
-  for (const path of planned) assert.ok(existsSync(join(fx.target, path)), path);
+  for (const path of planned) assert.ok(!existsSync(join(fx.target, path)), path);
+  assert.equal(spawnSync('git', ['-C', fx.target, 'config', '--local', '--get', 'core.hooksPath'], { encoding: 'utf8', env: fx.env }).status, 1);
 });
 
 // new behaviour: the oracle is the hooks path and settings bytes the wrapper and the plant left, and the target before the run.
@@ -2101,7 +2111,7 @@ test('a second run after a permitted seat override was rendered is already insta
   const SEAT = '.claude/agents/builder.md';
   const fx = fixture(t, { [SEAT]: '---\nname: builder\nmodel: sonnet\neffort: medium\nmaxTurns: 60\n---\nBuild the slice.\n' });
   const answers = answersFor();
-  install(fx, answers);
+  await install(fx, answers);
 
   const settings = { ...JSON.parse(read(fx.target, SETTINGS)), seats: { claude: { builder: { effort: 'high' } } } };
   write(fx.target, SETTINGS, `${JSON.stringify(settings, null, 2)}\n`);
@@ -2379,52 +2389,39 @@ test('a write that fails after a board was created exits 4, prints the project n
   const NUMBER = 12;
   const PLANTED = 'GLOSSARY.md';
   const COMMAND = `git update-index --add --chmod=+x -- "${EXECUTABLE}"`;
-  const recordMode = (fx) => {
-    const recorded = spawnSync(COMMAND, { cwd: fx.target, shell: true, encoding: 'utf8', env: fx.env });
-    assert.equal(recorded.status, 0, recorded.stderr);
-  };
+  const RESUMING = answersFor({ board: { ...BOARD, project: NUMBER } });
 
   const fx = fixture(t);
+  const planned = pathsOf(plan(fx, CREATING).writes).filter((path) => path !== PLANTED);
+  assert.ok(planned.includes(BOARD_CONFIG));
   const first = await command(fx, CREATING, creationPlanting(fx, NUMBER, PLANTED));
   assert.equal(first.code, 4);
   assert.equal(creations(first.calls).length, 1);
-  assert.ok(first.lines.at(-2).startsWith(`The install stopped before it was complete: ${PLANTED} appeared since the preflight, so it was not overwritten; move it aside.`), first.lines.at(-2));
+  assert.ok(first.lines.at(-2).startsWith(`The install was refused and the previous files were restored: ${PLANTED} appeared since the preflight, so it was not overwritten; move it aside.`), first.lines.at(-2));
   assert.equal(first.lines.at(-1), boardLeft(NUMBER));
-  assert.equal(read(fx.target, BOARD_CONFIG), starterBoardConfig({ ...BOARD, project: NUMBER }));
+  for (const path of planned) assert.ok(!existsSync(join(fx.target, path)), path);
 
   rmSync(join(fx.target, PLANTED), { recursive: true });
-  // On a checkout that takes no file mode from the disk the stopped run left the executable file unrecorded, as the
-  // checkout below shows, so the second run needs the advice followed first.
-  if (!honoursFileModes(fx.target)) recordMode(fx);
-  const second = await command(fx, CREATING, [projectReply(NUMBER)]);
+  const second = await command(fx, RESUMING, [projectReply(NUMBER)]);
   assert.equal(second.code, 0);
-  assert.deepEqual(creations(second.calls), []);
+  assert.equal(creations([...first.calls, ...second.calls]).length, 1);
   assert.match(second.calls[0][3], readOf(NUMBER));
   assert.deepEqual(verifyManifest(fx.target), []);
 
-  // A checkout that takes no file mode from the disk: the stopped run never reached the step that records the modes,
-  // so a second run cannot finish the install by itself, and the first one says what to do.
+  // A checkout that takes no file mode from the disk.
   const modeless = fixture(t);
   const config = spawnSync('git', ['-C', modeless.target, 'config', 'core.fileMode', 'false'], { encoding: 'utf8', env: modeless.env });
   assert.equal(config.status, 0, config.stderr);
 
   const stopped = await command(modeless, CREATING, creationPlanting(modeless, NUMBER, PLANTED));
   assert.equal(stopped.code, 4);
-  assert.ok(stopped.lines.at(-2).startsWith(`The install stopped before it was complete: ${PLANTED} appeared since the preflight, so it was not overwritten; move it aside.`), stopped.lines.at(-2));
-  assert.ok(stopped.lines.at(-2).endsWith(COMMAND), stopped.lines.at(-2));
+  assert.ok(stopped.lines.at(-2).startsWith(`The install was refused and the previous files were restored: ${PLANTED} appeared since the preflight, so it was not overwritten; move it aside.`), stopped.lines.at(-2));
+  assert.ok(!stopped.lines.at(-2).includes(COMMAND), stopped.lines.at(-2));
   assert.equal(stopped.lines.at(-1), boardLeft(NUMBER));
-  assert.equal(read(modeless.target, BOARD_CONFIG), starterBoardConfig({ ...BOARD, project: NUMBER }));
+  assert.equal(existsSync(join(modeless.target, BOARD_CONFIG)), false);
 
   rmSync(join(modeless.target, PLANTED), { recursive: true });
-  const before = treeDigest(modeless.target);
-  const refused = await command(modeless, CREATING, []);
-  assert.equal(refused.code, 1);
-  assert.deepEqual(refused.calls, []);
-  assert.ok(refused.lines.at(-1).endsWith(COMMAND), refused.lines.at(-1));
-  assert.deepEqual(treeDigest(modeless.target), before);
-
-  recordMode(modeless);
-  const third = await command(modeless, CREATING, [projectReply(NUMBER)]);
+  const third = await command(modeless, RESUMING, [projectReply(NUMBER)]);
   assert.equal(third.code, 0);
   assert.deepEqual(creations(third.calls), []);
   assert.deepEqual(verifyManifest(modeless.target), []);
@@ -2437,7 +2434,7 @@ test('a failure before the board configuration is written exits 4 and says to ru
 
   const first = await command(fx, CREATING, creationPlanting(fx, NUMBER, BOARD_CONFIG));
   assert.equal(first.code, 4);
-  assert.equal(first.lines.at(-2).startsWith(`The install stopped before it was complete: ${BOARD_CONFIG} appeared since the preflight, so it was not overwritten; move it aside. No file was written.`), true, first.lines.at(-2));
+  assert.equal(first.lines.at(-2).startsWith(`The install was refused and the previous files were restored: ${BOARD_CONFIG} appeared since the preflight, so it was not overwritten; move it aside.`), true, first.lines.at(-2));
   assert.equal(first.lines.at(-1), boardLeft(NUMBER));
   // Only the planted folder and the folders above it are new.
   assert.deepEqual(treeDigest(fx.target), { ...before, 'scripts/': 'a folder', 'scripts/lib/': 'a folder', [`${BOARD_CONFIG}/`]: 'a folder' });
@@ -2670,7 +2667,7 @@ test('init reads the answers only after its source is proven: a copy that differ
 
 // Real installed-contract wiring: one install, seven preflights and seven Node launches. Malformed permutations
 // stay in the in-process shape test; these examples prove both callers judge the same customer bytes.
-test('installer and installed contract agree on the same repository shape examples', (t) => {
+test('installer and installed contract agree on the same repository shape examples', async (t) => {
   const sharedPaths = [
     'scripts/lib/workflow-contract.test.mjs', 'scripts/lib/factory-sync.mjs', 'scripts/lib/runtimes.mjs',
     'scripts/lib/unsafe-git.mjs', 'scripts/lib/checkout-context.mjs', 'scripts/lib/merge-evidence.mjs', 'scripts/lib/run-receipt.mjs', 'scripts/lib/posix-shell.mjs',
@@ -2680,7 +2677,7 @@ test('installer and installed contract agree on the same repository shape exampl
   const shared = Object.fromEntries(sharedPaths.map((path) => [path, readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')]));
   const fx = fixture(t, shared);
   const answers = answersFor();
-  install(fx, answers);
+  await install(fx, answers);
   const originalManual = read(fx.target, 'AGENTS.md');
   const originalProfile = read(fx.target, PROFILE);
   const tailAt = originalManual.indexOf(REGION_END) + REGION_END.length + 1;
@@ -2750,7 +2747,7 @@ test('direct docs installation is write-once, decline-safe, and executable', asy
     const fx = fixture(t);
     write(fx.target, gate, '#!/bin/sh\nexit 99\n');
     write(fx.target, helper, 'throw new Error("must never run");\n');
-    install(fx, answersFor({ directDocs }));
+    await install(fx, answersFor({ directDocs }));
     assert.equal(read(fx.target, gate), '#!/bin/sh\nexit 99\n');
     assert.equal(read(fx.target, helper), 'throw new Error("must never run");\n');
     const { kept, writes } = plan(fx, answersFor({ directDocs }));
@@ -2761,7 +2758,7 @@ test('direct docs installation is write-once, decline-safe, and executable', asy
   for (const directDocs of [undefined, true, false]) {
     const fx = fixture(t);
     const answers = answersFor({ directDocs });
-    const writes = install(fx, answers);
+    const writes = await install(fx, answers);
     const profile = read(fx.target, '.agents/REPOSITORY.md');
     const tracked = buildTrackedSet(pathsOf(writes));
     assert.ok(profile.split('\n').includes(STARTER_MARKER));
@@ -2789,15 +2786,15 @@ test('direct docs installation is write-once, decline-safe, and executable', asy
   const interrupted = fixture(t);
   write(interrupted.target, helper, helperBytes);
   assert.ok(!pathsOf(plan(interrupted, answersFor()).writes).includes(helper));
-  assert.ok(pathsOf(install(interrupted, answersFor())).includes(gate));
+  assert.ok(pathsOf(await install(interrupted, answersFor())).includes(gate));
   const linked = fixture(t);
   for (const path of ['docs/team-code.md', 'policy/testing.md', 'docs/design.md']) write(linked.target, path, '# Our standard\n');
   const linkedAnswers = answersFor({ ...WEB, codingStandards: 'docs/team-code.md', testingStrategy: 'policy/testing.md', designSystem: 'docs/design.md' });
-  install(linked, linkedAnswers);
+  await install(linked, linkedAnswers);
   for (const path of ['docs/team-code.md', 'policy/testing.md', 'docs/design.md']) assert.ok(read(linked.target, gate).includes("'" + path + "'"));
   const modeless = fixture(t);
   assert.equal(spawnSync('git', ['-C', modeless.target, 'config', 'core.fileMode', 'false'], { env: modeless.env }).status, 0);
-  install(modeless, answersFor());
+  await install(modeless, answersFor());
   assert.equal(indexMode(modeless, gate), '100755');
   assert.deepEqual(plan(modeless, answersFor()), { writes: [], kept: [] });
 });
@@ -2866,7 +2863,7 @@ test('direct docs installation refuses unsafe paths and helper collisions before
   }
   const declined = fixture(t);
   write(declined.target, helper, 'customer helper\n');
-  install(declined, answersFor({ directDocs: false }));
+  await install(declined, answersFor({ directDocs: false }));
   assert.equal(read(declined.target, helper), 'customer helper\n');
   assert.ok(!existsSync(join(declined.target, gate)));
   for (const path of [helper, gate]) {
@@ -2903,12 +2900,19 @@ test('direct docs installation refuses unsafe paths and helper collisions before
   }
   const fx = fixture(t);
   assert.equal(spawnSync('git', ['-C', fx.target, 'config', 'core.fileMode', 'false'], { env: fx.env }).status, 0);
+  // The fault lands on the staged gate, inside the activation folder, before anything is put live.
+  const stagedGate = join('staged', gate);
   const originalChmod = fs.chmodSync;
+  let interrupted = false;
   fs.chmodSync = (path, mode) => {
-    if (path === join(fx.target, gate)) throw new Error('interrupted after wrapper write');
+    if (String(path).includes('.fabraik-activation-') && String(path).endsWith(stagedGate)) {
+      interrupted = true;
+      throw new Error('interrupted after wrapper write');
+    }
     return originalChmod(path, mode);
   };
   syncBuiltinESMExports();
+  const before = treeDigest(fx.target);
   let stopped;
   try {
     stopped = await command(fx, answersFor(), [projectReply(7)]);
@@ -2916,16 +2920,11 @@ test('direct docs installation refuses unsafe paths and helper collisions before
     fs.chmodSync = originalChmod;
     syncBuiltinESMExports();
   }
-  assert.equal(stopped.code, 4);
+  assert.ok(interrupted, 'the fault must hit the staged gate');
+  assert.equal(stopped.code, 1);
   assert.match(stopped.lines.join('\n'), /interrupted after wrapper write/);
-  assert.ok(stopped.lines.join('\n').includes('"' + gate + '"'));
-  const before = treeDigest(fx.target);
-  const refused = await command(fx, answersFor(), []);
-  assert.equal(refused.code, 1);
-  assert.deepEqual(refused.calls, []);
-  assert.ok(refused.lines.join('\n').includes('git update-index --add --chmod=+x -- "' + gate + '"'));
+  assert.ok(!stopped.lines.join('\n').includes('git update-index'));
   assert.deepEqual(treeDigest(fx.target), before);
-  assert.equal(spawnSync('git', ['-C', fx.target, 'update-index', '--add', '--chmod=+x', '--', EXECUTABLE, gate], { env: fx.env }).status, 0);
   assert.equal((await command(fx, answersFor(), [projectReply(7)])).code, 0);
   assert.equal(indexMode(fx, gate), '100755');
 });

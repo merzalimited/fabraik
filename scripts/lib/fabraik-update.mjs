@@ -1,12 +1,14 @@
 // Named-release updates prove the installed baseline before replacing shared bytes and merge bounded owner Codex settings.
-// Existing owner TOML is decoded and parsed with the distribution parser before any write.
+// Existing owner TOML is decoded and parsed with the distribution parser before any write. The planned files go live
+// through `activate` (activation.mjs), which puts the target back as it stood unless every check passes.
 import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, rmSync, readFileSync, readdirSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, rmSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, recordIndexModes, regionText, renderSeat, replaceRegion, verifyManifest } from './factory-sync.mjs';
+import { activate, capture, parseRows } from './activation.mjs';
+import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, regionText, renderSeat, replaceRegion } from './factory-sync.mjs';
 import { CANONICAL, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
 import { checkContained, DOCS_SITE_WORKFLOW, isRecord, kindOf, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
@@ -78,15 +80,8 @@ function rootOf(target) {
   if (isGithubRepository(origin, CANONICAL) || isGithubRepository(origin, 'merzalimited/fabraik')) throw new Error('never update the canonical repository; use a consumer worktree');
   return root;
 }
-function capture(target, path) {
-  checkContained(target, path);
-  const stat = lstatSync(join(target, path), { throwIfNoEntry: false });
-  if (!stat) return undefined;
-  if (!stat.isFile()) throw new Error(`${path} is not a regular file (${kindOf(stat)}); restore a regular file and retry`);
-  return { data: readFileSync(join(target, path)), mode: stat.mode & 0o777, nlink: stat.nlink };
-}
 function sameCapture(a, b) {
-  return a === undefined ? b === undefined : b !== undefined && a.mode === b.mode && a.data.equals(b.data);
+  return a === null ? b === null : b !== null && a.mode === b.mode && a.data.equals(b.data);
 }
 function checkWriteLinks(path, prior, current = prior) {
   if (current?.nlink > 1 || current?.nlink !== prior?.nlink) throw new Error(`${path}: multiple hard links or changed link count; replace this path with an independent regular file before retrying`);
@@ -342,48 +337,6 @@ function recheckGuideIndex(plan) {
   }
 }
 
-function checkGuideIndexFile(target, handle, edit, expected, timing) {
-  const changed = () => guideIndexProblem(`line ${edit.line} changed ${timing}`);
-  const { identity } = edit.working;
-  if (!sameGuideIndexIdentity(identity, fstatSync(handle, { bigint: true }))) throw changed();
-
-  // Positioned reads verify both states on the same descriptor, including the end of the file.
-  const data = Buffer.allocUnsafe(expected.length + 1);
-  let offset = 0;
-  while (offset < data.length) {
-    const length = readSync(handle, data, offset, data.length - offset, offset);
-    if (!length) break;
-    offset += length;
-  }
-
-  checkContained(target, GUIDE_INDEX);
-  const current = lstatSync(join(target, GUIDE_INDEX), { bigint: true, throwIfNoEntry: false });
-  if (!sameGuideIndexIdentity(identity, current) || !data.subarray(0, offset).equals(expected)) throw changed();
-}
-
-function applyGuideIndex(plan, edit, markAttempted) {
-  recheckGuideIndex(plan);
-  const full = join(plan.target, GUIDE_INDEX);
-  checkContained(plan.target, GUIDE_INDEX);
-  const current = lstatSync(full, { bigint: true, throwIfNoEntry: false });
-  if (!sameGuideIndexIdentity(edit.working.identity, current)) throw guideIndexProblem(`line ${edit.line} changed before writing`);
-  const handle = openSync(full, constants.O_RDWR | GUIDE_INDEX_OPEN_FLAGS);
-  try {
-    const suffix = edit.data.subarray(edit.start);
-    checkGuideIndexFile(plan.target, handle, edit, edit.working.data, 'before writing');
-    markAttempted();
-    let offset = 0;
-    while (offset < suffix.length) {
-      const length = writeSync(handle, suffix, offset, suffix.length - offset, edit.start + offset);
-      if (!length) throw new Error(`${GUIDE_INDEX}: write made no progress`);
-      offset += length;
-    }
-    ftruncateSync(handle, edit.data.length);
-    checkGuideIndexFile(plan.target, handle, edit, edit.data, 'during the write');
-  } finally {
-    closeSync(handle);
-  }
-}
 /** @typedef {Awaited<ReturnType<typeof loadRelease>>} VerifiedRelease */
 /** @param {{ target: string, previous: VerifiedRelease, next: VerifiedRelease, expectedManifest?: ReturnType<typeof capture> }} options */
 export function planUpdate({ target, previous, next, expectedManifest }) {
@@ -494,7 +447,7 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   if (!localHeld.data.equals(manifestBytes)) writes.push({ path: MANIFEST_PATH, data: manifestBytes, mode: localHeld.mode, prior: localHeld });
   for (const { path, prior } of writes) checkWriteLinks(path, prior);
-  return { target: root, writes, removals, captured, proof, paths, ignoreCheckPaths, departingGuides, indexEdit };
+  return { target: root, writes, removals, captured, proof, paths, ignoreCheckPaths, departingGuides, indexEdit, manifest: { entries: next.manifest.entries, seatDefaults: after.defaults }, manifestBytes };
 }
 function recheck(plan) {
   const proof = gitProof(plan.target, plan.paths, plan.ignoreCheckPaths);
@@ -507,55 +460,41 @@ function recheck(plan) {
   checkWorkflowGuideDependencies(plan.target, plan.captured.get('AGENTS.md'), plan.removals);
   recheckGuideIndex(plan);
 }
-function apply(plan, log) {
+// The guide index edit as a planned write over the working file it was read from, which keeps its mode.
+function guideIndexWrite({ data, working: { data: held, identity } }) {
+  const mode = Number(identity.mode & 0o777n);
+  return { path: GUIDE_INDEX, data, mode, prior: { data: held, mode, dev: identity.dev, ino: identity.ino, nlink: Number(identity.nlink) } };
+}
+async function apply(plan, log) {
   recheck(plan);
-  const affected = []; let attempted;
-  try {
-    if (plan.indexEdit) {
-      applyGuideIndex(plan, plan.indexEdit, () => { attempted = GUIDE_INDEX; });
-      affected.push(GUIDE_INDEX); attempted = undefined;
-    }
-    for (const { path, prior } of plan.removals) {
-      if (!sameCapture(capture(plan.target, path), prior)) throw new Error(`${path}: changed before removal`);
-      unlinkSync(join(plan.target, path)); affected.push(path);
-    }
-    const files = plan.writes.filter(({ path }) => path !== MANIFEST_PATH);
-    for (const { path, data, mode, prior, normalized } of files) {
-      const current = capture(plan.target, path);
-      checkWriteLinks(path, prior, current);
-      if (!sameCapture(current, prior)) throw new Error(`${path}: changed before write`);
-      attempted = path;
-      const full = join(plan.target, path); mkdirSync(dirname(full), { recursive: true });
-      checkContained(plan.target, path);
-      writeFileSync(full, data, { flag: prior ? 'w' : 'wx' }); affected.push(path); chmodSync(full, mode); attempted = undefined;
-      if (normalized) log(CODEX_CONFIG_NORMALIZATION_NOTICE);
-    }
-    recordIndexModes(plan.target, files.map(({ entry }) => entry).filter(Boolean));
-    const manifest = plan.writes.find(({ path }) => path === MANIFEST_PATH);
-    if (manifest) {
-      const current = capture(plan.target, MANIFEST_PATH);
-      checkWriteLinks(MANIFEST_PATH, manifest.prior, current);
-      if (!sameCapture(current, manifest.prior)) throw new Error('manifest changed before write');
-      attempted = MANIFEST_PATH;
-      writeFileSync(join(plan.target, MANIFEST_PATH), manifest.data); affected.push(MANIFEST_PATH); attempted = undefined;
-    }
-    if (!sameCapture(capture(plan.target, SETTINGS_PATH), plan.captured.get(SETTINGS_PATH))) throw new Error('settings changed during apply');
-    const differences = verifyManifest(plan.target);
-    if (differences.length) throw new Error(`installed verification differs: ${JSON.stringify(differences)}`);
+  const writes = [...(plan.indexEdit ? [guideIndexWrite(plan.indexEdit)] : []), ...plan.writes];
+  const result = await activate({
+    root: plan.target,
+    writes,
+    removals: plan.removals,
+    manifest: plan.manifest,
+    plannedManifestBytes: plan.manifestBytes,
+    recheck: () => { if (!sameCapture(capture(plan.target, SETTINGS_PATH), plan.captured.get(SETTINGS_PATH))) throw new Error('settings changed during apply'); },
+    indexEntries: plan.writes.map(({ entry }) => entry).filter((entry) => entry !== undefined && !('region' in entry)),
+    priorRows: parseRows(plan.proof.index),
+    env: gitEnvironment(),
+  });
+  if ('done' in result) {
+    if (plan.writes.some(({ normalized }) => normalized)) log(CODEX_CONFIG_NORMALIZATION_NOTICE);
+    const affected = [...(plan.indexEdit ? [GUIDE_INDEX] : []), ...plan.removals.map(({ path }) => path), ...plan.writes.map(({ path }) => path)];
     log(`update: updated; affected paths ${affected.map(quote).join(', ')}; review and commit the update with your settings`);
-    return 0;
-  } catch (caught) {
-    const error = /** @type {Error} */ (caught);
-    if (affected.length || attempted) {
-      const recovery = attempted === GUIDE_INDEX || affected.includes(GUIDE_INDEX)
-        ? `Inspect ${GUIDE_INDEX}, the affected paths and the Git index. Save any later edits before restoring a saved working copy or the committed baseline, then retry.`
-        : 'Review the affected paths and Git index, restore the installed baseline, then retry.';
-      log(`update: incomplete (${quote(error.message)}); affected paths ${affected.map(quote).join(', ') || 'none confirmed'}${attempted ? `; possibly partial operation at ${quote(attempted)}` : ''}. ${recovery} No rollback was performed.`);
-      return 4;
-    }
-    log(`update: refused (${quote(error.message)}); nothing was written to the installed workflow; restore the baseline and retry`);
+    if (result.problem === undefined) return 0;
+    log(`update: ${result.problem}`);
+    return 4;
+  }
+  if (result.restored) {
+    log(result.touched
+      ? `update: refused and the previous files were restored: ${result.cause}; correct the cause and retry`
+      : `update: refused (${quote(result.cause)}); nothing was written to the installed workflow; restore the baseline and retry`);
     return 1;
   }
+  log(`update: incomplete (${quote(result.cause)}); every other path was restored; left as they now stand: ${result.kept.join('; ')}. Review each, save any edits you want to keep, then retry.`);
+  return 4;
 }
 export function validUpdateTags(tag, from) {
   return validReleaseTag(tag) && (from === undefined || validReleaseTag(from));
@@ -612,9 +551,9 @@ export async function runUpdate({ target, source, canonical = CANONICAL, tag, fr
       const { withDeliveryReceiptForUpdate } = await import('./coordinator.mjs');
       code = await withDeliveryReceiptForUpdate({
         git: (args) => git(root, args).toString('utf8'), gh: exec, log, state: deliveryState,
-      }, () => apply(plan, log));
+      }, async () => apply(plan, log));
     } else {
-      code = apply(plan, log);
+      code = await apply(plan, log);
     }
     if (code === 0) {
       if (plan.writes.some(({ path }) => path === DOCS_SITE_WORKFLOW)) log(`docs site: ${DOCS_SITE_WORKFLOW} builds the site on each push to main and keeps it as the build output docs-site; it publishes nowhere, so publish that output with a workflow of your own, as the distribution's docs/INSTALL-DOCS-SITE.md says`);
