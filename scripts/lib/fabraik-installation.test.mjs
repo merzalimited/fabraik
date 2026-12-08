@@ -1518,7 +1518,7 @@ function legacyReleaseDistribution(t) {
   return distribution;
 }
 
-function updateWire(t, distribution, replies, { cwd = distribution, env = {}, publicReplies = {}, attested = attestedDigests(replies), canonical = CANONICAL } = {}) {
+function updateWire(t, distribution, replies, { cwd = distribution, env = {}, publicReplies = {}, attested = attestedDigests(replies), canonical = CANONICAL, preload = '' } = {}) {
   const cli = join(distribution, 'scripts/fabraik.mjs');
   const releaseFile = join(distribution, 'release-replies.json');
   const publicFile = join(distribution, 'public-replies.json');
@@ -1544,8 +1544,9 @@ else if (!Object.hasOwn(replies, endpoint) || JSON.stringify(args) !== JSON.stri
   return (...args) => {
     const callsFile = fake.newCallsFile();
     writeFileSync(callsFile, '');
-    const result = spawnSync(process.execPath, [releaseFetchPreload, cli, ...args], {
-      encoding: 'utf8', cwd,
+    // A run with its own preload, which may signal the child, is bounded so a child that outlives it is killed and reaped.
+    const result = spawnSync(process.execPath, [releaseFetchPreload, ...(preload ? [preload] : []), cli, ...args], {
+      encoding: 'utf8', cwd, ...(preload ? { timeout: 60000, killSignal: 'SIGKILL' } : {}),
       env: fake.env({ ...env, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, FAKE_RELEASE_CALLS: callsFile, FAKE_ATTESTED: JSON.stringify(attested), FAKE_CANONICAL: canonical }),
     });
     const calls = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((entry) => entry.gh ? { gh: normalizedCall(entry.gh) } : entry);
@@ -1776,7 +1777,8 @@ function modeOnlyInstallation(t) {
   gitAt(target, 'update-index', '--chmod=-x', '--', gain);
   commitFixture(target);
   assert.equal(gitAt(target, 'config', '--get', 'core.fileMode').trim(), 'false');
-  return { target, hook, gain, next, exec: fixtureExec(updateReplies(previous, next)) };
+  const replies = updateReplies(previous, next);
+  return { target, hook, gain, next, replies, exec: fixtureExec(replies) };
 }
 
 test('update applies mode-only releases through the Git index', async (t) => {
@@ -1960,6 +1962,202 @@ test('a failed activation leaves the prior tree', async (t) => {
   assert.ok(batches >= 2, 'the wrapper must fail the second update-index batch');
   assert.equal(run.status, 1, run.output);
   assert.deepEqual(liveState(target), before);
+});
+
+// Signals the update's own process at its first `hash-object`, which both the in-place writes and a staged activation
+// reach only after changing the live tree; the marker file the environment names records that it fired.
+const INTERRUPT_PRELOAD = `--import=data:text/javascript;base64,${Buffer.from(`
+import childProcess from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const native = childProcess.spawnSync;
+let fired = false;
+childProcess.spawnSync = (file, args, options) => {
+  if (!fired && file === 'git' && Array.isArray(args) && args.includes('hash-object')) {
+    fired = true;
+    writeFileSync(process.env.FIXTURE_INTERRUPTED, '');
+    process.kill(process.pid, 'SIGTERM');
+  }
+  return native(file, args, options);
+};
+syncBuiltinESMExports();
+`).toString('base64')}`;
+
+// new behaviour: the oracle is the tree, modes and index rows as they stood before the run, and the plan's message.
+test('a caught interruption during activation restores the prior tree', { skip: process.platform === 'win32' ? 'Windows has no SIGTERM a process can send itself and catch.' : false }, (t) => {
+  const { target, replies } = modeOnlyInstallation(t);
+  const distribution = runtimeDistribution(t);
+  const marker = join(distribution, 'interrupted');
+  const before = liveState(target);
+  const result = updateWire(t, distribution, replies, { preload: INTERRUPT_PRELOAD, env: { FIXTURE_INTERRUPTED: marker } })('update', NEXT_TAG, '--target', target);
+  const output = result.stdout + result.stderr;
+  assert.ok(lstatSync(marker, { throwIfNoEntry: false }), 'the preload must signal the update at its first hash-object');
+  assert.equal(result.signal, null, output);
+  assert.equal(result.status, 1, output);
+  assert.match(output, /interrupted by SIGTERM/);
+  assert.deepEqual(liveState(target), before);
+});
+
+const fixtureFault = (message) => Object.assign(new Error(message), { code: 'EIO' });
+// The target-relative path of a live path the run names under its resolved root.
+const underRoot = (target, path) => slashed(path).slice(slashed(realpathSync(target)).length + 1);
+// A run that kept a save at `first`: exit 4, the save in place, the prior bytes as one backup in the activation folder the
+// output names, and every other path and index row as it stood before.
+function assertKeptSave(target, before, run, first, saved) {
+  assert.equal(run.status, 4, run.output);
+  assert.deepEqual(readFileSync(join(target, first)), saved);
+  const after = liveState(target);
+  const backups = Object.keys(after.tree).filter((path) => path.startsWith('.fabraik-activation-') && path.endsWith(`/${first}`) && after.tree[path] === before.tree[first]);
+  assert.equal(backups.length, 1, `one backup of ${first} with its prior bytes: ${JSON.stringify(Object.keys(after.tree))}`);
+  assert.ok(run.output.includes(backups[0].split('/')[0]), run.output);
+  const others = (tree) => Object.fromEntries(Object.entries(tree).filter(([path]) => path !== first && !path.startsWith('.fabraik-activation-')));
+  assert.deepEqual({ tree: others(after.tree), index: after.index }, { tree: others(before.tree), index: before.index });
+}
+
+// new behaviour: the oracle is the bytes the fault wrapper saved and the tree as it stood before the run.
+test('a rollback keeps a file saved over a written path', async (t) => {
+  const saved = Buffer.from('Saved by the customer over a written path.\n');
+
+  await t.test('saved before its backup', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    // The first entry the next release lists, and so the first planned replacement.
+    const first = 'AGENTS.md';
+    const before = liveState(target);
+    // The two verified release assets are written first, so the third write is the first under the target.
+    let writes = 0;
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { writeFileSync: (call, path, data, ...rest) => {
+      writes += 1;
+      if (writes === 3) {
+        fired = true;
+        call(join(target, first), saved);
+      }
+      return call(path, data, ...rest);
+    } } });
+    assert.ok(fired, 'the wrapper must save over the first planned replacement at the third write');
+    assert.deepEqual(readFileSync(join(target, first)), saved);
+    const [mode] = before.tree[first].split(':');
+    assert.deepEqual(liveState(target), { tree: { ...before.tree, [first]: `${mode}:${hash(saved)}` }, index: before.index });
+    assert.equal(run.status, 1, run.output);
+    assert.ok(run.output.includes(first), run.output);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('in place after publication', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const published = [];
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (inActivationFolder(live)) return call(existing, live);
+      published.push(live);
+      if (published.length !== 3) return call(existing, live);
+      fired = true;
+      // An editor's save through the path, which keeps the published file's device and inode.
+      fs.writeFileSync(published[0], saved);
+      throw fixtureFault('fixture publication failure');
+    } } });
+    assert.ok(fired, 'the wrapper must save over the first published file in place at the third publication');
+    assertKeptSave(target, before, run, underRoot(target, published[0]), saved);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('by replacement after publication', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const published = [];
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (inActivationFolder(live)) return call(existing, live);
+      published.push(live);
+      if (published.length !== 3) return call(existing, live);
+      fired = true;
+      const replacement = `${published[0]}.saved`;
+      fs.writeFileSync(replacement, saved);
+      fs.renameSync(replacement, published[0]);
+      throw fixtureFault('fixture publication failure');
+    } } });
+    assert.ok(fired, 'the wrapper must rename a new file over the first published path at the third publication');
+    assertKeptSave(target, before, run, underRoot(target, published[0]), saved);
+  });
+
+  // Declared absence: the baseline backs up nothing, so the wrapper never fires there.
+  await t.test('a replacement whose publication failed', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const backedUp = new Set();
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: {
+      renameSync: (call, from, to) => {
+        const result = call(from, to);
+        if (!inActivationFolder(from) && inActivationFolder(to)) backedUp.add(slashed(from));
+        return result;
+      },
+      linkSync: (call, existing, live) => {
+        if (fired || !backedUp.has(slashed(live))) return call(existing, live);
+        fired = true;
+        throw fixtureFault('fixture publication failure');
+      },
+    } });
+    assert.ok(fired, 'the wrapper must fail the first replacement\'s publication after its backup');
+    assert.equal(run.status, 1, run.output);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  // Declared absence: the baseline makes no link probe, so the wrapper never fires there.
+  await t.test('no hard links', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (fired || !inActivationFolder(live)) return call(existing, live);
+      fired = true;
+      throw Object.assign(new Error('fixture: operation not permitted'), { code: 'EPERM' });
+    } } });
+    assert.ok(fired, 'the wrapper must refuse the link probe');
+    assert.equal(run.status, 1, run.output);
+    assert.match(run.output, /hard links/);
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+    assert.deepEqual(liveState(target), before);
+  });
+});
+
+// new behaviour: the oracle is the row the wrapper changed and the index rows as they stood before the run.
+test('a rollback keeps an index row or hooks path changed after this run wrote it', async (t) => {
+  // Declared absence: the baseline reads no rows back after the failed batch, so the wrapper never changes one there.
+  await t.test('index row', async (child) => {
+    const { target, exec } = modeOnlyInstallation(child);
+    const before = liveState(target);
+    // A blob already in the repository, unlike any row's own.
+    const blob = gitAt(target, 'rev-parse', 'HEAD:AGENTS.md').trim();
+    let batches = 0;
+    let written;
+    let changed;
+    const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+      const git = file === 'git' && Array.isArray(args);
+      if (git && batches < 2 && args.includes('update-index')) {
+        batches += 1;
+        if (batches === 1) {
+          written = args[args.indexOf('--cacheinfo') + 1].split(',');
+          return call(file, args, options);
+        }
+        return { pid: 0, output: [null, '', 'fixture update-index failure'], stdout: '', stderr: 'fixture update-index failure', status: 1, signal: null };
+      }
+      const result = call(file, args, options);
+      if (git && batches === 2 && changed === undefined) {
+        const [mode, , path] = written;
+        const update = call('git', ['-C', target, 'update-index', '--cacheinfo', `${mode},${blob},${path}`], options);
+        assert.equal(update.status, 0, update.stderr);
+        changed = { path, row: `${mode} ${blob} 0\t${path}` };
+      }
+      return result;
+    } });
+    assert.ok(changed, 'the wrapper must change a row of the first batch after the read-back following the failed second batch');
+    assert.equal(run.status, 4, run.output);
+    assert.ok(run.output.includes(changed.path), run.output);
+    const expected = before.index.split('\0').map((row) => (row.endsWith(`\t${changed.path}`) ? changed.row : row)).join('\0');
+    assert.equal(trackedIndex(target), expected);
+  });
 });
 
 test('update refuses an edited rendered seat with its diff and zero writes', async (t) => {

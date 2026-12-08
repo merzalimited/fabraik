@@ -2040,6 +2040,45 @@ test('a final manifest check that cannot run is an incomplete install, exit 4, n
   for (const path of planned) assert.ok(existsSync(join(fx.target, path)), path);
 });
 
+// new behaviour: the oracle is the hooks path and settings bytes the wrapper and the plant left, and the target before the run.
+test('a rollback keeps an index row or hooks path changed after this run wrote it', async (t) => {
+  await t.test('hooks path', async (child) => {
+    const answers = answersFor();
+    const fx = fixture(child);
+    const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
+    const nativeSpawn = childProcess.spawnSync;
+    let fired = false;
+    const processes = child.mock.method(childProcess, 'spawnSync', (file, args, options) => {
+      const result = nativeSpawn(file, args, options);
+      if (!fired && file === 'git' && Array.isArray(args) && args[2] === 'config' && args.slice(-2).join(' ') === 'core.hooksPath .githooks' && result.status === 0) {
+        fired = true;
+        const other = nativeSpawn('git', ['-C', fx.target, 'config', '--local', 'core.hooksPath', 'other'], options);
+        assert.equal(other.status, 0, other.stderr);
+      }
+      return result;
+    });
+    syncBuiltinESMExports();
+    let run;
+    try {
+      // The 'not json' settings plant of the final manifest check test above, so the check after the hooks write fails.
+      run = await command(fx, answers, [() => {
+        write(fx.target, SETTINGS, 'not json');
+        return projectReply(BOARD.project);
+      }]);
+    } finally {
+      processes.mock.restore();
+      syncBuiltinESMExports();
+    }
+    const output = run.lines.join('\n');
+    assert.ok(fired, 'the wrapper must set core.hooksPath to other right after this run set it');
+    assert.equal(run.code, 4, output);
+    assert.equal(spawnSync('git', ['-C', fx.target, 'config', '--local', 'core.hooksPath'], { encoding: 'utf8', env: fx.env }).stdout, 'other\n');
+    assert.equal(read(fx.target, SETTINGS), 'not json');
+    assert.deepEqual(planned.filter((path) => existsSync(join(fx.target, path))), []);
+    assert.match(output, /core\.hooksPath/);
+  });
+});
+
 // Security invariant: a repository-scoped git variable of the caller never moves a read or a write of this command to
 // another repository. Git takes GIT_DIR as the repository of every command that inherits it, whatever `-C` names.
 test('init reads and writes only in its target where its caller exported GIT_DIR for another repository', async (t) => {
@@ -2137,6 +2176,43 @@ test('an install with the Herdr add-on on names the Herdr setup command as its l
   const off = await command(fixture(t), answersFor(), [projectReply(BOARD.project)]);
   assert.equal(off.code, 0, off.lines.join('\n'));
   assert.doesNotMatch(off.lines.join('\n'), /Herdr setup/);
+});
+
+// new behaviour: the oracle is the plan's exit code and message, and the planned files on disk.
+test('a reporting failure after commit says installed and verified', async (t) => {
+  const fx = fixture(t);
+  const answers = answersFor({ herdr: true });
+  const planned = pathsOf(plan(fx, answers).writes);
+  const nativeRead = fs.readFileSync;
+  const lines = [];
+  let installed = false;
+  let fired = false;
+  // The first read of a target file after the install reports itself installed is the first starter page read.
+  const reading = t.mock.method(fs, 'readFileSync', (...args) => {
+    if (installed && !fired && String(args[0]).startsWith(fx.target)) {
+      fired = true;
+      throw Object.assign(new Error('fixture starter page read failure'), { code: 'EIO' });
+    }
+    return Reflect.apply(nativeRead, fs, args);
+  });
+  syncBuiltinESMExports();
+  let run;
+  try {
+    run = await runInit({
+      source: fx.source, target: fx.target, readAnswers: async () => answers, env: fx.env,
+      exec: () => projectReply(BOARD.project),
+      log: (line) => { lines.push(line); installed ||= line.startsWith('installed:'); },
+    }).then((code) => ({ code }), (error) => ({ error }));
+  } finally {
+    reading.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const output = lines.join('\n');
+  assert.ok(fired, 'the wrapper must fail the first starter page read after the install reports itself installed');
+  assert.ifError(run.error);
+  assert.equal(run.code, 4, output);
+  assert.match(output, /installed and verified, but the next steps could not be listed/);
+  for (const path of planned) assert.ok(existsSync(join(fx.target, path)), path);
 });
 
 test('init creates a board only where the answers say so, and never where the target already names one', async (t) => {
