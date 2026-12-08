@@ -62,7 +62,7 @@ Each semantic colour has a dark value, which applies under `data-theme="dark"`:
 
 The body line height is 1.65, and the build footer and the landing page's lead use 1.5. Headings use line height 1.15
 for h1 and 1.25 for h2 and h3, and the landing page's h1 uses 1.05. Letter spacing is `-0.01em` on h1 and `-0.02em` on
-the landing page's h1. Zero, font weight 700, the landing table's `100%` width, the generator's `997px` desktop
+the landing page's h1. Zero, font weight 700, the colour swatch's `1em` size, `50%` radius and `middle` alignment, the landing table's `100%` width, the generator's `997px` desktop
 breakpoint, `1.5rem` (the WCAG 2.5.8 minimum target size), and these line heights and letter spacings are structural
 literals.
 

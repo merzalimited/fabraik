@@ -1026,6 +1026,54 @@ test('site build refuses loader marks in local link targets', async () => {
   }, file));
 });
 
+test('site swatches every inline-code hex colour and leaves other code alone', async () => {
+  const config = await canonicalConfig();
+  const markdown = [
+    '| Role | Colour |',
+    '|---|---|',
+    '| paper | `#eef3f8` |',
+    '',
+    'Sky is `#8BD5EF` and short white is `#fff`.',
+    '',
+    'Not colours: `#12345`, `#gggggg`, `#ffffffff` and `paper`.',
+    '',
+    '```css',
+    'color: #eef3f8;',
+    '```',
+    '',
+    'Plain text #eef3f8 stays text.',
+    '',
+  ].join('\n');
+  const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const before = structuredClone(tree);
+  for (const entry of /** @type {Array<Function | [Function, unknown]>} */ (config.presets[0][1].docs.remarkPlugins ?? [])) {
+    const [plugin, options] = Array.isArray(entry) ? entry : [entry];
+    await plugin.call({}, options)(tree);
+  }
+
+  const swatchOf = (value) => ({ type: 'text', value: '', data: { hName: 'span', hProperties: { className: ['color-swatch'], ariaHidden: 'true', style: `background-color: ${value}` } } });
+  const isWrapper = (node) => node.data?.hName === 'span' && node.data.hProperties?.className?.length === 1 && node.data.hProperties.className[0] === 'color-value';
+  const wrappers = [];
+  /** @param {import('mdast').Nodes} node */
+  const collect = (node) => {
+    if (isWrapper(node)) wrappers.push(node);
+    if ('children' in node) node.children.forEach(collect);
+  };
+  collect(tree);
+
+  const withoutPosition = (node) => ({ ...Object.fromEntries(Object.entries(node).filter(([key]) => key !== 'position')), ...('children' in node ? { children: node.children.map(withoutPosition) } : {}) });
+  const wrapperOf = (value) => ({ type: 'colorValue', data: { hName: 'span', hProperties: { className: ['color-value'] } }, children: [swatchOf(value), { type: 'inlineCode', value }] });
+  assert.deepStrictEqual(wrappers.map(withoutPosition), ['#eef3f8', '#8BD5EF', '#fff'].map(wrapperOf), 'each colour is wrapped with its swatch directly before its inline code');
+
+  const unwrap = (node) => ({ ...node, ...('children' in node ? { children: node.children.map((child) => unwrap(isWrapper(child) ? child.children[1] : child)) } : {}) });
+  assert.deepStrictEqual(unwrap(tree), before, 'nothing but the wrappers changes, so the non-colour code and the fenced block are untouched');
+
+  const site = cssRules(readFileSync(path.join(root, 'src/docs-site/src/css/custom.css'), 'utf8'));
+  const wrapperRule = site.find(([selectors]) => selectors.includes('.color-value'));
+  assert.ok(wrapperRule, 'the site stylesheet has a .color-value rule');
+  assert.match(wrapperRule[1], /(?:^|;|\s)white-space:\s*nowrap\b/, 'the wrapper never wraps between the swatch and its value');
+});
+
 test('site front matter keeps only the title and description', async () => {
   const config = await canonicalConfig();
   const parse = (frontMatter) => config.markdown.parseFrontMatter({

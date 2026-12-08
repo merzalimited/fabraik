@@ -51,6 +51,8 @@ const GUIDE = [
   '',
   'Run the installer once. The zephyrine coil ships inside.',
   '',
+  'The coil colour is `#155a75`.',
+  '',
   '```sh',
   'npm install widget',
   '```',
@@ -314,6 +316,13 @@ test('a sample repository builds its own site with its own pages, links and sear
     findAll((element) => element.name === 'h2' || element.name === 'h3', guideContent).map((heading) => `${heading.name}#${heading.attribs.id}`),
     ['h2#install-the-widget', 'h3#check-the-coil'],
   );
+  const colourCode = /** @type {NonNullable<ReturnType<typeof findOne>>} */ (findOne((element) => element.name === 'code' && text(element) === '#155a75', guideContent));
+  const colourValue = /** @type {import('domhandler').Element | null} */ (colourCode.parent);
+  assert.ok(colourValue?.name === 'span' && hasClass('color-value')(colourValue), 'the colour code sits in a color-value span');
+  const swatch = /** @type {import('domhandler').Element | null} */ (colourCode.prev);
+  assert.ok(swatch?.name === 'span' && hasClass('color-swatch')(swatch), 'a swatch span directly precedes the colour code');
+  assert.equal(swatch.attribs['aria-hidden'], 'true');
+  assert.match(swatch.attribs.style, /^background-color:\s*#155a75;?$/);
   const codeBlocks = findAll(hasClass('theme-code-block'), guideContent);
   assert.equal(codeBlocks.length, 1);
   assert.equal(text(findOne((element) => element.name === 'pre', codeBlocks[0])).trim(), 'npm install widget');
