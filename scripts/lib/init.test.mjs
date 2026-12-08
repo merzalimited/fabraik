@@ -1332,6 +1332,24 @@ test('init refuses a coordinator answer where a held settings file turns Herdr o
   assertRefused(check(fx, answers).refusals, SETTINGS, /^\.agents\/factory-settings\.json: it turns the Herdr add-on off, and the answers .*coordinator.*\. An existing settings file is the record and is never rewritten: change it or the answer and run again\.$/, 'a coordinator the held Herdr setting drops');
 });
 
+// new behaviour: the oracle is the launcher's coordinatorRuntimesOf rule (an Antigravity coordinator is admitted beside the
+// runtimes) and the brief's sentence, written by hand.
+test('init refuses a held settings file whose Herdr coordinator runs on a runtime the file does not install, and accepts Antigravity or a file with Herdr off', (t) => {
+  const WAY = 'An existing settings file is the record and is never rewritten: change it or the answer and run again.';
+  const judged = (held) => {
+    const fx = fixture(t);
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, seats: {}, greptile: false, docSweep: false, ...held })}\n`);
+    const answers = validateAnswers(rawAnswersFor({ runtimes: undefined, herdr: undefined }), 'answers', { claude: true });
+    const { refusals } = check(fx, answers);
+    assert.equal(read(fx.target, SETTINGS), `${JSON.stringify({ version: 1, seats: {}, greptile: false, docSweep: false, ...held })}\n`, 'the held bytes stay as they were');
+    return refusals;
+  };
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'codex' } }), [`${SETTINGS}: it runs the Herdr coordinator on codex, which its runtimes, claude, do not include, so the coordinator could not start. ${WAY}`], 'a Codex coordinator in a Claude-only file');
+  assert.deepEqual(judged({ runtimes: ['codex'], herdr: true }), [`${SETTINGS}: it runs the Herdr coordinator on claude by default, which its runtimes, codex, do not include, so the coordinator could not start. ${WAY}`], 'the default coordinator in a Codex-only file');
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'antigravity' } }), [], 'an Antigravity coordinator, which the launcher admits beside the runtimes');
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: false, coordinator: { runtime: 'codex' } }), [], 'a coordinator the file leaves unused with Herdr off');
+});
+
 test("init plans with a held settings file's own values where the answers leave them out", (t) => {
   const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
   const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
@@ -4156,6 +4174,7 @@ test('Azure installed workflows complete synthetic filing claiming and closeout'
 
 const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
 const MOVED_SENTENCE = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
+const ANSWERS_MOVED_SENTENCE = '.agents/factory-settings.json changed while the answers were being read, so nothing was installed. Run again to answer against the settings as they now stand.';
 const replacementSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off', waitForOwner: 'when-needed' })}\n`;
 const heldSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off' })}\n`;
 // A byte-distinct twin of the held file that decodes to the same text: an earlier duplicate key holds an invalid UTF-8
@@ -4373,7 +4392,7 @@ test('init refuses, before any board call and without throwing, a settings path 
 });
 
 // new behaviour: the oracle is the brief's single snapshot, the held bytes handed to readAnswers, and the plan's
-// moved-settings sentence, exit 1, no board call and no write where the file moves before the preflight.
+// early-refusal sentence (P1), exit 1, no board call and no write where the file moves before the preflight.
 test('init refuses, before any board call and write, a settings file that was removed, replaced or that appeared, between the answers read and the preflight', async (t) => {
   const creating = answersFor({ board: CREATING_BOARD });
   for (const { what, held, move } of /** @type {{ what: string, held: string | Buffer | undefined, move: (fx: Fixture) => void }[]} */ ([
@@ -4394,7 +4413,7 @@ test('init refuses, before any board call and write, a settings file that was re
     };
     const code = await runInit({ source: fx.source, target: fx.target, readAnswers, exec: (args) => { calls.push(args); throw new Error('no call is expected'); }, log: (line) => lines.push(line), env: fx.env, yes: true });
     assert.equal(code, 1, `${what}: ${lines.join('\n')}`);
-    assert.equal(lines.at(-1), MOVED_SENTENCE, what);
+    assert.equal(lines.at(-1), ANSWERS_MOVED_SENTENCE, what);
     assert.deepEqual(calls, [], `${what}: no board call`);
     assert.deepEqual(treeDigest(fx.target), after, `${what}: nothing is written`);
   }
