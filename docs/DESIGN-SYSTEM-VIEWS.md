@@ -26,9 +26,10 @@ else of the first project the read lists, and is off, in `dim`, while no project
 the view's own. At the right are the read time, "Read at 14:02", then the ghost control "Refresh", off while a read
 runs, and a 24 by 24 ghost control holding the 14 x icon from Herdr's workspace-chrome icons, `muted` at rest and
 `foreground` under the pointer, labelled "Close". The tabs, Refresh and Close show before a cache is read. Monospace,
-Herdr's terminal font, sets only digits, clock times and card references: the header's counts and clock time, a side sheet's read time, a
-Decisions rail row's meta line and wait time, a section heading's and a dock row's count, a card's reference and a
-digest line's time, each at 11 except the header's.
+Herdr's terminal font, sets only digits, clock times and card references: the header's counts and clock time, a side
+sheet's read time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the
+detail card's reference and a digest line's time, each at 11 except the header's, a dock row's count at 12 and a digest
+line's time at 13.
 
 ### Decisions view
 
@@ -36,12 +37,12 @@ digest line's time, each at 11 except the header's.
 
 | Role | Use |
 |---|---|
-| `surface` | View background and the detail pane's |
+| `surface` | View background, the detail pane's and the digest strip's |
 | `canvas` | The rail's background |
 | `foreground` | Text, including every problem line, which its label leads, a kind chip's label, a dock alert, the current tab and a selected rail row's meta line and wait time, since `muted` on `selected` falls under 4.5:1 in Paper; the outline of a focused control or rail row |
 | `muted` | Secondary text: the read time, an unselected rail row's meta line and wait time, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline and an answer box's outline at rest |
 | `dim` | A disabled control, Send and the Board tab included |
-| `raised` | Background of the detail card, a dock row, the digest strip and the empty block |
+| `raised` | Background of the detail card, a dock row and the empty block |
 | `popover` | Background of a card's response footer, and of a rail row or digest line under the pointer |
 | `selected` | The current tab's and the selected rail row's background; the progress track |
 | `border` | The header's lower edge, the rail's right edge, the dock's and the digest strip's upper edges; the outline of the detail card, a receipt and a dock row; the footer's top edge; the outlined controls |
@@ -93,8 +94,8 @@ panel, and the progress fill's width changes over 200 milliseconds.
 
 #### Component patterns
 
-- The [shared header](#the-shared-header), whose middle part is the progress block, at most 420 wide. Under it come
-  any problem line, then the rail at the left and the detail pane filling the rest.
+- The [shared header](#the-shared-header), whose middle part is the progress block, at most 420 wide and centred.
+  Under it come any problem line, then the rail at the left and the detail pane filling the rest.
 - The progress block reads "<n> waiting, <m> handled", or "Nothing left waiting on you" when none is waiting and no
   problem line shows, and a thin bar fills to the handled share while any card is counted. Waiting counts the cards
   with no mark. Handled counts the cards the owner handled in this view today, those the queue has since confirmed
@@ -117,6 +118,7 @@ panel, and the progress fill's width changes over 200 milliseconds.
   merge awaiting a yes, `ansi5` for a blocking question, `working` for a usage-limit stop, `accent` for a suggested
   card and `blocked` for a failed run and a waiting menu. A handled card's chip is `muted`, with no fill or outline.
 - The detail pane shows the selected card drawn whole, as the panel's card is:
+  - a 3 wide bar down its left edge in its kind chip's role;
   - the kind chip with its reference, "<folder> card <n>";
   - the title at 18 in semibold, led by its agent mark: Herdr's icon for the runtime its card's newest claim names,
     with the program's name as a word after it and the icon itself unnamed, or the name alone where Herdr gives no

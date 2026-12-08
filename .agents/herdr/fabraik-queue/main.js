@@ -510,7 +510,7 @@ const waitedLine = (item) => (waitUnread(item) === null ? timeLine("waiting sinc
 // The kind chip, the item's reference and its wait time, which lead a row and an open card.
 function cardHeading(t, item) {
   return h_flex().items_center().gap(8).child(kindChip(t, item, false))
-    .child(h_flex().text_size(11).text_color(t.muted).child(div().child(cardRef(item))).child(div().child(`, ${waitedText(item)}`)));
+    .child(h_flex().text_size(11).text_color(t.muted).child(div().font_family(monoFace()).child(cardRef(item))).child(div().child(`, ${waitedText(item)}`)));
 }
 
 // The one line a closed item shows under its title.
@@ -2114,14 +2114,16 @@ export default class Queue extends View {
   // neither the cards beside it nor the view.
   fullCard(item, t) {
     try {
-      return v_flex().w_full().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
-        .child(v_flex().px(16).pt(14).gap(8)
-          .child(cardHeading(t, item))
-          .child(h_flex().items_center().gap(8)
-            .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
-            .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
-        .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
-        .children(this.footer(item, t));
+      return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
+        .child(div().flex_none().w(3).bg(t[CHIP_ROLES[item.category]]))
+        .child(v_flex().flex_1().min_w(0)
+          .child(v_flex().px(16).pt(14).gap(8)
+            .child(cardHeading(t, item))
+            .child(h_flex().items_center().gap(8)
+              .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
+              .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
+          .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
+          .children(this.footer(item, t)));
     } catch (error) {
       return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
     }
@@ -3201,7 +3203,7 @@ export default class Queue extends View {
       const lines = this.body(t);
       const notes = [...failures, ...(cache ? [] : lines)];
       return page
-        .child(this.viewHeader(t, cache, readAge, v_flex().flex_1().min_w(0).max_w(420).gap(6).text_size(13).children(progress)))
+        .child(this.viewHeader(t, cache, readAge, v_flex().w_full().min_w(0).max_w(420).mx_auto().gap(6).text_size(13).children(progress)))
         .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
           .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
           .children(cache ? lines : []))

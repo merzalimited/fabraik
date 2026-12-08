@@ -30,11 +30,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   $R/decisions/view.png`.
 - Frozen observation: a dock row for `<folder>`, the worktree's folder name, with the whole Coordinator line "No
   Herdr space for this project", not cut, since the private window has no space for the worktree, and no problem
-  line, with Refresh drawn at full strength.
-- Failed read: a fresh "Read at" with a `Problem:` line, or "Coordinator state unread: ...". That fails the proof even
-  with the dock row drawn.
-- Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay. Press `j` with
-  `wtype -k j` and see the selection move where two cards wait.
+  line but the expected "files differ from release <tag>", with Refresh drawn at full strength.
+- Failed read: a fresh "Read at" with any other `Problem:` line, or "Coordinator state unread: ...". That fails the
+  proof even with the dock row drawn.
+- Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
+- Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.
 
 ## Gotchas
