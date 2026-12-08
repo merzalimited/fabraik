@@ -696,3 +696,39 @@ test('release asset: the asset size bound is checked by length', () => {
   assert.equal(validAssetSize(0), false);
   assert.throws(() => parseReleaseAsset(Buffer.alloc(0), 'v1.0.0'), { message: /^release asset size is outside/ });
 });
+
+test('release asset: manifest files keep their literal bytes, each under its own path, in manifest order', () => {
+  // The blob text inside z.bin imitates a cat-file header, so a reader that splits on it would misattribute bytes.
+  const zBytes = Buffer.concat([Buffer.from(Array.from({ length: 256 }, (_, byte) => byte)), Buffer.from(`\n${'0'.repeat(40)} blob 3\nabc\n`)]);
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/z.bin', sha256: hash(zBytes) },
+    { path: '.githooks/fixture', executable: true, sha256: hash(HOOK) },
+    { path: 'assets/a.bin', sha256: hash(HOOK) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n` },
+    { path: 'assets/z.bin', mode: '100644', bytes: zBytes },
+    { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
+    { path: 'assets/a.bin', mode: '100644', bytes: HOOK },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  const expected = Buffer.from(`${JSON.stringify({
+    format: 1,
+    tag: 'v1.0.0',
+    renderer: 1,
+    decisions: ['Keep customer files.'],
+    requiredSettings: [],
+    manifest,
+    files: [
+      { path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') },
+      { path: 'assets/z.bin', base64: zBytes.toString('base64') },
+      { path: '.githooks/fixture', base64: Buffer.from(HOOK).toString('base64') },
+      { path: 'assets/a.bin', base64: Buffer.from(HOOK).toString('base64') },
+    ],
+  }, null, 2)}\n`);
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision });
+  assert.deepEqual(built.bytes, expected);
+  assert.equal(built.digest, 'sha256:' + hash(expected));
+});
