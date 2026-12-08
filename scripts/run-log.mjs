@@ -1,8 +1,17 @@
 // run-log.mjs — run a command and append what happened to the branch's work log.
 //
-//   node scripts/run-log.mjs <label words> -- <command> [args...]
+//   node scripts/run-log.mjs [--exact-test <title>]... <label words> -- <command> [args...]
 //
 // The label is plain unquoted words; the first bare `--` ends it.
+//
+// Each leading `--exact-test <title>` names one test of a plain `node --test` command (below) to run by its name or
+// its full name, its ancestors' names and its own joined by single spaces. The recorded command gets
+// `--test-name-pattern=^(?:<title>|...)$` right after `--test`, each title's regular-expression characters escaped. A
+// missing, blank, repeated or unprintable title, or a command that would not get the outcome reporter, is refused with
+// exit 2 before anything runs, as is an `--exact-test` word after them and before the label's end. A named test covers
+// the subtests it runs. After the run, a title matching no executed test or more than one, two titles naming one test,
+// a matched test that was skipped or todo, an executed test no title names and that ran inside no named test, or unread
+// outcomes is named on one stderr line, and a command that exited 0 exits 1 instead, which the receipt then reads.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local). Each line records
 // the time, the label, the exact argument vector, the exit code the command actually returned, and
@@ -52,9 +61,9 @@
 // of the totals and each test that did not pass as `[file, name, nesting, outcome]`, percent-encoded with no backslash,
 // whitespace or brace so no handoff scan can match inside it and a paste cannot decode it. An injected run whose report
 // fails a read or consistency check, or that ended without an exit code, reads `unread` with one stderr line; its exit
-// result is unchanged. Each failure's code and first message line go only to an indented `  reasons:` line after the
-// receipt, written only into a single-link regular log inside the checkout's own real worklog folder; otherwise the
-// receipt is written alone.
+// result is unchanged, except under `--exact-test`, whose rule is above. Each failure's code and first message line go
+// only to an indented `  reasons:` line after the receipt, written only into a single-link regular log inside the
+// checkout's own real worklog folder; otherwise the receipt is written alone.
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
@@ -140,13 +149,22 @@ const REPORT_NAME = 'run-log-tests.json';
 // The `node --test` reporter run-log injects: sums test:pass and test:fail events into one JSON line, `{"broken":true}`
 // for an event it cannot read or a report that would pass MAX_REPORT_BYTES. It writes that line itself, new and
 // exclusive, to the path its own URL's `report` query names and yields nothing, so a report that cannot be written
-// leaves the run's output and exit result alone.
+// leaves the run's output and exit result alone. With `exact=1` in that URL the report also carries `executed`, a
+// `[file, name, fullName, outcome, id, insideIds]` row for each test (not suite) a test file reported, file being the
+// test file Node ran, fullName joining its ancestors' names with single spaces as Node's name pattern sees them, and
+// insideIds the ids, within that file, of the tests it ran inside.
 // eslint-disable-next-line require-yield -- Node requires a generator reporter; this one writes its own report file
 export default async function* testOutcomes(source) {
-  /** @type {{ pass: number, skip: number, todo: number, cancelled: number, fail: number, nested: number, notPassed: unknown[][] } | null} */
+  const params = new URL(import.meta.url).searchParams;
+  const exact = params.get('exact') === '1';
+  /** @type {{ pass: number, skip: number, todo: number, cancelled: number, fail: number, nested: number, notPassed: unknown[][], executed?: unknown[][] } | null} */
   let summary = { pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
   // Charged up front for the largest envelope, so the final line never passes the cap.
-  let budget = MAX_REPORT_BYTES - 1 - Buffer.byteLength(JSON.stringify({ ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, Number.MAX_SAFE_INTEGER])), notPassed: [] }));
+  let budget = MAX_REPORT_BYTES - 1 - Buffer.byteLength(JSON.stringify({ ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, Number.MAX_SAFE_INTEGER])), notPassed: [], ...(exact && { executed: [] }) }));
+  // Each test file's reported tests and suites by id, kept in exact mode only; ids restart in every file's process.
+  /** @typedef {{ parentId: number, name: string, test: boolean, outcome: string, nesting: number }} ReportedTest */
+  /** @type {Map<string, Map<number, ReportedTest>>} */
+  const reported = new Map();
   for await (const event of source) {
     if (!summary) continue;
     try {
@@ -162,6 +180,14 @@ export default async function* testOutcomes(source) {
       else if (['cancelledByParent', 'testAborted', 'testTimeoutFailure'].includes(error?.failureType)) outcome = 'cancelled';
       // A file that failed to load: its wrapper carries the child's own exit code and no entry file.
       else if (nesting === 0 && typeof error?.exitCode === 'number' && Object.hasOwn(error, 'exitCode') && !Object.hasOwn(data, 'entryFile')) outcome = 'unloaded';
+      if (exact && Object.hasOwn(data, 'entryFile')) {
+        const { testId, parentId, entryFile } = data;
+        if (!Number.isSafeInteger(testId) || !Number.isSafeInteger(parentId) || typeof entryFile !== 'string') throw new Error('unreadable id');
+        if (!reported.has(entryFile)) reported.set(entryFile, new Map());
+        const tests = /** @type {Map<number, ReportedTest>} */ (reported.get(entryFile));
+        if (tests.has(testId)) throw new Error('unreadable id');
+        tests.set(testId, { parentId, name, test: data.details?.type === 'test', outcome, nesting });
+      }
       if (nesting > 0) summary.nested += 1;
       summary[outcome === 'unloaded' ? 'fail' : outcome] += 1;
       if (outcome === 'pass') continue;
@@ -181,8 +207,32 @@ export default async function* testOutcomes(source) {
       summary = null;
     }
   }
+  if (summary && exact) {
+    try {
+      summary.executed = [];
+      for (const [file, tests] of reported) {
+        for (const [id, { parentId, name, test, outcome, nesting }] of tests) {
+          if (!test) continue;
+          const names = [name];
+          const inside = [];
+          for (let ancestorId = parentId, ancestor = tests.get(ancestorId); ancestor; ancestorId = ancestor.parentId, ancestor = tests.get(ancestorId)) {
+            names.unshift(ancestor.name);
+            if (ancestor.test) inside.push(ancestorId);
+            if (names.length > nesting + 1) break;
+          }
+          if (names.length !== nesting + 1) throw new Error('unreadable id');
+          const row = [file, name, names.join(' '), outcome, id, inside];
+          budget -= Buffer.byteLength(JSON.stringify(row)) + 1;
+          if (budget < 0) throw new Error('over budget');
+          summary.executed.push(row);
+        }
+      }
+    } catch {
+      summary = null;
+    }
+  }
   try {
-    writeFileSync(new URL(import.meta.url).searchParams.get('report') ?? '', `${summary ? JSON.stringify(summary) : '{"broken":true}'}\n`, { flag: 'wx' });
+    writeFileSync(params.get('report') ?? '',`${summary ? JSON.stringify(summary) : '{"broken":true}'}\n`, { flag: 'wx' });
   } catch {
     // An unwritable report reads as unread; the run keeps its own result.
   }
@@ -362,18 +412,51 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
     return result;
   };
 
-  const separator = args.indexOf('--');
-  if (separator < 1 || separator === args.length - 1 || args[separator + 1] === '') {
-    output.error('usage: node scripts/run-log.mjs <label words> -- <command> [args...]');
+  // eslint-disable-next-line no-control-regex -- receipt labels and exact titles must reject every control character.
+  const unprintable = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+  const exactTitles = [];
+  let rest = args;
+  while (rest[0] === '--exact-test') {
+    const title = rest[1];
+    let problem;
+    if (title === undefined || title === '--') problem = '--exact-test needs a title';
+    else if (!title.trim()) problem = '--exact-test title must be nonblank';
+    else if (unprintable.test(title)) problem = '--exact-test title must not contain control characters or line separators';
+    else if (exactTitles.includes(title)) problem = `--exact-test title "${title}" is named twice`;
+    if (problem) {
+      output.error(`run-log: ${problem}`);
+      return { finished: { exitCode: 2 } };
+    }
+    exactTitles.push(/** @type {string} */ (title));
+    rest = rest.slice(2);
+  }
+  const separator = rest.indexOf('--');
+  if (separator < 1 || separator === rest.length - 1 || rest[separator + 1] === '') {
+    output.error('usage: node scripts/run-log.mjs [--exact-test <title>]... <label words> -- <command> [args...]');
     return { finished: { exitCode: 2 } };
   }
-  const label = args.slice(0, separator).join(' ');
-  // eslint-disable-next-line no-control-regex -- receipt labels must reject every control character.
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(label)) {
+  if (rest.slice(0, separator).some((word) => word === '--exact-test' || word.startsWith('--exact-test='))) {
+    output.error('run-log: --exact-test goes before the label as `--exact-test <title>`');
+    return { finished: { exitCode: 2 } };
+  }
+  const label = rest.slice(0, separator).join(' ');
+  if (unprintable.test(label)) {
     output.error('run-log: label must not contain control characters or line separators');
     return { finished: { exitCode: 2 } };
   }
-  const command = args.slice(separator + 1);
+  let command = rest.slice(separator + 1);
+  const nodeName = platform === 'win32' ? /^node(\.exe)?$/i.test(win32.basename(command[0])) : basename(command[0]) === 'node';
+  const nodeTest = (nodeName || command[0] === process.execPath) && command[1] === '--test' &&
+    !choosesOwnReporting(command, env.NODE_OPTIONS ?? '');
+  if (exactTitles.length) {
+    // Without the injected reporter no executed test can be counted, so the selection could never be checked.
+    if (!nodeTest) {
+      output.error('run-log: --exact-test needs a plain node --test command that does not choose its own reporter or isolation');
+      return { finished: { exitCode: 2 } };
+    }
+    const escaped = exactTitles.map((title) => title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    command = [command[0], '--test', `--test-name-pattern=^(?:${escaped.join('|')})$`, ...command.slice(2)];
+  }
   const rerunReason = env.RUN_LOG_RERUN_REASON ?? null;
   if (rerunReason !== null && !rerunReason.trim()) {
     output.error('run-log: RUN_LOG_RERUN_REASON must be nonblank when supplied');
@@ -414,16 +497,15 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
   }
   const commandEnv = folder ? runFolderEnv(env, folder, tempMode === 'strict') : env;
   let reportFolder;
-  const nodeName = platform === 'win32' ? /^node(\.exe)?$/i.test(win32.basename(command[0])) : basename(command[0]) === 'node';
-  if (folder && (nodeName || command[0] === process.execPath) && command[1] === '--test' &&
-      !choosesOwnReporting(command, env.NODE_OPTIONS ?? '')) {
+  if (folder && nodeTest) {
     // Distinct 64-bit Windows file IDs can round to the same Number.
     const { dev, ino } = lstatSync(folder, { bigint: true });
     reportFolder = { path: folder, dev, ino };
-    fileArgs.unshift('--test-reporter=spec', '--test-reporter-destination=stdout', `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}`,
+    fileArgs.unshift('--test-reporter=spec', '--test-reporter-destination=stdout',
+      `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}${exactTitles.length ? '&exact=1' : ''}`,
       '--test-reporter-destination=stdout');
   }
-  return { run, env, cwd, platform, now, hrtime, output, label, command, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
+  return { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
 }
 
 // Removes the run folder `prepare` made, if any; writes nothing.
@@ -470,8 +552,9 @@ function readReport({ path: folder, dev, ino }) {
 // Percent-encoded JSON with `" , : [ ]` kept readable: no backslash, whitespace or brace to scan or decode on paste.
 const encodeTestsField = (summary) => encodeURIComponent(JSON.stringify(summary)).replace(/%(22|2C|3A|5B|5D)/g, (sequence) => decodeURIComponent(sequence));
 
-// The `tests=` value and the reasons to write for a read report, or `{ cause }` when the outcomes stay unread.
-function recordedOutcomes(read, result, cwd) {
+// The `tests=` value and the reasons to write for a read report, with the `executed` rows of an exact report taken off
+// the outcomes and their files written as notPassed files are; or `{ cause }` when the outcomes stay unread.
+function recordedOutcomes(read, result, cwd, exact) {
   if (result.error || result.status === null) return { cause: 'the command ended without an exit code' };
   if (read.cause) return read;
   let summary;
@@ -481,13 +564,50 @@ function recordedOutcomes(read, result, cwd) {
     return { cause: 'the report is not JSON' };
   }
   if (summary?.broken === true) return { cause: 'the reporter could not summarise the run' };
+  let executed;
+  if (exact && summary !== null && typeof summary === 'object' && !Array.isArray(summary)) {
+    ({ executed, ...summary } = summary);
+    if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) && row.length === 6 &&
+        row.slice(0, 3).every((value) => typeof value === 'string') && ['pass', 'skip', 'todo', 'cancelled', 'fail'].includes(row[3]) &&
+        Number.isSafeInteger(row[4]) && Array.isArray(row[5]) && row[5].every(Number.isSafeInteger))) {
+      return { cause: 'an executed test row has the wrong shape' };
+    }
+  }
   const problem = outcomeSummaryProblem(summary, 6);
   if (problem) return { cause: problem };
   const written = (file) => relative(cwd, resolve(cwd, file)).split(sep).join('/');
   const notPassed = summary.notPassed.map(([file, name, nesting, outcome]) => [written(file), outcome === 'unloaded' ? written(file) : name, nesting, outcome]);
   const field = `\`${encodeTestsField({ ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, summary[key]])), notPassed })}\``;
   if (Buffer.byteLength(field) > 8192) return { cause: 'the recorded outcomes are over 8192 bytes' };
-  return { field, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null };
+  return { field, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null,
+    executed: executed?.map(([file, ...row]) => [written(file), ...row]) };
+}
+
+// What makes an exact run's selection fail: a title matching no executed test or more than one, a test two titles
+// match, a matched test that was skipped or todo, an executed test no title names and that ran inside no matched test,
+// or outcomes that could not be read.
+function exactSelectionProblems(titles, executed) {
+  if (!executed) return ['the test outcomes are unread'];
+  const problems = [];
+  const named = new Set();
+  const titlesOf = new Map();
+  for (const title of titles) {
+    const matches = executed.filter(([, name, fullName]) => name === title || fullName === title);
+    matches.forEach((row) => {
+      named.add(row);
+      titlesOf.set(row, [...(titlesOf.get(row) ?? []), title]);
+    });
+    if (!matches.length) problems.push(`"${title}" matched no executed test`);
+    if (matches.length > 1) problems.push(`"${title}" matched ${matches.length} executed tests (${matches.map(([file]) => file).join(', ')})`);
+    for (const [file, , , outcome] of matches) if (outcome === 'skip' || outcome === 'todo') problems.push(`"${title}" was ${outcome} in ${file}`);
+  }
+  for (const [row, names] of titlesOf) if (names.length > 1) problems.push(`${names.map((title) => `"${title}"`).join(' and ')} name the same test in ${row[0]}`);
+  const matchedIds = new Set([...named].map(([file, , , , id]) => `${file}\0${id}`));
+  for (const row of executed) {
+    const [file, , fullName, , , inside] = row;
+    if (!named.has(row) && !inside.some((id) => matchedIds.has(`${file}\0${id}`))) problems.push(`"${fullName}" in ${file} ran but no title names it`);
+  }
+  return problems;
 }
 
 // Appends `text` to the log, writing every byte, only into a single-link regular log inside the checkout's own real worklog
@@ -536,7 +656,7 @@ function appendContained(logFile, text) {
 
 // Runs the command, clears its run folder and appends the receipt; returns `{ exitCode, signal }`.
 function launch(prepared) {
-  const { run, env, cwd, platform, now, hrtime, output, label, command, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv } = prepared;
+  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv } = prepared;
   const started = now().toISOString();
   const startedTick = hrtime();
   const result = run(file, fileArgs, { stdio: 'inherit', shell: false, env: commandEnv });
@@ -568,8 +688,18 @@ function launch(prepared) {
       outcome = 'exit 1';
     }
   }
-  const outcomes = read ? recordedOutcomes(read, result, cwd) : {};
+  const exact = exactTitles.length > 0;
+  const outcomes = read ? recordedOutcomes(read, result, cwd, exact) : {};
   if (outcomes.cause) output.error(`run-log: test outcomes unread: ${outcomes.cause}`);
+  const selectionProblems = exact ? exactSelectionProblems(exactTitles, outcomes.executed) : [];
+  if (selectionProblems.length) {
+    output.error(`run-log: exact test selection failed: ${selectionProblems.join('; ')}`);
+    // As with a kept temporary folder, the receipt records the failure run-log returns.
+    if (exitCode === 0) {
+      exitCode = 1;
+      outcome = 'exit 1';
+    }
+  }
   const state = renderState(before, snapshot(run, env));
   const recordedCommand = escapeReceiptField(command);
   const recordedReason = escapeReceiptField(rerunReason);

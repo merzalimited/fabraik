@@ -247,7 +247,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "75ee2e83b11a1bcb6dcb1cedbb91726d6ecf6b9138a799299155603c2980ef19"
+      "sha256": "eb01d0fa064ebf4fc1f3dd31120999097177b28afb8589403a435fb5adf28591"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -355,7 +355,7 @@
     },
     {
       "path": ".agents/skills/resume/references/tester.md",
-      "sha256": "f16b425d8d2a01f41564835ff5fd1b8e4114f226c0a1db713209140858ae581c"
+      "sha256": "c3f8ff586a1cad42847c504e1bf4d700dee26b4192538b59d9e65ef95db197ed"
     },
     {
       "path": ".agents/skills/resume/references/visual.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "864c14bb273dc5c85eee9cda4b943f02845d312df7fd62f8658302fbb2e3f797"
+      "sha256": "e732e9e7c46e4a2cc101e31d1db7b41501ea2d1efa37d0adc8f551e8d3bb10e2"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -419,7 +419,7 @@
     },
     {
       "path": ".agents/templates/builder-handoff.md",
-      "sha256": "1e69f69fac8e4452788fcd445cef5fb02e0f9089e215913528b6f5682ee4c178"
+      "sha256": "6b41865f63d91233054085c419e73e967556a7bdeee5e0db465046afc6ec7612"
     },
     {
       "path": ".agents/templates/planner-handoff.md",
@@ -631,7 +631,7 @@
     },
     {
       "path": ".claude/agents/tester.md",
-      "sha256": "805b74e919e72dc3fec11bfeb32d337b02eeaa9e991fdb17837e1051ab469fb9"
+      "sha256": "8c559ac4f73822b698f981782f8fb2970402bd195fc9167c542cbfe7cbf161fb"
     },
     {
       "path": ".claude/hooks/.gitattributes",
@@ -875,7 +875,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "75ee2e83b11a1bcb6dcb1cedbb91726d6ecf6b9138a799299155603c2980ef19"
+      "sha256": "eb01d0fa064ebf4fc1f3dd31120999097177b28afb8589403a435fb5adf28591"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/tester.md",
-      "sha256": "f16b425d8d2a01f41564835ff5fd1b8e4114f226c0a1db713209140858ae581c"
+      "sha256": "c3f8ff586a1cad42847c504e1bf4d700dee26b4192538b59d9e65ef95db197ed"
     },
     {
       "path": ".claude/skills/resume/references/visual.md",
@@ -1007,7 +1007,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "864c14bb273dc5c85eee9cda4b943f02845d312df7fd62f8658302fbb2e3f797"
+      "sha256": "e732e9e7c46e4a2cc101e31d1db7b41501ea2d1efa37d0adc8f551e8d3bb10e2"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1087,7 +1087,7 @@
     },
     {
       "path": ".codex/agents/tester.toml",
-      "sha256": "5f2bd7a2b252324c234a492da99fdd08ffd73fe51cc6e671de26681279a960df"
+      "sha256": "3466c34fbc76718c64ae6db9ffc1dfdd229a4205f2217347d80675412fa27bf6"
     },
     {
       "path": ".codex/hooks.json",
@@ -1337,7 +1337,7 @@
     },
     {
       "path": "scripts/job-evidence.mjs",
-      "sha256": "54782eb61de496794414d721baaf17f45b17558061806854070a10fabf65419a"
+      "sha256": "44c6e1324f7e58b7f8a0212daaa30200fe6f5936c23d6dfbd706006772d354e0"
     },
     {
       "path": "scripts/lib/child-dispatch-archive.mjs",
@@ -1353,11 +1353,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "4794e9616a46349723c137ed6199f392b9b78aad17ad85d750f50e3ddf188ec4"
+      "sha256": "b62e194442f6fe795cadd3adbbe0e4fb972c8d60778ddbc8985520e371306a64"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "216c6278b2359cbc87bead56d7b122fd74c356e21de0ae73750d5f4a7c891e7d"
+      "sha256": "090d13c867ea2fd0a344846c8040025cdceaec7a183abced03602825d526b2e9"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1717,7 +1717,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "a8b1d35a59900f828449496a9a85beceb9e627d2dbf8f92cf3108d88ddcf288f"
+      "sha256": "728a6a35d6bcd1c0c60def80ce5238dcf5f3fc39b00a1727791de5b9890a67bc"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1843,7 +1843,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "b67a4674b06ad2b9989b8a1083737f26730634c9c1d8aa04d44febd443f0b04a"
+      "sha256": "b182e4c6f07d4812065170cee7660ab0a6d489ebfb562fe8621014418d9bd8a1"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

@@ -93,10 +93,7 @@ receipts for the supplied checks and no unresolved current-state failure in the 
 checks still follow their own gates. Exit 3 means evidence is owed. Run each owed check with
 `node scripts/run-log.mjs <label> -- <command> <args>`, settle each reported failure under the strategy, then rerun
 the reader. Drop carry or invalidation for a fresh receipt that settles the check. For exit 2, correct the reported
-input or read failure and rerun the reader. Rerun tester reuse comparisons on a moved head. Exit 0 confirms reuse.
-If exit 1 shows tracked files differ, log fresh mutations before push and pass `--tester-recovery` with the
-comparison line and each fresh baseline, break and restore line. Diagnose other nonzero results and rerun the
-comparison.
+input or read failure and rerun the reader.
 
 Use the applicable carry form with the actual IDs and path set. `from` names the receipt head and `to` the current head.
 

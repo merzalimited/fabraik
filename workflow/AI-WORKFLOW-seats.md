@@ -26,7 +26,7 @@ every other edit to a builder seat, settles reviews and delivers.
 | `builder-lite` | Builds a mechanical slice that strong checks verify and that leaves no judgment | Yes | `final on-disk state = ...` |
 | `builder` | Builds one bounded slice whose plan leaves no consequential judgment | Yes | `final on-disk state = ...` |
 | `builder-max` | The builder charter at higher capability, chosen first where uncertainty or the cost of a defect warrants it | Yes | `final on-disk state = ...` |
-| `tester` | After a slice adds or changes tests, breaks each new behaviour on purpose in an isolated clone under the job's ignored worklog and reports every break its tests left green | Its private clone and test-run temporary files | No set line |
+| `tester` | Where a slice changes a protected invariant or a test's discrimination is in doubt, breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and reports every break its tests left green | Its private clone and test-run temporary files | No set line |
 | `reviewer` | Challenges the final diff and traces a material failure path through callers and tests | No | `review delivered in full` |
 | `reviewer-supplemental` | Applies the same charter independently and picks its own failure path | No | `review delivered in full` |
 | `security-reviewer` | Reviews a change that widens a surface the `security review` row of the Surfaces table names | No | `security review delivered in full` |

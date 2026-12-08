@@ -5,9 +5,12 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 ## 5. Build: the tester
 
-- A job changes code unless every file it changes is documentation. Once a slice that adds or changes tests is
-  committed, dispatch the `tester` seat naming the job worktree, the job branch, the slice's commit, each behaviour the
-  slice added or changed, and the exact focused test command and test count its handoff named.
+- A job changes code unless every file it changes is documentation. Once a slice is committed whose claim changes a
+  protected invariant, as the repository's testing strategy defines one, or whose test's discrimination is genuinely in
+  doubt, dispatch the `tester` seat naming the job worktree, the job branch, the slice's commit, each behaviour to
+  break, and the exact focused test command and test count its handoff named. Any other bug fix or feature takes no
+  tester run: its red-before-green, the same focused test failing for the claimed reason before the change and
+  passing after it, and the fresh review are its proof.
 - Create a private clone folder in the job's ignored .claude/worklog/. Make the private temporary folder on disk
   outside Git checkouts and the system temporary folder with `mkdir -p "$HOME/.cache"` then
   `mktemp -d "$HOME/.cache/fabraik-tester.XXXXXXXX"`; on Linux confirm with `findmnt -T "$HOME/.cache"` that it is
@@ -23,10 +26,5 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   any break`, or missing from the report, is settled by the session before review and never counts as `red`. A tester
   that cannot be dispatched, or returns no report, leaves every behaviour missing from the report. No tester run counts
   as a review round.
-- Mark a behaviour `reusable` in the dispatch only where the repository's testing strategy lets a tester run discharge
-  that behaviour's required mutation, and only on the plan's last slice to change any file; dispatch every other
-  behaviour unmarked, and name as each reusable behaviour's break the plausible mutation the plan records for its
-  claim. For each reusable behaviour reported `red`, save its receipt lines in the worklog word for word. Before review
-  the session executes and logs every required mutation that strategy does not let a tester run discharge, and before
-  delivery, when the head moved, it checks again as that strategy says each claim that relied on a tester run. The
-  tester replaces no other evidence that strategy requires.
+- A tester run is evidence beside the session's own and discharges no mutation the repository's testing strategy
+  requires. A repair to a test or its oracle never weakens an assertion that protects a protected invariant.

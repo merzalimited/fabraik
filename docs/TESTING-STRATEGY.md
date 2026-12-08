@@ -36,14 +36,16 @@ document is the one authority for the fail-loud invocation rule.
    failure fails loudly and is diagnosed first as a possible test-oracle defect (wording, timing,
    stale fixture) before it is treated as an implementation defect; an unavailable observation is unavailable
    evidence, never a pass. Before fresh review, log each new or strengthened test's focused evidence through
-   `node scripts/run-log.mjs`. Use the runner's native exact selection for one or several explicitly named tests
-   that support one coherent claim; grouping is optional. Record the intended full test identities, including
-   their files, in the handoff before the run. Report each intended test’s actual result and the executed count
-   against that list; for a receipt the coordinator checks, its `tests=` counts report the executed set. For name patterns, anchor each whole title at both ends, `^<full title>$`, escaping
-   regular-expression characters and combining exact alternatives where needed. Inspect actual execution and each
-   result against the intended selection: zero, missing, skipped, or unintended tests make the evidence incomplete
-   and fail verification. Whether a `strict-tdd` red run that selected unintended tests still shows its red came
-   first is a question for the chronology audit in `resume`, never a discrimination proof. Keep individual
+   `node scripts/run-log.mjs`. Record the intended full test identities, including their files, in the handoff
+   before the run. Select `node --test` tests with
+   `node scripts/run-log.mjs --exact-test "<title>" <label> -- node --test <files>`, one `--exact-test` for each named
+   test that supports one coherent claim, where `<title>` is the test's own name or its suite names and its name joined
+   by spaces. A named test covers the `t.test()` subtests it runs, so name the parent test to run them. Run-log escapes
+   each title and exits non-zero when a named test matched nothing, matched more than once, or was skipped or marked
+   todo, when two titles named the same test, or when an unnamed test ran. Select another runner's tests with its native exact
+   selector and check the selection yourself: zero, missing, skipped, or unintended tests make the evidence incomplete
+   and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that selected
+   unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a discrimination proof. Keep individual
    diagnostic runs where needed. Grouped evidence follows the per-claim red-then-green cycle in `strict-tdd`: use
    the smallest focused set of cases needed to expose one coherent claim, which may contain related material
    behaviours or cases, as the `tdd` skill defines. Invoke fail-loud scripts directly: their own exit status is
@@ -131,25 +133,15 @@ Within one claim, a list of inputs the code handles the same way stays one behav
 one mutation. A spelling an accident-catcher does not read, which the first standing security guarantee in
 `AGENTS.md` calls a known limit, is no protected invariant and takes no such mutation.
 
-A `tester` run discharges an ordinary behaviour's required mutation in the orchestrator's place only when all of these
-hold. The dispatch marked the behaviour `reusable` and the tester reported it `red`. Its baseline, break and restore
-receipts, saved in the worklog word for word, select the claim's focused test and pass the three-receipt check of the `tdd` skill's "Receipts".
-The break the tester reported is the plausible mutation the plan records for the claim, so the proof is the one the
-orchestrator's own run of that mutation would give. The tester ran as a seat the session dispatched, on the session's
-own machine and environment, so the runtime the session knows is the one the tester used. A reuse check run with no path
-argument at the head the review covers, `node scripts/run-log.mjs tester reuse -- git diff --quiet <tester head> HEAD`,
-where `<tester head>` is those receipts' `head=`, reads `exit 0` and `tree=clean`, so every tracked file, the lockfile
-included, is as the tester ran it. Any later change to a tracked file fails that check. The check cannot see the runtime
-or the installed dependencies, so a change the session knows of after the tester run, such as another Node version, a
-reinstall or an edit under `node_modules`, voids the reuse as it voids a receipt under section 6, at the same head as at
-another; the orchestrator then executes and logs that mutation itself. The reuse check is never carried to another head:
-when the head moves after review, it runs again at the head to be delivered and each mutation whose check then fails is
-executed and logged before delivery, while a head the final rebase left unchanged keeps it. An exit-1 comparison
-means tracked files differ. Execute and log each owed mutation, then pass
-`--tester-recovery '{"comparison":12,"mutations":[[13,14,15]]}'` when reading and rendering the settled evidence.
-Replace these example line numbers with the comparison and each fresh baseline, break and restore receipt. Keep the
-comparison in the log. Diagnose any other nonzero result and rerun the comparison before settling reuse.
-A protected invariant's adversarial convergence mutation is never discharged by a tester run. The reviewer refuses as an unexecuted mutation a reused tester mutation that lacks a passing reuse check at the reviewed head, or whose break is not the plausible mutation the plan records.
+Independent break-and-restore proofs by the `tester` seat are required only where a claim changes a protected invariant:
+one the subject floor above names, or one on a surface the `security review`, `sign-off` or `hard to undo` row of the
+Surfaces table in `AGENTS.md` names. A claim whose test's discrimination is genuinely in doubt takes one as well. A
+tester run is evidence beside the orchestrator's own and discharges no mutation the `tdd` skill requires; a protected
+invariant keeps its adversarial convergence mutation. Any other bug fix or feature takes no tester run: its
+red-before-green, the same focused test failing for the claimed reason before the change and passing after it, and the
+fresh review of the final tree are its discrimination proof, and without qualifying red the `tdd` skill's executed
+wrong-behaviour check applies. A repair to a test or its oracle never weakens an assertion that protects a protected
+invariant.
 
 The architect fixes the observer, independent expectations and acceptance examples before implementation, then
 proposes the mode per claim; the orchestrator validates the proposal and applies the subject floor.
@@ -268,12 +260,11 @@ Node version after the receipt was written is a known invalidation and runs it a
 
 Inside a Claude Code job worktree, a focused run names its test file through a quoted pattern when the file's path
 contains the letters `git`:
-`node scripts/run-log.mjs <label> -- node --test --test-name-pattern="^<full title>$" "scripts/lib/unsafe-g*.test.mjs"`,
-where `node --test` expands the pattern itself and the title is written with its regular-expression characters, such as
-parentheses, escaped. Claude Code's worktree check can read those letters in the plain path
-`scripts/lib/unsafe-git.test.mjs` and refuse the command as git it cannot verify; `CLAUDE.md` owns that rule. The pattern matches the intended file and no other, and the reported test count is checked as
-for any focused run. The test-output hook runs that command as one plain command, so a focused run adds no pipe or
-redirect of its own.
+`node scripts/run-log.mjs --exact-test "<title>" <label> -- node --test "scripts/lib/unsafe-g*.test.mjs"`,
+where `node --test` expands the pattern itself. Claude Code's worktree check can read those letters in the plain path
+`scripts/lib/unsafe-git.test.mjs` and refuse the command as git it cannot verify; `CLAUDE.md` owns that rule. The
+pattern matches the intended file and no other, and run-log checks the tests it selects as for any exact run. The
+test-output hook runs that command as one plain command, so a focused run adds no pipe or redirect of its own.
 
 On the selected native Windows runner, continuous integration runs the five installed samples and real Git-hook observer
 through `installed_windows`, unless the base is `main` and every changed path is on the skip list, plus, in the same job, the test files

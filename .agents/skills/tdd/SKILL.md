@@ -98,9 +98,8 @@ invariant, including trust, security, privacy and honesty, and any invariant a l
 explicit adversarial convergence mutation; qualifying ordinary red never replaces it. The local strategy's text-only
 route and `preservation` keep their own evidence. Builders never perform mutation/revert cycles. Before it dispatches
 the fresh review, the orchestrator executes and logs every required mutation, its red run and its restored green run
-each selecting that claim's focused test; a claim without those logged runs is not ready for review. Where the local
-strategy lets a tester run discharge an ordinary behaviour's mutation, as `resume`'s `references/tester.md` says, that
-run stands in for the orchestrator's; a protected invariant's mutation is never discharged that way.
+each selecting that claim's focused test; a claim without those logged runs is not ready for review. A `tester` run,
+where the local strategy calls for one, is evidence beside these runs and never discharges them.
 
 For every claim, the plan or pull request body records the observer, independent oracle, plausible mutation, selected
 discrimination route and focused evidence; for `preservation`, the plausible mutation is `not-applicable` and the

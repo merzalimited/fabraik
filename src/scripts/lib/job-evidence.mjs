@@ -38,7 +38,7 @@ export const CODEX_NATIVE_CAVEAT =
 export const JOB_EVIDENCE_USAGE =
   'usage: node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
   "                                     (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]\n" +
-  "                                     [--publish-receipt <line> ...] [--tester-recovery '<JSON>'] [--release-check '<JSON>']\n" +
+  "                                     [--publish-receipt <line> ...] [--release-check '<JSON>']\n" +
   '                                     [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]\n' +
   '                                     [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]\n' +
   '                                     [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]\n' +
@@ -65,7 +65,6 @@ class InputError extends Error {}
  *   { kind: 'commit-on-top', from: string, to: string, changedPaths: string[] } |
  *   { kind: 'rebase-then-commit', from: string, to: string, via: string, changedPaths: string[] }} Carry */
 /** @typedef {{ argv: string[], invalidated?: true, carry?: Carry }} Check */
-/** @typedef {{ comparison: number, mutations: number[][] }} TesterRecovery */
 /** @typedef {{ receipt: number, drift: string }} ReleaseCheck */
 /** @typedef {{ argv: string[], command: string, status: 'reusable' | 'owed', reason: string, receipt: ReceiptEntry | null, carriedFrom: string | null, changedPaths: string[], failed: boolean }} CheckResult */
 /** @typedef {{ from: string, to: string, changedPaths: string[], receipts: string[] }} CarriedGroup */
@@ -187,24 +186,6 @@ function isLineNumber(value) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-/** @param {string | undefined} raw @returns {TesterRecovery | null} */
-function parseTesterRecovery(raw) {
-  if (raw === undefined) return null;
-  /** @type {unknown} */
-  let record;
-  try {
-    record = JSON.parse(raw);
-  } catch {
-    throw new InputError('--tester-recovery is not valid JSON');
-  }
-  if (!isRecord(record) || Object.keys(record).length !== 2 || !isLineNumber(record.comparison) ||
-      !Array.isArray(record.mutations) || !record.mutations.every((triplet) =>
-        Array.isArray(triplet) && triplet.length === 3 && triplet.every(isLineNumber))) {
-    throw new InputError('--tester-recovery requires a comparison line and mutation triplets of positive line numbers');
-  }
-  return { comparison: record.comparison, mutations: record.mutations };
-}
-
 /** @param {string | undefined} raw @returns {ReleaseCheck | null} */
 function parseReleaseCheck(raw) {
   if (raw === undefined) return null;
@@ -229,13 +210,6 @@ function startingFingerprint(receipt) {
   return diff && diff[1] !== diff[2] ? diff[1] : null;
 }
 
-/** @param {ReceiptEntry} receipt */
-function isTesterReuse(receipt) {
-  const [git, diff, quiet, testerHead, target] = receipt.command;
-  return receipt.label === 'tester reuse' && receipt.command.length === 5 &&
-    git === 'git' && diff === 'diff' && quiet === '--quiet' && isCommitId(testerHead) && target === 'HEAD';
-}
-
 // Only the release-update check (exit 1 or 4) can be declared accepted; any other failed command, or a check aimed at another directory, stays unresolved.
 /** @param {ReceiptEntry} receipt @param {(dir: string) => boolean} isRepositoryRoot */
 function isReleaseCheckReceipt(receipt, isRepositoryRoot) {
@@ -247,47 +221,12 @@ function isReleaseCheckReceipt(receipt, isRepositoryRoot) {
 }
 
 /**
- * The claim table supplies which mutations are owed. Each triplet must bind three independent runs after the
- * exact failed comparison and prove the mutation was already present when the red run began.
- * @param {ReceiptEntry[]} receipts
- * @param {ReceiptEntry} comparison
- * @param {number[][]} mutations
- */
-function hasTesterMutationProof(receipts, comparison, mutations) {
-  if (mutations.length === 0) return false;
-  const byLine = new Map(receipts.map((receipt) => [receipt.line, receipt]));
-  const used = new Set();
-  return mutations.every((triplet) => {
-    let last = comparison;
-    const [baseline, red, restored] = triplet.map((line) => byLine.get(line));
-    if (!baseline || !red || !restored) return false;
-    const command = JSON.stringify(baseline.command);
-    for (const receipt of [baseline, red, restored]) {
-      const started = Date.parse(receipt.raw.slice(2, 26));
-      if (used.has(receipt.line) || receipt.line <= last.line ||
-          !(Date.parse(last.completed) <= started && started <= Date.parse(receipt.completed)) ||
-          receipt.scope !== 'root' || receipt.head !== comparison.head || JSON.stringify(receipt.command) !== command) {
-        return false;
-      }
-      used.add(receipt.line);
-      last = receipt;
-    }
-    const before = startingFingerprint(baseline);
-    const changed = startingFingerprint(red);
-    return baseline.outcome === 'exit 0' && red.outcome === 'exit 1' && restored.outcome === 'exit 0' &&
-      before !== null && changed !== null && changed !== 'none' && changed !== before &&
-      startingFingerprint(restored) === before;
-  });
-}
-
-/**
  * Evaluates the repository-selected checks and summarizes other logged receipts for the current Git state.
  * @param {{
  *   receipts: ReceiptEntry[],
  *   state: { head: string, status: string, diff: string },
  *   requiredChecks: Check[],
  *   allowDirty: boolean,
- *   testerRecovery?: TesterRecovery | null,
  *   releaseCheck?: (ReleaseCheck & { isRepositoryRoot: (dir: string) => boolean }) | null,
  *   verifyCarry: (carry: Carry) => string | null,
  *   worklogAbsent?: boolean,
@@ -298,7 +237,6 @@ export function evaluateChecks({
   state,
   requiredChecks,
   allowDirty,
-  testerRecovery = null,
   releaseCheck = null,
   verifyCarry,
   worklogAbsent = false,
@@ -359,7 +297,6 @@ export function evaluateChecks({
         ? reusable(`exact clean-head receipt on ${shortHead(state.head)}`)
         : owed(`new head ${shortHead(state.head)} requires rerun or carry proof (latest receipt ran on ${shortHead(latest.head)})`);
     }
-    if (isTesterReuse(latest)) return owed('tester reuse must be checked on the current head');
     if (carry.from !== latest.head || carry.to !== state.head) {
       return owed('carry does not bind the latest receipt to the current head');
     }
@@ -379,11 +316,6 @@ export function evaluateChecks({
   });
 
   const other = [...latestOther.values()];
-  const recovered = isClean && testerRecovery
-    ? other.find((receipt) => receipt.line === testerRecovery.comparison &&
-        receipt.outcome === 'exit 1' && isTesterReuse(receipt) &&
-        hasTesterMutationProof(receipts, receipt, testerRecovery.mutations))
-    : undefined;
   const releaseAccepted = isClean && releaseCheck
     ? other.find((receipt) => receipt.line === releaseCheck.receipt &&
         isReleaseCheckReceipt(receipt, releaseCheck.isRepositoryRoot)) ?? null
@@ -400,7 +332,7 @@ export function evaluateChecks({
     checks,
     owed: checks.filter((c) => c.status === 'owed'),
     otherPassed: other.filter((receipt) => receipt.outcome === 'exit 0'),
-    otherFailed: other.filter((receipt) => receipt !== recovered && receipt !== releaseAccepted && receipt.outcome !== 'exit 0'),
+    otherFailed: other.filter((receipt) => receipt !== releaseAccepted && receipt.outcome !== 'exit 0'),
     releaseAccepted,
     carried,
   };
@@ -1367,7 +1299,6 @@ function parseCliArgs(args) {
         render: { type: 'boolean', default: false },
         'render-evidence': { type: 'boolean', default: false },
         'publish-receipt': { type: 'string', multiple: true, default: [] },
-        'tester-recovery': { type: 'string' },
         'release-check': { type: 'string' },
         'allow-dirty': { type: 'boolean', default: false },
         tier: { type: 'string', default: 'code' },
@@ -1427,7 +1358,6 @@ function parseCliArgs(args) {
     render: values.render,
     renderEvidence: values['render-evidence'],
     publishLines,
-    testerRecovery: parseTesterRecovery(values['tester-recovery']),
     releaseCheck: parseReleaseCheck(values['release-check']),
     allowDirty: values['allow-dirty'],
     tier: /** @type {'document' | 'code' | 'sign-off'} */ (values.tier),
@@ -1516,7 +1446,6 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       requiredChecks: opts.checks,
       allowDirty: opts.allowDirty,
       worklogAbsent,
-      testerRecovery: opts.testerRecovery,
       releaseCheck: opts.releaseCheck && {
         ...opts.releaseCheck,
         isRepositoryRoot: (dir) => {
