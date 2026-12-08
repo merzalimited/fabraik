@@ -4,16 +4,19 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gitEnvironment, regionText, MANIFEST_PATH } from './factory-sync.mjs';
 import { parseReleaseAsset, requireReleaseRepository, validReleaseTag, REQUIRABLE_SETTINGS } from './fabraik-release.mjs';
+import { readBlobs } from './workflow-pin.mjs';
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const DECISIONS_HEADING = '## You must decide';
 const DECLARATION = /^Required settings: `(.*)`$/;
 const HEADING = /^#{1,6}(?: |$)/;
+// The per-object bound; readBlobs reads any one blob whole, so sizes are checked first.
+const MAX_OBJECT = 64 * 1024 * 1024;
 
 // --no-replace-objects keeps refs/replace/* from substituting any object the pinned commit names.
-/** @param {string} root @param {string[]} args */
-function git(root, args) {
-  const run = spawnSync('git', ['--no-replace-objects', '-C', root, ...args], { env: gitEnvironment(), maxBuffer: 64 * 1024 * 1024 });
+/** @param {string} root @param {string[]} args @param {Buffer} [input] */
+function git(root, args, input) {
+  const run = spawnSync('git', ['--no-replace-objects', '-C', root, ...args], { env: gitEnvironment(), input, maxBuffer: 64 * 1024 * 1024 });
   if (run.status !== 0) throw new Error(`git ${args[0]} failed (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? run.stderr.toString().trim()})`);
   return run.stdout;
 }
@@ -29,6 +32,37 @@ function treeOf(root, revision) {
     tree.set(row.slice(tab + 1), { mode, kind, object });
   }
   return tree;
+}
+
+// Splits wanted, in order, into consecutive groups whose blob sizes sum to at most MAX_OBJECT, so one readBlobs call
+// holds at most that much; a blob over the bound, or not a blob, is refused before any content is read.
+// readBlobs sets GIT_NO_REPLACE_OBJECTS, so replace refs cannot substitute a batched read either.
+/** @template {{ path: string, object: string }} T @param {string} root @param {string} revision @param {T[]} wanted @returns {T[][]} */
+function groupsOf(root, revision, wanted) {
+  const objects = [...new Set(wanted.map((entry) => entry.object))];
+  const lines = git(root, ['cat-file', '--batch-check'], Buffer.from(objects.map((object) => `${object}\n`).join(''))).toString('utf8').split('\n');
+  /** @type {Map<string, number>} */
+  const sizes = new Map();
+  objects.forEach((object, index) => {
+    const path = /** @type {T} */ (wanted.find((entry) => entry.object === object)).path;
+    const size = new RegExp(`^${object} blob (\\d+)$`).exec(lines[index])?.[1];
+    if (size === undefined) throw new Error(`${path} at ${revision} is not a readable blob (${lines[index]})`);
+    if (Number(size) > MAX_OBJECT) throw new Error(`${path} at ${revision} is over the 64 MiB object limit`);
+    sizes.set(object, Number(size));
+  });
+  /** @type {T[][]} */
+  const groups = [];
+  let total = 0;
+  for (const entry of wanted) {
+    const size = /** @type {number} */ (sizes.get(entry.object));
+    if (groups.length === 0 || total + size > MAX_OBJECT) {
+      groups.push([]);
+      total = 0;
+    }
+    /** @type {T[]} */ (groups.at(-1)).push(entry);
+    total += size;
+  }
+  return groups;
 }
 
 // The bullets of the one decision section, which ends at the next heading line or the end of the notes: blank lines
@@ -88,26 +122,40 @@ export function buildReleaseAsset({ root, tag, revision }) {
   const tree = treeOf(root, revision);
   // Every path the build reads must be a regular-file blob; the mode is returned for the manifest's executable check.
   /** @param {string} path */
-  const read = (path) => {
+  const entryAt = (path) => {
     const entry = tree.get(path);
     if (!entry) throw new Error(`${path} is absent at ${revision}`);
     if (entry.kind !== 'blob' || !['100644', '100755'].includes(entry.mode)) throw new Error(`${path} at ${revision} is not a regular file`);
-    return { data: git(root, ['cat-file', 'blob', entry.object]), mode: entry.mode };
+    return { object: entry.object, mode: entry.mode };
   };
 
-  const { canonical, entries } = JSON.parse(read(MANIFEST_PATH).data.toString('utf8'));
+  const manifest = [{ path: MANIFEST_PATH, object: entryAt(MANIFEST_PATH).object }];
+  const [manifestGroup] = groupsOf(root, revision, manifest);
+  const { canonical, entries } = JSON.parse(/** @type {Buffer} */ (readBlobs(root, manifestGroup.map((e) => e.object)).get(manifest[0].object)).toString('utf8'));
   requireReleaseRepository(canonical);
-  const files = entries.map((/** @type {{ path: string, region?: string, executable?: boolean }} */ entry) => {
-    const { data, mode } = read(entry.path);
+  /** @type {{ path: string, object: string, region: boolean }[]} */
+  const wanted = entries.map((/** @type {{ path: string, region?: string, executable?: boolean }} */ entry) => {
+    const { object, mode } = entryAt(entry.path);
     const expected = entry.executable === true ? '100755' : '100644';
     if (mode !== expected) throw new Error(`${entry.path} at ${revision} has mode ${mode}, but the manifest says ${expected}`);
-    return { path: entry.path, base64: ('region' in entry ? Buffer.from(regionText(data.toString('utf8'), entry.path)) : data).toString('base64') };
+    return { path: entry.path, object, region: 'region' in entry };
   });
+  /** @type {{ path: string, base64: string }[]} */
+  const files = [];
+  for (const group of groupsOf(root, revision, wanted)) {
+    const blobs = readBlobs(root, group.map((e) => e.object));
+    for (const { path, object, region } of group) {
+      const data = /** @type {Buffer} */ (blobs.get(object));
+      files.push({ path, base64: (region ? Buffer.from(regionText(data.toString('utf8'), path)) : data).toString('base64') });
+    }
+  }
   const notesPath = `docs/releases/${tag}.md`;
   const malformed = (/** @type {string} */ cause) => new Error(`malformed release notes ${notesPath}: ${cause}`);
   let notes;
   try {
-    notes = new TextDecoder('utf-8', { fatal: true }).decode(read(notesPath).data);
+    const wantedNotes = [{ path: notesPath, object: entryAt(notesPath).object }];
+    const [group] = groupsOf(root, revision, wantedNotes);
+    notes = new TextDecoder('utf-8', { fatal: true }).decode(readBlobs(root, group.map((e) => e.object)).get(wantedNotes[0].object));
   } catch (error) {
     throw malformed(/** @type {Error} */ (error).message);
   }
