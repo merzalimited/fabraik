@@ -3460,7 +3460,9 @@ test('checks wait: a head or base matching the reviewed one only in part ends 1,
   const near = HEAD.slice(0, 7) + '0'.repeat(33);
   const nearHead = `the pull request is no longer open at ${HEAD}: OPEN at ${near}`;
   const nearBase = 'the pull request base trunk-next is not the default branch trunk';
-  for (const [identity, last] of [[identityOf({ headRefOid: near }), nearHead], [identityOf({ baseRefName: 'trunk-next' }), nearBase]]) {
+  const lastChar = HEAD.slice(0, 39) + (HEAD.at(-1) === '0' ? '1' : '0');
+  const lastCharHead = `the pull request is no longer open at ${HEAD}: OPEN at ${lastChar}`;
+  for (const [identity, last] of [[identityOf({ headRefOid: near }), nearHead], [identityOf({ headRefOid: lastChar }), lastCharHead], [identityOf({ baseRefName: 'trunk-next' }), nearBase]]) {
     const first = await checksWait([{ identity, checks: CHECKS_PASSED }]);
     assert.equal(first.status, 1, first.lines.join('\n'));
     assert.equal(first.last, last);
@@ -3470,6 +3472,15 @@ test('checks wait: a head or base matching the reviewed one only in part ends 1,
   }
   const failing = await checksWait([{ checks: CHECKS_PASSED }, { identity: [1, 'boom'], checks: CHECKS_PASSED }]);
   assert.equal(failing.status, 74, failing.lines.join('\n'));
+});
+
+test("checks wait: a GH_REPO naming only part of the origin's repository is refused before any gh call", async () => {
+  for (const GH_REPO of ['owner/rep', 'github.com/wner/repo']) {
+    const run = await checksWait([{ checks: CHECKS_PASSED }], { env: { GH_REPO } });
+    assert.equal(run.status, 1, run.lines.join('\n'));
+    assert.equal(run.last, "GH_REPO does not name the origin's repository owner/repo");
+    assert.deepEqual(run.calls, []);
+  }
 });
 
 test("checks wait: a GH_REPO naming the origin's repository in other letter case is accepted", async () => {
