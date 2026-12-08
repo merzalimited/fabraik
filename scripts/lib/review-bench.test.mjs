@@ -1226,21 +1226,23 @@ test('new behaviour: run gives the seats the patched configuration paths and the
   });
 });
 
-for (const [label, patchText] of [
-  ['does not apply', patchFor('AGENTS.md', 'text the configuration never held', 'CANDIDATE agents')],
-  ['touches a path outside the configuration paths and scripts', patchFor('src/app.txt', 'head content', 'patched content')],
-]) {
+// The outside-path patch creates a new file, which applies cleanly anywhere, so only the path rule can refuse it.
+for (const [label, patchText, cause] of /** @type {Array<[string, string, RegExp]>} */ ([
+  ['does not apply', patchFor('AGENTS.md', 'text the configuration never held', 'CANDIDATE agents'), /does not apply/],
+  ['touches a path outside the configuration paths and scripts', 'diff --git a/src/extra.txt b/src/extra.txt\nnew file mode 100644\n--- /dev/null\n+++ b/src/extra.txt\n@@ -0,0 +1 @@\n+outside\n', /touches src\/extra\.txt/],
+])) {
   test(`new behaviour: a patch that ${label} is refused naming the patch, before any spawn, and check reports it`, async () => {
     await withBenchScratch(async (scratch) => {
       const world = makeCandidateWorld(scratch, patchText, 'bad.patch');
       const fake = fakeSpawn();
-      await assert.rejects(bench.runCase(candidateRun(world, fake.spawn)), /bad\.patch/);
+      await assert.rejects(bench.runCase(candidateRun(world, fake.spawn)), (error) => error instanceof Error && /bad\.patch/.test(error.message) && cause.test(error.message));
       assert.equal(fake.calls.length, 0);
       assert.equal(existsSync(world.resultFolder('case-a')), false);
 
       const { refusals } = bench.checkCorpus({ corpus: world.corpus });
       assert.deepEqual(refusals.map((refusal) => refusal.configurationId), ['candidate']);
       assert.match(refusals[0].message, /bad\.patch/);
+      assert.match(refusals[0].message, cause);
     });
   });
 }
