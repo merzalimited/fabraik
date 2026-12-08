@@ -52,7 +52,7 @@
 // the logger removes what it made, starts no command, writes no receipt and ends by that signal. One arriving after
 // that turn and before the command starts, or while the command runs, lets the command run to its end; the logger
 // clears the folder and writes the receipt, then ends by that signal. SIGTERM keeps its default.
-// Importing the module runs nothing: `main` returns `{ exitCode, signal }`, and only the command line exits or
+// Importing the module runs nothing: `main` returns `{ exitCode, signal, check, completed }`, and only the command line exits or
 // re-raises the signal, so a caller in the same process is never killed. A signal Node ignores, such as SIGPIPE,
 // survives the re-raise, so the command line then exits with 128 plus the signal number instead.
 // A plain `node --test` command (Node named `node`, `node.exe` on Windows, or this Node's own path, then `--test`, and no
@@ -66,6 +66,7 @@
 // checkout's own real worklog folder; otherwise the receipt is written alone.
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
@@ -578,8 +579,9 @@ function recordedOutcomes(read, result, cwd, exact) {
   const written = (file) => relative(cwd, resolve(cwd, file)).split(sep).join('/');
   const notPassed = summary.notPassed.map(([file, name, nesting, outcome]) => [written(file), outcome === 'unloaded' ? written(file) : name, nesting, outcome]);
   const field = `\`${encodeTestsField({ ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, summary[key]])), notPassed })}\``;
-  if (Buffer.byteLength(field) > 8192) return { cause: 'the recorded outcomes are over 8192 bytes' };
-  return { field, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null,
+  const counts = Object.fromEntries(OUTCOME_COUNTS.filter((key) => key !== 'nested').map((key) => [key, summary[key]]));
+  if (Buffer.byteLength(field) > 8192) return { cause: 'the recorded outcomes are over 8192 bytes', counts };
+  return { field, counts, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null,
     executed: executed?.map(([file, ...row]) => [written(file), ...row]) };
 }
 
@@ -649,12 +651,13 @@ function appendContained(logFile, text) {
   try {
     closeSync(fd);
   } catch (error) {
-    if (written) /** @type {Error & { partial?: boolean }} */ (error).partial = true;
+    if (written) Object.assign(/** @type {Error} */ (error), { partial: true, whole: true });
     throw error;
   }
 }
 
-// Runs the command, clears its run folder and appends the receipt; returns `{ exitCode, signal }`.
+// Runs the command, clears its run folder and appends the receipt; returns `{ exitCode, signal, check, completed }`, the
+// content-free summary the job history records and the instant the receipt gives for its end.
 function launch(prepared) {
   const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv } = prepared;
   const started = now().toISOString();
@@ -667,15 +670,19 @@ function launch(prepared) {
   let outcome;
   let exitCode;
   let signal;
+  let commandOutcome;
   if (result.error) {
     outcome = `spawn failed (${result.error.code ?? result.error.message})`;
     exitCode = 127;
+    commandOutcome = 'spawn-failed';
   } else if (result.status === null) {
     outcome = `killed by ${result.signal}`;
     signal = result.signal;
+    commandOutcome = 'killed';
   } else {
     outcome = `exit ${result.status}`;
     exitCode = result.status;
+    commandOutcome = result.status;
   }
   const kept = /^(failed|unavailable)-/.test(cleared.state);
   if (kept || (tempMode === 'strict' && cleared.state !== 'empty' && cleared.state !== 'empty-unchecked')) {
@@ -704,6 +711,7 @@ function launch(prepared) {
   const recordedCommand = escapeReceiptField(command);
   const recordedReason = escapeReceiptField(rerunReason);
   const line = `- ${started} | ${label} | \`${recordedCommand}\` | ${outcome} | completed=${completed} | elapsedMs=${elapsedMs} | rerunReason=\`${recordedReason}\` | temp=${cleared.state} | tests=${outcomes.field ?? 'unread'} | scope=${scope} | ${state}`;
+  let receiptWritten = false;
   try {
     mkdirSync(dirname(logFile), { recursive: true });
     if (outcomes.reasons) {
@@ -717,12 +725,26 @@ function launch(prepared) {
         appendFileSync(logFile, `${line}\n`);
       }
     } else appendFileSync(logFile, `${line}\n`);
+    receiptWritten = true;
     output.log(line);
   } catch (error) {
+    // A close that failed after every byte was written left a whole receipt, which the check summary counts as written.
+    receiptWritten ||= /** @type {{ whole?: boolean }} */ (error)?.whole === true;
     output.error(`run-log: could not write receipt (${/** @type {NodeJS.ErrnoException} */ (error)?.code ?? /** @type {NodeJS.ErrnoException} */ (error)?.message ?? error})`);
     if (exitCode === 0) exitCode = 1;
   }
-  return { exitCode, signal };
+  const receiptOutcome = commandOutcome === 'killed' || commandOutcome === 'spawn-failed' ? commandOutcome : Number(/^exit (\d+)$/.exec(outcome)?.[1]);
+  const check = {
+    started,
+    elapsedMs: Math.round(elapsedMs),
+    command: commandOutcome,
+    receipt: receiptWritten ? receiptOutcome : 'not-written',
+    ...(outcomes.counts && { tests: outcomes.counts }),
+    ...(before.head && { head: before.head }),
+    ...(before.diff && { diff: before.diff }),
+    ...(receiptWritten && { evidence: createHash('sha256').update(line).digest('hex').slice(0, 16) }),
+  };
+  return { exitCode, signal, check, completed };
 }
 
 export function main(args = process.argv.slice(2), dependencies = {}) {
@@ -754,13 +776,19 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   else {
     // Imported here, not at the top, so a copy of this script without the history module (a hook's pinned copy) still runs.
     // The recorder never throws and prints its own failure line; exit codes and the receipt are unaffected.
+    // The job is the one the run started on: a command that switches branch cannot move its check record to another job.
+    const branch = git(prepared.run, ['symbolic-ref', '--quiet', 'HEAD'])?.trim() || null;
+    let history;
     try {
-      const { recordJobEvent } = await import('./lib/job-history.mjs');
-      recordJobEvent('verify', { root: prepared.root || prepared.cwd });
+      history = await import('./lib/job-history.mjs');
+      history.recordJobEvent('verify', { root: prepared.root || prepared.cwd, branch });
     } catch {
       process.stderr.write('job history: not recorded (verify): module-unavailable\n');
     }
-    ({ exitCode, signal: resultSignal } = launch(prepared));
+    const launched = launch(prepared);
+    ({ exitCode, signal: resultSignal } = launched);
+    if (history) history.recordJobEvent('check', { root: prepared.root || prepared.cwd, branch, check: launched.check }, { now: () => new Date(launched.completed) });
+    else process.stderr.write('job history: not recorded (check): module-unavailable\n');
     await new Promise((resolve) => setImmediate(resolve));
   }
   process.off('SIGINT', record);

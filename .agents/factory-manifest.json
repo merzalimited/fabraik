@@ -1629,15 +1629,15 @@
     },
     {
       "path": "scripts/lib/job-history.golden.jsonl",
-      "sha256": "3135f1ccc680adc903da2670fd1ce072134d73ec17ffd0d30ffe745e6e47b0c9"
+      "sha256": "3b0481e06220ef6c40dcaee7436f7d52edee637325a28cbb9cfd655e7b923802"
     },
     {
       "path": "scripts/lib/job-history.mjs",
-      "sha256": "2b689c3839e35f7bc01a6672f67a6872a04187b198a3657cfca10cf52bade177"
+      "sha256": "dbec2617408bff7b1a3c803c60599a3e8378d2622a5d257c72a226a484b25fd1"
     },
     {
       "path": "scripts/lib/job-history.test.mjs",
-      "sha256": "002338793aee50c812dd8d58e54f85385152ea2cfeda5d72401a120b81030b70"
+      "sha256": "7467f9bae88d2c388fa17bf2e99d9844e6e50f8f477a9157df0336b07c93fcc8"
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
@@ -1745,7 +1745,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "4842c2f554ab8c48c42c9c125918ceb3b307e754804129785a7f068c0d4c2e90"
+      "sha256": "c353f4dac7553582b2b08c06aaa97d8d90a4164055e0c4fde975b3faf498af9a"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1883,7 +1883,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "da7a5527500b1da501325958df32e3307da9fc1d1f0f3dc2061510a8b1acc22c"
+      "sha256": "c3d7a2e2566f3f18e325e24c2d65d9097d223166e62044bd3c1b00771db27634"
     },
     {
       "path": "scripts/settings.mjs",

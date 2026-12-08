@@ -1,8 +1,8 @@
 // job-history.test.mjs — the v1 job history codec and recorder: what a reader takes from a history file, what a writer
 // may emit, and where and how the recorder stores a line under the trusted state root.
 // Every expected record and line below is written out by hand from the v1 contract, never derived from the golden
-// fixture's bytes or the serializer; the fixture beside this file holds the contract's fifteen lines, eight valid and
-// seven each breaking one rule.
+// fixture's bytes or the serializer; the fixture beside this file holds the contract's seventeen lines, nine valid and
+// eight each breaking one rule.
 // Run: node --test scripts/lib/job-history.test.mjs   (or `npm run test:scripts`)
 // Price tag: one read of the golden fixture, a few temporary Git checkouts, and about 1 s for the concurrency test's
 // eight child processes, the one cost that proves appends from separate processes never interleave.
@@ -20,7 +20,7 @@ import { gitExecutable } from './posix-shell.mjs';
 const MODULE = join(dirname(fileURLToPath(import.meta.url)), 'job-history.mjs');
 const GOLDEN = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'job-history.golden.jsonl'), 'utf8');
 
-// Golden lines 1 to 8, in order.
+// Golden lines 1 to 9, in order.
 const VALID = [
   {
     schema: 1,
@@ -92,20 +92,41 @@ const VALID = [
     repository: { value: 'example-owner/example-repo', source: 'observed' },
     issue: { value: 42, source: 'declared' },
   },
+  {
+    schema: 1,
+    event: { value: 'check', source: 'observed' },
+    at: { value: '2026-01-05T10:25:00.000Z', source: 'observed' },
+    repository: { value: 'example-owner/example-repo', source: 'observed' },
+    issue: { value: 42, source: 'observed' },
+    check: {
+      value: {
+        started: '2026-01-05T10:24:58.500Z',
+        elapsedMs: 1500,
+        command: 0,
+        receipt: 1,
+        tests: { pass: 12, skip: 1, todo: 0, cancelled: 0, fail: 0 },
+        head: '0123456789abcdef0123456789abcdef01234567',
+        diff: 'none',
+        evidence: '89abcdef01234567',
+      },
+      source: 'observed',
+    },
+  },
 ];
 
-test('golden fixture parses to its eight records and seven numbered problems', () => {
+test('golden fixture parses to its nine records and eight numbered problems', () => {
   assert.equal(JOB_HISTORY_SCHEMA, 1);
   const { records, problems } = parseJobHistory(GOLDEN);
   assert.deepEqual(records, VALID);
   assert.deepEqual(problems, [
-    { line: 9, kind: 'malformed' },
-    { line: 10, kind: 'unsupported-schema' },
-    { line: 11, kind: 'invalid' },
+    { line: 10, kind: 'malformed' },
+    { line: 11, kind: 'unsupported-schema' },
     { line: 12, kind: 'invalid' },
-    { line: 13, kind: 'noncanonical' },
-    { line: 14, kind: 'oversize' },
-    { line: 15, kind: 'unterminated' },
+    { line: 13, kind: 'invalid' },
+    { line: 14, kind: 'invalid' },
+    { line: 15, kind: 'noncanonical' },
+    { line: 16, kind: 'oversize' },
+    { line: 17, kind: 'unterminated' },
   ]);
 });
 
@@ -170,6 +191,84 @@ test('serializer and reader refuse a timestamp that is no calendar instant', () 
     const line = serializeJobRecord(VALID[0]).replace(VALID[0].at.value, at);
     assert.deepEqual(parseJobHistory(line), { records: [], problems: [{ line: 1, kind: 'invalid' }] }, at);
   }
+});
+
+test('serializer accepts a check summary and refuses one carrying a free-text field, a reason string, a path or a check on another event', () => {
+  const variant = (change, base = 8) => {
+    const record = structuredClone(VALID[base]);
+    change(record);
+    return record;
+  };
+  assert.doesNotThrow(() => serializeJobRecord(variant(() => {})));
+  const refused = {
+    'a free-text label inside the check': variant((record) => { record.check.value.label = 'npm test'; }),
+    'a reason string as the command outcome': variant((record) => { record.check.value.command = 'spawn failed (ENOENT)'; }),
+    'a path as the evidence': variant((record) => { record.check.value.evidence = '/home/someone/x'; }),
+    'a check on another event': variant((record) => { record.check = structuredClone(VALID[8].check); }, 3),
+    'a check event without its check': variant((record) => { delete record.check; }),
+    'a check without its receipt': variant((record) => { delete record.check.value.receipt; }),
+    'a check without its command': variant((record) => { delete record.check.value.command; }),
+    'evidence beside a receipt that was not written': variant((record) => { record.check.value.receipt = 'not-written'; }),
+    'a pull request on a check': variant((record) => { record.pr = { value: 57, source: 'observed' }; }),
+    'a free-text receipt outcome': variant((record) => { record.check.value.receipt = 'failed'; }),
+    'a head that is not a commit': variant((record) => { record.check.value.head = 'abc'; }),
+    'a diff that is not a fingerprint': variant((record) => { record.check.value.diff = 'abc'; }),
+    'a head held in an array': variant((record) => { record.check.value.head = [record.check.value.head]; }),
+    'a diff given as a number': variant((record) => { record.check.value.diff = 1234567890123456; }),
+    'an event name held in an array': variant((record) => { record.event.value = ['check']; delete record.check; }),
+    'a check key holding undefined': variant((record) => { record.check.value.tests = undefined; }),
+  };
+  for (const [name, record] of Object.entries(refused)) {
+    assert.throws(() => serializeJobRecord(record), /outside the v1 contract/, name);
+  }
+});
+
+test('the reader reports a check whose head or diff is not a string as invalid and keeps the records around it', () => { // new behaviour
+  const lines = GOLDEN.split('\n');
+  const check = lines[8];
+  const head = '"head":"0123456789abcdef0123456789abcdef01234567"';
+  const diff = '"diff":"none"';
+  assert.ok(check.includes(head) && check.includes(diff));
+  const text = [
+    lines[0],
+    check.replace(head, '"head":["0123456789abcdef0123456789abcdef01234567"]'),
+    check.replace(diff, '"diff":1234567890123456'),
+    lines[1],
+    '',
+  ].join('\n');
+  assert.deepEqual(parseJobHistory(text), {
+    records: [VALID[0], VALID[1]],
+    problems: [{ line: 2, kind: 'invalid' }, { line: 3, kind: 'invalid' }],
+  });
+});
+
+test('the largest valid check record fits in one 1024-byte line', () => {
+  const segment = 'a'.repeat(100);
+  const record = {
+    schema: 1,
+    event: { value: 'check', source: 'observed' },
+    at: { value: '2026-01-05T10:25:00.000Z', source: 'observed' },
+    repository: { value: `${segment}/${segment}`, source: 'declared' },
+    issue: { value: Number.MAX_SAFE_INTEGER, source: 'declared' },
+    runtime: { value: 'claude', source: 'observed' },
+    session: { value: '3f2b8c1e-7d4a-4e6b-9a1c-5d8e2f7b6a90', source: 'observed' },
+    check: {
+      value: {
+        started: '2026-01-05T10:24:58.500Z',
+        elapsedMs: Number.MAX_SAFE_INTEGER,
+        command: 4294967295,
+        receipt: 4294967295,
+        tests: { pass: Number.MAX_SAFE_INTEGER, skip: Number.MAX_SAFE_INTEGER, todo: Number.MAX_SAFE_INTEGER, cancelled: Number.MAX_SAFE_INTEGER, fail: Number.MAX_SAFE_INTEGER },
+        head: '0123456789abcdef0123456789abcdef01234567',
+        diff: '0123456789abcdef',
+        evidence: '89abcdef01234567',
+      },
+      source: 'observed',
+    },
+  };
+  let line = '';
+  assert.doesNotThrow(() => { line = serializeJobRecord(record); });
+  assert.ok(Buffer.byteLength(line) <= 1024, `${Buffer.byteLength(line)} bytes`);
 });
 
 // Golden lines 4 and 5, copied from the v1 contract's fixture text.
@@ -274,6 +373,23 @@ test('an event already recorded for the job is not appended again', (t) => {
   const { records, problems } = parseJobHistory(readFileSync(historyFile(), 'utf8'));
   assert.deepEqual(problems, []);
   assert.deepEqual(/** @type {StoredRecord[]} */ (records).map((entry) => [entry.event.value, entry.pr?.value]), [['verify', undefined], ['deliver', 57], ['deliver', 58], ['merge', 57]]);
+  assert.deepEqual(lines, []);
+});
+
+test('a check record is appended on every call while every other event stays once', (t) => {
+  const { checkout, env, historyFile } = fixture(t);
+  const root = checkout('one');
+  const { lines, output } = capture();
+  const check = { started: '2026-01-05T10:24:58.500Z', elapsedMs: 1500, command: 0, receipt: 0, evidence: '89abcdef01234567' };
+  const record = (event, facts = {}) => recordJobEvent(event, { root, ...facts }, { env: env(), output, now: AT_4 }).outcome;
+  assert.equal(record('check', { check }), 'written');
+  assert.equal(record('check', { check }), 'written');
+  assert.equal(record('verify'), 'written');
+  assert.equal(record('verify'), 'present');
+  assert.equal(record('check', { check }), 'written');
+  const { records, problems } = parseJobHistory(readFileSync(historyFile(), 'utf8'));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(/** @type {StoredRecord[]} */ (records).map((entry) => entry.event.value), ['check', 'check', 'verify', 'check']);
   assert.deepEqual(lines, []);
 });
 
