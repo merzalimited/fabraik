@@ -1827,7 +1827,7 @@ const withoutHookEntry = (data) => {
  * native function first. Every rename and link the run makes is recorded as its two paths.
  * @param {import('node:test').TestContext} context @param {string} target @param {(args: string[]) => string} exec
  * @param {{ fs?: Partial<Record<WrappedFs, (native: Function, ...args: any[]) => unknown>>, spawnSync?: (native: Function, ...args: any[]) => unknown }} wrappers any because each wraps a differently typed native
- * @typedef {'chmodSync' | 'linkSync' | 'renameSync' | 'writeFileSync'} WrappedFs
+ * @typedef {'chmodSync' | 'linkSync' | 'mkdirSync' | 'renameSync' | 'unlinkSync' | 'writeFileSync'} WrappedFs
  */
 async function wrappedUpdate(context, target, exec, wrappers) {
   const { runUpdate } = await import('./fabraik-update.mjs');
@@ -1887,7 +1887,8 @@ test('refuses a file mode that differs from the manifest', async (t) => {
     } });
     assert.ok(fired, `the wrapper must record ${gain} as 100644`);
     assert.equal(run.status, 1, run.output);
-    assert.ok(run.output.includes(gain), run.output);
+    // The read-back after recording refuses it, before the final manifest check could.
+    assert.ok(run.output.includes(`${gain}: the index records mode 100644 for it, and the plan gives it 100755`), run.output);
     assert.deepEqual(liveState(target), before);
   });
 });
@@ -1906,6 +1907,30 @@ test('refuses a candidate file whose bytes differ from the verified manifest', a
   assert.equal(run.status, 1, run.output);
   assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
   assert.deepEqual(liveState(target), before);
+});
+
+// new behaviour: the oracle is the target's own folder, which no publication may write through, and the tree before
+// the run.
+test('refuses a planned path whose parent became a symlink after its preflight', async (t) => {
+  const fresh = 'fresh'; const path = `${fresh}/new.txt`;
+  const { target, replies } = updateInstallation(t, { added: { [path]: 'New shared bytes in a new folder.\n' } });
+  const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const before = liveState(target);
+  let fired = false;
+  // The folder this run creates for the path is a link to the outside folder by the time the path is published.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { mkdirSync: (call, folder, ...rest) => {
+    if (fired || inActivationFolder(folder) || !slashed(folder).endsWith(`/${fresh}`)) return call(folder, ...rest);
+    fired = true;
+    symlinkSync(outside, folder, process.platform === 'win32' ? 'junction' : 'dir');
+  } } });
+  assert.ok(fired, `the wrapper must put a link at ${fresh} in place of the folder the run creates`);
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, new RegExp(`${path}: its parent [^\\n]*${fresh} is a symlink`));
+  assert.deepEqual(readdirSync(outside), []);
+  // The link is the one this test planted, which a restore leaves to its owner.
+  const others = ({ tree, index }) => ({ tree: Object.fromEntries(Object.entries(tree).filter(([entry]) => entry !== fresh)), index });
+  assert.deepEqual(others(liveState(target)), others(before));
 });
 
 // new behaviour: the oracle is the planned receipt, which lists `.githooks/fixture`, and the tree before the run.
@@ -2035,6 +2060,8 @@ test('a rollback keeps a file saved over a written path', async (t) => {
       return call(path, data, ...rest);
     } } });
     assert.ok(fired, 'the wrapper must save over the first planned replacement at the third write');
+    // Refused before its backup rename: the saved file never left its path.
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
     assert.deepEqual(readFileSync(join(target, first)), saved);
     const [mode] = before.tree[first].split(':');
     assert.deepEqual(liveState(target), { tree: { ...before.tree, [first]: `${mode}:${hash(saved)}` }, index: before.index });
@@ -2079,6 +2106,34 @@ test('a rollback keeps a file saved over a written path', async (t) => {
     } } });
     assert.ok(fired, 'the wrapper must rename a new file over the first published path at the third publication');
     assertKeptSave(target, before, run, underRoot(target, published[0]), saved);
+  });
+
+  // A file saved at the path between the restore's removal of this run's file and the relink of its backup.
+  await t.test('saved during the restore', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const published = [];
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: {
+      linkSync: (call, existing, live) => {
+        if (inActivationFolder(live)) return call(existing, live);
+        published.push(slashed(live));
+        if (published.length !== 3) return call(existing, live);
+        throw fixtureFault('fixture publication failure');
+      },
+      unlinkSync: (call, path) => {
+        const result = call(path);
+        if (!fired && slashed(path) === published[0]) {
+          fired = true;
+          fs.writeFileSync(path, saved);
+        }
+        return result;
+      },
+    } });
+    assert.ok(fired, 'the wrapper must save at the first published path once the restore removes this run\'s file');
+    const first = underRoot(target, published[0]);
+    assertKeptSave(target, before, run, first, saved);
+    assert.ok(run.output.includes(`${first} (its previous file could not be put back`), run.output);
   });
 
   // Declared absence: the baseline backs up nothing, so the wrapper never fires there.

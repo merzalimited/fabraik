@@ -144,7 +144,6 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
     for (const { path, data, mode } of planned) {
       const { full, mode: observed } = staged.get(path);
       if (!readFileSync(full).equals(data)) throw new Error(`${path}: the staged file differs from the bytes planned for it`);
-      if (path === MANIFEST_PATH && !data.equals(Buffer.from(plannedManifestBytes))) throw new Error(`${MANIFEST_PATH}: the staged manifest differs from the planned receipt`);
       const entry = entries.get(path);
       if (entry !== undefined && plannedValue(entry, data, manifest.seatDefaults) !== entry.sha256) throw new Error(`${path}: the bytes planned for it differ from the verified manifest`);
       if (modes && mode !== undefined && ((observed & 0o100n) !== 0n) !== ((mode & 0o100) !== 0)) {
