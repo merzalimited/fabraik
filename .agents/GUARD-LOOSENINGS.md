@@ -538,3 +538,30 @@ wait-timer exemption stays Linux-only.
 `Windows observer binds a settling launcher and its Claude child under the handle and creation checks` and
 `short name: on Windows a settled pinned Claude job reached through its worktree's 8.3 alias advances main and a foreign path holds`
 in `scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.
+
+Fiftieth, on card #160 the owner approved one Linux exception to the forty-seventh entry's rule that every live process
+of a settled job runs inside its worktree. On a home's own root update, while the home has no registered job worktree,
+a settling job listed by an enrolled project's inventory stays settled past a process of its terminal, other than the
+terminal itself, whose working-folder link fails with `EACCES`, as for a non-dumpable compositor, or reads exactly
+`/proc/<number>/fdinfo` and fails to resolve with `ENOENT`, the vanished folder Chromium's sandbox chroots into, when
+every parent from that process up to and including the job terminal is live and either works inside the job's worktree
+or is itself such a process of that terminal, as Chromium's renderers under its sandboxed zygote are. Such a process
+may have changed folder after its parent, possibly into the home's own checkout; that is the accepted limit.
+The same process with that verified chain in the root's own job, in a project job on that project's own update, or
+while the home has a registered job worktree holds the root; one whose chain is not verified, or in a wait timer or a
+terminal that is no settling job, leaves the root untouched. Process identity checks are unchanged.
+`ANTI-REGRESSION: a non-dumpable child of the root's own settled job holds main with its PID, stage and errno`,
+`ANTI-REGRESSION: coordinator home: a home with a registered job worktree holds on an enrolled-project job's non-dumpable child`,
+`ANTI-REGRESSION: coordinator home: a non-dumpable child whose parent works outside the job's worktree leaves the home unavailable`,
+`ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable`,
+`ANTI-REGRESSION: coordinator home: a /proc folder that is not Chromium's sandbox form stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: coordinator home: a /proc fdinfo path with a suffix is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: coordinator home: a /proc fdinfo path under another folder is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: a job terminal whose working folder becomes unreadable between samples is refused at working directories, never as a sandbox form`,
+`ANTI-REGRESSION: coordinator home: an enrolled-project job's child whose working folder fails with another error code stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: coordinator home: a sandboxed member whose parent is outside the terminal's observed tree leaves the home unavailable`,
+`ANTI-REGRESSION: coordinator home: a Chromium renderer under a sandboxed zygote whose parent works outside the job's worktree leaves the home unavailable`,
+`coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium sandbox child`,
+`coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a non-dumpable child` and
+`coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium renderer under its sandboxed zygote`
+in `scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.
