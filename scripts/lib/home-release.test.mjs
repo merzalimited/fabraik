@@ -394,7 +394,7 @@ test('home check: a committed lock Git cannot read is reported unavailable, neve
 
   // HEAD itself fails to resolve with an exit that is neither "found" nor "absent" (a corrupt ref store; an unborn branch
   // exits 1 and reads as untracked), so a failed lookup must not read as untracked either.
-  const unreadable = home(t);
+  const unreadable = home(t, { refFormat: 'files' });
   const branch = join(unreadable.target, '.git', readFileSync(join(unreadable.target, '.git', 'HEAD'), 'utf8').trim().slice('ref: '.length));
   rmSync(branch);
   writeFileSync(join(unreadable.target, '.git', 'packed-refs'), 'not a packed ref\n');
@@ -437,7 +437,7 @@ test('home check: a replacement view does not change the committed lock', async 
   const exec = serve(t);
   const fx = home(t);
   const git = (...args) => {
-    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_INDEX_FILE: join(fx.base, 'hidden-index') } });
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_INDEX_FILE: join(fx.base, 'hidden-index'), GIT_AUTHOR_NAME: 'Home', GIT_AUTHOR_EMAIL: 'home@example.invalid', GIT_COMMITTER_NAME: 'Home', GIT_COMMITTER_EMAIL: 'home@example.invalid' } });
     assert.equal(step.status, 0, step.stderr);
     return step.stdout.trim();
   };

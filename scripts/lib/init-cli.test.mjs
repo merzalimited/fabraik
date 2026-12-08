@@ -1084,6 +1084,30 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
   }
 });
 
+test('fabraik init --home TAG commits on the real HEAD under a replacement view', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'unrelated.txt'), 'committed before the run\n');
+  fx.commit();
+  const real = fx.git('rev-parse', 'HEAD').trim();
+  // A replacement of HEAD's commit by one with an empty tree hides the unrelated file from every read that honours it.
+  const emptyTree = spawnSync('git', ['-C', fx.target, 'mktree'], { encoding: 'utf8', env: fx.env, input: '' });
+  assert.equal(emptyTree.status, 0, emptyTree.stderr);
+  fx.git('replace', real, fx.git('commit-tree', emptyTree.stdout.trim(), '-m', 'the file hidden').trim());
+  assert.equal(fx.git('ls-tree', '-r', '--name-only', 'HEAD').trim(), '', 'the replacement view still shows the file');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  const atReal = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: { ...fx.env, GIT_NO_REPLACE_OBJECTS: '1' } });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout;
+  };
+  assert.equal(atReal('rev-parse', 'HEAD^').trim(), real, 'the new commit is not on the real HEAD');
+  assert.deepEqual(atReal('ls-tree', '-r', '--name-only', 'HEAD').split('\n').filter(Boolean), ['unrelated.txt', ...HOME_PATHS].sort());
+  assert.equal(atReal('show', 'HEAD:unrelated.txt'), 'committed before the run\n');
+});
+
 // The PATH that puts a stand-in for a Git older than 2.45 before `path`: it rejects --no-lazy-fetch as such a Git does,
 // drops GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git found on `path`. POSIX only.
 // home-release.test.mjs keeps its own copy, because the two test files share no helper module.
@@ -1109,7 +1133,8 @@ test('fabraik init --home TAG fetches nothing into a clone missing objects', asy
   await t.test('a Git that can refuse a fetch', (st) => {
     const { fx, clone, before } = treelessClone(st, release);
     const result = fx.run('init', '--home', release.tag, '--target', clone);
-    assert.notEqual(result.status, 0, report(result));
+    assert.equal(result.status, 1, report(result));
+    assert.match(result.stdout, /^init --home: refused \(.*not a tree object.*\); nothing was written to the Home\.$/m, report(result));
     assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
     assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
   });
