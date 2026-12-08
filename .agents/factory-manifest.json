@@ -1332,7 +1332,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "2149e516276ef18a71ff81dfbf7258aa16c12a21f102265c8f32c7a6fbd323b0",
+      "sha256": "b883f051b9fc05becf454ebb09dfbd92ae8a332997304bfec1f27e7f52eaceed",
       "executable": true
     },
     {
@@ -1529,7 +1529,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "ceaa062617ffa480a674c486a1acc065634051baea17368f2f2a1838ff05b5d2"
+      "sha256": "a0efb97caf4875c136df2e599d0d6c2a5a526af1b1c8e8bf783e1700f12edd70"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
-      "sha256": "23ddc53e776d73089a816eb6a2d66280a454824944c7d2627292d597ef8649a7"
+      "sha256": "6cb1002c08fe5056f3611317cad0f92ae619c619752f126a62ade3d0fc26cb4f"
     },
     {
       "path": "scripts/lib/linear-api.mjs",
@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "58a856f79da164ef308e1650f979492535a7bd21f1a0c79bd8ee46ce12ce6055"
+      "sha256": "9561167f5fddcdbf3d27cc6abf3f11851d0fa36779485f38f39eb5cab5e18409"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",

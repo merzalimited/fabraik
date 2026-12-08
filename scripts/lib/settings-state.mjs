@@ -4,14 +4,39 @@
 // echoed because it can hold credentials.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
+import { MAX_CAP } from './pre-approved-run.mjs';
 import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+const DEFAULT_CAP = 4;
+
+// The shared cap from the file at `path`: DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
+export function readCap(path) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (code === 'ENOENT') return DEFAULT_CAP;
+    throw new Error(`${path} cannot be read: ${code ?? message}`);
+  }
+  let settings;
+  try {
+    settings = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${path} is not JSON: ${/** @type {Error} */ (error).message}`);
+  }
+  const cap = settings?.cap;
+  if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CAP) throw new Error(`${path} must set cap to a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(cap)}`);
+  return cap;
+}
 
 export const SETTINGS_SCHEMA = Object.freeze({
   efforts: EFFORT_LEVELS,
