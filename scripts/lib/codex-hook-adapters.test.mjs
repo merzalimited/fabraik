@@ -135,13 +135,14 @@ before(() => {
   shared = makeRepo();
 });
 after(() => {
-  rmSync(shared.root, { recursive: true, force: true });
+  rmSync(shared.root, { recursive: true, force: true, maxRetries: 10 });
 });
 
-// Every other test builds its own repository, removed when the test ends.
+// Every other test builds its own repository, removed when the test ends. Windows can briefly refuse to remove a
+// folder a finished hook process used, so each removal retries.
 function freshRepo(t) {
   const made = makeRepo();
-  t.after(() => rmSync(made.root, { recursive: true, force: true }));
+  t.after(() => rmSync(made.root, { recursive: true, force: true, maxRetries: 10 }));
   return made;
 }
 

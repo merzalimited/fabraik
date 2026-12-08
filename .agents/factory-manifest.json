@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "b57f58fba2afef27832202c0c85da417534322b3a6cd4e367b447f5e599eed3c"
+      "sha256": "4cb939e105c19fc2d7991e66553741c913a685058e983883d503a195e8211e2b"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
