@@ -778,6 +778,43 @@ test('quality runs package.json test:scripts in exactly two native shards with p
   }
 });
 
+const WINDOWS_FOLLOW_UP_STEPS = ['Run the hook tests', 'Run the static checks', 'Run the static-check tests', 'Run the cap lock tests', 'Run the short-name tests', 'Run the activation rollback test'];
+
+// new behaviour: each installed lane runs as two shard jobs that together cover the unchanged test:installed selection.
+test('every installed lane runs package.json test:installed in exactly two native shards with per-file durations', () => {
+  const shards = Object.keys(workflow.jobs).filter((name) => name.startsWith('installed_')).sort();
+  assert.deepEqual(shards, [
+    'installed_linux_shard_1', 'installed_linux_shard_2',
+    'installed_macos_shard_1', 'installed_macos_shard_2',
+    'installed_windows_shard_1', 'installed_windows_shard_2',
+  ]);
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const command = pkg.scripts['test:installed'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
+  assert.notEqual(command, pkg.scripts['test:installed'], 'test:installed must set --test-concurrency=2 before its glob');
+  for (const name of shards) {
+    const lane = job(name);
+    assert.equal(lane.strategy, undefined, `${name} must be one job, not a matrix`);
+    assert.equal(lane.env?.TEST_SHARD, name.endsWith('_shard_1') ? '1/2' : '2/2', `${name} shard`);
+    const suites = lane.steps.filter(isSuiteStep);
+    assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite installed -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
+    const staticChecks = lane.steps.find((step) => step.name === 'Run the static checks');
+    if (name.startsWith('installed_linux_')) {
+      assert.equal(staticChecks, undefined, `${name} must not run the static checks`);
+    } else if (name.startsWith('installed_macos_')) {
+      assert.equal(staticChecks?.if, "${{ !cancelled() && env.TEST_SHARD == '1/2' }}", `${name} static checks`);
+    } else {
+      for (const stepName of WINDOWS_FOLLOW_UP_STEPS) {
+        const step = lane.steps.find((each) => each.name === stepName);
+        assert.ok(step, `${name} must keep ${stepName}`);
+        assert.ok(String(step.if ?? '').endsWith("&& env.TEST_SHARD == '2/2' }}"), `${name} ${stepName} must run on shard 2/2 only`);
+      }
+      const shortTemp = lane.steps.find((step) => step.name === 'Route the temporary folder through an 8.3 short name');
+      assert.ok(shortTemp, `${name} must route the temporary folder through an 8.3 short name`);
+      assert.doesNotMatch(String(shortTemp.if ?? ''), /TEST_SHARD/, `${name} must route the temporary folder on every shard`);
+    }
+  }
+});
+
 // existing behaviour: the root program covered docs-site/src at the job base; the compiler's own file lists prove it still does.
 test('every docs site browser file is in a type-checked program', () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -1075,8 +1112,13 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
 });
 
 // Each lane variable the gate reads, one per shard job; a row starts with every lane succeeded and Windows reached.
-const GATE_LANES = ['REACH', 'QUALITY_SHARD_1', 'QUALITY_SHARD_2', 'INSTALLED_FACTORY', 'INSTALLED_WINDOWS'];
-const SHARD_LANES = ['QUALITY_SHARD_1', 'QUALITY_SHARD_2'];
+const SHARD_LANES = [
+  'QUALITY_SHARD_1', 'QUALITY_SHARD_2',
+  'INSTALLED_LINUX_SHARD_1', 'INSTALLED_LINUX_SHARD_2',
+  'INSTALLED_MACOS_SHARD_1', 'INSTALLED_MACOS_SHARD_2',
+  'INSTALLED_WINDOWS_SHARD_1', 'INSTALLED_WINDOWS_SHARD_2',
+];
+const GATE_LANES = ['REACH', ...SHARD_LANES];
 
 /** @param {Record<string, string | undefined>} overrides */
 function gateRow(overrides = {}) {
@@ -1096,16 +1138,32 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
     REACH: '${{ needs.reach.result }}',
     QUALITY_SHARD_1: '${{ needs.quality_shard_1.result }}',
     QUALITY_SHARD_2: '${{ needs.quality_shard_2.result }}',
-    INSTALLED_FACTORY: '${{ needs.installed_factory.result }}',
-    INSTALLED_WINDOWS: '${{ needs.installed_windows.result }}',
+    INSTALLED_LINUX_SHARD_1: '${{ needs.installed_linux_shard_1.result }}',
+    INSTALLED_LINUX_SHARD_2: '${{ needs.installed_linux_shard_2.result }}',
+    INSTALLED_MACOS_SHARD_1: '${{ needs.installed_macos_shard_1.result }}',
+    INSTALLED_MACOS_SHARD_2: '${{ needs.installed_macos_shard_2.result }}',
+    INSTALLED_WINDOWS_SHARD_1: '${{ needs.installed_windows_shard_1.result }}',
+    INSTALLED_WINDOWS_SHARD_2: '${{ needs.installed_windows_shard_2.result }}',
     WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
   });
   /** @type {[Record<string, string | undefined>, boolean, string][]} */
-  const table = [[gateRow(), true, 'every lane succeeded']];
+  const table = [[gateRow(), true, 'every shard succeeded with Windows reached']];
   for (const shard of SHARD_LANES) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
       table.push([gateRow({ [shard]: result }), false, `${shard}=${result ?? 'unset'}`]);
     }
+  }
+  /** @param {string | undefined} first @param {string | undefined} second @param {string} reached @param {boolean} admitted */
+  const windowsRow = (first, second, reached, admitted) => table.push([
+    gateRow({ INSTALLED_WINDOWS_SHARD_1: first, INSTALLED_WINDOWS_SHARD_2: second, WINDOWS_REACHED: reached }),
+    admitted,
+    `Windows shards ${first ?? 'unset'}+${second ?? 'unset'} with reached=${JSON.stringify(reached)}`,
+  ]);
+  windowsRow('skipped', 'skipped', 'false', true);
+  for (const reached of ['false', '', 'other']) windowsRow('success', 'success', reached, false);
+  for (const reached of ['true', '']) windowsRow('skipped', 'skipped', reached, false);
+  for (const [first, second] of [['success', 'skipped'], ['cancelled', 'success'], ['skipped', undefined]]) {
+    for (const reached of ['true', 'false']) windowsRow(first, second, reached, false);
   }
   for (const [row, admitted, label] of table) {
     assert.equal(confirmGate(row) === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label}`);
