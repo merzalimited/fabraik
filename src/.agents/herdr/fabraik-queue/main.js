@@ -1944,14 +1944,13 @@ export default class Queue extends View {
   optionTile(t, item, index, { label, description }, preferred) {
     const running = this.running.get(item.key);
     const off = running !== undefined;
-    const inert = this.beneathSheet();
     return pressedBy(Button.new(`fabraik-queue-choice-${index}-${item.key}`).accessibility_label(`${label} for ${menuRecipient(item)}`)
       .w_full().px(10).py(8).flex().flex_col().items_start().gap(2).rounded(6).border_1()
       .border_color(preferred ? t.ansi5 : t.border).bg(preferred ? t.ansi5 + CHIP_ALPHA : t.surface)
-      .focus((s) => s.border_color(t.foreground)).disabled(off), inert ? null : (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx))
-      .when(!off && !inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .focus((s) => s.border_color(t.foreground)).disabled(off), (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx))
+      .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
       .child(div().text_size(12.5).font_semibold().text_color(off ? t.dim : t.foreground).child(running === label ? "Working" : label))
-      .when(Boolean(description), (el) => el.child(div().text_size(11.5).text_color(off ? t.dim : preferred ? t.foreground : t.muted).child(description)));
+      .when(typeof description === "string" && description !== "", (el) => el.child(div().text_size(11.5).text_color(off ? t.dim : preferred ? t.foreground : t.muted).child(description)));
   }
 
   // One question of a waiting menu that takes several or several picks: its text, its options' descriptions, a line saying
@@ -2813,22 +2812,24 @@ export default class Queue extends View {
   // What a Needs you card draws of its ask: its title; its body, the detail well and a single question's option tiles; and
   // its footer, the answer row, any problem line, then the answer box under its label, or, for several questions, each
   // question's group before the one Send answers. The footer is empty where the ask has no answer. An ask that cannot be
-  // drawn is one problem line in its body.
+  // drawn is one problem line in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
   askParts(t, ask) {
     try {
+      const kind = askKind(ask);
       const { lines, buttons, tiles = [] } = this.responses(ask, t);
       const refused = this.failures.get(ask.key);
       const row = buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons.map((button) => button.min_h(28)))] : [];
       const problem = refused ? [problemLine(t, refused)] : [];
       const rowFirst = isSimple(ask) || ask.delivery === "undelivered";
       return {
+        kind,
         title: this.askTitle(ask),
         body: [...this.askWell(t, ask), ...tiles],
         footer: rowFirst ? [...row, ...problem, ...lines] : [...lines, ...problem, ...row],
       };
     } catch (error) {
       const cause = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
-      return { title: undefined, body: [problemLine(t, `${cardRef(ask)} cannot be read: ${cause}`)], footer: [] };
+      return { kind: askKind(undefined), title: undefined, body: [problemLine(t, `${cardRef(ask)} cannot be read: ${cause}`)], footer: [] };
     }
   }
 
@@ -2863,7 +2864,8 @@ export default class Queue extends View {
   // with no ask is a compact card on the surface sending the owner to its tab.
   needsCard(t, agent, ask) {
     const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
-    const { label, role, anchors } = askKind(ask);
+    const { kind, title, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, body: [], footer: [] } : this.askParts(t, ask);
+    const { label, role, anchors } = kind;
     const head = (lead, open) => h_flex().w_full().justify_between().items_start().gap(8)
       .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
       .child(open);
@@ -2876,15 +2878,23 @@ export default class Queue extends View {
         .child(meta));
     }
     const face = monoFace();
-    const { title, body, footer } = this.askParts(t, ask);
     return card(t.raised).child(v_flex().flex_1().min_w(0)
       .child(v_flex().w_full().px(12).py(10).gap(6)
         .child(head(anchors.map((anchor) => div().font_family(face).text_size(11).text_color(t.muted).child(anchor)), this.goControl(t, agent)))
-        .when(Boolean(title), (el) => el.child(div().text_size(14).font_semibold().line_height(1.32).child(title)))
+        .when(typeof title === "string" && title !== "", (el) => el.child(div().text_size(14).font_semibold().line_height(1.32).child(title)))
         .child(meta)
         .children(body))
       .when(footer.length > 0, (el) => el.child(v_flex().w_full().px(12).py(10).gap(6).bg(t.popover).border_t(1).border_color(t.border)
         .children(footer))));
+  }
+
+  // A Handled row, or one problem line in its place where its ask cannot be read, so the rest of the Inbox still draws.
+  handledRow(ask, t) {
+    try {
+      return this.receipt(ask, this.answerReceipt(ask), t);
+    } catch (error) {
+      return problemLine(t, `${cardRef(ask)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+    }
   }
 
   // A Running row: the working dot, the session's space and tab, its program muted, and Open; under it any answer its ask
@@ -2947,7 +2957,7 @@ export default class Queue extends View {
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
       ...(needs.length === 0 && unreadable > 0 ? [] : [v_flex().gap(8)
         .children(needs.length === 0 ? [mutedLine(t, `Nobody needs you. ${running.length} running.`)] : needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)))]),
-      ...(handled.length === 0 ? [] : [section("Handled", handled.map(({ ask }) => this.receipt(ask, this.answerReceipt(ask), t)))]),
+      ...(handled.length === 0 ? [] : [section("Handled", handled.map(({ ask }) => this.handledRow(ask, t)))]),
       ...(running.length === 0 ? [] : [section("Running", running.map(({ agent, ask }) => this.runningLine(t, agent, ask)))]),
     ];
   }
