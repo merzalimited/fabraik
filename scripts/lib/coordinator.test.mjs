@@ -2449,8 +2449,8 @@ const settledHold = (line) => SETTLED_HOLDS.find((reason) => line.includes(reaso
 // The native process reads of one follow-main pass over `rows`: each a process with its parent, group, foreground
 // group, tty, session, device, start tick and time, and where given its terminal address, folder, executable, argv and
 // the workflow root its environment carries beside the Herdr terminal marks. A `cwdErrorAfter` folder reads once, then
-// every later read throws that code.
-/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, cwdError?: string, cwdErrorAfter?: string, exe?: string, argv?: string[], workflow?: string }} SettledProcess */
+// every later read throws that code; a `cwdErrorFirst` folder throws that code once, then reads.
+/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, exe?: string, argv?: string[], workflow?: string }} SettledProcess */
 /** @param {{ rows: SettledProcess[], socket: string, callerPid: number }} options */
 function settledProcessOps({ rows, socket, callerPid }) {
   const metadataFields = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
@@ -2490,6 +2490,11 @@ function settledProcessOps({ rows, socket, callerPid }) {
           throw new Error('unexpected scoped process file read');
         },
         readLink(field) {
+          if (field === 'cwd' && row.cwdErrorFirst) {
+            const code = row.cwdErrorFirst;
+            delete row.cwdErrorFirst;
+            throw Object.assign(new Error(`/proc/${row.pid}/cwd`), { code });
+          }
           if (field === 'cwd' && row.cwdErrorAfter && row.cwd && !row.cwdError) {
             row.cwdError = row.cwdErrorAfter;
             return row.cwd;
@@ -2529,7 +2534,7 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * @typedef {{ labelCard?: number | string, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', launchCard?: 'claude-argument-only' | 'noncanonical' | 'repeated-in-claude', longPath?: (path: string) => string }} WindowsSettledJob
  */
 
-/** @typedef {{ cwd?: string, cwdError?: string, cwdErrorAfter?: string, toolOutside?: boolean, grandchild?: { cwd?: string, cwdError?: string } }} SettledChild */
+/** @typedef {{ cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, toolOutside?: boolean, grandchild?: { cwd?: string, cwdError?: string, ppid?: string } }} SettledChild */
 /**
  * Runs follow-main once over a real repository whose main is the pinned commit of card 5's live Claude job t5, working
  * in its registered worktree, and whose origin/main is one non-contract commit ahead. Each option breaks one settled
@@ -2542,7 +2547,8 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
  * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree; `child` adds the tool's child process 4102 working in
  * `cwd` or failing to read it with `cwdError`, or with `cwdErrorAfter` reading the worktree once and then failing with that code,
- * `grandchild` adds its child process 4104 the same way, and `toolOutside` moves the tool itself out of the worktree. The job's
+ * or with `cwdErrorFirst` failing once with that code and then reading `cwd` or the worktree, `grandchild` adds its child
+ * process 4104 the same way, under `ppid` where given and otherwise under 4102 in the same group, and `toolOutside` moves the tool itself out of the worktree. The job's
  * processes, terminal 4100, tool 4101, child and grandchild, are in pid order. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
  * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
@@ -2687,11 +2693,12 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     { pid: toolPid, parent: jobPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
       cwd: child?.toolOutside ? scratch : processDir, exe: '/usr/bin/bash' },
   ];
-  /** @type {{ pid: number, parent: number, cwd?: string, cwdError?: string, cwdErrorAfter?: string }[]} */
-  const descendants = child ? [{ pid: 4102, parent: toolPid, ...child }, ...(child.grandchild ? [{ pid: 4104, parent: 4102, ...child.grandchild }] : [])] : [];
-  for (const { pid, parent, cwd, cwdError, cwdErrorAfter } of descendants) {
+  /** @type {{ pid: number, parent: number, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string }[]} */
+  const descendants = child ? [{ pid: 4102, parent: toolPid, ...child },
+    ...(child.grandchild ? [{ ...child.grandchild, pid: 4104, parent: Number(child.grandchild.ppid ?? 4102) }] : [])] : [];
+  for (const { pid, parent, cwd, cwdError, cwdErrorAfter, cwdErrorFirst } of descendants) {
     rows.push({ pid, parent, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
-      ...(cwdError ? { cwdError } : { cwd: cwd ?? processDir }), ...(cwdErrorAfter ? { cwdErrorAfter } : {}) });
+      ...(cwdError ? { cwdError } : { cwd: cwd ?? processDir }), ...(cwdErrorAfter ? { cwdErrorAfter } : {}), ...(cwdErrorFirst ? { cwdErrorFirst } : {}) });
   }
   if (wait) rows.push({ pid: waitPid, parent: holderPid, group: waitPid, fg: waitPid, tty: 'pts/8', session: waitPid, device: 34824,
     tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv });
@@ -11890,6 +11897,14 @@ for (const [name, child] of unavailableHome) {
   });
 }
 
+// new behaviour: a sandboxed member's walk must reach the job's terminal, so one whose parent has left the group refuses.
+test("ANTI-REGRESSION: coordinator home: a sandboxed member whose parent has left the job's group leaves the home unavailable", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, line, tip } = await settledJobFollow(t, { home: true, child: { grandchild: { cwdError: 'EACCES', ppid: '1' } } });
+  assert.deepStrictEqual({ code, tip, line }, { code: 1, tip: 'local',
+    line: 'Root update unavailable: terminal worktree activity could not be verified (stage: working directories; terminal: t5; pid: 4104; errno: EACCES).' });
+});
+
 // new behaviour: a sandboxed child of a settling enrolled-project job, whose parents up to the terminal work in that job's
 // worktree, no longer holds the home's root while the home has no job worktree of its own.
 /** @type {[string, SettledChild][]} */
@@ -11930,6 +11945,23 @@ test('ANTI-REGRESSION: a sandboxed child whose working folder becomes unreadable
   assert.deepStrictEqual({ code, tip, line }, { code: 1, tip: 'local',
     line: 'Root update unavailable: terminal worktree activity could not be verified (stage: sample comparison; terminal: t5; pid: 4102; errno: EACCES).' });
 });
+
+// new behaviour: a sandbox form that vanishes or changes between the two samples names the second sample's errno first.
+/** @type {[string, SettledChild, string][]} */
+const sampleTransitions = [
+  ['ANTI-REGRESSION: a sandboxed child whose working folder becomes readable between samples names its terminal, PID, stage and errno',
+    { cwdErrorFirst: 'EACCES' }, 'EACCES'],
+  ["ANTI-REGRESSION: a sandboxed child whose sandbox form changes between samples names the second sample's errno",
+    { cwdErrorFirst: 'EACCES', cwd: '/proc/4194305/fdinfo' }, 'ENOENT'],
+];
+for (const [name, child, errno] of sampleTransitions) {
+  test(name, async (t) => {
+    if (OFF_LINUX) return t.skip(OFF_LINUX);
+    const { code, line, tip } = await settledJobFollow(t, { home: true, child });
+    assert.deepStrictEqual({ code, tip, line }, { code: 1, tip: 'local',
+      line: `Root update unavailable: terminal worktree activity could not be verified (stage: sample comparison; terminal: t5; pid: 4102; errno: ${errno}).` });
+  });
+}
 
 // new behaviour: an incoming change to the home's project list or its coordinator contract waits for every project's jobs
 test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change', (t) => {
