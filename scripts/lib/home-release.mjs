@@ -12,6 +12,8 @@
 //     what it cannot read is a finding, never a throw.
 //   localReadEnv(env): `env` for a Git read of a Home: no replacement view, no lazy fetch, and every pathspec literal.
 //   requireNoFetch(root, env): throws where Git is too old to refuse a fetch and `root` is a partial clone.
+//   unbornHead(root, git): whether HEAD is a symbolic ref to a branch that does not exist yet, read through `git`, a
+//     runner for one Git command in `root`; a read Git cannot make answers false.
 //   committedLockState(root, env, lock): 'untracked' where HEAD is unborn or commits no lock, 'irregular' where it
 //     commits the lock as other than a regular file, else 'differs' or 'same' as its record compares with `lock`; reads
 //     only local objects, with no replacement view, and throws where HEAD names no commit or Git cannot read them.
@@ -94,7 +96,7 @@ export function requireNoFetch(root, env) {
 // HEAD is unborn where it is a symbolic ref to a branch in neither the ref store nor a file under the Git folder; the
 // ref store's listing skips a malformed loose ref, so its file is looked for too.
 /** @param {string} root @param {(args: string[]) => import('node:child_process').SpawnSyncReturns<Buffer>} git */
-function unbornHead(root, git) {
+export function unbornHead(root, git) {
   const target = git(['symbolic-ref', '-q', 'HEAD']);
   if (target.status !== 0) return false;
   const ref = target.stdout.toString().trim();
