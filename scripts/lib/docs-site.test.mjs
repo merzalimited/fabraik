@@ -1026,6 +1026,48 @@ test('site build refuses loader marks in local link targets', async () => {
   }, file));
 });
 
+test('site swatches every inline-code hex colour and leaves other code alone', async () => {
+  const config = await canonicalConfig();
+  const markdown = [
+    '| Role | Colour |',
+    '|---|---|',
+    '| paper | `#eef3f8` |',
+    '',
+    'Sky is `#8BD5EF` and short white is `#fff`.',
+    '',
+    'Not colours: `#12345`, `#gggggg`, `#ffffffff` and `paper`.',
+    '',
+    '```css',
+    'color: #eef3f8;',
+    '```',
+    '',
+    'Plain text #eef3f8 stays text.',
+    '',
+  ].join('\n');
+  const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const before = structuredClone(tree);
+  for (const entry of /** @type {Array<Function | [Function, unknown]>} */ (config.presets[0][1].docs.remarkPlugins ?? [])) {
+    const [plugin, options] = Array.isArray(entry) ? entry : [entry];
+    await plugin.call({}, options)(tree);
+  }
+
+  const swatchOf = (value) => ({ type: 'text', value: '', data: { hName: 'span', hProperties: { className: ['color-swatch'], ariaHidden: 'true', style: `background-color: ${value}` } } });
+  const isSwatch = (node) => node.type === 'text' && node.data?.hName === 'span';
+  const parents = [];
+  /** @param {import('mdast').Nodes} node */
+  const collect = (node) => {
+    if ('children' in node) { parents.push(node); node.children.forEach(collect); }
+  };
+  collect(tree);
+
+  const found = parents.flatMap((parent) => parent.children.flatMap((child, index) => (isSwatch(child) ? [{ child, next: parent.children[index + 1] }] : [])));
+  assert.deepStrictEqual(found.map(({ child }) => child), ['#eef3f8', '#8BD5EF', '#fff'].map(swatchOf));
+  assert.deepStrictEqual(found.map(({ next }) => [next.type, next.value]), [['inlineCode', '#eef3f8'], ['inlineCode', '#8BD5EF'], ['inlineCode', '#fff']], 'each swatch sits directly before its inline code');
+
+  const withoutSwatches = (node) => ({ ...node, children: node.children?.filter((child) => !isSwatch(child)).map(withoutSwatches) });
+  assert.deepStrictEqual(withoutSwatches(tree), withoutSwatches(before), 'nothing but the swatches changes, so the non-colour code and the fenced block are untouched');
+});
+
 test('site front matter keeps only the title and description', async () => {
   const config = await canonicalConfig();
   const parse = (frontMatter) => config.markdown.parseFrontMatter({
