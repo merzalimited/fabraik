@@ -4075,6 +4075,37 @@ test('a card the view cannot read is a problem line in its place, beside the car
   await selectCard(decisions, broken.key);
   tree = decisions.render();
   assert.equal(unreadableCard(tree).length, 1, 'the card it cannot read is one problem line naming its card and saying it cannot be read');
+
+  // A waiting menu with no questions cannot be drawn as a rail row: one problem line in its place, the merge's row beside it.
+  const menu = waitingMenu(9, { card: '6', repository: '/repos/c', questions: [] });
+  const withMenu = await decisionsScene(panelCache([valid, menu]));
+  tree = withMenu.render();
+  assert.deepEqual(failed(tree), [], 'a menu the rail cannot read does not fail the view');
+  assert.ok(railRowOf(tree, valid.key), 'the merge beside it still has its rail row');
+  assert.equal(strings(tree).filter((line) => line.includes('cannot be read')).length, 1, `the menu is one problem line saying it cannot be read: ${strings(tree).join(' | ')}`);
+});
+
+// The Board's Needs you withholds its count while the read has a problem; the Decisions tab does the same.
+test('the Decisions tab draws no count while the read has a problem', async () => {
+  const tabLabel = (host) => labelOf(tabsOf(host.render())[0]);
+  const card = inRepository('a', 'merge', 5);
+  const clean = await decisionsScene(panelCache([card]));
+  assert.equal(flatText(tabsOf(clean.render())[0]), 'Decisions1', 'with no problem the tab shows the count 1');
+  const troubled = await decisionsScene({ ...panelCache([card]), problems: ['could not be read'] });
+  assert.equal(flatText(tabsOf(troubled.render())[0]), 'Decisions', `with a problem the tab draws no count: ${tabLabel(troubled)}`);
+});
+
+// VIEWS: "When the selected card is handled or leaves the read, the card now in its place is selected, else the last."
+test('after a read drops the selected card, the card now in its place is selected', async () => {
+  const titles = ['Alpha', 'Bravo', 'Charlie', 'Delta'];
+  const card = (title, n) => titled('a', 'merge', n, title);
+  const [alpha, bravo, charlie, delta] = titles.map((title, index) => card(title, index + 1));
+  const host = await decisionsScene(panelCache([alpha, bravo, charlie]));
+  await selectCard(host, bravo.key);
+  assert.equal(selectedTitle(host.render(), titles), 'Bravo');
+  host.setCache(panelCache([alpha, delta, charlie]));
+  await host.panel.load();
+  assert.equal(selectedTitle(host.render(), titles), 'Delta', 'the card now in the dropped card\'s place is selected');
 });
 
 test('a project tile shows its waiting count and Coordinator line, and a board entry the view cannot read fails nothing', async () => {
