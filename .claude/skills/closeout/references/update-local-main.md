@@ -29,11 +29,12 @@ independent cleanup or work selection.
    Where a compared change touches `.claude/settings.json` hooks, `scripts/lib/workflow-pin.mjs` or the delivery-lane
    contract test, defer and report the holder's own reason; a change to the delivery-lane contract also defers on a
    retained receipt and goes to the owner. A job record whose workflow claim is damaged, or a comparison that cannot
-   be read, leaves the root untouched and reports why. A pinned Claude job on Linux whose live processes are all
-   inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a version
-   that declares settled root advance, is settled and holds nothing, and neither does its own `-wait` timer; any
-   other pinned job, a Codex job and every job off Linux holds, and the reason names what is missing. The pinned jobs
-   this protects are described under
+   be read, leaves the root untouched and reports why. A pinned Claude job on Linux or Windows whose live processes
+   are all inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a
+   version that declares settled root advance, is settled and holds nothing; on Windows its own `launch-job`
+   launcher, proven to be waiting on that job's Claude, may instead stay in the project root. On Linux its own
+   `-wait` timer holds nothing either. Any other pinned job, a Codex job and every job on macOS holds, and the reason
+   names what is missing. The pinned jobs this protects are described under
    [the guard and capability activation procedure](../../shared-files/SKILL.md#guard-and-capability-activation).
    For the Coordinator, go to step 5 if `main` is checked out elsewhere or has no checkout.
 3. When `main` is checked out, corroborate a passive folder reference with native working-directory, open-file

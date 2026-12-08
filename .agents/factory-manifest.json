@@ -75,7 +75,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "41bf000eca12f25fa40d096c309d2e13ead108639df2c8b68c0476f08c18c359"
+      "sha256": "5bd92c4010c6cb2504341a085e9b8a2252bd776251608f5b29fe65e79350b30f"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -275,7 +275,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "d850d8215cb540be6c961a08c697cdd6585270ada446107f1ec4a88e3f62fadc"
+      "sha256": "3d773c31399743bb8f2b64ec08f53e23d5a1502e50a46445aa33195772adc9fc"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -711,7 +711,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "41bf000eca12f25fa40d096c309d2e13ead108639df2c8b68c0476f08c18c359"
+      "sha256": "5bd92c4010c6cb2504341a085e9b8a2252bd776251608f5b29fe65e79350b30f"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -911,7 +911,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "d850d8215cb540be6c961a08c697cdd6585270ada446107f1ec4a88e3f62fadc"
+      "sha256": "3d773c31399743bb8f2b64ec08f53e23d5a1502e50a46445aa33195772adc9fc"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
