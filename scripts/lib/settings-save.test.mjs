@@ -978,6 +978,29 @@ test('a relative local origin that names a bare remote without its .git suffix s
 });
 
 // new behaviour
+test('a local origin that starts from the home folder or a bare root is refused before any fetch and never printed', () => {
+  // git expands a leading ~ itself, and Windows reads a single leading backslash from the current drive, so neither
+  // names one folder from both the checkout and the throwaway worktree.
+  for (const [label, url] of [['a home folder', '~/somewhere/canonical'], ['a bare root', '\\somewhere\\canonical']]) {
+    withSaveRemote({}, ({ repo, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
+      ok(repo, ['remote', 'set-url', 'origin', url]);
+      tripwire();
+      const before = remoteMain();
+      const { result, trace } = traced('planApproval=true');
+      assert.equal(result.status, 1, `${label}: ${output(result)}`);
+      assert.ok(output(result).includes('origin\'s local path must be a full path or relative to the checkout'), `${label}: ${output(result)}`);
+      assert.ok(output(result).includes(NOTHING_SAVED), `${label}: ${output(result)}`);
+      assert.ok(!output(result).includes('somewhere'), `${label}: the path was printed: ${output(result)}`);
+      assert.match(trace, /built-in: git /, `${label}: git's trace recorded nothing`);
+      assert.doesNotMatch(trace, FETCHED, `${label}: main was fetched`);
+      assert.equal(existsSync(marker('worktree')), false, `${label}: a worktree was made`);
+      assert.equal(remoteMain(), before, label);
+      assertNothingLeft(label);
+    });
+  }
+});
+
+// new behaviour
 test('a relative local origin through a symlinked folder reaches the repository git reaches', { skip: process.platform === 'win32' && 'a Windows folder link needs the symlink privilege' }, () => {
   withSaveRemote({}, ({ root, repo, remote, ok, save, assertNothingLeft }) => {
     // From the checkout, link/.. is root read lexically but x followed through the link, so the two readings name the
