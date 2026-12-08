@@ -1025,7 +1025,8 @@ test('a coordinator start with the cap off admits a job however many running pla
   for (const card of [11, 12, 13, 14, 15]) job.addJob(`t${card}`, card, 'claude', 'working');
   assert.equal(await job.start(5, { cap: () => 'off' }), 0, job.lines.join('\n'));
   assert.deepEqual(job.runs(), [jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root)]);
-  assert.ok(!job.calls.some(([kind, ...rest]) => kind === 'ls' && rest.includes('fabraik.role=job') && !rest.some((word) => word.startsWith('fabraik.card='))),
+  const machineWide = (call) => call[0] === 'ls' && JSON.stringify(call.filter((word, at) => call[at - 1] === '--label')) === JSON.stringify(['fabraik.role=job']);
+  assert.ok(!job.calls.some(machineWide),
     'running places are not listed when the cap is off');
 });
 

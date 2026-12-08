@@ -14,15 +14,22 @@ import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from 
 import { coordinatedHomeProjects } from './home-project.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { MAX_CAP } from './pre-approved-run.mjs';
-import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
+import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, isRecord, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
-const DEFAULT_CAP = 4;
+const DEFAULT_CAP = 5;
 
-// The shared cap from the file at `path`: DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
+// Why `value` is not an accepted cap, or undefined when it is: `'off'`, or a whole number from 1 to the largest exact one.
+function capProblem(value) {
+  if (value === 'off') return undefined;
+  if (!Number.isInteger(value) || value < 1) return `cap must be a whole number from 1, or "off", not ${JSON.stringify(value)}`;
+  if (value > Number.MAX_SAFE_INTEGER) return `cap is too large to store exactly; the largest is ${Number.MAX_SAFE_INTEGER}`;
+  return undefined;
+}
+
+// The shared cap from the file at `path`: a whole number or 'off', DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
 export function readCap(path) {
   let entry;
   let regular;
@@ -46,11 +53,14 @@ export function readCap(path) {
   try {
     settings = JSON.parse(text);
   } catch (error) {
-    throw new Error(`${path} is not JSON: ${/** @type {Error} */ (error).message}`);
+    // The parser's message can quote the file's text, so it is dropped.
+    throw new Error(`${path} is not JSON`);
   }
-  const cap = settings?.cap;
-  if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CAP) throw new Error(`${path} must set cap to a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(cap)}`);
-  return cap;
+  if (!isRecord(settings)) throw new Error(`${path} must hold a JSON object`);
+  if (!('cap' in settings)) return DEFAULT_CAP;
+  const problem = capProblem(settings.cap);
+  if (problem) throw new Error(`${path} ${problem.replace(/^cap must be /, 'must set cap to ').replace(/^cap is too large/, 'sets cap too large')}`);
+  return settings.cap;
 }
 
 export const SETTINGS_SCHEMA = Object.freeze({
@@ -198,7 +208,8 @@ export async function readSettingsState({
     if (scope === 'machine') {
       if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
       if (key === 'cap') {
-        if (!Number.isInteger(value) || value < 1 || value > MAX_CAP) throw new Error(`cap must be a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(value)}`);
+        const problem = capProblem(value);
+        if (problem) throw new Error(problem);
         return value === cap ? { outcome: 'unchanged' } : change(1);
       }
       if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');
