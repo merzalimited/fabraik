@@ -130,15 +130,18 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
       const { dev, ino, mode: written } = lstatSync(full, { bigint: true });
       staged.set(path, { full, dev, ino, mode: written });
     }
-    // Publication and restore both link, so a file system without hard links refuses before any live change.
-    const probe = staged.values().next().value?.full ?? join(folder, 'probe');
-    if (staged.size === 0) writeFileSync(probe, '', { flag: 'wx' });
-    try {
-      linkSync(probe, join(folder, 'link-probe'));
-    } catch (error) {
-      throw new Error(`this file system does not support hard links (${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}), which activation needs to put files live and back`);
+    // Publication and restore both link, so a file system without hard links refuses before any live change; a run
+    // that publishes nothing and moves nothing aside never links, so it makes no probe.
+    if (staged.size > 0 || removals.length > 0) {
+      const probe = staged.values().next().value?.full ?? join(folder, 'probe');
+      if (staged.size === 0) writeFileSync(probe, '', { flag: 'wx' });
+      try {
+        linkSync(probe, join(folder, 'link-probe'));
+      } catch (error) {
+        throw new Error(`this file system does not support hard links (${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}), which activation needs to put files live and back`);
+      }
+      unlinkSync(join(folder, 'link-probe'));
     }
-    unlinkSync(join(folder, 'link-probe'));
 
     const modes = honoursFileModes(root);
     const entries = new Map(manifest.entries.map((entry) => [entry.path, entry]));

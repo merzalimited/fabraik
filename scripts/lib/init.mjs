@@ -15,7 +15,8 @@
 // `manualBytes`, the size of the manual the install would leave; `configuredBoard`, what readConfiguredBoard returned;
 // `sharedWrites`, the manifest entries of the shared files the target lacks, which renderInstall writes without
 // judging the target again; `hooksPath`, the hooks path in effect, or undefined where none is; and
-// `directDocsGateHeld` and `directDocsHelperHeld`, whether each customer path held a regular file; and
+// `directDocsGateHeld` and `directDocsHelperHeld`, whether each customer path held a regular file; `manifestHeld`, whether
+// the preflight found the installed manifest, which decides whether the install writes its own; and
 // `codexConfig`, the file as `capture` (activation.mjs) read it, its rendered data and normalization flag for
 // a selected Codex runtime.
 // That config is decoded and parsed using the distribution parser before any external mutation.
@@ -561,7 +562,7 @@ export function preflight({ source, manifest, target, answers, env = process.env
   }
   const hooksPath = judgeHooksPath(target, env, refusals);
   const state = {
-    manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig,
+    manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed,
     directDocsGateHeld: !blocked.has(DIRECT_DOCS_GATE) && holdsFile(target, DIRECT_DOCS_GATE),
     directDocsHelperHeld: !blocked.has(DIRECT_DOCS_HELPER) && holdsFile(target, DIRECT_DOCS_HELPER),
   };
@@ -614,7 +615,7 @@ export function renderInstall({ source, manifest, target, answers, board, state,
   }
   const manual = plannedManual(read, target, answers);
   if (manual.changed) writes.push({ path: MANUAL, data: manual.text, prior: manual.prior });
-  if (absent(MANIFEST_PATH)) writes.push({ path: MANIFEST_PATH, data: `${JSON.stringify({ canonical: manifest.canonical, ...(release === undefined ? {} : { release }), entries: manifest.entries }, null, 2)}\n` });
+  if (!state.manifestHeld) writes.push({ path: MANIFEST_PATH, data: `${JSON.stringify({ canonical: manifest.canonical, ...(release === undefined ? {} : { release }), entries: manifest.entries }, null, 2)}\n` });
   if (absent(SETTINGS_PATH)) writes.push({ path: SETTINGS_PATH, data: starterSettings(answers) });
   for (const path of CARRIED_PATHS) {
     if (absent(path)) writes.push({ path, data: read(path) });

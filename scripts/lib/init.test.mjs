@@ -545,6 +545,30 @@ test('applyInstall refuses a link that appeared at a path after the preflight an
   }
 });
 
+test('install refuses a manifest that appeared after the preflight and never takes it as its receipt', async (t) => {
+  const answers = answersFor();
+  const fx = fixture(t);
+  const { refusals, state } = check(fx, answers);
+  assert.deepEqual(refusals, []);
+  const THEIRS = `${JSON.stringify({ canonical: fx.manifest.canonical, entries: fx.manifest.entries.slice(0, 1) }, null, 2)}\n`;
+  write(fx.target, MANIFEST_PATH, THEIRS);
+  const before = treeDigest(fx.target);
+  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  assert.ok(pathsOf(writes).includes(MANIFEST_PATH));
+
+  await assert.rejects(
+    applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
+    (err) => {
+      const thrown = /** @type {InstallError} */ (err);
+      assert.equal(thrown.restored, true);
+      assert.ok(thrown.message.startsWith(`The install was refused and the previous files were restored: ${MANIFEST_PATH} appeared since the preflight, so it was not overwritten`), thrown.message);
+      return true;
+    },
+  );
+  assert.equal(read(fx.target, MANIFEST_PATH), THEIRS);
+  assert.deepEqual(treeDigest(fx.target), before);
+});
+
 test('applyInstall never replaces a file that appeared or changed after the preflight: it refuses, restores the prior tree and leaves the file as it was', async (t) => {
   const answers = answersFor();
   const THEIRS = 'bytes that belong to someone else\n';

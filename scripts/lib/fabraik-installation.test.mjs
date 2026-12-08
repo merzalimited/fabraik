@@ -2259,6 +2259,30 @@ test('a rollback keeps a file saved over a written path', async (t) => {
   });
 });
 
+// new behaviour: the oracle is the hooks path Git reads back and the callback's recorded call.
+test('a run that only sets the hooks path makes no hard-link probe and sets the hooks path', async (t) => {
+  const { activate } = await import('./activation.mjs');
+  const { target, fixture } = installation(t);
+  assert.equal(spawnSync('git', ['-C', target, 'config', '--local', '--get', 'core.hooksPath'], { encoding: 'utf8', env: gitEnvironment() }).status, 1);
+  let probed = 0; let hooksCalls = 0;
+  const mock = t.mock.method(fs, 'linkSync', (existing, live) => {
+    if (inActivationFolder(live)) { probed += 1; throw Object.assign(new Error('fixture: operation not permitted'), { code: 'EPERM' }); }
+    return Reflect.apply(linkSync, fs, [existing, live]);
+  });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await activate({ root: target, writes: [], manifest: fixture.payload.manifest, plannedManifestBytes: readFileSync(join(target, MANIFEST_PATH)), hooksPath: () => { hooksCalls += 1; } });
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(result, { done: true });
+  assert.equal(probed, 0);
+  assert.equal(hooksCalls, 1);
+  assert.equal(gitAt(target, 'config', '--local', '--get', 'core.hooksPath').trim(), '.githooks');
+});
+
 // new behaviour: the oracle is the row the wrapper changed and the index rows as they stood before the run.
 test('a rollback keeps an index row or hooks path changed after this run wrote it', async (t) => {
   // Declared absence: the baseline reads no rows back after the failed batch, so the wrapper never changes one there.

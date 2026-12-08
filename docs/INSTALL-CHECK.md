@@ -30,7 +30,7 @@ command from a Fabraik distribution containing its runtime modules; a source che
 Check reads the installed manifest’s canonical repository. Public release downloads are anonymous. Every release
 load also verifies the attestation of the release and of its asset, so `gh` must be installed and signed in. A legacy
 private baseline needs that signed-in `gh` to have repository read access too; a fine-grained token needs
-**Contents: read**. Check and update make no GitHub writes. [The protocol reference](INSTALL-RELEASE-REFERENCE.md) defines the proof and accepted payload.
+**Contents: read** and **Attestations: read**. Check and update make no GitHub writes. [The protocol reference](INSTALL-RELEASE-REFERENCE.md) defines the proof and accepted payload.
 
 Check does not execute or validate the customer-owned documentation gate, its helper or GitHub bypass readiness.
 Review those separately under [the default route and its limits](INSTALL-DOC-ROUTE.md).

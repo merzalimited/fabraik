@@ -73,8 +73,8 @@ its context limit. Start the card in a fresh session.
    [Results and recovery](#results-and-recovery) says.
 
 Update verifies the installed release from its recorded canonical repository and the new release from the distribution.
-A private-to-public update needs access to the original private release, including **Contents: read** for a fine-grained
-token. Restore that access and the original baseline proof if unavailable; do not substitute a public asset.
+A private-to-public update needs access to the original private release, including **Contents: read** and **Attestations: read**
+for a fine-grained token. Restore that access and the original baseline proof if unavailable; do not substitute a public asset.
 Public-to-private migration is refused. Use the public distribution for subsequent updates.
 
 Update verifies two release assets, the one asset of the installed release and the one asset of the new release. Each
