@@ -1915,11 +1915,11 @@
     },
     {
       "path": ".agents/skills/create-verification-skill/SKILL.md",
-      "sha256": "d863918dabe56fbda0835bee5bd91101a1aa595e07ff0a5bf99f9042d0447757"
+      "sha256": "fe94c4870aa80009e822bba124be5616ae366324b6809d077f697b54fbe2cda8"
     },
     {
       "path": ".claude/skills/create-verification-skill/SKILL.md",
-      "sha256": "d863918dabe56fbda0835bee5bd91101a1aa595e07ff0a5bf99f9042d0447757"
+      "sha256": "fe94c4870aa80009e822bba124be5616ae366324b6809d077f697b54fbe2cda8"
     },
     {
       "path": ".agents/skills/create-verification-skill/LICENSE",
