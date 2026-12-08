@@ -22,7 +22,7 @@ adds no colour value of its own. Each uses Herdr's interface font throughout and
 |---|---|
 | `surface` | View background |
 | `foreground` | Text, including every problem line, which its label leads, a kind chip's label and an enabled send control's icon; the outline of a focused outlined control |
-| `muted` | Secondary text: the read time, tile counts, Coordinator lines, saved defaults and runtime status, group counts, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note and a handled item's chip |
+| `muted` | Secondary text: the read time, tile counts, Coordinator lines, saved defaults and runtime status, group counts, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, and an answer box's outline at rest |
 | `dim` | A disabled control, a disabled send control's icon included |
 | `raised` | Background of a tile, a card and the empty block |
 | `popover` | Background of a card's response footer |
@@ -30,7 +30,7 @@ adds no colour value of its own. Each uses Herdr's interface font throughout and
 | `blocked` | The outline of a tile whose Coordinator waits on the owner; the outline and the base of the 15 percent fill of a merge's, a question's, a waiting menu's and a failure's chip |
 | `working`, `accent` | The outline and the base of the 15 percent fill of a chip: a usage-limit stop's (`working`), and a suggested card's and the New chip's (`accent`); also the send control's spinner (`working`) |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text; focused, it takes `accent` and `accent_foreground`, as in the panel |
-| `input`, `background`, `hover` | An answer box, and an outlined or send control under the pointer, as in the panel |
+| `background`, `hover` | An answer box's background, and an outlined or send control under the pointer, as in the panel |
 | `selected` | The progress track |
 | `done` | The progress fill and the digest's marker bar |
 

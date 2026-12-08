@@ -47,6 +47,8 @@ const CACHE_FORMAT = 2;
 const MAX_ANSWER = 500;
 // The kit takes an alpha as a last hex pair: 26 is 15 %.
 const CHIP_ALPHA = "26";
+// 00 is fully clear: a ghost control's outline at rest.
+const GHOST_ALPHA = "00";
 const TIER_1 = ["merge", "question", "usage-limit"];
 const TIER_2 = ["suggested", "failure"];
 const TIERS = [...TIER_1, ...TIER_2];
@@ -232,6 +234,7 @@ const AGENT_LINES = new Map([["blocked", AGENT_WAITING], ["working", "Building n
 const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud", "claude"], ["Codex", "codex"]]);
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const SEND = "mods/workspace-chrome/chevron-right.svg";
+const CHECK = "mods/workspace-chrome/check.svg";
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
 const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const twoDigits = (number) => String(number).padStart(2, "0");
@@ -247,6 +250,7 @@ const HELD_APPS = Object.values(HELD_QUESTIONS);
 const HELD_RECEIPTS = new Map([["sent-to-codex", "Sent to Codex"], ["sent-to-antigravity", "Sent to Antigravity"]]);
 const isHeldMenu = (item) => item?.category === "menu" && Object.hasOwn(HELD_QUESTIONS, item.toolName);
 const menuSession = (item) => (isCoordinatorMenu(item) ? "Coordinator" : "job");
+const sentReceipt = (item) => (isHeldMenu(item) ? "Answer queued" : `Sent; waiting for the ${menuSession(item)} to take it`);
 const menuRecipient = (item) => (isCoordinatorMenu(item) ? `${folderName(item.repository)} Coordinator` : `card ${item.card}`);
 const cardRef = (item) => (item.category === "menu" ? menuRecipient(item) : `${folderName(item.repository)} card ${item.card}`);
 const firstLine = (text) => text.split("\n").map(oneLine).find(Boolean) ?? "";
@@ -268,6 +272,22 @@ const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? i
 const menuTitle = (item) => (item.kind === "question" ? item.questions[0].header : item.kind === "permission" ? item.toolName : "Plan");
 const menuLine = (item) => (item.kind === "question" ? item.questions[0].question : item.kind === "permission" ? `Wants to run ${item.toolName}` : "Plan ready");
 const titleOf = (item) => (item.category === "menu" ? menuTitle(item) : item.title);
+// An Inbox ask's pill label, its theme role and the anchors leading its card; an undelivered handoff, whatever its kind,
+// and a session with no ask are Blocked.
+function askKind(ask) {
+  if (ask === undefined) return { label: "Blocked", role: "blocked", anchors: [] };
+  const anchors = [ask.kind === "permission" && ask.delivery !== "undelivered" ? ask.toolName : menuRecipient(ask), waitedText(ask)];
+  if (ask.delivery === "undelivered") return { label: "Blocked", role: "blocked", anchors };
+  if (isDeliver(ask)) return { label: DELIVER_CHIP, role: "ansi2", anchors };
+  if (ask.kind === "permission") return { label: "Permission", role: "working", anchors };
+  if (ask.kind === "plan") return { label: "Plan", role: "ansi5", anchors };
+  return { label: "Question", role: "ansi5", anchors };
+}
+// Herdr's monospace face where its setting names one, else the face Herdr ships.
+const monoFace = () => {
+  const face = settings().font_family;
+  return typeof face === "string" && face !== "" ? face : "JetBrains Mono";
+};
 // The merge of a waiting menu's own repository and card, none where its repository was not read: the hook records the card
 // as the string the job's mark holds.
 const mergeOf = (items, menu) => (isCoordinatorMenu(menu) || menu.repository === undefined ? undefined
@@ -380,6 +400,14 @@ function controlButton(t, id, label, onClick, disabled = false) {
     .when(disabled, (el) => el.text_color(t.dim)).child(label);
 }
 
+// A borderless control: muted text whose outline is clear at rest and turns foreground on focus, on hover on its background.
+function ghostButton(t, id, label, onClick, disabled = false) {
+  return pressedBy(Button.new(id).h(24).min_w(24).px(8).flex().items_center().justify_center().rounded(6).border_1()
+    .border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground)).text_size(12)
+    .text_color(disabled ? t.dim : t.muted).disabled(disabled), onClick)
+    .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).child(label);
+}
+
 function solidButton(t, id, label, onClick, disabled) {
   return pressedBy(Button.new(id).min_h(28).px(12).flex().items_center().justify_center().rounded(6).bg(t.solid).border_1()
     .border_color(t.solid).text_color(t.solid_foreground).text_size(13).font_medium()
@@ -395,8 +423,9 @@ function kindChip(t, item, handled) {
 
 const chipBox = () => div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5).font_semibold();
 
-// A chip's label in the foreground on a tint of `role`, outlined in that role.
-const roleChip = (t, role, label) => chipBox().text_color(t.foreground).bg(role + CHIP_ALPHA).border_1().border_color(role).child(label);
+// A chip's label in the foreground on a tint of `role`, outlined in that role, led where `dotted` by a dot in that role.
+const roleChip = (t, role, label, dotted = false) => chipBox().text_color(t.foreground).bg(role + CHIP_ALPHA).border_1().border_color(role)
+  .when(dotted, (el) => el.gap(5).child(div().flex_none().size(6).rounded(3).bg(role))).child(label);
 
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
@@ -1780,10 +1809,10 @@ export default class Queue extends View {
     return this.sheetOpen && this.view === "decisions";
   }
 
-  // The item's response button: the pressed one reads "Working", and every one is off while a command of the item runs.
-  response(t, item, name, label, onClick, solid = false, off = false) {
+  // The item's response button, drawn by `build`: the pressed one reads "Working", and every one is off while a command of
+  // the item runs.
+  response(t, item, name, label, onClick, solid = false, off = false, build = solid ? solidButton : controlButton) {
     const running = this.running.get(item.key);
-    const build = solid ? solidButton : controlButton;
     return build(t, `fabraik-queue-${name}-${item.key}`, running === label ? "Working" : label, this.beneathSheet() ? null : onClick,
       running !== undefined || off);
   }
@@ -1808,7 +1837,7 @@ export default class Queue extends View {
 
   answerInput(t, key, label) {
     return Input.new(this.drafts.get(key)).accessibility_label(label).flex_1().min_w(0).min_h(28).px(8).rounded(6).border_1()
-      .border_color(t.input).bg(t.background).when(this.beneathSheet(), (el) => el.tab_stop(false).disabled(true));
+      .border_color(t.muted).bg(t.background).when(this.beneathSheet(), (el) => el.tab_stop(false).disabled(true));
   }
 
   // A waiting menu's open card: a deliver question shows the decision card and screenshots of the merge item of its own
@@ -1860,8 +1889,9 @@ export default class Queue extends View {
   // A waiting menu's controls. A deliver menu whose job did not ask about the version of the decision card it shows offers
   // no yes: one question offers its other choices and several offer no answer control, with the line saying why and, in
   // the inbox, the control that opens Decisions to read it. Otherwise one single-select question: each choice is a button,
-  // the approving one solid, beside the answer box; several questions or a multi-select: a group of toggles and a box for
-  // each question and one Send answers. Where it was sent or could not be delivered, the line saying so.
+  // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
+  // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
+  // could not be delivered, the line saying so.
   menuResponses(item, t, local) {
     const session = menuSession(item);
     if (item.delivery === "undelivered") {
@@ -1870,7 +1900,7 @@ export default class Queue extends View {
     }
     if (HELD_RECEIPTS.has(item.delivery)) return { lines: [mutedLine(t, HELD_RECEIPTS.get(item.delivery))], buttons: [] };
     if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.askId)) {
-      return { lines: [mutedLine(t, isHeldMenu(item) ? "Answer queued" : `Sent; waiting for the ${session} to take it`)], buttons: [] };
+      return { lines: [mutedLine(t, sentReceipt(item))], buttons: [] };
     }
     if (!item.answerable) return { lines: [], buttons: [] };
     const form = menuForm(item);
@@ -1901,10 +1931,26 @@ export default class Queue extends View {
       };
     }
     const label = `Other answer for ${recipient}`;
-    return {
-      lines: [div().child(label), this.answerBox(t, item, label, menuDraftKey(item, 0))],
-      buttons: form[0].options.map(choice),
-    };
+    if (this.view !== "panel") return { lines: [div().child(label), this.answerBox(t, item, label, menuDraftKey(item, 0))], buttons: form[0].options.map(choice) };
+    // The Inbox draws a single question's choices as tiles in the card's body, and its visible label muted.
+    const lines = [mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, menuDraftKey(item, 0))];
+    if (item.kind !== "question" || isDeliver(item)) return { lines, buttons: form[0].options.map(choice) };
+    return { lines, buttons: [], tiles: form[0].options.map((option, index) => this.optionTile(t, item, index, option, option.label === approving)) };
+  }
+
+  // An Inbox option tile: one choice of a single question, its label over its description, the preferred one outlined and
+  // tinted in the question's role, its description in the foreground since muted on that tint is under 4.5:1. It sends at
+  // once, reads "Working" while its answer is sent and is off while a command of the ask runs.
+  optionTile(t, item, index, { label, description }, preferred) {
+    const running = this.running.get(item.key);
+    const off = running !== undefined;
+    return pressedBy(Button.new(`fabraik-queue-choice-${index}-${item.key}`).accessibility_label(`${label} for ${menuRecipient(item)}`)
+      .w_full().px(10).py(8).flex().flex_col().items_start().gap(2).rounded(6).border_1()
+      .border_color(preferred ? t.ansi5 : t.border).bg(preferred ? t.ansi5 + CHIP_ALPHA : t.surface)
+      .focus((s) => s.border_color(t.foreground)).disabled(off), (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx))
+      .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .child(div().text_size(12.5).font_semibold().text_color(off ? t.dim : t.foreground).child(running === label ? "Working" : label))
+      .when(typeof description === "string" && description !== "", (el) => el.child(div().text_size(11.5).text_color(off ? t.dim : preferred ? t.foreground : t.muted).child(description)));
   }
 
   // One question of a waiting menu that takes several or several picks: its text, its options' descriptions, a line saying
@@ -2011,20 +2057,35 @@ export default class Queue extends View {
 
   // A handled card: its chip and title, with Undo where the answer can be taken back (a local mark, or a written one
   // with a record), above what was done, which wraps inside the card; then the line saying why Undo failed, and where
-  // the answer cannot be taken back the line saying why.
+  // the answer cannot be taken back the line saying why. The Inbox draws it as a flat Handled row: a check, the reference
+  // and the title, with a ghost Undo, above those lines indented.
   receipt(item, mark, t) {
     const refused = this.failures.get(item.key);
     const undoable = mark.local || Boolean(mark.record);
     const why = item.category === "menu" ? `No Undo: the ${menuSession(item)} may already have acted, so correct it in its tab`
       : mark.action !== "answer" ? `No Undo: ${folderName(item.repository)}'s queue reader predates it`
       : NO_UNDO_COORDINATOR;
+    const panel = this.view === "panel";
+    const undo = () => this.response(t, item, "undo", "Undo", (_event, cx) => (mark.local
+      ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx)),
+    false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${menuRecipient(item)}`);
+    if (panel) {
+      return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
+        .child(h_flex().w_full().items_center().gap(6)
+          .child(svg(CHECK).size(14).flex_none().text_color(t.ansi2))
+          .child(div().flex_none().font_family(monoFace()).text_size(11).text_color(t.muted).child(cardRef(item)))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(titleOf(item)))
+          .when(undoable, (el) => el.child(undo())))
+        .child(v_flex().w_full().min_w(0).pl(20).gap(3)
+          .child(div().w_full().min_w(0).text_size(12).child(mark.receipt))
+          .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
+          .when(!undoable, (el) => el.child(mutedLine(t, why).w_full().min_w(0).text_size(11.5))));
+    }
     return v_flex().w_full().gap(4).px(12).py(10).rounded(10).border_1().border_color(t.border)
       .child(h_flex().w_full().items_center().gap(8)
         .child(kindChip(t, item, true))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${cardRef(item)}, ${titleOf(item)}`))
-        .when(undoable, (el) => el.child(this.response(t, item, "undo", "Undo", (_event, cx) => (mark.local
-          ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx)))
-          .accessibility_label(`Undo for ${menuRecipient(item)}`))))
+        .when(undoable, (el) => el.child(undo())))
       .child(div().w_full().min_w(0).child(mark.receipt))
       .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
       .when(!undoable, (el) => el.child(mutedLine(t, why).w_full().min_w(0).text_size(12)));
@@ -2035,6 +2096,17 @@ export default class Queue extends View {
     const receipt = HELD_RECEIPTS.has(item.delivery) ? HELD_RECEIPTS.get(item.delivery)
       : item.delivery === "delivered" ? `Delivered to the ${menuSession(item)}` : undefined;
     return this.marks.get(versioned(item)) ?? (receipt === undefined ? undefined : { receipt, local: false });
+  }
+
+  // An ask the owner has answered: handled, sent or queued, and not an undelivered handoff the owner has not put aside.
+  answeredAsk(ask) {
+    return this.handledMark(ask) !== undefined || ask.delivery === "queued" || ask.delivery === "sent"
+      || (this.sent.has(ask.askId) && ask.delivery !== "undelivered");
+  }
+
+  // The receipt of an answered ask: its mark, else the line saying its answer was sent.
+  answerReceipt(ask) {
+    return this.handledMark(ask) ?? { receipt: sentReceipt(ask), local: false };
   }
 
   // The digest box; each line is a button that opens its merge's sheet.
@@ -2725,8 +2797,9 @@ export default class Queue extends View {
     run("pane.focus", { terminal: agent.address });
   }
 
-  goControl(t, agent) {
-    return controlButton(t, `fabraik-queue-go-${agent.address}`, "Open", () => this.goTo(agent))
+  // Open: a ghost control on a Needs you card and a Running row, outlined on a card with no ask.
+  goControl(t, agent, build = ghostButton) {
+    return build(t, `fabraik-queue-go-${agent.address}`, "Open", () => this.goTo(agent))
       .accessibility_label(`Open ${agent.program.name} in ${agent.space_name}, ${agent.tab_name}`);
   }
 
@@ -2736,46 +2809,103 @@ export default class Queue extends View {
       .reduce((latest, item) => (latest === undefined || item.askedAt > latest.askedAt ? item : latest), undefined);
   }
 
-  // What a Needs you card draws under its name: the receipt of its handled ask, else its ask's detail above its answers,
-  // else the line sending the owner to its tab. An ask that cannot be drawn is one problem line in its place.
-  askLines(t, ask) {
-    if (ask === undefined) return [mutedLine(t, "Answer in its tab")];
+  // What a Needs you card draws of its ask: its title; its body, the detail well and a single question's option tiles; and
+  // its footer, the answer row, any problem line, then the answer box under its label, or, for several questions, each
+  // question's group before the one Send answers. The footer is empty where the ask has no answer. An ask that cannot be
+  // drawn is one problem line in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
+  askParts(t, ask) {
     try {
-      const mark = this.handledMark(ask);
-      if (mark) return [this.receipt(ask, mark, t)];
-      const { lines, buttons } = this.responses(ask, t);
+      const kind = askKind(ask);
+      const { lines, buttons, tiles = [] } = this.responses(ask, t);
       const refused = this.failures.get(ask.key);
-      return [
-        ...this.menuDetail(ask, t),
-        ...lines,
-        ...(refused ? [problemLine(t, refused)] : []),
-        ...(buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons)] : []),
-      ];
+      const row = buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons.map((button) => button.min_h(28)))] : [];
+      const problem = refused ? [problemLine(t, refused)] : [];
+      const rowFirst = isSimple(ask) || ask.delivery === "undelivered";
+      return {
+        kind,
+        title: this.askTitle(ask),
+        body: [...this.askWell(t, ask), ...tiles],
+        footer: rowFirst ? [...row, ...problem, ...lines] : [...lines, ...problem, ...row],
+      };
     } catch (error) {
-      return [problemLine(t, `${cardRef(ask)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`)];
+      const cause = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
+      return { kind: askKind(undefined), title: undefined, body: [problemLine(t, `${cardRef(ask)} cannot be read: ${cause}`)], footer: [] };
     }
   }
 
-  // The existing Needs you card also holds a working Codex or Antigravity session's unanswered question.
-  needsCard(t, agent, ask) {
-    const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
-    return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
-      .child(div().flex_none().w(3).bg(t.blocked))
-      .child(v_flex().flex_1().min_w(0).px(12).py(10).gap(6)
-        .child(h_flex().w_full().justify_between().items_start().gap(8)
-          .child(v_flex().min_w(0)
-            .child(div().text_size(13.5).child(agent.program.name))
-            .child(div().text_size(12).text_color(t.muted).child(source)))
-          .child(this.goControl(t, agent)))
-        .children(this.askLines(t, ask)));
+  // A Needs you card's title: a deliver ask's merge title, where the saved queue holds that merge, a single question's own
+  // text, and none for any other ask.
+  askTitle(ask) {
+    if (isDeliver(ask)) return mergeOf(this.cachedItems(), ask)?.title;
+    return ask.kind === "question" && isSimple(ask) ? ask.questions[0].question : undefined;
   }
 
+  // A Needs you card's detail well: a deliver ask's decision card, or why none is shown; a permission's input in the
+  // monospace face, after a muted "$ " for Bash, with the line where the call is not shown whole under the well; a plan as
+  // Markdown. A question has none, since its text is the card's title.
+  askWell(t, ask) {
+    const well = (lines) => v_flex().w_full().px(10).py(8).gap(4).rounded(6).bg(t.background).border_1().border_color(t.border)
+      .text_size(12).children(lines);
+    if (isDeliver(ask)) return [well(this.menuDetail(ask, t))];
+    if (ask.kind === "permission") {
+      return [
+        well([h_flex().w_full().items_start().font_family(monoFace())
+          .when(ask.toolName === "Bash", (el) => el.child(div().flex_none().text_color(t.muted).child("$ ")))
+          .child(div().flex_1().min_w(0).child(oneLine(ask.input ?? "")))]),
+        ...(ask.whole === true ? [] : [mutedLine(t, MENU_NOT_WHOLE)]),
+      ];
+    }
+    if (ask.kind === "plan") return [well([TextView.markdown(`queue-plan-${ask.key}`, ask.plan)])];
+    return [];
+  }
+
+  // A Needs you card, also holding a working Codex or Antigravity session's unanswered question: the bar in its kind's role,
+  // then its head row of pill, anchors and Open, its title, its meta line and its body, over its footer band. A session
+  // with no ask is a compact card on the surface sending the owner to its tab.
+  needsCard(t, agent, ask) {
+    const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
+    const { kind, title, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, body: [], footer: [] } : this.askParts(t, ask);
+    const { label, role, anchors } = kind;
+    const head = (lead, open) => h_flex().w_full().justify_between().items_start().gap(8)
+      .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
+      .child(open);
+    const meta = h_flex().min_w(0).flex_wrap().text_size(12).text_color(t.muted).child(source).child(", ").child(agent.program.name);
+    const card = (ground) => h_flex().w_full().items_stretch().rounded(10).bg(ground).border_1().border_color(t.border).overflow_hidden().text_size(12.5)
+      .child(div().flex_none().w(3).bg(t[role]));
+    if (ask === undefined) {
+      return card(t.surface).child(v_flex().flex_1().min_w(0).px(12).py(10).gap(6)
+        .child(head([div().text_size(12.5).font_semibold().child("Answer in its tab")], this.goControl(t, agent, controlButton)))
+        .child(meta));
+    }
+    const face = monoFace();
+    return card(t.raised).child(v_flex().flex_1().min_w(0)
+      .child(v_flex().w_full().px(12).py(10).gap(6)
+        .child(head(anchors.map((anchor) => div().font_family(face).text_size(11).text_color(t.muted).child(anchor)), this.goControl(t, agent)))
+        .when(typeof title === "string" && title !== "", (el) => el.child(div().text_size(14).font_semibold().line_height(1.32).child(title)))
+        .child(meta)
+        .children(body))
+      .when(footer.length > 0, (el) => el.child(v_flex().w_full().px(12).py(10).gap(6).bg(t.popover).border_t(1).border_color(t.border)
+        .children(footer))));
+  }
+
+  // A Handled row, or one problem line in its place where its ask cannot be read, so the rest of the Inbox still draws.
+  handledRow(ask, t) {
+    try {
+      return this.receipt(ask, this.answerReceipt(ask), t);
+    } catch (error) {
+      return problemLine(t, `${cardRef(ask)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+    }
+  }
+
+  // A Running row: the working dot, the session's space and tab, its program muted, and Open; under it any answer its ask
+  // still offers.
   runningLine(t, agent, ask) {
-    const row = h_flex().w_full().items_center().gap(8)
+    const row = h_flex().w_full().items_center().gap(8).px(4).py(6).border_b(1).border_color(t.border).text_size(12.5)
       .child(div().flex_none().size(6).rounded(3).bg(t.working))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${agent.program.name}, ${agent.space_name}, ${agent.tab_name}`))
+      .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${agent.space_name}, ${agent.tab_name}`))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(agent.program.name))
       .child(this.goControl(t, agent));
-    if (ask === undefined || this.marks.has(versioned(ask))) return row;
+    if (ask === undefined) return row;
     const { lines, buttons } = this.responses(ask, t);
     return v_flex().w_full().gap(6).child(row).children(lines)
       .when(buttons.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(buttons)));
@@ -2787,10 +2917,13 @@ export default class Queue extends View {
     const reports = inbox.running.some(workingHeldAgent) ? menuTerminalReports() : undefined;
     const local = Array.isArray(reports) ? reports : [];
     if (this.menusReadKey !== null && menuReadKey(inbox, local) !== this.menusReadKey) this.readAsks(cx, inbox, reports);
-    const needs = inbox.blocked.map((agent) => {
+    const needs = [];
+    const handled = [];
+    for (const agent of inbox.blocked) {
       const ask = this.askOf(agent.address);
-      return { agent, ask: isHeldMenu(ask) ? undefined : ask };
-    });
+      const entry = { agent, ask: isHeldMenu(ask) ? undefined : ask };
+      (entry.ask !== undefined && this.answeredAsk(entry.ask) ? handled : needs).push(entry);
+    }
     const running = [];
     for (const agent of inbox.running) {
       const latest = workingHeldAgent(agent) ? this.askOf(agent.address) : undefined;
@@ -2799,24 +2932,33 @@ export default class Queue extends View {
       const ask = terminal !== undefined && terminal.report?.app === HELD_QUESTIONS[latest.toolName] && terminal.report.state === "working"
         && pid === latest.terminalPid && terminal.created_ms === latest.terminalCreatedMs
         && (terminal.state === undefined || terminal.state === "live") ? latest : undefined;
-      (ask?.answerable && !this.sent.has(ask.askId) ? needs : running).push({ agent, ask });
+      if (ask !== undefined && this.answeredAsk(ask)) {
+        handled.push({ agent, ask });
+        running.push({ agent, ask: undefined });
+      } else (ask?.answerable ? needs : running).push({ agent, ask });
     }
-    return { needs, running, unreadable: inbox.unreadable };
+    return { needs, handled, running, unreadable: inbox.unreadable };
   }
 
   // A session the app could not read may still need the owner, so the empty state requires a complete read.
-  inboxLines(t, { needs, running, unreadable }) {
+  inboxLines(t, { needs, handled, running, unreadable }) {
     setAgentOrder([...needs, ...running].map(({ agent }) => agent.address));
-    const heading = (text) => div().font_semibold().child(text);
+    // A Handled or Running section: its heading with its count at the right, over its flat rows.
+    const section = (name, rows) => v_flex()
+      .child(h_flex().w_full().justify_between().items_center().px(2).pb(6).border_b(1).border_color(t.border)
+        .child(div().text_size(12.5).font_semibold().child(name))
+        .child(div().font_family(monoFace()).text_size(11).text_color(t.muted).child(String(rows.length))))
+      .children(rows);
     return [
       ...(this.menusFailure ? [problemLine(t, `Waiting menus unread: ${this.menusFailure}`)] : []),
       ...(this.watchFailure ? [problemLine(t, `Waiting menus unread: ${this.watchFailure}`)] : []),
       ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
       ...(this.state.kind === "unreadable" ? [problemLine(t, `Queue cache unreadable: ${this.state.error}`)] : []),
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
-      ...(needs.length === 0 && unreadable > 0 ? [] : [v_flex().gap(8).child(heading("Needs you"))
+      ...(needs.length === 0 && unreadable > 0 ? [] : [v_flex().gap(8)
         .children(needs.length === 0 ? [mutedLine(t, `Nobody needs you. ${running.length} running.`)] : needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)))]),
-      ...(running.length === 0 ? [] : [v_flex().gap(8).child(heading("Running")).children(running.map(({ agent, ask }) => this.runningLine(t, agent, ask)))]),
+      ...(handled.length === 0 ? [] : [section("Handled", handled.map(({ ask }) => this.handledRow(ask, t)))]),
+      ...(running.length === 0 ? [] : [section("Running", running.map(({ agent, ask }) => this.runningLine(t, agent, ask)))]),
     ];
   }
 
@@ -2880,18 +3022,17 @@ export default class Queue extends View {
             .children(failures).children(this.body(t))))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
     }
-    const viewControl = (view, label) => controlButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
+    const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
     const inbox = this.inboxItems(cx);
     return page
-      .child(h_flex().flex_none().px(12).py(10).gap(8).justify_between().items_center()
-        .child(h_flex().min_w(0).items_center().gap(8)
-          .child(div().text_size(13.5).font_semibold().child("Inbox"))
-          // No zero count while a session is unreadable, since that session may need the owner.
-          .when(inbox.needs.length > 0 || inbox.unreadable === 0, (el) => el.child(mutedLine(t, `${inbox.needs.length} need you`))))
-        .child(h_flex().items_center().gap(8)
+      .child(h_flex().flex_none().px(12).py(10).gap(8).justify_between().items_center().bg(t.surface).border_b(1).border_color(t.border)
+        // The hero never reads a zero count, which a session the panel cannot read could make untrue.
+        .child(div().min_w(0).text_size(16).font_semibold().text_color(t.foreground)
+          .child(inbox.needs.length > 0 ? `${inbox.needs.length} need you` : "Inbox"))
+        .child(h_flex().items_center().gap(2)
           .child(viewControl("decisions", "Decisions"))
           .child(viewControl("floor", "Floor"))))
-      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().px(10).pb(12).gap(16)
+      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(16)
         .children(this.inboxLines(t, inbox)));
   }
 }

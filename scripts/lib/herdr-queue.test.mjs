@@ -3145,13 +3145,16 @@ test('a blocked session is a Needs you card on the next render, with its waiting
   const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
   let tree = host.render();
-  assert.ok(strings(tree).includes('Inbox') && strings(tree).includes('1 need you'), `the header counts who needs you: ${strings(tree).join(' | ')}`);
+  // The plan's Visual direction: the header's hero is the count, and the tool name is an anchor apart from the command.
+  assert.ok(strings(tree).includes('1 need you'), `the header counts who needs you: ${strings(tree).join(' | ')}`);
   const card = cardOf(tree, ask.key);
   assert.ok(['Claude Code', 'project1, job 1'].every((line) => strings(card).includes(line)), `the card names its program, project and tab: ${strings(card).join(' | ')}`);
-  assert.ok(strings(card).includes('Bash: npm test'), 'the permission ask shows its command');
+  assert.ok(['Bash', 'npm test'].every((line) => strings(card).includes(line)), 'the permission ask shows its tool and command');
   assert.equal(strings(card).filter((line) => /\bwhole\b/i.test(line)).length, 1, 'and one line says the call is not shown whole');
   assert.deepEqual(itemButtons(card, ask.key).map(controlName).sort(), ['Deny', sendName(7)], 'its answers are the menu\'s');
-  assert.ok(strings(tree).includes('Running') && strings(tree).includes('Claude Code, project2, job 2'), 'the working session is a Running line');
+  const runningRow = new Map(walk(tree)).get(nodeWithId(tree, 'fabraik-queue-go-t2'));
+  assert.ok(strings(tree).includes('Running') && ['project2, job 2', 'Claude Code'].every((line) => strings(runningRow).includes(line)),
+    `the working session is a Running line: ${strings(tree).join(' | ')}`);
   assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "Herdr's next and previous agent follow the drawn order");
 
   host.agentList = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2)];
@@ -3169,6 +3172,242 @@ test('an answer from the inbox runs answer-menu and then reads the waiting menus
   assert.deepEqual(commandsRun(host), ['menus', 'answer-menu', 'menus'], 'the answer is sent, then the menus are read again');
   assert.deepEqual(ran(host)[1].args.slice(1, 4), ['answer-menu', 't1', ask.askId], 'the answer names its terminal and ask');
   assert.deepEqual(itemButtons(host.render(), ask.key), [], 'the sent ask offers no answer again');
+});
+
+// new behaviour: an answered ask is Handled, not Needs you (owner decision 1: it leaves the count and Herdr's order). The Handled
+// count is asserted inside the Handled heading's own row, a tightened existing assertion that passed before.
+test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leaves it", async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  assert.ok(strings(host.render()).includes('1 need you'), 'before the answer, the ask needs the owner');
+  await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  const tree = host.render();
+  const drawn = strings(tree);
+  assert.ok(!drawn.includes('1 need you'), `the answered ask is no longer counted: ${drawn.join(' | ')}`);
+  assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the answered session');
+  const heading = new Map(walk(tree)).get(pathTo(tree, 'Handled').at(-1));
+  assert.deepEqual(strings(heading), ['Handled', '1'], `the Handled heading holds its count of the answered ask: ${drawn.join(' | ')}`);
+  assert.ok(drawn.includes('Sent; waiting for the job to take it'), 'its receipt is drawn');
+  assert.ok(drawn.includes('No Undo: the job may already have acted, so correct it in its tab'), 'with the reason it has no Undo');
+  assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's next and previous agent leave the answered session out");
+});
+
+// new behaviour / regression: one unreadable ask is one problem line on its own card or Handled row, never a throw out of render(),
+// as at the job base, where every read of an ask ran inside the card's own guard. A menu item with kind 'question' whose question has no
+// options passes the panel's own item check, so it reaches the card.
+const MALFORMED_QUESTION = { card: '7', questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false }] };
+const problemLinesOf = (tree) => strings(tree).filter((line) => line.startsWith('card 7 cannot be read: '));
+
+test('a malformed question in Needs you is one problem line and a valid sibling card still draws', async () => {
+  const bad = waitingMenu(1, MALFORMED_QUESTION);
+  const good = waitingMenu(2, { card: '8', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2)], printed: () => ({ items: [bad, good], problems: [] }) });
+  let tree;
+  assert.doesNotThrow(() => { tree = host.render(); }, 'one malformed ask does not stop the Inbox rendering');
+  assert.equal(problemLinesOf(tree).length, 1, `the bad card draws one problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(buttonOf(tree, good.key, 'Allow once'), "the valid sibling's Allow control is drawn");
+});
+
+test('a malformed answered question in Handled is one problem line and the Running rows still draw', async () => {
+  // An answered ask is not a draft, so its missing `questions` reaches the Handled row's title read, as at the base.
+  const bad = waitingMenu(1, { card: '7', questions: undefined, delivery: 'sent', answerable: false });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [bad], problems: [] }) });
+  let tree;
+  assert.doesNotThrow(() => { tree = host.render(); }, 'one malformed answered ask does not stop the Inbox rendering');
+  assert.equal(problemLinesOf(tree).length, 1, `the answered ask draws one problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('Running') && nodeWithId(tree, 'fabraik-queue-go-t2'), 'the Running rows still draw');
+});
+
+// The nodes below `node` that are neither text nor an element: Herdr's child API takes text or an element, never a bare object.
+const undrawableKids = (node) => node.kids.flatMap((kid) => (typeof kid === 'string' ? [] : typeof kid.kind === 'string' ? undrawableKids(kid) : [kid]));
+
+test('a cached merge whose title is not text draws no title and keeps the deliver controls', async () => {
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const cache = panelCache([queueItem('merge', 5, { ...DELIVER_VERSION, title: {} })]);
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [deliver], problems: [] }), cache });
+  const tree = host.render();
+  assert.deepEqual(undrawableKids(tree), [], 'no object is drawn as a title or anything else');
+  assert.ok(itemButtons(cardOf(tree, deliver.key), deliver.key).length > 0, 'the card keeps its controls');
+});
+
+test('an option description that is not text is not drawn and the tile and answer box stay', async () => {
+  const question = { ...COLOUR_QUESTION, options: [{ label: 'Red', description: {} }, { label: 'Blue' }] };
+  const ask = waitingMenu(1, { card: '7', questions: [question] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  const tree = host.render();
+  assert.deepEqual(undrawableKids(tree), [], 'no description object is drawn');
+  assert.ok(strings(tree).includes('Red') && strings(tree).includes('Blue'), 'both tiles keep their labels');
+  assert.equal(nodesOf(tree, 'input').length, 1, 'the answer box stays');
+});
+
+// new behaviour: an ask the queue already holds as queued or sent, never answered in this panel, is Handled (owner decision 1).
+test('an ask the queue already holds as queued or sent is Handled, not Needs you', async () => {
+  for (const [delivery, receipt] of [['queued', 'Sent; waiting for the job to take it'], ['sent', 'Sent; waiting for the job to take it']]) {
+    const ask = waitingMenu(1, { card: '7', delivery, answerable: false });
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+    const tree = host.render();
+    const drawn = strings(tree);
+    assert.ok(!drawn.includes('1 need you'), `${delivery}: the ask is not counted: ${drawn.join(' | ')}`);
+    assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, `${delivery}: no Needs you card`);
+    assert.ok(drawn.includes('Handled') && drawn.includes(receipt), `${delivery}: Handled holds its receipt: ${drawn.join(' | ')}`);
+    assert.deepEqual(host.agentOrders.at(-1), ['t2'], `${delivery}: Herdr's order leaves the session out`);
+  }
+});
+
+// new behaviour: a dismissed undelivered handoff is Handled with Undo, and Undo returns it to Needs you.
+test('a dismissed undelivered handoff is a Handled row with Undo, and Undo returns it to Needs you', async () => {
+  const ask = waitingMenu(1, { card: '7', delivery: 'undelivered', answerable: false, cause: 'the job did not read it', words: 'yes please' });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  let tree = host.render();
+  assert.ok(strings(tree).includes('1 need you'), 'the undelivered handoff needs the owner');
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2']);
+  await host.click(buttonOf(tree, ask.key, 'Dismiss'));
+  tree = host.render();
+  assert.ok(!strings(tree).includes('1 need you'), `the dismissed handoff is no longer counted: ${strings(tree).join(' | ')}`);
+  assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the dismissed handoff');
+  assert.ok(strings(tree).includes('Handled') && strings(tree).includes('Dismissed'), `a Handled row holds its receipt: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(itemNames(tree, ask.key), ['Undo'], 'the Handled row offers Undo');
+  assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's order omits the dismissed handoff");
+  await host.click(buttonOf(tree, ask.key, 'Undo'));
+  tree = host.render();
+  assert.ok(strings(tree).includes('1 need you'), 'Undo returns it to Needs you');
+  assert.ok(buttonOf(tree, ask.key, 'Dismiss'), 'with its Dismiss control');
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "and to Herdr's order");
+});
+
+// The Needs you card of the session at `address`: the nearest element above its Open control that holds the card.
+function needsCardAt(tree, address) {
+  const parents = new Map(walk(tree));
+  let node = nodeWithId(tree, `fabraik-queue-go-${address}`);
+  assert.ok(node, `the Open control of ${address} is drawn`);
+  while (node !== undefined && called(node, 'overflow_hidden').length === 0) node = parents.get(node);
+  assert.ok(node, `the card of ${address} is drawn`);
+  return node;
+}
+
+// new behaviour: each kind's bar and pill take the locked role and label of the plan's Kinds table (card 111's mapping:
+// Awaiting your yes green `ansi2` (Herdr's `done` is blue in every theme), Permission amber `working`, Plan and Question purple `ansi5`, Blocked red `blocked`).
+test("each inbox ask draws its kind's role on its bar and pill", async () => {
+  const kinds = [
+    { why: 'a deliver ask', ask: waitingMenu(1), label: 'Awaiting your yes', role: 'ansi2' },
+    { why: 'a permission ask', ask: waitingMenu(1, { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }), label: 'Permission', role: 'working' },
+    { why: 'a plan ask', ask: waitingMenu(1, { kind: 'plan', questions: undefined, toolName: 'ExitPlanMode', plan: '# The plan' }), label: 'Plan', role: 'ansi5' },
+    { why: 'any other question', ask: waitingMenu(1, { questions: [COLOUR_QUESTION] }), label: 'Question', role: 'ansi5' },
+    { why: 'an undelivered handoff', ask: waitingMenu(1, { questions: [COLOUR_QUESTION], delivery: 'undelivered', answerable: false, cause: 'the job did not read it' }), label: 'Blocked', role: 'blocked' },
+    { why: 'a session with no ask', ask: undefined, label: 'Blocked', role: 'blocked' },
+  ];
+  for (const { why, ask, label, role } of kinds) {
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: ask ? [ask] : [], problems: [] }) });
+    const card = needsCardAt(host.render(), 't1');
+    const nodes = [...walk(card)].map(([node]) => node);
+    const bar = nodes.find((node) => called(node, 'w').some(([width]) => width === 3));
+    assert.ok(bar, `${why}: the card has its 3 wide bar`);
+    assert.equal(called(bar, 'bg').at(-1)?.[0], role, `${why}: the bar is ${role}`);
+    // The pill is a chipBox() (20 high, 7 at the sides) holding the label, led by a 6 wide dot.
+    const pill = nodes.find((node) => called(node, 'h').some(([height]) => height === 20) && called(node, 'px').some(([side]) => side === 7)
+      && strings(node).includes(label));
+    assert.ok(pill, `${why}: a pill reads ${label}: ${strings(card).join(' | ')}`);
+    const dot = [...walk(pill)].map(([node]) => node)
+      .find((node) => node !== pill && (called(node, 'size').some(([size]) => size === 6) || called(node, 'w').some(([width]) => width === 6)));
+    assert.ok(dot, `${why}: the pill leads with its dot`);
+    assert.equal(called(dot, 'bg').at(-1)?.[0], role, `${why}: the dot is ${role}`);
+  }
+});
+
+// new behaviour: a Handled row's check is green, as the Awaiting your yes bar is, in `ansi2` and not Herdr's blue `done`.
+test("a Handled row's check icon is drawn in ansi2", async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  const checks = nodesOf(host.render(), 'svg').filter((icon) => icon.path === 'mods/workspace-chrome/check.svg');
+  assert.equal(checks.length, 1, 'the Handled row draws one check');
+  assert.equal(called(checks[0], 'text_color').at(-1)?.[0], 'ansi2', "the check is the theme's ansi2");
+});
+
+// new behaviour: a preferred option tile draws its description in `foreground`, as `muted` on its tint is below 4.5:1; a plain tile keeps `muted`.
+test("a preferred option tile's description is in foreground, a plain tile's in muted", async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR] })], problems: [] }) });
+  const tree = host.render();
+  // The first option is the preferred tile, Red; Blue is a plain tile.
+  assert.equal(colourOf(tree, 'The warm one'), 'foreground', 'the preferred tile draws its description in foreground');
+  assert.equal(colourOf(tree, 'The cool one'), 'muted', 'a plain tile draws its description in muted');
+});
+
+// new behaviour: the Inbox list sits on `canvas`, under the raised cards. A test-order gap: it passed before this test.
+test('the Inbox list has its background on canvas', async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)] });
+  const list = nodeWithId(host.render(), 'fabraik-queue-list');
+  assert.ok(list, 'the Inbox list is drawn');
+  assert.equal(called(list, 'bg').at(-1)?.[0], 'canvas', 'the list is on canvas');
+});
+
+// new behaviour: an answer box's outline is `muted`, which meets WCAG 2.1 SC 1.4.11's 3:1 against the popover, where `input` does not
+// (1.30 to 1.41:1); its background stays `background`.
+test("an answer box's outline is muted on a background fill", async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR_QUESTION] })], problems: [] }) });
+  const boxes = nodesOf(host.render(), 'input');
+  assert.ok(boxes.length > 0, 'an answer box is drawn');
+  for (const box of boxes) {
+    assert.equal(called(box, 'border_color').at(-1)?.[0], 'muted', 'the outline is muted');
+    assert.equal(called(box, 'bg').at(-1)?.[0], 'background', 'the background is background');
+  }
+});
+
+// new behaviour: a Needs you card sets its own text size of 12.5, which its outlined answers, answer box and problem line and
+// a compact card's outlined Open inherit; the solid main answer keeps its own 13 (prototype: .btn-sec 12, .input-box 12.5,
+// .btn-solid 12.5; the plan picks one card size of 12.5).
+test('a Needs you card sets text size 12.5 that its outlined answers, answer box and problem line inherit', async () => {
+  // The size `node` is drawn at: the innermost text_size set from the node up to the card.
+  const inheritedSize = (card, node) => {
+    const parents = new Map(walk(card));
+    for (let up = node; up; up = parents.get(up)) {
+      const set = called(up, 'text_size').at(-1);
+      if (set) return set[0];
+    }
+    return undefined;
+  };
+  const permission = waitingMenu(1, { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const question = waitingMenu(2, { card: '7', questions: [COLOUR_QUESTION] });
+  const host = await inboxScene({
+    agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('t3', 'blocked', 3)],
+    printed: () => ({ items: [permission, question], problems: [] }),
+  });
+  const [box] = nodesOf(needsCardAt(host.render(), 't2'), 'input');
+  host.emit(box, 'submit');
+  const tree = host.render();
+  const permissionCard = needsCardAt(tree, 't1');
+  assert.equal(inheritedSize(permissionCard, buttonOf(permissionCard, permission.key, 'Deny')), 12.5, 'the outlined Deny is 12.5');
+  assert.equal(inheritedSize(permissionCard, buttonOf(permissionCard, permission.key, 'Allow once')), 13, 'the solid main answer keeps its 13');
+  const questionCard = needsCardAt(tree, 't2');
+  assert.equal(inheritedSize(questionCard, nodesOf(questionCard, 'input')[0]), 12.5, 'the answer box is 12.5');
+  assert.equal(sizeOf(questionCard, 'Send answer failed: choose or type an answer for every question'), 12.5, 'the problem line is 12.5');
+  const compact = needsCardAt(tree, 't3');
+  assert.equal(inheritedSize(compact, nodeWithId(compact, 'fabraik-queue-go-t3')), 12.5, "a compact card's outlined Open is 12.5");
+});
+
+// new behaviour: the anchors take Herdr's mono setting where it is a name, else JetBrains Mono, as mods/changes/main.js does.
+test("the anchors use Herdr's mono setting and fall back when it is not a name", async () => {
+  const ask = waitingMenu(1, { card: '7', questions: [COLOUR_QUESTION] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  // The face `text` is drawn in: the innermost set on the path from `node`, none where `text` is not drawn.
+  const faceOf = (node, text) => (strings(node).includes(text) ? pathTo(node, text).flatMap((found) => called(found, 'font_family')).at(-1)?.[0] : undefined);
+  for (const [setting, face] of [['Geist Mono', 'Geist Mono'], [42, 'JetBrains Mono'], ['', 'JetBrains Mono']]) {
+    host.settingsValue = { font_family: setting };
+    assert.equal(faceOf(needsCardAt(host.render(), 't1'), 'card 7'), face, `with the setting ${JSON.stringify(setting)}, the card reference is in ${face}`);
+  }
+});
+
+// existing behaviour (preservation): only the Inbox pill gained a dot; a Decisions kind chip is drawn without one, as before.
+test('a Decisions kind chip carries no dot, as before the Inbox pill gained one', async () => {
+  const tree = (await itemScene([retroItem()])).render();
+  const nodes = [...walk(tree)].map(([node]) => node);
+  const chip = nodes.find((node) => called(node, 'h').some(([height]) => height === 20) && called(node, 'px').some(([side]) => side === 7)
+    && strings(node).includes('Weekly retro'));
+  assert.ok(chip, `a chip reads Weekly retro: ${strings(tree).join(' | ')}`);
+  const dot = [...walk(chip)].map(([node]) => node)
+    .find((node) => node !== chip && (called(node, 'size').some(([size]) => size === 6) || called(node, 'w').some(([width]) => width === 6)));
+  assert.equal(dot, undefined, 'the chip holds no 6 wide dot');
+  assert.equal(called(chip, 'gap').some(([gap]) => gap === 5), false, 'the chip has no gap(5)');
 });
 
 test("Open selects the session's space, tab and pane, from a Needs you card and from a Running line", async () => {
@@ -6350,9 +6589,10 @@ test("the panel's Decisions and Floor controls and the Floor's Open board open o
   const panel = await loadPanel(OK);
   const controls = buttonsIn(panel.render()).filter((button) => VIEW_BUTTONS.includes(button.elementId));
   assert.deepEqual(controls.map(nameOf), ['Decisions', 'Floor'], 'the panel draws a Decisions and a Floor control');
+  // The plan's Visual direction makes both ghost controls: a 1 px outline in foreground plus the clear alpha "00" at rest.
   for (const control of controls) {
-    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[24], 1, ['border']],
-      `${nameOf(control)} is an outlined control 24 high`);
+    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[24], 1, ['foreground00']],
+      `${nameOf(control)} is a ghost control 24 high`);
   }
   await panel.click(named(panel.render(), 'Decisions'));
   await panel.click(named(panel.render(), 'Floor'));
@@ -9110,7 +9350,8 @@ test('1126 the queue answers only the current working Codex question', async (t)
   assert.ok(strings(shown).includes('1 need you'));
   assert.equal(strings(shown).filter((line) => line === 'Use this preview?').length, 1, 'the question appears once');
   assert.deepEqual(host.agentOrders.at(-1), ['t1']);
-  const choice = buttonOf(shown, key, 'Yes, deliver');
+  // The plan's Visual direction draws the choice as an option tile named for its card, its description under its label.
+  const choice = named(shown, 'Yes, deliver for card 5');
 
   if (commandCanReadTerminal) {
     showTerminal({ ...raw, created_ms: raw.created_ms + 1 });
@@ -9160,6 +9401,38 @@ test('1126 the queue answers only the current working Codex question', async (t)
 });
 
 // new behaviour
+// new behaviour: a running session whose held question is answered stays a plain Running row; its receipt is drawn once, in Handled.
+test('a running session whose held question is answered stays a plain Running row', async (t) => {
+  const { home, repository, terminals, commandCanReadTerminal, run, answer, ask, file, menus } = codexJobMenuFixture(t);
+  const id = writeAsk(home, 't1', 1, { fields: ask });
+  const key = 'menu:t1/' + id;
+  assert.ok(menuItem(menus(terminals('working')), id)?.answerable, 'the held question is answerable while Codex works');
+  const merge = queueItem('merge', 5, { repository, decisionCard: 'Ship card 5.' });
+  const host = await loadPanel((_program, args) => {
+    if (args[1] !== 'menus' && args[1] !== 'answer-menu') return OK;
+    if (args[1] === 'answer-menu' && !commandCanReadTerminal) {
+      writeFileSync(file(id, 'answer'), JSON.stringify(answer(id)));
+      return OK;
+    }
+    const result = run(...args.slice(1, -2));
+    return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+  }, {}, { lifecycle: true });
+  host.terminalList = terminals('working');
+  host.agentList = [{ ...herdrAgent('t1', 'working', 1), app: 'codex', program: CODEX, tab_name: 'job 5' }];
+  host.setCache(panelCache([merge]));
+  await host.started();
+  await host.task(() => host.render());
+  // The plan's Visual direction draws the choice as an option tile named "<label> for <reference>".
+  await host.click(named(host.render(), 'Yes, deliver for card 5'));
+  const tree = host.render();
+  const drawn = strings(tree);
+  assert.ok(drawn.includes('Running') && drawn.includes('Handled'), `the session runs and its receipt is Handled: ${drawn.join(' | ')}`);
+  assert.deepEqual(itemNames(tree, key), [], 'the Running row offers no answer');
+  assert.equal(drawn.filter((line) => line === 'Answer queued').length, 1, `the receipt is drawn once, in Handled, not again under Running: ${drawn.join(' | ')}`);
+  assert.deepEqual(host.agentOrders.at(-1), ['t1'], 'the running session stays in the agent order');
+  await host.panel.close();
+});
+
 test('1126 the Codex receipt stays sent after terminal replacement', (t) => {
   const { home, ask, answer, submit, commandCanReadTerminal, terminals, menus, file } = codexJobMenuFixture(t);
   const id = writeAsk(home, 't1', 1, { fields: ask });
@@ -9290,7 +9563,8 @@ test('1126 the queue uses the Codex Coordinator foreground generation', async (t
   await host.started();
   const shown = host.render();
   assert.equal(strings(shown).filter((line) => line === 'Use blue?').length, 1);
-  assert.equal(controlName(buttonOf(shown, 'menu:t1/' + id, 'Blue')), 'Blue');
+  // The plan's Visual direction draws the choice as an option tile named "<label> for <reference>".
+  assert.ok(named(shown, `Blue for ${basename(repository)} Coordinator`).elementId.endsWith(`-menu:t1/${id}`), 'the Blue tile answers this ask');
   await host.panel.close();
 
   if (commandCanReadTerminal) {

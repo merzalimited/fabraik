@@ -39,65 +39,127 @@ These patterns govern the Herdr add-on's queue panel, the Inbox, whose implement
 [main.js](../src/.agents/herdr/fabraik-queue/main.js). The Decisions, Floor and Board [views over the
 window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window) are drawn by the same mod. Herdr's theme roles, read through its `theme()`, stand in for
 tokens, so the panel follows the owner's light or dark Herdr theme and adds no colour value of its own. It uses
-Herdr's interface font throughout and sets only sizes and weights.
+Herdr's interface font, except the monospace parts that the rule under [component patterns](#component-patterns)
+names, and sets only sizes and weights.
 
 ### Theme roles
 
 | Role | Use |
 |---|---|
-| `surface` | Panel background; the outline of a digest line at rest |
-| `foreground` | Text, including every problem line, which its label leads, a kind chip's label and an enabled send control's icon; the state word of a coordinator line; the outline of a focused outlined control and of a focused digest line |
-| `muted` | Secondary text: the read time, the fetch age, the "<n> need you" count, a Needs you card's project and tab line, a Running line, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title and its no-Undo line, "No visual change", the empty-digest line, the "<folder> card <n>" text and its wait time, and a handled item's chip |
+| `canvas` | The Inbox list's recessed ground, behind its cards and rows |
+| `surface` | The Inbox header's background, a compact Needs you card's and an option tile's background; the outline of a digest line at rest |
+| `foreground` | Text, including the Inbox hero, a preferred option tile's description, every problem line, which its label leads, a kind chip's label and an enabled send control's icon; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
+| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title and its no-Undo line, "No visual change", the empty-digest line, the "<folder> card <n>" text and its wait time, a handled item's chip, and an answer box's outline at rest |
 | `dim` | A disabled control, a disabled send control's icon included |
-| `raised` | Background of a Needs you card and of a card drawn whole |
-| `popover` | Background of a card's response footer, and of a digest line under the pointer |
+| `raised` | Background of a Needs you card with an ask and of a card drawn whole |
+| `popover` | Background of a card's response footer band, and of a digest line under the pointer |
 | `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with a 60 percent alpha appended |
 | `selected` | The Inbox button while the Inbox is open |
-| `border` | Outline of a Needs you card, a card drawn whole, a receipt, the digest box, the footer's top edge, the send control and the Decisions, Floor, Open, Refresh, Close, Clear, Open Decisions and Undo controls |
+| `border` | Outline of a Needs you card, a detail well, an option tile, a card drawn whole, a receipt, the digest box; the Inbox header's bottom edge, a section heading's and each Handled and Running row's bottom edge, the footer's top edge; the send control and the outlined controls (Refresh, Close, Clear, Open Decisions, a compact card's Open) |
 | `accent` | The outline and the base of the 15 percent fill of a suggested card's chip and of the New chip on an unseen merge; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
-| `blocked` | A Needs you card's marker bar; the outline and the base of the 15 percent fill of a merge's, a question's, a waiting menu's and a failure's chip |
-| `working` | A Running line's dot; the outline and the base of the 15 percent fill of a usage-limit stop's chip; the send control's spinner |
+| `blocked` | The bar and pill of a Blocked card; the outline and the base of the 15 percent fill of a merge's, a question's, a waiting menu's and a failure's chip |
+| `working` | A Running row's dot; the bar and pill of a Permission card; the outline and the base of the 15 percent fill of a usage-limit stop's chip; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
-| `input`, `background` | Outline and background of an answer box |
-| `hover` | Background of an outlined or send control under the pointer |
+| `background` | Background of an answer box and of a Needs you card's detail well |
+| `hover` | Background of an outlined, ghost or send control, and of an option tile, under the pointer |
 | `done` | The digest's marker bar |
+| `ansi2` | The bar and pill of an Awaiting your yes card; a Handled row's check |
+| `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and the base of its 15 percent fill |
 
 A chip's fill is its role with a 15 percent alpha appended, and its outline is the role itself. Chip text and card references are held to 4.5:1, so the role colour carries the kind through the outline and fill rather than the text. Herdr gives a mod no focus ring, so focus changes colour: a focused outlined control's outline turns `foreground`, and a focused main answer turns `accent` with `accent_foreground` text, since `solid` and `foreground` are the same colour in Herdr's reference themes. The tolerated literals are the spacing, the sizes, the window overlay's share of the window and the
-screenshot height cap. Spacing: 12 horizontal and 10 vertical header padding; the list's 10 sides, 12 below and 16
-between sections; 8 between a section's heading and its cards and between cards; a Needs you card's 12 by 10 padding and
-6 between its lines; 8 between a Running line's dot, text and control; a card drawn whole's 16 sides, 14 above its head,
-12 above and below its body and 14 below its footer, with 8 between their parts; 6 between buttons; the digest box's 12
-by 10 padding and 8 between its parts; 4 between digest lines, whose own padding is 6 at the sides with a 24 minimum
-height, and between a receipt's rows and 8 before a marker bar's 3 width. Shapes: a 3 wide marker bar, a 6 Running dot of
-3 radius, 10 card and digest-box radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7
-horizontal padding, a solid button of at least 28 high with 12 horizontal padding, a box at least 28 high with 8
-horizontal padding, a send control 28 wide with a 14 icon, and the outlined controls' 24 minimum height and width with 8
-horizontal padding. Sizes: 11 for the "<folder> card <n>" text and its wait time, 11.5 for the chip, 12 for a Needs you card's project and
-tab line and the fetch age, 13 for the solid button, 13.5 for the header's "Inbox" and a Needs you card's program name,
-and 16 for the title of a card drawn whole. A 360 cap bounds a screenshot's height. The window overlay is 0.94 of the
-window wide and 0.9 high, centred.
+screenshot height cap. The Inbox's are in the table below. Spacing elsewhere: 8 between cards in a list; a card drawn
+whole's 16 sides, 14 above its head, 12 above and below its body and 14 below its footer, with 8 between their parts; 6
+between buttons; the digest box's 12 by 10 padding and 8 between its parts; 4 between digest lines, whose own padding is
+6 at the sides with a 24 minimum height, and between a receipt's rows and 8 before a marker bar's 3 width. Shapes: 10
+card and digest-box radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7 horizontal
+padding, a solid button of at least 28 high with 12 horizontal padding, a box at least 28 high with 8 horizontal
+padding, a send control 28 wide with a 14 icon, and the outlined controls' 24 minimum height and width with 8
+horizontal padding. Sizes: 11 for the "<folder> card <n>" text and its wait time, 11.5 for the chip, 12 for the fetch
+age, 13 for the solid button, and 16 for the title of a card drawn whole. A 360 cap bounds a screenshot's height. The
+window overlay is 0.94 of the window wide and 0.9 high, centred.
+
+| Inbox part | Literals |
+|---|---|
+| Header | 12 sides and 10 above and below; 8 between its parts; the hero at 16 semibold; 2 between Decisions and Floor |
+| List | On `canvas`; 10 at the sides, 12 above and below; 16 between sections; 8 between Needs you cards |
+| Needs you card | 10 radius; a 3 wide bar; body 12 by 10 with 6 between lines; head row 8 between parts; title 14 semibold at line height 1.32; meta line 12; anchors in monospace 11; text 12.5 for every part that sets no size of its own (the solid answer keeps its 13) |
+| Pill | The 20 high chip with 5 between its 6 wide dot of 3 radius and its label |
+| Detail well | 6 radius; 10 by 8 padding; 4 between lines; text 12 |
+| Footer band | 12 by 10 padding; 6 between lines; answer buttons at least 28 high; the visible label at 11.5 |
+| Option tile | Full width; 10 by 8 padding; 6 radius; 2 between label (12.5 semibold) and description (11.5) |
+| Compact card | On `surface`, with "Answer in its tab" at 12.5 semibold |
+| Ghost control | At least 24 by 24; 8 horizontal padding; 6 radius; a 1 px outline; text 12 |
+| Section heading | The name at 12.5 semibold and the count in monospace 11 at the right; 2 at the sides, 6 below |
+| Handled row | 4 at the sides, 8 above and below; 6 between its first line's parts, whose check is 14; 3 between its lines; later lines indented 20; receipt 12; the no-Undo line 11.5 |
+| Running row | 4 at the sides, 6 above and below; 8 between its parts; a 6 dot; text 12.5; 6 between the row and any ask lines |
 
 ### Component patterns
 
-- The Inbox is one scrolling column under a fixed header. The header reads "Inbox" in semibold, then "<n> need you" in
-  `muted`, and at its other end holds the outlined controls "Decisions" and "Floor", each at least 24 by 24. The Inbox
-  reads Herdr's live agent list and never the tracker, so it shows no read time and has no Refresh. "Needs you" draws
-  each blocked session and each working Codex session or Antigravity Coordinator with a verified pending question once. "Running" draws the
-  other working sessions. Both headings are semibold. The header count, empty state and Herdr's next and previous
-  agent use the same classification and drawn order. A session in neither group is not drawn. An unreadable session
-  counts in "Herdr reported <n> sessions this panel cannot read". With such a session and no known Needs you item, the
-  header's count and the Needs you section are hidden, since that session may need the owner.
+- The Inbox is one scrolling list on `canvas` under a fixed header on `surface`. The header's hero, in `foreground`
+  at 16 semibold, reads "<n> need you" while a Needs you item exists, else "Inbox"; it never reads a zero count, which a
+  session the panel cannot read could make untrue. At its other end are the ghost controls "Decisions" and "Floor",
+  each at least 24 by 24. The Inbox reads Herdr's live agent list and never the tracker, so it shows no read time and
+  has no Refresh. Needs you has no heading and draws each blocked session and each working Codex session or Antigravity
+  Coordinator with a verified pending question once. Handled and Running each have a heading, in that order after Needs
+  you. The header count, the empty state and Herdr's next and previous agent use the same classification and drawn
+  order, Needs you then Running. A session in none of the three is not drawn. An unreadable session counts in "Herdr
+  reported <n> sessions this panel cannot read". With such a session and no known Needs you item, the header's count
+  and the Needs you cards are hidden, since that session may need the owner.
 - The Inbox button is Herdr's own panel button beside Files in the tab bar the install derives: `selected` while the
   Inbox is open and `chrome` at rest, with the icon and the label "Inbox" and no count.
-- A Needs you card is a `raised` box with a `border` outline and a 3 wide `blocked` marker bar at its left. It shows the
-  session's program name, under it "<space>, <tab>" in `muted`, an outlined "Open" control named "Open <program> in
-  <space>, <tab>" at the right, and under them the session's waiting menu as the patterns below draw it, or the muted
-  line "Answer in its tab" where the session has asked no menu. Open selects the session's space, tab and pane. With no
-  Needs you item the section holds the muted line "Nobody needs you. <n> running."
-- A Running line is a 6 `working` dot, the text "<program>, <space>, <tab>" in `muted` cut when too long, and the same
-  Open control. When a Codex question is handled, its session returns to its Running row with the handoff receipt.
-  A Running section with no session is not drawn.
+- A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's
+  role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line and
+  the detail well. The head row holds the kind's pill, then the anchors, then a ghost "Open" named "Open <program> in
+  <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in
+  `foreground`. The anchors are in monospace 11 and `muted`: the recipient and the wait time, or a permission's tool name
+  and the wait time. The title is 14 semibold: a deliver ask's merge title where the saved queue holds that merge, or a
+  single question's own text, and none for any other ask. The meta line is "<space>, <tab>, <program>" in `muted`, the
+  recipient replacing the space and tab for a Coordinator question. The well sits on `background` in a `border`
+  outline: a deliver ask's decision card, a permission's input in monospace with a muted "$ " before a Bash command,
+  or a plan as Markdown; a question has none, since its text is the title. Under the body a footer band on `popover`
+  under a `border` top edge holds the ask's answers as the patterns below draw them, and a card with no answers has
+  no footer. For a single-question menu or an undelivered handoff the footer's row comes first, then any problem line,
+  then its other lines: the answer box under its label, or a handoff's "Not delivered" line; for a menu of several
+  questions the question groups come first, then any problem line, then the row ending in "Send answers". Open selects
+  the session's space, tab and pane. A session that has asked no menu is a compact card on `surface` in the Blocked
+  role: its pill, "Answer in its tab" at 12.5 semibold, an outlined "Open" and the meta line. With no Needs you item
+  the list opens with the muted line "Nobody needs you. <n> running."
+- The Inbox's colour for each Needs you card's kind is locked, and no builder or later change picks another:
+
+  | Kind | Role |
+  |---|---|
+  | Awaiting your yes | `ansi2` |
+  | Blocked, Run failed, Coordinator waiting | `blocked` |
+  | Question, Plan | `ansi5` |
+  | Permission | `working` |
+  | Suggested | `accent` |
+
+  Herdr's `done` is blue in its themes, so green is `ansi2`, a theme role as `ansi5` is for purple.
+
+  The Inbox draws Awaiting your yes, Permission, Plan, Question and Blocked; a handoff that was not delivered is
+  Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text. Decisions
+  does not use this table: its item chips take each category's role, with merge, question, failure and waiting menu
+  in `blocked`, a usage-limit stop in `working` and a suggested item in `accent`.
+- A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
+  keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo, Decisions and Floor
+  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it. The
+  outlined controls in the footer and in the Decisions, Floor and Board views keep their `border` outline.
+- A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
+  body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its
+  description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline and fill, and
+  its description is in `foreground`, since `muted` on that fill falls under 4.5:1. A tile is named "<choice> for
+  <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a disabled or running tile is
+  `dim`. The card's footer then holds only the visible label and the answer box.
+- A Handled section lists the asks the owner has answered, each as a flat row on `canvas` over a `border` bottom edge,
+  not a card. Its first line is a 14 check in `ansi2`, the reference in monospace 11, the title in `muted` cut short,
+  and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the reference, are the
+  receipt, any problem line, and the muted no-Undo reason. It has no Open control. A section heading is the name at 12.5
+  semibold with its count in monospace 11 `muted` at the right, over a `border` bottom edge.
+- A Running row is flat on `canvas` over a `border` bottom edge: a 6 `working` dot, "<space>, <tab>" in semibold
+  `foreground`, the program in `muted` cut when too long, and a ghost "Open". A Running row offers no answers: a
+  working session whose question can be answered is in Needs you instead. A Running section with no session is not
+  drawn.
 - Decisions, Floor and Board open over the window in Herdr's one window overlay, 0.94 of the window wide and 0.9 high,
   and a view opened while another shows takes its place. The Inbox's Decisions and Floor controls, the Board strip's
   "<n> more" control and a project's Open board control open one. Each view's header ends with the time of its read,
@@ -107,7 +169,7 @@ window wide and 0.9 high, centred.
   Coordinator opener, which can open a space or replace a stopped Coordinator tab. See
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).
 - Answering, receipts, Undo and the merged-in-the-last-day box with its Clear live in the Decisions view, which draws
-  every item whole. The Inbox draws the waiting menu and the Running row receipt as above.
+  every item whole. The Inbox draws the waiting menu on its Needs you card and the receipt as a Handled row.
 - An item is a card drawn whole, with a `border` outline and no Close control: the kind chip with "<folder> card <n>"
   beside it, followed by its wait time: ", waiting since 14:02", with the date for another day, ", wait time not recorded" for any item but a waiting menu, or ", wait time unreadable" where the menu's ask time is not a readable past time; then the title, then the item's detail: a merge's reasons as a muted line, then its decision card as Markdown
   and each screenshot at the view's width, at most 360 high, or "No visual change"; a question as plain text; a stop or
@@ -123,11 +185,11 @@ window wide and 0.9 high, centred.
     chat" for a sent answer, and "No Undo: <folder>'s queue reader predates it" where the reader printed no undo
     record.
 - The footer's main answer is the one solid button, first in the row, where the card has one; the other answers are
-  outlined controls, all in one wrapping row. The answer box is one box spanning the footer's width with a square send
-  control flush at its right end, as high as the box and 28 wide, outlined in `border`, with the chevron-right icon at
-  14 from Herdr's workspace-chrome icons and no text arrow. The control is labelled "Send answer for card <n>", is off
-  and in `dim` while the box is empty or a command of the card runs, and shows the spinner while the answer is sent;
-  Enter in the box presses it. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
+  outlined controls, all in one wrapping row. The answer box is one box spanning the footer's width, outlined in
+  `muted` so its edge meets 3:1, with a square send control flush at its right end, as high as the box and 28 wide,
+  outlined in `border`, with the chevron-right icon at 14 from Herdr's workspace-chrome icons and no text arrow. The
+  control is labelled "Send answer for card <n>", is off and in `dim` while the box is empty or a command of the card
+  runs, and shows the spinner while the answer is sent; Enter in the box presses it. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
   placeholder "Your answer: yes, what to change, or no", and under it a `muted` line: "Your coordinator chat gets this
   answer and carries it to the job." A merge's other answer is "Put aside". A merge whose project and card have a waiting menu has neither the box nor "Put aside",
   and says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its
@@ -159,7 +221,7 @@ window wide and 0.9 high, centred.
     receipt "Closed; the queue confirms on its next read", with Undo.
 - A waiting menu is a Decisions card in the `blocked` role. Its chip reads "Waiting at a menu", with "card <n>" beside
   it for a job or the repository and "Coordinator" for a cardless question. Use that same reference in the answer
-  controls' labels. The Inbox draws the detail and answers under the session's Needs you card without the chip.
+  controls' labels. The Inbox draws the detail and answers on the session's Needs you card under its own pill.
   A Claude Code job's deliver menu offers "Yes, deliver" in one single-select question and shows "Awaiting your yes".
   Codex and cardless Coordinator questions always use ordinary question controls, even with that label. A choice
   or free text in an ordinary question answers the question alone. A deliver question shows the decision card and
@@ -172,7 +234,9 @@ window wide and 0.9 high, centred.
   - A menu of one single-select question has each choice as a button in the footer's row. The first option is solid
     for a Codex or cardless Coordinator question. A Claude Code job menu gives precedence to "Yes, deliver", "Allow
     once" or "Approve plan" when offered. The other choices use outlined controls at least 24 by 24. Name each
-    choice "<choice> for <reference>" and put the answer box and its send control above the row.
+    choice "<choice> for <reference>" and, in Decisions, put the answer box and its send control above the row. The
+    Inbox draws a plain question's choices as option tiles in the card's body instead; its deliver, permission and plan menus
+    keep the choices in the row, with the answer box under it.
     Its placeholder is "Or type your own answer", with "Other answer for <reference>" as its label above the box.
     A permission prompt the panel does not show whole offers no "Allow once". A deliver question offers "Yes, deliver"
     and the answer box only where the version its job asked about is the version of the decision card it shows; the
@@ -182,8 +246,9 @@ window wide and 0.9 high, centred.
     about:
     <cause>" where the job could not read it, or "The decision card shown is not the version the job asked about" where
     a decision card is shown. In the Inbox that case also offers the outlined control "Read it in Decisions", which
-    opens the Decisions view, whose read gives the card. A choice sends at once; typed
-    words send as the answer.
+    opens the Decisions view, whose read gives the card. In the Inbox, a single-question menu keeps the choices and
+    that control in the row with the muted line under it, while a menu of several questions has the muted line above
+    its control alone. A choice sends at once; typed words send as the answer.
   - A menu of several questions, or of a multi-select question, draws for each question its text, its options'
     descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping row
     of Toggles (the Show me first switch's pattern, each named "<choice> for <reference>") and its own answer box with no
@@ -226,15 +291,20 @@ window wide and 0.9 high, centred.
   a repository's digest was not read, the digest shows it as a problem line naming the repository folders: "Merges not
   read for <folders>" in place of the empty-digest line, or "Not read: <folders>" after the digest lines.
 - Motion is the merge sheet's slide, as on the Floor.
-- No all-caps labels, eyebrows, middle-dot meta strings, arrow suffixes or monospace text.
+- No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. Monospace sets only the Inbox's anchors,
+  its permission well, its section counts and a Handled row's reference.
 
 ### States
 
 | State | Shows |
 |---|---|
-| No Needs you item | "Nobody needs you. <n> running." under "Needs you", unless a session the panel cannot read is reported |
-| A blocked session with no waiting menu | The card with "Answer in its tab" |
-| A deliver menu whose asked version is not the saved card's | Each choice but "Yes, deliver", or no answer control where the menu has several questions, under the muted line "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>", and the control "Read it in Decisions" |
+| No Needs you item | The header reads "Inbox" and the list opens with "Nobody needs you. <n> running.", unless a session the panel cannot read is reported |
+| One or more Needs you items | The header reads "<n> need you" |
+| A blocked session with no waiting menu | The compact Blocked card with "Answer in its tab" |
+| An ask the owner answered | It leaves Needs you and the header count, and shows in Handled with its receipt and, where allowed, Undo; a blocked session's answered ask also leaves Herdr's agent order, and a working session whose question was answered stays a Running row, so in that order |
+| An undelivered handoff the owner dismissed | A Handled row with Undo, which returns it to Needs you |
+| No Handled item | No Handled section |
+| A deliver menu whose asked version is not the saved card's | A single-question menu: each choice but "Yes, deliver" and the control "Read it in Decisions" in the row, with the muted line under the row. A menu of several questions: no choice, the control "Read it in Decisions" alone, with the muted line above it. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
 | Waiting menus that could not be read | "Waiting menus unread: <cause>" as a problem line (its label leads it), first, with the sessions still shown |
 | A saved queue it cannot read | "Queue cache unreadable: <cause>" as a problem line, with the sessions still shown |
 | Sessions Herdr reports that the panel cannot read | "Herdr reported <n> sessions this panel cannot read" as a problem line |
