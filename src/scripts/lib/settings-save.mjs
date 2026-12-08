@@ -304,7 +304,7 @@ function carriesCredentials(url) {
   if (/[?#]/.test(url)) return true;
   const authority = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)/i.exec(url);
   const at = authority?.[2].lastIndexOf('@') ?? -1;
-  return authority !== null &&at !== -1 && (authority[2].slice(0, at).includes(':') || /^(?:https?|git)$/i.test(authority[1]));
+  return authority !== null && at !== -1 && (authority[2].slice(0, at).includes(':') || /^(?:https?|git)$/i.test(authority[1]));
 }
 
 // Whether git lists `path` as one of the checkout's worktrees, or 'unverified' when the listing cannot be read.
