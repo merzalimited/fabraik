@@ -504,7 +504,7 @@ test("a tagged install activates only the attested commit's bytes", async (t) =>
   });
 });
 
-const BAD_DIGEST =`sha256:${'0'.repeat(64)}`;
+const BAD_DIGEST = `sha256:${'0'.repeat(64)}`;
 const DIGEST_REFUSAL = /release asset size or SHA-256 digest differs from canonical metadata/;
 const image = (fx) => ({ tree: treeDigest(fx.target), index: fx.index() });
 

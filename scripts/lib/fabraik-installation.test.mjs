@@ -31,8 +31,9 @@ const HOOK = 'console.log("fixture");\n';
 
 /**
  * Answers exactly the two attestation forms for a tag in `attested` (tag to the SHA-256 of its release bytes) and refuses every
- * other call. It names only `readFileSync`, `createHash` and `isAbsolute`, so a child-process stand-in can embed its source.
- * @param {string[]} args @param {Record<string, string>} attested @param {string} canonical
+ * other call. The commit it attests is `attested['@commits'][tag]`, the real commit of a tag a git copy carries, and a placeholder
+ * where no copy is behind the release. It names only `readFileSync`, `createHash` and `isAbsolute`, so a child-process stand-in can embed its source.
+ * @param {string[]} args @param {Record<string, any>} attested any because it also holds the reserved `@commits` map of tag to commit @param {string} canonical
  */
 function attestationReply(args, attested, canonical) {
   const [command, form, tag] = args;
@@ -40,7 +41,7 @@ function attestationReply(args, attested, canonical) {
   const is = (expected) => args.length === expected.length && expected.every((part, index) => part === args[index]);
   if (command === 'release' && Object.hasOwn(attested, tag)) {
     if (form === 'verify' && is(['release', 'verify', tag, ...repo, '--format', 'json'])) {
-      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: 'pkg:github/' + canonical + '@' + tag, digest: { sha1: 'a'.repeat(40) } }] } } });
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: 'pkg:github/' + canonical + '@' + tag, digest: { sha1: attested['@commits']?.[tag] ?? 'a'.repeat(40) } }] } } });
     }
     if (form === 'verify-asset' && is(['release', 'verify-asset', tag, args[3], ...repo]) && isAbsolute(args[3]) && /[\\/]fabraik-release\.json$/.test(args[3])) {
       if (createHash('sha256').update(readFileSync(args[3])).digest('hex') !== attested[tag]) throw new Error('asset digest differs from the attested digest');
@@ -93,11 +94,11 @@ function releaseFixture(change = () => {}) {
     assets: [{ id: 100, url: `https://api.github.com/repos/${CANONICAL}/releases/assets/100`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(bytes), digest: `sha256:${hash(bytes)}` }] };
   return { payload, bytes, metadata };
 }
-function transport(fixture) {
+function transport(fixture, commit) {
   const calls = [];
   const exec = (args) => {
     calls.push(args);
-    if (args[0] === 'release') return attestationReply(args, { [fixture.metadata.tag_name]: hash(fixture.bytes) }, CANONICAL);
+    if (args[0] === 'release') return attestationReply(args, { [fixture.metadata.tag_name]: hash(fixture.bytes), '@commits': { [fixture.metadata.tag_name]: commit } }, CANONICAL);
     assert.equal(args[0], 'api');
     assert.ok(args.includes('github.com'));
     assert.ok(args.includes('GET'));
@@ -1894,7 +1895,8 @@ function taggedSource(t, tags, release = initRelease()) {
   }
   commitFixture(source);
   for (const tag of tags) gitAt(source, 'tag', tag);
-  return { source, target, env };
+  // The commit the release must attest: the one `source` is at now.
+  return { source, target, env, get commit() { return gitAt(source, 'rev-parse', 'HEAD').trim(); } };
 }
 async function initFrom(fx, exec, answers = INIT_ANSWERS) {
   const { runInit } = await import('./init.mjs');
@@ -1910,15 +1912,17 @@ test('a fresh install from a release tag records that release, and check and upd
   const fx = taggedSource(t, [TAG]);
   const fetchCalls = refuseFetch(t);
   const release = initRelease();
-  const installed = await initFrom(fx, transport(release).exec);
+  const installed = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(installed.code, 0, installed.output);
   // The record is the canonical metadata of the release the copy was proven equal to: id 10, asset 100 and its digest.
   assert.deepEqual(JSON.parse(readFileSync(join(fx.target, MANIFEST_PATH), 'utf8')).release, { tag: TAG, id: 10, assetId: 100, digest: release.metadata.assets[0].digest });
   commitFixture(fx.target);
-  // A second run over a target that already holds a manifest looks up no release.
-  const rerun = await initFrom(fx, (args) => { throw new Error(`a rerun called gh: ${args.join(' ')}`); });
+  // A second run over a target that already holds a manifest proves its release again, with the same four calls.
+  const rerun = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(rerun.code, 3, rerun.output);
-  assert.deepEqual(rerun.calls.filter(releaseCall), []);
+  const proof = installed.calls.filter(releaseCall).map(normalizedCall);
+  assert.equal(proof.length, 4);
+  assert.deepEqual(rerun.calls.filter(releaseCall).map(normalizedCall), proof);
   const checked = [];
   await runCheck({ target: fx.target, exec: checkTransport(release, [[release.metadata]]), log: (line) => checked.push(line) });
   const output = checked.join('\n');
@@ -1962,13 +1966,13 @@ test('ANTI-REGRESSION: a tagged fresh install preserves the customer licence and
   mkdirSync(dirname(occupied), { recursive: true });
   writeFileSync(occupied, 'Customer bytes at the new notice path.\n');
   const before = snapshot(fx.target);
-  const refused = await initFrom(fx, transport(release).exec);
+  const refused = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, /\.agents\/licenses\/fabraik\/LICENSE: a shared file of this install belongs at this path/);
   assert.deepEqual(snapshot(fx.target), before);
   rmSync(occupied);
 
-  const installed = await initFrom(fx, transport(release).exec);
+  const installed = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(installed.code, 0, installed.output);
   const installedManifest = readManifest(fx.target);
   for (const { entry, bytes } of notices) {
@@ -2006,7 +2010,7 @@ test('a fresh install proves its release before it creates a board: a tagged cop
   const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
   const fx = taggedSource(t, [TAG]);
   const before = snapshot(fx.target);
-  const refused = await initFrom(fx, transport(differing).exec, creating);
+  const refused = await initFrom(fx, transport(differing, fx.commit).exec, creating);
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, MANIFEST_MISMATCH_REFUSAL);
   assert.deepEqual(snapshot(fx.target), before);
@@ -2021,7 +2025,7 @@ test('a fresh install refuses a tagged copy whose manifest names another canonic
   writeFileSync(join(fx.source, MANIFEST_PATH), `${JSON.stringify({ ...manifest, canonical: 'someone/else' }, null, 2)}\n`);
   commitFixture(fx.source); gitAt(fx.source, 'tag', '--force', TAG);
   const before = snapshot(fx.target);
-  const refused = await initFrom(fx, transport(initRelease()).exec);
+  const refused = await initFrom(fx, transport(initRelease(), fx.commit).exec);
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, /cannot be proven.*its manifest names "someone\/else"/);
   assert.deepEqual(snapshot(fx.target), before);

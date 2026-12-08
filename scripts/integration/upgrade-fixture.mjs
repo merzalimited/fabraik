@@ -110,8 +110,8 @@ export function upgradeReleases(source, { recorded }, onCleanup) {
   const baselineBytes = releaseAsset(source, scratch, baseline, baselineCommit);
   const candidateBytes = releaseAsset(source, scratch, CANDIDATE, candidateCommit);
   const replies = releaseReplies([
-    { canonical: CANONICAL, tag: baseline, bytes: baselineBytes },
-    { canonical: PUBLIC_CANONICAL, tag: CANDIDATE, bytes: candidateBytes },
+    { canonical: CANONICAL, tag: baseline, commit: baselineCommit, bytes: baselineBytes },
+    { canonical: PUBLIC_CANONICAL, tag: CANDIDATE, commit: candidateCommit, bytes: candidateBytes },
   ]);
   const candidateMetadata = replies.publicFetch[`${PUBLIC_RELEASES}/tags/${CANDIDATE}`].body;
   replies.publicFetch[`${PUBLIC_RELEASES}?per_page=100&page=1`] = { body: `[${candidateMetadata}]` };

@@ -179,8 +179,8 @@ export function reportChildSuiteTimings(t, label, output) {
 /**
  * Answers the two attestation forms of a release `attested` names (canonical, then tag, to the SHA-256 of its release bytes), and
  * refuses every other call. The file a verify-asset call names is validated now: an absolute path ending /fabraik-release.json
- * whose bytes hash to the attested digest. It names only `readFileSync`, `createHash` and `isAbsolute`, so a fake gh script embeds its source.
- * @param {string[]} args @param {Record<string, Record<string, string>>} attested
+ * whose bytes hash to the attested digest. The commit it attests is `attested['@commits'][canonical][tag]`, the real commit of the tag. It names only `readFileSync`, `createHash` and `isAbsolute`, so a fake gh script embeds its source.
+ * @param {string[]} args @param {Record<string, Record<string, string>>} attested any because it also holds the reserved `@commits` map of canonical to tag to commit
  */
 export function attestationReply(args, attested) {
   const [command, form, tag] = args;
@@ -189,7 +189,7 @@ export function attestationReply(args, attested) {
   if (command === 'release' && attested[canonical] !== undefined && Object.hasOwn(attested[canonical], tag)) {
     const repo = ['--repo', 'github.com/' + canonical];
     if (form === 'verify' && is(['release', 'verify', tag, ...repo, '--format', 'json'])) {
-      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: 'pkg:github/' + canonical + '@' + tag, digest: { sha1: 'a'.repeat(40) } }] } } });
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: 'pkg:github/' + canonical + '@' + tag, digest: { sha1: attested['@commits']?.[canonical]?.[tag] ?? 'a'.repeat(40) } }] } } });
     }
     if (form === 'verify-asset' && is(['release', 'verify-asset', tag, args[3], ...repo]) && isAbsolute(args[3]) && /[\\/]fabraik-release\.json$/.test(args[3])) {
       if (createHash('sha256').update(readFileSync(args[3])).digest('hex') !== attested[canonical][tag]) throw new Error('asset digest differs from the attested digest');
@@ -202,19 +202,20 @@ export function attestationReply(args, attested) {
 /**
  * The replies that publish releases in order: release i has id 10 + i, asset 100 + i and is published on
  * 2026-01-0<i + 1>, so at most nine releases.
- * @param {{ canonical: string, tag: string, bytes: string }[]} releases
+ * @param {{ canonical: string, tag: string, bytes: string, commit: string }[]} releases
  */
 export function releaseReplies(releases) {
   /** @type {Record<string, string>} */
   const gh = {};
   /** @type {Record<string, { body: string }>} */
   const publicFetch = {};
-  /** @type {Record<string, Record<string, string>>} */
-  const attested = {};
-  releases.forEach(({ canonical, tag, bytes }, at) => {
+  /** @type {Record<string, any>} any because it also holds the reserved `@commits` map */
+  const attested = { '@commits': {} };
+  releases.forEach(({ canonical, tag, bytes, commit }, at) => {
     const id = 10 + at;
     const assetId = 100 + at;
     const route = `repos/${canonical}/releases`;
+    (attested['@commits'][canonical] ??= {})[tag] = commit;
     (attested[canonical] ??= {})[tag] = createHash('sha256').update(bytes).digest('hex');
     const url = `https://api.github.com/${route}`;
     const metadata = { id, url: `${url}/${id}`, tag_name: tag, draft: false, prerelease: false, immutable: true, published_at: `2026-01-0${at + 1}T00:00:00Z`,
@@ -242,7 +243,8 @@ function sourceRelease() {
     const data = readFileSync(join(SOURCE, path));
     return { path, base64: (region === undefined ? data : Buffer.from(regionText(data.toString('utf8'), path))).toString('base64') };
   });
-  return releaseReplies([{ canonical, tag, bytes: JSON.stringify({ format: 1, tag, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [], manifest: { canonical, entries }, files }) }]);
+  const { stdout } = spawnSync('git', ['-C', SOURCE, 'rev-parse', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
+  return releaseReplies([{ canonical, tag, commit: stdout.trim(), bytes: JSON.stringify({ format: 1, tag, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [], manifest: { canonical, entries }, files }) }]);
 }
 
 /**
