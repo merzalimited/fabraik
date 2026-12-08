@@ -1,6 +1,7 @@
 // The customer-owned direct route admits documentation paths and settings saves only. A settings save is a change to
-// the settings file, a regular non-executable file or absent on each side, whose every changed setting is Tier 2 by
-// settingsChangeTiers in runtimes.mjs and whose other changed paths, with their bytes and modes, are exactly the seats
+// the settings file, a regular non-executable file or absent on each side, which the workflow's settings reader reads
+// on both sides and whose pushed side is the settings save's own serialization, which changes at least one setting,
+// whose every changed setting is Tier 2 by settingsChangeTiers in runtimes.mjs and whose other changed paths, with their bytes and modes, are exactly the seats
 // and manifest renderedSeats in factory-sync.mjs renders from the new settings over the parent commit. Its refusals
 // quote nothing of the settings file.
 import { spawnSync } from 'node:child_process';
@@ -9,6 +10,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MANIFEST_PATH, parseManifest, readManifest, renderedSeats } from './factory-sync.mjs';
 import { settingsChangeTiers, SETTINGS_PATH } from './runtimes.mjs';
+import { parseSettings } from './seat-settings.mjs';
 
 const ROOT_DOCUMENTS = new Set(['README.md', 'GLOSSARY.md']);
 const EXTENSIONS = new Set(['md', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'mp4', 'mov', 'webm', 'pdf']);
@@ -61,12 +63,21 @@ function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
     if (entry && entry.mode !== '100644') return refused(`not a regular non-executable file on the ${side} side`);
     texts.push(entry && bytesOf(SETTINGS_PATH, entry.oid).toString('utf8'));
   }
+  for (const [side, text] of [['before', texts[0]], ['after', texts[1]]]) {
+    try {
+      parseSettings(text, SETTINGS_PATH);
+    } catch {
+      return refused(`the ${side} side is not a settings file this copy of the shared workflow reads`);
+    }
+  }
+  if (texts[1] !== undefined && texts[1] !== `${JSON.stringify(JSON.parse(texts[1]), null, 2)}\n`) return refused('the after side is not in the form the settings save writes');
   let tiers;
   try {
     tiers = settingsChangeTiers(texts[0], texts[1]);
   } catch (error) {
     return refused(/** @type {Error} */ (error).message);
   }
+  if (tiers.length === 0) return refused('the settings file changes no setting');
   const beyond = tiers.find(({ tier }) => tier !== 2);
   if (beyond) return refused(`${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`);
 

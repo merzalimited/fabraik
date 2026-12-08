@@ -7,8 +7,9 @@
 // their sources and the manifest, each seat within the seat policy, recorded in the pushed manifest by the
 // hash of its new bytes, and keeping every setting its old text carried, each once in the plain form.
 // The settings file is judged by its settings instead: a change to it is a settings save when it is a regular
-// non-executable file or absent at both commits, every setting it changes is Tier 2 by settingsChangeTiers in
-// runtimes.mjs, `seats` is unchanged, and every other changed path is a setting-only seat change. Its refusals
+// non-executable file or absent at both commits, the workflow's settings reader reads both sides, the pushed side is
+// the settings save's own serialization, it changes at least one setting and every setting it changes is Tier 2 by
+// settingsChangeTiers in runtimes.mjs, `seats` is unchanged, and every other changed path is a setting-only seat change. Its refusals
 // quote nothing of either text. scripts/gates/pre-push-main pipes the pushed paths to the CLI below.
 //
 // CLI: `docs-route.mjs <before commit> <after commit>`, newline-separated paths on stdin; prints each
@@ -23,7 +24,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkAgentSource, checkCodexAgentSource, checkSeatPolicy } from './check-agents.mjs';
 import { settingsChangeTiers, SETTINGS_PATH } from './runtimes.mjs';
-import { seatSettingValues } from './seat-settings.mjs';
+import { parseSettings, seatSettingValues } from './seat-settings.mjs';
 
 const ROOT_DOCUMENTS = new Set(['README.md', 'GLOSSARY.md']);
 const EXTENSIONS = new Set(['md', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'mp4', 'mov', 'webm', 'pdf']);
@@ -192,17 +193,36 @@ function keepsSettings(installed, before, after) {
 }
 
 /**
+ * Why one side of a settings change is not a file the workflow's settings reader reads, or the pushed side not the
+ * settings save's own serialization, or null where neither holds. Undefined text is a tree with no file. It quotes no
+ * part of either text.
+ */
+function unreadSettingsSide(before, after) {
+  for (const [side, text] of [['before', before], ['after', after]]) {
+    try {
+      parseSettings(text, SETTINGS_PATH);
+    } catch {
+      return `the ${side} side is not a settings file this copy of the shared workflow reads`;
+    }
+  }
+  return after === undefined || after === `${JSON.stringify(JSON.parse(after), null, 2)}\n` ? null : 'the after side is not in the form the settings save writes';
+}
+
+/**
  * Why a change to the settings file is no settings save, or null where it is one. Each side is the file's text at
  * that commit, undefined where the commit has none and null where its entry is not a regular non-executable file.
  */
 function settingsRefusalReason({ before, after }) {
   if (before === null || after === null) return `not a regular non-executable file on the ${before === null ? 'before' : 'after'} side`;
+  const unread = unreadSettingsSide(before, after);
+  if (unread) return unread;
   let tiers;
   try {
     tiers = settingsChangeTiers(before, after);
   } catch (error) {
     return /** @type {Error} */ (error).message;
   }
+  if (tiers.length === 0) return 'the settings file changes no setting';
   if (tiers.some(({ key }) => key === 'seats')) return 'a change to seats, which this repository makes in its seat files';
   const beyond = tiers.find(({ tier }) => tier !== 2);
   return beyond ? `${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save` : null;
@@ -238,7 +258,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const oid = listing.match(/^100644 blob ([0-9a-f]+)\t/)?.[1];
     if (!oid) return null;
     try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(read(['cat-file', 'blob', oid], commit, SETTINGS_PATH), 'latin1'));
+      // A byte-order mark is kept, as the app keeps it, so the reader refuses the file as the app does.
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(read(['cat-file', 'blob', oid], commit, SETTINGS_PATH), 'latin1'));
     } catch (error) {
       // Bytes that are not UTF-8 hold no settings file, so they are judged as the empty text, which the reader refuses.
       if (error instanceof TypeError) return '';
