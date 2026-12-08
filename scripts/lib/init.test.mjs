@@ -3050,15 +3050,15 @@ test('runInit shows the settings it will record before it creates a board or wri
 
 // new behaviour: the oracle is the coordinator readSettingsHeader resolves, its defaults written by hand.
 test("runInit shows the coordinator a held settings file resolves to, with the runtime and the model and effort its launcher passes, where the file leaves any of them out", async (t) => {
-  for (const [coordinator, line] of /** @type {[object, string][]} */ ([
-    [{}, '- coordinator: runtime claude, model opus, effort medium'],
-    [{ model: 'sonnet' }, '- coordinator: runtime claude, model sonnet, effort medium'],
-    [{ runtime: 'codex' }, "- coordinator: runtime codex, with Codex's own model and effort"],
+  for (const [coordinator, line, runtimes] of /** @type {[object, string, string[]][]} */ ([
+    [{}, '- coordinator: runtime claude, model opus, effort medium', ['claude']],
+    [{ model: 'sonnet' }, '- coordinator: runtime claude, model sonnet, effort medium', ['claude']],
+    [{ runtime: 'codex' }, "- coordinator: runtime codex, with Codex's own model and effort", ['claude', 'codex']],
   ])) {
     const what = JSON.stringify(coordinator);
     const fx = fixture(t);
-    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, docSweep: false, coordinator })}\n`);
-    const run = await confirming(fx, answersFor({ herdr: undefined }), [], {});
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes, seats: {}, greptile: false, herdr: true, docSweep: false, coordinator })}\n`);
+    const run = await confirming(fx, answersFor({ herdr: undefined, runtimes }), [], {});
     assert.equal(run.lines.at(-1), NO_TERMINAL, `${what}: ${run.lines.join('\n')}`);
     assert.ok(run.lines.includes(HELD_SETTINGS_HEADING), `${what}: ${run.lines.join('\n')}`);
     assert.equal(run.lines.find((shown) => shown.startsWith('- coordinator:')), line, what);

@@ -87,7 +87,7 @@ import {
   mergePackage, starterBoardConfig, starterBrowserRule, starterDirectDocsGate, starterIgnore, starterPackage, starterSettings,
 } from './init-project-files.mjs';
 import { featureSummary, settingsSummary } from './init-features.mjs';
-import { SETTINGS_PATH, checkContained, isRecord, kindOf, leftOutCause, readSettingsHeader, treeSettings } from './runtimes.mjs';
+import { SETTINGS_PATH, checkContained, coordinatorRuntimesOf, isRecord, kindOf, leftOutCause, readSettingsHeader, treeSettings } from './runtimes.mjs';
 import { parseSettings } from './seat-settings.mjs';
 
 /** @typedef {Error & { identityTemp?: string, declined?: boolean, incomplete?: boolean, restored?: boolean, refused?: boolean }} InstallError */
@@ -349,6 +349,10 @@ function judgeSettings(text, unread, answers, installed, blocked, refusals) {
       refusals.push(`${SETTINGS_PATH}: it turns the Herdr add-on off, and the answers give the coordinator ${JSON.stringify(answers.coordinator)}, which runs only with Herdr. ${way}`);
     } else if (gives('coordinator') && coordinator.runtime !== answers.coordinator) {
       differs('coordinator', coordinator.runtime, answers.coordinator, settings.coordinator === undefined ? 'unset' : undefined);
+    }
+    // The launcher's own rule (scripts/lib/coordinator.mjs): a coordinator runs only on a runtime the settings install.
+    if (effectiveHerdr && !coordinatorRuntimesOf(coordinator, runtimes).includes(coordinator.runtime)) {
+      refusals.push(`${SETTINGS_PATH}: it runs the Herdr coordinator on ${coordinator.runtime}${settings.coordinator === undefined ? ' by default' : ''}, which its runtimes, ${runtimes.join(' and ')}, do not include, so the coordinator could not start. ${way}`);
     }
     if (gives('waitForOwner') && waitForOwner !== answers.waitForOwner) {
       differs('waitForOwner', waitForOwner, answers.waitForOwner, settings.waitForOwner === undefined ? 'unset' : undefined);
@@ -661,6 +665,7 @@ function packageNotice({ key, value, expected }, manifest, answers) {
 
 const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
 const SETTINGS_MOVED_REFUSAL = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
+const SETTINGS_MOVED_WHILE_ANSWERING_REFUSAL = `${SETTINGS_PATH} changed while the answers were being read, so nothing was installed. Run again to answer against the settings as they now stand.`;
 
 // The bytes at the settings path now: undefined where nothing stands there, and null where it is not a regular file in
 // contained folders, or cannot be read.
@@ -1044,7 +1049,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   // read could use is left to the preflight's own refusal.
   const preflightSaw = state.settingsUnread ? null : state.settingsBytes;
   if (!(answered instanceof Buffer && preflightSaw instanceof Buffer ? answered.equals(preflightSaw) : answered === preflightSaw)) {
-    log(SETTINGS_MOVED_REFUSAL);
+    log(SETTINGS_MOVED_WHILE_ANSWERING_REFUSAL);
     return 1;
   }
   // A held settings file governs the install, so everything after this reads the answers it settled.
