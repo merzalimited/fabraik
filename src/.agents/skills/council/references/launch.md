@@ -9,10 +9,12 @@ Quote every path.
 Write `<request>` to `<launch>/request.md`, then run:
 
 ```sh
-claude -p --agent architect --permission-mode plan --output-format json < "<launch>/request.md" > "<launch>/result.json"
+env -u CLAUDE_CODE_EFFORT_LEVEL claude -p --agent architect --permission-mode plan --output-format json \
+  < "<launch>/request.md" > "<launch>/result.json"
 ```
 
-The launch succeeds when the command exits 0 and its JSON `is_error` is false; the answer is its `result`.
+The command clears `CLAUDE_CODE_EFFORT_LEVEL`, which a convening session may set and which would override the seat's
+`high`; on native Windows, remove it from the child's environment instead. The launch succeeds when the command exits 0 and its JSON `is_error` is false; the answer is its `result`.
 
 ## Codex
 
