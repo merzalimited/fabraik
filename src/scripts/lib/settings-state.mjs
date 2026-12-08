@@ -134,7 +134,6 @@ function effectiveSettings(header) {
     herdr: header.herdr,
     deliveryLane: header.deliveryLane,
     docSweep: header.docSweep,
-    workflowGuides: header.workflowGuides,
     docsSite: header.docsSite,
     crossFamilyReview: header.crossFamilyReview,
     coordinator: header.coordinator,
@@ -143,7 +142,7 @@ function effectiveSettings(header) {
 }
 
 // Keys whose tier the card does not define: a change to one is refused rather than classified.
-const UNTIERED = ['version', 'deliveryLane', 'workflowGuides', 'coordinator', 'externalReviewUnavailable'];
+const UNTIERED = ['version', 'deliveryLane', 'coordinator', 'externalReviewUnavailable'];
 
 const change = (/** @type {number} */ tier, /** @type {string | null} */ direction = null) => ({ outcome: 'change', tier, direction });
 

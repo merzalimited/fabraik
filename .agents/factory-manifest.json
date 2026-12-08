@@ -1753,11 +1753,11 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "351e3eeb934198cd9735c8c1d90eab1ab006799493720e9b953ef7c388e64a44"
+      "sha256": "47976632f12055f41b64d11809fcd45389690fc58cc12fbaca2e68a81808fa74"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "0c5373b07eb9eecb512c129948b0e29bb9da855d15ec978362af3dbde0f6fee4"
+      "sha256": "bd1332b039070bc74d91bb221df7067dfd415645ad1ec9fa23b98aea08fcbe2e"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",

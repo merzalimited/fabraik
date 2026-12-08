@@ -89,7 +89,6 @@ const DEFAULT_SETTINGS = {
   herdr: false,
   deliveryLane: true,
   docSweep: true,
-  workflowGuides: true,
   docsSite: 'off',
   crossFamilyReview: false,
   coordinator: { runtime: 'claude', model: 'opus', effort: 'medium' },
@@ -609,7 +608,6 @@ test('settings state: a change to a key with no tier is refused with its cause',
   const untiered = [
     ['version', 1],
     ['deliveryLane', false],
-    ['workflowGuides', false],
     ['coordinator', { runtime: 'codex', model: 'gpt-6-sol', effort: 'high' }],
     ['externalReviewUnavailable', true],
   ];
@@ -621,7 +619,7 @@ test('settings state: a change to a key with no tier is refused with its cause',
   await refusedChange(
     {},
     projectChange('foo', 1),
-    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, workflowGuides, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`,
+    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`,
   );
   await refusedChange(
     {},
@@ -687,7 +685,7 @@ const refusedNaming = (settings, proposed, name, options) => assert.rejects(asyn
   return true;
 });
 
-const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, workflowGuides, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`;
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`;
 
 /** @type {[string, object, object, string][]} */
 const REMOVALS = [
