@@ -4120,6 +4120,97 @@ test('a project tile whose board is not in the read says the Coordinator state i
   assert.ok(strings(tree).includes('one card 5'), 'the card still draws');
 });
 
+// The Projects & Coordinators dock at the rail's foot. Project `a` has a Coordinator tab whose agent waits on the owner;
+// project `b` has no Herdr space, so its line reads "No Herdr space for this project".
+const DOCK = 'Projects & Coordinators';
+const DOCK_RULES = { moves: true, places: true, coordinator: { runtime: 'claude', installed: ['claude', 'codex'] } };
+async function dockScene() {
+  const host = await decisionsAgentScene([inRepository('a', 'merge', 5)], [floorBoard('a', DOCK_RULES), floorBoard('b', DOCK_RULES)]);
+  return Object.assign(host, {
+    spaceList: [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])],
+    paneList: [herdrPane('p1', 's1-coordinator', 'blocked')],
+    machineList: [{ name: null, layout: 'ready' }],
+  });
+}
+const dockHeadings = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith(`${DOCK},`));
+const dockRowsOf = (tree) => buttonsIn(tree).filter((button) => /^\w+, (show|hide) Coordinator controls$/.test(labelOf(button) ?? ''));
+const dockRowOf = (tree, folder) => dockRowsOf(tree).find((button) => labelOf(button).startsWith(`${folder}, `));
+const alertsOf = (tree, folder) => [...walk(tree)].map(([node]) => node).filter((node) => node.kind === 'div' && flatText(node) === `${folder}: Coordinator waiting on you`);
+// A dock row with the line and controls under it: the highest element above the row that holds no other project's row.
+function dockEntryOf(tree, folder) {
+  const parents = new Map(walk(tree));
+  let entry = dockRowOf(tree, folder);
+  assert.ok(entry, `the dock row of ${folder} is drawn`);
+  for (let up = parents.get(entry); up && dockRowsOf(up).length === 1; up = parents.get(up)) entry = up;
+  return entry;
+}
+const dockOpeners = (tree, folder) => buttonsIn(dockEntryOf(tree, folder)).map(controlName).filter((name) => name?.startsWith('Open '));
+
+// new behaviour: the dock is one control at its heading, whose label reports its state; closed, it keeps a waiting Coordinator's line.
+test("the Decisions dock closes from its heading, names its state, and keeps a waiting Coordinator's line in view", async () => {
+  const host = await dockScene();
+  let tree = host.render();
+  assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the dock opens showing its state');
+  assert.ok(flatText(dockHeadings(tree)[0]).includes(DOCK) && flatText(dockHeadings(tree)[0]).includes('2'), 'the heading names the dock and counts its two projects');
+  assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show Coordinator controls', 'b, show Coordinator controls'], 'an open dock lists a row per project');
+  assert.deepEqual(alertsOf(tree, 'a'), [], 'an open dock shows its waiting Coordinator on the row, with no extra line');
+
+  await host.click(dockHeadings(tree)[0]);
+  tree = host.render();
+  assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, closed`], 'the label reports the closed state');
+  assert.deepEqual(dockRowsOf(tree), [], 'a closed dock draws no rows');
+  assert.equal(alertsOf(tree, 'a').length, 1, 'the waiting Coordinator keeps its line under the heading');
+  assert.deepEqual(alertsOf(tree, 'b'), [], 'a Coordinator that does not wait on the owner has no line');
+
+  await host.click(dockHeadings(tree)[0]);
+  tree = host.render();
+  assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the heading opens the dock again');
+  assert.equal(dockRowsOf(tree).length, 2, 'the rows return');
+  assert.deepEqual(alertsOf(tree, 'a'), [], 'the line under the heading goes with the dock open');
+});
+
+// new behaviour: each row opens its own Coordinator controls, which still open a Coordinator, and its line wraps on its own row.
+test('a dock row opens to its Coordinator controls and draws its whole Coordinator line on its own row', async () => {
+  const host = await dockScene();
+  const rowLabels = (tree) => dockRowsOf(tree).map(labelOf);
+  let tree = host.render();
+  assert.deepEqual([dockOpeners(tree, 'a'), dockOpeners(tree, 'b')], [[], []], 'no row shows controls at first');
+
+  await host.click(dockRowOf(tree, 'b'));
+  tree = host.render();
+  assert.deepEqual(rowLabels(tree), ['a, show Coordinator controls', 'b, hide Coordinator controls'], 'the pressed row reports its state');
+  assert.deepEqual(dockOpeners(tree, 'b'), ['Open Claude Code once', 'Open Codex once'], 'the pressed row shows its controls');
+  assert.deepEqual(dockOpeners(tree, 'a'), [], 'the other row stays closed');
+
+  await host.click(dockRowOf(tree, 'a'));
+  tree = host.render();
+  assert.deepEqual(rowLabels(tree), ['a, hide Coordinator controls', 'b, hide Coordinator controls'], 'a second row opens beside the first');
+  assert.equal(dockOpeners(tree, 'a').length, 2, 'the second row shows its controls');
+  assert.equal(dockOpeners(tree, 'b').length, 2, 'the first row keeps its controls');
+
+  await host.click(dockRowOf(tree, 'b'));
+  tree = host.render();
+  assert.deepEqual(dockOpeners(tree, 'b'), [], 'the row closes its own controls');
+  assert.equal(dockOpeners(tree, 'a').length, 2, 'the other row keeps its controls');
+
+  await host.click(dockRowOf(tree, 'b'));
+  tree = host.render();
+  const opener = buttonsIn(dockEntryOf(tree, 'b')).find((button) => controlName(button) === 'Open Claude Code once');
+  await host.click(opener);
+  assert.deepEqual(ran(host), [queueCall('open-coordinator', '/repos/b', 'claude')], 'a control in an opened row still opens a Coordinator');
+
+  // Each whole line sits alone under its row's heading, and no element on the way down to it cuts it short.
+  tree = host.render();
+  for (const [folder, text] of [['a', 'waiting on you'], ['b', 'No Herdr space for this project']]) {
+    const entry = dockEntryOf(tree, folder);
+    for (const [why, path] of [['the view', pathTo(tree, text)], ['its row', pathTo(entry, text)]]) {
+      assert.deepEqual(path.filter((node) => called(node, 'truncate').length > 0), [], `${folder}: nothing from ${why} down to the Coordinator line truncates it`);
+    }
+    const below = pathTo(entry, text).slice(1);
+    assert.ok(below.length > 0 && below.every((node) => !/need you|Nothing for you/.test(flatText(node))), `${folder}: the line is not on the row of its folder and count`);
+  }
+});
+
 // The Floor view: the same mod in a tab made with the props `{ view: 'floor' }`. It draws every project's open cards as a
 // grid, one row per project and one column per stage. The expected cells, ids, tooltips, roles and lines are written by
 // hand from the plan's Stage mapping and Project cell rules for each fixture, never read off the panel. Each board
