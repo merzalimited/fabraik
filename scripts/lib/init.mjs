@@ -617,8 +617,9 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   }
   const settingsText = settingsBytes?.toString('utf8');
   const answers = settledAnswers(asked, settingsText);
-  if (holdsFile(target, LOCK_PATH)) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const blocked = blockedPaths(target, manifest, answers, refusals);
+  // Any entry at the lock path marks a Home. A linked or file .agents blocks the manifest path above, so nothing is read through it.
+  if (!blocked.has(MANIFEST_PATH) && lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);
   const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings ? settingsText : undefined, seatDefaults, blocked, refusals);
