@@ -2459,8 +2459,9 @@ function settledJobs(settling, { bound, within }) {
   return { exempt };
 }
 
-// Known limit: the hold, an accident-catcher, compares each folder and program as it resolves, so a registration or
-// pinned copy redirected by a junction, a damaged pinned copy or a same-named substitute child executable passes.
+// Known limit: the hold, an accident-catcher, resolves the launcher's program and folders but takes the pinned script by
+// its recorded spelling and the Claude child by its image name, so a registration a junction redirects to another
+// checkout outside the project root, a damaged pinned copy or a same-named substitute child passes.
 // The first terminal that holds the root, with the named reason where it is a settling job that has not settled. A settling
 // job is settled when its launcher runs the configured `node` with its recorded argv and waits on its sole child,
 // claude.exe, whose environment names its mark once, and every process of its tree works inside its own worktree, the
@@ -2962,9 +2963,14 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, store, co
             if (windows && (!isLaunchCommand(record.argv, 'launch-job') || record.argv[1] !== win32.join(workflow.mark, 'scripts', 'coordinator.mjs'))) return NOT_BOUND;
             const card = Number(record.labels['fabraik.card']);
             const worktree = worktrees.get(card);
-            // The worktree choice rests on the launch's own card, which the native argv must equal.
-            const launchCards = windows ? record.argv.filter((arg) => arg.startsWith('PRE_APPROVED_RUN_CARD=')) : [];
-            if (windows && (launchCards.length !== 1 || Number(launchCards[0].slice('PRE_APPROVED_RUN_CARD='.length)) !== card)) return NOT_SETTLED;
+            // The worktree choice rests on the launch's own card: among the leading environment words, as `launchJob` reads
+            // them, exactly one must be the card word, and its text must be the label's exact card text.
+            if (windows) {
+              const end = record.argv.findIndex((word, i) => i >= 3 && !ENVIRONMENT_WORD.test(word));
+              const launchCards = record.argv.slice(3, end === -1 ? undefined : end).filter((word) => word.startsWith('PRE_APPROVED_RUN_CARD='));
+              const cardText = String(card);
+              if (launchCards.length !== 1 || launchCards[0] !== `PRE_APPROVED_RUN_CARD=${cardText}` || record.labels['fabraik.card'] !== cardText) return NOT_SETTLED;
+            }
             if (worktree === undefined || !LOCAL_HERDR_TERMINAL.test(address)) return NOT_SETTLED;
             settling.set(address, { card, worktree, mark: workflow.mark, commit: workflow.commit, ...(windows ? { launch: record.argv, root } : {}) });
             return undefined;
