@@ -16,6 +16,7 @@ import {
   buildReviewLine,
   evaluateChecks,
   inspectSeatArtifacts,
+  main,
   parseWorklog,
 } from './job-evidence.mjs';
 import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
@@ -1864,4 +1865,184 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
   const heldByFail = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--tier', 'sign-off', '--codex-native-verified', '--fixed', '1', '--dismissed', '0', '--deferred', '0', '--greptile-rounds', '1', '--greptile-raised', '1', '--greptile-true', '1']);
   assert.equal(heldByFail.status, EXIT_OWED);
   assert.match(heldByFail.stderr, /failing probe/);
+});
+
+// Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
+const PRE_TITLE = 'foo works when set';
+const PRE_COMMAND = ['node', '--test', '--test-name-pattern=foo works', 'scripts/lib/x.test.mjs'];
+const PRE_RED_DIFF = 'aaaa1111bbbb2222';
+const encodeTests = (summary) => `\`${encodeURIComponent(JSON.stringify(summary))}\``;
+const FAILING_TESTS = encodeTests({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [['x.test.mjs', PRE_TITLE, 0, 'fail']] });
+const PASSING_TESTS = encodeTests({ pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] });
+
+/** @param {string} name @param {{ pass?: object, red?: object, restored?: object }} [overrides] */
+function preReviewFixture(name, { pass = {}, red = {}, restored = {} } = {}) {
+  const fixture = makeGitFixture(name);
+  const common = { command: PRE_COMMAND, head: fixture.head };
+  const receipts = [
+    makeReceipt({ ...common, label: 'pass', ...pass }),
+    makeReceipt({ ...common, label: 'red', outcome: 'exit 1', tree: 'dirty', diff: PRE_RED_DIFF, tests: FAILING_TESTS, ...red }),
+    makeReceipt({ ...common, label: 'restored', ...restored }),
+  ];
+  mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(join(fixture.dir, '.claude', 'worklog', 'job_1203.md'), `${receipts.join('\n')}\n`);
+  return { ...fixture, evidence: join(scratch, `${name}-evidence.json`) };
+}
+
+const triplet = (overrides = {}) => ({ test: PRE_TITLE, pass: 1, red: 2, restored: 3, ...overrides });
+const newTest = (title = PRE_TITLE) => ({ title, label: 'new behaviour' });
+
+/** @param {{ dir: string, evidence: string }} fixture @param {unknown} declaration an object, written as JSON, or raw text */
+function runPreReview(fixture, declaration, extra = []) {
+  writeFileSync(fixture.evidence, typeof declaration === 'string' ? declaration : JSON.stringify(declaration));
+  /** @type {string[]} */ const out = [];
+  /** @type {string[]} */ const err = [];
+  const status = main(['--pre-review', '--evidence', fixture.evidence, ...extra], {
+    cwd: fixture.dir,
+    output: { log: (text) => out.push(text), error: (text) => err.push(text) },
+  });
+  return { status, lines: out.join('\n').split('\n').filter((line) => line !== ''), stderr: err.join('\n') };
+}
+
+const lastLine = (text) => text.trimEnd().split('\n').pop() ?? '';
+const fieldLines = (result) => result.lines.filter((line) => /^(?:tests|mutations)\[\d+\]\./.test(line));
+
+// new behaviour
+test('pre-review: a declaration whose mutation triplets and test labels hold passes', () => {
+  const fixture = preReviewFixture('pre-review-holds', { red: { diff: `${PRE_RED_DIFF}->cccc3333dddd4444` } });
+  const result = runPreReview(fixture, {
+    tests: [newTest(), { title: 'bar works', label: 'existing behaviour' }, newTest('baz works')],
+    mutations: [triplet(), triplet({ test: 'bar works' })],
+  });
+  assert.equal(result.status, EXIT_OK, result.stderr);
+  assert.match(result.lines[0], /^pre-review: head [0-9a-f]{40} base [0-9a-f]{40}$/);
+  assert.ok(result.lines.includes(`test "${PRE_TITLE}": new behaviour`), result.lines.join('\n'));
+  assert.ok(result.lines.includes('test "bar works": existing behaviour'));
+  assert.ok(result.lines.includes('test "baz works": new behaviour'));
+  assert.ok(result.lines.includes(`mutation "${PRE_TITLE}": proven (pass line 1, red line 2, restored line 3)`));
+  assert.ok(result.lines.includes('mutation "bar works": proven (pass line 1, red line 2, restored line 3)'));
+  assert.equal(result.lines.at(-1), 'pre-review: ready');
+  assert.equal(result.stderr, '');
+
+  const none = main(['--pre-review', '--evidence', 'none'], { cwd: fixture.dir, output: { log: () => {}, error: () => {} } });
+  assert.equal(none, EXIT_OK);
+});
+
+// new behaviour
+test('pre-review: each broken mutation triplet field is refused by name', () => {
+  const other = [...PRE_COMMAND, 'extra'];
+  const unrelated = ['node', '--test', '--test-name-pattern=unrelated', 'scripts/lib/x.test.mjs'];
+  /** @type {[string, object, object?][]} */
+  const cases = [
+    ['pass.scope', { pass: { scope: 'unknown' } }],
+    ['red.scope', { red: { scope: 'unknown' } }],
+    ['restored.scope', { restored: { scope: 'unknown' } }],
+    ['red.command', { red: { command: other } }],
+    ['restored.command', { restored: { command: other } }],
+    ['selection', { pass: { command: unrelated }, red: { command: unrelated }, restored: { command: unrelated } }],
+    ['red.tests', { red: { tests: 'unread' } }],
+    ['red.tests', { red: { tests: PASSING_TESTS } }],
+    ['head', { red: { head: HEAD_B } }],
+    ['head', { red: { head: `${HEAD_A}->${HEAD_B}` } }],
+    ['pass.outcome', { pass: { outcome: 'exit 1' } }],
+    ['restored.outcome', { restored: { outcome: 'exit 1' } }],
+    ['red.outcome', { red: { outcome: 'exit 0' } }],
+    ['order', {}, triplet({ pass: 2, red: 1 })],
+    ['red.diff', { red: { diff: 'none' } }],
+    ['red.diff', { red: { diff: `none->${PRE_RED_DIFF}` } }],
+    ['red.diff', { pass: { diff: PRE_RED_DIFF }, restored: { diff: PRE_RED_DIFF } }],
+    ['restored.diff', { restored: { diff: 'cccc3333dddd4444' } }],
+    ['restored.diff', { restored: { diff: 'unknown' } }],
+  ];
+  cases.forEach(([field, receipts, mutation], index) => {
+    const fixture = preReviewFixture(`pre-review-broken-${index}`, receipts);
+    const result = runPreReview(fixture, { tests: [newTest()], mutations: [mutation ?? triplet()] });
+    const label = `${field} case ${index}: ${result.lines.join(' / ')} ${result.stderr}`;
+    assert.equal(result.status, EXIT_OWED, label);
+    assert.deepEqual(fieldLines(result).map((line) => line.split(':')[0]), [`mutations[0].${field}`], label);
+    assert.equal(result.lines.at(-1), 'pre-review: owed (1)', label);
+    assert.ok(!result.lines.some((line) => line.startsWith('mutation ')), label);
+  });
+
+  // A command without a name pattern is advised, never failed, and the restored fingerprint's change after `->` is not compared.
+  const bare = ['node', '--test', 'scripts/lib/x.test.mjs'];
+  const fixture = preReviewFixture('pre-review-no-pattern', {
+    pass: { command: bare }, red: { command: bare }, restored: { command: bare, diff: 'none->cccc3333dddd4444' },
+  });
+  const advised = runPreReview(fixture, { tests: [newTest()], mutations: [triplet()] });
+  assert.equal(advised.status, EXIT_OK, advised.stderr);
+  assert.ok(advised.lines.includes('mutations[0].selection: not machine-checked'), advised.lines.join('\n'));
+  assert.equal(advised.lines.at(-1), 'pre-review: ready');
+});
+
+// new behaviour
+test('pre-review: a missing, unknown or unproven test label is refused by name', () => {
+  const fixture = preReviewFixture('pre-review-labels');
+  const result = runPreReview(fixture, {
+    tests: [
+      { title: 'no label' },
+      { title: 'odd label', label: 'maybe' },
+      { title: 'existing alone', label: 'existing behaviour' },
+      { title: 'existing proven', label: 'existing behaviour' },
+      newTest(),
+    ],
+    mutations: [triplet({ test: 'existing proven' })],
+  });
+  assert.equal(result.status, EXIT_OWED, result.stderr);
+  assert.deepEqual(fieldLines(result), [
+    'tests[0].label: missing',
+    'tests[1].label: "maybe" is not new behaviour or existing behaviour',
+    'tests[2].mutation: existing behaviour needs a declared mutation',
+  ]);
+  assert.equal(result.lines.at(-1), 'pre-review: owed (3)');
+});
+
+// new behaviour
+test('pre-review: a malformed or unreadable declaration is invalid input', () => {
+  const fixture = preReviewFixture('pre-review-invalid');
+  const refuse = (declaration, cause) => {
+    const result = runPreReview(fixture, declaration);
+    assert.equal(result.status, EXIT_INVALID, `${JSON.stringify(declaration)}: ${result.stderr}`);
+    assert.match(result.stderr, cause, JSON.stringify(declaration));
+    assert.doesNotMatch(result.stderr, /^usage:/m, 'an invalid declaration is not an argument error');
+    assert.deepEqual(result.lines, [], 'invalid input reports nothing else');
+  };
+  refuse('{', /^job-evidence: .*json/im);
+  refuse({ tests: [], mutations: [], extra: 1 }, /^job-evidence: .*extra/m);
+  refuse({ tests: [] }, /^job-evidence: .*mutations/m);
+  refuse({ tests: {}, mutations: [] }, /^job-evidence: .*tests/m);
+  refuse({ tests: [newTest('')], mutations: [] }, /^job-evidence: .*title/m);
+  refuse({ tests: [newTest(), newTest()], mutations: [] }, /^job-evidence: .*duplicate/im);
+  for (const pass of [0, 1.5, '1', -1]) refuse({ tests: [newTest()], mutations: [triplet({ pass })] }, /^job-evidence: .*mutations\[0\]\.pass/m);
+  refuse({ tests: [newTest()], mutations: [triplet({ restored: 99 })] }, /^job-evidence: .*mutations\[0\]\.restored/m);
+
+  const missing = main(['--pre-review', '--evidence', join(scratch, 'does-not-exist.json')], {
+    cwd: fixture.dir, output: { log: () => assert.fail('nothing is reported'), error: (text) => assert.match(text, /^job-evidence: .*does-not-exist\.json/) },
+  });
+  assert.equal(missing, EXIT_INVALID);
+
+  /** @type {string[]} */ const err = [];
+  const noEvidence = main(['--pre-review'], { cwd: fixture.dir, output: { log: () => {}, error: (text) => err.push(text) } });
+  assert.equal(noEvidence, EXIT_INVALID);
+  assert.match(err.join('\n'), /^job-evidence: .*--evidence/m);
+  err.length = 0;
+  const mixed = main(['--pre-review', '--evidence', 'none', '--checks-only'], { cwd: fixture.dir, output: { log: () => {}, error: (text) => err.push(text) } });
+  assert.equal(mixed, EXIT_INVALID);
+  assert.match(err.join('\n'), /^job-evidence: .*--checks-only/m);
+});
+
+// new behaviour
+test('subprocess wire proof: pre-review passes a clean declaration and refuses a broken triplet', () => {
+  const clean = preReviewFixture('pre-review-wire-clean');
+  writeFileSync(clean.evidence, JSON.stringify({ tests: [newTest()], mutations: [triplet()] }));
+  const ok = runCli(clean.dir, ['--pre-review', '--evidence', clean.evidence]);
+  assert.equal(ok.status, EXIT_OK, ok.stderr);
+  assert.match(lastLine(ok.stdout), /^pre-review: ready$/);
+
+  const broken = preReviewFixture('pre-review-wire-broken', { red: { diff: 'none' } });
+  writeFileSync(broken.evidence, JSON.stringify({ tests: [newTest()], mutations: [triplet()] }));
+  const refused = runCli(broken.dir, ['--pre-review', '--evidence', broken.evidence]);
+  assert.equal(refused.status, EXIT_OWED, refused.stderr);
+  assert.match(refused.stdout, /^mutations\[0\]\.red\.diff: /m);
+  assert.match(lastLine(refused.stdout), /^pre-review: owed \(1\)$/);
 });
