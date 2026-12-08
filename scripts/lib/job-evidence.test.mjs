@@ -522,60 +522,6 @@ require('node:module').syncBuiltinESMExports();
   }
 });
 
-test('a failed tester reuse comparison stays owed until valid fresh mutation receipts settle it', () => {
-  const { dir, base, head } = makeGitFixture('tester-recovery');
-  const log = join(dir, '.claude', 'worklog', 'job_1203.md');
-  mkdirSync(join(dir, '.claude', 'worklog'), { recursive: true });
-  const comparisonArgv = ['git', 'diff', '--quiet', base, 'HEAD'];
-  const focusedArgv = [process.execPath, '--test', 'scripts/lib/sample.test.mjs'];
-  const comparison = makeReceipt({ label: 'tester reuse', command: comparisonArgv, outcome: 'exit 1', head });
-  const differentlyLabeled = makeReceipt({
-    label: 'same comparison under another label', command: comparisonArgv, outcome: 'exit 1', head,
-    started: '2026-12-01T10:01:00.000Z', completed: '2026-12-01T10:01:01.000Z',
-  });
-  const baseline = makeReceipt({
-    label: 'fresh baseline', command: focusedArgv, head,
-    started: '2026-12-01T10:02:00.000Z', completed: '2026-12-01T10:02:01.000Z',
-  });
-  const red = makeReceipt({
-    label: 'fresh mutation red', command: focusedArgv, head, outcome: 'exit 1', tree: 'dirty', diff: '1c64a247be431efc',
-    started: '2026-12-01T10:03:00.000Z', completed: '2026-12-01T10:03:01.000Z',
-  });
-  const restored = makeReceipt({
-    label: 'fresh restored', command: focusedArgv, head,
-    started: '2026-12-01T10:04:00.000Z', completed: '2026-12-01T10:04:01.000Z',
-  });
-  const inspect = (lines, recovery) => {
-    writeFileSync(log, `${lines.join('\n')}\n`);
-    return runCli(dir, ['--checks-only', '--no-checks', '--format', 'json', ...recovery]);
-  };
-  const recovery = ['--tester-recovery', '{"comparison":1,"mutations":[[2,3,4]]}'];
-  const proof = [comparison, baseline, red, restored];
-  const assertFailures = (result, status, labels) => {
-    assert.equal(result.status, status, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).unresolvedFailures.map(({ label }) => label), labels);
-  };
-  assertFailures(inspect([comparison], recovery), 3, ['tester reuse']);
-  assertFailures(inspect(proof, []), 3, ['tester reuse']);
-  assertFailures(inspect([comparison, baseline, red.replace(`head=${head}`, `head=${base}`), restored], recovery), 3, ['tester reuse']);
-  assertFailures(inspect([comparison, baseline, red.replace(/tree=dirty diff=[0-9a-f]{16}$/, 'tree=clean diff=none'), restored], recovery), 3, ['tester reuse']);
-  assertFailures(inspect(
-    [comparison, differentlyLabeled, baseline, red, restored],
-    ['--tester-recovery', '{"comparison":2,"mutations":[[3,4,5]]}'],
-  ), 3, ['same comparison under another label']);
-  assertFailures(inspect(proof, recovery), 0, []);
-
-  const other = makeReceipt({ label: 'unrelated latest failure', command: ['node', 'other-check.mjs'], outcome: 'exit 1', head });
-  assertFailures(inspect([...proof, other], recovery), 3, ['unrelated latest failure']);
-
-  writeFileSync(log, `${proof.join('\n')}\n`);
-  const published = runCli(dir, ['--render-evidence', '--no-checks', ...recovery,
-    '--publish-receipt', '1', '--publish-receipt', '2', '--publish-receipt', '3', '--publish-receipt', '4',
-  ]);
-  assert.equal(published.status, 0, published.stderr);
-  assert.deepEqual(published.stdout.split('\n').filter((line) => /^- \d{4}-/.test(line)), proof);
-});
-
 // new behaviour: only the declared release-update `check` receipt at the current clean head leaves the unresolved failures.
 test('evaluateChecks accepts only the declared release-update check receipt at the current clean head', () => {
   const DRIFT = 'drift: healthy; no action needed';
