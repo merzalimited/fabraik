@@ -134,7 +134,7 @@ regenerates any artifact the `generated artifacts` row of the Conventions table 
 [`.agents/REPOSITORY.md`](../.agents/REPOSITORY.md) names, and the session commits it with its source. Nobody merges
 such an artifact by hand, and the hooks keep it from landing stale.
 
-The `tester` seat runs after a committed slice that changes a protected invariant, or whose test's discrimination is in doubt; an ordinary fix or feature relies on its red-before-green run and fresh review instead. It breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and runs the tests that claim to cover it. A break the tests leave green goes back to a builder before any review starts, as a review finding would. The tester uses a private temporary folder for test runs and fixes nothing. [The `resume` skill's tester reference](../.agents/skills/resume/references/tester.md) owns its steps.
+The `tester` seat runs after a committed slice that changes a protected invariant, or whose test's discrimination is in doubt; any other fix or feature relies on its red-before-green run and fresh review instead. It breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and runs the tests that claim to cover it. A break the tests leave green goes back to a builder before any review starts, as a review finding would. The tester uses a private temporary folder for test runs and fixes nothing. [The `resume` skill's tester reference](../.agents/skills/resume/references/tester.md) owns its steps.
 
 [The `resume` skill](../.agents/skills/resume/SKILL.md#5-build) owns the build steps under "5. Build".
 

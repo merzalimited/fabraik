@@ -40,8 +40,9 @@ document is the one authority for the fail-loud invocation rule.
    before the run. Select `node --test` tests with
    `node scripts/run-log.mjs --exact-test "<title>" <label> -- node --test <files>`, one `--exact-test` for each named
    test that supports one coherent claim, where `<title>` is the test's own name or its suite names and its name joined
-   by spaces. Run-log escapes each title and exits non-zero when a named test matched nothing, matched more than once,
-   or was skipped or marked todo, or when an unnamed test ran. Select another runner's tests with its native exact
+   by spaces. A named test covers the `t.test()` subtests it runs, so name the parent test to run them. Run-log escapes
+   each title and exits non-zero when a named test matched nothing, matched more than once, or was skipped or marked
+   todo, when two titles named the same test, or when an unnamed test ran. Select another runner's tests with its native exact
    selector and check the selection yourself: zero, missing, skipped, or unintended tests make the evidence incomplete
    and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that selected
    unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a discrimination proof. Keep individual
@@ -136,7 +137,7 @@ Independent break-and-restore proofs by the `tester` seat are required only wher
 one the subject floor above names, or one on a surface the `security review`, `sign-off` or `hard to undo` row of the
 Surfaces table in `AGENTS.md` names. A claim whose test's discrimination is genuinely in doubt takes one as well. A
 tester run is evidence beside the orchestrator's own and discharges no mutation the `tdd` skill requires; a protected
-invariant keeps its adversarial convergence mutation. An ordinary bug fix or routine feature takes no tester run: its
+invariant keeps its adversarial convergence mutation. Any other bug fix or feature takes no tester run: its
 red-before-green, the same focused test failing for the claimed reason before the change and passing after it, and the
 fresh review of the final tree are its discrimination proof, and without qualifying red the `tdd` skill's executed
 wrong-behaviour check applies. A repair to a test or its oracle never weakens an assertion that protects a protected
