@@ -18,7 +18,8 @@ installed; the project's settings hold `"herdr": true`, so its jobs deliver as c
 columns and routing field and options are the home's, since the home reads it with its own configuration and a
 board that differs makes every read fail; and the clone's folder name gives a key no other coordinated entry has,
 the key being that name lowercased, with each character other than a letter, digit, `_` or `-` as `-`, cut to 16
-characters. A project with no Herdr space gets one with
+characters. After marking a project, rerun the Herdr add-on's setup at the home root, which disables that project's own
+startup unit on Linux or deletes its Run value on Windows. A project with no Herdr space gets one with
 `herdr-app do space.new --name <folder name> --folder <clone path>`, and its job tabs open there; the Coordinator tab
 stays in the home's space.
 
