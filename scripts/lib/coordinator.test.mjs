@@ -2493,9 +2493,9 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * fact, 'duplicate-launch' lists the launch twice and 'changed-sample' changes Claude's birth between its two samples; `longPath` replaces the fake resolver, which
  * keeps each spelling and its case and maps only the Node alias to the configured Node, and with `junction` also card 5's
  * registered worktree to the project root; `labelCard` 9 gives the terminal the label of card 9 while its launch names
- * card 5, and `node` 'network' records a UNC Node program; `launchCard` 'claude-argument-only' moves the launch's card word
+ * card 5, `labelCard` '05' gives it the noncanonical label text 05 for card 5, and `node` 'network' records a UNC Node program; `launchCard` 'claude-argument-only' moves the launch's card word
  * after `claude`, 'noncanonical' spells it 05, and 'repeated-in-claude' adds card 9's word after `claude`.
- * @typedef {{ labelCard?: 9, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', launchCard?: 'claude-argument-only' | 'noncanonical' | 'repeated-in-claude', longPath?: (path: string) => string }} WindowsSettledJob
+ * @typedef {{ labelCard?: number | string, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', launchCard?: 'claude-argument-only' | 'noncanonical' | 'repeated-in-claude', longPath?: (path: string) => string }} WindowsSettledJob
  */
 
 /**
@@ -2806,6 +2806,7 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     launchCardOnlyInClaudeArguments: { windows: { launchCard: 'claude-argument-only' } },
     launchCardNoncanonical: { windows: { launchCard: 'noncanonical' } },
     launchCardDiffersFromLabel: { worktree: 'both', windows: { labelCard: 9, claudeAt: 'other-card', launcherAt: 'other-card' } },
+    labelCardNoncanonical: { windows: { labelCard: '05' } },
     // A registered worktree that resolves to the project root never settles a job.
     worktreeResolvesToRoot: { windows: { junction: true, claudeAt: 'root', toolAt: 'root' } },
     // A stale record's network program is never resolved: the argv comparison fails first.
@@ -2854,6 +2855,7 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     launchCardOnlyInClaudeArguments: notSettled,
     launchCardNoncanonical: notSettled,
     launchCardDiffersFromLabel: notSettled,
+    labelCardNoncanonical: notSettled,
     worktreeResolvesToRoot: notSettled,
     staleRecordNetworkProgram: notBound,
     startup: notSettled,
