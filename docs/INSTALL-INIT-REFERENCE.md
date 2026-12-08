@@ -563,8 +563,8 @@ killed run leaves no partial file in the work tree.
 
 The command then commits whichever of the three files `HEAD` does not already track, with the message
 `Lock Fabraik Home to <tag>`. The commit is a pathspec commit: the three paths only, so any other staged change stays
-staged and out of the commit. Git commits each of those paths as the work tree holds it, the bytes the command judged,
-so a staged version of one of them is replaced by its work-tree copy. It uses the repository's own Git identity, which
+staged and out of the commit. Git commits each of those paths from its work-tree version, so a staged version of one
+of them is replaced by that work-tree copy. It uses the repository's own Git identity, which
 the command checks before it writes anything, and only where a commit is needed: a Home whose three files `HEAD`
 already tracks needs none, so a fresh clone can rebuild its cache without one. For the commit, Git's hooks folder is
 pointed at an empty folder, so no hook file in the repository's hooks folder runs. A hook configured with
@@ -613,6 +613,8 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
   `<path> is tracked at HEAD but missing; restore it from Git history`.
 - The lock differs from the lock committed at `HEAD`:
   `lock differs from the lock committed at HEAD; restore .agents/fabraik-lock.json from Git history`.
+- The lock committed at `HEAD` is a link or another entry that is not a regular file:
+  `the lock committed at HEAD is not a regular file; commit .agents/fabraik-lock.json as a regular file`.
 - The project list or the settings file is a link, is not a regular file, or does not parse.
 - A commit is needed and there is no Git identity.
 - The release cannot be proven, its cache cannot be published, or the staging folder cannot be made in the git folder.

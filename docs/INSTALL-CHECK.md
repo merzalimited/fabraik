@@ -91,6 +91,7 @@ A target that holds both a lock and `.agents/factory-manifest.json` exits 1 with
 | `lock: healthy; <tag> <digest>, attested commit <commit>` | 0 if the cache is also healthy |
 | `lock: refused (<cause>); restore .agents/fabraik-lock.json from Git history`, then `cache: not judged, because the lock was refused` | 1 |
 | `lock: refused (lock is not committed at HEAD); run fabraik init --home <tag> to commit it`, then `cache: not judged, because the lock was refused` | 1 |
+| `lock: refused (the lock committed at HEAD is not a regular file); commit .agents/fabraik-lock.json as a regular file`, then `cache: not judged, because the lock was refused` | 1 |
 | `lock: unavailable (<cause>); sign in to gh and restore read access, then check again`, then `cache: not judged, because the release could not be verified` | 4 |
 | `lock: unavailable (<cause>); make the Home repository readable to Git, then check again`, then `cache: not judged, because the committed lock could not be read` | 4 |
 | `cache: healthy; <folder> verified, <n> files read-only` | 0 if the lock is also healthy |
