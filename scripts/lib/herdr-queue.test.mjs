@@ -3914,6 +3914,23 @@ test('the Decisions rail splits the waiting cards into Holding up work and When 
   assert.deepEqual(railOf(onlySuggested.render()), { [WHEN_YOU_CAN]: ['Plan the thing'] }, 'a section with no card is not drawn');
 });
 
+// new behaviour: muted on selected falls under 4.5:1 in Paper, so the selected row's secondary text is foreground.
+test('the selected rail row draws its meta line and wait time in foreground, and other rows keep them muted', async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  await selectCard(host, keyOf(7));
+  const tree = host.render();
+  const secondaryColours = (key) => {
+    const row = railRowOf(tree, key);
+    assert.ok(row, `the rail row of ${key} is drawn`);
+    const [top, , meta] = row.kids;
+    const wait = top?.kids[1];
+    assert.ok(wait && meta, `the wait time and meta line of ${key} are found`);
+    return [called(wait, 'text_color').at(-1)?.[0], called(meta, 'text_color').at(-1)?.[0]];
+  };
+  assert.deepEqual(secondaryColours(keyOf(7)), ['foreground', 'foreground'], 'the selected row draws its wait time and meta line in the foreground');
+  assert.deepEqual(secondaryColours(keyOf(5)), ['muted', 'muted'], 'an unselected row keeps them muted');
+});
+
 // new behaviour
 test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile keeps its own", async () => {
   const host = await decisionsScene(panelCache(railItems()));
@@ -4221,6 +4238,20 @@ test('a dock row opens to its Coordinator controls and draws its whole Coordinat
     const below = pathTo(entry, text).slice(1);
     assert.ok(below.length > 0 && below.every((node) => !/need you|Nothing for you/.test(flatText(node))), `${folder}: the line is not on the row of its folder and count`);
   }
+});
+
+// new behaviour: the dock heading and its rows meet the 24 by 24 target bar.
+test('the dock heading and each dock row are targets at least 24 high', async () => {
+  const host = await dockScene();
+  let tree = host.render();
+  assert.equal(called(dockHeadings(tree)[0], 'min_h').at(-1)?.[0], 24, 'the open heading is 24 high at least');
+  for (const row of dockRowsOf(tree)) {
+    assert.equal(called(row, 'min_h').at(-1)?.[0], 24, `${labelOf(row)}: the row is 24 high at least`);
+  }
+
+  await host.click(dockHeadings(tree)[0]);
+  tree = host.render();
+  assert.equal(called(dockHeadings(tree)[0], 'min_h').at(-1)?.[0], 24, 'the closed heading is 24 high at least');
 });
 
 // The Floor view: the same mod in a tab made with the props `{ view: 'floor' }`. It draws every project's open cards as a
