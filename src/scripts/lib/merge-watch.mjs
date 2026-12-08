@@ -339,12 +339,32 @@ export const REPORT_LIMIT_MS = 10 * 60_000;
 // `head` based on the repository's default branch, confirmed again after that pass with a fresh required set, 1 for every refusal and 74 when the
 // origin lookup or a `gh` read fails or a reply is unreadable. Every read after the origin lookup is bound to the github.com
 // repository the worktree's origin names, which any `GH_REPO` in `env` must agree with. `ghExec` is the synchronous
-// read the origin lookup needs and `ghRead` the awaited one.
-export async function watchChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRead, env, now, sleep }) {
+// read the origin lookup needs and `ghRead` the awaited one. `ready` and `deadline` are milliseconds on `now`'s clock:
+// no read starts at or after `deadline`, and an outcome reached at or after it is 75 whatever it was.
+export async function watchChecks(options) {
+  const { deadline, now } = options;
+  const progress = { buckets: 'none read' };
+  const outcome = await waitForChecks(options, progress);
+  if (now() < deadline) return outcome;
+  return {
+    exitCode: 75,
+    reason: `the deadline ${new Date(deadline).toISOString().replace('.000Z', 'Z')} passed before the required checks settled: ${progress.buckets}`,
+  };
+}
+
+// `progress.buckets` holds the last required-check buckets read, for the deadline reason.
+async function waitForChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRead, env, now, sleep }, progress) {
+  const beforeDeadline = (read) => (...args) => {
+    if (now() >= deadline) throw new Error('the deadline passed');
+    return read(...args);
+  };
+  const git = beforeDeadline(gitExec);
+  const gh = beforeDeadline(ghExec);
+  const ghAwaited = beforeDeadline(ghRead);
   let slug;
   let origin;
   try {
-    origin = readOrigin({ git: gitExec });
+    origin = readOrigin({ git });
     slug = deliveryOriginSlug(origin);
   } catch (err) {
     return { exitCode: 1, reason: failureText(err) };
@@ -356,11 +376,11 @@ export async function watchChecks({ pr, head, ready, deadline, gitExec, ghExec, 
   }
   const bound = (name) => ({ ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${name}` });
   try {
-    const repo = originRepository({ git: gitExec, exec: (args) => ghExec(args, bound(slug)), origin });
+    const repo = originRepository({ git, exec: (args) => gh(args, bound(slug)), origin });
     if (repo.nameWithOwner.toLowerCase() !== slug.toLowerCase()) {
       return { exitCode: 1, reason: `the origin ${slug} does not match the repository GitHub reports, ${repo.nameWithOwner}` };
     }
-    const read = (args) => ghRead(args, bound(repo.nameWithOwner));
+    const read = (args) => ghAwaited(args, bound(repo.nameWithOwner));
     const base = repo.defaultBranch;
     if (!PLAIN_BRANCH.test(base)) return { exitCode: 1, reason: `the default branch ${JSON.stringify(base)} is not one plain branch name` };
     // The base's required set, or the reason it cannot be waited on: an unnamed rule or no required check at all.
@@ -388,6 +408,7 @@ export async function watchChecks({ pr, head, ready, deadline, gitExec, ghExec, 
       const refused = await refusedIdentity();
       if (refused !== undefined) return { exitCode: 1, reason: refused };
       const { buckets, reported } = await readRequiredBuckets(pr, required, read, FAILED_OR_CANCELLED);
+      progress.buckets = buckets.join(' ');
       if (buckets.includes('fail') || buckets.includes('cancel')) return { exitCode: 1, reason: `a required check failed: ${buckets.join(' ')}` };
       if (buckets.every((bucket) => bucket === 'pass' || bucket === 'skipping')) {
         const refusedFinal = await refusedIdentity();
@@ -396,7 +417,7 @@ export async function watchChecks({ pr, head, ready, deadline, gitExec, ghExec, 
         if (fresh.refusal !== undefined) return { exitCode: 1, reason: fresh.refusal };
         if (![...fresh.required].some((name) => !reported.has(name))) return { exitCode: 0, reason: `required checks passed on ${head}` };
         required = fresh.required;
-        await sleep(WATCH_INTERVAL_MS);
+        await sleep(Math.min(WATCH_INTERVAL_MS, deadline - now()));
         continue;
       }
       const stalled = await stall.check(head, buckets);
@@ -414,7 +435,7 @@ export async function watchChecks({ pr, head, ready, deadline, gitExec, ghExec, 
       if (reported.size === 0 && now() >= ready + REPORT_LIMIT_MS) {
         return { exitCode: 1, reason: `no required check has reported for ${head} within 10 minutes of Ready` };
       }
-      await sleep(WATCH_INTERVAL_MS);
+      await sleep(Math.min(WATCH_INTERVAL_MS, deadline - now()));
     }
   } catch (err) {
     return { exitCode: 74, reason: failureText(err) };
