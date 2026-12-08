@@ -8,7 +8,7 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitEnvironment } from './factory-sync.mjs';
 import { MAX_BYTES, listReleases, loadRelease, parseReleaseAsset, validAssetSize } from './fabraik-release.mjs';
-import { buildReleaseAsset } from './release-asset.mjs';
+import { buildReleaseAsset, groupedBySize } from './release-asset.mjs';
 
 const COMMAND = fileURLToPath(new URL('../release-asset.mjs', import.meta.url));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -765,4 +765,12 @@ test('release asset: a manifest entry whose blob is missing from the object stor
   const object = git(synthetic, ['rev-parse', `${revision}:assets/missing.bin`]);
   rmSync(join(synthetic, '.git', 'objects', object.slice(0, 2), object.slice(2)));
   assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: new RegExp(`^assets/missing\\.bin at ${revision} is not a readable blob`) });
+});
+
+test("release asset: entries are grouped in manifest order so each group's blobs total at most 64 MiB", () => {
+  // existing behaviour: the split bounds what one batched read holds.
+  const MiB = 1024 * 1024;
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((object) => ({ path: `${object}.bin`, object }));
+  const sizes = new Map([['a', 40 * MiB], ['b', 24 * MiB], ['c', 1], ['d', 64 * MiB]]);
+  assert.deepStrictEqual(groupedBySize([a, b, c, d], sizes), [[a, b], [c], [d]]);
 });

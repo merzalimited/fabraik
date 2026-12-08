@@ -35,7 +35,25 @@ function treeOf(root, revision) {
 }
 
 // Splits wanted, in order, into consecutive groups whose blob sizes sum to at most MAX_OBJECT, so one readBlobs call
-// holds at most that much; a blob over the bound, or not a blob, is refused before any content is read.
+// holds at most that much.
+/** @template {{ object: string }} T @param {T[]} wanted @param {Map<string, number>} sizes @returns {T[][]} */
+export function groupedBySize(wanted, sizes) {
+  /** @type {T[][]} */
+  const groups = [];
+  let total = 0;
+  for (const entry of wanted) {
+    const size = /** @type {number} */ (sizes.get(entry.object));
+    if (groups.length === 0 || total + size > MAX_OBJECT) {
+      groups.push([]);
+      total = 0;
+    }
+    /** @type {T[]} */ (groups.at(-1)).push(entry);
+    total += size;
+  }
+  return groups;
+}
+
+// Groups wanted by size; a blob over the bound, or not a blob, is refused before any content is read.
 // readBlobs sets GIT_NO_REPLACE_OBJECTS, so replace refs cannot substitute a batched read either.
 /** @template {{ path: string, object: string }} T @param {string} root @param {string} revision @param {T[]} wanted @returns {T[][]} */
 function groupsOf(root, revision, wanted) {
@@ -50,19 +68,7 @@ function groupsOf(root, revision, wanted) {
     if (Number(size) > MAX_OBJECT) throw new Error(`${path} at ${revision} is over the 64 MiB object limit`);
     sizes.set(object, Number(size));
   });
-  /** @type {T[][]} */
-  const groups = [];
-  let total = 0;
-  for (const entry of wanted) {
-    const size = /** @type {number} */ (sizes.get(entry.object));
-    if (groups.length === 0 || total + size > MAX_OBJECT) {
-      groups.push([]);
-      total = 0;
-    }
-    /** @type {T[]} */ (groups.at(-1)).push(entry);
-    total += size;
-  }
-  return groups;
+  return groupedBySize(wanted, sizes);
 }
 
 // The bullets of the one decision section, which ends at the next heading line or the end of the notes: blank lines
