@@ -1502,6 +1502,59 @@ test('recordIndexModes reports the rows of a batch only as that batch is about t
   assert.deepEqual(attempted, new Map([['a.sh', `100755 ${blob} 0`]]));
 });
 
+// new behaviour: the oracle is the batch arguments the wrapper sees; at each update-index call the rows reported so far
+// are exactly the rows of the batches up to and including that call, so a group reported whole before its first batch fails.
+test('recordIndexModes reports the rows of a split group as each batch is about to run', (t) => {
+  const syntheticRoot = join(tmpdir(), 'factory index split synthetic');
+  const entries = Array.from({ length: 100 }, (_, i) => ({
+    path: `${Array.from({ length: 5 }, (_, n) => `section ${n} ${'x'.repeat(120)}`).join('/')}/file ${i} ${'é'.repeat(160)}.txt`,
+    executable: true,
+  }));
+  const leaves = new Set(entries.map(({ path }) => join(syntheticRoot, path)));
+  const nativeLstat = fileSystem.lstatSync;
+  const nativeSpawn = childProcess.spawnSync;
+  const reported = new Map();
+  const observed = [];
+  const statMock = t.mock.method(fileSystem, 'lstatSync', (full, ...args) => {
+    if (leaves.has(full)) return { isFile: () => true };
+    if (typeof full === 'string' && full.startsWith(syntheticRoot)) {
+      return { isDirectory: () => true, isSymbolicLink: () => false };
+    }
+    return nativeLstat(full, ...args);
+  });
+  const spawnMock = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    if (command !== 'git') return nativeSpawn(command, args, options);
+    if (args.includes('--local-env-vars')) return { status: 0, stdout: 'GIT_DIR\nGIT_WORK_TREE\nGIT_INDEX_FILE\n', stderr: '' };
+    if (args.includes('config')) return { status: 0, stdout: 'false\n', stderr: '' };
+    if (args.includes('hash-object')) {
+      const paths = args.slice(args.indexOf('--') + 1);
+      return { status: 0, stdout: paths.map(() => 'a'.repeat(40)).join('\n') + '\n', stderr: '' };
+    }
+    assert.ok(args.includes('update-index'), 'only index-recording commands are expected');
+    const batch = args.slice(args.indexOf('update-index') + 2).filter((_, i) => i % 2 === 1)
+      .map((unit) => unit.match(/^100755,[a-f0-9]{40},(.+)$/)[1]);
+    observed.push({ batch, reported: [...reported.keys()] });
+    return { status: 0, stdout: '', stderr: '' };
+  });
+  syncBuiltinESMExports();
+  try {
+    recordIndexModes(syntheticRoot, entries, (rows) => {
+      for (const [path, row] of rows) reported.set(path, row);
+    });
+  } finally {
+    statMock.mock.restore();
+    spawnMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(observed.length > 1, 'the one mode group must split into several update-index batches');
+  let seen = 0;
+  for (const { batch, reported: before } of observed) {
+    seen += batch.length;
+    assert.deepEqual(before, entries.slice(0, seen).map(({ path }) => path), 'the rows reported before a batch must be those of the batches up to and including it');
+  }
+  assert.equal(seen, entries.length, 'each handwritten path must be indexed exactly once');
+});
+
 test('--from, --check or an unknown flag prints the usage for --write and --render and exits 2', (t) => {
   const root = staleRepository(t, CANONICAL_URL);
   for (const args of [['--from', root], ['--check'], ['--into', root], ['--bogus']]) {

@@ -2293,30 +2293,34 @@ test('activation creates no folder through a parent that became a symlink after 
 // The activation folder an update left in the target.
 const activationFolder = (target) => readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'))[0];
 
-// new behaviour: the oracle is a file outside the target, which no restore may link into the target or remove.
+// new behaviour: the oracle is a file outside the target that is a hard link to the backup this run moved aside, so
+// the backup identity check alone would keep it; only the backup containment check may refuse it, and no restore may
+// link it into the target or remove it.
 test('a rollback puts back no backup whose folder became a symlink', async (t) => {
   const { target, replies } = updateInstallation(t);
   const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
   const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
   t.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
   const path = '.githooks/fixture';
-  const victim = Buffer.from('A file outside the target.\n');
+  const victim = readFileSync(join(target, path));
   const outsideFile = join(outside, 'fixture');
-  writeFileSync(outsideFile, victim);
   let fired = false;
-  // At the hook file's publication, after its backup, the backup's folder becomes a link outside, and the publication fails.
+  // At the hook file's publication, after its backup, the backup's folder moves aside and a link outside takes its place, and the publication fails.
   const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
     if (fired || inActivationFolder(live) || !slashed(live).endsWith(`/${path}`)) return call(existing, live);
     fired = true;
     const backups = join(target, activationFolder(target), 'backup', '.githooks');
     fs.renameSync(backups, join(aside, '.githooks'));
+    fs.linkSync(join(aside, '.githooks', 'fixture'), outsideFile);
     symlinkSync(outside, backups, process.platform === 'win32' ? 'junction' : 'dir');
     throw fixtureFault('fixture publication failure');
   } } });
   assert.ok(fired, `the wrapper must link the backup folder of ${path} outside the target at its publication`);
   assert.deepEqual(readdirSync(outside), ['fixture']);
+  assert.equal(lstatSync(outsideFile).ino, lstatSync(join(aside, '.githooks', 'fixture')).ino, 'the outside file must be the backup this run moved aside');
   assert.deepEqual(readFileSync(outsideFile), victim);
-  assert.equal(lstatSync(outsideFile).nlink, 1);
+  // The backup and the outside link name the file; the rollback added no third link.
+  assert.equal(lstatSync(outsideFile).nlink, 2);
   assert.equal(run.status, 4, run.output);
   assert.ok(run.output.includes(`${path} (its previous file could not be put back, and it is ${activationFolder(target)}/backup/${path}`), run.output);
 });
