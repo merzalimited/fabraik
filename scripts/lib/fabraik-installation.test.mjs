@@ -2207,6 +2207,8 @@ test('update refuses a release that lists a retired workflow guide and migrates 
 
   await refusedUpdate(fx, NEXT_TAG, replies,
     /docs\/AI-WORKFLOW\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
+  await refusedUpdate(fx, NEXT_TAG, updateReplies(previous, withoutPaths(next, ['docs/AI-WORKFLOW.md'])),
+    /docs\/AI-WORKFLOW-board\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
 
   for (const path of guidePaths) rmSync(join(target, path));
   put(SETTINGS_PATH, JSON.stringify({ ...settings, workflowGuides: false }));
