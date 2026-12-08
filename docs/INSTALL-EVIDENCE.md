@@ -67,11 +67,11 @@ A home-marker path leak fails this sample, and so does a shared document that na
 a drift check that compares line endings byte for byte.
 
 Every sample validates its generated `npm run test:scripts` command, exactly
-`node --test --test-concurrency=2 "scripts/lib/*.test.mjs"`. On Linux and macOS, all five samples stage their
-installed files and run that command. On Windows, only `existing-manual` stages and runs it. The other four retain
-all installation acceptance checks and emit an explicit full-suite omission diagnostic.
+`node --test --test-concurrency=2 "scripts/lib/*.test.mjs"`. On Linux, all five samples stage their
+installed files and run that command. On macOS, only `both-greptile` does, and on Windows, only `existing-manual`. The
+other four on each retain all installation acceptance checks and emit an explicit full-suite omission diagnostic.
 
-The Windows `codex-only` sample then runs one focused installed test from `scripts/lib/azure-workflow.test.mjs`:
+The `codex-only` sample on Windows and macOS then runs one focused installed test from `scripts/lib/azure-workflow.test.mjs`:
 `Azure commands route native card identities without GitHub issue writes`. It requires exactly one passing test. This
 supplies native command-composition evidence without claiming a full child suite or live Azure acceptance.
 
@@ -95,13 +95,14 @@ still needs access to the npm packages. The wire fixture resolves the generated 
 at run time, independently of the source checkout's lockfile. Its dependency versions and outcome apply to that run.
 
 Each platform therefore constructs six fresh installations, plus the four upgraded installations of [the release upgrade
-tests](#release-upgrades-from-real-tags). Linux and macOS execute seven full installed suites: the five dependency-free sample suites and two
-upgraded ones. The dependency-installed hook install runs no suite. Windows executes one full suite: dependency-free
+tests](#release-upgrades-from-real-tags). Linux executes seven full installed suites: the five dependency-free sample suites and two
+upgraded ones. macOS executes one, `both-greptile`; [the macOS coverage map](TESTING-STRATEGY.md#macos-installed-coverage)
+names what each omission leaves observed. The dependency-installed hook install runs no suite. Windows executes one full suite: dependency-free
 `existing-manual` through the generated npm command. It also runs the dependency-installed `both-greptile` hook install.
 There, a focused run covers the profile-dependent tests and `sweep-scope.test.mjs`.
 
 Windows does not execute full child suites with a runtime absent, in the empty-repository sample, or with Greptile
-enabled without dependencies. Linux and macOS retain those contexts. The retained `existing-manual` suite includes the
+enabled without dependencies. Linux retains those contexts. The retained `existing-manual` suite includes the
 runtime-owned `test-output-filter.test.mjs`, `codex-hook-adapters.test.mjs` and
 `codex-hooks-windows.test.mjs`, with their capability skips. The conditional canonical Windows hook-test step, in the
 same Windows job, selects none of them, as [the testing strategy](TESTING-STRATEGY.md#6-which-suites-run-where) says.
@@ -140,10 +141,10 @@ tree is also exercised. The tests use stand-in release responses, not published 
 
 | Baseline | Documentation site | Herdr | Home marker | Full shared suite |
 |---|---|---|---|---|
-| Unrecorded predecessor | Off | Off | None | Linux and macOS |
+| Unrecorded predecessor | Off | Off | None | Linux |
 | Unrecorded predecessor | Online | On | None | No |
 | Recorded predecessor | Local | On | None | No |
-| Recorded predecessor | Off | Off | One enrolled project | Linux and macOS |
+| Recorded predecessor | Off | Off | One enrolled project | Linux |
 
 The cases check update and receipt, customer files, index and manual preservation, settings, check, and drift refusal.
 They do not prove a live release or a real adopter migration. The script tests retain the verified guide retirement cases.
