@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -218,4 +219,109 @@ test('default docs route requires a clean fast-forward of the checked-out tree',
   refused(run(head, divergent), /fast-forward/);
   const empty = repo.commit();
   refused(run(divergent, empty), /no documentation change/);
+});
+
+const SETTINGS_PATH = '.agents/factory-settings.json';
+const MANIFEST_PATH = '.agents/factory-manifest.json';
+const SEAT = '.codex/agents/reviewer.toml';
+
+const seatText = (effort) => [
+  'name = "reviewer"',
+  'description = "Reviews the change."',
+  'model = "gpt-6-luna"',
+  `model_reasoning_effort = "${effort}"`,
+  'sandbox_mode = "read-only"',
+  'developer_instructions = """',
+  'Review the change.',
+  '"""',
+  '',
+].join('\n');
+
+// The shipped seat carries effort high. The manifest is hand-written as a render writes it: two-space JSON with a final
+// newline and, where a seat is overridden, seatDefaults recording the shipped value it replaced, directly before entries.
+const manifestText = (seatDefaults) => `${JSON.stringify({
+  canonical: 'owner/canonical',
+  ...(seatDefaults && { seatDefaults }),
+  entries: [{ path: SEAT, sha256: createHash('sha256').update(seatText('high')).digest('hex') }],
+}, null, 2)}\n`;
+
+// The base waits at on-screen, so always is a Tier 2 tightening.
+const settingsText = (settings = {}) => `${JSON.stringify({ version: 1, seats: {}, waitForOwner: 'on-screen', ...settings }, null, 2)}\n`;
+
+/** An adopter repository whose main holds the shipped seat, its manifest and the base settings file. */
+function adopter(t) {
+  const repo = repository(t);
+  const main = repo.commit({ [MANIFEST_PATH]: manifestText(), [SEAT]: seatText('high'), [SETTINGS_PATH]: settingsText() });
+  return { ...repo, main };
+}
+
+/** The adopter gate's CLI on the two commits, run from the fixture checkout. */
+function directRoute(repo, before, after) {
+  return spawnSync(process.execPath, [fileURLToPath(new URL('./init-docs-route.mjs', import.meta.url)), before, after], {
+    cwd: repo.root,
+    encoding: 'utf8',
+    env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+  });
+}
+
+test('ANTI-REGRESSION adopter gate admits only a push equal to the full render, refusing an omitted seat', (t) => {
+  const repo = adopter(t);
+  const tightened = repo.commit({ [SETTINGS_PATH]: settingsText({ waitForOwner: 'always' }) });
+  const alone = directRoute(repo, repo.main, tightened);
+  assert.equal(alone.status, 0, `a tightening whose render changes no seat: ${alone.stderr}`);
+  assert.equal(alone.stderr, '');
+
+  // The Codex reviewer's effort retuned from high to medium: the full render is the seat at medium and the manifest
+  // recording high as the value it replaced.
+  const retuned = settingsText({ seats: { codex: { reviewer: { model_reasoning_effort: 'medium' } } } });
+  const recorded = manifestText({ codex: { reviewer: { model_reasoning_effort: 'high' } } });
+  repo.command('reset', '-q', '--hard', repo.main);
+  const rendered = repo.commit({ [SETTINGS_PATH]: retuned, [SEAT]: seatText('medium'), [MANIFEST_PATH]: recorded });
+  const full = directRoute(repo, repo.main, rendered);
+  assert.equal(full.status, 0, `a seat retune pushed with its full render: ${full.stderr}`);
+  assert.equal(full.stderr, '');
+
+  repo.command('reset', '-q', '--hard', repo.main);
+  const omitted = repo.commit({ [SETTINGS_PATH]: retuned, [MANIFEST_PATH]: recorded });
+  const refusal = directRoute(repo, repo.main, omitted);
+  assert.equal(refusal.status, 1, 'a seat retune whose push omits the rendered seat');
+  assert.match(refusal.stderr, /pull request route/);
+
+  // The mode is set on disk and in the index, so the commit records it on every platform and the checkout stays clean.
+  repo.command('reset', '-q', '--hard', repo.main);
+  repo.write(SETTINGS_PATH, settingsText({ waitForOwner: 'always' }));
+  chmodSync(join(repo.root, SETTINGS_PATH), 0o755);
+  repo.command('add', SETTINGS_PATH);
+  repo.command('update-index', '--chmod=+x', SETTINGS_PATH);
+  const executable = repo.commit();
+  assert.equal(directRoute(repo, repo.main, executable).status, 1, 'a tightening that makes the settings file executable');
+});
+
+// The reader's own refusal of each text would quote the sentinel, and a JSON parser quotes the first ten characters of
+// the text, so the check looks for the sentinel's first four.
+const SENTINEL = 'zqxj-sentinel-value';
+const CORRUPT_SETTINGS = [
+  ['not JSON', `${SENTINEL} {`],
+  ['a value the reader refuses', settingsText({ waitForOwner: SENTINEL })],
+  ['a key the reader does not know', settingsText({ [SENTINEL]: true })],
+];
+
+test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing it', (t) => {
+  const repo = adopter(t);
+  for (const [label, corrupt] of CORRUPT_SETTINGS) {
+    repo.command('reset', '-q', '--hard', repo.main);
+    const after = repo.commit({ [SETTINGS_PATH]: corrupt });
+    repo.command('reset', '-q', '--hard', repo.main);
+    const before = repo.commit({ [SETTINGS_PATH]: corrupt });
+    const repaired = repo.commit({ [SETTINGS_PATH]: settingsText({ waitForOwner: 'always' }) });
+    for (const [side, from, to] of [['after', repo.main, after], ['before', before, repaired]]) {
+      repo.command('reset', '-q', '--hard', to);
+      const result = directRoute(repo, from, to);
+      const where = `${label} on the ${side} side`;
+      assert.equal(result.status, 1, where);
+      assert.ok(result.stderr.includes(SETTINGS_PATH), `${where}: ${result.stderr}`);
+      assert.match(result.stderr, /pull request route/, where);
+      assert.ok(!`${result.stdout}${result.stderr}`.includes(SENTINEL.slice(0, 4)), `${where}: ${result.stderr}`);
+    }
+  }
 });

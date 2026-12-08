@@ -28,7 +28,9 @@
 // for the setting-only mark test's three gate runs and merge, 0.29 seconds for the test of the
 // setting-only push that skips lint, one admitted push that runs no lint,
 // and under 0.01 seconds together for the two pure setting-only verdict tests. The merge scratch-push
-// test, one admitted push and one refused push, is not measured alone.
+// test, one admitted push and one refused push, is not measured alone. Over one run on the same machine: 0.46 seconds
+// for the seven gate runs of the settings refusal test and 0.38 seconds for the six gate runs of the corrupt-settings
+// test; the settings admission test and the documentation refusal test are not yet measured whole.
 // Removal condition: remove with scripts/gates/pre-push-main.
 
 import { test } from 'node:test';
@@ -934,6 +936,119 @@ test('a setting-only seat push recorded with its new hash reaches main without l
     const output = result.stdout + result.stderr;
     assert.ok(output.includes('so lint is skipped'), output);
     assert.ok(!output.includes('pre-push: npm run lint'), output);
+  });
+});
+
+const SETTINGS_PATH = '.agents/factory-settings.json';
+
+// Hand-written settings texts. The base waits at on-screen with plan approval off, so always or plan approval on is a
+// Tier 2 tightening and when-needed a Tier 3 loosening.
+const settingsText = (settings = {}) => `${JSON.stringify({ version: 1, seats: {}, waitForOwner: 'on-screen', planApproval: false, ...settings }, null, 2)}\n`;
+const settingsEntry = (content) => ({ path: SETTINGS_PATH, mode: '100644', content });
+
+test('ANTI-REGRESSION Fabraik gate admits a settings-file-only tightening and a tightening with a valid seat companion', () => {
+  withScratchRemote(({ commitEntries, gate, push, remoteMain, reset }) => {
+    const base = commitEntries([settingsEntry(settingsText())]);
+    reset(base);
+    // Main already holds the settings file, and how it got there is not under test.
+    assert.equal(push('--no-verify').status, 0);
+
+    const alone = commitEntries([settingsEntry(settingsText({ waitForOwner: 'always' }))]);
+    // The entries reached the index only, and the gate admits a push only from its checked-out tree.
+    reset(alone);
+    const pushed = push();
+    assert.equal(pushed.status, 0, `a settings-file-only tightening: ${pushed.stderr}`);
+    assert.equal(remoteMain(), alone);
+    const output = pushed.stdout + pushed.stderr;
+    assert.ok(output.includes('so lint is skipped'), output);
+    assert.ok(!output.includes('pre-push: npm run lint'), output);
+
+    reset(base);
+    const companion = commitEntries([settingsEntry(settingsText({ planApproval: true })), ...recordedSeat(CLAUDE_RETUNED)]);
+    reset(companion);
+    const admitted = gate(base, companion);
+    assert.equal(admitted.status, 0, `a tightening with a recorded setting-only seat update: ${admitted.stderr}`);
+    assert.equal(admitted.stdout, 'setting-only\n');
+  });
+});
+
+test('ANTI-REGRESSION Fabraik gate refuses an ordinary documentation push, a media push and a standalone seat push', () => {
+  withScratchRemote(({ commit, commitEntries, gate, push, remoteMain, reset }) => {
+    const seed = remoteMain();
+    const settingsOnly = (result, label) => {
+      assert.notEqual(result.status, 0, label);
+      assert.ok(result.stderr.includes('public Fabraik takes only a settings save directly'), `${label}: ${result.stderr}`);
+      assert.match(result.stderr, /pull request route/, label);
+    };
+    commit(['docs/note.md']);
+    settingsOnly(push(), 'a documentation push');
+    assert.equal(remoteMain(), seed);
+
+    reset(seed);
+    settingsOnly(gate(seed, commit(['docs/samples/x.mp4'])), 'a media push');
+
+    reset(seed);
+    const seat = commitEntries(recordedSeat(CLAUDE_RETUNED));
+    reset(seat);
+    settingsOnly(gate(seed, seat), 'a standalone setting-only seat push');
+  });
+});
+
+test('ANTI-REGRESSION Fabraik gate refuses a loosening, an add-on, an untiered key, a seats change or an invalid companion', () => {
+  withScratchRemote(({ commitEntries, gate, reset }) => {
+    const base = commitEntries([settingsEntry(settingsText())]);
+    const tightened = settingsEntry(settingsText({ waitForOwner: 'always' }));
+    const cases = /** @type {[string, { path: string, mode: string, content: string }[]][]} */ ([
+      ['a loosening', [settingsEntry(settingsText({ waitForOwner: 'when-needed' }))]],
+      ['an add-on', [settingsEntry(settingsText({ greptile: true }))]],
+      ['an untiered key', [settingsEntry(settingsText({ jobHistory: true }))]],
+      ['a seats change', [settingsEntry(settingsText({ seats: { claude: { explorer: { maxTurns: 40 } } } }))]],
+      ['a tightening that makes the settings file executable', [{ ...tightened, mode: '100755' }]],
+      // The document passes the documentation rules and is no seat change.
+      ['a document beside a tightening', [tightened, { path: 'docs/note.md', mode: '100644', content: 'docs/note.md\n' }]],
+      // The seat is recorded with its new hash, so only the seat's changed-lines rule refuses it.
+      ['a seat changed beyond its setting lines beside a tightening', [tightened, ...recordedSeat(edited(CLAUDE_RETUNED, 'Locate the code; judge nothing.', ['Judge the code.']))]],
+    ]);
+    for (const [label, entries] of cases) {
+      reset(base);
+      const after = commitEntries(entries);
+      reset(after);
+      const result = gate(base, after);
+      assert.notEqual(result.status, 0, label);
+      assert.match(result.stderr, /pull request route/, label);
+      assert.equal(result.stdout, '', label);
+    }
+  });
+});
+
+// The reader's own refusal of each text would quote the sentinel, and a JSON parser quotes the first ten characters of
+// the text, so the check looks for the sentinel's first four.
+const SENTINEL = 'zqxj-sentinel-value';
+const CORRUPT_SETTINGS = [
+  ['not JSON', `${SENTINEL} {`],
+  ['a value the reader refuses', settingsText({ waitForOwner: SENTINEL })],
+  ['a key the reader does not know', settingsText({ [SENTINEL]: true })],
+];
+
+test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing it', () => {
+  withScratchRemote(({ commitEntries, gate, reset }) => {
+    const base = commitEntries([settingsEntry(settingsText())]);
+    for (const [label, corrupt] of CORRUPT_SETTINGS) {
+      reset(base);
+      const after = commitEntries([settingsEntry(corrupt)]);
+      reset(base);
+      const before = commitEntries([settingsEntry(corrupt)]);
+      const repaired = commitEntries([settingsEntry(settingsText({ waitForOwner: 'always' }))]);
+      for (const [side, from, to] of [['after', base, after], ['before', before, repaired]]) {
+        reset(to);
+        const result = gate(from, to);
+        const where = `${label} on the ${side} side`;
+        assert.notEqual(result.status, 0, where);
+        assert.ok(result.stderr.includes(SETTINGS_PATH), `${where}: ${result.stderr}`);
+        assert.match(result.stderr, /pull request route/, where);
+        assert.ok(!`${result.stdout}${result.stderr}`.includes(SENTINEL.slice(0, 4)), `${where}: ${result.stderr}`);
+      }
+    }
   });
 });
 
