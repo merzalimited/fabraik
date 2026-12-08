@@ -91,7 +91,7 @@ test('parseAnswers refuses a file that names no runtime where none is detected, 
   };
   const startsWith = (text, detected, expected) => assert.equal(messageOf(text, detected).slice(0, expected.length), expected);
 
-  startsWith(openFile({}), NOTHING, "answers.json: runtimes: is required, because neither claude nor codex was found on this machine's PATH");
+  assert.equal(messageOf(openFile({}), NOTHING), "answers.json: runtimes: is required, because neither claude nor codex was found on this machine's PATH");
   startsWith(openFile({ runtimes: ['claude'], herdr: false, coordinator: 'claude' }), NOTHING, 'answers.json: coordinator: is refused where herdr is false');
   startsWith(openFile({ runtimes: ['claude', 'codex'], crossFamilyReview: true, herdr: true, coordinator: 'antigravity' }), NOTHING, 'answers.json: coordinator: must be claude or codex, or antigravity where gemini is true');
   startsWith(openFile({ runtimes: ['claude'], herdr: true, coordinator: 'codex' }), NOTHING, 'answers.json: coordinator: must be claude, or antigravity where gemini is true');
@@ -805,6 +805,10 @@ test("askAtTerminal suggests in its first question what this machine's PATH can 
     assert.equal(only.answers.gemini, false);
     const both = await run(antigravity, 'claude, gemini', onlyQuestion);
     assert.equal(both.answers.gemini, true);
+
+    const agyToo = `${folder('agy-too', ['claude', 'agy', 'antigravity'])}`;
+    const agy = await run(agyToo, '', `${base}claude, gemini; that only suggests.${windowsNote} (Enter for claude, gemini)`);
+    assert.equal(agy.answers.gemini, true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
