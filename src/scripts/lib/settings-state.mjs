@@ -253,17 +253,14 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
 }
 
 /**
- * Fetched main's project settings and seat values, with the time they were read; with `oid`, those of that commit,
- * which the caller has fetched, in place of fetched main.
- * @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
+ * The project half of readSettingsState, which reads nothing of the machine: fetched main's, or commit `oid`'s, stored
+ * settings, the repository its manifest names canonical, its project snapshot and the classifier of a project change.
+ * @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string }} options
  */
-export async function readSettingsState({
+export function readProjectSettings({
   root,
   oid: pinned,
   git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } }),
-  configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
-  home,
-  now = Date.now,
 }) {
   const oid = pinned ?? fetchedMain(git, root);
   const settingsBytes = fileAt(git, oid, SETTINGS_PATH);
@@ -284,23 +281,9 @@ export async function readSettingsState({
   });
   const seats = read.map(({ state }) => state);
 
-  const capPath = leadFilePath({ XDG_CONFIG_HOME: configHome });
-  const cap = readCap(capPath);
-  const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
-
-  // Validates a proposed change through the readers that judge the real files, then gives its tier and direction.
+  // Validates a proposed project change through the readers that judge the real files, then gives its tier and direction.
   const classify = (/** @type {Record<string, any>} */ proposal) => { // any because a proposal is untrusted input, checked below
     const { scope, key, value } = proposal;
-    if (scope === 'machine') {
-      if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
-      if (key === 'cap') {
-        const problem = capProblem(value);
-        if (problem) throw new Error(problem);
-        return value === cap ? { outcome: 'unchanged' } : change(1);
-      }
-      if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');
-      return JSON.stringify(value) === JSON.stringify(enrolled) ? { outcome: 'unchanged' } : change(1);
-    }
     if (scope !== 'project') throw new Error(`unknown settings scope ${JSON.stringify(scope)}`);
 
     const proposed = structuredClone(header.settings);
@@ -339,7 +322,46 @@ export async function readSettingsState({
     return JSON.stringify(from) === JSON.stringify(to) ? { outcome: 'unchanged' } : judge(key, from, to);
   };
 
-  // The classifier compares against its own state, so a caller editing the snapshot changes no later answer.
+  // The classifier compares against its own state, so a caller editing what is returned changes no later answer.
+  return {
+    classify,
+    stored: structuredClone(header.settings),
+    canonical: manifest.canonical,
+    snapshot: structuredClone({ oid, runtimes: header.runtimes, settings: effectiveSettings(header), seats }),
+  };
+}
+
+/**
+ * Fetched main's project settings and seat values, with the time they were read; with `oid`, those of that commit,
+ * which the caller has fetched, in place of fetched main.
+ * @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
+ */
+export async function readSettingsState({
+  root,
+  oid,
+  git,
+  configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+  home,
+  now = Date.now,
+}) {
+  const project = readProjectSettings({ root, oid, git });
+  const capPath = leadFilePath({ XDG_CONFIG_HOME: configHome });
+  const cap = readCap(capPath);
+  const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
+
+  const classify = (/** @type {Record<string, any>} */ proposal) => { // any because a proposal is untrusted input, checked below
+    const { scope, key, value } = proposal;
+    if (scope !== 'machine') return project.classify(proposal);
+    if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
+    if (key === 'cap') {
+      const problem = capProblem(value);
+      if (problem) throw new Error(problem);
+      return value === cap ? { outcome: 'unchanged' } : change(1);
+    }
+    if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');
+    return JSON.stringify(value) === JSON.stringify(enrolled) ? { outcome: 'unchanged' } : change(1);
+  };
+
   return {
     classify,
     snapshot: structuredClone({
@@ -350,12 +372,7 @@ export async function readSettingsState({
           ? { state: 'not-applicable', cause: 'no home given' }
           : { state: 'read', names: /** @type {string[]} */ (enrolled) },
       },
-      project: {
-        oid,
-        runtimes: header.runtimes,
-        settings: effectiveSettings(header),
-        seats,
-      },
+      project: project.snapshot,
     }),
   };
 }

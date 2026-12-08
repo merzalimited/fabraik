@@ -4,29 +4,35 @@
 // A change is `<key>=<value>` for a settings key or `seat.<runtime>.<seat>.<setting>=<value>`; the value is read as
 // JSON where it parses and as a string otherwise, and `default` removes the key. A later change to the same key wins.
 //
-// The save pins origin's one URL and fetches main from it into a private ref, never origin/main and with no tags, and
-// refuses a main with no executable push gate or pre-push hook. It classifies the whole batch against that commit and
-// refuses any change above Tier 2, naming its route, before any worktree or write; a batch that changes nothing saves
-// nothing. It then makes a detached worktree of that commit in a reserved folder under git's common directory, whose
-// add runs the checkout's own hooks, writes and renders the settings there (in the canonical repository it retunes
-// the seat files instead), checks the result is still Tier 2, commits once and pushes that commit to main with the
-// real pre-push hook forced on, so main's own gate judges it. It reports success only once a fresh fetch shows main
-// holds the commit; a rejected push saved nothing, and a push it cannot confirm names the commit to look for.
+// The save pins origin's one URL, refusing before any fetch a URL that carries credentials or that a rewrite sends
+// elsewhere for the fetch or the push, and fetches main from it into a private ref, never origin/main and with no tags.
+// It refuses a main with no executable push gate or pre-push hook. It classifies the whole batch against that commit's
+// committed settings, never the machine's, and refuses any change above Tier 2, naming its route, before any worktree
+// or write; a batch that changes nothing saves nothing, and an adopter's change or clear of a stored seat override is a
+// change even where the seat's effective value stays. It then makes a detached worktree of that commit in a reserved folder
+// under git's common directory, whose add runs the checkout's own hooks, writes and renders the settings there (in the
+// canonical repository it retunes the seat files instead), checks the result is still Tier 2, and builds one commit
+// from the written bytes with no hook and no clean filter. It pushes that commit only once it holds exactly those
+// bytes, to main with the real pre-push hook forced on, so main's own gate judges it. It reports success only once a
+// fresh fetch shows main holds the commit; a rejected push saved nothing, and a push it cannot confirm names the commit
+// to look for. Every git command runs with replacement objects off.
 //
 // Every path removes what this save made, and only that: its worktree, its reservation and its private ref, with no
-// global prune. Step lines go to `printProgress`; stdout holds only the outcome. Git's own output and the values the
-// settings file holds are never printed.
+// global prune; a worktree whose registration cannot be read is reported, never deleted. Step lines go to
+// `printProgress`; stdout holds only the outcome. Git's own output, origin's URL and the values the settings file holds
+// are never printed.
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, readManifest, renderSettings, retuneCanonicalSeats } from './factory-sync.mjs';
-import { originRemote } from './merge-evidence.mjs';
+import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, renderSettings, retuneCanonicalSeats } from './factory-sync.mjs';
+import { parseWorktreeList, sameFolder } from './job-cards.mjs';
+import { defaultRunner, originRemote } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { checkWorktreeDestination, fetchHomeCommit } from './resume-start.mjs';
 import { readSettingsFile, SEATS, SETTINGS_KEYS, SETTINGS_PATH, settingsChangeTiers } from './runtimes.mjs';
-import { readSettingsState } from './settings-state.mjs';
+import { readProjectSettings } from './settings-state.mjs';
 
 const ROUTES = Object.freeze({
   3: 'a loosening: a pull request with the owner\'s sign-off',
@@ -37,6 +43,8 @@ const GATE_PATHS = ['scripts/gates/pre-push-main', '.githooks/pre-push'];
 const RESERVATIONS = 'fabraik-settings';
 // The pre-push hook's own sentence for a refusal by main's gate.
 const GATE_REFUSED = 'refused this push or could not be run';
+// Builds the commit with no hook of the checkout's.
+const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 
 /** @typedef {{ address: string, proposal: { scope: 'project', key: string, runtime?: string, seat?: string, setting?: string, value?: unknown } }} Change */
 
@@ -86,7 +94,8 @@ export async function saveToMain(changes, { root, print, printError, printProgre
     printError('settings: found no git.exe in an absolute PATH entry; nothing was saved.');
     return 1;
   }
-  const env = gitEnvironment();
+  // No replacement object changes what the save reads or what it pushes.
+  const env = { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' };
   const run = (cwd, args) => {
     const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     return { status: result.error ? null : result.status, signal: result.signal, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
@@ -94,7 +103,8 @@ export async function saveToMain(changes, { root, print, printError, printProgre
   const owned = { ref: `refs/${RESERVATIONS}/${randomBytes(8).toString('hex')}`, reservation: '', worktree: false };
   let code;
   try {
-    code = await save(changes, { root, run, owned, print, printError, printProgress });
+    const git = defaultRunner(executable, 'git.exe', { cwd: root, env: { ...env, GIT_NO_LAZY_FETCH: '1' } });
+    code = await save(changes, { root, run, git, owned, print, printError, printProgress });
   } catch (error) {
     printError(`settings: ${/** @type {Error} */ (error).message}; nothing was saved.`);
     code = 1;
@@ -104,7 +114,7 @@ export async function saveToMain(changes, { root, print, printError, printProgre
   return left.length > 0 ? 1 : code;
 }
 
-async function save(changes, { root, run, owned, print, printError, printProgress }) {
+async function save(changes, { root, run, git, owned, print, printError, printProgress }) {
   const ok = (cwd, args, failure) => {
     const result = run(cwd, args);
     if (result.status !== 0) throw new Error(failure);
@@ -113,6 +123,16 @@ async function save(changes, { root, run, owned, print, printError, printProgres
 
   printProgress('Reading main from the remote');
   const url = originRemote((args) => ok(root, args, 'origin remote is unreadable'));
+  // No refusal quotes the URL, which can hold a credential.
+  if (carriesCredentials(url)) throw new Error('origin\'s URL carries credentials; remove them from it and use a credential helper');
+  // The fetch and the push below name the URL itself, which git rewrites again: the fetch by `insteadOf`, the push by
+  // a matching `pushInsteadOf` first.
+  const pushRewrites = run(root, ['config', '-z', '--get-regexp', '^url\\..*\\.pushinsteadof$']);
+  if (pushRewrites.status !== 0 && pushRewrites.status !== 1) throw new Error('origin remote is unreadable');
+  const pushRewritten = pushRewrites.stdout.split('\0').some((entry) => entry.includes('\n') && url.startsWith(entry.slice(entry.indexOf('\n') + 1)));
+  if (pushRewritten || ok(root, ['ls-remote', '--get-url', url], 'origin remote is unreadable') !== url) {
+    throw new Error('a URL rewrite sends the save to another repository than origin\'s');
+  }
   let pinned;
   try {
     pinned = fetchHomeCommit((...args) => run(root, args), { source: url, destination: owned.ref });
@@ -127,13 +147,15 @@ async function save(changes, { root, run, owned, print, printError, printProgres
   }
 
   printProgress('Checking the changes');
-  let classify;
+  let project;
   try {
-    ({ classify } = await readSettingsState({ root, oid: pinned }));
+    project = readProjectSettings({ root, oid: pinned, git });
   } catch {
     // The readers' refusals can quote the settings file, so a fixed sentence stands in for them.
     throw new Error('the settings on main cannot be read, so no change can be classified; repair them through a pull request');
   }
+  const { classify, stored } = project;
+  const canonical = isGithubRepository(url, project.canonical);
   const refusals = [];
   const saved = changes.filter(({ address, proposal }) => {
     let verdict;
@@ -143,7 +165,13 @@ async function save(changes, { root, run, owned, print, printError, printProgres
       refusals.push(`${address}: ${/** @type {Error} */ (error).message}`);
       return false;
     }
-    if (verdict.outcome === 'unchanged') return false;
+    if (verdict.outcome === 'unchanged') {
+      // An adopter's seat change keeps its effective value yet changes the file when it alters or clears a stored override.
+      if (canonical || proposal.key !== 'seats') return false;
+      const { runtime, seat, setting, value } = proposal;
+      const overrides = stored.seats?.[runtime]?.[seat];
+      return overrides !== undefined && Object.hasOwn(overrides, setting) && overrides[setting] !== value;
+    }
     if (verdict.tier !== 2) refusals.push(`${address} is ${ROUTES[Math.min(verdict.tier, 4)]}`);
     return true;
   });
@@ -163,12 +191,11 @@ async function save(changes, { root, run, owned, print, printError, printProgres
   owned.reservation = tree;
   const added = run(root, ['worktree', 'add', '--detach', '--', tree, pinned]);
   owned.worktree = registered(root, run, tree);
-  if (added.status !== 0 || !owned.worktree) throw new Error('the throwaway copy of main could not be made');
+  if (added.status !== 0 || owned.worktree !== true) throw new Error('the throwaway copy of main could not be made');
 
   printProgress('Writing the settings');
   const before = readSettingsFile(tree);
   const settings = JSON.parse(before ?? '{"version":1,"seats":{}}');
-  const canonical = isGithubRepository(url, readManifest(tree).canonical);
   const retunes = new Map();
   for (const { proposal: { key, runtime, seat, setting, value } } of saved) {
     if (key !== 'seats') put(settings, key, value);
@@ -201,10 +228,26 @@ async function save(changes, { root, run, owned, print, printError, printProgres
   // The changes are judged again from the written file, as main's gate will judge them.
   const tiers = settingsChangeTiers(before, readSettingsFile(tree));
   if (tiers.some(({ key, tier }) => tier !== 2 || (canonical && key === 'seats'))) throw new Error('the written settings are not a Tier 2 change of main\'s');
-  ok(tree, ['add', '--', ...written], 'the save could not be staged');
-  ok(tree, ['commit', '-q', '-m', `Save settings: ${saved.map(({ address }) => address).join(', ')}`], 'the save could not be committed');
-  const sha = ok(tree, ['rev-parse', '--verify', 'HEAD^{commit}'], 'the saved commit could not be read');
-  if (ok(tree, ['rev-parse', '--verify', `${sha}^`], 'the saved commit could not be read') !== pinned) throw new Error('the save is not one commit on main');
+  // The written bytes become blobs with no clean filter, and the commit is built from them with no hook.
+  const blobs = new Map();
+  for (const path of new Set(written)) {
+    const blob = ok(tree, [...NO_HOOKS, 'hash-object', '-w', '--no-filters', '--', path], 'the save could not be staged');
+    const mode = ok(tree, ['ls-tree', pinned, '--', path], 'main could not be read').split(' ')[0] || '100644';
+    ok(tree, [...NO_HOOKS, 'update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], 'the save could not be staged');
+    blobs.set(path, blob);
+  }
+  const saveTree = ok(tree, [...NO_HOOKS, 'write-tree'], 'the save could not be staged');
+  const sha = ok(tree, [...NO_HOOKS, 'commit-tree', saveTree, '-p', pinned, '-m', `Save settings: ${saved.map(({ address }) => address).join(', ')}`], 'the save could not be committed');
+  // The commit is pushed only when it is one commit on main that changes the written files to the written bytes alone.
+  const unreadable = 'the saved commit could not be read';
+  const parents = ok(tree, ['rev-list', '--parents', '-n', '1', sha], unreadable);
+  const changed = ok(tree, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', pinned, sha], unreadable).split('\0').filter(Boolean);
+  if (parents !== `${sha} ${pinned}` || changed.some((path) => !blobs.has(path))
+    || [...blobs].some(([path, blob]) => ok(tree, ['rev-parse', '--verify', `${sha}:${path}`], unreadable) !== blob)) {
+    throw new Error('the saved commit does not hold exactly the written settings');
+  }
+  // main's gate refuses a push whose tree is not HEAD's ("the pushed commit is not the checked-out content").
+  ok(tree, [...NO_HOOKS, 'update-ref', '--no-deref', 'HEAD', sha, pinned], 'the save could not be committed');
 
   printProgress('Pushing to main, where its push gate judges the save');
   const push = run(tree, ['-c', 'core.hooksPath=.githooks', 'push', '--no-follow-tags', url, `${sha}^{object}:refs/heads/main`]);
@@ -224,7 +267,7 @@ async function save(changes, { root, run, owned, print, printError, printProgres
   if (push.status !== 0 && holds === 1) {
     let report = 'settings: main refused the push, so nothing was saved';
     if (main !== pinned) report += '; main moved while the save was made, so run it again';
-    else if (!canonical && push.stderr.includes(GATE_REFUSED)) report += '; if main\'s push gate predates the settings save, copy scripts/gates/pre-push-main from the current release, or add its settings case to a custom gate';
+    else if (!canonical && push.stderr.includes(GATE_REFUSED)) report += '; if main\'s push gate predates the settings save, replace its helper scripts/lib/docs-route.mjs with scripts/lib/init-docs-route.mjs from the current release, or add its settings case to a custom gate';
     printError(`${report}.`);
     return 1;
   }
@@ -238,10 +281,19 @@ function put(target, name, value) {
   else Object.defineProperty(target, name, { value, writable: true, enumerable: true, configurable: true });
 }
 
-// Whether git lists `path` as one of the checkout's worktrees.
+// Whether `url` carries credentials: a password in its userinfo, or any userinfo over http, https or git, where the
+// user name can be a token.
+function carriesCredentials(url) {
+  const authority = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(url);
+  const at = authority?.[2].lastIndexOf('@') ?? -1;
+  return authority !== null && at !== -1 && (authority[2].slice(0, at).includes(':') || /^(?:https?|git)$/i.test(authority[1]));
+}
+
+// Whether git lists `path` as one of the checkout's worktrees, or 'unverified' when the listing cannot be read.
 function registered(root, run, path) {
-  const listing = run(root, ['worktree', 'list', '--porcelain']);
-  return listing.status === 0 && listing.stdout.split('\n').includes(`worktree ${path}`);
+  const listing = run(root, ['worktree', 'list', '--porcelain', '-z']);
+  const records = listing.status === 0 ? parseWorktreeList(listing.stdout) : null;
+  return records === null ? 'unverified' : records.some((record) => sameFolder(record.path, path, process.platform));
 }
 
 // Removes the worktree, reservation and private ref this save made, and returns what is left of them.
@@ -249,10 +301,14 @@ function removeOwned(root, run, owned) {
   const left = [];
   if (owned.worktree) {
     run(root, ['worktree', 'remove', '--force', owned.reservation]);
-    if (registered(root, run, owned.reservation)) left.push(`the throwaway worktree at ${owned.reservation}`);
+    if (registered(root, run, owned.reservation) !== false) left.push(`the throwaway worktree at ${owned.reservation}`);
   }
   if (owned.reservation !== '' && !left.length) {
-    rmSync(owned.reservation, { recursive: true, force: true });
+    try {
+      rmSync(owned.reservation, { recursive: true, force: true });
+    } catch {
+      // What the removal could not delete is reported below.
+    }
     if (existsSync(owned.reservation)) left.push(`the reserved folder ${owned.reservation}`);
   }
   run(root, ['update-ref', '-d', owned.ref]);

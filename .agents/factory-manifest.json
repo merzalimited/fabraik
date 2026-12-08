@@ -1849,11 +1849,11 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "b1371d6ffe918c0dcc5c9870b672a1be3d6315496bc13919dbe87cba31dcef60"
+      "sha256": "095e1a59412d0c732c9bbe4e774284a3cb1628c76d9a9cf56344543585e3cb50"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "3bee13931a29d95e4b2d8c8d7f10a77741f4472c504ff84cb6856add489cecea"
+      "sha256": "bc1f19c1759d462d90fe894f332a9804da1839560d650b51a1ffc297ee5df52e"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
