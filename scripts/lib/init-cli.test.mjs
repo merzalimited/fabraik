@@ -1020,3 +1020,15 @@ test('fabraik check on a Home reports the lock and cache healthy and refuses a c
   assert.match(refused.stdout, /^lock: refused \(lock has an unknown key "x"\); restore \.agents\/fabraik-lock\.json from Git history$/m, report(refused));
   assert.ok(refused.stdout.split('\n').includes('cache: not judged, because the lock was refused'), report(refused));
 });
+
+test('fabraik init refuses a target holding a Home lock before any board call and writes nothing', (t) => {
+  const { target, run, answersFile } = scratch(t);
+  mkdirSync(join(target, '.agents'), { recursive: true });
+  writeFileSync(join(target, LOCK), lockBytes(homeRelease()));
+  const before = treeDigest(target);
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m, report(refused));
+  assert.deepEqual(treeDigest(target), before);
+  assert.deepEqual(refused.transcript, []);
+});
