@@ -191,14 +191,14 @@ const check = ({ source, manifest, target, env }, answers) => preflight({ source
 function plan(fx, answers) {
   const { refusals, state } = check(fx, answers);
   assert.deepEqual(refusals, []);
-  return renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  return renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers: state.answers, board: BOARD, state });
 }
 
 // Installs into a target the preflight accepts and returns what was written.
 async function install(fx, answers) {
   const { refusals, state } = check(fx, answers);
   assert.deepEqual(refusals, []);
-  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers: state.answers, board: BOARD, state });
   await applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env });
   return writes;
 }

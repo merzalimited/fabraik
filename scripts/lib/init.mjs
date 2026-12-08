@@ -12,7 +12,8 @@
 // of the target as code and invokes none of its hooks (git reads the target's own configuration, as any git command
 // does), and collects every refusal, so one run shows them all; the one exception is a path the ignore rules of the
 // target hide, a document the answers link included, which is judged only where nothing else refused. `state` carries
-// `manualBytes`, the size of the manual the install would leave; `configuredBoard`, what readConfiguredBoard returned;
+// `answers`, the answers with every settings value a held settings file gives taken from it; `settingsText`, that
+// file's bytes, or undefined where none is held; `manualBytes`, the size of the manual the install would leave; `configuredBoard`, what readConfiguredBoard returned;
 // `sharedWrites`, the manifest entries of the shared files the target lacks, which renderInstall writes without
 // judging the target again; `hooksPath`, the hooks path in effect, or undefined where none is; and
 // `directDocsGateHeld` and `directDocsHelperHeld`, whether each customer path held a regular file; `manifestHeld`, whether
@@ -293,43 +294,91 @@ function judgeManifest(target, manifest, blocked, refusals) {
   return { installed: true, bytes, seatDefaults: held?.seatDefaults };
 }
 
-// Step 4. An existing settings file is the record and is never rewritten, so it must agree with the answers that govern installation.
+// Step 4. An existing settings file is the record and is never rewritten, so it must agree with the answers that govern
+// installation, on the settings keys the answers give: a key they leave out takes the file's own value (`settledAnswers`).
 // Returns whether the target holds a settings file that can be read.
 function judgeSettings(target, answers, installed, blocked, refusals) {
   if (blocked.has(SETTINGS_PATH)) return false;
   try {
     const text = readSettingsFile(target);
     if (text === undefined) return false;
-    const { runtimes, greptile, herdr, docSweep, docsSite, seats } = parseSettings(text, SETTINGS_PATH);
+    const { seats } = parseSettings(text, SETTINGS_PATH);
+    const { settings, runtimes, greptile, herdr, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, supplementalReviewer } = readSettingsHeader(text, SETTINGS_PATH);
     const way = 'An existing settings file is the record and is never rewritten: change it or the answer and run again.';
+    const gives = (key) => answers.given.includes(key);
+    const differs = (key, held, given, shown) => {
+      refusals.push(`${SETTINGS_PATH}: it holds ${key} ${shown ?? JSON.stringify(held)}, and the answers give ${JSON.stringify(given)}. ${way}`);
+    };
     if (seats.size > 0 && !installed) {
       refusals.push(`${SETTINGS_PATH}: it names seat settings while the repository holds no manifest, so they are settings for seats that are not installed. Take them out and run again; they can be named once the workflow is installed.`);
     }
-    if (!isDeepStrictEqual([...runtimes], [...answers.runtimes])) {
+    if (gives('runtimes') && !isDeepStrictEqual([...runtimes], [...answers.runtimes])) {
       refusals.push(`${SETTINGS_PATH}: it names the runtimes ${runtimes.join(' and ')}, and the answers name ${answers.runtimes.join(' and ')}. ${way}`);
     }
-    if (greptile !== answers.greptile) {
+    if (gives('greptile') && greptile !== answers.greptile) {
       refusals.push(`${SETTINGS_PATH}: it turns the Greptile add-on ${greptile ? 'on' : 'off'}, and the answers turn it ${answers.greptile ? 'on' : 'off'}. ${way}`);
     }
-    if (herdr !== answers.herdr) {
+    if (gives('herdr') && herdr !== answers.herdr) {
       refusals.push(`${SETTINGS_PATH}: it turns the Herdr add-on ${herdr ? 'on' : 'off'}, and the answers turn it ${answers.herdr ? 'on' : 'off'}. ${way}`);
     }
-    const held = readSettingsHeader(text, SETTINGS_PATH).crossFamilyReview;
     const given = answers.crossFamilyReview === true;
-    if (held !== given) {
-      refusals.push(`${SETTINGS_PATH}: it ${held ? 'records' : 'does not record'} the authorization of cross-family review, and the answers ${given ? 'give' : 'do not give'} it. ${way}`);
+    if (gives('crossFamilyReview') && crossFamilyReview !== given) {
+      refusals.push(`${SETTINGS_PATH}: it ${crossFamilyReview ? 'records' : 'does not record'} the authorization of cross-family review, and the answers ${given ? 'give' : 'do not give'} it. ${way}`);
     }
-    if (docSweep !== answers.docSweep) {
+    if (gives('docSweep') && docSweep !== answers.docSweep) {
       refusals.push(`${SETTINGS_PATH}: it turns the documentation sweep ${docSweep ? 'on' : 'off'}, and the answers turn it ${answers.docSweep ? 'on' : 'off'}. ${way}`);
     }
-    if (docsSite !== answers.docsSite) {
+    if (gives('docsSite') && docsSite !== answers.docsSite) {
       refusals.push(`${SETTINGS_PATH}: it turns the docs site ${docsSite}, and the answers turn it ${answers.docsSite}. ${way}`);
+    }
+    // Whether the settings the answers would write name the Antigravity reviewer: only with both runtimes and cross-family review.
+    const holdsReviewer = supplementalReviewer?.runtime === 'antigravity';
+    if (gives('gemini') && holdsReviewer !== (answers.gemini && answers.runtimes.length > 1 && given)) differs('gemini', holdsReviewer, answers.gemini);
+    if (gives('coordinator') && coordinator.runtime !== answers.coordinator) {
+      differs('coordinator', coordinator.runtime, answers.coordinator, settings.coordinator === undefined ? 'unset' : undefined);
+    }
+    if (gives('waitForOwner') && waitForOwner !== answers.waitForOwner) {
+      differs('waitForOwner', waitForOwner, answers.waitForOwner, settings.waitForOwner === undefined ? 'unset' : undefined);
+    }
+    const planApproval = settings.planApproval === true;
+    if (gives('planApproval') && planApproval !== answers.planApproval) {
+      differs('planApproval', planApproval, answers.planApproval, settings.planApproval === undefined ? 'unset' : undefined);
     }
     return true;
   } catch (error) {
     refusals.push(`${/** @type {Error} */ (error).message}. Nothing was written. Put the settings file right, or move it aside, and run again.`);
     return false;
   }
+}
+
+// The text of a held settings file, where the path is contained and a regular file; blockedPaths and judgeSettings
+// refuse the other forms, so nothing is read for them here.
+function heldSettings(target) {
+  try {
+    return readSettingsFile(target);
+  } catch {
+    return undefined;
+  }
+}
+
+// The answers a held settings file governs: every settings key takes the file's effective value, so what the answers
+// leave out is what the file already says. With no readable file the answers stand, and a refusal is judgeSettings's.
+function settledAnswers(answers, text) {
+  if (text === undefined) return answers;
+  let held;
+  try {
+    held = readSettingsHeader(text, SETTINGS_PATH);
+  } catch {
+    return answers;
+  }
+  const { crossFamilyReview, coordinator, ...rest } = answers;
+  return {
+    ...rest,
+    runtimes: held.runtimes, greptile: held.greptile, herdr: held.herdr, docSweep: held.docSweep, docsSite: held.docsSite,
+    waitForOwner: held.waitForOwner, planApproval: held.settings.planApproval === true, gemini: held.supplementalReviewer?.runtime === 'antigravity',
+    ...(held.herdr ? { coordinator: held.coordinator.runtime } : {}),
+    ...(held.runtimes.length > 1 ? { crossFamilyReview: held.crossFamilyReview } : {}),
+  };
 }
 
 function sharedRefusal({ path, expected, actual }, answers) {
@@ -545,11 +594,13 @@ function judgeUntracked(target, env, linked, refusals) {
   }
 }
 
-export function preflight({ source, manifest, target, answers, env = process.env, read = diskReader(source) }) {
+export function preflight({ source, manifest, target, answers: asked, env = process.env, read = diskReader(source) }) {
   const refusals = [];
+  const settingsText = heldSettings(target);
+  const answers = settledAnswers(asked, settingsText);
   const blocked = blockedPaths(target, manifest, answers, refusals);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
-  const hasSettings = judgeSettings(target, answers, installed, blocked, refusals);
+  const hasSettings = judgeSettings(target, asked, installed, blocked, refusals);
   const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings, seatDefaults, blocked, refusals);
   const manualBytes = judgeManual(read, target, answers, sharedWrites, blocked, refusals);
   const configuredBoard = judgeCustomerFiles(read, target, answers, blocked, refusals);
@@ -570,7 +621,7 @@ export function preflight({ source, manifest, target, answers, env = process.env
   }
   const hooksPath = judgeHooksPath(target, env, refusals);
   const state = {
-    manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
+    answers, settingsText, manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
     directDocsGateHeld: !blocked.has(DIRECT_DOCS_GATE) && holdsFile(target, DIRECT_DOCS_GATE),
     directDocsHelperHeld: !blocked.has(DIRECT_DOCS_HELPER) && holdsFile(target, DIRECT_DOCS_HELPER),
   };
@@ -941,6 +992,8 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     return 1;
   }
   const { refusals, state } = preflighted;
+  // A held settings file governs the install, so everything after this reads the answers it settled.
+  answers = state.answers;
   if (state.manualBytes !== undefined) {
     log(`${MANUAL} is ${state.manualBytes} bytes of the ${MANUAL_LIMIT} the installed test and Codex allow (the shared section is ${Buffer.byteLength(sharedSection(read))}). Keep your own part a short index that points to other documents.`);
   }
