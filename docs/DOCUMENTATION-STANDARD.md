@@ -31,9 +31,13 @@ The sweep and its day-after triage keep them true and never add a page. Only ord
 The site renders each document in place. The Markdown file in the repository is the page, whether a reader opens it on
 the rendered site or on the code host. No second copy of a page exists in another format, so no copy can drift from it.
 
-Give each fact one home. Other pages link that home and never restate the fact, even in a paraphrase. A reader who
-needs the detail follows the link, and that click is the price of a fact that stays true everywhere. A page may say
-why the fact matters to its own reader, then link the home for the fact itself.
+Give each fact one home. A rule document, which an agent follows, links that home and never restates the fact, even
+in a paraphrase. Two wordings of one rule drift apart, and an agent cannot tell which one governs.
+
+A Learning or Explanation page, or a decision record, may add one plain sentence beside its link to the home. That
+sentence summarises the fact for this page's reader and adds no condition, number or exception the home lacks. Check
+the sentence against its home before a change that alters either one ships. A reader who needs the detail follows the
+link. A page may also say why the fact matters to its own reader.
 
 Write each prose link as a relative Markdown link to the document. The reader then stays on the rendered site, and the
 same link resolves on the code host. Use a code-host address only for a file the site does not show, such as a script
@@ -59,6 +63,9 @@ Lead with the answer in plain language. Introduce the project's fixed terms thro
 explain an abbreviation on first use. Connect each paragraph to the reader's next question. Keep a task's required
 steps in order, and put branch-specific detail beside the branch that needs it. Link the next useful page with a reason
 to follow it, since a list of filenames alone does not explain a reading path.
+
+On a page that is not a rule document, lead with the journey most readers take. Put fallbacks, refusals and recovery
+for rarer cases after that journey, and link each from the step where it branches off.
 
 ## Cover the system at the useful boundary
 
