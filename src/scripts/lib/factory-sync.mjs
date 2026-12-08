@@ -258,9 +258,11 @@ export function entryState(root, entry, modes = indexModes(root)) {
     throw error;
   }
   if (!stat.isFile()) return { problem: `not a regular file (${kindOf(stat)})` };
+  const indexed = modes?.get(entry.path);
+  if (indexed !== undefined && indexed !== '100644' && indexed !== '100755') return { problem: `index mode ${indexed}` };
   const value = valueOf(entry, readFileSync(full));
   if ('region' in entry) return { value };
-  return { value, executable: modes ? modes.get(entry.path) === '100755' : (stat.mode & 0o100) !== 0 };
+  return { value, executable: modes ? indexed === '100755' : (stat.mode & 0o100) !== 0 };
 }
 
 const modeName = (executable) => (executable ? 'executable' : 'not executable');
