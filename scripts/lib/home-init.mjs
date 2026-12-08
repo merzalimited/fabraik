@@ -1,0 +1,177 @@
+// home-init.mjs — `fabraik init --home <tag>`: sets a Home up from one verified release. It builds the release's
+// read-only cache, writes the two policy files and then the lock, and commits whichever of the three HEAD does not
+// track. Nothing published is ever overwritten or deleted, so a rerun adopts what an interrupted run left.
+// Exits: 0 something was published, committed or rebuilt; 1 refused with nothing written to the Home; 3 already set
+// up; 4 incomplete.
+
+import { spawnSync } from 'node:child_process';
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { readRegular } from './fabraik-check.mjs';
+import { loadRelease } from './fabraik-release.mjs';
+import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
+import { homeRepositories } from './home-project.mjs';
+import { LOCK_PATH, buildCache, cacheRoot, lockProblem, parseLock, renderLock } from './home-release.mjs';
+import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
+import { SETTINGS_PATH, checkContained, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
+
+const PROJECT_LIST_PATH = '.agents/home-projects.json';
+const POLICY_FILES = [
+  [PROJECT_LIST_PATH, '{"projects":[]}\n'],
+  [SETTINGS_PATH, `${JSON.stringify({ version: 1, seats: {} }, null, 2)}\n`],
+];
+const NO_IDENTITY = 'no Git identity for the Home commit; set user.name and user.email in the Home repository';
+
+const message = (error) => /** @type {Error} */ (error).message;
+
+// The Home's lock, or undefined where it has none; a lock under a linked folder, or one that is not a regular file, throws.
+function readLock(root) {
+  let bytes;
+  try {
+    bytes = readRegular(root, LOCK_PATH);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  return parseLock(bytes);
+}
+
+// Judges the file another run published at `path` first, which this run adopts only if it is valid.
+function judgeWinner(root, path, release) {
+  if (path === LOCK_PATH) {
+    const problem = lockProblem(parseLock(readRegular(root, LOCK_PATH)), release);
+    if (problem !== null) throw new Error(problem);
+  } else if (path === PROJECT_LIST_PATH) {
+    homeRepositories(root);
+  } else {
+    settingsWithSeats(readSettingsFile(root), release.manifest);
+  }
+}
+
+/**
+ * @param {{ target: string, tag: string, canonical: string, exec: (args: string[]) => string, log: (line: string) => void,
+ *   env: Record<string, string | undefined>, platform: string, home: string }} options
+ */
+export async function runHomeInit({ target, tag, canonical, exec, log, env: handed, platform, home }) {
+  const refuse = (cause) => {
+    log(`init --home: refused (${cause}); nothing was written to the Home.`);
+    return 1;
+  };
+  const env = withoutRepositoryVariables(handed);
+  if (env === undefined) return refuse('the Git environment could not be read');
+  const root = resolve(target);
+  /** @param {string[]} args */
+  const git = (args) => {
+    const run = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', env });
+    if (run.status !== 0) throw new Error(/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n')[0] || `git exited with status ${run.status}`));
+    return run.stdout;
+  };
+  try {
+    if (!isWorkTreeRoot(root, env)) return refuse(`${root} is not the top folder of a git repository`);
+  } catch (error) {
+    return refuse(`the identity of ${root} could not be verified: ${message(error)}`);
+  }
+
+  let lock;
+  let settingsText;
+  let head;
+  let gitDir;
+  let tracked;
+  try {
+    if (lstatSync(join(root, MANIFEST_PATH), { throwIfNoEntry: false }) !== undefined) throw new Error(`${MANIFEST_PATH} is present, so this repository holds an installed workflow, not a Home`);
+    lock = readLock(root);
+    if (lock !== undefined && lock.tag !== tag) throw new Error(`the Home is locked to ${lock.tag}; init does not change a Home's lock`);
+    homeRepositories(root);
+    settingsText = readSettingsFile(root);
+    readSettingsHeader(settingsText, SETTINGS_PATH);
+    try {
+      for (const name of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(['var', name]);
+    } catch {
+      throw new Error(NO_IDENTITY);
+    }
+    gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
+    head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
+    const paths = [...POLICY_FILES.map(([path]) => path), LOCK_PATH];
+    tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
+  } catch (error) {
+    return refuse(message(error));
+  }
+
+  let release;
+  try {
+    release = await loadRelease({ tag, exec, canonical });
+    const problem = lock === undefined ? null : lockProblem(lock, release);
+    if (problem !== null) throw new Error(problem);
+    settingsWithSeats(settingsText, release.manifest);
+  } catch (error) {
+    return refuse(message(error));
+  }
+
+  let cache;
+  try {
+    cache = buildCache({ release, root: cacheRoot(handed, platform, home), platform });
+  } catch (error) {
+    return refuse(`the release cache could not be published: ${message(error)}`);
+  }
+
+  const { digest } = release.metadata;
+  const files = [...POLICY_FILES, [LOCK_PATH, renderLock({ canonical: release.manifest.canonical, commit: release.commit, ...release.metadata })]];
+  const absent = files.filter(([path]) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
+  const untracked = files.map(([path]) => path).filter((path) => !tracked.includes(path));
+  const cacheLine = `cache ${cache.folder} ${cache.built ? 'built' : 'verified'}`;
+  if (absent.length === 0 && untracked.length === 0) {
+    if (!cache.built) {
+      log(`already set up: nothing written; the Home is locked to ${tag} (${digest}), ${cacheLine}, commit ${head}`);
+      return 3;
+    }
+    log(`init --home: the Home is locked to ${tag} (${digest}), ${cacheLine}, commit ${head}`);
+    return 0;
+  }
+
+  // Each file is staged inside the git folder and published by hard link, so a kill leaves no partial file in the Home.
+  const staging = mkdtempSync(join(gitDir, 'fabraik-home-'));
+  const published = [];
+  try {
+    for (const [path, bytes] of absent) {
+      checkContained(root, path);
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      const staged = join(staging, basename(path));
+      writeFileSync(staged, bytes, { flag: 'wx' });
+      try {
+        linkSync(staged, join(root, path));
+        published.push(path);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+        judgeWinner(root, path, release);
+      }
+    }
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    if (published.length === 0) return refuse(message(error));
+    log(`init --home: incomplete: ${published.join(', ')} written but the Home is not set up (${message(error)}); run fabraik init --home ${tag} again`);
+    return 4;
+  }
+
+  let commit = head;
+  let status = 0;
+  if (untracked.length > 0) {
+    try {
+      const hooks = join(staging, 'hooks');
+      mkdirSync(hooks);
+      git(['add', '--', ...untracked]);
+      git(['-c', `core.hooksPath=${hooks}`, 'commit', '--quiet', '-m', `Lock Fabraik Home to ${tag}`, '--', ...untracked]);
+      commit = git(['rev-parse', 'HEAD']).trim();
+    } catch (error) {
+      log(`init --home: incomplete: the Home files are written but not committed (${message(error)}); run fabraik init --home ${tag} again`);
+      status = 4;
+    }
+  }
+  try {
+    rmSync(staging, { recursive: true, force: true });
+  } catch (error) {
+    log(`init --home: incomplete: the staging folder ${staging} could not be removed (${message(error)}); remove it`);
+    return 4;
+  }
+  if (status === 0) log(`init --home: the Home is locked to ${tag} (${digest}), ${cacheLine}, commit ${commit}`);
+  return status;
+}

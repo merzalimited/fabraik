@@ -135,10 +135,18 @@ function eligible(release) {
   return !release.draft && release.immutable && validReleaseTag(release.tag_name);
 }
 
+/** The first field of a release record `{ tag, id, assetId, digest }` that is malformed, as `{ field, cause }`, or null. */
+export function receiptProblem(receipt) {
+  if (!sameKeys(receipt, ['tag', 'id', 'assetId', 'digest'])) return { field: 'keys', cause: 'must be exactly tag, id, assetId and digest' };
+  if (!validReleaseTag(receipt.tag)) return { field: 'tag', cause: 'must be a numbered release tag' };
+  if (!positiveId(receipt.id)) return { field: 'id', cause: 'must be a positive safe integer' };
+  if (!positiveId(receipt.assetId)) return { field: 'assetId', cause: 'must be a positive safe integer' };
+  if (typeof receipt.digest !== 'string' || !DIGEST.test(receipt.digest)) return { field: 'digest', cause: 'must be sha256: followed by 64 lowercase hex digits' };
+  return null;
+}
+
 export function validateReceipt(receipt) {
-  if (!sameKeys(receipt, ['tag', 'id', 'assetId', 'digest']) || !validReleaseTag(receipt.tag) || !positiveId(receipt.id) || !positiveId(receipt.assetId) || typeof receipt.digest !== 'string' || !DIGEST.test(receipt.digest)) {
-    throw new Error('invalid release record; restore the manifest release record or supply --from TAG when no record exists');
-  }
+  if (receiptProblem(receipt) !== null) throw new Error('invalid release record; restore the manifest release record or supply --from TAG when no record exists');
   return receipt;
 }
 

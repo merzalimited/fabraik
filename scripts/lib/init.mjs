@@ -877,7 +877,7 @@ export function isWorkTreeRoot(target, env) {
 }
 
 // `env` without the repository-scoped variables git lists, or undefined where git cannot be asked for them.
-function withoutRepositoryVariables(env) {
+export function withoutRepositoryVariables(env) {
   const list = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env });
   if (list.status !== 0) return undefined;
   const scoped = list.stdout.split('\n').filter(Boolean);

@@ -1,0 +1,189 @@
+// home-release.mjs — a Home's release is its lock plus a cache verified against the attested release. The lock
+// `.agents/fabraik-lock.json` names one canonical release; the cache folder, keyed by that release's asset digest,
+// holds the release's files read-only. Neither grants trust by itself: each is judged against what loadRelease attests.
+//   parseLock(bytes): the lock record, or throws `lock <field> <cause>`.
+//   renderLock(record): the lock's bytes for a record, in its fixed key order.
+//   lockProblem(lock, release): the first lock field that differs from the release, as a sentence, or null.
+//   cacheRoot(env, platform, home): the folder every release cache folder sits in, or throws naming why there is none.
+//   buildCache({ release, root, platform }): publishes the release's cache folder under `root` atomically, or reuses
+//     one already there that verifies; resolves to { folder, built }, `built` saying whether this run published it.
+//   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[].
+// Read-only only catches accidents; integrity rests on verifyCache against the attested release. Known limits:
+// Windows folders cannot be made read-only, and Windows keeps no executable bit, so neither is judged there.
+
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
+import { TextDecoder } from 'node:util';
+import { quote, receiptProblem, requireReleaseRepository } from './fabraik-release.mjs';
+import { checkContained, isRecord } from './runtimes.mjs';
+
+export const LOCK_PATH = '.agents/fabraik-lock.json';
+const LOCK_LIMIT = 4096;
+const LOCK_KEYS = ['version', 'canonical', 'tag', 'commit', 'id', 'assetId', 'digest'];
+const COMMIT = /^[0-9a-f]{40}$/;
+const CACHE_PATH = 'fabraik/releases';
+// A rename that fails for one of these found the final folder name already taken.
+const TAKEN = ['EEXIST', 'ENOTEMPTY', 'EPERM', 'ENOTDIR'];
+
+const lockError = (field, cause) => new Error(`lock ${field} ${cause}`);
+
+/** @param {Buffer} bytes */
+export function parseLock(bytes) {
+  if (bytes.length > LOCK_LIMIT) throw new Error(`lock is larger than ${LOCK_LIMIT} bytes`);
+  let record;
+  try {
+    record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error('lock is not UTF-8 JSON');
+  }
+  if (!isRecord(record)) throw new Error('lock must hold one JSON object');
+  const unknown = Object.keys(record).find((key) => !LOCK_KEYS.includes(key));
+  if (unknown !== undefined) throw new Error(`lock has an unknown key ${quote(unknown)}`);
+  const absent = LOCK_KEYS.find((key) => !Object.hasOwn(record, key));
+  if (absent !== undefined) throw new Error(`lock lacks the key ${quote(absent)}`);
+  const { version, canonical, tag, commit, id, assetId, digest } = record;
+  if (version !== 1) throw lockError('version', 'must be 1');
+  try {
+    requireReleaseRepository(canonical);
+  } catch {
+    throw lockError('canonical', 'must name a supported canonical release repository');
+  }
+  if (typeof commit !== 'string' || !COMMIT.test(commit)) throw lockError('commit', 'must be 40 lowercase hex digits');
+  const problem = receiptProblem({ tag, id, assetId, digest });
+  if (problem !== null) throw lockError(problem.field, problem.cause);
+  return { version, canonical, tag, commit, id, assetId, digest };
+}
+
+export function renderLock({ canonical, tag, commit, id, assetId, digest }) {
+  return `${JSON.stringify({ version: 1, canonical, tag, commit, id, assetId, digest }, null, 2)}\n`;
+}
+
+export function lockProblem(lock, release) {
+  const expected = { version: 1, canonical: release.manifest.canonical, commit: release.commit, ...release.metadata };
+  const field = LOCK_KEYS.find((key) => lock[key] !== expected[key]);
+  return field === undefined ? null : `lock ${field} differs from the canonical release (${lock[field]}, release ${expected[field]})`;
+}
+
+// The platform rule of cacheRoot in static-checks.mjs, under another folder.
+// static-checks.mjs keeps its own copy because its wire fixture copies only its own modules.
+/** @param {Record<string, string | undefined>} env @param {string} platform @param {string} home */
+export function cacheRoot(env, platform, home) {
+  let base;
+  if (platform === 'win32') {
+    if (!env.LOCALAPPDATA) throw new Error('LOCALAPPDATA is not set, so the release cache has no home');
+    base = env.LOCALAPPDATA;
+  } else {
+    base = platform === 'darwin' ? join(home, 'Library', 'Caches') : env.XDG_CACHE_HOME || join(home, '.cache');
+  }
+  if (!isAbsolute(base)) throw new Error(`the release cache base ${quote(base)} is not an absolute path`);
+  return join(base, ...CACHE_PATH.split('/'));
+}
+
+// Every folder a release file sits in, relative to the cache folder, parents before children.
+function releaseFolders(release) {
+  const folders = new Set();
+  for (const { path } of release.manifest.entries) {
+    const parts = path.split('/');
+    for (let at = 1; at < parts.length; at += 1) folders.add(parts.slice(0, at).join('/'));
+  }
+  return [...folders].sort();
+}
+
+export function verifyCache({ release, folder, platform }) {
+  const top = lstatSync(folder, { throwIfNoEntry: false });
+  if (top === undefined || !top.isDirectory()) return [{ path: '.', cause: top === undefined ? 'missing' : 'not a folder' }];
+  const posix = platform !== 'win32';
+  const entries = new Map(release.manifest.entries.map((entry) => [entry.path, entry]));
+  const folders = new Set(releaseFolders(release));
+  /** @type {{ path: string, cause: string }[]} */
+  const findings = [];
+  const seen = new Set();
+  const judgeFile = (path, full) => {
+    const stat = lstatSync(full);
+    if (!stat.isFile()) return findings.push({ path, cause: 'not a regular file' });
+    if (!readFileSync(full).equals(release.files.get(path))) findings.push({ path, cause: 'bytes differ from the release' });
+    if (stat.mode & 0o222) findings.push({ path, cause: 'writable' });
+    if (posix && (stat.mode & 0o111) !== (entries.get(path).executable ? 0o111 : 0)) findings.push({ path, cause: 'executable bit differs' });
+  };
+  // `stat` is the folder's own, read without following a link.
+  const walk = (path, full, stat) => {
+    if (posix && stat.mode & 0o222) findings.push({ path, cause: 'folder writable' });
+    for (const name of readdirSync(full).sort()) {
+      const child = path === '.' ? name : `${path}/${name}`;
+      const childFull = join(full, name);
+      if (folders.has(child)) {
+        const childStat = lstatSync(childFull);
+        if (childStat.isDirectory()) walk(child, childFull, childStat);
+        else findings.push({ path: child, cause: 'not a folder' });
+      } else if (entries.has(child)) {
+        seen.add(child);
+        judgeFile(child, childFull);
+      } else findings.push({ path: child, cause: 'not in the release' });
+    }
+  };
+  walk('.', folder, top);
+  for (const path of entries.keys()) {
+    if (!seen.has(path)) findings.push({ path, cause: 'missing' });
+  }
+  return findings;
+}
+
+// Gives every folder and file beneath `root` its write bit back, following no link, so the tree can be removed.
+function makeWritable(root) {
+  const stat = lstatSync(root, { throwIfNoEntry: false });
+  if (stat === undefined || stat.isSymbolicLink()) return;
+  if (!stat.isDirectory()) {
+    chmodSync(root, 0o644);
+    return;
+  }
+  chmodSync(root, 0o755);
+  for (const name of readdirSync(root)) makeWritable(join(root, name));
+}
+
+function discard(staging) {
+  try {
+    makeWritable(staging);
+    rmSync(staging, { recursive: true, force: true });
+  } catch (error) {
+    throw new Error(`the staging folder ${staging} could not be removed (${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}); make it writable and remove it`);
+  }
+}
+
+const describe = ({ path, cause }) => `${path} ${cause}`;
+
+export function buildCache({ release, root, platform }) {
+  const name = release.metadata.digest.replace(':', '-');
+  const folder = join(root, name);
+  // Refuses a link or a file at `fabraik` or `fabraik/releases`; the base itself is the user's own folder.
+  checkContained(dirname(dirname(root)), `${CACHE_PATH}/${name}`);
+  mkdirSync(root, { recursive: true });
+  const staging = mkdtempSync(join(root, '.staging-'));
+  try {
+    for (const { path, executable } of release.manifest.entries) {
+      const file = join(staging, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, release.files.get(path), { flag: 'wx' });
+      chmodSync(file, executable ? 0o555 : 0o444);
+    }
+    // Children before parents, then the top, so the staged tree is in its final state before it is verified.
+    for (const path of releaseFolders(release).reverse()) chmodSync(join(staging, path), 0o555);
+    chmodSync(staging, 0o555);
+    const problems = verifyCache({ release, folder: staging, platform });
+    if (problems.length > 0) throw new Error(`the staged cache does not verify (${describe(problems[0])})`);
+  } catch (error) {
+    discard(staging);
+    throw error;
+  }
+  try {
+    renameSync(staging, folder);
+    return { folder, built: true };
+  } catch (error) {
+    discard(staging);
+    if (!TAKEN.includes(/** @type {NodeJS.ErrnoException} */ (error).code ?? '')) throw error;
+  }
+  const problems = verifyCache({ release, folder, platform });
+  if (problems.length > 0) {
+    throw new Error(`the cache folder ${folder} is already taken and does not verify (${describe(problems[0])}); make it writable, remove it, and run again`);
+  }
+  return { folder, built: false };
+}

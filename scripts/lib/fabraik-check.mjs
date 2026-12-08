@@ -10,7 +10,7 @@ import { sameDirectory, sameEntries } from './init.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
 import { SETTINGS_PATH, checkContained, kindOf, readSettingsFile, treeSettings } from './runtimes.mjs';
 
-function readRegular(target, path) {
+export function readRegular(target, path) {
   checkContained(target, path);
   const full = join(target, path);
   const stat = lstatSync(full);
