@@ -240,6 +240,7 @@ export function externalLockProbe(path) {
 export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }),
   login = 'octocat\n', codexHooks, repository = { branches: [], worktrees: [] }, projects = [], linked = [], ownerQuota = false,
   useRealGit = false, recordGitCwd = false, privateCommands = false, tracker = { nodes: [], comments: {}, drafts: [] } }) {
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, test project folder only joined and written under, and echoed by its own fakes
   const root = join(realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-wire-'))), 'Wire Project');
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const gitEnv = { GIT_CONFIG_GLOBAL: join(dirname(root), 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1',
@@ -379,6 +380,7 @@ export const OPEN_PR = {
 };
 
 export function deliveryWorld(t, { previous = OPEN_PR } = {}) {
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, test scratch folder only joined and written under
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-state-')));
   t.after(() => rmSync(scratch, { force: true, recursive: true }));
   const accountHome = join(scratch, 'account');

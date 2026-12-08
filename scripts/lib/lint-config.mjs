@@ -53,7 +53,6 @@ export const realpathBlock = {
     '**/*.test.mjs',
     'scripts/integration/**',
     'scripts/lib/board-toolkit-copy.mjs',
-    'scripts/lib/coordinator-fixtures.mjs',
     'scripts/lib/pre-approved-fixture.mjs',
     // plain realpath: trust, both sides of its one comparison derive from the same Git-derived store path; a pinned contract, so the exemption cannot sit inline
     'scripts/lib/workflow-pin.mjs',
