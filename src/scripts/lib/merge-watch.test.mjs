@@ -3455,3 +3455,34 @@ test('checks wait: the deadline argument bounds the wait, no read starts after i
   assert.equal(expired.last, `the deadline ${at(-1)} passed before the required checks settled: none read`);
   assert.deepEqual(expired.calls, [], 'a deadline already passed starts no read');
 });
+
+test('checks wait: a head or base matching the reviewed one only in part ends 1, and a final identity read that fails before the deadline gives 74', async () => {
+  const near = HEAD.slice(0, 7) + '0'.repeat(33);
+  const nearHead = `the pull request is no longer open at ${HEAD}: OPEN at ${near}`;
+  const nearBase = 'the pull request base trunk-next is not the default branch trunk';
+  for (const [identity, last] of [[identityOf({ headRefOid: near }), nearHead], [identityOf({ baseRefName: 'trunk-next' }), nearBase]]) {
+    const first = await checksWait([{ identity, checks: CHECKS_PASSED }]);
+    assert.equal(first.status, 1, first.lines.join('\n'));
+    assert.equal(first.last, last);
+    const final = await checksWait([{ checks: CHECKS_PASSED }, { identity, checks: CHECKS_PASSED }]);
+    assert.equal(final.status, 1, final.lines.join('\n'));
+    assert.equal(final.last, last);
+  }
+  const failing = await checksWait([{ checks: CHECKS_PASSED }, { identity: [1, 'boom'], checks: CHECKS_PASSED }]);
+  assert.equal(failing.status, 74, failing.lines.join('\n'));
+});
+
+test("checks wait: a GH_REPO naming the origin's repository in other letter case is accepted", async () => {
+  for (const GH_REPO of ['github.com/Owner/Repo', 'OWNER/REPO']) {
+    const run = await checksWait([{ checks: CHECKS_PASSED }], { env: { GH_REPO } });
+    assert.equal(run.status, 0, run.lines.join('\n'));
+    assert.equal(run.last, `required checks passed on ${HEAD}`);
+    assert.ok(run.calls.some((call) => call[0] === 'pr'), `${GH_REPO}: at least one pr call was made`);
+  }
+});
+
+test('checks wait: no read starts at the deadline itself', async () => {
+  const run = await checksWait(Array.from({ length: 50 }, () => ({ ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) })), { deadline: 20 });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.ok(run.callTimes.every((time) => time < 20 * MIN), `a read started at or after the deadline: ${run.callTimes.filter((time) => time >= 20 * MIN)}`);
+});
