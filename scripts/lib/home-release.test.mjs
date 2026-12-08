@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -743,6 +743,29 @@ test('home check: a reftable Home whose current branch names a tree is reported 
   assert.equal(git('rev-parse', '--show-ref-format'), 'reftable');
   assert.equal(git('for-each-ref', '--format=%(refname)', git('symbolic-ref', 'HEAD')), git('symbolic-ref', 'HEAD'));
   assert.equal(git('cat-file', '-t', 'HEAD'), 'tree');
+  const result = await fx.check(exec);
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*HEAD does not resolve to a commit.*\); make the Home repository readable to Git, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy|refused/.test(line)), reply(result));
+});
+
+test('home check: a Home whose current branch is only in packed-refs and names a missing commit is reported unavailable as HEAD not resolving to a commit, exit 4', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { refFormat: 'files' });
+  const git = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  const branch = git('symbolic-ref', 'HEAD');
+  const commit = git('rev-parse', 'HEAD');
+  git('pack-refs', '--all');
+  assert.equal(existsSync(join(fx.target, '.git', branch)), false, 'the loose branch file is gone');
+  assert.match(readFileSync(join(fx.target, '.git', 'packed-refs'), 'utf8'), new RegExp(`^${commit} ${branch}$`, 'm'));
+  rmSync(join(fx.target, '.git', 'objects', commit.slice(0, 2), commit.slice(2)));
+  const probe = spawnSync('git', ['-C', fx.target, 'cat-file', '-e', 'HEAD^{commit}'], { env: gitEnvironment() });
+  assert.notEqual(probe.status, 0, 'the HEAD commit is missing');
+  assert.equal(git('for-each-ref', '--format=%(refname)', branch), branch);
   const result = await fx.check(exec);
   assert.equal(result.status, 4, reply(result));
   assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*HEAD does not resolve to a commit.*\); make the Home repository readable to Git, then check again$/, reply(result));
