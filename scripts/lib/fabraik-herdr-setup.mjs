@@ -409,6 +409,7 @@ function runValueData(machine, env, name) {
 
 // The string value `name` in the Run key's section of a reg.exe export, null where absent. A value of another type, its
 // continued lines included, and the default value never match; a line that is none of the forms reg.exe writes is refused.
+// The value name is compared as exported, since a value name built from a Windows folder name holds no `\` or `"`.
 function stringValue(text, name) {
   const unescape = (quoted) => quoted.replace(/\\(["\\])/g, '$1');
   const lines = text.split(/\r?\n/);
@@ -424,7 +425,7 @@ function stringValue(text, name) {
     const [, key, data] = value;
     const string = /^"((?:[^"\\]|\\.)*)"$/.exec(data);
     if (string !== null) {
-      if (key !== undefined && unescape(key) === name) found = unescape(string[1]);
+      if (key === name) found = unescape(string[1]);
     } else {
       if (!/^(?:dword:[0-9a-f]{8}|hex(?:\([0-9a-f]+\))?:(?:[0-9a-f]{2}(?:,[0-9a-f]{2})*,?)?\\?)$/i.test(data)) throw new Error(unread);
       for (let last = line; last.endsWith('\\'); ) {
