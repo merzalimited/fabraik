@@ -957,3 +957,113 @@ test('a local origin whose folder name holds # saves like any other', () => {
     assertNothingLeft('a # in the path');
   });
 });
+
+// new behaviour
+test('a relative local origin through a symlinked folder reaches the repository git reaches', { skip: process.platform === 'win32' && 'a Windows folder link needs the symlink privilege' }, () => {
+  withSaveRemote({}, ({ root, repo, remote, ok, save, assertNothingLeft }) => {
+    // From the checkout, link/.. is root read lexically but x followed through the link, so the two readings name the
+    // remote and a clone of it beside the link's target.
+    mkdirSync(join(root, 'x', 'y'), { recursive: true });
+    symlinkSync(join(root, 'x', 'y'), join(root, 'link'));
+    const followed = join(root, 'x', CANONICAL);
+    ok(root, ['clone', '-q', '--bare', remote, followed]);
+    ok(followed, ['update-ref', 'refs/heads/followed', 'main']);
+    ok(repo, ['remote', 'set-url', 'origin', `../link/../${CANONICAL}`]);
+    assert.match(ok(repo, ['ls-remote', 'origin']), /refs\/heads\/followed$/m, 'git does not reach the clone through the link');
+    const remoteRefs = ok(remote, ['for-each-ref']);
+    const before = ok(followed, ['rev-parse', 'main']);
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = ok(followed, ['rev-parse', 'main']);
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(followed, ['rev-parse', `${after}^`]), before, 'the save did not land where git reaches');
+    assert.equal(ok(remote, ['for-each-ref']), remoteRefs, 'the save reached the repository the path names lexically');
+    assertNothingLeft('a linked relative origin');
+  });
+});
+
+// new behaviour
+test('a remote-helper origin carrying credentials in its inner address is refused before any fetch and never printed', () => {
+  for (const [label, secret, url] of [
+    ['a query', 'qtok3n-secret', 'https::https://127.0.0.1:9/owner/canonical?token=qtok3n-secret'],
+    ['a fragment', 'fr4gment-secret', 'https::https://127.0.0.1:9/owner/canonical#fr4gment-secret'],
+    ['a password', 's3cret-pass', 'https::https://user:s3cret-pass@127.0.0.1:9/owner/canonical'],
+    ['a user name over https', 'ghp_t0kenvalue', 'https::https://ghp_t0kenvalue@127.0.0.1:9/owner/canonical'],
+  ]) {
+    withSaveRemote({}, ({ repo, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
+      ok(repo, ['remote', 'set-url', 'origin', url]);
+      tripwire();
+      const before = remoteMain();
+      const { result, trace } = traced('planApproval=true');
+      assert.equal(result.status, 1, `${label}: ${output(result)}`);
+      assert.ok(output(result).includes('origin\'s URL carries credentials'), `${label}: not refused as carrying credentials: ${output(result)}`);
+      assert.ok(output(result).includes(NOTHING_SAVED), `${label}: ${output(result)}`);
+      for (const printed of [secret, '127.0.0.1']) assert.ok(!output(result).includes(printed), `${label}: ${printed} was printed: ${output(result)}`);
+      assert.match(trace, /built-in: git /, `${label}: git's trace recorded nothing`);
+      assert.doesNotMatch(trace, FETCHED, `${label}: main was fetched`);
+      assert.equal(existsSync(marker('worktree')), false, `${label}: a worktree was made`);
+      assert.equal(remoteMain(), before, label);
+      assertNothingLeft(label);
+    });
+  }
+});
+
+// new behaviour
+test('a listed input main holds as a symlink refuses the save before any push', { skip: process.platform === 'win32' && 'a Windows checkout writes a symlink as a plain file without the symlink privilege' }, () => {
+  // The classification reads the installed seat, so the canonical route's source is the input only the restore reads.
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteMain, advanceMain, traced, assertNothingLeft }) => {
+    const source = `src/${CLAUDE_SEAT}`;
+    const before = advanceMain(() => {
+      rmSync(join(repo, source));
+      symlinkSync(`../../../${CLAUDE_SEAT}`, join(repo, source));
+    });
+    const remoteRefs = ok(remote, ['for-each-ref']);
+    const { result, trace } = traced('planApproval=true');
+    assert.equal(result.status, 1, output(result));
+    assert.ok(output(result).includes(`${source} is not a regular file on main`), output(result));
+    assert.ok(output(result).includes(NOTHING_SAVED), output(result));
+    assert.doesNotMatch(trace, /built-in: git push /, 'the save pushed');
+    assert.equal(remoteMain(), before);
+    assert.equal(ok(remote, ['for-each-ref']), remoteRefs);
+    assertNothingLeft('a linked source');
+  });
+});
+
+// new behaviour
+test('an adopter save of a seat setting to the value its stored override holds saves nothing', () => {
+  withSaveRemote({ gate: 'adopter' }, ({ env, repo, remoteMain, marker, save, tripwire, advanceMain, assertNothingLeft }) => {
+    const before = advanceMain(() => {
+      write(join(repo, SETTINGS_PATH), settingsText({ seats: { claude: { explorer: { model: 'haiku' } } } }));
+      const render = spawnSync(process.execPath, ['scripts/factory-sync.mjs', '--render'], { cwd: repo, encoding: 'utf8', env });
+      assert.equal(render.status, 0, render.stderr);
+    });
+    tripwire();
+    const result = save('seat.claude.explorer.model=haiku');
+    assert.equal(result.status, 0, output(result));
+    assert.equal(result.stdout, 'Nothing to save\n');
+    assert.equal(remoteMain(), before);
+    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
+    assertNothingLeft('a value its override holds');
+  });
+});
+
+// new behaviour
+test('the save\'s index and ref plumbing runs no post-index-change or reference-transaction hook', () => {
+  withSaveRemote({}, ({ remote, ok, remoteMain, remoteFile, marker, hook, save, assertNothingLeft }) => {
+    // Each index write stages one more file, once; a guard variable stops the hook's own index write from re-running it.
+    hook('repo', 'post-index-change', '[ -n "$STAGING_EXTRA" ] && exit 0\nblob=$(printf "extra\\n" | git hash-object -w --stdin) && STAGING_EXTRA=1 git update-index --add --cacheinfo "100644,$blob,docs/extra.md"');
+    // Moving HEAD from one commit to another, as only the save's own commit step does, leaves a marker; the worktree's
+    // add creates HEAD and sets it to the commit it holds, and its removal deletes it.
+    hook('repo', 'reference-transaction', `[ "$1" = committed ] || exit 0\nwhile read -r old new ref; do\n  [ "$ref" = HEAD ] || continue\n  case $old in *[!0]*) ;; *) continue;; esac\n  case $new in *[!0]*) [ "$new" = "$old" ] || : > '${marker('moved')}';; esac\ndone`);
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH], 'main received more than the batch');
+    assert.equal(`${remoteFile(after, SETTINGS_PATH)}\n`, settingsText({ planApproval: true }));
+    assert.equal(existsSync(marker('moved')), false, 'a reference-transaction hook ran on the save\'s HEAD update');
+    assertNothingLeft('index and ref hooks');
+  });
+});
