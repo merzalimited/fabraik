@@ -1019,6 +1019,25 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
         writeHomeFile(fx, LOCK, lockBytes(release));
       },
     },
+    {
+      what: 'a corrupt current-branch ref with no working lock', says: /HEAD does not resolve to a commit/,
+      prepare: (fx) => {
+        // The Home is made again with loose refs, so that its current branch's ref is a file to corrupt.
+        rmSync(join(fx.target, '.git'), { recursive: true });
+        fx.git('init', '--quiet', '--ref-format=files');
+        fx.git('config', 'maintenance.auto', 'false');
+        fx.git('config', 'user.name', 'Home Owner');
+        fx.git('config', 'user.email', 'owner@example.invalid');
+        writeHomeFile(fx, 'README.md', 'a Home with history\n');
+        fx.commit();
+        // A malformed loose ref for the current branch makes HEAD exit 1 as an unborn branch does, though the branch exists.
+        const ref = readFileSync(join(fx.target, '.git', 'HEAD'), 'utf8').trim().slice('ref: '.length);
+        writeFileSync(join(fx.target, '.git', ref), 'not an object name\n');
+        const resolved = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: fx.env });
+        assert.equal(resolved.status, 1, `rev-parse exited ${resolved.status}`);
+        assert.equal(existsSync(join(fx.target, LOCK)), false, 'a working lock exists');
+      },
+    },
     { what: 'invalid project list', prepare: (fx) => writeHomeFile(fx, PROJECT_LIST, 'not a project list\n') },
     { what: 'invalid settings', prepare: (fx) => writeHomeFile(fx, SETTINGS, '{"version":2}\n') },
     { what: 'failed attestation', legacy: { [verifyAssetLine(release)]: hash(release.bytes) } },
