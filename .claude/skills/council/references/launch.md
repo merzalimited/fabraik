@@ -10,7 +10,7 @@ Write `<request>` to `<launch>/request.md`, then run:
 
 ```sh
 env -u CLAUDE_CODE_EFFORT_LEVEL claude -p --agent architect --permission-mode plan --output-format json \
-  < "<launch>/request.md" > "<launch>/result.json"
+  < "<launch>/request.md" > "<launch>/result.json" 2> "<launch>/stderr.txt"
 ```
 
 The command clears `CLAUDE_CODE_EFFORT_LEVEL`, which a convening session may set and which would override the seat's
@@ -38,7 +38,8 @@ model:
 
 ```sh
 agy --model "<model>" --effort high --sandbox --disable-slash-commands --settings "<launch>/settings.json" \
-  --output-format stream-json -p "$(cat "<launch>/prompt.md")" > "<launch>/events.jsonl"
+  --output-format stream-json -p "$(cat "<launch>/prompt.md")" > "<launch>/events.jsonl" \
+  2> "<launch>/stderr.txt"
 ```
 
 The launch succeeds when the command exits 0 and its `result` event's `status` is `SUCCESS`; the answer is that event's
