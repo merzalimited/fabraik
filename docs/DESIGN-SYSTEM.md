@@ -1,5 +1,5 @@
 ---
-description: This page holds the documentation's tokens and indexes the component patterns of each surface: the documentation site and the Herdr add-on.
+description: "This page holds the documentation's tokens and indexes the component patterns of each surface: the documentation site and the Herdr add-on."
 ---
 
 # Design system
