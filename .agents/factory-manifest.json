@@ -703,7 +703,7 @@
     },
     {
       "path": ".claude/settings.json",
-      "sha256": "073694b6e985878b968b65e70a9131a630fbdb610abf6e41690c4473666ee2f3"
+      "sha256": "02b7ce82fd556e09d5ac79b3dfd97dec7c201a9edd1fa5138384eac26e03cc00"
     },
     {
       "path": ".claude/skills/accessibility-review/SKILL.md",
@@ -1194,6 +1194,10 @@
       "sha256": "111b3b891ab62687a56216ad91514b6e0155b0b3ea9d52fd76729fddb675c75d"
     },
     {
+      "path": ".codex/rules/settings.rules",
+      "sha256": "518cf45d88eca76087f760d8bb6595670a458be1896490a5c20eb7f59a82b5bf"
+    },
+    {
       "path": ".githooks/.gitattributes",
       "sha256": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9"
     },
@@ -1363,7 +1367,7 @@
     },
     {
       "path": "scripts/antigravity-guard.mjs",
-      "sha256": "67c52b8dd77edc01cff514d14591c6376a3bc69d961b0f5261280c24e2a98607"
+      "sha256": "133808993ff828b496506a46002192883e996963e1c700a57d8d819893e10fda"
     },
     {
       "path": "scripts/antigravity-owner-menu.mjs",

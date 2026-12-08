@@ -1,0 +1,18 @@
+# Codex prompts before a settings save, which pushes a commit to main, so the owner approves each exact change.
+# Known limit: an accident-catcher. It reads the two plain spellings below; a spelling it does not read, such as an
+# absolute script path or a wrapping shell, is not caught.
+prefix_rule(
+    pattern=["node", "scripts/settings.mjs", "main"],
+    decision="prompt",
+    justification="A settings save pushes to main; the owner approves each exact change",
+    match=["node scripts/settings.mjs main waitForOwner=always"],
+    not_match=["node scripts/settings.mjs machine cap=2"],
+)
+
+prefix_rule(
+    pattern=["node", "./scripts/settings.mjs", "main"],
+    decision="prompt",
+    justification="A settings save pushes to main; the owner approves each exact change",
+    match=["node ./scripts/settings.mjs main waitForOwner=always"],
+    not_match=["node scripts/settings.mjs machine cap=2"],
+)
