@@ -11,8 +11,7 @@
 // leftOutCause: why a tree with these settings must hold nothing at a path, or null where the tree installs it. The
 // path's runtime is not named or, failing that, it is the Greptile add-on's and the add-on is off or, failing that, it
 // is the Herdr add-on's and that add-on is off or, failing that, it is one of the documentation sweep's six files or
-// the documentation standard and the sweep is off. For verified previous releases, it also accounts for the
-// workflow guides left out by an explicit opt-out.
+// the documentation standard and the sweep is off.
 // needNotResolveCause: why a reference to a path need not resolve in a tree with these settings, or null where it
 // must. The path's runtime is not named or, failing that, it is one of the sweep's six files, the documentation
 // standard or the two manuals and the sweep is off.
@@ -35,7 +34,6 @@
 // sweep's shared files are the six the sweep-scope check owns (SWEEP_PATHS) and the documentation standard
 // (SWEEP_STANDARD). A tree whose sweep is off leaves them out; a reference to one of them, or to one of the two manuals
 // the sweep runs by, need not resolve there (sweepOmits).
-// An explicit false `workflowGuides` identifies the seven explanation guides omitted from a verified previous install.
 // The settings file's `docsSite` key is one of DOCS_SITE_LEVELS; with no key it is off. The docs site's files are
 // everything under docs-site/ and its build workflow (DOCS_SITE_WORKFLOW). A tree installs the folder only where
 // its docs site is local or online, and the workflow only where it is online.
@@ -122,36 +120,21 @@ const SWEEP_SHARED = new Set([...SWEEP_PATHS, SWEEP_STANDARD]);
 /** Whether a tree whose sweep is `docSweep` leaves the path out: the sweep's six files, the documentation standard and its two manuals, only where it is off. Exact string comparison. */
 export const sweepOmits = (docSweep, path) => !docSweep && (SWEEP_SHARED.has(path) || SWEEP_MANUALS.includes(path));
 
-const WORKFLOW_GUIDE_PATHS = new Set([
-  'docs/AI-WORKFLOW.md',
-  'docs/AI-WORKFLOW-board.md',
-  'docs/AI-WORKFLOW-enforcement.md',
-  'docs/AI-WORKFLOW-evidence.md',
-  'docs/AI-WORKFLOW-job.md',
-  'docs/AI-WORKFLOW-runtimes.md',
-  'docs/AI-WORKFLOW-seats.md',
-]);
-
-/** Whether a path is one of the workflow explanation guides. Exact string comparison. */
-export const isWorkflowGuidePath = (path) => WORKFLOW_GUIDE_PATHS.has(path);
-
 export const DOCS_SITE_WORKFLOW = '.github/workflows/docs-site-build.yml';
 const isDocsSitePath = (path) => path.startsWith('docs-site/') || path === DOCS_SITE_WORKFLOW;
 
 const runtimeCause = (path) => `the settings file names no ${runtimeOf(path)} runtime`;
 const SWEEP_OFF_CAUSE = 'the settings file turns the documentation sweep off';
-const WORKFLOW_GUIDES_OFF_CAUSE = 'the settings file turns the workflow guides off';
 
 /**
  * Why a tree with these settings must hold nothing at the path, or null where it installs the path. No `docsSite` means off.
- * @param {{ runtimes: readonly string[], greptile: boolean, herdr: boolean, docSweep: boolean, workflowGuides?: boolean, docsSite?: string }} settings
+ * @param {{ runtimes: readonly string[], greptile: boolean, herdr: boolean, docSweep: boolean, docsSite?: string }} settings
  */
-export function leftOutCause({ runtimes, greptile, herdr, docSweep, workflowGuides, docsSite }, path) {
+export function leftOutCause({ runtimes, greptile, herdr, docSweep, docsSite }, path) {
   if (!installs(runtimes, path)) return runtimeCause(path);
   if (!greptile && isGreptilePath(path)) return 'the settings file does not turn the Greptile add-on on';
   if (!herdr && isHerdrPath(path)) return 'the settings file does not turn the Herdr add-on on';
   if (!docSweep && SWEEP_SHARED.has(path)) return SWEEP_OFF_CAUSE;
-  if (workflowGuides === false && isWorkflowGuidePath(path)) return WORKFLOW_GUIDES_OFF_CAUSE;
   if (docsSite !== 'local' && docsSite !== 'online' && isDocsSitePath(path)) return 'the settings file does not turn the docs site on';
   return docsSite !== 'online' && path === DOCS_SITE_WORKFLOW ? 'the settings file does not turn the docs site online' : null;
 }
@@ -213,7 +196,7 @@ export function checkContained(root, path) {
 }
 
 // The top-level keys of the settings file, in the order its reader names them.
-export const SETTINGS_KEYS = Object.freeze(['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'workflowGuides', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback']);
+export const SETTINGS_KEYS = Object.freeze(['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docSweep', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback']);
 
 // The levels of `waitForOwner`, strictest first: at always every finished card waits for the owner's yes; at on-screen
 // a Ready card merges on its evidence unless a wait reason holds or its work is on screen; at when-needed it merges on
@@ -273,14 +256,13 @@ const DEFAULT_WAIT_LEVEL = 'always';
 
 // What a settings file with no docSweep key means, and what an install records where an answers file for a GitHub board leaves it out.
 export const DOC_SWEEP_DEFAULT = true;
-export const WORKFLOW_GUIDES_DEFAULT = true;
 // What a settings file with no deliveryLane key means: the delivery lane is on.
 export const DELIVERY_LANE_DEFAULT = true;
 
 // What a tree with no settings file is judged as.
 const NO_SETTINGS_FILE = '{"version":1,"seats":{}}';
 
-/** The settings file's parsed object, the runtimes it names, add-on and routine flags, docs site level, cross-family review authorization, `waitForOwner`, `coordinator` and optional `supplementalReviewer` and `claudeReviewFallback`, once its top-level shape holds: one JSON object, version 1, only keys in `SETTINGS_KEYS`, and each key matching its field rules (retiring `preApprovedRun` and `productManager`). An undefined `text`, which is what readSettingsFile gives for a tree with no file, is judged as NO_SETTINGS_FILE. Throws a refusal naming `label`. With `admitUnknownKeys`, a top-level key it does not know passes unread while every other refusal stands. */
+/** The settings file's parsed object, the runtimes it names, add-on and routine flags, docs site level, cross-family review authorization, `waitForOwner`, `coordinator` and optional `supplementalReviewer` and `claudeReviewFallback`, once its top-level shape holds: one JSON object, version 1, only keys in `SETTINGS_KEYS`, and each key matching its field rules (retiring `preApprovedRun`, `productManager` and `workflowGuides`). An undefined `text`, which is what readSettingsFile gives for a tree with no file, is judged as NO_SETTINGS_FILE. Throws a refusal naming `label`. With `admitUnknownKeys`, a top-level key it does not know passes unread while every other refusal stands. */
 export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {}) {
   let settings;
   try {
@@ -293,14 +275,14 @@ export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {
   for (const key of Object.keys(settings)) {
     if (key === 'preApprovedRun') throw new Error(`${label}: preApprovedRun is retired: remove it; waitForOwner sets when finished work waits for you`);
     if (key === 'productManager') throw new Error(`${label}: productManager is retired with the product manager run: remove it; a pre-approved run builds from Ready`);
-    if (!admitUnknownKeys && !SETTINGS_KEYS.includes(key)) throw refusal(label, 'file', 'holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, workflowGuides, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback', key, true);
+    if (key === 'workflowGuides') throw new Error(`${label}: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces`);
+    if (!admitUnknownKeys && !SETTINGS_KEYS.includes(key)) throw refusal(label, 'file', 'holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback', key, true);
   }
   if (settings.planApproval !== undefined && typeof settings.planApproval !== 'boolean') throw refusal(label, 'planApproval', 'must be true or false', settings.planApproval);
   if (settings.greptile !== undefined && typeof settings.greptile !== 'boolean') throw refusal(label, 'greptile', 'must be true or false', settings.greptile);
   if (settings.herdr !== undefined && typeof settings.herdr !== 'boolean') throw refusal(label, 'herdr', 'must be true or false', settings.herdr);
   if (settings.deliveryLane !== undefined && typeof settings.deliveryLane !== 'boolean') throw refusal(label, 'deliveryLane', 'must be true or false', settings.deliveryLane);
   if (settings.docSweep !== undefined && typeof settings.docSweep !== 'boolean') throw refusal(label, 'docSweep', 'must be true or false', settings.docSweep);
-  if (settings.workflowGuides !== undefined && typeof settings.workflowGuides !== 'boolean') throw refusal(label, 'workflowGuides', 'must be true or false', settings.workflowGuides);
   if (settings.docsSite !== undefined && !DOCS_SITE_LEVELS.includes(settings.docsSite)) throw refusal(label, 'docsSite', 'must be off, local or online', settings.docsSite);
   if (settings.waitForOwner !== undefined && !WAIT_LEVELS.includes(settings.waitForOwner)) throw refusal(label, 'waitForOwner', `must be ${WAIT_LEVELS.join(' or ')}`, settings.waitForOwner);
   if (settings.crossFamilyReview !== undefined && settings.crossFamilyReview !== true) throw refusal(label, 'crossFamilyReview', 'must be true, or left out to record no authorization', settings.crossFamilyReview);
@@ -310,7 +292,7 @@ export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {
   const claudeReviewFallback = readClaudeReviewFallbackSetting(settings.claudeReviewFallback, label);
   const runtimes = readRuntimes(settings.runtimes, label);
   if (settings.crossFamilyReview === true && runtimes.length < RUNTIMES.length) throw refusal(label, 'crossFamilyReview', 'is refused where runtimes names one runtime', settings.crossFamilyReview);
-  return { settings, runtimes, greptile: settings.greptile === true, herdr: settings.herdr === true, deliveryLane: settings.deliveryLane ?? DELIVERY_LANE_DEFAULT, docSweep: settings.docSweep ?? DOC_SWEEP_DEFAULT, workflowGuides: settings.workflowGuides ?? WORKFLOW_GUIDES_DEFAULT, docsSite: settings.docsSite ?? 'off', crossFamilyReview: settings.crossFamilyReview === true, waitForOwner: settings.waitForOwner ?? DEFAULT_WAIT_LEVEL, coordinator, supplementalReviewer, claudeReviewFallback };
+  return { settings, runtimes, greptile: settings.greptile === true, herdr: settings.herdr === true, deliveryLane: settings.deliveryLane ?? DELIVERY_LANE_DEFAULT, docSweep: settings.docSweep ?? DOC_SWEEP_DEFAULT, docsSite: settings.docsSite ?? 'off', crossFamilyReview: settings.crossFamilyReview === true, waitForOwner: settings.waitForOwner ?? DEFAULT_WAIT_LEVEL, coordinator, supplementalReviewer, claudeReviewFallback };
 }
 
 // Whether an `externalReviewUnavailable` value is allowed: left out, true, or a real calendar date written YYYY-MM-DD.

@@ -1043,9 +1043,9 @@ test('the settings an install writes name the answered runtimes and add-on, and 
 
   // A settings file that says what the answers say, in the customer's own layout, is the record and is left as it is.
   const agreeing = fixture(t);
-  const ownLayout = '{"docSweep":false,"greptile":false,"runtimes":["claude"],"seats":{},"version":1,"workflowGuides":false}\n';
+  const ownLayout = '{"docSweep":false,"greptile":false,"runtimes":["claude"],"seats":{},"version":1}\n';
   write(agreeing.target, SETTINGS, ownLayout);
-  assert.ok(!pathsOf(install(agreeing, answersFor({ workflowGuides: false }))).includes(SETTINGS));
+  assert.ok(!pathsOf(install(agreeing, answersFor({}))).includes(SETTINGS));
   assert.equal(read(agreeing.target, SETTINGS), ownLayout);
 
   const refuses = (held, sentence, what, extraShared, answers = answersFor()) => {
@@ -1295,52 +1295,45 @@ async function command(fx, answers, replies) {
   return { code, lines, calls };
 }
 
-test('init accepts legacy workflow guide answers without installing workflow guides', async (t) => {
+test('init refuses a target settings file holding the retired workflowGuides key and installs no workflow guides', async (t) => {
   const guide = 'docs/AI-WORKFLOW.md';
   const index = 'docs/README.md';
   const stockRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
   const shared = Object.fromEntries(Object.entries(SHARED_FILES).filter(([path]) => path !== guide));
   const fresh = () => fixture(t, {}, shared);
   const baseAnswers = answersFor({ board: MARKDOWN });
-  const run = async (fx, workflowGuides) => {
+  const run = async (fx) => {
     const lines = [];
     const code = await runInit({
       source: fx.source, target: fx.target, env: fx.env,
-      readAnswers: async () => parseAnswers(JSON.stringify({ ...baseAnswers, workflowGuides }), 'answers.json'),
+      readAnswers: async () => parseAnswers(JSON.stringify(baseAnswers), 'answers.json'),
       exec: (args) => { throw new Error('unexpected exec call: ' + args.join(' ')); },
       log: (line) => lines.push(line),
     });
     return { code, lines };
   };
 
-  const invalid = fresh();
-  const beforeInvalid = treeDigest(invalid.target);
-  const invalidResult = await run(invalid, 'false');
-  assert.equal(invalidResult.code, 2, invalidResult.lines.join('\n'));
-  assert.match(invalidResult.lines.join('\n'), /^answers\.json: workflowGuides: must be true or false; found "false"$/m);
-  assert.deepEqual(treeDigest(invalid.target), beforeInvalid);
+  const fx = fresh();
+  const { code, lines } = await run(fx);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.equal(Object.hasOwn(JSON.parse(read(fx.target, SETTINGS)), 'workflowGuides'), false, 'fresh settings omit the legacy key');
+  assert.equal(read(fx.target, index).split(/\r?\n/).includes(stockRow), false, 'the starter index omits the stock guide row');
+  assert.doesNotMatch(lines.join('\n'), /Workflow guides \(/i);
+  assert.equal(existsSync(join(fx.target, guide)), false);
+  assert.deepEqual(verifyManifest(fx.target), []);
 
-  for (const workflowGuides of [false, true, undefined]) {
-    const fx = fresh();
-    const { code, lines } = await run(fx, workflowGuides);
-    assert.equal(code, 0, lines.join('\n'));
-    assert.equal(Object.hasOwn(JSON.parse(read(fx.target, SETTINGS)), 'workflowGuides'), false, 'fresh settings omit the legacy key');
-    assert.equal(read(fx.target, index).split(/\r?\n/).includes(stockRow), false, 'the starter index omits the stock guide row');
-    assert.doesNotMatch(lines.join('\n'), /Workflow guides \(/i);
-    assert.equal(existsSync(join(fx.target, guide)), false);
-    assert.deepEqual(verifyManifest(fx.target), []);
-
-    const securityRow = read(fx.target, 'AGENTS.md').split('\n').find((line) => /^\|\s*security review\s*\|/.test(line));
-    assert.ok(securityRow?.includes('](' + GUARD_SKILL + '#guard-and-capability-activation)'),
-      'the security review row links the required guard section');
-  }
+  const securityRow = read(fx.target, 'AGENTS.md').split('\n').find((line) => /^\|\s*security review\s*\|/.test(line));
+  assert.ok(securityRow?.includes('](' + GUARD_SKILL + '#guard-and-capability-activation)'),
+    'the security review row links the required guard section');
 
   const existing = fresh();
   const ownerSettings = Buffer.from('{\r\n  "docSweep": false, "workflowGuides": false,\r\n  "runtimes": ["claude"], "seats": {}, "version": 1\r\n}\r\n');
   write(existing.target, SETTINGS, ownerSettings);
-  const accepted = await run(existing, true);
-  assert.equal(accepted.code, 0, accepted.lines.join('\n'));
-  assert.deepEqual(readFileSync(join(existing.target, SETTINGS)), ownerSettings);
+  const beforeExisting = treeDigest(existing.target);
+  const refused = await run(existing);
+  assert.equal(refused.code, 1, refused.lines.join('\n'));
+  assert.ok(refused.lines.includes('.agents/factory-settings.json: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces. Nothing was written. Put the settings file right, or move it aside, and run again.'), refused.lines.join('\n'));
+  assert.deepEqual(treeDigest(existing.target), beforeExisting);
 });
 
 test('init adds Codex compaction settings without owning the project config', async (t) => {

@@ -307,7 +307,7 @@ test('documentation verdict never reads an anchored link target that is not a tr
     { errors: [], advisories: [] });
 });
 
-test('ANTI-REGRESSION: retired guide links fail documentation validation even with legacy opt-out', () => {
+test('ANTI-REGRESSION: retired guide links fail documentation validation', () => {
   const guides = [
     'docs/AI-WORKFLOW.md',
     'docs/AI-WORKFLOW-board.md',
@@ -323,18 +323,13 @@ test('ANTI-REGRESSION: retired guide links fail documentation validation even wi
   const contents = targets.map((target) => `[Reference](${target})`).join('\n');
   const errors = targets.map((target, index) =>
     `${document}:${index + 1} — dead Markdown link: \`${target}\` does not exist`);
-  const verdict = (workflowGuides) => docLintVerdict({
+  const verdict = docLintVerdict({
     files: [document],
     read: () => contents,
-    settings: {
-      runtimes: ['claude'], greptile: false, herdr: false, docSweep: false,
-      ...(workflowGuides === undefined ? {} : { workflowGuides }),
-    },
+    settings: { runtimes: ['claude'], greptile: false, herdr: false, docSweep: false },
     allowEmpty: true,
   });
-  assert.deepEqual(verdict(false), { errors, advisories: [] });
-  assert.deepEqual(verdict(undefined), { errors, advisories: [] });
-  assert.deepEqual(verdict(true), { errors, advisories: [] });
+  assert.deepEqual(verdict, { errors, advisories: [] });
 });
 
 test('documentation verdict preserves source-scoped path allowances', async (t) => {

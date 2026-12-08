@@ -39,7 +39,6 @@ passes over it, and the pull request's own required check judges it.
 | `herdr` | `true` or `false` | Off | Installs the Herdr add-on, which runs the repository's work in a terminal app |
 | `deliveryLane` | `true` or `false` | On | Keeps coordinated Herdr jobs delivering one at a time through the local delivery reservation. With `false`, a job delivers through GitHub's native squash merge queue without it once GitHub confirms that queue on `main`; an active queue without `false` holds delivery. Set it only once the installed release knows the key. See [Choose the delivery route](../.agents/skills/resume/references/herdr-job.md#choose-the-delivery-route) |
 | `docSweep` | `true` or `false` | On. An install from an answers file that leaves the key out on a GitHub board leaves it on, writing `true` into a settings file it creates and keeping a held one that has no key | Keeps the documentation sweep's files installed. An install writes them where the sweep is on, a release update writes or removes them to match, and the contract test requires them where it is on and refuses them where it is off. The sweep's two manuals and three format pages are the project's own once written, and no update writes or removes them; [the documentation sweep add-on](INSTALL-INIT-REFERENCE.md#the-documentation-sweep-add-on) lists every file |
-| `workflowGuides` | `true` or `false` | Legacy | Retained for verification of older releases; current installs do not write it or install the guides |
 | `docsSite` | `"off"`, `"local"` or `"online"` | `"off"` | Installs the docs site's folder at `local`, and also its build workflow at `online`, which keeps the finished site as a build output the repository publishes itself |
 | `crossFamilyReview` | `true`, and only where both runtimes run, as they do when `runtimes` is left out | No cross-family review is authorized | Records the owner's authorization of a review by the other runtime's seat. The session reads it from the fetched `main`; an install reports its state. No update or check acts on it |
 | `waitForOwner` | `"always"`, `"on-screen"` or `"when-needed"` | `always` when the file or the key is missing | Sets when finished work waits for the owner. The session reads it from the fetched `main`; the launcher, the Herdr coordinator and every board check also read it. At `always` every finished card waits for the owner and a run takes no card; at `on-screen` or `when-needed` a run takes `Ready` cards. A job a Herdr coordinator starts ignores it. An update never asks for it and never writes it |
@@ -51,6 +50,8 @@ passes over it, and the pull request's own required check judges it.
 `preApprovedRun` is retired: the settings check refuses a file that holds it, naming the key, so remove it.
 `productManager` is retired with the product manager run. The settings check refuses a file that holds it and says to
 remove it; a pre-approved run builds from `Ready`.
+
+`workflowGuides` is retired with the workflow guides. The settings check refuses a file that holds it and says to remove it. `fabraik update` reads a committed value only to verify the release it replaces.
 
 ## Merging on evidence
 

@@ -10,7 +10,7 @@
 // Linear team question are asked again on a reply outside their set; every other reply is judged once, by the validator. The cross-family
 // question is asked only after the answer `both`: its yes is the owner's authorization, recorded in the settings file,
 // and is never inferred. Markdown, Linear, Jira and Azure ask no GitHub project or sweep question; every tracker asks the Herdr question.
-// Only an answers file can turn the docs site on. The legacy workflowGuides answer is accepted for compatibility. Linear asks for its team
+// Only an answers file can turn the docs site on. Linear asks for its team
 // key; Jira asks for its non-secret project, status, issue-type and blocking-link mappings. Azure asks for its existing
 // organization, project UUID and JSON mappings, and does not offer direct documentation delivery.
 //
@@ -23,7 +23,7 @@ import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './b
 import { validateJiraConfig } from './jira-config.mjs';
 import { validateAzureConfig } from './azure-config.mjs';
 
-const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'board', 'greptile', 'directDocs', 'docSweep', 'workflowGuides', 'herdr', 'docsSite', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem'];
+const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'docsSite', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem'];
 const BOARD_KEYS = ['tracker', 'owner', 'ownerType', 'repository', 'project', 'create', 'team'];
 const TRACKERS = ['github', 'markdown', 'linear', 'jira', 'azure'];
 const OWNER_TYPES = ['user', 'organization'];
@@ -100,7 +100,7 @@ export function validateAnswers(raw, label) {
     if (!KEYS.includes(key)) throw refusal(label, 'file', `holds a key besides ${KEYS.join(', ')}`, key);
   }
   for (const key of KEYS) {
-    if (raw[key] === undefined && key !== 'designSystem' && key !== 'crossFamilyReview' && key !== 'directDocs' && key !== 'docSweep' && key !== 'workflowGuides' && key !== 'herdr' && key !== 'docsSite') throw refusal(label, key, 'is required', undefined);
+    if (raw[key] === undefined && key !== 'designSystem' && key !== 'crossFamilyReview' && key !== 'directDocs' && key !== 'docSweep' && key !== 'herdr' && key !== 'docsSite') throw refusal(label, key, 'is required', undefined);
   }
   const runtimes = Object.freeze([...readRuntimes(raw.runtimes, label)]);
   const bothRuntimes = runtimes.length === RUNTIMES.length;
@@ -113,7 +113,6 @@ export function validateAnswers(raw, label) {
   if (board.tracker === 'azure' && directDocs) throw new Error(`${label}: directDocs: is refused under the azure tracker`);
   const docSweep = raw.docSweep === undefined ? board.tracker === undefined && DOC_SWEEP_DEFAULT : validateBoolean(raw, 'docSweep', label);
   if (board.tracker !== undefined && docSweep) throw refusal(label, 'docSweep', `is refused under the ${board.tracker} tracker, because the documentation sweep files a GitHub issue`, docSweep);
-  if (raw.workflowGuides !== undefined) validateBoolean(raw, 'workflowGuides', label);
   const herdr = raw.herdr === undefined ? false : validateBoolean(raw, 'herdr', label);
   const docsSite = raw.docsSite === undefined ? 'off' : raw.docsSite;
   if (!DOCS_SITE_LEVELS.includes(docsSite)) throw refusal(label, 'docsSite', 'must be off, local or online', raw.docsSite);

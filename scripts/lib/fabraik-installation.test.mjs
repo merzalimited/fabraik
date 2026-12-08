@@ -1871,7 +1871,7 @@ test('a fresh install from a release tag records that release, and check and upd
   assert.doesNotMatch(output, /^lag: unavailable/m);
   assert.match(output, /^drift: healthy/m);
   assert.match(output, /^lag: 0 published releases after 0\.1\.0-fixture\.1;/m);
-  const next = versionFixture(NEXT_TAG, { 'AGENTS.md': 'Next shared rules.\n', '.githooks/fixture': NEW_HOOK, 'docs/AI-WORKFLOW.md': GUIDE, [GUARD_SKILL_PATH]: GUARD_SKILL_TEXT });
+  const next = versionFixture(NEXT_TAG, { 'AGENTS.md': 'Next shared rules.\n', '.githooks/fixture': NEW_HOOK, [GUARD_SKILL_PATH]: GUARD_SKILL_TEXT });
   const updated = [];
   assert.equal(await runUpdate({ target: fx.target, tag: NEXT_TAG, exec: fixtureExec(updateReplies(release, next)), log: (line) => updated.push(line) }), 0, updated.join('\n'));
   assert.deepEqual(JSON.parse(readFileSync(join(fx.target, MANIFEST_PATH), 'utf8')).release, { tag: NEXT_TAG, id: 20, assetId: 200, digest: next.metadata.assets[0].digest });
@@ -2161,7 +2161,7 @@ test('update adds and removes the docs site files as docsSite moves from off to 
   }
 });
 
-test('update removes verified workflow guides and restores them through a named release', async (t) => {
+test('update refuses a release that lists a retired workflow guide and migrates an opted-out guide baseline', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
   const extra = {
     'docs/AI-WORKFLOW.md': '# Fixture workflow\n',
@@ -2174,7 +2174,8 @@ test('update removes verified workflow guides and restores them through a named 
   };
   const guidePaths = Object.keys(extra).sort();
   const settings = { version: 1, seats: {} };
-  const { target, put, previous, next, replies } = updateInstallation(t, { settings, extra });
+  const fx = updateInstallation(t, { settings, extra });
+  const { target, put, previous, next, replies } = fx;
   const customerFiles = {
     '.agents/REPOSITORY.md': '# Customer profile\n\nRepository conventions.\n',
     '.codex/config.toml': 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n',
@@ -2184,66 +2185,50 @@ test('update removes verified workflow guides and restores them through a named 
   put('AGENTS.md', manual(REGION));
   for (const [path, bytes] of Object.entries(customerFiles)) put(path, bytes);
   commitFixture(target);
-  const previousExec = fixtureExec({ ...replies, [`repos/${CANONICAL}/releases?per_page=100`]: JSON.stringify([[previous.metadata]]) });
-  const nextExec = fixtureExec(replies);
+  const destination = withoutPaths(next, guidePaths);
+  const destinationReplies = updateReplies(previous, destination);
+  const destinationExec = fixtureExec(destinationReplies);
   const update = async (tag, exec, expectedStatus = 0) => {
     const lines = [];
     assert.equal(await runUpdate({ target, tag, exec, log: (line) => lines.push(line) }), expectedStatus, lines.join('\n'));
   };
-  const verifyInstallation = async (fixture, release, exec, guides) => {
+  const verifyInstallation = async (fixture, release, exec) => {
     assert.deepEqual(JSON.parse(readFileSync(join(target, MANIFEST_PATH), 'utf8')), {
       canonical: CANONICAL,
       release: { ...release, digest: fixture.metadata.assets[0].digest },
       entries: fixture.payload.manifest.entries,
     });
-    for (const path of guidePaths) {
-      const full = join(target, path);
-      if (guides) assert.deepEqual(readFileSync(full), Buffer.from(guides[path]), path);
-      else assert.equal(lstatSync(full, { throwIfNoEntry: false }), undefined, path);
-    }
+    for (const path of guidePaths) assert.equal(lstatSync(join(target, path), { throwIfNoEntry: false }), undefined, path);
     assert.deepEqual(readFileSync(join(target, 'AGENTS.md')), Buffer.from(manual('Next shared rules.\n')));
     for (const [path, bytes] of Object.entries(customerFiles)) assert.deepEqual(readFileSync(join(target, path)), Buffer.from(bytes), path);
     const seen = await checkedDrift(target, exec);
     assert.equal(seen.status, 0, seen.output);
   };
 
+  await refusedUpdate(fx, NEXT_TAG, replies,
+    /docs\/AI-WORKFLOW\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
+  await refusedUpdate(fx, NEXT_TAG, updateReplies(previous, withoutPaths(next, ['docs/AI-WORKFLOW.md'])),
+    /docs\/AI-WORKFLOW-board\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
+  // A previous release that lists no guides, so the refusal comes from the destination's lower-case spelling alone.
+  const caseVariant = updateInstallation(t, { settings, added: { 'docs/ai-workflow.md': extra['docs/AI-WORKFLOW.md'] } });
+  await refusedUpdate(caseVariant, NEXT_TAG, caseVariant.replies,
+    /docs\/ai-workflow\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
+
+  for (const path of guidePaths) rmSync(join(target, path));
   put(SETTINGS_PATH, JSON.stringify({ ...settings, workflowGuides: false }));
-  const seen = await checkedDrift(target, previousExec);
-  assert.equal(seen.status, 1, seen.output);
-  assert.deepEqual(seen.drift, guidePaths);
-  let before = snapshot(target);
-  await update(NEXT_TAG, nextExec);
-  assert.deepEqual(changedPaths(before, snapshot(target)), [...guidePaths, '.githooks/fixture', SEAT_PATH, 'AGENTS.md', 'shared/new.txt', 'shared/retired.txt'].sort());
-  await verifyInstallation(next, { tag: NEXT_TAG, id: 20, assetId: 200 }, nextExec, null);
+  commitFixture(target);
+  await refusedUpdate(fx, NEXT_TAG, destinationReplies,
+    /\.agents\/factory-settings\.json: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces/);
+
+  put(SETTINGS_PATH, JSON.stringify(settings));
+  await update(NEXT_TAG, destinationExec);
+  await verifyInstallation(destination, { tag: NEXT_TAG, id: 20, assetId: 200 }, destinationExec);
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(join(target, SETTINGS_PATH), 'utf8')), 'workflowGuides'), false);
 
   commitFixture(target);
-  before = snapshot(target);
-  await update(NEXT_TAG, nextExec, 3);
+  const before = snapshot(target);
+  await update(NEXT_TAG, destinationExec, 3);
   assert.deepEqual(snapshot(target), before);
-
-  const latestTag = '0.1.0-fixture.3';
-  const latestGuides = { ...extra, 'docs/AI-WORKFLOW.md': '# Workflow from the third release\n\nPublished guide bytes.\n' };
-  const latest = versionFixture(latestTag, {
-    ...Object.fromEntries(next.payload.files.map(({ path, base64 }) => [path, Buffer.from(base64, 'base64')])),
-    ...latestGuides,
-  });
-  latest.metadata.id = 30;
-  latest.metadata.url = `https://api.github.com/repos/${CANONICAL}/releases/30`;
-  latest.metadata.assets[0].id = 300;
-  latest.metadata.assets[0].url = `https://api.github.com/repos/${CANONICAL}/releases/assets/300`;
-  latest.metadata.published_at = '2026-01-03T00:00:00Z';
-  const latestRelease = { tag: latestTag, id: 30, assetId: 300 };
-  const latestExec = fixtureExec(updateReplies(next, latest));
-  await update(latestTag, latestExec);
-  assert.deepEqual(changedPaths(before, snapshot(target)), []);
-  await verifyInstallation(latest, latestRelease, latestExec, null);
-
-  commitFixture(target);
-  put(SETTINGS_PATH, JSON.stringify({ ...settings, workflowGuides: true }));
-  before = snapshot(target);
-  await update(latestTag, latestExec);
-  assert.deepEqual(changedPaths(before, snapshot(target)), guidePaths);
-  await verifyInstallation(latest, latestRelease, latestExec, latestGuides);
 });
 
 test('update refuses unsafe workflow guide removal without writing', async (t) => {
@@ -2259,6 +2244,15 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
     },
   };
   const optOut = JSON.stringify({ ...options.settings, workflowGuides: false });
+  const guidePaths = [
+    guide,
+    'docs/AI-WORKFLOW-board.md',
+    'docs/AI-WORKFLOW-enforcement.md',
+    'docs/AI-WORKFLOW-evidence.md',
+    'docs/AI-WORKFLOW-job.md',
+    'docs/AI-WORKFLOW-runtimes.md',
+    'docs/AI-WORKFLOW-seats.md',
+  ];
   const manual = (shared, target) => '# Customer manual\n\n' + REGION_START + '\n' + shared + REGION_END + '\n\n' + [
     '## Product',
     '',
@@ -2290,17 +2284,17 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
   const linked = updateInstallation(t, options);
   linked.put('AGENTS.md', manual(REGION, './docs/AI-WORKFLOW.md#security-review'));
   commitFixture(linked.target);
-  linked.put(SETTINGS_PATH, optOut);
-  await refusedUpdate(linked, NEXT_TAG, linked.replies,
+  const linkedReplies = updateReplies(linked.previous, withoutPaths(linked.next, guidePaths));
+  await refusedUpdate(linked, NEXT_TAG, linkedReplies,
     /(?=[^\n]*AGENTS\.md)(?=[^\n]*docs\/AI-WORKFLOW\.md)(?=[^\n]*retarget)(?=[^\n]*commit)/i);
 
   const retargeted = '.agents/skills/shared-files/SKILL.md#guard-and-capability-activation';
-  linked.put(SETTINGS_PATH, JSON.stringify(options.settings));
   linked.put('AGENTS.md', manual(REGION, retargeted));
+  linked.put(SETTINGS_PATH, JSON.stringify({ ...options.settings, workflowGuides: true }));
   commitFixture(linked.target);
-  linked.put(SETTINGS_PATH, optOut);
+  linked.put(SETTINGS_PATH, JSON.stringify(options.settings));
   const lines = [];
-  assert.equal(await runUpdate({ target: linked.target, tag: NEXT_TAG, exec: fixtureExec(linked.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.equal(await runUpdate({ target: linked.target, tag: NEXT_TAG, exec: fixtureExec(linkedReplies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.equal(lstatSync(join(linked.target, guide), { throwIfNoEntry: false }), undefined);
   assert.equal(readFileSync(join(linked.target, guardSkill), 'utf8'), guardBytes);
   assert.equal(readFileSync(join(linked.target, 'AGENTS.md'), 'utf8'), manual('Next shared rules.\n', retargeted));
@@ -2308,27 +2302,26 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
   const edited = updateInstallation(t, options);
   edited.put(guide, '# Committed customer edit to the shared guide\n');
   commitFixture(edited.target);
-  edited.put(SETTINGS_PATH, optOut);
-  await refusedUpdate(edited, NEXT_TAG, edited.replies, /docs\/AI-WORKFLOW\.md: edited shared bytes/);
+  await refusedUpdate(edited, NEXT_TAG, updateReplies(edited.previous, withoutPaths(edited.next, guidePaths)), /docs\/AI-WORKFLOW\.md: edited shared bytes/);
 
   const early = updateInstallation(t, options);
   early.put(SETTINGS_PATH, optOut);
   commitFixture(early.target);
-  await refusedUpdate(early, NEXT_TAG, early.replies, /docs\/AI-WORKFLOW\.md: old omission differs from committed settings baseline/);
+  early.put(SETTINGS_PATH, JSON.stringify(options.settings));
+  await refusedUpdate(early, NEXT_TAG, updateReplies(early.previous, withoutPaths(early.next, guidePaths)), /docs\/AI-WORKFLOW\.md: old omission differs from committed settings baseline/);
 
   const malformed = updateInstallation(t, options);
   malformed.put(SETTINGS_PATH, JSON.stringify({ ...options.settings, workflowGuides: 'false' }));
-  await refusedUpdate(malformed, NEXT_TAG, malformed.replies, /factory-settings\.json: workflowGuides: must be true or false/);
-
-  const guidePaths = [
-    guide,
-    'docs/AI-WORKFLOW-board.md',
-    'docs/AI-WORKFLOW-enforcement.md',
-    'docs/AI-WORKFLOW-evidence.md',
-    'docs/AI-WORKFLOW-job.md',
-    'docs/AI-WORKFLOW-runtimes.md',
-    'docs/AI-WORKFLOW-seats.md',
-  ];
+  commitFixture(malformed.target);
+  malformed.put(SETTINGS_PATH, JSON.stringify(options.settings));
+  await refusedUpdate(malformed, NEXT_TAG, updateReplies(malformed.previous, withoutPaths(malformed.next, guidePaths)),
+    /factory-settings\.json: committed workflowGuides: must be true or false; found \\"false\\"/);
+  const objectValue = updateInstallation(t, options);
+  objectValue.put(SETTINGS_PATH, JSON.stringify({ ...options.settings, workflowGuides: JSON.parse('{"toString":null}') }));
+  commitFixture(objectValue.target);
+  objectValue.put(SETTINGS_PATH, JSON.stringify(options.settings));
+  await refusedUpdate(objectValue, NEXT_TAG, updateReplies(objectValue.previous, withoutPaths(objectValue.next, guidePaths)),
+    /factory-settings\.json: committed workflowGuides: must be true or false; found \{\\"toString\\":null\}/);
   const referencePaths = [
     'docs-site/reference-pages.mjs',
     'docs-site/reference/seat-models.mdx',
@@ -2360,8 +2353,8 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
 
   /** @param {import('node:test').TestContext} context @param {{ rows?: string | Buffer, docsSite?: 'local' | 'off', workflowGuides?: boolean }} [setup] */
   const retirement = (context, { rows = exact, docsSite = 'local', workflowGuides = true } = {}) => {
-    const settings = { ...options.settings, docsSite, workflowGuides };
-    const fx = updateInstallation(context, { settings, extra });
+    const settings = { ...options.settings, docsSite };
+    const fx = updateInstallation(context, { settings: workflowGuides ? settings : { ...settings, workflowGuides }, extra });
     if (!workflowGuides) for (const path of guidePaths) rmSync(join(fx.target, path));
     if (docsSite === 'off') for (const path of [...referencePaths, build]) rmSync(join(fx.target, path));
     fx.put('.codex/config.toml', 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n');
@@ -2369,6 +2362,7 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
     fx.put(indexPath, rows);
     if (process.platform !== 'win32') chmodSync(join(fx.target, indexPath), 0o640);
     commitFixture(fx.target);
+    if (!workflowGuides) fx.put(SETTINGS_PATH, JSON.stringify(settings));
     const next = withoutPaths(fx.next, retired);
     return { ...fx, next, replies: updateReplies(fx.previous, next) };
   };
@@ -2641,17 +2635,16 @@ Keep the project boundaries intact.
     commitFixture(fixture.target);
     assert.match(gitAt(fixture.target, 'ls-tree', 'HEAD', '--', alias), /^120000 blob /);
     assert.equal(readFileSync(aliasPath, 'utf8'), bytes);
-    fixture.put(SETTINGS_PATH, JSON.stringify({ ...settings, workflowGuides: false }));
   }
 
   const lines = [];
-  assert.equal(await runUpdate({ target: retained.target, tag: NEXT_TAG, exec: fixtureExec(retained.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.equal(await runUpdate({ target: retained.target, tag: NEXT_TAG, exec: fixtureExec(updateReplies(retained.previous, withoutPaths(retained.next, [guide]))), log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.equal(lstatSync(join(retained.target, guide), { throwIfNoEntry: false }), undefined);
   assert.equal(readFileSync(join(retained.target, 'AGENTS.md'), 'utf8'), manual('Next shared rules.\n'));
   assert.equal(readlinkSync(join(retained.target, alias)), basename(retainedPath));
   assert.equal(readFileSync(join(retained.target, retainedPath), 'utf8'), retainedBytes);
 
-  await refusedUpdate(linked, NEXT_TAG, linked.replies,
+  await refusedUpdate(linked, NEXT_TAG, updateReplies(linked.previous, withoutPaths(linked.next, [guide])),
     /(?=[^\n]*AGENTS\.md)(?=[^\n]*docs\/AI-WORKFLOW\.md)(?=[^\n]*docs\/security-review-alias\.md)(?=[^\n]*retarget)(?=[^\n]*commit)/i);
 });
 
@@ -2701,7 +2694,6 @@ Keep the project boundaries intact.
     commitFixture(fixture.target);
     assert.match(gitAt(fixture.target, 'ls-tree', 'HEAD', '--', alias), /^120000 blob /);
     assert.equal(readFileSync(path, 'utf8'), bytes);
-    fixture.put(SETTINGS_PATH, JSON.stringify({ ...settings, workflowGuides: false }));
     return path;
   };
 
@@ -2713,7 +2705,7 @@ Keep the project boundaries intact.
     const nestedAlias = installAlias(nested, literal, guideBytes);
     assert.equal(readlinkSync(nestedAlias), literal);
     assert.match(gitAt(nested.target, 'ls-tree', 'HEAD', '--', 'pointer'), /^120000 blob /);
-    await refusedUpdate(nested, NEXT_TAG, nested.replies, cause);
+    await refusedUpdate(nested, NEXT_TAG, updateReplies(nested.previous, withoutPaths(nested.next, [guide])), cause);
   }
 
   const nativeRealpath = realpathSync.native;
@@ -2725,7 +2717,7 @@ Keep the project boundaries intact.
       ? join(dirname(destination), 'ai-workflow.md') : destination;
   });
   try {
-    await refusedUpdate(alternateCase, NEXT_TAG, alternateCase.replies, cause);
+    await refusedUpdate(alternateCase, NEXT_TAG, updateReplies(alternateCase.previous, withoutPaths(alternateCase.next, [guide])), cause);
   } finally {
     caseLookup.mock.restore();
   }
@@ -2745,7 +2737,7 @@ Keep the project boundaries intact.
   });
   const lines = [];
   try {
-    assert.equal(await runUpdate({ target: racing.target, tag: NEXT_TAG, exec: fixtureExec(racing.replies), log: (line) => lines.push(line) }), 1, lines.join('\n'));
+    assert.equal(await runUpdate({ target: racing.target, tag: NEXT_TAG, exec: fixtureExec(updateReplies(racing.previous, withoutPaths(racing.next, [guide]))), log: (line) => lines.push(line) }), 1, lines.join('\n'));
   } finally {
     racingLookup.mock.restore();
   }
@@ -2779,7 +2771,6 @@ ${REGION}${REGION_END}
     commitFixture(fixture.target);
     assert.match(gitAt(fixture.target, 'ls-tree', 'HEAD', '--', alias), /^120000 blob /);
     assert.equal(readFileSync(path, 'utf8'), guideBytes);
-    fixture.put(SETTINGS_PATH, JSON.stringify({ ...settings, workflowGuides: false }));
     return path;
   };
 
@@ -2791,7 +2782,7 @@ ${REGION}${REGION_END}
     return nativeRealpath(path, options);
   });
   try {
-    await refusedUpdate(unresolved, NEXT_TAG, unresolved.replies,
+    await refusedUpdate(unresolved, NEXT_TAG, updateReplies(unresolved.previous, withoutPaths(unresolved.next, [guide])),
       /(?=[^\n]*AGENTS\.md)(?=[^\n]*security-review-alias\.md)(?=[^\n]*(?:cannot resolve|could not resolve|could not be resolved|resolution failed))(?=[^\n]*retarget)(?=[^\n]*commit)/i);
   } finally {
     unresolvedLookup.mock.restore();
@@ -2812,7 +2803,7 @@ ${REGION}${REGION_END}
   const alternateLookup = t.mock.method(realpathSync, 'native', (path, options) =>
     path === alternateAlias ? alternateGuide : nativeRealpath(path, options));
   try {
-    await refusedUpdate(alternate, NEXT_TAG, alternate.replies,
+    await refusedUpdate(alternate, NEXT_TAG, updateReplies(alternate.previous, withoutPaths(alternate.next, [guide])),
       /(?=[^\n]*AGENTS\.md)(?=[^\n]*security-review-alias\.md)(?=[^\n]*resolves to docs\/AI-WORKFLOW\.md)(?=[^\n]*retarget)(?=[^\n]*commit)/i);
   } finally {
     alternateLookup.mock.restore();
@@ -2832,7 +2823,7 @@ ${REGION}${REGION_END}
   }
   const retainedAlias = installAlias(retained, exteriorGuide);
   const lines = [];
-  assert.equal(await runUpdate({ target: retained.target, tag: NEXT_TAG, exec: fixtureExec(retained.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.equal(await runUpdate({ target: retained.target, tag: NEXT_TAG, exec: fixtureExec(updateReplies(retained.previous, withoutPaths(retained.next, [guide]))), log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.equal(lstatSync(localGuide, { throwIfNoEntry: false }), undefined);
   assert.equal(readFileSync(exteriorGuide, 'utf8'), guideBytes);
   assert.equal(readFileSync(retainedAlias, 'utf8'), guideBytes);

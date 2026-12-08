@@ -33,15 +33,15 @@ const board = (changes) => file({ board: { ...COMPLETE.board, ...changes } });
 test('parseAnswers returns the answers of a complete file', () => {
   const answers = parseAnswers(file({}), LABEL);
   assert.deepEqual(answers, { ...COMPLETE, herdr: false, docsSite: 'off' });
-  for (const workflowGuides of [true, false]) {
-    assert.deepEqual(parseAnswers(file({ workflowGuides }), LABEL), answers);
-  }
-  assert.throws(() => parseAnswers(file({ workflowGuides: 'yes' }), LABEL), /answers\.json: workflowGuides: must be true or false; found "yes"/);
   assert.ok([answers, answers.runtimes, answers.board].every(Object.isFrozen), 'answers that can be edited are not validated');
   assert.deepEqual(parseAnswers(board({ project: undefined, create: true }), LABEL).board, { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true });
   const noInterface = parseAnswers(file({ userInterface: false, webInterface: false, designSystem: undefined }), LABEL);
   assert.equal(/** @type {{ designSystem?: string }} */ (noInterface).designSystem, undefined);
   assert.deepEqual(parseAnswers(file({ runtimes: ['codex'], crossFamilyReview: undefined }), LABEL).runtimes, ['codex']);
+});
+
+test('parseAnswers refuses the retired workflowGuides answer', () => {
+  assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, board, greptile, directDocs, docSweep, herdr, docsSite, userInterface, webInterface, codingStandards, testingStrategy, designSystem; found "workflowGuides"' });
 });
 
 test('parseAnswers requires crossFamilyReview where both runtimes run and refuses it where one runs or where it is not true or false', () => {

@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, recordIndexModes, regionText, renderSeat, replaceRegion, verifyManifest } from './factory-sync.mjs';
 import { CANONICAL, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
-import { checkContained, DOCS_SITE_WORKFLOW, isRecord, isWorkflowGuidePath, kindOf, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
+import { checkContained, DOCS_SITE_WORKFLOW, isRecord, kindOf, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
 import { blankFencedBlocks } from './doc-lint.mjs';
 import { extractMarkdownLinks, resolveLinkTarget } from './doc-lint-links.mjs';
 import { manualSecurityLinkTargets } from './init-manual.mjs';
@@ -20,6 +20,17 @@ import { CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, mergeCodexCompact
 const fold = (value) => value.normalize('NFC').toLowerCase();
 const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 const WORKFLOW_GUIDE = 'docs/AI-WORKFLOW.md';
+const WORKFLOW_GUIDE_PATHS = new Set([
+  'docs/AI-WORKFLOW.md',
+  'docs/AI-WORKFLOW-board.md',
+  'docs/AI-WORKFLOW-enforcement.md',
+  'docs/AI-WORKFLOW-evidence.md',
+  'docs/AI-WORKFLOW-job.md',
+  'docs/AI-WORKFLOW-runtimes.md',
+  'docs/AI-WORKFLOW-seats.md',
+]);
+const isWorkflowGuidePath = (path) => WORKFLOW_GUIDE_PATHS.has(path);
+const FOLDED_WORKFLOW_GUIDE_PATHS = new Set([...WORKFLOW_GUIDE_PATHS].map(fold));
 const GUIDE_INDEX = 'docs/README.md';
 const STOCK_GUIDE_ROW = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
 const GUIDE_INDEX_OPEN_FLAGS = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -97,15 +108,26 @@ function settingsValue(held) {
   const { seats: overrides, ...values } = parseSettings(text, SETTINGS_PATH);
   return { ...values, overrides, raw: text === undefined ? undefined : JSON.parse(text) };
 }
+// The committed settings alone may still hold the retired workflowGuides key: it proves which guides the release being
+// replaced left out. The working copy goes through settingsValue, which refuses the key.
+function committedSettingsValue(held) {
+  let raw;
+  try { raw = held && JSON.parse(held.data.toString('utf8')); } catch { /* settingsValue gives the invalid-JSON refusal */ }
+  if (!isRecord(raw) || !Object.hasOwn(raw, 'workflowGuides')) return { ...settingsValue(held), guidesOmitted: false };
+  const { workflowGuides, ...rest } = raw;
+  if (typeof workflowGuides !== 'boolean') throw new Error(`${SETTINGS_PATH}: committed workflowGuides: must be true or false; found ${JSON.stringify(workflowGuides)}`);
+  const { seats: overrides, ...values } = parseSettings(JSON.stringify(rest), SETTINGS_PATH);
+  return { ...values, overrides, raw: rest, guidesOmitted: workflowGuides === false };
+}
 // The settings leftOutCause (runtimes.mjs) reads to choose a tree's shared files; an update applies a change to these,
 // HEAD's values proving the installed files and the working file's values choosing the new ones.
-const SELECTION_KEYS = ['runtimes', 'greptile', 'herdr', 'docSweep', 'workflowGuides', 'docsSite'];
+const SELECTION_KEYS = ['runtimes', 'greptile', 'herdr', 'docSweep', 'docsSite'];
 // Paths an older release left out under a rule the current omission rules no longer name. Where the requested release
 // no longer lists one, that rule left it out under the committed settings and it is absent, the update counts it as
 // already removed; a present one is still proven against the previous release's bytes.
 const RETIRED_OMISSIONS = new Map([['.github/workflows/docs-site-deploy.yml', (settings) => settings.docsSite !== 'online']]);
-const APPLIED = 'an update applies only runtimes, greptile, herdr, docSweep, workflowGuides and docsSite changes';
-const UNCOMMITTED = 'new required answers and runtimes, greptile, herdr, docSweep, workflowGuides or docsSite changes';
+const APPLIED = 'an update applies only runtimes, greptile, herdr, docSweep and docsSite changes';
+const UNCOMMITTED = 'new required answers and runtimes, greptile, herdr, docSweep or docsSite changes';
 function settingsChange(target, old, current, next) {
   const baseline = old.raw ?? { version: 1, seats: {} };
   const requested = current.raw ?? { version: 1, seats: {} };
@@ -125,7 +147,7 @@ function rendered(release, settings, remedy) {
   const files = new Map(); const defaults = new Map();
   for (const path of settings.overrides.keys()) if (!release.manifest.entries.some((entry) => entry.path === path && !('region' in entry))) throw new Error(`${SETTINGS_PATH}: release does not share ${path}; ${remedy}`);
   for (const entry of release.manifest.entries) {
-    if (leftOutCause(settings, entry.path)) continue;
+    if (leftOutCause(settings, entry.path) || (settings.guidesOmitted && isWorkflowGuidePath(entry.path))) continue;
     const shared = release.files.get(entry.path);
     const values = settings.overrides.get(entry.path);
     const seat = values ? renderSeat(entry.path, shared, values) : undefined;
@@ -375,13 +397,15 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   const manifestHead = committed(root, MANIFEST_PATH);
   if (!manifestHead?.data.equals(localHeld.data)) throw new Error('manifest disk bytes differ from HEAD; restore or commit the verified installed manifest and retry');
   const oldHeld = committed(root, SETTINGS_PATH); const currentHeld = capture(root, SETTINGS_PATH);
-  const old = { ...settingsValue(oldHeld), held: oldHeld }; const current = { ...settingsValue(currentHeld), held: currentHeld };
+  const old = { ...committedSettingsValue(oldHeld), held: oldHeld }; const current = { ...settingsValue(currentHeld), held: currentHeld };
   settingsChange(root, old, current, next);
   const previousPaths = new Set(previous.manifest.entries.map(({ path }) => path));
   const nextPaths = new Set(next.manifest.entries.map(({ path }) => path));
-  const retiringGuides = previousPaths.has(WORKFLOW_GUIDE) && !nextPaths.has(WORKFLOW_GUIDE);
+  const listedGuide = next.manifest.entries.find(({ path }) => FOLDED_WORKFLOW_GUIDE_PATHS.has(fold(path)));
+  if (listedGuide) throw new Error(`${listedGuide.path}: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none`);
+  const retiringGuides = previousPaths.has(WORKFLOW_GUIDE);
   const departingGuides = retiringGuides
-    ? new Set([...previousPaths].filter((path) => isWorkflowGuidePath(path) && !nextPaths.has(path)).map(fold))
+    ? new Set([...previousPaths].filter(isWorkflowGuidePath).map(fold))
     : undefined;
   const retiredPaths = new Set(retiringGuides ? [...previousPaths]
     .filter((path) => !nextPaths.has(path) && (isWorkflowGuidePath(path) || RETIRED_REFERENCE_PATHS.includes(path))) : []);

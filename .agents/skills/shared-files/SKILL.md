@@ -187,9 +187,7 @@ key does, and changed later the same way as the runtimes; the update writes or r
 match, while the two manuals and the format pages are the repository's own files, which no update writes or removes.
 
 **Workflow guides.** The explanation guides and reference pages belong to Fabraik’s site, while its documentation
-tooling can be installed in a repository. A legacy `workflowGuides` Boolean remains valid for verifying older releases;
-current installs do not write it. Follow the destination distribution’s update guide to retire verified old copies and
-prepare customer links. Older distributions retain their historical selection behavior.
+tooling can be installed in a repository. `workflowGuides` is retired: the settings check refuses it and says to remove it. A release update reads a committed value only to verify the release it replaces, refuses a release that lists a retired guide, and removes verified old copies. Before an update removes them, retarget any customer link to a guide, as the destination distribution’s update guide says.
 
 **How a repository turns the docs site on.** The same settings file may carry `docsSite`, `off`, `local` or
 `online`; without it, as with `off`, the docs site is off, and the settings check refuses any other value. The docs
