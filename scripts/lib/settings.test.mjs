@@ -1,11 +1,14 @@
-// settings.test.mjs — the cap writer and the cap parser of settings-state.mjs.
+// settings.test.mjs — the cap writer and the cap parser of settings-state.mjs, and the cap command scripts/settings.mjs.
 // Refusal texts and file bytes are written out by hand from the card and the plan, never taken from the module.
 
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, constants, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, constants, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isHerdrPath } from './runtimes.mjs';
 import * as settingsState from './settings-state.mjs';
 
 const sandbox = mkdtempSync(join(tmpdir(), 'settings-'));
@@ -209,4 +212,83 @@ test('settings: parseCap reads a whole number from 1 or off and refuses anything
     refusal(() => settingsState.parseCap(token));
   }
   assert.match(refusal(() => settingsState.parseCap('9007199254740993')).message, /9007199254740993/);
+});
+
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
+// Imported at test time, so the file still loads while the command is absent.
+const COMMAND_URL = pathToFileURL(join(SCRIPTS, 'settings.mjs')).href;
+const USAGE = 'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>';
+const HERDR_OFF = 'The cap is a machine-wide Herdr setting and this repository has Herdr turned off: change it from a repository with Herdr turned on.';
+const HERDR_MISSING = 'This repository turns Herdr on but lacks the Herdr add-on\'s files: install them, then retry.';
+
+// new behaviour
+test('settings: the cap command refuses malformed arguments before reading anything', async () => {
+  // A settings read would refuse this file and exit 1, so an exit of 2 shows the arguments were refused first.
+  const root = folder();
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.agents', 'factory-settings.json'), '{');
+  const env = { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() };
+  const loadCapLock = () => { throw new Error('the cap lock was loaded'); };
+  const { main } = await import(COMMAND_URL);
+  for (const args of [[], ['machine'], ['machine', 'cap=0'], ['machine', 'cap=off', 'x'], ['project', 'cap=3'], ['machine', 'notifications=on']]) {
+    const printed = [];
+    const errors = [];
+    const code = await main(args, { root, env, print: (line) => printed.push(line), printError: (line) => errors.push(line), loadCapLock });
+    const output = `${JSON.stringify(args)}: ${[...printed, ...errors].join('\n')}`;
+    assert.equal(code, 2, output);
+    assert.equal(errors.join('\n').trimEnd().split('\n').at(-1), USAGE, output);
+  }
+});
+
+// new behaviour
+test('settings: in a repository with Herdr off the cap command refuses before touching the lead file, and with Herdr\'s files missing it says to install them', () => {
+  const scratch = folder();
+  const root = join(scratch, 'repo');
+  cpSync(SCRIPTS, join(root, 'scripts'), { recursive: true, filter: (source) => {
+    const name = relative(dirname(SCRIPTS), source).split(sep).join('/');
+    return !isHerdrPath(name) && !name.endsWith('.test.mjs');
+  } });
+  mkdirSync(join(root, '.agents'));
+  const settings = join(root, '.agents', 'factory-settings.json');
+  const config = join(scratch, 'config');
+  const state = join(scratch, 'state');
+  const lead = join(config, 'fabraik', 'lead.json');
+  mkdirSync(dirname(lead), { recursive: true });
+  mkdirSync(state);
+  writeFileSync(lead, '{');
+  const callsFile = join(scratch, 'calls.txt');
+  writeFileSync(callsFile, '');
+  // Records every open, read and stat of a path ending in lead.json, wrapped before the command imports node:fs.
+  const preload = 'data:text/javascript,' + encodeURIComponent(`
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const record = fs.appendFileSync;
+for (const key of ['open', 'openSync', 'readFile', 'readFileSync', 'stat', 'statSync', 'lstat', 'lstatSync']) {
+  const original = fs[key];
+  fs[key] = (path, ...args) => {
+    if (String(path).endsWith('lead.json')) record(${JSON.stringify(callsFile)}, key + ' ' + String(path) + '\\n');
+    return original(path, ...args);
+  };
+}
+syncBuiltinESMExports();
+`);
+  const run = () => spawnSync(process.execPath, ['--import', preload, join(root, 'scripts', 'settings.mjs'), 'machine', 'cap=7'],
+    { cwd: root, encoding: 'utf8', env: { ...process.env, XDG_CONFIG_HOME: config, XDG_STATE_HOME: state } });
+  const assertUntouched = () => {
+    assert.equal(readFileSync(callsFile, 'utf8'), '');
+    assert.equal(readFileSync(lead, 'utf8'), '{');
+    assert.equal(existsSync(join(state, 'fabraik-lead')), false);
+  };
+
+  writeFileSync(settings, '{"version":1,"seats":{},"herdr":false}');
+  const off = run();
+  assert.equal(off.status, 1, off.stdout + off.stderr);
+  assert.equal((off.stdout + off.stderr).trimEnd(), HERDR_OFF);
+  assertUntouched();
+
+  writeFileSync(settings, '{"version":1,"seats":{},"herdr":true}');
+  const missing = run();
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr);
+  assert.equal((missing.stdout + missing.stderr).trimEnd(), HERDR_MISSING);
+  assertUntouched();
 });
