@@ -17,9 +17,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
@@ -35,7 +35,7 @@ const MANIFEST = '.agents/factory-manifest.json';
 const SOURCE_TAG = 'v0.0.0-fixture.1';
 const SOURCE = fileURLToPath(new URL('../..', import.meta.url));
 const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 };
-const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: false, board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
 const MEASUREMENT = /^AGENTS\.md is (\d+) bytes of the 32768 the installed test and Codex allow \(the shared section is \d+\)\. Keep your own part a short index that points to other documents\.$/m;
 const USAGE = /^usage: /m;
 const NO_TERMINAL = 'No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.';
@@ -156,7 +156,7 @@ function sourceRelease(source, env) {
 // which would point every git call of the command at the repository the suite runs in, and points the home folder at
 // a seeded one.
 /** @typedef {{ body?: string, status?: number, headers?: Record<string, string> }} PublicReply */
-/** @param {{ source?: string } & ({ legacy?: undefined, public?: undefined } | { legacy: Record<string, string>, public: Record<string, PublicReply> })} [options] */
+/** @param {{ source?: string, path?: string } & ({ legacy?: undefined, public?: undefined } | { legacy: Record<string, string>, public: Record<string, PublicReply> })} [options] */
 function scratch(t, options = {}) {
   const { source = SOURCE } = options;
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-'));
@@ -175,6 +175,7 @@ function scratch(t, options = {}) {
     { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config'), HOME: home, USERPROFILE: home, FAKE_BOARD, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, GIT_OPTIONAL_LOCKS: '0' },
     Object.keys(process.env).filter((name) => !(name in kept)),
   );
+  if (options.path !== undefined) env[Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'] = options.path;
   const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env });
   assert.equal(init.status, 0, init.stderr);
   const release = options.legacy === undefined ? sourceRelease(source, env) : undefined;
@@ -319,6 +320,41 @@ test('fabraik init installs from an answers file without a prompt, exits 0, turn
   assert.equal(second.transcript.some(({ gh }) => /^api graphql /.test(gh ?? '')), false);
   assert.equal(second.stdout.match(MEASUREMENT)?.[1], manualBytes, report(second));
   assert.deepEqual(treeDigest(target), installed);
+});
+
+test("fabraik init from an answers file with --yes installs the recommended settings for the runtimes this machine's PATH shows", (t) => {
+  const bare = { version: 1, board: BOARD, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+  const detected = ['claude', 'codex', 'agy', 'antigravity', 'herdr', 'herdr-app'].flatMap((name) => [name, `${name}.exe`, `${name}.cmd`]);
+  const windows = process.platform === 'win32';
+  const gitPath = spawnSync(windows ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0];
+  const system = process.env.SystemRoot ?? 'C:\\Windows';
+  // Where git's own folder may hold a detected name (/usr/bin does), only a link to git is on the PATH.
+  const others = windows ? [dirname(gitPath), join(system, 'System32'), join(system, 'System32', 'WindowsPowerShell', 'v1.0')] : [];
+  for (const folder of others) {
+    for (const name of detected) assert.equal(existsSync(join(folder, name)), false, `${folder} holds ${name}`);
+  }
+  const install = (stubs, answers) => {
+    const stubFolder = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-path-'));
+    t.after(() => rmSync(stubFolder, { recursive: true, force: true }));
+    for (const name of stubs) writeFileSync(join(stubFolder, windows ? `${name}.exe` : name), '', { mode: 0o755 });
+    if (!windows) symlinkSync(realpathSync(gitPath), join(stubFolder, 'git'));
+    const sample = scratch(t, { path: [stubFolder, ...others].join(delimiter) });
+    const installed = sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', answers), '--yes');
+    assert.equal(installed.status, 0, report(installed));
+    return { target: sample.target, settings: JSON.parse(readFileSync(join(sample.target, '.agents/factory-settings.json'), 'utf8')) };
+  };
+  const recommended = { version: 1, runtimes: ['codex'], seats: {}, greptile: false, herdr: true, docSweep: true, docsSite: 'local', planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'codex' } };
+
+  const codexOnly = install(['codex'], bare);
+  assert.deepEqual(codexOnly.settings, recommended);
+  assertInstalledFor(codexOnly.target, ['codex']);
+
+  const both = install(['claude', 'codex', 'herdr'], { ...bare, greptile: true });
+  assert.deepEqual(both.settings, { ...recommended, runtimes: ['claude', 'codex'], crossFamilyReview: true, greptile: true, coordinator: { runtime: 'claude' } });
+  assertInstalledFor(both.target, ['claude', 'codex']);
+  for (const path of ['.greptile/config.json', '.agents/skills/greptile/SKILL.md', '.claude/skills/greptile/SKILL.md', '.agents/skills/herdr-setup/SKILL.md', '.claude/skills/herdr-setup/SKILL.md']) {
+    assert.equal(existsSync(join(both.target, path)), true, path);
+  }
 });
 
 test('fabraik init with only claude and then only codex, from a seeded home, exits 0, passes the installed manifest check, writes that runtime files only and no crossFamilyReview, leaves the home files unchanged and copies none of their text', (t) => {
