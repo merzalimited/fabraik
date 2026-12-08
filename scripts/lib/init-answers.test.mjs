@@ -40,6 +40,62 @@ test('parseAnswers returns the answers of a complete file', () => {
   assert.deepEqual(parseAnswers(file({ runtimes: ['codex'], crossFamilyReview: undefined }), LABEL).runtimes, ['codex']);
 });
 
+// A file that answers only what cannot be recommended: the board and the documents. Every other key is left to the setup.
+const OPEN = { version: 1, board: COMPLETE.board, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'docs/engineering/testing.md' };
+const openFile = (changes) => JSON.stringify({ ...OPEN, ...changes });
+const NOTHING = { claude: false, codex: false, gemini: false, antigravityOnly: false, herdr: false };
+// The new third argument and keys are not in the base signature, so the frozen tests reach them through an untyped view.
+const resolveAnswers = /** @type {(text: string, label: string, detected: object) => any} */ (/** @type {unknown} */ (parseAnswers)); // any because the base signature lacks the new keys
+
+test('parseAnswers fills each setting the file leaves out with the recommended setup for what this machine has, and keeps each given answer', () => {
+  const everything = resolveAnswers(openFile({}), LABEL, { claude: true, codex: true, gemini: true });
+  const { given, ...resolved } = everything;
+  assert.deepEqual(resolved, {
+    version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: COMPLETE.board, greptile: false, directDocs: true, docSweep: true,
+    herdr: true, docsSite: 'local', gemini: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false,
+    userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'docs/engineering/testing.md',
+  });
+  assert.deepEqual(given, []);
+  assert.ok(Object.isFrozen(given), 'the list of given keys cannot be edited');
+
+  const codexOnly = resolveAnswers(openFile({}), LABEL, { claude: false, codex: true, gemini: false });
+  assert.deepEqual(codexOnly.runtimes, ['codex']);
+  assert.equal('crossFamilyReview' in codexOnly, false);
+  assert.equal(codexOnly.gemini, false);
+  assert.equal(codexOnly.herdr, true);
+  assert.equal(codexOnly.coordinator, 'codex');
+
+  const kept = resolveAnswers(openFile({ herdr: false, waitForOwner: 'always' }), LABEL, { claude: true, codex: true, gemini: true });
+  assert.equal(kept.herdr, false);
+  assert.equal(kept.waitForOwner, 'always');
+  assert.deepEqual(kept.runtimes, ['claude', 'codex']);
+  assert.equal(kept.crossFamilyReview, true);
+  assert.equal(kept.planApproval, false);
+  assert.equal(kept.docsSite, 'local');
+  assert.deepEqual(kept.given, ['herdr', 'waitForOwner']);
+});
+
+test('parseAnswers refuses a file that names no runtime where none is detected, a coordinator without Herdr or on antigravity without gemini, and a setting the settings check refuses, each with its cause', () => {
+  const messageOf = (text, detected) => {
+    try {
+      resolveAnswers(text, LABEL, detected);
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      return error.message;
+    }
+    return 'no refusal';
+  };
+  const startsWith = (text, detected, expected) => assert.equal(messageOf(text, detected).slice(0, expected.length), expected);
+
+  startsWith(openFile({}), NOTHING, "answers.json: runtimes: is required, because neither claude nor codex was found on this machine's PATH");
+  startsWith(openFile({ runtimes: ['claude'], herdr: false, coordinator: 'claude' }), NOTHING, 'answers.json: coordinator: is refused where herdr is false');
+  startsWith(openFile({ runtimes: ['claude', 'codex'], crossFamilyReview: true, herdr: true, coordinator: 'antigravity' }), NOTHING, 'answers.json: coordinator: must be claude or codex, or antigravity where gemini is true');
+  startsWith(openFile({ runtimes: ['claude'], herdr: true, coordinator: 'codex' }), NOTHING, 'answers.json: coordinator: must be claude, or antigravity where gemini is true');
+  startsWith(openFile({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'claude', model: 'opus' } }), NOTHING, 'answers.json: coordinator: must be claude, or antigravity where gemini is true');
+  assert.equal(messageOf(openFile({ runtimes: ['claude'], planApproval: 'yes' }), NOTHING), 'answers.json: planApproval: must be true or false; found "yes"');
+  assert.equal(messageOf(openFile({ runtimes: ['claude'], waitForOwner: 'sometimes' }), NOTHING), 'answers.json: waitForOwner: must be always or on-screen or when-needed; found "sometimes"');
+});
+
 test('parseAnswers refuses the retired workflowGuides answer', () => {
   assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, board, greptile, directDocs, docSweep, herdr, docsSite, userInterface, webInterface, codingStandards, testingStrategy, designSystem; found "workflowGuides"' });
 });

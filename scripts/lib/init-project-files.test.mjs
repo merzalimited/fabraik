@@ -77,6 +77,54 @@ test('the settings an install writes pass the settings check and record the docu
   }
 });
 
+test('starterSettings writes the recommended setup with the Gemini reviewer only where Claude and Codex cross-check, the Herdr coordinator runtime, and seats empty', () => {
+  const recommended = { runtimes: ALL_RUNTIMES, greptile: false, herdr: true, docSweep: true, docsSite: 'local', crossFamilyReview: true, gemini: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false };
+  const writeSettings = /** @type {(answers: object) => string} */ (/** @type {unknown} */ (starterSettings));
+  const text = writeSettings(recommended);
+  assert.equal(text, [
+    '{',
+    '  "version": 1,',
+    '  "runtimes": [',
+    '    "claude",',
+    '    "codex"',
+    '  ],',
+    '  "seats": {},',
+    '  "greptile": false,',
+    '  "herdr": true,',
+    '  "docSweep": true,',
+    '  "docsSite": "local",',
+    '  "crossFamilyReview": true,',
+    '  "planApproval": false,',
+    '  "waitForOwner": "on-screen",',
+    '  "coordinator": {',
+    '    "runtime": "claude"',
+    '  },',
+    '  "supplementalReviewer": {',
+    '    "runtime": "antigravity"',
+    '  }',
+    '}',
+    '',
+  ].join('\n'));
+  const header = readSettingsHeader(text, 'settings.json');
+  assert.equal(header.supplementalReviewer?.runtime, 'antigravity');
+  assert.equal(header.coordinator.runtime, 'claude');
+
+  for (const [name, changes] of /** @type {[string, object][]} */ ([
+    ['one runtime with gemini', { runtimes: ['claude'], crossFamilyReview: undefined }],
+    ['both runtimes without cross-family review', { crossFamilyReview: false }],
+  ])) {
+    const written = writeSettings({ ...recommended, ...changes });
+    assert.equal(readSettingsHeader(written, 'settings.json').supplementalReviewer, null, name);
+    assert.equal('supplementalReviewer' in JSON.parse(written), false, name);
+  }
+
+  const codex = writeSettings({ runtimes: ['codex'], greptile: true, herdr: true, docSweep: false, docsSite: 'off', gemini: false, coordinator: 'codex', waitForOwner: 'when-needed', planApproval: true });
+  assert.deepEqual(readSettingsHeader(codex, 'settings.json').settings, { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: true, docSweep: false, planApproval: true, waitForOwner: 'when-needed', coordinator: { runtime: 'codex' } });
+
+  const noHerdr = writeSettings({ runtimes: ['claude'], greptile: false, herdr: false, docSweep: true, docsSite: 'off', gemini: false, coordinator: 'claude', waitForOwner: 'always', planApproval: false });
+  assert.deepEqual(readSettingsHeader(noHerdr, 'settings.json').settings, { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: true, planApproval: false, waitForOwner: 'always' });
+});
+
 test('starterBoardConfig renders a module whose exports are the answered board, its kind of owner included, and the Status, routing and label values of this copy', async () => {
   const scratch = mkdtempSync(join(tmpdir(), 'init-project-files-'));
   try {
