@@ -150,6 +150,13 @@ export function parseManifest(text) {
 
 // Sealing
 
+// Codex trusts a project, and so loads its reviewer seats, only outside a hidden folder, so no temporary folder sits under ~/.cache.
+function benchRoot() {
+  const folder = join(homedir(), 'review-bench');
+  mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
 // A neutral environment: no replacement refs, no user or system configuration, and none of the caller's GIT_* settings.
 function neutralEnv(extra = {}) {
   const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'));
@@ -235,7 +242,7 @@ function commitTree(folder, message) {
 }
 
 /**
- * Seals one case into a fresh two-commit repository under ~/.cache and returns its path. Refuses a card, diff or tree
+ * Seals one case into a fresh two-commit repository under ~/review-bench and returns its path. Refuses a card, diff or tree
  * that could leak the case's later history or the corpus, naming the cause.
  */
 export function sealCase({ source, base, head, configurationSource, configurationCommit, configurationPaths, patch = undefined, card, leakMarkers, corpus, position }) {
@@ -267,9 +274,7 @@ export function sealCase({ source, base, head, configurationSource, configuratio
     }
   }
 
-  const cache = join(homedir(), '.cache');
-  mkdirSync(cache, { recursive: true });
-  const folder = mkdtempSync(join(cache, 'review-bench-seal-'));
+  const folder = mkdtempSync(join(benchRoot(), 'review-bench-seal-'));
   try {
     git(folder, ['init', '-q', '-b', `job/${position}`]);
     writeFileSync(join(folder, '.git', 'info', 'attributes'), '* -text -ident\n');
@@ -399,9 +404,7 @@ function applyPatch(patch, folder, allowed) {
 
 // The configuration paths as the patched tree holds them, shaped as tree entries that carry their own content.
 function patchedConfigurationEntries(options) {
-  const cache = join(homedir(), '.cache');
-  mkdirSync(cache, { recursive: true });
-  const folder = mkdtempSync(join(cache, 'review-bench-patch-'));
+  const folder = mkdtempSync(join(benchRoot(), 'review-bench-patch-'));
   try {
     extractConfiguration(options, folder);
     const entries = [];
@@ -489,9 +492,7 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
   if (!entry) throw new Error(`run refused: no case "${caseId}" in the manifest`);
 
   const resultFolder = reserveResultFolder(corpus, configurationId, caseId, pass);
-  const cache = join(homedir(), '.cache');
-  mkdirSync(cache, { recursive: true });
-  const work = mkdtempSync(join(cache, 'review-bench-run-'));
+  const work = mkdtempSync(join(benchRoot(), 'review-bench-run-'));
   let sealed;
   try {
     const options = sealingOptions(manifest, configuration, entry, corpus);
