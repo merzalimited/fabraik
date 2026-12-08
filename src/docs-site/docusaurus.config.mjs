@@ -73,6 +73,26 @@ function refuseLoaderMarks() {
   return (tree, file) => visit(tree, file);
 }
 
+// Puts a decorative swatch before each inline-code hex colour, filled with the value as written. The empty text node
+// carries its element through `data`, which survives both Markdown and MDX pages; GitHub shows the value as code.
+function colorSwatches() {
+  const hexColour = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+  const visit = (node) => {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child) => {
+      visit(child);
+      if (child.type !== 'inlineCode' || !hexColour.test(child.value)) return [child];
+      const swatch = {
+        type: 'text',
+        value: '',
+        data: { hName: 'span', hProperties: { className: ['color-swatch'], ariaHidden: 'true', style: `background-color: ${child.value}` } },
+      };
+      return [swatch, child];
+    });
+  };
+  return (tree) => visit(tree);
+}
+
 // The default parser hands front matter to gray-matter, whose `javascript` engine (also `js`) evals it, so the language
 // is read the way gray-matter reads it (after one BOM, the first line after `---`, trimmed) and only YAML passes.
 function refuseNonYamlFrontMatter(file, text) {
@@ -218,6 +238,7 @@ const codeDark = {
  *     include: string[],
  *     exclude: string[],
  *     beforeDefaultRemarkPlugins: unknown,
+ *     remarkPlugins: unknown,
  *     sidebarItemsGenerator: (args: { item: { type: string, dirName: string }, defaultSidebarItemsGenerator: (args: { item: { dirName: string } }) => Promise<unknown[]> }) => Promise<unknown[]>,
  *   } & Record<string, unknown>,
  *   pages: boolean,
@@ -235,6 +256,7 @@ const docsPreset = [
       sidebarPath: './sidebars.mjs',
       sidebarItemsGenerator,
       beforeDefaultRemarkPlugins: [refuseLoaderMarks],
+      remarkPlugins: [colorSwatches],
       include: profile.documents,
       // The default patterns, plus the vendored skill kept off workflow sites.
       exclude: [

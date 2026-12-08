@@ -1,7 +1,7 @@
 /* Maps the documentation tokens of the design system onto the generator's theme variables and Pagefind's, then
    sets the type scale, the navbar rule, the sidebar active item and the focus outline, caps the prose width, and
    styles the landing page, the rule-page banner, the release notice, the source line, the pull request template's guidance blocks, the search marker's landing
-   offset, the search trigger and the build footer. */
+   offset, the search trigger, the build footer and the colour swatch before an inline-code hex value. */
 @import '@fontsource-variable/instrument-sans/wght.css';
 @import '@fontsource-variable/instrument-sans/wght-italic.css';
 
@@ -315,4 +315,14 @@ html.docs-doc-id-README .theme-doc-markdown.markdown h1:first-child {
 .release-menu p {
   margin: 0;
   padding: .75rem 1rem;
+}
+
+.color-swatch {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 1px solid var(--ifm-color-emphasis-700);
+  vertical-align: middle;
+  margin-right: .25rem;
 }
