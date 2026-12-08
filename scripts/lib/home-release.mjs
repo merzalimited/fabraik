@@ -11,8 +11,7 @@
 //   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[];
 //     what it cannot read is a finding, never a throw.
 //   localReadEnv(env): `env` for a Git read of a Home: no replacement view, no lazy fetch, and every pathspec literal.
-//   requireNoFetch(root, env): throws where Git is too old to refuse a fetch and `root`'s configuration can fetch or
-//     cannot be read.
+//   requireNoFetch(env): throws where Git cannot be run, or is older than 2.45 and so cannot refuse a lazy fetch.
 //   unbornHead(root, git): whether HEAD is a symbolic ref to a branch that does not exist yet, read through `git`, a
 //     runner for one Git command in `root`; a read Git cannot make answers false.
 //   committedLockState(root, env, lock): 'untracked' where HEAD is unborn or commits no lock, 'irregular' where it
@@ -85,33 +84,16 @@ export function localReadEnv(env) {
   return { ...Object.fromEntries(kept), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
 }
 
-// A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so a read of a missing object would
-// fetch it where the configuration can fetch: `extensions.partialclone` or a remote's `partialclonefilter` is set, or a
-// remote's `promisor` is true as Git reads a boolean. Git lowercases section and key names before matching, so the
-// patterns ignore their case. A remote whose name begins with `/` is read as a path, so its settings fetch nothing,
-// and the patterns leave it out so Git never reads their values. A config Git cannot read, or a read that fails to run,
-// throws: nothing then rules out a fetch.
-/** @param {string} root @param {Record<string, string | undefined>} env */
-export function requireNoFetch(root, env) {
+// A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so it cannot refuse a lazy fetch, and a
+// read of a missing object could fetch it. Such a Git is refused before any read of a Home.
+/** @param {Record<string, string | undefined>} env */
+export function requireNoFetch(env) {
   const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { env });
   if (probe.status === 0) return;
-  // `<key> LF <value> NUL` per setting, or `<key> NUL` for a setting with no value; exit 1 where none matches.
-  /** @param {string[]} args */
-  const config = (args) => {
-    const run = spawnSync('git', ['-C', root, 'config', '-z', ...args], { encoding: 'utf8', env });
-    if (run.error !== undefined || (run.status !== 0 && run.status !== 1)) {
-      throw new Error('the Git configuration could not be read to rule out a partial clone');
-    }
-    return run.stdout.split('\0').slice(0, -1).map((record) => {
-      const end = record.indexOf('\n');
-      return end === -1 ? { key: record, value: null } : { key: record.slice(0, end), value: record.slice(end + 1) };
-    });
-  };
-  const partial = config(['--get-regexp', '^(extensions\\.partialclone|remote\\.[^/].*\\.partialclonefilter)$']);
-  const promisor = config(['--type=bool', '--get-regexp', '^remote\\.[^/].*\\.promisor$']);
-  if (partial.length > 0 || promisor.some(({ value }) => value === 'true')) {
-    throw new Error('Git 2.45 or later is needed to read a partial clone without fetching');
+  if (probe.error !== undefined || probe.status === null) {
+    throw new Error(`Git could not be run (${/** @type {NodeJS.ErrnoException | undefined} */ (probe.error)?.code ?? probe.signal})`);
   }
+  throw new Error('Git 2.45 or later is needed to read a Home without fetching');
 }
 
 // Git's output naming a ref or a path, without the line ending Git adds; any other trailing character is the name's.
@@ -170,7 +152,7 @@ export function unbornHead(root, git) {
 /** @param {string} root @param {Record<string, string | undefined>} env @param {Record<string, unknown>} lock */
 export function committedLockState(root, env, lock) {
   const read = localReadEnv(env);
-  requireNoFetch(root, read);
+  requireNoFetch(read);
   /** @param {string[]} args */
   const git = (args) => spawnSync('git', ['-C', root, ...args], { env: read });
   const failure = (run) => new Error(`Git could not read the lock committed at HEAD (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)})`);
