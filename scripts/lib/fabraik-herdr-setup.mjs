@@ -1,11 +1,11 @@
 // The Herdr machine check and setup. The check reports whether this machine runs a Herdr core, lists the repository in
 // the queue panel, has the project's coordinator open in its Herdr space, and
 // has the notifications the scheduler accepts, on Windows whether its per-user Run value reopens the coordinator at
-// logon, and in a Home on Linux whether its one login unit is in place and no coordinated project keeps its own; it only
-// reads. Setup adds the repository to the panel and opens the project's coordinator through scripts/coordinator.mjs;
+// logon and, in a Home, no coordinated project keeps its own, and in a Home on Linux whether its one login unit is in
+// place and no coordinated project keeps its own; it only reads. Setup adds the repository to the panel and opens the project's coordinator through scripts/coordinator.mjs;
 // on Linux it writes, enables and starts no service outside a Home, where it writes and enables the Home's one unit and
-// disables the unit of each coordinated project, and on Windows it then writes that Run value. It refuses before any
-// change, and where the coordinator does not open it undoes its panel change and a first install's layout switch.
+// disables the unit of each coordinated project, and on Windows it then writes that Run value and in a Home deletes the
+// Run value of each coordinated project. It refuses before any change, and where the coordinator does not open it undoes its panel change and a first install's layout switch.
 // Undo leaves Agents files in place if their ownership cannot be proved.
 // Every machine read and change goes through `machine` (`run`, `start` and `sleep`), so a test scripts
 // the machine.
@@ -372,9 +372,25 @@ function runValueData(machine, env, name) {
   return line === undefined ? null : line.slice(prefix.length);
 }
 
-// Whether the per-user Run value reopens the coordinator, read with reg.exe and compared, never run.
+// The names of the Run values still present for the coordinated projects of a Home whose folder exists on this machine.
+function coordinatedRunValues(projects, machine, env) {
+  return projects
+    .filter(({ root }) => existsSync(root))
+    .map(({ root }) => runValueName(realpathSync.native(root)))
+    .filter((name) => runValueData(machine, env, name) !== null);
+}
+
+// Whether the per-user Run value reopens the coordinator, read with reg.exe and compared, never run; in a Home also
+// whether no coordinated project keeps its own.
 function restartStep({ root, machine, env }) {
   const name = runValueName(root);
+  /** @type {{ name: string, root: string }[] | null} */
+  let projects = null;
+  try {
+    if (homeRepositories(root) !== null) projects = coordinatedHomeProjects(root);
+  } catch (error) {
+    return unavailable('restart', messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-check');
+  }
   try {
     const read = machine.run('gh', ['api', 'user', '--jq', '.login'], { env });
     const login = read.stdout?.trim() ?? '';
@@ -382,7 +398,9 @@ function restartStep({ root, machine, env }) {
     const expected = restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login });
     const data = runValueData(machine, env, name);
     if (data === null) return notDone('restart', `no Run value ${name}`, FIX_SETUP);
-    return data === expected ? done('restart') : notDone('restart', `the Run value ${name} runs ${data}, not ${expected}`, FIX_SETUP);
+    if (data !== expected) return notDone('restart', `the Run value ${name} runs ${data}, not ${expected}`, FIX_SETUP);
+    const remaining = projects ? coordinatedRunValues(projects, machine, env) : [];
+    return remaining.length === 0 ? done('restart') : notDone('restart', `coordinated projects keep their own Run values ${remaining.join(', ')}`, FIX_SETUP);
   } catch (error) {
     return unavailable('restart', messageOf(error), FIX_REG);
   }
@@ -501,7 +519,16 @@ function preflight({ root, env, machine }) {
   const login = read.stdout?.trim() ?? '';
   if (read.status !== 0 || !isGitHubLogin(login)) throw refusal('gh gave no GitHub login', 'run gh auth login, then rerun herdr-setup');
   const restart = windows ? restartValue({ root, env, machine, login }) : null;
-  const startup = windows ? null : homeStartup({ root, env, machine, runEnvironment });
+  const projects = homeProjects(root);
+  const startup = windows || projects === null ? null : homeStartup({ projects, root, env, machine, runEnvironment });
+  let retiring = [];
+  if (windows && projects !== null) {
+    try {
+      retiring = coordinatedRunValues(projects, machine, env);
+    } catch (error) {
+      throw refusal(`reg.exe at ${regExe(env)} did not answer: ${messageOf(error)}`, FIX_RETRY);
+    }
+  }
 
   const home = herdrHome(env, account);
   const { panel, record } = panelPaths(home);
@@ -524,19 +551,21 @@ function preflight({ root, env, machine }) {
       throw refusal(`no queue panel and no release record to install it from (${messageOf(error)})`, fix);
     }
   }
-  return { home, panelChange, login, restart, startup };
+  return { home, panelChange, login, restart, startup, retiring };
 }
 
-// What setup changes for a Home on Linux, or null outside a Home; throws a refusal before any change where the list, the
-// herdr-app or the manager is unusable, a path would need escaping in the unit, or a unit setup did not write holds the name.
-function homeStartup({ root, env, machine, runEnvironment }) {
-  let projects;
+// The coordinated projects of the Home at `root`, null outside a Home; throws a refusal where the list is invalid.
+function homeProjects(root) {
   try {
-    if (homeRepositories(root) === null) return null;
-    projects = coordinatedHomeProjects(root);
+    return homeRepositories(root) === null ? null : coordinatedHomeProjects(root);
   } catch (error) {
     throw refusal(messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-setup');
   }
+}
+
+// What setup changes for a Home on Linux; throws a refusal before any change where the herdr-app or the manager is
+// unusable, a path would need escaping in the unit, or a unit setup did not write holds the name.
+function homeStartup({ projects, root, env, machine, runEnvironment }) {
   const herdrApp = onPath(env, 'herdr-app');
   if (herdrApp === null) throw refusal('no herdr-app on PATH', 'install Herdr as step 1 of the herdr-setup skill says, then rerun herdr-setup');
   for (const path of [root, process.execPath, herdrApp]) {
@@ -629,7 +658,7 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   } catch (error) {
     return refuse(messageOf(error), /** @type {{ fix?: string }} */ (error).fix ?? FIX_RETRY);
   }
-  const { home, panelChange, login, restart, startup } = plan;
+  const { home, panelChange, login, restart, startup, retiring } = plan;
 
   // This run's own effects, each with what it leaves and how to undo it, undone newest first; the undo returns what
   // it could not undo.
@@ -744,6 +773,15 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     }
   }
 
+  // A coordinated project's own Run value is deleted once the Home's own is in place.
+  for (const name of retiring) {
+    const deleted = machine.run(regExe(env), ['delete', RUN_KEY, '/v', name, '/f'], { env });
+    if (deleted.status !== 0) {
+      log(`herdr-setup: incomplete (deleting the Run value ${name} failed: ${deleted.stderr?.trim() || deleted.error?.message || `reg delete exited ${deleted.status}`}); the panel entry and the coordinator's tab are left in place; ${FIX_RETRY}`);
+      return 4;
+    }
+  }
+
   let startupChanged = false;
   if (startup) {
     try {
@@ -766,7 +804,7 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     log(`herdr-setup: incomplete (the final check reports ${failing.map((report) => `${report.step} ${report.state}`).join(', ')}); the panel entry and the coordinator's tab are left in place; correct each step the check reports, then rerun herdr-check`);
     return 4;
   }
-  if (undo.length === 0 && opened.status === 5 && !writesRunValue && !startupChanged) {
+  if (undo.length === 0 && opened.status === 5 && !writesRunValue && !startupChanged && retiring.length === 0) {
     log(`herdr-setup: already set up for ${quote(root)}; nothing changed`);
     return 3;
   }
