@@ -1912,7 +1912,7 @@ test('refuses a candidate file whose bytes differ from the verified manifest', a
   assert.deepEqual(liveState(target), before);
 });
 
-// existing behaviour: the oracle is the tree as it stood before the run; the replacement keeps the staged bytes and
+// new behaviour: the oracle is the tree as it stood before the run; the replacement keeps the staged bytes and
 // mode, so only the staged file's identity tells it apart.
 test('refuses a staged file replaced after it was written', async (t) => {
   const { target, replies } = updateInstallation(t);
@@ -2044,16 +2044,17 @@ test('a failed activation leaves the prior tree', async (t) => {
   await t.test('the read-back after recording fails and another command then stages one of its paths', async (child) => {
     const { target, gain, exec } = modeOnlyInstallation(child);
     const before = liveState(target);
-    // A blob already in the repository, unlike the row this run records for the path.
+    // A blob already in the repository, unlike the row this run records for the path, at the mode the run attempted for
+    // it, so a comparison of the mode alone would still accept the row.
     const blob = gitAt(target, 'rev-parse', 'HEAD:AGENTS.md').trim();
     let recorded = false;
     let changed;
     const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
       if (file === 'git' && Array.isArray(args) && args.includes('update-index')) recorded = true;
       else if (recorded && changed === undefined && file === 'git' && Array.isArray(args) && args.includes('ls-files')) {
-        const update = call('git', ['-C', target, 'update-index', '--cacheinfo', `100644,${blob},${gain}`], options);
+        const update = call('git', ['-C', target, 'update-index', '--cacheinfo', `100755,${blob},${gain}`], options);
         assert.equal(update.status, 0, update.stderr);
-        changed = `100644 ${blob} 0\t${gain}`;
+        changed = `100755 ${blob} 0\t${gain}`;
         return { pid: 0, output: [null, '', 'fixture ls-files failure'], stdout: '', stderr: 'fixture ls-files failure', status: 1, signal: null };
       }
       return call(file, args, options);
@@ -2108,8 +2109,8 @@ test('a rollback counts a folder it created and another process removed as remov
   assert.deepEqual(liveState(target), before);
 });
 
-// new behaviour: the oracle is the folder the wrapper put in place of the one the run created, which it marks with a
-// file of its own.
+// new behaviour: the oracle is the empty folder with a distinct inode that the wrapper put in place of the one the run
+// created. It is empty because an ordinary folder removal would already refuse a non-empty folder.
 test('a rollback leaves a folder it created that another folder replaced', async (t) => {
   const fresh = 'fresh'; const path = `${fresh}/new.txt`;
   const { target, replies } = updateInstallation(t, { added: { [path]: 'New shared bytes in a new folder.\n' } });
@@ -2129,7 +2130,7 @@ test('a rollback leaves a folder it created that another folder replaced', async
   assert.deepEqual(readdirSync(join(target, fresh)), []);
 });
 
-// existing behaviour: the oracle is the published file the link now points at, outside the target, which no restore
+// new behaviour: the oracle is the published file the link now points at, outside the target, which no restore
 // may remove.
 test('a rollback removes no published file through a parent that became a symlink', async (t) => {
   const { target, replies } = updateInstallation(t);
@@ -2510,7 +2511,6 @@ test('a rollback keeps a file saved over a written path', async (t) => {
     const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
     const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
     child.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
-    const victim = Buffer.from('A file outside the target.\n');
     const published = [];
     let fired = false;
     let outsideFile;
@@ -2520,17 +2520,19 @@ test('a rollback keeps a file saved over a written path', async (t) => {
       if (published.length !== 3) return call(existing, live);
       fired = true;
       fs.writeFileSync(published[0].live, saved);
-      // The staged copy's folder moves aside, and a link to an outside folder holding a file of the same name takes its place.
+      // The staged copy's folder moves aside, and a link to an outside folder takes its place. The outside folder holds
+      // a hard link to the staged copy itself, so its dev and ino match what this run staged and hold the saved bytes the
+      // published path shares with it; only the containment check can keep it.
       const folder = dirname(published[0].existing);
       outsideFile = join(outside, basename(published[0].existing));
-      fs.writeFileSync(outsideFile, victim);
+      fs.linkSync(published[0].existing, outsideFile);
       fs.renameSync(folder, join(aside, basename(folder)));
       symlinkSync(outside, folder, process.platform === 'win32' ? 'junction' : 'dir');
       throw fixtureFault('fixture publication failure');
     } } });
     assert.ok(fired, 'the wrapper must save over the first published file and link its staged folder outside the target at the third publication');
     assert.equal(run.status, 4, run.output);
-    assert.deepEqual(readFileSync(outsideFile), victim);
+    assert.deepEqual(readFileSync(outsideFile), saved);
     assert.deepEqual(readdirSync(outside), [basename(outsideFile)]);
     const copy = `.fabraik-activation-${slashed(published[0].existing).split('/.fabraik-activation-')[1]}`;
     assert.ok(run.output.includes(`its staged copy ${copy} was left as it stands`), run.output);
