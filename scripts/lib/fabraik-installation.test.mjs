@@ -2307,7 +2307,7 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
   commitFixture(malformed.target);
   malformed.put(SETTINGS_PATH, JSON.stringify(options.settings));
   await refusedUpdate(malformed, NEXT_TAG, updateReplies(malformed.previous, withoutPaths(malformed.next, guidePaths)),
-    /factory-settings\.json: committed workflowGuides: must be true or false; found "false"/);
+    /factory-settings\.json: committed workflowGuides: must be true or false; found \\"false\\"/);
   const referencePaths = [
     'docs-site/reference-pages.mjs',
     'docs-site/reference/seat-models.mdx',
