@@ -43,6 +43,20 @@ function fileSymlinksAvailable() {
 
 const NEEDS_FILE_SYMLINK = { skip: !fileSymlinksAvailable() && 'creating a file symlink on Windows needs Developer Mode or administrator rights' };
 
+// Whether this machine's Git can disable lazy fetching. `--no-lazy-fetch` arrived in Git 2.45; an older Git refuses it with
+// a non-zero exit. A Git that does not start at all is thrown, as the other probes do.
+function lazyFetchDisableable() {
+  try {
+    execFileSync('git', ['--no-lazy-fetch', 'version'], { env: gitEnvironment(), stdio: 'ignore' });
+    return true;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException & { status?: number }} */ (error).status !== undefined) return false;
+    throw error;
+  }
+}
+
+const NEEDS_LAZY_FETCH_OFF = { skip: !lazyFetchDisableable() && 'this Git cannot disable lazy fetching (needs Git 2.45 or later)' };
+
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 const claudeSeat = (name, model, effort, maxTurns) => `---
@@ -735,7 +749,7 @@ test('settings state: editing a returned snapshot does not change what the class
   assert.deepEqual(classify(seatChange('claude', 'builder', 'model', 'opus')), changed(2));
 });
 
-test('settings state: the snapshot never fetches an object the clone does not hold', async () => {
+test('settings state: the snapshot never fetches an object the clone does not hold', NEEDS_LAZY_FETCH_OFF, async () => {
   const source = repositoryWithMain('when-needed');
   const bare = folder();
   git(source, 'clone', '-q', '--bare', source, bare);
