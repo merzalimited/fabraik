@@ -259,59 +259,64 @@ function scripted(script) {
   return { ask, asked, finished: () => remaining.length === 0 };
 }
 
-const RUNTIMES_Q = 'Which runtimes will this repository run? (claude, codex, both)';
 const TRACKER_Q = 'Where should cards live: a GitHub Project board (teams), Markdown files in this repository (one person), a Linear team, a Jira Cloud project, or an Azure Boards project? (github/markdown/linear/jira/azure)';
 const TEAM_Q = 'The key of the Linear team that will hold the cards, the prefix of its issue IDs such as ENG:';
 const teamRefusal = (reply) => `"${reply}" is not a team key, which starts with a capital letter followed by capital letters and digits, so it was not taken. `;
 const OWNER_Q = 'GitHub login that owns the board, a personal account or an organisation:';
 const REPOSITORY_Q = 'The name of this repository on GitHub:';
-const CROSS_FAMILY_Q = `With both runtimes, a review the workflow's tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime's provider, so your Claude Code and your Codex subscriptions each receive them. Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows. Authorize cross-family review? (yes/no)`;
-const GREPTILE_Q = 'Turn on the Greptile external review add-on? The repository must be connected in the Greptile dashboard first. (yes/no)';
 const DIRECT_DOCS_Q = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required. Install the default documentation gate? (yes/no)';
-const DOC_SWEEP_Q = 'Turn on the documentation sweep? Yes installs the sweep-scope check and its parser packages, the documentation standard, the sweep and day-after triage manuals and the documentation format pages; the two routines run only once you create them as cloud routines on your Claude account. No leaves all of it out. (yes/no)';
-const HERDR_Q = 'Turn on the Herdr add-on, which runs this repository\'s work in the Herdr terminal app? Each machine then follows the herdr-setup skill. (yes/no)';
 const INTERFACE_Q = 'Does the project have a user interface? (yes/no)';
 const WEB_Q = 'Is it a web interface, driven in a browser? (yes/no)';
 const document = (name) => `${name}: the path of your existing document, or "starter" for a blank page to fill:`;
 
+const bothFront = () => [
+  { question: NOTHING_Q, reply: 'neither' },
+  { question: `"neither" is not one of claude, codex and gemini, so the reply was not taken. ${NOTHING_Q}`, reply: ' claude, Codex ' },
+];
+
 test('askAnswers builds the same answers from typed replies, records the kind of owner as user or organization, and asks only the questions earlier replies call for', async () => {
+  // Approved: the tools question names the refusal cause and an empty or typed reply is taken (plan, Questions and Refusal with cause);
+  // each defaulted prompt takes Enter and a reply outside its choices is asked again with its cause in front.
   const personal = scripted([
-    { question: RUNTIMES_Q, reply: 'neither' },
-    { question: RUNTIMES_Q, reply: ' Both ' },
-    { question: CROSS_FAMILY_Q, reply: 'yes' },
+    ...bothFront(),
+    { question: CROSS_Q(false), reply: 'yes' },
+    { question: `${WHO_LINE}\n${herdrQuestion(false)}`, reply: 'maybe' },
+    { question: notTaken('maybe', 'yes/no', `${WHO_LINE}\n${herdrQuestion(false)}`), reply: ' Yes ' },
+    { question: 'Which runtime should run the Herdr coordinator? (claude/codex, Enter for claude)', reply: '' },
+    { question: WAIT_Q, reply: '' },
+    { question: PLAN_Q, reply: '' },
     { question: TRACKER_Q, reply: 'unsupported' },
-    { question: TRACKER_Q, reply: ' GitHub ' },
+    { question: notTaken('unsupported', 'github/markdown/linear/jira/azure', TRACKER_Q), reply: ' GitHub ' },
     { question: OWNER_Q, reply: 'octocat' },
-    { question: 'Is octocat a personal account or an organisation? (personal/organisation)', reply: 'person' },
-    { question: 'Is octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
+    { question: PERSONAL_Q, reply: 'person' },
+    { question: notTaken('person', 'personal/organisation/organization', PERSONAL_Q), reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: 'Number of the existing GitHub Project to use as the board, or "create" to have one made:', reply: '7' },
-    { question: GREPTILE_Q, reply: 'maybe' },
-    { question: GREPTILE_Q, reply: 'no' },
+    { question: PROJECT_Q, reply: '7' },
+    { question: SITE_Q, reply: '' },
+    { question: SWEEP_Q, reply: 'yes' },
+    { question: GREPTILE_DEFAULT_Q, reply: 'maybe' },
+    { question: notTaken('maybe', 'yes/no', GREPTILE_DEFAULT_Q), reply: 'no' },
     { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: DOC_SWEEP_Q, reply: 'yes' },
-    { question: HERDR_Q, reply: '' },
-    { question: HERDR_Q, reply: ' Yes ' },
     { question: INTERFACE_Q, reply: 'YES' },
     { question: WEB_Q, reply: 'yes' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'docs/engineering/testing.md' },
     { question: document('Design system'), reply: 'starter' },
   ]);
-  assert.deepEqual(await askAnswers(personal.ask), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'greptile', 'docSweep', 'herdr'] });
+  assert.deepEqual(await askAnswers(personal.ask), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
   assert.ok(personal.finished());
 
   const organisation = scripted([
-    { question: RUNTIMES_Q, reply: 'claude' },
+    ...frontSteps('claude'),
     { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'acme' },
     { question: 'Is acme a personal account or an organisation? (personal/organisation)', reply: 'Organisation' },
     { question: REPOSITORY_Q, reply: 'tools' },
     { question: 'Number of the existing GitHub Project to use as the board (this command makes a board only under a personal account):', reply: '12' },
-    { question: GREPTILE_Q, reply: 'yes' },
+    { question: SITE_Q, reply: '' },
+    { question: SWEEP_Q, reply: 'no' },
+    { question: GREPTILE_DEFAULT_Q, reply: 'yes' },
     { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: DOC_SWEEP_Q, reply: 'no' },
-    { question: HERDR_Q, reply: 'no' },
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
@@ -328,7 +333,7 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     gemini: false,
     waitForOwner: 'on-screen',
     planApproval: false,
-    given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
+    given: ['runtimes', 'gemini', 'greptile', 'docSweep', 'herdr', 'docsSite', 'waitForOwner', 'planApproval'],
     userInterface: false,
     webInterface: false,
     codingStandards: 'starter',
@@ -337,12 +342,12 @@ test('askAnswers builds the same answers from typed replies, records the kind of
   assert.ok(organisation.finished());
 
   const created = scripted([
-    { question: RUNTIMES_Q, reply: 'codex' },
+    ...frontSteps('codex'),
     { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'octocat' },
-    { question: 'Is octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
+    { question: PERSONAL_Q, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: 'Number of the existing GitHub Project to use as the board, or "create" to have one made:', reply: 'create' },
+    { question: PROJECT_Q, reply: 'create' },
     { question: 'Create a GitHub Project named "widgets" under octocat, with the Status and Workstream fields the workflow reads? (yes/no)', reply: 'no' },
   ]);
   await assert.rejects(askAnswers(created.ask), (error) => {
@@ -350,19 +355,17 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     assert.equal(/** @type {Error} */ (error).message, 'No board was created and nothing was written. Run again and answer with the number of an existing GitHub Project.');
     return true;
   });
-  assert.ok(created.finished(), 'question 7 must not be asked after a no');
+  assert.ok(created.finished(), 'the extras must not be asked after a no');
 
   const malformed = scripted([
-    { question: RUNTIMES_Q, reply: 'codex' },
+    ...frontSteps('codex'),
     { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: '-octocat' },
     { question: 'Is -octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: 'Number of the existing GitHub Project to use as the board, or "create" to have one made:', reply: 'seven' },
-    { question: GREPTILE_Q, reply: 'no' },
+    { question: PROJECT_Q, reply: 'seven' },
+    ...extraSteps(),
     { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: DOC_SWEEP_Q, reply: 'yes' },
-    { question: HERDR_Q, reply: 'no' },
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: '../x.md' },
     { question: document('Testing strategy'), reply: 'starter' },
@@ -374,16 +377,14 @@ test('askAnswers builds the same answers from typed replies, records the kind of
   });
 
   const organisationCreate = scripted([
-    { question: RUNTIMES_Q, reply: 'codex' },
+    ...frontSteps('codex'),
     { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: 'acme' },
     { question: 'Is acme a personal account or an organisation? (personal/organisation)', reply: 'organization' },
     { question: REPOSITORY_Q, reply: 'tools' },
     { question: 'Number of the existing GitHub Project to use as the board (this command makes a board only under a personal account):', reply: 'create' },
-    { question: GREPTILE_Q, reply: 'no' },
+    ...extraSteps(),
     { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: DOC_SWEEP_Q, reply: 'yes' },
-    { question: HERDR_Q, reply: 'no' },
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
@@ -397,31 +398,37 @@ test('askAnswers builds the same answers from typed replies, records the kind of
 });
 
 test('askAnswers asks the cross-family question only where both runtimes run and records a yes as true and a no as false', async () => {
-  // Everything after the runtimes and cross-family replies, for a project with no user interface.
+  // Everything after the settings questions, for a project with no user interface.
   const rest = (owner) => [
     { question: TRACKER_Q, reply: 'github' },
     { question: OWNER_Q, reply: owner },
     { question: `Is ${owner} a personal account or an organisation? (personal/organisation)`, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: 'Number of the existing GitHub Project to use as the board, or "create" to have one made:', reply: '7' },
-    { question: GREPTILE_Q, reply: 'no' },
+    { question: PROJECT_Q, reply: '7' },
+    ...extraSteps(),
     { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: DOC_SWEEP_Q, reply: 'yes' },
-    { question: HERDR_Q, reply: 'no' },
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
   ];
-  const declined = scripted([{ question: RUNTIMES_Q, reply: 'both' }, { question: CROSS_FAMILY_Q, reply: 'maybe' }, { question: CROSS_FAMILY_Q, reply: 'no' }, ...rest('octocat')]);
+  // Both runtimes with Herdr off: the settings questions after the cross-family one.
+  const both = (cross) => [
+    { question: NOTHING_Q, reply: 'claude, codex' },
+    ...cross,
+    { question: `${WHO_LINE}\n${herdrQuestion(false)}`, reply: 'no' },
+    { question: WAIT_Q, reply: '' },
+    { question: PLAN_Q, reply: '' },
+  ];
+  const declined = scripted([...both([{ question: CROSS_Q(false), reply: 'maybe' }, { question: notTaken('maybe', 'yes/no', CROSS_Q(false)), reply: 'no' }]), ...rest('octocat')]);
   assert.equal(/** @type {{ crossFamilyReview?: boolean }} */ (await askAnswers(declined.ask)).crossFamilyReview, false);
   assert.ok(declined.finished());
 
-  const authorized = scripted([{ question: RUNTIMES_Q, reply: 'both' }, { question: CROSS_FAMILY_Q, reply: ' YES ' }, ...rest('octocat')]);
+  const authorized = scripted([...both([{ question: CROSS_Q(false), reply: ' YES ' }]), ...rest('octocat')]);
   assert.equal(/** @type {{ crossFamilyReview?: boolean }} */ (await askAnswers(authorized.ask)).crossFamilyReview, true);
   assert.ok(authorized.finished());
 
   for (const runtime of ['claude', 'codex']) {
-    const single = scripted([{ question: RUNTIMES_Q, reply: runtime }, ...rest('octocat')]);
+    const single = scripted([...frontSteps(runtime), ...rest('octocat')]);
     assert.equal('crossFamilyReview' in await askAnswers(single.ask), false, runtime);
     assert.ok(single.finished(), runtime);
   }
@@ -429,25 +436,25 @@ test('askAnswers asks the cross-family question only where both runtimes run and
 
 test('askAnswers asks where cards live first among the board questions, naming each choice and who it is for', async () => {
   const asked = [];
-  const replies = ['claude', 'github', 'octocat', 'personal', 'widgets', '7', 'no', 'yes', 'yes', 'no', 'no', 'starter', 'starter'];
+  const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter'];
   await askAnswers(async (question) => {
     asked.push(question);
     return replies.shift();
   });
-  assert.equal(asked[1], TRACKER_Q);
-  assert.equal(asked[2], OWNER_Q);
+  assert.equal(asked[4], TRACKER_Q);
+  assert.equal(asked[5], OWNER_Q);
 });
 
 test('askAnswers on markdown asks the owner, kind of owner and repository, never the project or the sweep, and records the sweep as off', async () => {
   const markdown = scripted([
-    { question: RUNTIMES_Q, reply: 'claude' },
+    ...frontSteps('claude', 'yes'),
     { question: TRACKER_Q, reply: ' Markdown ' },
     { question: OWNER_Q, reply: 'octocat' },
-    { question: 'Is octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
+    { question: PERSONAL_Q, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
-    { question: GREPTILE_Q, reply: 'no' },
+    { question: SITE_Q, reply: '' },
+    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
     { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: HERDR_Q, reply: 'yes' },
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
@@ -465,7 +472,7 @@ test('askAnswers on markdown asks the owner, kind of owner and repository, never
     gemini: false,
     waitForOwner: 'on-screen',
     planApproval: false,
-    given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
+    given: ['runtimes', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
     userInterface: false,
     webInterface: false,
     codingStandards: 'starter',
@@ -476,18 +483,18 @@ test('askAnswers on markdown asks the owner, kind of owner and repository, never
 
 test('askAnswers under linear asks for the team key until it is valid and skips the documentation sweep', async () => {
   const linear = scripted([
-    { question: RUNTIMES_Q, reply: 'claude' },
+    ...frontSteps('claude', 'yes'),
     { question: TRACKER_Q, reply: ' Linear ' },
     { question: OWNER_Q, reply: 'octocat' },
-    { question: 'Is octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
+    { question: PERSONAL_Q, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
     { question: TEAM_Q, reply: 'eng' },
     { question: `${teamRefusal('eng')}${TEAM_Q}`, reply: '' },
     { question: `${teamRefusal('')}${TEAM_Q}`, reply: '1ENG' },
     { question: `${teamRefusal('1ENG')}${TEAM_Q}`, reply: ' ENG ' },
-    { question: GREPTILE_Q, reply: 'no' },
+    { question: SITE_Q, reply: '' },
+    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
     { question: DIRECT_DOCS_Q, reply: 'yes' },
-    { question: HERDR_Q, reply: 'yes' },
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
@@ -505,7 +512,7 @@ test('askAnswers under linear asks for the team key until it is valid and skips 
     gemini: false,
     waitForOwner: 'on-screen',
     planApproval: false,
-    given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
+    given: ['runtimes', 'gemini', 'greptile', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
     userInterface: false,
     webInterface: false,
     codingStandards: 'starter',
@@ -517,7 +524,7 @@ test('askAnswers under linear asks for the team key until it is valid and skips 
 
 // The onboarding questions, written out by hand from the settled flow. `detected` is passed to askAnswers as its second
 // argument, so the suggestions never depend on this machine's PATH.
-const askDetecting = (ask, detected) => /** @type {(ask: unknown, detected: object) => Promise<ReturnType<typeof validateAnswers>>} */ (/** @type {unknown} */ (askAnswers))(ask, detected);
+const askDetecting = (ask, detected) => askAnswers(ask, detected);
 const DETECTED = { claude: true, codex: true, gemini: true, antigravityOnly: false, herdr: true };
 const WINDOWS_NOTE = process.platform === 'win32' ? " On Windows, Gemini does no reviews, because Antigravity's terminal sandboxing cannot be verified there." : '';
 const found = (names) => `Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity): type the ones you use from claude, codex and gemini, separated by commas. Gemini runs through the agy command. On this machine's PATH: ${names}; that only suggests.${WINDOWS_NOTE} (Enter for ${names})`;
@@ -535,6 +542,25 @@ const SWEEP_Q = 'Turn on the weekly docs check, the documentation sweep? Yes ins
 const GREPTILE_DEFAULT_Q = 'Turn on the Greptile external review add-on? The repository must be connected in the Greptile dashboard first. (yes/no, Enter for no)';
 const PROJECT_Q = 'Number of the existing GitHub Project to use as the board, or "create" to have one made:';
 const PERSONAL_Q = 'Is octocat a personal account or an organisation? (personal/organisation)';
+const NOTHING_Q = found('nothing found').replace(' (Enter for nothing found)', '');
+const notTaken = (reply, choices, question) => `"${reply}" is not one of ${choices}, so it was not taken. ${question}`;
+
+// The questions asked first on a machine where nothing is detected, for one runtime: the tools, the Herdr question with
+// its explanation, the coordinator where Herdr is on, when work waits and plan approval. The coordinator names the
+// runtime, which is the one choice and the default.
+const frontSteps = (tools, herdr = 'no') => [
+  { question: NOTHING_Q, reply: tools },
+  { question: `${WHO_LINE}\n${herdrQuestion(false)}`, reply: herdr },
+  ...(herdr === 'yes' ? [{ question: `Which runtime should run the Herdr coordinator? (${tools}, Enter for ${tools})`, reply: '' }] : []),
+  { question: WAIT_Q, reply: '' },
+  { question: PLAN_Q, reply: '' },
+];
+// The extras that follow a GitHub board, then the questions after them.
+const extraSteps = (greptile = 'no') => [
+  { question: SITE_Q, reply: '' },
+  { question: SWEEP_Q, reply: '' },
+  { question: GREPTILE_DEFAULT_Q, reply: greptile },
+];
 
 // The board questions and the rest, answered with literal replies.
 const boardSteps = [
@@ -708,8 +734,8 @@ function terminalStreams(replies) {
 }
 
 test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async () => {
-  const typed = ['both', 'yes', 'github', 'octocat', 'personal', 'widgets', '7', 'no', 'yes', 'yes', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter'];
-  assert.deepEqual(await askAtTerminal(terminalStreams(typed)), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'greptile', 'docSweep', 'herdr'] });
+  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter'];
+  assert.deepEqual(await askAtTerminal(terminalStreams(typed)), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
 
   await assert.rejects(askAtTerminal(terminalStreams(typed.slice(0, 1))), (error) => {
     assert.equal(/** @type {{ declined?: boolean }} */ (error).declined, undefined);
@@ -758,7 +784,7 @@ test('directDocs defaults on, accepts decline, and rejects malformed answers', (
 test('directDocs asks for an explicit choice and discloses the bypass boundary', async () => {
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
   for (const [reply, expected] of [[' YES ', true], ['no', false]]) {
-    const replies = ['claude', 'github', 'octocat', 'personal', 'widgets', '7', 'no', '', 'maybe', reply, 'no', 'no', 'no', 'starter', 'starter'];
+    const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', '', 'maybe', reply, 'no', 'starter', 'starter'];
     const questions = [];
     const answers = await askAnswers(async (question) => {
       questions.push(question);
@@ -767,14 +793,13 @@ test('directDocs asks for an explicit choice and discloses the bypass boundary',
     });
     assert.equal(answers.directDocs, expected);
     assert.equal(replies.length, 0);
-    assert.ok(questions[6].includes('Greptile'));
-    for (const question of questions.slice(7, 10)) {
+    assert.ok(questions[11].includes('Greptile'));
+    for (const question of questions.slice(12, 15)) {
       assert.ok(question.includes(disclosure), question);
       assert.match(question, /\(yes\/no\)$/);
     }
-    assert.equal(questions[10], DOC_SWEEP_Q);
-    assert.equal(questions[11], HERDR_Q);
-    assert.ok(questions[12].includes('user interface'));
+    assert.equal(questions[10], SWEEP_Q);
+    assert.ok(questions[15].includes('user interface'));
   }
 });
 
@@ -821,7 +846,9 @@ test('Jira init asks for configuration without credentials', async () => {
   let trackerPrompts = 0;
   const answers = await askAnswers(async (question) => {
     asked.push(question);
-    if (question === RUNTIMES_Q) return 'claude';
+    if (question === NOTHING_Q) return 'claude';
+    if (/Use Herdr\?/.test(question)) return 'no';
+    if ([WAIT_Q, PLAN_Q, SITE_Q].includes(question)) return '';
     if (/Where should cards live/.test(question)) {
       trackerPrompts++;
       assert.equal(trackerPrompts, 1, 'the existing tracker interface rejected the typed Jira fourth choice');
@@ -842,9 +869,8 @@ test('Jira init asks for configuration without credentials', async () => {
       if (kind) return jira.issueTypes[kind];
     }
     if (/block.*link|link.*block/.test(lower)) return jira.blockLinkType;
-    if (question === GREPTILE_Q) return 'no';
+    if (question === GREPTILE_DEFAULT_Q) return 'no';
     if (question === DIRECT_DOCS_Q) return 'yes';
-    if (question === HERDR_Q) return 'no';
     if (question === INTERFACE_Q) return 'no';
     if (question === document('Coding standards') || question === document('Testing strategy')) return 'starter';
     assert.fail('Unexpected Jira initialization question: ' + question);
@@ -853,7 +879,7 @@ test('Jira init asks for configuration without credentials', async () => {
   assert.deepEqual(answers, {
     version: 1, runtimes: ['claude'], board: { tracker: 'jira', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', jira },
     greptile: false, gemini: false, directDocs: true, docSweep: false, herdr: false, docsSite: 'local', waitForOwner: 'on-screen', planApproval: false,
-    userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
+    userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', given: ['runtimes', 'gemini', 'greptile', 'herdr', 'docsSite', 'waitForOwner', 'planApproval'],
   });
   assert.equal(asked.some((question) => /documentation sweep|Number of the existing GitHub Project|email|password|API token|API key/i.test(question)), false);
   assert.equal(Object.hasOwn(answers.board.jira, 'email'), false);
@@ -886,17 +912,17 @@ test('Azure prompts collect existing mappings without credentials or direct docu
   const workItemTypes = { epic: 'Task', feature: 'Task', task: 'Task', bug: 'Task', docs: 'Task' };
   const states = { Task: { Backlog: 'New', Ready: 'Ready', 'In progress': 'Active', 'Awaiting push': 'Awaiting Push', 'In review': 'In Review', Done: 'Closed' } };
   const replies = scripted([
-    { question: RUNTIMES_Q, reply: 'claude' },
+    ...frontSteps('claude', 'yes'),
     { question: TRACKER_Q, reply: 'azure' },
     { question: OWNER_Q, reply: 'octocat' },
-    { question: 'Is octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
+    { question: PERSONAL_Q, reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
     { question: 'Azure organization slug, such as example-org:', reply: 'example-org' },
     { question: 'UUID of the existing Azure Boards project:', reply: '11111111-1111-4111-8111-111111111111' },
     { question: 'Azure work item types as a JSON object with epic, feature, task, bug and docs keys:', reply: JSON.stringify(workItemTypes) },
     { question: 'Azure states as a JSON object mapping each configured work item type to Backlog, Ready, In progress, Awaiting push, In review and Done:', reply: JSON.stringify(states) },
-    { question: GREPTILE_Q, reply: 'no' },
-    { question: HERDR_Q, reply: 'yes' },
+    { question: SITE_Q, reply: '' },
+    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },

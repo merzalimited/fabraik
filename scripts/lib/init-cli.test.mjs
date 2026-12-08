@@ -39,7 +39,7 @@ const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: 
 const MEASUREMENT = /^AGENTS\.md is (\d+) bytes of the 32768 the installed test and Codex allow \(the shared section is \d+\)\. Keep your own part a short index that points to other documents\.$/m;
 const USAGE = /^usage: /m;
 // What the first question at the terminal begins with.
-const QUESTION = /Which runtimes/;
+const QUESTION = /Which do you have/;
 // A line seeded into the instruction files of the fake home; it must reach no file of an install.
 const SENTINEL = 'SENTINEL-PERSONAL-INSTRUCTION-7f3a91c2 never belongs in a repository';
 // The files each runtime owns in an install, which exist exactly where that runtime is named.

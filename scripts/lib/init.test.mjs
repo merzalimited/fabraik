@@ -2983,7 +2983,7 @@ test('init reads the answers only after its source is proven: a copy that differ
   assert.deepEqual(treeDigest(changed.target), beforeChanged);
 
   // The customer answers no to the creation of the board: the answers are read to that question, and exit 1 writes nothing.
-  const replies = ['claude', 'github', 'octocat', 'personal', 'widgets', 'create', 'no'];
+  const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', 'create', 'no'];
   const declined = fixture(t);
   const beforeDeclined = treeDigest(declined.target);
   const refused = await run(declined, () => askAnswers(async () => replies.shift()));
