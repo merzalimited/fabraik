@@ -12,8 +12,8 @@
 // change even where the seat's effective value stays. It then makes a detached worktree of that commit in a reserved folder
 // under git's common directory, whose add runs the checkout's own hooks, writes and renders the settings there (in the
 // canonical repository it retunes the seat files instead), checks the result is still Tier 2, and builds one commit
-// from the written bytes with no hook and no clean filter. It pushes that commit only once it holds exactly those
-// bytes, to main with the real pre-push hook forced on, so main's own gate judges it. It reports success only once a
+// from the written bytes with no hook and no clean filter, so it holds exactly those bytes. It pushes that commit to
+// main with the real pre-push hook forced on, so main's own gate judges it. It reports success only once a
 // fresh fetch shows main holds the commit; a rejected push saved nothing, and a push it cannot confirm names the commit
 // to look for. Every git command runs with replacement objects off.
 //
@@ -43,7 +43,7 @@ const GATE_PATHS = ['scripts/gates/pre-push-main', '.githooks/pre-push'];
 const RESERVATIONS = 'fabraik-settings';
 // The pre-push hook's own sentence for a refusal by main's gate.
 const GATE_REFUSED = 'refused this push or could not be run';
-// Builds the commit with no hook of the checkout's.
+// Runs a git command that would run a hook of the checkout's with none.
 const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 
 /** @typedef {{ address: string, proposal: { scope: 'project', key: string, runtime?: string, seat?: string, setting?: string, value?: unknown } }} Change */
@@ -228,24 +228,15 @@ async function save(changes, { root, run, git, owned, print, printError, printPr
   // The changes are judged again from the written file, as main's gate will judge them.
   const tiers = settingsChangeTiers(before, readSettingsFile(tree));
   if (tiers.some(({ key, tier }) => tier !== 2 || (canonical && key === 'seats'))) throw new Error('the written settings are not a Tier 2 change of main\'s');
-  // The written bytes become blobs with no clean filter, and the commit is built from them with no hook.
-  const blobs = new Map();
+  // The written bytes become blobs with no clean filter, and one commit on main is built from them by plumbing. An index
+  // write runs the post-index-change hook and a ref update the reference-transaction hook, so those run with none.
   for (const path of new Set(written)) {
-    const blob = ok(tree, [...NO_HOOKS, 'hash-object', '-w', '--no-filters', '--', path], 'the save could not be staged');
+    const blob = ok(tree, ['hash-object', '-w', '--no-filters', '--', path], 'the save could not be staged');
     const mode = ok(tree, ['ls-tree', pinned, '--', path], 'main could not be read').split(' ')[0] || '100644';
     ok(tree, [...NO_HOOKS, 'update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], 'the save could not be staged');
-    blobs.set(path, blob);
   }
   const saveTree = ok(tree, [...NO_HOOKS, 'write-tree'], 'the save could not be staged');
-  const sha = ok(tree, [...NO_HOOKS, 'commit-tree', saveTree, '-p', pinned, '-m', `Save settings: ${saved.map(({ address }) => address).join(', ')}`], 'the save could not be committed');
-  // The commit is pushed only when it is one commit on main that changes the written files to the written bytes alone.
-  const unreadable = 'the saved commit could not be read';
-  const parents = ok(tree, ['rev-list', '--parents', '-n', '1', sha], unreadable);
-  const changed = ok(tree, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', pinned, sha], unreadable).split('\0').filter(Boolean);
-  if (parents !== `${sha} ${pinned}` || changed.some((path) => !blobs.has(path))
-    || [...blobs].some(([path, blob]) => ok(tree, ['rev-parse', '--verify', `${sha}:${path}`], unreadable) !== blob)) {
-    throw new Error('the saved commit does not hold exactly the written settings');
-  }
+  const sha = ok(tree, ['commit-tree', saveTree, '-p', pinned, '-m', `Save settings: ${saved.map(({ address }) => address).join(', ')}`], 'the save could not be committed');
   // main's gate refuses a push whose tree is not HEAD's ("the pushed commit is not the checked-out content").
   ok(tree, [...NO_HOOKS, 'update-ref', '--no-deref', 'HEAD', sha, pinned], 'the save could not be committed');
 
@@ -267,7 +258,7 @@ async function save(changes, { root, run, git, owned, print, printError, printPr
   if (push.status !== 0 && holds === 1) {
     let report = 'settings: main refused the push, so nothing was saved';
     if (main !== pinned) report += '; main moved while the save was made, so run it again';
-    else if (!canonical && push.stderr.includes(GATE_REFUSED)) report += '; if main\'s push gate predates the settings save, replace its helper scripts/lib/docs-route.mjs with scripts/lib/init-docs-route.mjs from the current release, or add its settings case to a custom gate';
+    else if (!canonical && push.stderr.includes(GATE_REFUSED)) report += '; if main\'s push gate predates the settings save, update the shared workflow to the current release, which replaces the gate\'s helper, or add its settings case to a custom gate';
     printError(`${report}.`);
     return 1;
   }

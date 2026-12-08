@@ -490,6 +490,25 @@ test('an adopter clear of a stored override equal to the shipped value saves its
 });
 
 // new behaviour
+test('an adopter shipped-equal value for a seat setting with no stored override saves nothing beside another override', () => {
+  withSaveRemote({ gate: 'adopter' }, ({ env, repo, remoteMain, marker, save, tripwire, advanceMain, assertNothingLeft }) => {
+    // The seat stores an override on model only, so maxTurns has none.
+    const before = advanceMain(() => {
+      write(join(repo, SETTINGS_PATH), PINNED);
+      const render = spawnSync(process.execPath, ['scripts/factory-sync.mjs', '--render'], { cwd: repo, encoding: 'utf8', env });
+      assert.equal(render.status, 0, render.stderr);
+    });
+    tripwire();
+    const result = save('seat.claude.explorer.maxTurns=20');
+    assert.equal(result.status, 0, output(result));
+    assert.equal(result.stdout, 'Nothing to save\n');
+    assert.equal(remoteMain(), before);
+    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
+    assertNothingLeft('a shipped-equal value beside another override');
+  });
+});
+
+// new behaviour
 test('a corrupt machine-local lead file neither stops a save nor is blamed on main', () => {
   withSaveRemote({}, ({ root, remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
     write(join(root, 'config', 'fabraik', 'lead.json'), '{ not json\n');
@@ -506,14 +525,13 @@ test('a corrupt machine-local lead file neither stops a save nor is blamed on ma
 });
 
 // new behaviour
-test('a stale adopter gate refusal names the gate helper and the release file it comes from', () => {
+test('a stale adopter gate refusal names the current release\'s gate helper as the remedy', () => {
   withSaveRemote({ gate: 'refusing' }, ({ remoteMain, save, assertNothingLeft }) => {
     const before = remoteMain();
     const result = save('planApproval=true');
     assert.equal(result.status, 1, output(result));
     assert.ok(output(result).includes(NOTHING_SAVED), output(result));
-    assert.ok(output(result).includes('scripts/lib/docs-route.mjs'), output(result));
-    assert.ok(output(result).includes('scripts/lib/init-docs-route.mjs'), output(result));
+    for (const remedy of ['current release', 'helper']) assert.ok(output(result).includes(remedy), output(result));
     assert.equal(remoteMain(), before);
     assertNothingLeft('a stale gate refusal');
   });
@@ -658,6 +676,31 @@ test('a push URL rewrite that applies to the fetched URL itself is refused befor
     assert.equal(remoteMain(), before);
     assert.equal(ok(other, ['for-each-ref']), '', 'the push reached another repository');
     assertNothingLeft('a rewritten push');
+  });
+});
+
+// new behaviour
+test('a fetch URL rewrite of origin\'s resolved URL is refused before any fetch', () => {
+  withSaveRemote({}, ({ root, repo, remote, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
+    const alias = 'https://alias.invalid/owner/canonical';
+    const other = join(root, 'other.git');
+    ok(root, ['init', '-q', '--bare', '-b', 'main', other]);
+    // origin resolves to the remote by one rewrite; git rewrites the remote's own URL, named literally, to the other repository.
+    ok(repo, ['remote', 'set-url', 'origin', alias]);
+    ok(repo, ['config', `url.${remote}.insteadOf`, alias]);
+    ok(repo, ['config', `url.${other}.insteadOf`, remote]);
+    tripwire();
+    const before = remoteMain();
+    const { result, trace } = traced('planApproval=true');
+    assert.equal(result.status, 1, output(result));
+    assert.ok(output(result).includes(NOTHING_SAVED), output(result));
+    assert.ok(!output(result).includes(other), `the rewritten URL was printed: ${output(result)}`);
+    assert.match(trace, /built-in: git /, 'git\'s trace recorded nothing');
+    assert.doesNotMatch(trace, FETCHED, 'main was fetched');
+    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
+    assert.equal(remoteMain(), before);
+    assert.equal(ok(other, ['for-each-ref']), '', 'the push reached another repository');
+    assertNothingLeft('a rewritten fetch');
   });
 });
 
