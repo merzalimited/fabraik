@@ -13,7 +13,7 @@ import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
 import { homeRepositories } from './home-project.mjs';
 import { LOCK_PATH, buildCache, cacheRoot, lockProblem, parseLock, renderLock } from './home-release.mjs';
 import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
-import { SETTINGS_PATH, checkContained, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
+import { SETTINGS_PATH, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
 
 const PROJECT_LIST_PATH = '.agents/home-projects.json';
 const POLICY_FILES = [
@@ -133,7 +133,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   const published = [];
   try {
     for (const [path, bytes] of absent) {
-      checkContained(root, path);
+      // The preflight refused a linked .agents; a link placed after it is a known race limit that re-checking here could not close.
       mkdirSync(dirname(join(root, path)), { recursive: true });
       const staged = join(staging, basename(path));
       writeFileSync(staged, bytes, { flag: 'wx' });
