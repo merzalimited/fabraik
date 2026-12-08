@@ -221,7 +221,7 @@ test('the largest valid check record fits in one 1024-byte line', () => {
     schema: 1,
     event: { value: 'check', source: 'observed' },
     at: { value: '2026-01-05T10:25:00.000Z', source: 'observed' },
-    repository: { value: `${segment}/${segment}a`, source: 'declared' },
+    repository: { value: `${segment}/${segment}`, source: 'declared' },
     issue: { value: Number.MAX_SAFE_INTEGER, source: 'declared' },
     runtime: { value: 'claude', source: 'observed' },
     session: { value: '3f2b8c1e-7d4a-4e6b-9a1c-5d8e2f7b6a90', source: 'observed' },

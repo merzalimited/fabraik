@@ -17,9 +17,17 @@ export const JOB_HISTORY_SCHEMA = 1;
 
 const MAX_LINE_BYTES = 1024;
 // The canonical key order; every key but `schema` holds `{ value, source }`.
-const KEYS = ['schema', 'event', 'phase', 'at', 'repository', 'issue', 'parent', 'pr', 'runtime', 'session'];
+const KEYS = ['schema', 'event', 'phase', 'at', 'repository', 'issue', 'parent', 'pr', 'runtime', 'session', 'check'];
 // Each event and the phase it opens, or null for an event that opens none.
-const PHASE_OF = { claim: null, start: 'plan', build: 'build', verify: 'verify', review: 'review', deliver: 'deliver', merge: null, closeout: null };
+const PHASE_OF = { claim: null, start: 'plan', build: 'build', verify: 'verify', review: 'review', deliver: 'deliver', merge: null, closeout: null, check: null };
+// The events that repeat: every other event is recorded once per job.
+const REPEATABLE = ['check'];
+// The canonical key order inside a check summary, and inside its test counts.
+const CHECK_KEYS = ['started', 'elapsedMs', 'command', 'receipt', 'tests', 'head', 'diff', 'evidence'];
+const TEST_KEYS = ['pass', 'skip', 'todo', 'cancelled', 'fail'];
+const OUTCOME_CAUSES = ['killed', 'spawn-failed'];
+const HEX_40 = /^[0-9a-f]{40}$/;
+const HEX_16 = /^[0-9a-f]{16}$/;
 const SOURCES = ['observed', 'declared'];
 const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const REPOSITORY_SEGMENT = /^[a-z0-9._-]{1,100}$/;
@@ -27,12 +35,28 @@ const SESSION_OF = { claude: CLAUDE_SESSION, codex: CODEX_ROOT_THREAD };
 
 const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
+const countOf = (value) => Number.isSafeInteger(value) && value >= 0;
+const exitCodeOf = (value) => Number.isInteger(value) && value >= 0 && value <= 4294967295;
+const isInstant = (value) => typeof value === 'string' && AT.test(value) && Number.isFinite(Date.parse(value))
+  && new Date(Date.parse(value)).toISOString() === value;
 
 const field = (entry) => isPlainObject(entry) && Object.keys(entry).length === 2 && Object.hasOwn(entry, 'value')
   && SOURCES.includes(entry.source);
 
 const repositoryName = (value) => typeof value === 'string' && value.split('/').length === 2
   && value.split('/').every((segment) => REPOSITORY_SEGMENT.test(segment) && segment !== '.' && segment !== '..');
+
+// Whether a value is a check summary: a fixed vocabulary or a hex or time pattern in each key, so no free text fits.
+function isCheckSummary(value) {
+  if (!isPlainObject(value) || !Object.keys(value).every((key) => CHECK_KEYS.includes(key))) return false;
+  const { started, elapsedMs, command, receipt, tests, head, diff, evidence } = value;
+  const outcome = (entry, extra) => exitCodeOf(entry) || OUTCOME_CAUSES.includes(entry) || entry === extra;
+  return isInstant(started) && countOf(elapsedMs) && outcome(command) && outcome(receipt, 'not-written')
+    && (tests === undefined || (isPlainObject(tests) && Object.keys(tests).length === TEST_KEYS.length
+      && TEST_KEYS.every((key) => countOf(tests[key]))))
+    && (head === undefined || HEX_40.test(head)) && (diff === undefined || diff === 'none' || HEX_16.test(diff))
+    && (receipt === 'not-written' ? evidence === undefined : typeof evidence === 'string' && HEX_16.test(evidence));
+}
 
 /**
  * Whether a value is a v1 record: the allowlisted keys, each value and its provenance within the field rules.
@@ -45,14 +69,13 @@ function isJobRecord(record) {
   if (!isPlainObject(record) || record.schema !== JOB_HISTORY_SCHEMA) return false;
   const keys = Object.keys(record);
   if (!keys.every((key) => KEYS.includes(key)) || !keys.every((key) => key === 'schema' || field(record[key]))) return false;
-  const { event, phase, at, repository, issue, parent, pr, runtime, session } = record;
+  const { event, phase, at, repository, issue, parent, pr, runtime, session, check } = record;
   const observed = (entry) => entry.source === 'observed';
   if (!event || !observed(event) || !Object.hasOwn(PHASE_OF, event.value)) return false;
   const opens = PHASE_OF[event.value];
   if (opens === null ? phase !== undefined : !phase || !observed(phase) || phase.value !== opens) return false;
-  if (!at || !observed(at) || typeof at.value !== 'string' || !AT.test(at.value)) return false;
-  const instant = Date.parse(at.value);
-  if (!Number.isFinite(instant) || new Date(instant).toISOString() !== at.value) return false;
+  if (!at || !observed(at) || !isInstant(at.value)) return false;
+  if (event.value === 'check' ? !check || !observed(check) || !isCheckSummary(check.value) || parent || pr : check) return false;
   if (repository && !repositoryName(repository.value)) return false;
   if ([issue, parent, pr].some((entry) => entry && !positiveInteger(entry.value)) || (pr && !observed(pr))) return false;
   if (!runtime !== !session) return false;
@@ -60,9 +83,15 @@ function isJobRecord(record) {
     && SESSION_OF[runtime.value].test(session.value));
 }
 
+// A check summary with its keys, and its test counts' keys, in contract order.
+const canonicalCheck = (summary) => Object.fromEntries(CHECK_KEYS.filter((key) => Object.hasOwn(summary, key))
+  .map((key) => [key, key === 'tests' ? Object.fromEntries(TEST_KEYS.map((count) => [count, summary.tests[count]])) : summary[key]]));
+
 // The canonical bytes of a valid record, without the line's LF: keys in contract order, each field as value then source.
 const canonical = (record) => JSON.stringify(Object.fromEntries(KEYS.filter((key) => Object.hasOwn(record, key))
-  .map((key) => [key, key === 'schema' ? record.schema : { value: record[key].value, source: record[key].source }])));
+  .map((key) => [key, key === 'schema' ? record.schema : {
+    value: key === 'check' ? canonicalCheck(record.check.value) : record[key].value, source: record[key].source,
+  }])));
 
 /**
  * The first problem a terminated line has, in the contract's checking order, or its record.
@@ -188,8 +217,10 @@ function readHistory(existing, segments) {
   }
 }
 
-// Whether the history already holds the event; a deliver or merge record counts only for the same pull request.
+// Whether the history already holds the event; a deliver or merge record counts only for the same pull request, and a
+// repeatable event is never held.
 function isRecorded(text, event, pr) {
+  if (REPEATABLE.includes(event)) return false;
   const records = /** @type {{ event: { value: string }, pr?: { value: number } }[]} */ (parseJobHistory(text).records);
   return records.some((record) => record.event.value === event && (!['deliver', 'merge'].includes(event) || record.pr?.value === pr));
 }
@@ -254,6 +285,7 @@ function appendJobEvent(event, facts, { env, now, writeSync }) {
     ...(facts.parent === undefined ? {} : { parent: observed(facts.parent) }),
     ...(facts.pr === undefined ? {} : { pr: observed(facts.pr) }),
     ...sessionFields(facts, env),
+    ...(facts.check === undefined ? {} : { check: observed(facts.check) }),
   });
 
   // The state root may not exist yet: its deepest existing folder is resolved, and the missing folders below it are
@@ -330,7 +362,7 @@ function appendJobEvent(event, facts, { env, now, writeSync }) {
  * job history on. Never throws: a refusal prints one failure line through `output` and returns `failed` with its cause,
  * while `off`, `not-applicable` and `present` print nothing and leave the file as it is.
  * @param {string} event
- * @param {{ root: string, issue?: number, repository?: { value: string, source: 'observed' | 'declared' }, parent?: number, pr?: number, runtime?: string, session?: string }} facts
+ * @param {{ root: string, issue?: number, repository?: { value: string, source: 'observed' | 'declared' }, parent?: number, pr?: number, runtime?: string, session?: string, check?: object }} facts
  * @param {{ env?: NodeJS.ProcessEnv, output?: (line: string) => void, now?: () => Date,
  *   writeSync?: (fd: number, buffer: Uint8Array) => number }} [options]
  * @returns {JobEventResult}

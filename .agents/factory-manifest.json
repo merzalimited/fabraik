@@ -1633,11 +1633,11 @@
     },
     {
       "path": "scripts/lib/job-history.mjs",
-      "sha256": "2b689c3839e35f7bc01a6672f67a6872a04187b198a3657cfca10cf52bade177"
+      "sha256": "1e8b2cf6810e3281a92b8a0827b67159772612bf6a5f1861436b6e632fc654f2"
     },
     {
       "path": "scripts/lib/job-history.test.mjs",
-      "sha256": "85f7d51bfc287420038b791d1159e23fa0c28f4b79d93558b1e58640f2a97316"
+      "sha256": "10661da2ae98fa22c39548a23e4ee0f803a2297d78635b216755d86c0ef8265d"
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
