@@ -746,11 +746,12 @@ test('ANTI-REGRESSION: release asset: an object of exactly 64 MiB builds and one
     ]);
   };
   assert.deepEqual(buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withAgentsOfSize(LIMIT) }).bytes, Buffer.from(expectedMinimalAsset(MANIFEST)));
-  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withAgentsOfSize(LIMIT + 1) }));
+  const oversize = withAgentsOfSize(LIMIT + 1);
+  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: oversize }), { message: new RegExp(`^AGENTS\\.md at ${oversize} is over the 64 MiB object limit`) });
 });
 
 test('release asset: a manifest entry whose blob is missing from the object store is refused by path', () => {
-  // existing behaviour: a missing object was refused naming its path before the batched reads.
+  // new behaviour: the batched preflight refuses a missing object by its manifest path.
   const missing = 'a blob no other fixture commit writes\n';
   const manifest = { canonical: 'zaingulel/fabraik', entries: [
     { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
@@ -768,9 +769,39 @@ test('release asset: a manifest entry whose blob is missing from the object stor
 });
 
 test("release asset: entries are grouped in manifest order so each group's blobs total at most 64 MiB", () => {
-  // existing behaviour: the split bounds what one batched read holds.
+  // new behaviour: the split bounds what one batched read holds.
   const MiB = 1024 * 1024;
-  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((object) => ({ path: `${object}.bin`, object }));
-  const sizes = new Map([['a', 40 * MiB], ['b', 24 * MiB], ['c', 1], ['d', 64 * MiB]]);
-  assert.deepStrictEqual(groupedBySize([a, b, c, d], sizes), [[a, b], [c], [d]]);
+  const [a, b, c] = ['a', 'b', 'c'].map((object) => ({ path: `${object}.bin`, object }));
+  const sizes = new Map([['a', 40 * MiB], ['b', 24 * MiB], ['c', 64 * MiB]]);
+  assert.deepStrictEqual(groupedBySize([a, b, c], sizes), [[a, b], [c]]);
+});
+
+test('release asset: a build whose entries span two size groups reads each group in its own batched call', () => {
+  // new behaviour: each size group is read by its own batched call.
+  const padded = (/** @type {string} */ head, /** @type {number} */ size) => Buffer.concat([Buffer.from(head), Buffer.alloc(size - head.length, '#')]);
+  const shared = `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n`;
+  const agents = padded(shared, 40 * 1024 * 1024);
+  const second = padded('second\n', 40 * 1024 * 1024);
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/second.bin', sha256: hash(second) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: agents },
+    { path: 'assets/second.bin', mode: '100644', bytes: second },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  const scratch = mkdtempSync(join(tmpdir(), 'release-asset-trace-'));
+  try {
+    const trace = join(scratch, 'trace2.json');
+    const run = spawnSync(process.execPath, [COMMAND, 'v1.0.0', '--revision', revision, '--out', join(scratch, 'fabraik-release.json')], { cwd: synthetic, encoding: 'utf8', env: { ...gitEnvironment(), GIT_TRACE2_EVENT: trace } });
+    assert.equal(run.status, 0, run.stderr);
+    const starts = readFileSync(trace, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((record) => record.event === 'start');
+    const checks = starts.filter(({ argv }) => argv.filter((arg) => arg !== '--no-replace-objects').join(' ').endsWith('cat-file --batch-check'));
+    // One batch-check per groupsOf call (manifest, entries, notes: 3) and per readBlobs call (manifest 1, entries 2 groups, notes 1).
+    assert.equal(checks.length, 3 + 1 + 2 + 1);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
