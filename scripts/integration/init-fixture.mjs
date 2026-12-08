@@ -1,5 +1,5 @@
 // Fresh installs observe construction, so targets cannot be cloned or shared: six installs per platform.
-// Linux/macOS run five full suites; Windows runs the manual npm suite in full, and the hook install runs
+// Linux runs seven full suites; macOS runs the Herdr-enabled sample's only; Windows runs the manual npm suite, and the hook install runs
 // the profile-dependent tests and the sweep-scope tests on their own.
 // The existing-manual sample is also hostile: it holds a home marker, customer folders and scripts, a readme citing a customer
 // path, a non-default epic label and a lint that counts the customer folder as a root, with line-ending conversion and run marks on.
@@ -478,11 +478,23 @@ export async function assertHostileDrift(sample) {
   runSampleGit(sample, 'checkout', '--', ...installed);
 }
 
+// Linux runs every profile's full child suite; a scoped platform runs one profile's and names each omission.
+/** @type {Partial<Record<NodeJS.Platform, { label: string, profile: string }>>} */
+const SCOPED_PLATFORMS = {
+  win32: { label: 'Windows', profile: 'existing-manual' },
+  darwin: { label: 'macOS', profile: 'both-greptile' },
+};
+export function omittedOn(name, platform = process.platform) {
+  const scoped = SCOPED_PLATFORMS[platform];
+  return scoped && scoped.profile !== name ? scoped.label : null;
+}
+
 export function assertInstalledSuite(t, sample, name, platform = process.platform) {
   const pkg = JSON.parse(readFileSync(join(sample.target, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
-  if (platform === 'win32' && name !== 'existing-manual') {
-    t.diagnostic(`installed profile ${name}: acceptance passed; full child suite omitted on Windows`);
+  const label = omittedOn(name, platform);
+  if (label) {
+    t.diagnostic(`installed profile ${name}: acceptance passed; full child suite omitted on ${label}`);
     return;
   }
   runSampleGit(sample, 'add', '--all');

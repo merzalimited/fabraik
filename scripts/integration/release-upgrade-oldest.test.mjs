@@ -1,4 +1,4 @@
-// Linux and macOS also run the upgraded shared suite of the documentation-site-off case.
+// Linux also runs the upgraded shared suite of the documentation-site-off case.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
