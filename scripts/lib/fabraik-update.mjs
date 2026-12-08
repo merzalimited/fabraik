@@ -11,7 +11,7 @@ import { activate, capture, parseRows } from './activation.mjs';
 import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, regionText, renderSeat, replaceRegion } from './factory-sync.mjs';
 import { CANONICAL, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
-import { checkContained, DOCS_SITE_WORKFLOW, isRecord, kindOf, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
+import { checkContained, DOCS_SITE_WORKFLOW, isRecord, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
 import { blankFencedBlocks } from './doc-lint.mjs';
 import { extractMarkdownLinks, resolveLinkTarget } from './doc-lint-links.mjs';
 import { manualSecurityLinkTargets } from './init-manual.mjs';
