@@ -889,6 +889,19 @@ test('fabraik init --home TAG reruns: nothing to do exits 3, a missing cache is 
     assertCache(fx, release);
   });
 
+  await t.test('all in place, rerun under each pathspec preference', (st) => {
+    const fx = homeScratch(st, release);
+    const first = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(first.status, 0, report(first));
+    const before = homeImage(fx);
+    for (const name of ['GIT_GLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+      const again = fx.runWith({ [name]: '1' }, 'init', '--home', release.tag, '--target', fx.target);
+      assert.equal(again.status, 3, `${name}: ${report(again)}`);
+      assert.match(again.stdout, /^already set up: nothing written; /m, `${name}: ${report(again)}`);
+      assert.deepEqual(homeImage(fx), before, name);
+    }
+  });
+
   await t.test('the three files left untracked by an interrupted run', (st) => {
     const fx = homeScratch(st, release);
     const left = { [LOCK]: lockBytes(release), [PROJECT_LIST]: PROJECT_LIST_BYTES, [SETTINGS]: SETTINGS_BYTES };
@@ -977,6 +990,16 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
       },
     },
     {
+      what: 'a lock committed at HEAD as a folder', says: /the lock committed at HEAD is not a regular file; commit \.agents\/fabraik-lock\.json as a regular file/,
+      prepare: (fx) => {
+        writeHomeFile(fx, `${LOCK}/entry`, 'a file in a folder at the lock path\n');
+        fx.commit();
+        rmSync(join(fx.target, LOCK), { recursive: true });
+        writeHomeFile(fx, LOCK, lockBytes(release));
+        assert.match(fx.git('ls-tree', 'HEAD', '--', LOCK), /^040000 tree /);
+      },
+    },
+    {
       what: 'a working lock that differs from the lock committed at HEAD', says: /lock differs from the lock committed at HEAD; restore \.agents\/fabraik-lock\.json from Git history/,
       prepare: (fx) => {
         writeHomeFile(fx, LOCK, lockBytes(homeRelease('v1.3.0', 40, 400)));
@@ -1042,8 +1065,55 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
   }
 });
 
-test('fabraik init --home TAG fetches nothing into a clone missing objects', (t) => {
+// The PATH that puts a stand-in for a Git older than 2.45 before `path`: it rejects --no-lazy-fetch as such a Git does,
+// drops GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git found on `path`. POSIX only.
+// home-release.test.mjs keeps its own copy, because the two test files share no helper module.
+function olderGitPath(base, path) {
+  const folder = join(base, 'older-git');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'git'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    '  if [ "$arg" = --no-lazy-fetch ]; then echo "unknown option: --no-lazy-fetch" >&2; exit 129; fi',
+    'done',
+    'unset GIT_NO_LAZY_FETCH',
+    `PATH='${path.replaceAll("'", "'\\''")}'`,
+    'export PATH',
+    'exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return `${folder}${delimiter}${path}`;
+}
+
+test('fabraik init --home TAG fetches nothing into a clone missing objects', async (t) => {
   const release = homeRelease();
+  await t.test('a Git that can refuse a fetch', (st) => {
+    const { fx, clone, before } = treelessClone(st, release);
+    const result = fx.run('init', '--home', release.tag, '--target', clone);
+    assert.notEqual(result.status, 0, report(result));
+    assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
+    assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
+  });
+
+  await t.test('an older Git in a tree-less clone refuses with the Git it needs, and nothing is fetched', (st) => {
+    if (process.platform === 'win32') {
+      st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+      return;
+    }
+    const { fx, clone, before } = treelessClone(st, release);
+    const PATH = olderGitPath(fx.base, String(fx.env.PATH));
+    const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+    assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+    const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', clone);
+    assert.equal(result.status, 1, report(result));
+    assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); nothing was written to the Home\.$/m, report(result));
+    assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
+    assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
+  });
+});
+
+// A tree-filtered clone of a committed Home that holds none of the trees its HEAD names, with its content taken now.
+function treelessClone(t, release) {
   const fx = homeScratch(t, release);
   writeFileSync(join(fx.target, 'README.md'), 'a Home\n');
   fx.commit();
@@ -1061,13 +1131,8 @@ test('fabraik init --home TAG fetches nothing into a clone missing objects', (t)
   git(clone, 'config', 'user.email', 'owner@example.invalid');
   const local = spawnSync('git', ['-C', clone, 'cat-file', '-e', 'HEAD^{tree}'], { encoding: 'utf8', env: { ...fx.env, GIT_NO_LAZY_FETCH: '1' } });
   assert.notEqual(local.status, 0, 'the clone already holds the tree HEAD names');
-  const before = treeDigest(clone);
-
-  const result = fx.run('init', '--home', release.tag, '--target', clone);
-  assert.notEqual(result.status, 0, report(result));
-  assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
-  assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
-});
+  return { fx, clone, before: treeDigest(clone) };
+}
 
 test('fabraik init --home TAG refuses when the cache cannot be published and leaves no staging folder', (t) => {
   const release = homeRelease();

@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runCheck } from './fabraik-check.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
@@ -86,8 +86,9 @@ function makeWritable(root) {
 // A Home: a git work tree holding `lock` (unless null) with `committed` (by default the same bytes, unless null) committed
 // at HEAD, and the cache the release's files make, read-only, unless `cache` is false. The cache sits where the platform
 // keeps it, under the scratch folder.
-/** @param {import('node:test').TestContext} t @param {{ lock?: string | null, committed?: string | null, cache?: boolean }} [options] */
-function home(t, { lock = lockText(), committed = lock, cache = true } = {}) {
+// `refFormat`, where given, pins the ref store's format.
+/** @param {import('node:test').TestContext} t @param {{ lock?: string | null, committed?: string | null, cache?: boolean, refFormat?: string }} [options] */
+function home(t, { lock = lockText(), committed = lock, cache = true, refFormat } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-home-check-'));
   t.after(() => {
     makeWritable(join(base, 'cache'));
@@ -97,7 +98,7 @@ function home(t, { lock = lockText(), committed = lock, cache = true } = {}) {
   const target = join(base, 'target');
   const user = join(base, 'home');
   mkdirSync(user);
-  const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env: gitEnvironment() });
+  const init = spawnSync('git', ['init', '--quiet', ...(refFormat === undefined ? [] : [`--ref-format=${refFormat}`]), target], { encoding: 'utf8', env: gitEnvironment() });
   assert.equal(init.status, 0, init.stderr);
   if (committed !== null) {
     mkdirSync(join(target, '.agents'));
@@ -146,6 +147,26 @@ function home(t, { lock = lockText(), committed = lock, cache = true } = {}) {
 
 const reply = (result) => `exit ${result.status}\n${result.text}`;
 const lineWith = (result, prefix) => result.lines.find((line) => line.startsWith(prefix));
+
+// The PATH that puts a stand-in for a Git older than 2.45 before `path`: it rejects --no-lazy-fetch as such a Git does,
+// drops GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git found on `path`. POSIX only.
+// init-cli.test.mjs keeps its own copy, because the two test files share no helper module.
+function olderGitPath(base, path) {
+  const folder = join(base, 'older-git');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'git'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    '  if [ "$arg" = --no-lazy-fetch ]; then echo "unknown option: --no-lazy-fetch" >&2; exit 129; fi',
+    'done',
+    'unset GIT_NO_LAZY_FETCH',
+    `PATH='${path.replaceAll("'", "'\\''")}'`,
+    'export PATH',
+    'exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return `${folder}${delimiter}${path}`;
+}
 
 test('home check: a healthy Home reports the lock and the cache and exits 0', async (t) => {
   const exec = serve(t);
@@ -383,6 +404,17 @@ test('home check: a committed lock Git cannot read is reported unavailable, neve
   assert.equal(failed.status, 4, reply(failed));
   assert.match(lineWith(failed, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(failed));
   assert.ok(!failed.lines.some((line) => /healthy|refused/.test(line)), reply(failed));
+
+  // A malformed loose ref for the current branch makes HEAD exit 1 as an unborn branch does, though the branch exists.
+  const malformed = home(t, { refFormat: 'files' });
+  const ref = readFileSync(join(malformed.target, '.git', 'HEAD'), 'utf8').trim().slice('ref: '.length);
+  writeFileSync(join(malformed.target, '.git', ref), 'not an object name\n');
+  const resolved = spawnSync('git', ['-C', malformed.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(resolved.status, 1, `rev-parse exited ${resolved.status}`);
+  const corrupt = await malformed.check(exec);
+  assert.equal(corrupt.status, 4, reply(corrupt));
+  assert.match(lineWith(corrupt, 'lock: '), /^lock: unavailable \(.*HEAD does not resolve to a commit.*\); make the Home repository readable to Git, then check again$/, reply(corrupt));
+  assert.ok(!corrupt.lines.some((line) => /healthy|refused/.test(line)), reply(corrupt));
 });
 
 test('home check: a lock committed as an executable file is the committed lock and passes', async (t) => {
@@ -420,8 +452,71 @@ test('home check: a replacement view does not change the committed lock', async 
   assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
 });
 
+test('home check: a healthy Home passes whatever pathspec preference the caller set', async (t) => {
+  const exec = serve(t);
+  for (const name of ['GIT_GLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+    await t.test(name, async (st) => {
+      const fx = home(st);
+      const was = process.env[name];
+      process.env[name] = '1';
+      let result;
+      try {
+        result = await fx.check(exec);
+      } finally {
+        if (was === undefined) delete process.env[name];
+        else process.env[name] = was;
+      }
+      assert.equal(result.status, 0, reply(result));
+      assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
+    });
+  }
+});
+
 test('home check: a lock HEAD names but the clone does not hold is reported unavailable, and nothing is fetched', async (t) => {
   const exec = serve(t);
+  await t.test('a Git that can refuse a fetch', async (st) => {
+    const { fx, clone, store, before } = partialClone(st);
+    const result = await checkClone(fx, clone, exec);
+    assert.equal(result.status, 4, reply(result));
+    assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(result));
+    assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+    assert.deepEqual(store(), before, 'check fetched an object');
+  });
+
+  await t.test('an older Git in a partial clone is reported unavailable, and nothing is fetched', async (st) => {
+    if (process.platform === 'win32') {
+      st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+      return;
+    }
+    const { fx, clone, store, before } = partialClone(st);
+    const path = String(process.env.PATH);
+    process.env.PATH = olderGitPath(fx.base, path);
+    let result;
+    try {
+      const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8' });
+      assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+      result = await checkClone(fx, clone, exec);
+    } finally {
+      process.env.PATH = path;
+    }
+    assert.equal(result.status, 4, reply(result));
+    assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); make the Home repository readable to Git, then check again$/, reply(result));
+    assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+    assert.deepEqual(store(), before, 'check fetched an object');
+  });
+});
+
+/** @param {{ env: Record<string, string>, user: string }} fx @param {string} clone @param {(args: string[]) => string} exec */
+async function checkClone(fx, clone, exec) {
+  const lines = [];
+  const status = await runCheck({ target: clone, exec, log: (line) => lines.push(line), env: fx.env, platform: process.platform, home: fx.user });
+  return { status, lines, text: lines.join('\n') };
+}
+
+// A blob-filtered clone of a Home whose HEAD names a lock blob the clone does not hold, with a listing of its object
+// store and that listing taken now.
+/** @param {import('node:test').TestContext} t */
+function partialClone(t) {
   const fx = home(t);
   const git = (cwd, ...args) => {
     const step = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitEnvironment() });
@@ -445,16 +540,8 @@ test('home check: a lock HEAD names but the clone does not hold is reported unav
   assert.notEqual(local.status, 0, 'the clone already holds the lock HEAD names');
   const objects = join(clone, '.git', 'objects');
   const store = () => readdirSync(objects, { recursive: true }).map(String).filter((entry) => /^(pack[\\/].+|[0-9a-f]{2}[\\/][0-9a-f]+)$/.test(entry)).sort();
-  const before = store();
-
-  const lines = [];
-  const status = await runCheck({ target: clone, exec, log: (line) => lines.push(line), env: fx.env, platform: process.platform, home: fx.user });
-  const result = { status, lines, text: lines.join('\n') };
-  assert.equal(result.status, 4, reply(result));
-  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(result));
-  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
-  assert.deepEqual(store(), before, 'check fetched an object');
-});
+  return { fx, clone, store, before: store() };
+}
 
 test('home check: a lock whose tree the clone does not hold is reported unavailable, and nothing is fetched', async (t) => {
   const exec = serve(t);
