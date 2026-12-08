@@ -211,7 +211,7 @@ test('source files: every source matches its manifest entry', () => {
 // exception.
 // The four Tier 2 keys are left out of the pin, since a settings save changes them without a pull request.
 // Mutation: name a seat in the settings file and this goes red.
-test('source files: the settings file here turns the Greptile add-on off, the Herdr add-on and the pre-approved run on and overrides no seat, and the manifest records no seat defaults', () => {
+test('source files: the settings file here turns the Greptile add-on off and the Herdr add-on on, overrides no seat, and the manifest records no seat defaults', () => {
   const source = join('src', SETTINGS_PATH);
   assert.equal(lstatSync(source, { throwIfNoEntry: false }), undefined, `nothing of any kind may sit at ${source}`);
   const settings = JSON.parse(readFileSync(SETTINGS_PATH, 'utf8'));

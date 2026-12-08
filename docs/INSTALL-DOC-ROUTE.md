@@ -32,10 +32,10 @@ the seat files and manifest records that file renders.
 
 The default checks every introduced commit against every parent, including merge parents, with rename detection
 disabled. So a code change followed by a restoration, or code renamed into `docs/`, still requires a pull request. The
-default requires a fast-forward with a documentation change, a pushed tree that matches the checked-out tree, and a
-clean tracked index and working tree. Invalid paths, unreadable manifests and failed Git reads refuse the route, with a
-cause and advice to use a pull request. Seat settings, code, tests, hooks and the gate or helper itself require a pull
-request. This describes the generated customer default; a preserved custom gate has its own policy.
+default requires a fast-forward with a documentation change or a Tier 2 settings save, a pushed tree that matches the
+checked-out tree, and a clean tracked index and working tree. Invalid paths, unreadable manifests and failed Git reads
+refuse the route, with a cause and advice to use a pull request. Seat edits outside a valid render, code, tests, hooks
+and the gate or helper itself require a pull request. This describes the generated customer default; a preserved custom gate has its own policy.
 
 The pre-push hook evaluates the gate and helper as they stand on the remote's `main`. So a branch cannot admit itself by changing
 its own policy. The initial installation therefore merges through a pull request first, as

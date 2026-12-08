@@ -54,7 +54,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     document-tier check, that command's exit 0 on `<base>` and `<head>` takes the gate's place in this paragraph, and a
     refusal from the gate at deliver sends the change to the pull request route without withdrawing this tier; the guard
     rule, the release-notes exclusion and the settings-file exclusion still win over its exit. The guard rule below and the `sign-off`
-    tier win over this admission, and a change with any other changed path takes the tier its parts give. A refusal from the gate at deliver withdraws this tier:
+    tier win over this admission, and a change with any other changed path takes the tier its parts give. A refusal from the gate at deliver withdraws a gate tier:
     the change returns to this section at the `code` tier before the pull request opens. Where the gate judges
     changed lines it admits a **setting-only seat change**, the one change to a shared file that stays at this tier. A
     seat change is setting-only when each changed seat file differs only in model, effort or turn-limit lines of its
