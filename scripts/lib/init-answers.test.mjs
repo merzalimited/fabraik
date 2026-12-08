@@ -1,10 +1,13 @@
 // init-answers.test.mjs — the one validator for an answers file and for typed replies, and the questions asked.
 // The refusal messages are asserted on, so each test goes red when its named rule is dropped.
 // Run: node --test scripts/lib/init-answers.test.mjs   (or `npm run test:scripts`)
-// Price tag: in-process tests, no disk, no subprocess.
+// Price tag: in-process tests, a few empty temporary folders for PATH, no subprocess.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { askAnswers, askAtTerminal, parseAnswers, validateAnswers, validateBoard } from './init-answers.mjs';
 import { starterSettings } from './init-project-files.mjs';
@@ -720,17 +723,22 @@ test('typed replies and an answers file with the same answers write the same set
 });
 
 // Streams standing in for a terminal: each prompt written to `output` is answered with the next reply, and the input
-// ends at the first prompt left with no reply, which is how a closed terminal looks to the interface.
+// ends at the first prompt left with no reply, which is how a closed terminal looks to the interface. Only a prompt,
+// which ends in the space the interface adds, is answered, and `prompts` keeps each one for the test to read.
 function terminalStreams(replies) {
   const input = new PassThrough();
   const output = new PassThrough();
   const remaining = [...replies];
-  output.on('data', () => {
+  const prompts = [];
+  output.on('data', (chunk) => {
+    const text = String(chunk);
+    if (!text.endsWith(' ')) return;
+    prompts.push(text);
     const reply = remaining.shift();
     if (reply === undefined) input.end();
     else input.write(`${reply}\n`);
   });
-  return { input, output };
+  return { input, output, prompts };
 }
 
 test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async () => {
@@ -744,6 +752,63 @@ test('askAtTerminal returns the answers of a full set of typed lines and rejects
   });
 });
 
+test("askAtTerminal suggests in its first question what this machine's PATH can run, a quoted entry included, names an antigravity command the Gemini routes cannot run, and takes the typed reply over it", async () => {
+  const windows = process.platform === 'win32';
+  const root = mkdtempSync(join(tmpdir(), 'init-answers-path-'));
+  const folder = (name, commands) => {
+    const directory = join(root, name);
+    mkdirSync(directory);
+    for (const command of commands) {
+      const file = join(directory, windows ? `${command}.exe` : command);
+      writeFileSync(file, '');
+      chmodSync(file, 0o755);
+    }
+    return directory;
+  };
+  const rest = ['', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter'];
+  // The first question is checked even where the run then fails, so a missing suggestion is reported as itself.
+  const run = async (path, first, firstQuestion) => {
+    const held = process.env.PATH;
+    process.env.PATH = path;
+    const streams = terminalStreams([first, ...rest]);
+    try {
+      const answers = await askAtTerminal(streams).catch((error) => {
+        assert.equal(streams.prompts[0]?.trimEnd(), firstQuestion);
+        throw error;
+      });
+      const prompts = streams.prompts.map((prompt) => prompt.trimEnd());
+      assert.equal(prompts[0], firstQuestion);
+      return { answers, prompts };
+    } finally {
+      process.env.PATH = held;
+    }
+  };
+  const base = "Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity): type the ones you use from claude, codex and gemini, separated by commas. Gemini runs through the agy command. On this machine's PATH: ";
+  const windowsNote = windows ? " On Windows, Gemini does no reviews, because Antigravity's terminal sandboxing cannot be verified there." : '';
+  const who = 'Who does each job: the recommended setup gives each job its own seat, a role whose model and effort the workflow ships and retunes with each release. Planning and reviewing run on the strongest models, building on a model sized to the work, and exploring and testing on a fast one. Where Claude and Codex are both present, reviews go to the other family. You can change who does each job later in Settings.';
+  const herdr = 'Herdr is highly recommended: it gives you a coordinator that picks up Ready cards and runs several jobs side by side, and a queue panel showing what needs you, what is running and what is next.';
+  const geminiOnly = 'Gemini reviews only where Claude and Codex check each other\'s work, so this install records no Gemini review; Gemini stays available to run the Herdr coordinator.';
+  try {
+    const quoted = `"${folder('found', ['claude', 'agy', 'herdr'])}"${delimiter}${folder('empty', [])}`;
+    const enter = await run(quoted, '', `${base}claude, gemini; that only suggests.${windowsNote} (Enter for claude, gemini)`);
+    assert.equal(enter.prompts[1], `${geminiOnly}\n${who}\n${herdr} Herdr is on this machine's PATH. Use Herdr? (yes/no, Enter for yes)`);
+    assert.deepEqual(enter.answers.runtimes, ['claude']);
+    assert.equal(enter.answers.gemini, true);
+    const typed = await run(quoted, 'codex', `${base}claude, gemini; that only suggests.${windowsNote} (Enter for claude, gemini)`);
+    assert.deepEqual(typed.answers.runtimes, ['codex']);
+    assert.equal(typed.answers.gemini, false);
+
+    const antigravity = `${folder('antigravity', ['claude', 'antigravity'])}`;
+    const onlyQuestion = `${base}claude; that only suggests. Antigravity is on this machine's PATH only as antigravity, and the Gemini routes run agy, so gemini is not suggested; type it once agy is on PATH.${windowsNote} (Enter for claude)`;
+    const only = await run(antigravity, '', onlyQuestion);
+    assert.deepEqual(only.answers.runtimes, ['claude']);
+    assert.equal(only.answers.gemini, false);
+    const both = await run(antigravity, 'claude, gemini', onlyQuestion);
+    assert.equal(both.answers.gemini, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('parseAnswers reads docSweep as an optional boolean that, left out on a GitHub board, is the sweep state a settings file without the key reads', () => {
   const omitted = parseAnswers(file({ docSweep: undefined }), LABEL).docSweep;
