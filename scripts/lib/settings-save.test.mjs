@@ -1,6 +1,6 @@
 // settings-save.test.mjs — the settings save `node scripts/settings.mjs main <changes>`, driven as a child process
 // against a scratch bare remote whose main carries Fabraik's REAL push gate, scripts/lib/docs-route.mjs and the modules
-// they load, and the REAL .githooks/pre-push. The scratch checkout's scripts/ is a copy of this repository's own, so
+// they load, or an adopter's stock gate as an install writes it, and the REAL .githooks/pre-push. The scratch checkout's scripts/ is a copy of this repository's own, so
 // the command under test is the one beside this file.
 //
 // Fabraik-only and outside the manifest: an adopter's gate differs or is absent, so a wire test through Fabraik's
@@ -28,6 +28,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { starterDirectDocsGate } from './init-project-files.mjs';
 import { fixtureShell } from './posix-shell.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -114,14 +115,15 @@ function write(path, content, mode) {
 /**
  * Runs `fn` over a scratch bare remote and a checkout of it. `canonical` makes the origin github.com/owner/canonical
  * in ssh form, which the manifest names, and adds the seats' src/ sources; otherwise the origin is the remote's path.
- * `gate` is the gate main carries: Fabraik's real one, or a stub that refuses every push.
+ * `gate` is the gate main carries: Fabraik's real one, an adopter's stock one, or a stub that refuses every push.
+ * `repoName` is the checkout's folder name.
  */
-function withSaveRemote({ canonical = false, gate = 'real' }, fn) {
+function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' }, fn) {
   // realpathSync(tmpdir()): on macOS os.tmpdir() is a symlink, and git prints worktree paths resolved.
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'settings-save-'));
   try {
     const remote = join(root, CANONICAL);
-    const repo = join(root, 'repo');
+    const repo = join(root, repoName);
     const markers = join(root, 'markers');
     mkdirSync(markers);
     const fakeSsh = join(root, 'fake-ssh');
@@ -152,7 +154,16 @@ function withSaveRemote({ canonical = false, gate = 'real' }, fn) {
     ok(root, ['init', '-q', '-b', 'main', repo]);
     cpSync(join(ROOT, 'scripts'), join(repo, 'scripts'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
     if (gate === 'real') chmodSync(join(repo, GATE_PATH), 0o755);
-    else write(join(repo, GATE_PATH), '#!/bin/sh\necho "stub gate: refused" >&2\nexit 1\n', 0o755);
+    else if (gate === 'adopter') {
+      // What an install with the direct route writes: the stock helper copied whole, then its wrapper.
+      cpSync(join(ROOT, 'scripts/lib/init-docs-route.mjs'), join(repo, 'scripts/lib/docs-route.mjs'));
+      write(join(repo, GATE_PATH), starterDirectDocsGate([]), 0o755);
+      // What an installed adopter has: a lint script on main, which the pre-push hook runs because the stock helper
+      // admits without `setting-only`, and an ignored node_modules holding eslint, which the hook looks for first.
+      write(join(repo, 'package.json'), `${JSON.stringify({ name: 'adopter', private: true, scripts: { lint: 'node -e ""' } }, null, 2)}\n`);
+      write(join(repo, 'node_modules/.bin/eslint'), '#!/bin/sh\nexit 0\n', 0o755);
+      write(join(repo, '.git/info/exclude'), 'node_modules/\n');
+    } else write(join(repo, GATE_PATH), '#!/bin/sh\necho "stub gate: refused" >&2\nexit 1\n', 0o755);
     write(join(repo, '.githooks/pre-push'), readFileSync(join(ROOT, '.githooks/pre-push')), 0o755);
     write(join(repo, SETTINGS_PATH), settingsText());
     write(join(repo, MANIFEST_PATH), manifestText());
@@ -173,9 +184,12 @@ function withSaveRemote({ canonical = false, gate = 'real' }, fn) {
     const hook = (place, name, body) => write(join(place === 'remote' ? remote : commonDir, 'hooks', name), `#!/bin/sh\n${body}\n`, 0o755);
     const worktrees = () => ok(repo, ['worktree', 'list', '--porcelain']).split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length));
 
+    const save = (extraEnv, edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env: { ...env, ...extraEnv } });
+
     fn({
       root,
       env,
+      commonDir,
       remote,
       repo,
       ok,
@@ -184,7 +198,13 @@ function withSaveRemote({ canonical = false, gate = 'real' }, fn) {
       hook,
       worktrees,
       // The settings save, run as its own process from the checkout.
-      save: (...edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env }),
+      save: (...edits) => save({}, edits),
+      // The save with git's own trace, which names every git command it runs, written to a file returned beside it.
+      traced: (...edits) => {
+        const trace = marker('trace');
+        const result = save({ GIT_TRACE: trace }, edits);
+        return { result, trace: existsSync(trace) ? readFileSync(trace, 'utf8') : '' };
+      },
       // The file at `path` in the remote's commit `commit`.
       remoteFile: (commit, path) => ok(remote, ['show', `${commit}:${path}`]),
       // A post-checkout hook that records a worktree being made.
@@ -427,4 +447,293 @@ test('canonical seat retune edits src, copy and hash only', () => {
     assert.equal(judged.status, 0, judged.stderr);
     assert.equal(judged.stdout, 'setting-only\n');
   });
+});
+
+// The paths the commit `after` changes against its parent `before`, sorted.
+const changedPaths = (ok, remote, before, after) => ok(remote, ['diff-tree', '-r', '--name-only', '--no-renames', before, after]).split('\n').sort();
+// The line GIT_TRACE writes when the save runs a fetch.
+const FETCHED = /built-in: git fetch /;
+// A JavaScript stack trace, which an uncaught error prints.
+const STACK = /\n\s+at .+:\d+:\d+/;
+
+// The pinned override, which equals the shipped model.
+const PINNED = settingsText({ seats: { claude: { explorer: { model: 'sonnet' } } } });
+
+/** Renders the settings over `commit` checked out in `repo` with the adopter's own command, which must change nothing. */
+function assertRendered(ok, repo, env, commit) {
+  ok(repo, ['checkout', '-q', '--detach', commit]);
+  const render = spawnSync(process.execPath, ['scripts/factory-sync.mjs', '--render'], { cwd: repo, encoding: 'utf8', env });
+  assert.equal(render.status, 0, render.stderr);
+  assert.equal(ok(repo, ['status', '--porcelain']), '', 'the commit is not the full render of its settings');
+  ok(repo, ['checkout', '-q', 'main']);
+}
+
+// new behaviour
+test('an adopter pin of a seat setting to its shipped value saves the override', () => {
+  withSaveRemote({ gate: 'adopter' }, ({ env, repo, remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
+    const before = remoteMain();
+    const result = save('seat.claude.explorer.model=sonnet');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(PINNED));
+    // The pinned value is the shipped one, so the seat files keep their bytes; only the manifest may record the default.
+    assert.ok(changedPaths(ok, remote, before, after).every((path) => [SETTINGS_PATH, MANIFEST_PATH].includes(path)));
+    assertNothingLeft('after the pin');
+    assertRendered(ok, repo, env, after);
+  });
+});
+
+// new behaviour
+test('an adopter clear of a stored override equal to the shipped value saves its removal', () => {
+  withSaveRemote({ gate: 'adopter' }, ({ env, repo, remote, ok, remoteMain, remoteFile, save, advanceMain, assertNothingLeft }) => {
+    const before = advanceMain(() => {
+      write(join(repo, SETTINGS_PATH), PINNED);
+      const render = spawnSync(process.execPath, ['scripts/factory-sync.mjs', '--render'], { cwd: repo, encoding: 'utf8', env });
+      assert.equal(render.status, 0, render.stderr);
+    });
+    const result = save('seat.claude.explorer.model=default');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText()));
+    assert.equal(`${remoteFile(after, MANIFEST_PATH)}\n`, manifestText(), 'the manifest is not back to the shipped record');
+    assert.equal(`${remoteFile(after, CLAUDE_SEAT)}\n`, text(CLAUDE));
+    assertNothingLeft('after the clear');
+    assertRendered(ok, repo, env, after);
+  });
+});
+
+// new behaviour
+test('a corrupt machine-local lead file neither stops a save nor is blamed on main', () => {
+  withSaveRemote({}, ({ root, remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
+    write(join(root, 'config', 'fabraik', 'lead.json'), '{ not json\n');
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText({ planApproval: true })));
+    assert.ok(!output(result).includes('settings on main'), output(result));
+    assertNothingLeft('after the save');
+  });
+});
+
+// new behaviour
+test('a stale adopter gate refusal names the gate helper and the release file it comes from', () => {
+  withSaveRemote({ gate: 'refusing' }, ({ remoteMain, save, assertNothingLeft }) => {
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 1, output(result));
+    assert.ok(output(result).includes(NOTHING_SAVED), output(result));
+    assert.ok(output(result).includes('scripts/lib/docs-route.mjs'), output(result));
+    assert.ok(output(result).includes('scripts/lib/init-docs-route.mjs'), output(result));
+    assert.equal(remoteMain(), before);
+    assertNothingLeft('a stale gate refusal');
+  });
+});
+
+// new behaviour
+test('a worktree path git quotes in its plain listing is still verified as registered', () => {
+  withSaveRemote({ repoName: 'repo "quoted"' }, ({ remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText({ planApproval: true })));
+    assertNothingLeft('after the save');
+  });
+});
+
+// new behaviour
+test('a failed worktree listing is reported as unverified, never treated as unregistered', () => {
+  withSaveRemote({}, ({ repo, commonDir, ok, remoteMain, marker, hook, save, worktrees }) => {
+    const config = join(commonDir, 'config');
+    const kept = readFileSync(config);
+    // The add registers the worktree, then every later git command, the listing included, fails on the broken config.
+    hook('repo', 'post-checkout', `pwd -P > '${marker('tree')}'\nprintf '[broken\\n' >> '${config}'`);
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    writeFileSync(config, kept);
+    assert.equal(result.status, 1, output(result));
+    assert.ok(output(result).includes(NOTHING_SAVED), output(result));
+    assert.doesNotMatch(output(result), STACK);
+    const tree = readFileSync(marker('tree'), 'utf8').trim();
+    assert.ok(output(result).includes(tree), `the unverified worktree is not reported: ${output(result)}`);
+    assert.ok(output(result).includes('refs/fabraik-settings/'), `the private ref is not reported: ${output(result)}`);
+    assert.ok(worktrees().includes(tree), 'the worktree is still registered');
+    assert.ok(existsSync(tree), 'a registered worktree\'s folder was deleted as if it were unregistered');
+    assert.equal(remoteMain(), before);
+    ok(repo, ['worktree', 'remove', '--force', tree]);
+  });
+});
+
+// new behaviour
+test('a removal error still removes the private ref and reports every leftover', () => {
+  withSaveRemote({}, ({ repo, ok, marker, hook, save, worktrees }) => {
+    // The worktree gets a folder its removal cannot empty.
+    hook('repo', 'post-checkout', `pwd -P > '${marker('tree')}'\nmkdir locked && : > locked/file && chmod 555 locked`);
+    const result = save('planApproval=true');
+    const tree = readFileSync(marker('tree'), 'utf8').trim();
+    if (existsSync(join(tree, 'locked'))) chmodSync(join(tree, 'locked'), 0o755);
+    assert.equal(result.status, 1, output(result));
+    assert.doesNotMatch(output(result), STACK);
+    assert.ok(output(result).includes(tree), `the leftover folder is not reported: ${output(result)}`);
+    assert.equal(ok(repo, ['for-each-ref', 'refs/fabraik-settings/']), '', 'the private ref was left behind');
+    if (worktrees().includes(tree)) ok(repo, ['worktree', 'remove', '--force', tree]);
+    rmSync(tree, { recursive: true, force: true });
+  });
+});
+
+// new behaviour
+test('an adopter seat save commits the settings file and the full seat render only', () => {
+  withSaveRemote({ gate: 'adopter' }, ({ env, repo, remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
+    const before = remoteMain();
+    const result = save('seat.claude.explorer.model=haiku', 'seat.codex.explorer.model=gpt-6.1-terra');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText({ seats: { claude: { explorer: { model: 'haiku' } }, codex: { explorer: { model: 'gpt-6.1-terra' } } } })));
+    assert.equal(`${remoteFile(after, CLAUDE_SEAT)}\n`, text(edited(CLAUDE, 'model: sonnet', 'model: haiku')));
+    assert.equal(`${remoteFile(after, CODEX_SEAT)}\n`, text(edited(CODEX, 'model = "gpt-6-luna"', 'model = "gpt-6.1-terra"')));
+    // The render records each overridden seat's defaults in the manifest beside the seat files.
+    assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH, MANIFEST_PATH, CLAUDE_SEAT, CODEX_SEAT].sort());
+    assertNothingLeft('after the save');
+    assertRendered(ok, repo, env, after);
+  });
+});
+
+// new behaviour
+test('git replacement objects change neither what the save reads nor what it pushes', () => {
+  withSaveRemote({}, ({ repo, remote, ok, remoteMain, remoteFile, save, marker, assertNothingLeft }) => {
+    const before = remoteMain();
+    // main's settings blob is replaced locally by one that already holds the change.
+    const replacement = marker('replacement');
+    writeFileSync(replacement, settingsText({ planApproval: true, waitForOwner: 'always' }));
+    const blob = ok(repo, ['hash-object', '-w', replacement]);
+    ok(repo, ['replace', ok(repo, ['rev-parse', `${before}:${SETTINGS_PATH}`]), blob]);
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.equal(`${remoteFile(after, SETTINGS_PATH)}\n`, settingsText({ planApproval: true }));
+    assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH]);
+    assertNothingLeft('after the save');
+  });
+});
+
+// new behaviour
+test('ANTI-REGRESSION an origin with a separate push destination is refused before any fetch', () => {
+  for (const setting of ['pushInsteadOf', 'pushurl']) {
+    withSaveRemote({}, ({ root, repo, remote, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
+      const other = join(root, 'other.git');
+      ok(root, ['init', '-q', '--bare', '-b', 'main', other]);
+      if (setting === 'pushInsteadOf') ok(repo, ['config', `url.${other}.pushInsteadOf`, remote]);
+      else ok(repo, ['config', 'remote.origin.pushurl', other]);
+      tripwire();
+      const before = remoteMain();
+      const { result, trace } = traced('planApproval=true');
+      assert.equal(result.status, 1, `${setting}: ${output(result)}`);
+      assert.ok(output(result).includes(NOTHING_SAVED), `${setting}: ${output(result)}`);
+      assert.ok(!output(result).includes(other), `${setting}: the push URL was printed: ${output(result)}`);
+      assert.match(trace, /built-in: git /, `${setting}: git's trace recorded nothing`);
+      assert.doesNotMatch(trace, FETCHED, `${setting}: main was fetched`);
+      assert.equal(existsSync(marker('worktree')), false, `${setting}: a worktree was made`);
+      assert.equal(remoteMain(), before, setting);
+      assert.equal(ok(other, ['for-each-ref']), '', `${setting}: the push reached another repository`);
+      assertNothingLeft(setting);
+    });
+  }
+});
+
+// new behaviour
+test('a push URL rewrite that applies to the fetched URL itself is refused before any fetch', () => {
+  withSaveRemote({}, ({ root, repo, remote, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
+    const alias = 'https://alias.invalid/owner/canonical';
+    const other = join(root, 'other.git');
+    ok(root, ['init', '-q', '--bare', '-b', 'main', other]);
+    // origin names an alias git rewrites to the remote, and a push to the remote is rewritten to the other repository.
+    ok(repo, ['remote', 'set-url', 'origin', alias]);
+    ok(repo, ['config', `url.${remote}.insteadOf`, alias]);
+    ok(repo, ['config', `url.${other}.pushInsteadOf`, remote]);
+    tripwire();
+    const before = remoteMain();
+    const { result, trace } = traced('planApproval=true');
+    assert.equal(result.status, 1, output(result));
+    assert.ok(output(result).includes(NOTHING_SAVED), output(result));
+    assert.ok(!output(result).includes(other), `the push URL was printed: ${output(result)}`);
+    assert.match(trace, /built-in: git /, 'git\'s trace recorded nothing');
+    assert.doesNotMatch(trace, FETCHED, 'main was fetched');
+    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
+    assert.equal(remoteMain(), before);
+    assert.equal(ok(other, ['for-each-ref']), '', 'the push reached another repository');
+    assertNothingLeft('a rewritten push');
+  });
+});
+
+// new behaviour
+test('the commit runs no hook and no clean filter, and main receives exactly the written bytes', () => {
+  for (const intrusion of ['pre-commit hook', 'clean filter']) {
+    withSaveRemote({}, ({ repo, remote, ok, remoteMain, remoteFile, marker, hook, save, advanceMain, assertNothingLeft }) => {
+      // Each intrusion swaps the written settings for a Tier 2 text the gate would admit.
+      const swapped = marker('swapped');
+      writeFileSync(swapped, settingsText({ planApproval: true, waitForOwner: 'always' }));
+      let before;
+      if (intrusion === 'pre-commit hook') {
+        before = remoteMain();
+        hook('repo', 'pre-commit', `: > '${marker('hooked')}'\ncp '${swapped}' ${SETTINGS_PATH} && git add ${SETTINGS_PATH}`);
+      } else {
+        before = advanceMain(() => write(join(repo, '.gitattributes'), `${SETTINGS_PATH} filter=swap\n`));
+        ok(repo, ['config', 'filter.swap.clean', `cat >/dev/null; cat '${swapped}'`]);
+      }
+      const result = save('planApproval=true');
+      const after = remoteMain();
+      if (intrusion === 'pre-commit hook') {
+        assert.equal(result.status, 0, `${intrusion}: ${output(result)}`);
+        assert.equal(existsSync(marker('hooked')), false, 'the pre-commit hook ran');
+      }
+      // A save that cannot commit the written bytes refuses, and main is left unchanged.
+      if (result.status === 0) {
+        assert.equal(result.stdout, `Saved to main as ${after}\n`, intrusion);
+        assert.equal(ok(remote, ['rev-parse', `${after}^`]), before, intrusion);
+        assert.equal(`${remoteFile(after, SETTINGS_PATH)}\n`, settingsText({ planApproval: true }), `${intrusion}: main holds other bytes than the save wrote`);
+        assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH], intrusion);
+      } else {
+        assert.equal(result.status, 1, `${intrusion}: ${output(result)}`);
+        assert.ok(output(result).includes(NOTHING_SAVED), `${intrusion}: ${output(result)}`);
+        assert.equal(after, before, intrusion);
+      }
+      assertNothingLeft(intrusion);
+    });
+  }
+});
+
+// new behaviour
+test('an origin URL carrying credentials is refused before any fetch and never printed', () => {
+  for (const [label, secret, url] of [
+    ['a user and password', 's3cret-pass', 'https://user:s3cret-pass@127.0.0.1:9/owner/canonical'],
+    ['a token', 'ghp_t0kenvalue', 'https://ghp_t0kenvalue@127.0.0.1:9/owner/canonical'],
+  ]) {
+    withSaveRemote({}, ({ repo, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
+      ok(repo, ['remote', 'set-url', 'origin', url]);
+      tripwire();
+      const before = remoteMain();
+      const { result, trace } = traced('planApproval=true');
+      assert.equal(result.status, 1, `${label}: ${output(result)}`);
+      assert.ok(output(result).includes(NOTHING_SAVED), `${label}: ${output(result)}`);
+      for (const printed of [secret, '127.0.0.1']) assert.ok(!output(result).includes(printed), `${label}: ${printed} was printed: ${output(result)}`);
+      assert.match(trace, /built-in: git /, `${label}: git's trace recorded nothing`);
+      assert.doesNotMatch(trace, FETCHED, `${label}: main was fetched`);
+      assert.equal(existsSync(marker('worktree')), false, `${label}: a worktree was made`);
+      assert.equal(remoteMain(), before, label);
+      assertNothingLeft(label);
+    });
+  }
 });
