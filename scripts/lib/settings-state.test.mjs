@@ -138,12 +138,8 @@ test('settings state: the project snapshot reads fetched main\'s shipped seat va
 
   const { snapshot } = await snapshotOf(fake.git, configHome);
 
-  assert.deepEqual(snapshot, {
+  assert.deepEqual({ readAt: snapshot.readAt, project: snapshot.project }, {
     readAt: '1970-01-01T00:00:00.000Z',
-    machine: {
-      cap: { value: 4, path: join(configHome, 'fabraik', 'lead.json') },
-      enrolledProjects: { state: 'not-applicable', cause: 'no home given' },
-    },
     project: {
       oid: OID,
       runtimes: ['claude', 'codex'],

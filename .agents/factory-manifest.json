@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "dad367f422fa7d630874e0a0be4d7febd4ec08bcef60ccad04c79643c63fba5b"
+      "sha256": "91ee3b09c184a4072cfea20f4c1e4343e6285c35713d80fec51cd139fd645166"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
