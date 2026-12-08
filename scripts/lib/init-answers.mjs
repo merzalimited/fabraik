@@ -119,7 +119,7 @@ export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   let runtimes;
   if (raw.runtimes === undefined) {
     runtimes = RUNTIMES.filter((name) => detected[name] === true);
-    if (runtimes.length === 0) throw refusal(label, 'runtimes', "is required, because neither claude nor codex was found on this machine's PATH", undefined);
+    if (runtimes.length === 0) throw new Error(`${label}: runtimes: is required, because neither claude nor codex was found on this machine's PATH`);
   } else {
     runtimes = readRuntimes(raw.runtimes, label);
   }
