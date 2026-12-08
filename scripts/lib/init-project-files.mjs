@@ -65,14 +65,13 @@ export function mergeCodexCompaction(text) {
 
 /** @param {{ runtimes: readonly string[], greptile: unknown, herdr: unknown, docSweep: unknown, docsSite?: unknown, crossFamilyReview?: unknown, gemini?: unknown, coordinator?: unknown, waitForOwner?: unknown, planApproval?: unknown }} answers */
 export function starterSettings({ runtimes, greptile, herdr, docSweep, docsSite, crossFamilyReview, gemini, coordinator, waitForOwner, planApproval }) {
-  const reviewed = crossFamilyReview === true && runtimes.length > 1;
   return `${JSON.stringify({
     version: 1, runtimes, seats: {}, greptile, herdr, docSweep,
     ...(docsSite === 'off' ? {} : { docsSite }),
     ...(crossFamilyReview === true ? { crossFamilyReview } : {}),
     planApproval, waitForOwner,
     ...(herdr === true ? { coordinator: { runtime: coordinator } } : {}),
-    ...(gemini === true && reviewed ? { supplementalReviewer: { runtime: 'antigravity' } } : {}),
+    ...(gemini === true && crossFamilyReview === true ? { supplementalReviewer: { runtime: 'antigravity' } } : {}),
   }, null, 2)}\n`;
 }
 
