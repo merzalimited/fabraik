@@ -156,7 +156,7 @@ node "../fabraik-{{TAG}}/scripts/fabraik.mjs" init --target "."
 Init asks the [installation questions](INSTALL-INIT-REFERENCE.md#the-questions) at the terminal. Answer them for this
 project:
 
-- Name the tools you use from Claude, Codex and Gemini. Init suggests the ones it finds on your PATH, and Enter takes them. When you select both Claude and Codex, decide whether to authorize cross-family sharing.
+- Name the tools you use from Claude, Codex and Gemini. Init suggests the ones it finds on your PATH, and Enter takes them where they include Claude or Codex. When you select both Claude and Codex, decide whether to authorize cross-family sharing.
 - Herdr is recommended, and Enter takes yes. Choose when finished work waits for your yes, and whether each plan needs approval.
 - Unless you have connected the repository and chosen that service, leave Greptile off.
 - Choose your real interface type and your existing standards or starter pages.

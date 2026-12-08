@@ -12,8 +12,8 @@
 // of the target as code and invokes none of its hooks (git reads the target's own configuration, as any git command
 // does), and collects every refusal, so one run shows them all; the one exception is a path the ignore rules of the
 // target hide, a document the answers link included, which is judged only where nothing else refused. `state` carries
-// `answers`, the answers with every settings value a held settings file gives taken from it; `settingsText`, that
-// file's bytes, or undefined where none is held; `manualBytes`, the size of the manual the install would leave; `configuredBoard`, what readConfiguredBoard returned;
+// `answers`, the answers with every settings value a held settings file gives taken from it; `settingsBytes`, that
+// file's bytes as the one read every judgement of it and the summary use, or undefined where none is held; `manualBytes`, the size of the manual the install would leave; `configuredBoard`, what readConfiguredBoard returned;
 // `sharedWrites`, the manifest entries of the shared files the target lacks, which renderInstall writes without
 // judging the target again; `hooksPath`, the hooks path in effect, or undefined where none is; and
 // `directDocsGateHeld` and `directDocsHelperHeld`, whether each customer path held a regular file; `manifestHeld`, whether
@@ -87,7 +87,7 @@ import {
   mergePackage, starterBoardConfig, starterBrowserRule, starterDirectDocsGate, starterIgnore, starterPackage, starterSettings,
 } from './init-project-files.mjs';
 import { featureSummary, settingsSummary } from './init-features.mjs';
-import { SETTINGS_PATH, checkContained, isRecord, kindOf, leftOutCause, readSettingsFile, readSettingsHeader, treeSettings } from './runtimes.mjs';
+import { SETTINGS_PATH, checkContained, isRecord, kindOf, leftOutCause, readSettingsHeader, treeSettings } from './runtimes.mjs';
 import { parseSettings } from './seat-settings.mjs';
 
 /** @typedef {Error & { identityTemp?: string, declined?: boolean, incomplete?: boolean, restored?: boolean, refused?: boolean }} InstallError */
@@ -297,12 +297,14 @@ function judgeManifest(target, manifest, blocked, refusals) {
 }
 
 // Step 4. An existing settings file is the record and is never rewritten, so it must agree with the answers that govern
-// installation, on the settings keys the answers give: a key they leave out takes the file's own value (`settledAnswers`).
+// installation, on the settings keys the answers give: a key they leave out takes the file's own value (`settledAnswers`),
+// and a value the answers give is judged against what governs with it. `text` is the file as preflight read it, undefined
+// where none is held, and `unread` the error where it could not be read.
 // Returns whether the target holds a settings file that can be read.
-function judgeSettings(target, answers, installed, blocked, refusals) {
+function judgeSettings(text, unread, answers, installed, blocked, refusals) {
   if (blocked.has(SETTINGS_PATH)) return false;
   try {
-    const text = readSettingsFile(target);
+    if (unread !== undefined) throw unread;
     if (text === undefined) return false;
     const { seats } = parseSettings(text, SETTINGS_PATH);
     const { settings, runtimes, greptile, herdr, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, supplementalReviewer } = readSettingsHeader(text, SETTINGS_PATH);
@@ -327,16 +329,25 @@ function judgeSettings(target, answers, installed, blocked, refusals) {
     if (gives('crossFamilyReview') && crossFamilyReview !== given) {
       refusals.push(`${SETTINGS_PATH}: it ${crossFamilyReview ? 'records' : 'does not record'} the authorization of cross-family review, and the answers ${given ? 'give' : 'do not give'} it. ${way}`);
     }
-    if (gives('docSweep') && docSweep !== answers.docSweep) {
+    // A tracker other than GitHub runs no sweep, so answers that put the cards there turn it off whether or not they give it.
+    if ((gives('docSweep') || answers.board.tracker !== undefined) && docSweep !== answers.docSweep) {
       refusals.push(`${SETTINGS_PATH}: it turns the documentation sweep ${docSweep ? 'on' : 'off'}, and the answers turn it ${answers.docSweep ? 'on' : 'off'}. ${way}`);
     }
     if (gives('docsSite') && docsSite !== answers.docsSite) {
       refusals.push(`${SETTINGS_PATH}: it turns the docs site ${docsSite}, and the answers turn it ${answers.docsSite}. ${way}`);
     }
-    // Whether the settings the answers would write name the Antigravity reviewer: only with both runtimes and cross-family review.
+    // Whether the settings would name the Antigravity reviewer: only with both runtimes and cross-family review, each the
+    // answers' where they give it and the file's where they leave it out.
     const holdsReviewer = supplementalReviewer?.runtime === 'antigravity';
-    if (gives('gemini') && holdsReviewer !== (answers.gemini && answers.runtimes.length > 1 && given)) differs('gemini', holdsReviewer, answers.gemini);
-    if (gives('coordinator') && coordinator.runtime !== answers.coordinator) {
+    const effectiveRuntimes = gives('runtimes') ? answers.runtimes : runtimes;
+    const effectiveCross = gives('crossFamilyReview') ? given : crossFamilyReview;
+    const wantsReviewer = answers.gemini && effectiveRuntimes.length > 1 && effectiveCross;
+    if (gives('gemini') && holdsReviewer !== wantsReviewer) differs('gemini', holdsReviewer, wantsReviewer);
+    // A coordinator runs only with Herdr, which the file turns off where the answers leave herdr out.
+    const effectiveHerdr = gives('herdr') ? answers.herdr : herdr;
+    if (gives('coordinator') && !effectiveHerdr) {
+      refusals.push(`${SETTINGS_PATH}: it turns the Herdr add-on off, and the answers give the coordinator ${JSON.stringify(answers.coordinator)}, which runs only with Herdr. ${way}`);
+    } else if (gives('coordinator') && coordinator.runtime !== answers.coordinator) {
       differs('coordinator', coordinator.runtime, answers.coordinator, settings.coordinator === undefined ? 'unset' : undefined);
     }
     if (gives('waitForOwner') && waitForOwner !== answers.waitForOwner) {
@@ -350,16 +361,6 @@ function judgeSettings(target, answers, installed, blocked, refusals) {
   } catch (error) {
     refusals.push(`${/** @type {Error} */ (error).message}. Nothing was written. Put the settings file right, or move it aside, and run again.`);
     return false;
-  }
-}
-
-// The text of a held settings file, where the path is contained and a regular file; blockedPaths and judgeSettings
-// refuse the other forms, so nothing is read for them here.
-function heldSettings(target) {
-  try {
-    return readSettingsFile(target);
-  } catch {
-    return undefined;
   }
 }
 
@@ -390,15 +391,16 @@ function sharedRefusal({ path, expected, actual }, answers) {
   return `${found} Move the content of that file into AGENTS.md, remove the file and run again. ${why}`;
 }
 
-// Step 5. A target with no readable settings file is judged by the settings this install would write for the answers.
+// Step 5. A target is judged by `settingsText`, the held settings file preflight read, or, with no readable one, by the
+// settings this install would write for the answers.
 // `seatDefaults` is what the manifest of the target records, so a seat the customer overrode and rendered is judged
 // as the installed manifest check judges it: the record is a witness the hash of the entry checks, never trusted.
 // Returns the entries of the shared files to write.
-function judgeSharedPaths(target, manifest, answers, hasSettings, seatDefaults, blocked, refusals) {
+function judgeSharedPaths(target, manifest, answers, settingsText, seatDefaults, blocked, refusals) {
   const entries = sharedEntries(manifest);
   let differences;
   try {
-    differences = verifyManifest(target, { canonical: manifest.canonical, entries, seatDefaults }, hasSettings ? undefined : starterSettings(answers)).filter(({ path }) => !blocked.has(path));
+    differences = verifyManifest(target, { canonical: manifest.canonical, entries, seatDefaults }, settingsText ?? starterSettings(answers)).filter(({ path }) => !blocked.has(path));
   } catch (error) {
     refusals.push(`The shared files of the repository could not be checked, so nothing was written: ${/** @type {Error} */ (error).message}`);
     return [];
@@ -598,12 +600,21 @@ function judgeUntracked(target, env, linked, refusals) {
 
 export function preflight({ source, manifest, target, answers: asked, env = process.env, read = diskReader(source) }) {
   const refusals = [];
-  const settingsText = heldSettings(target);
+  // Read once: every judgement of the held file, the summary and the later binding use these bytes. blockedPaths refuses
+  // a path that holds no regular file, so nothing is judged for one here.
+  let settingsBytes;
+  let settingsUnread;
+  try {
+    settingsBytes = capture(target, SETTINGS_PATH)?.data;
+  } catch (error) {
+    settingsUnread = error;
+  }
+  const settingsText = settingsBytes?.toString('utf8');
   const answers = settledAnswers(asked, settingsText);
   const blocked = blockedPaths(target, manifest, answers, refusals);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
-  const hasSettings = judgeSettings(target, asked, installed, blocked, refusals);
-  const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings, seatDefaults, blocked, refusals);
+  const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);
+  const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings ? settingsText : undefined, seatDefaults, blocked, refusals);
   const manualBytes = judgeManual(read, target, answers, sharedWrites, blocked, refusals);
   const configuredBoard = judgeCustomerFiles(read, target, answers, blocked, refusals);
   judgePackage(read, target, answers, blocked, refusals);
@@ -623,7 +634,7 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   }
   const hooksPath = judgeHooksPath(target, env, refusals);
   const state = {
-    answers, settingsText, manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
+    answers, settingsBytes, manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
     directDocsGateHeld: !blocked.has(DIRECT_DOCS_GATE) && holdsFile(target, DIRECT_DOCS_GATE),
     directDocsHelperHeld: !blocked.has(DIRECT_DOCS_HELPER) && holdsFile(target, DIRECT_DOCS_HELPER),
   };
@@ -651,8 +662,22 @@ function packageNotice({ key, value, expected }, manifest, answers) {
 const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
 const SETTINGS_MOVED_REFUSAL = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
 
-// Whether the settings file no longer holds what the summary showed: nothing on a fresh plan, `state.settingsText` on a held one.
-const settingsMoved = (target, state) => textAt(target, SETTINGS_PATH) !== state.settingsText;
+// The bytes at the settings path now: undefined where nothing stands there, and null where it is not a regular file in
+// contained folders, or cannot be read.
+function settingsAt(target) {
+  try {
+    return capture(target, SETTINGS_PATH)?.data;
+  } catch {
+    return null;
+  }
+}
+
+// Whether the settings path no longer holds what the summary showed: nothing on a fresh plan, `state.settingsBytes` on a
+// held one. Anything but a regular file in contained folders counts as moved.
+const settingsMoved = (target, state) => {
+  const now = settingsAt(target);
+  return now === null || (now === undefined ? state.settingsBytes !== undefined : state.settingsBytes?.equals(now) !== true);
+};
 
 const OWN_FILE = 'kept, it is your own file.';
 const MANUAL_NOTICE = 'kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.';
@@ -685,7 +710,7 @@ export function renderInstall({ source, manifest, target, answers, board, state,
   if (!state.manifestHeld) writes.push({ path: MANIFEST_PATH, data: `${JSON.stringify({ canonical: manifest.canonical, ...(release === undefined ? {} : { release }), entries: manifest.entries }, null, 2)}\n` });
   // The settings file must still be what the summary showed: absent on a fresh plan, the held bytes otherwise.
   if (settingsMoved(target, state)) throw Object.assign(new Error(SETTINGS_MOVED_REFUSAL), { refused: true });
-  if (state.settingsText === undefined) writes.push({ path: SETTINGS_PATH, data: starterSettings(answers) });
+  if (state.settingsBytes === undefined) writes.push({ path: SETTINGS_PATH, data: starterSettings(answers) });
   for (const path of CARRIED_PATHS) {
     if (absent(path)) writes.push({ path, data: read(path) });
   }
@@ -755,9 +780,9 @@ export async function applyInstall({ target, manifest, writes, state, env = proc
     if (refusals.length > 0) throw new Error(`${HOOKS_KEY} could not be read again before it was set`);
   };
   // What the owner confirmed: the settings this install writes, or else the held bytes.
+  const confirmed = Buffer.from(writes.find(({ path }) => path === SETTINGS_PATH)?.data ?? /** @type {Buffer} */ (state.settingsBytes));
   const recheckSettings = () => {
-    const confirmed = writes.find(({ path }) => path === SETTINGS_PATH)?.data ?? state.settingsText;
-    if (capture(target, SETTINGS_PATH)?.data.toString('utf8') !== confirmed) throw new Error(SETTINGS_MOVED);
+    if (capture(target, SETTINGS_PATH)?.data.equals(confirmed) !== true) throw new Error(SETTINGS_MOVED);
   };
   let result;
   try {
@@ -1052,7 +1077,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   }
 
   // The settings are shown, and confirmed, before any board is created or any file is written.
-  settingsSummary({ text: state.settingsText ?? starterSettings(answers), held: state.settingsText !== undefined, gemini: answers.gemini }).forEach((line) => log(line));
+  settingsSummary({ text: state.settingsBytes?.toString('utf8') ?? starterSettings(answers), held: state.settingsBytes !== undefined, gemini: answers.gemini }).forEach((line) => log(line));
   if (yes) {
     log('Confirmed by --yes.');
   } else if (ask === undefined) {
@@ -1120,6 +1145,8 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
       if (change !== undefined) {
         throw Object.assign(new Error(`${MANIFEST_PATH}: the installed manifest ${change}, so nothing was written and this was not reported as already installed. Run again.`), { refused: true });
       }
+      // No activation binds the settings on this route, so they are compared here, last.
+      if (settingsMoved(target, state)) throw Object.assign(new Error(SETTINGS_MOVED_REFUSAL), { refused: true });
     }
   } catch (error) {
     const { incomplete, restored, refused } = /** @type {InstallError} */ (error);

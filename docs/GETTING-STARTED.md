@@ -138,7 +138,7 @@ For a private release, you can also use the matching [private documentation addr
 
    | Question | Your answer |
    |---|---|
-   | Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity) | The ones you use from `claude`, `codex` and `gemini`, separated by commas. Enter takes the ones init found on your PATH |
+   | Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity) | The ones you use from `claude`, `codex` and `gemini`, separated by commas. Enter takes the ones init found on your PATH where they include Claude or Codex |
    | Authorize cross-family review? Init asks it only with both Claude and Codex | After you read what the question says is shared, `yes` or `no` |
    | Use Herdr? | Unless you run this repository's work in Herdr, `no`. A yes adds a question for the coordinator's runtime, where Enter takes the default |
    | When should finished work wait for your yes? | Enter for `on-screen` |

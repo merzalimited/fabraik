@@ -38,7 +38,7 @@ import { runMove } from './lib/fabraik-move.mjs';
 import { runHerdr } from './lib/fabraik-herdr.mjs';
 import { askAtTerminal, confirmAtTerminal, parseAnswers, validateBoard } from './lib/init-answers.mjs';
 import { installedTools } from './lib/init-paths.mjs';
-import { checkContained, isRecord, kindOf, refusal } from './lib/runtimes.mjs';
+import { SETTINGS_PATH, checkContained, isRecord, kindOf, readSettingsFile, readSettingsHeader, refusal } from './lib/runtimes.mjs';
 import { MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './lib/fabraik-release.mjs';
 
@@ -85,8 +85,23 @@ function readAnswersText(path) {
   }
 }
 
-function readAnswersFile(path) {
-  return parseAnswers(readAnswersText(path), path, installedTools(process.env));
+// The tools an init answers file is judged by: this machine's PATH, with the runtimes a held settings file names in place
+// of the claude and codex the PATH shows, so a file that leaves runtimes out is judged by the runtimes that govern. A
+// settings file that cannot be read leaves the PATH to judge, and init refuses that file itself.
+function answersTools(target) {
+  const tools = installedTools(process.env);
+  try {
+    const text = readSettingsFile(target);
+    if (text === undefined) return tools;
+    const { runtimes } = readSettingsHeader(text, SETTINGS_PATH);
+    return { ...tools, claude: runtimes.includes('claude'), codex: runtimes.includes('codex') };
+  } catch {
+    return tools;
+  }
+}
+
+function readAnswersFile(path, target) {
+  return parseAnswers(readAnswersText(path), path, answersTools(target));
 }
 
 // The board a move-cards run is answered with: a file of one `board` object that names no tracker, because the command
@@ -184,10 +199,11 @@ if (!options || (options.command === 'init' && options.answers === undefined && 
   process.exitCode = await runCheck({ target: options.target ?? process.cwd(), from: options.from, exec: ghExec, log: report });
 } else {
   const { answers } = options;
+  const target = options.target ?? process.cwd();
   process.exitCode = await runInit({
     source: distribution,
-    target: options.target ?? process.cwd(),
-    readAnswers: answers === undefined ? () => askAtTerminal({ input: process.stdin, output: process.stdout }) : async () => readAnswersFile(answers),
+    target,
+    readAnswers: answers === undefined ? () => askAtTerminal({ input: process.stdin, output: process.stdout }) : async () => readAnswersFile(answers, target),
     exec: ghExec,
     log: console.log,
     env: process.env,

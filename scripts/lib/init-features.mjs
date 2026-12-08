@@ -11,6 +11,7 @@
 // a settings file is already held, which the install keeps as it is; `gemini` is whether Gemini was chosen, which decides
 // whether the lines say that no Gemini review is recorded.
 
+import { COORDINATOR_DISCLOSURE, CROSS_FAMILY_DISCLOSURE, GEMINI_REVIEW_DISCLOSURE } from './init-answers.mjs';
 import { SETTINGS_KEYS, SETTINGS_PATH, readSettingsHeader } from './runtimes.mjs';
 
 const HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
@@ -91,8 +92,8 @@ const on = (value) => (value ? 'on' : 'off');
 const shown = (object) => Object.entries(object).map(([key, value]) => `${key} ${value}`).join(', ');
 
 /**
- * The heading, then one line per setting the install records, in the order of the settings file, with the disclosure after
- * an Antigravity reviewer.
+ * The heading, then one line per setting the install records, the coordinator as readSettingsHeader resolves it, with the
+ * disclosure the terminal questions give after cross-family review, an Antigravity reviewer and an Antigravity coordinator.
  * @param {{ text: string, held: boolean, gemini: boolean }} input
  * @returns {string[]}
  */
@@ -102,14 +103,18 @@ export function settingsSummary({ text, held, gemini }) {
   const lines = [held ? `Settings in ${SETTINGS_PATH}, which this install keeps as it is and the answers agree with:` : `Settings this install writes to ${SETTINGS_PATH}:`,
     `- runtimes: ${runtimes.join(' and ')}`,
     `- crossFamilyReview: ${on(crossFamilyReview)}`];
+  if (crossFamilyReview) lines.push(`  ${CROSS_FAMILY_DISCLOSURE}`);
   if (reviewer) {
     lines.push(`- supplementalReviewer: ${shown(reviewer)}`);
-    if (reviewer.runtime === 'antigravity') lines.push("  Each cross-family review also sends the code it reads, the diff, the plan, and the card with its comments to Google's Antigravity, for a supplemental review.");
+    if (reviewer.runtime === 'antigravity') lines.push(`  ${GEMINI_REVIEW_DISCLOSURE}`);
   } else {
     lines.push(gemini ? "- supplementalReviewer: off. Gemini reviews only where Claude and Codex check each other's work." : '- supplementalReviewer: off');
   }
   lines.push(`- greptile: ${on(greptile)}`, `- docSweep: ${on(docSweep)}`, `- herdr: ${on(herdr)}`);
-  if (herdr) lines.push(`- coordinator: ${shown(settings.coordinator ?? coordinator)}`);
+  if (herdr) {
+    lines.push(`- coordinator: ${shown(coordinator)}`);
+    if (coordinator.runtime === 'antigravity') lines.push(`  ${COORDINATOR_DISCLOSURE}`);
+  }
   lines.push(`- docsSite: ${docsSite}`, `- waitForOwner: ${waitForOwner}`, `- planApproval: ${on(settings.planApproval === true)}`);
   return lines;
 }

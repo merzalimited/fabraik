@@ -179,8 +179,11 @@ export function parseAnswers(text, label, detected) {
 export const DIRECT_DOCS_DISCLOSURE = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
 
 export const YES_NO = new Map([['yes', true], ['no', false]]);
-const CROSS_FAMILY_BODY = 'With both runtimes, a review the workflow\'s tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime\'s provider, so your Claude Code and your Codex subscriptions each receive them. Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows.';
-const GEMINI_CROSS_NOTE = ' You chose Gemini too, so each such review also sends them to Google\'s Antigravity for a supplemental review.';
+// The disclosures the terminal questions give, which the settings summary repeats under each value it shows.
+export const CROSS_FAMILY_DISCLOSURE = 'With both runtimes, a review the workflow\'s tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime\'s provider, so your Claude Code and your Codex subscriptions each receive them.';
+export const GEMINI_REVIEW_DISCLOSURE = 'A review Gemini runs sends the same materials to Google\'s Antigravity.';
+export const COORDINATOR_DISCLOSURE = 'antigravity runs it in Google\'s Antigravity, which then receives the coordinator\'s conversation.';
+const CROSS_FAMILY_BODY = `${CROSS_FAMILY_DISCLOSURE} Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows.`;
 const GEMINI_LINE = 'Gemini reviews only where Claude and Codex check each other\'s work, so this install records no Gemini review; Gemini stays available to run the Herdr coordinator.';
 const WHO_LINE = 'Who does each job: the recommended setup gives each job its own seat, a role whose model and effort the workflow ships and retunes with each release. Planning and reviewing run on the strongest models, building on a model sized to the work, and exploring and testing on a fast one. Where Claude and Codex are both present, reviews go to the other family. You can change who does each job later in Settings.';
 const HERDR_QUESTION = 'Herdr is highly recommended: it gives you a coordinator that picks up Ready cards and runs several jobs side by side, and a queue panel showing what needs you, what is running and what is next.';
@@ -219,17 +222,19 @@ async function askTeamKey(ask) {
   }
 }
 
-// Question 1: the tools the owner has. The tools found on PATH are only suggested, and an empty reply takes them.
+// Question 1: the tools the owner has. The tools found on PATH are only suggested, and an empty reply takes them where
+// they name a runtime the workflow runs on.
 async function askTools(ask, detected) {
   const suggested = TOOLS.filter((name) => detected[name] === true);
+  const offered = suggested.some((name) => RUNTIMES.includes(name));
   const names = suggested.length > 0 ? suggested.join(', ') : 'nothing found';
   const antigravity = detected.antigravityOnly === true ? " Antigravity is on this machine's PATH only as antigravity, and the Gemini routes run agy, so gemini is not suggested; type it once agy is on PATH." : '';
   const windows = process.platform === 'win32' ? " On Windows, Gemini does no reviews, because Antigravity's terminal sandboxing cannot be verified there." : '';
-  const question = `Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity): type the ones you use from claude, codex and gemini, separated by commas. Gemini runs through the agy command. On this machine's PATH: ${names}; that only suggests.${antigravity}${windows}${suggested.length > 0 ? ` (Enter for ${names})` : ''}`;
+  const question = `Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity): type the ones you use from claude, codex and gemini, separated by commas. Gemini runs through the agy command. On this machine's PATH: ${names}; that only suggests.${antigravity}${windows}${offered ? ` (Enter for ${names})` : ''}`;
   let prefix = '';
   for (;;) {
     const reply = (await ask(`${prefix}${question}`)).trim();
-    const chosen = reply === '' ? suggested : reply.split(',').map((name) => name.trim());
+    const chosen = reply === '' ? (offered ? suggested : []) : reply.split(',').map((name) => name.trim());
     const unknown = chosen.find((name) => !TOOLS.includes(name.toLowerCase()));
     if (unknown !== undefined) {
       prefix = `"${unknown}" is not one of claude, codex and gemini, so the reply was not taken. `;
@@ -246,7 +251,7 @@ async function askTools(ask, detected) {
 export async function askAnswers(ask, detected = NOTHING_DETECTED) {
   const { runtimes, gemini } = await askTools(ask, detected);
   const crossFamilyReview = runtimes.length === RUNTIMES.length
-    ? await askChoice(ask, `${CROSS_FAMILY_BODY}${gemini ? GEMINI_CROSS_NOTE : ''} Authorize cross-family review? (yes/no, Enter for yes)`, YES_NO, true)
+    ? await askChoice(ask, `${CROSS_FAMILY_BODY}${gemini ? ` ${GEMINI_REVIEW_DISCLOSURE}` : ''} Authorize cross-family review? (yes/no, Enter for yes)`, YES_NO, true)
     : undefined;
   const geminiLine = gemini && crossFamilyReview !== true ? `${GEMINI_LINE}\n` : '';
   const herdrOnPath = detected.herdr === true ? "Herdr is on this machine's PATH." : "Herdr is not on this machine's PATH; each machine installs it through the herdr-setup skill.";
@@ -255,7 +260,7 @@ export async function askAnswers(ask, detected = NOTHING_DETECTED) {
   if (herdr) {
     const coordinators = gemini ? [...runtimes, 'antigravity'] : runtimes;
     const fallback = runtimes.includes('claude') ? 'claude' : 'codex';
-    const antigravity = gemini ? " antigravity runs it in Google's Antigravity, which then receives the coordinator's conversation." : '';
+    const antigravity = gemini ? ` ${COORDINATOR_DISCLOSURE}` : '';
     coordinator = await askChoice(ask, `Which runtime should run the Herdr coordinator?${antigravity} (${coordinators.join('/')}, Enter for ${fallback})`, new Map(coordinators.map((name) => [name, name])), fallback);
   }
   const waitForOwner = await askChoice(ask, WAIT_QUESTION, WAIT_CHOICES, 'on-screen');

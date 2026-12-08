@@ -12,7 +12,8 @@
 // - `manifest` is { entries, seatDefaults? }, the verified entries every staged file of an entry's path must agree with.
 // - `plannedManifestBytes` is the installed manifest the activation must leave.
 // - `hooksPath`, where given, is called just before core.hooksPath is set to .githooks and throws if that may not be.
-// - `recheck`, where given, is called before the final check and throws if the plan no longer holds.
+// - `recheck`, where given, is called before the final check and again as the last step before success, and throws if
+//   the plan no longer holds.
 // - `indexEntries` are the manifest file entries, and the customer gate, whose index modes are recorded where the
 //   checkout takes no mode from the disk; `priorRows` are their rows as indexRows read them when the plan was made.
 // It resolves to { done: true }, { done: true, problem } where only removing the activation folder failed after every
@@ -288,6 +289,8 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
     // A signal is delivered to its listener only once the event loop turns, so the run yields here to receive it.
     await new Promise(setImmediate);
     if (signal !== undefined) throw new Error(`interrupted by ${signal}`);
+    // Again, since the final check read the tree after the first call: a change made meanwhile keeps every fingerprint.
+    recheck?.();
   } catch (caught) {
     const cause = /** @type {Error} */ (caught).message;
     if (folder === undefined) return { restored: true, cause, touched: false };
