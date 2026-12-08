@@ -563,8 +563,13 @@ killed run leaves no partial file in the work tree.
 
 The command then commits whichever of the three files `HEAD` does not already track, with the message
 `Lock Fabraik Home to <tag>`. The commit is a pathspec commit: the three paths only, so any other staged change stays
-staged and out of the commit. It uses the repository's own Git identity, which the command checks before it writes
-anything. It does not run the repository's hooks. Without an identity, the command refuses with
+staged and out of the commit. Git commits each of those paths as the work tree holds it, the bytes the command judged,
+so a staged version of one of them is replaced by its work-tree copy. It uses the repository's own Git identity, which
+the command checks before it writes anything, and only where a commit is needed: a Home whose three files `HEAD`
+already tracks needs none, so a fresh clone can rebuild its cache without one. For the commit, Git's hooks folder is
+pointed at an empty folder, so no hook file in the repository's hooks folder runs. A hook configured with
+`hook.<name>.command` in Git's configuration still runs, as it does for any commit in that repository. Without an
+identity where a commit is needed, the command refuses with
 `no Git identity for the Home commit; set user.name and user.email in the Home repository`.
 
 ### The cache
@@ -580,11 +585,14 @@ a hyphen, as `sha256-<64 hex digits>`. The folder holds exactly the release's fi
 | Other | `$XDG_CACHE_HOME`, or `~/.cache` where it is unset |
 
 A base that is not an absolute path is refused, and so is a Windows machine with no `LOCALAPPDATA`. A link or file at
-`fabraik` or `fabraik/releases`, a Windows junction included, is refused. The base itself is the user's own folder.
+`fabraik` or `fabraik/releases`, a Windows junction included, is refused, naming the path to replace with a real folder.
+Remove nothing through a link there: a removal acts on the folder the link points to. The base itself is the user's
+own folder.
 
 The folder is built beside its final name, verified, and then renamed into place, so it never appears half built. A
 folder already there that verifies is reused. One that does not verify refuses the run with its first difference and
-tells you to make it writable, remove it and run again.
+tells you to make it writable, remove it and run again. On macOS, Linux and other POSIX systems an empty folder at the
+final name is replaced by the built one, since it holds nothing.
 
 On macOS, Linux and other POSIX systems, a file is mode `0444`, or `0555` where its manifest entry is executable, and
 every folder, the top one included, is `0555`. On Windows a file is read-only. Two limits apply on Windows: a folder
@@ -601,14 +609,20 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
 - The Home holds `.agents/factory-manifest.json`.
 - The lock is invalid, differs from the attested release, or names another tag. The message for the last reads
   `the Home is locked to <tag>; init does not change a Home's lock`.
+- A file `HEAD` tracks is missing from the work tree:
+  `<path> is tracked at HEAD but missing; restore it from Git history`.
+- The lock differs from the lock committed at `HEAD`:
+  `lock differs from the lock committed at HEAD; restore .agents/fabraik-lock.json from Git history`.
 - The project list or the settings file is a link, is not a regular file, or does not parse.
-- There is no Git identity.
-- The release cannot be proven, or its cache cannot be published.
+- A commit is needed and there is no Git identity.
+- The release cannot be proven, its cache cannot be published, or the staging folder cannot be made in the git folder.
 
 The command is safe to run again, and a rerun adopts whatever an interrupted run left:
 
-- Files already present are judged and kept, never rewritten. A lock must match the release, so a rerun after a
-  partial run completes it.
+- Files already present, including one another run publishes while this one runs, are judged and kept, never
+  rewritten, before anything is committed. A file edited by hand after that judgement and before the commit is
+  committed as it stands, a known limit; check judges the lock afterwards. A lock must match the release, so a rerun
+  after a partial run completes it.
 - Files written but not committed are committed.
 - A cache folder that is missing is rebuilt, and the run exits 0.
 
@@ -628,6 +642,9 @@ Exit 4 has three causes, each with a message that ends in a rerun or removal ste
 - A file was written and a later one failed: `init --home: incomplete: <files> written but the Home is not set up (<cause>); run fabraik init --home <tag> again`.
 - The files are written but the commit failed: `init --home: incomplete: the Home files are written but not committed (<cause>); run fabraik init --home <tag> again`.
 - The staging folder could not be removed: `init --home: incomplete: the staging folder <folder> could not be removed (<cause>); remove it`.
+
+When the staging folder cannot be removed after a refusal or another failure, its line follows that failure's line and
+the run exits 4.
 
 ### Check a Home
 

@@ -78,7 +78,10 @@ observation. The report goes to standard output, and only a usage error goes to 
 A repository that holds a lock, `fabraik-lock.json` in its `.agents` folder, is a Home, set up by
 [`init --home`](INSTALL-INIT-REFERENCE.md#set-up-a-home). It holds no vendor tree, so check judges only its lock and
 its cache, each against the release the lock names, which check proves as it does for an installed workflow. It makes no
-GitHub writes. `--from` is a usage error here, exit 2: the lock names the release.
+GitHub writes. `--from` is a usage error here, exit 2: the lock names the release. Check also reads the lock committed
+at `HEAD` through Git, leaving out the repository variables it inherits, and requires the lock in the work tree to name
+the same release field by field, so it judges the lock a clone of the Home receives. Line endings a checkout converts
+are no difference.
 
 A target that holds both a lock and `.agents/factory-manifest.json` exits 1 with
 `check refused: target holds both a Home lock and an installed manifest; keep only one of them`.
@@ -87,15 +90,21 @@ A target that holds both a lock and `.agents/factory-manifest.json` exits 1 with
 |---|---|
 | `lock: healthy; <tag> <digest>, attested commit <commit>` | 0 if the cache is also healthy |
 | `lock: refused (<cause>); restore .agents/fabraik-lock.json from Git history`, then `cache: not judged, because the lock was refused` | 1 |
+| `lock: refused (lock is not committed at HEAD); run fabraik init --home <tag> to commit it`, then `cache: not judged, because the lock was refused` | 1 |
 | `lock: unavailable (<cause>); sign in to gh and restore read access, then check again`, then `cache: not judged, because the release could not be verified` | 4 |
+| `lock: unavailable (<cause>); make the Home repository readable to Git, then check again`, then `cache: not judged, because the committed lock could not be read` | 4 |
 | `cache: healthy; <folder> verified, <n> files read-only` | 0 if the lock is also healthy |
-| `cache: <path> <cause>; remove the folder after making it writable, then run fabraik init --home <tag>`, one line for each difference | 1 |
+| `cache: "<path>" <cause>; remove the folder after making it writable, then run fabraik init --home <tag>`, one line for each difference | 1 |
+| `cache: "<folder>" is a symlink, not a folder; replace it with a real folder, removing nothing through it, then run fabraik init --home <tag>` | 1 |
 | `cache: absent at <folder>; run fabraik init --home <tag> to rebuild it` | 1 |
 | `cache: unavailable (<cause>); put the cache location right and check again`, where the platform gives no cache location | 4 |
 
 The cache is judged against the attested release, so a changed file, an extra or missing entry or a writable file or
-folder is a finding. Changed content is listed before a mode difference, which only catches accidents. A link at
-`fabraik` or `fabraik/releases` in the cache base is refused with the same remedy. Windows folders cannot be made
+folder is a finding. Changed content is listed before a mode difference, which only catches accidents. A link or file
+at `fabraik` or `fabraik/releases` in the cache base is refused with its own line, which names it: replace it with a
+real folder and remove nothing through it, since a removal acts on the folder a link points to. A file or folder check
+cannot read is a finding with its cause. Where `.agents` is not a folder, check treats the target as an installed
+workflow. Windows folders cannot be made
 read-only and Windows keeps no executable bit, so neither is judged there.
 
 ## Next steps
