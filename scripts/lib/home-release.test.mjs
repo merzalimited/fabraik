@@ -775,13 +775,13 @@ test('home check: a Home whose current branch is only in packed-refs and names a
 
 test('unbornHead with a symbolic HEAD and an empty listing is unborn only where the check its ref format names finds no branch', () => {
   const folder = mkdtempSync(join(tmpdir(), 'fabraik-unborn-head-'));
-  const answers = (format, path = '.git/refs/heads/main\n', symbolic = Buffer.from('refs/heads/main\n'), exists = 2, packed = join(folder, 'no-packed-refs')) => (args) => {
+  const answers = (format, path = '.git/refs/heads/main\n', symbolic = Buffer.from('refs/heads/main\n'), exists = 2, packed = join(folder, 'no-packed-refs'), listing = '') => (args) => {
     const done = (stdout, status = 0) => ({ status, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
     if (args[0] === 'symbolic-ref') return { status: 0, stdout: symbolic, stderr: Buffer.alloc(0) };
-    if (args[0] === 'for-each-ref') return done('');
+    if (args[0] === 'for-each-ref') return done(listing);
     if (args[0] === 'rev-parse' && args[1] === '--show-ref-format') return format;
     if (args[0] === 'show-ref' && args[1] === '--exists' && args[2] === 'refs/heads/main') return done('', exists);
-    if (args[0] === 'rev-parse' && args[1] === '--git-path' && args[2] === 'packed-refs') return done(`${packed}\n`);
+    if (args[0] === 'rev-parse' && args[1] === '--git-path' && args[2] === 'packed-refs') return packed === 'fail' ? done('', 1) : done(`${packed}\n`);
     if (args[0] === 'rev-parse' && args[1] === '--git-path') return done(path);
     throw new Error(`unexpected git call: ${args.join(' ')}`);
   };
@@ -808,6 +808,11 @@ test('unbornHead with a symbolic HEAD and an empty listing is unborn only where 
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), true, 'a packed-refs file naming only another branch');
     writeFileSync(packed, `${commit} refs/heads/main\n`);
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), false, 'a packed branch the listing omits');
+    const folderPath = join(folder, 'packed-folder');
+    mkdirSync(folderPath);
+    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, folderPath)), false, 'a packed-refs path Git cannot read as a file');
+    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, 'fail')), false, 'a failed packed-refs path read');
+    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, undefined, 'refs/heads/main/x\n')), false, 'a listing naming a ref below the branch');
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
