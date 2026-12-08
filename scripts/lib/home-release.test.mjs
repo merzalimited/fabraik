@@ -82,10 +82,11 @@ function makeWritable(root) {
   for (const name of readdirSync(root)) makeWritable(join(root, name));
 }
 
-// A Home: a git work tree holding `lock` (unless null), and the cache the release's files make, read-only, unless
-// `cache` is false. The cache sits where the platform keeps it, under the scratch folder.
-/** @param {import('node:test').TestContext} t @param {{ lock?: string | null, cache?: boolean }} [options] */
-function home(t, { lock = lockText(), cache = true } = {}) {
+// A Home: a git work tree holding `lock` (unless null) with `committed` (by default the same bytes, unless null) committed
+// at HEAD, and the cache the release's files make, read-only, unless `cache` is false. The cache sits where the platform
+// keeps it, under the scratch folder.
+/** @param {import('node:test').TestContext} t @param {{ lock?: string | null, committed?: string | null, cache?: boolean }} [options] */
+function home(t, { lock = lockText(), committed = lock, cache = true } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-home-check-'));
   t.after(() => {
     makeWritable(join(base, 'cache'));
@@ -97,8 +98,17 @@ function home(t, { lock = lockText(), cache = true } = {}) {
   mkdirSync(user);
   const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env: gitEnvironment() });
   assert.equal(init.status, 0, init.stderr);
-  if (lock !== null) {
+  if (committed !== null) {
     mkdirSync(join(target, '.agents'));
+    writeFileSync(join(target, LOCK), committed);
+    const hooks = `core.hooksPath=${join(base, 'no-hooks')}`;
+    for (const args of [['add', LOCK], ['-c', 'user.name=Home', '-c', 'user.email=home@example.invalid', '-c', 'commit.gpgSign=false', '-c', hooks, 'commit', '--quiet', '-m', 'lock']]) {
+      const step = spawnSync('git', ['-C', target, ...args], { encoding: 'utf8', env: gitEnvironment() });
+      assert.equal(step.status, 0, step.stderr);
+    }
+  }
+  if (lock !== null) {
+    mkdirSync(join(target, '.agents'), { recursive: true });
     writeFileSync(join(target, LOCK), lock);
   }
   const posix = process.platform !== 'win32';
@@ -170,6 +180,10 @@ test('home check: a corrupt or edited lock is refused with its cause and exits 1
     { what: '4097 bytes', make: (st) => home(st, { lock: `${lockText()}${' '.repeat(4097 - Buffer.byteLength(lockText()))}` }), says: /4096/ },
     { what: 'a lock that is a link', make: link, says: /link|regular file/i },
     { what: 'a valid digest edited to another', make: (st) => home(st, { lock: lockText({ digest: `"${OTHER_DIGEST}"` }) }), says: new RegExp(`lock digest differs from the canonical release \\(${OTHER_DIGEST}, release ${DIGEST}\\)`) },
+    {
+      what: 'a valid lock edited away from the one committed at HEAD', says: /\(lock differs from the lock committed at HEAD\)/,
+      make: (st) => home(st, { committed: lockText({ tag: '"v1.3.0"', id: '40', assetId: '400', digest: `"${OTHER_DIGEST}"` }) }),
+    },
   ];
   for (const { what, make, says } of cases) {
     await t.test(what, async (st) => {
@@ -191,20 +205,28 @@ test('home check: a corrupt or edited cache file is refused with its cause and e
   const docs = 'docs/home-fixture.md';
   const cases = [
     {
-      what: 'bytes edited', says: /^cache: .*docs\/home-fixture\.md bytes differ from the release; /,
+      what: 'bytes edited', says: /^cache: "docs\/home-fixture\.md" bytes differ from the release; /,
       change: (fx) => fx.edit(() => { chmodSync(join(fx.folder, docs), 0o644); writeFileSync(join(fx.folder, docs), '# Home fixture, edited\n'); chmodSync(join(fx.folder, docs), 0o444); }),
     },
-    { what: 'a file missing', says: /^cache: .*docs\/home-fixture\.md missing; /, change: (fx) => fx.edit(() => rmSync(join(fx.folder, docs))) },
+    { what: 'a file missing', says: /^cache: "docs\/home-fixture\.md" missing; /, change: (fx) => fx.edit(() => rmSync(join(fx.folder, docs))) },
     {
-      what: 'an extra file', says: /^cache: .*extra\.txt not in the release; /,
+      what: 'an extra file', says: /^cache: "extra\.txt" not in the release; /,
       change: (fx) => fx.edit(() => { writeFileSync(join(fx.folder, 'extra.txt'), 'not in the release\n'); chmodSync(join(fx.folder, 'extra.txt'), 0o444); }),
     },
-    { what: 'the write bit restored', says: /^cache: .*docs\/home-fixture\.md writable; /, change: (fx) => chmodSync(join(fx.folder, docs), 0o666) },
+    { what: 'the write bit restored', says: /^cache: "docs\/home-fixture\.md" writable; /, change: (fx) => chmodSync(join(fx.folder, docs), 0o666) },
   ];
   if (process.platform !== 'win32') {
-    cases.push({ what: 'the executable bit flipped', says: /^cache: .*\.githooks\/home-fixture executable bit differs; /, change: (fx) => chmodSync(join(fx.folder, '.githooks/home-fixture'), 0o444) });
+    cases.push({ what: 'the executable bit flipped', says: /^cache: "\.githooks\/home-fixture" executable bit differs; /, change: (fx) => chmodSync(join(fx.folder, '.githooks/home-fixture'), 0o444) });
+    cases.push({
+      what: 'an extra entry whose name holds a line break', says: /^cache: "extra\\nname\.txt" not in the release; /, never: /^name\.txt/,
+      change: (fx) => fx.edit(() => { writeFileSync(join(fx.folder, 'extra\nname.txt'), 'not in the release\n'); chmodSync(join(fx.folder, 'extra\nname.txt'), 0o444); }),
+    });
   }
-  for (const { what, says, change } of cases) {
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    cases.push({ what: 'a file that cannot be read', says: /^cache: "docs\/home-fixture\.md" cannot be read \(EACCES\); /, change: (fx) => chmodSync(join(fx.folder, docs), 0o000) });
+    cases.push({ what: 'a folder that cannot be searched', says: /^cache: "scripts\/lib" cannot be read \(EACCES\); /, never: / missing; /, change: (fx) => chmodSync(join(fx.folder, 'scripts'), 0o444) });
+  }
+  for (const { what, says, never, change } of cases) {
     await t.test(what, async (st) => {
       const fx = home(st);
       change(fx);
@@ -213,6 +235,7 @@ test('home check: a corrupt or edited cache file is refused with its cause and e
       assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
       assert.match(lineWith(result, 'cache: '), says, reply(result));
       assert.ok(!result.lines.some((line) => line.startsWith('cache: healthy')), reply(result));
+      if (never !== undefined) assert.ok(!result.lines.some((line) => never.test(line)), reply(result));
     });
   }
 });
@@ -275,4 +298,66 @@ test('home init: a lock another run publishes during release verification is jud
   const head = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
   assert.equal(head.stdout, '', 'nothing is committed');
   assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), competing);
+});
+
+test('home check: a lock HEAD does not track is refused with the command that commits it and exits 1', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { committed: null });
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.ok(result.lines.includes(`lock: refused (lock is not committed at HEAD); run fabraik init --home ${TAG} to commit it`), reply(result));
+  assert.ok(result.lines.includes('cache: not judged, because the lock was refused'), reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+});
+
+test('home check: a lock checked out with CRLF line endings is the committed lock and passes', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { lock: lockText().replace(/\n/g, '\r\n'), committed: lockText() });
+  const result = await fx.check(exec);
+  assert.equal(result.status, 0, reply(result));
+});
+
+test('home check: a committed lock Git cannot read is reported unavailable, never healthy, and exits 4', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  const printed = spawnSync('git', ['-C', fx.target, 'rev-parse', `HEAD:${LOCK}`], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(printed.status, 0, printed.stderr);
+  const object = printed.stdout.trim();
+  rmSync(join(fx.target, '.git', 'objects', object.slice(0, 2), object.slice(2)));
+  const result = await fx.check(exec);
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+});
+
+test('home check: a regular file at .agents is checked as an installed workflow and reported unavailable, exit 4', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { lock: null, cache: false });
+  writeFileSync(join(fx.target, '.agents'), 'x\n');
+  const result = await fx.check(exec);
+  assert.equal(result.status, 4, reply(result));
+  assert.ok(result.lines.some((line) => line.startsWith('drift: release-relative state unavailable (')), reply(result));
+  assert.ok(!result.lines.some((line) => line.startsWith('lock:')), reply(result));
+});
+
+test('home check: a linked cache parent is refused with the link to replace and exits 1', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { cache: false });
+  const cacheBase = dirname(dirname(dirname(fx.folder)));
+  mkdirSync(cacheBase, { recursive: true });
+  const outside = join(fx.base, 'outside-cache');
+  mkdirSync(outside);
+  const parent = join(cacheBase, 'fabraik');
+  try {
+    symlinkSync(outside, parent, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+    t.diagnostic('Skipped the linked cache parent because Windows denied link creation');
+    return;
+  }
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.ok(result.lines.includes(`cache: ${JSON.stringify(parent)} is a symlink, not a folder; replace it with a real folder, removing nothing through it, then run fabraik init --home ${TAG}`), reply(result));
+  assert.ok(!result.text.includes('remove the folder'), reply(result));
+  assert.deepEqual(readdirSync(outside), []);
 });
