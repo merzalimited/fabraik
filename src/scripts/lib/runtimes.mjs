@@ -1,5 +1,6 @@
 // runtimes.mjs — which runtimes a repository runs, which shared path belongs to which, the one read of the seat
-// settings file, and the two answers that file gives about a shared path.
+// settings file, the two answers that file gives about a shared path, and the tier rule for a change to it
+// (settingsChangeTiers), which the settings classifier and the push gates share.
 //
 // A leaf: it imports only node:fs and node:path, because seat-settings.mjs imports the agent check and the agent check
 // must be able to import this module. For the same reason it is the only place the settings file is read from disk, so
@@ -356,6 +357,66 @@ function readClaudeReviewFallbackSetting(value, label) {
     throw refusal(label, 'claudeReviewFallback.model', `must be ${CLAUDE_FALLBACK_MODELS.join(', ')}`, model);
   }
   return { runtime, model };
+}
+
+// The settings a project's header stands for, each at its effective value: a key left out reads as its default.
+export function effectiveSettings(header) {
+  return {
+    waitForOwner: header.waitForOwner,
+    planApproval: header.settings.planApproval === true,
+    claudeReviewFallback: header.claudeReviewFallback,
+    supplementalReviewer: header.supplementalReviewer,
+    greptile: header.greptile,
+    herdr: header.herdr,
+    deliveryLane: header.deliveryLane,
+    docSweep: header.docSweep,
+    docsSite: header.docsSite,
+    crossFamilyReview: header.crossFamilyReview,
+    coordinator: header.coordinator,
+    externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
+    jobHistory: header.jobHistory,
+  };
+}
+
+// Keys whose tier the card does not define: a change to one is refused rather than classified.
+export const UNTIERED = ['version', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'jobHistory'];
+
+export const change = (/** @type {number} */ tier, /** @type {string | null} */ direction = null) => ({ outcome: 'change', tier, direction });
+
+// The tier and direction of a project key moving from the effective value `from` to `to`. Tightening is tier 2, loosening tier 3.
+export function judge(key, from, to) {
+  switch (key) {
+    case 'waitForOwner': return WAIT_LEVELS.indexOf(to) < WAIT_LEVELS.indexOf(from) ? change(2, 'tighten') : change(3, 'loosen');
+    case 'planApproval': return to ? change(2, 'tighten') : change(3, 'loosen');
+    case 'claudeReviewFallback': return to === null ? change(2, 'tighten') : change(3, from === null ? 'loosen' : 'change');
+    case 'supplementalReviewer': return change(2);
+    default: return change(4);
+  }
+}
+
+/**
+ * Each key whose effective value differs between two settings-file texts, as `[{ key, tier, direction }]`; undefined
+ * text is a tree with no file. A `seats` change is Tier 2, each other key is judged as `judge` judges it. Its refusals
+ * quote no part of either text, because a push gate prints them for a file it does not trust: a text the reader
+ * refuses names only its side, before or after, and a changed key whose tier is not defined names only that key,
+ * which the reader has already admitted as one of SETTINGS_KEYS.
+ */
+export function settingsChangeTiers(beforeText, afterText) {
+  const [before, after] = [['before', beforeText], ['after', afterText]].map(([side, text]) => {
+    let header;
+    try {
+      header = readSettingsHeader(text, SETTINGS_PATH);
+    } catch {
+      throw new Error(`the ${side} side is not a settings file this copy of the shared workflow reads`);
+    }
+    return { runtimes: header.runtimes, seats: header.settings.seats ?? {}, ...effectiveSettings(header) };
+  });
+  return Object.keys(after).flatMap((key) => {
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key])) return [];
+    if (UNTIERED.includes(key)) throw new Error(`the tier of ${key} is not defined, so this change cannot be classified`);
+    const { tier, direction } = key === 'seats' ? change(2) : judge(key, before[key], after[key]);
+    return [{ key, tier, direction }];
+  });
 }
 
 /** The text of the settings file of the tree at `root`, or undefined when the tree has none. Refuses one under a symlinked directory or one that is not a regular file, before any read. */

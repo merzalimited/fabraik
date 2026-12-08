@@ -1,8 +1,14 @@
-// The customer-owned direct route admits documentation paths only, never seat settings.
+// The customer-owned direct route admits documentation paths and settings saves only. A settings save is a change to
+// the settings file, a regular non-executable file or absent on each side, whose every changed setting is Tier 2 by
+// settingsChangeTiers in runtimes.mjs and whose other changed paths, with their bytes and modes, are exactly the seats
+// and manifest renderedSeats in factory-sync.mjs renders from the new settings over the parent commit. Its refusals
+// quote nothing of the settings file.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readManifest } from './factory-sync.mjs';
+import { MANIFEST_PATH, parseManifest, readManifest, renderedSeats } from './factory-sync.mjs';
+import { settingsChangeTiers, SETTINGS_PATH } from './runtimes.mjs';
 
 const ROOT_DOCUMENTS = new Set(['README.md', 'GLOSSARY.md']);
 const EXTENSIONS = new Set(['md', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'mp4', 'mov', 'webm', 'pdf']);
@@ -37,6 +43,61 @@ export function docsRouteRefusals(paths, manifestPaths, excludedDocuments = []) 
   });
 }
 
+const REGULAR_MODES = ['100644', '100755'];
+
+// Git's object ID of a blob holding `data`, in the hash its object IDs of `length` characters use.
+const blobId = (data, length) => createHash(length === 40 ? 'sha1' : 'sha256').update(`blob ${data.length}\0`).update(data).digest('hex');
+
+/**
+ * The refusals of a change from `parent` to `commit` that touches the settings file, whose changed paths are `paths`;
+ * none admits it as a settings save. `entryAt(commit, path)` gives a path's { mode, oid } at a commit or undefined
+ * where it has none, and `bytesOf(path, oid)` its exact bytes.
+ */
+function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
+  const refused = (reason) => [{ path: SETTINGS_PATH, reason }];
+  const texts = [];
+  for (const [side, at] of [['before', parent], ['after', commit]]) {
+    const entry = entryAt(at, SETTINGS_PATH);
+    if (entry && entry.mode !== '100644') return refused(`not a regular non-executable file on the ${side} side`);
+    texts.push(entry && bytesOf(SETTINGS_PATH, entry.oid).toString('utf8'));
+  }
+  let tiers;
+  try {
+    tiers = settingsChangeTiers(texts[0], texts[1]);
+  } catch (error) {
+    return refused(/** @type {Error} */ (error).message);
+  }
+  const beyond = tiers.find(({ tier }) => tier !== 2);
+  if (beyond) return refused(`${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`);
+
+  const manifestEntry = entryAt(parent, MANIFEST_PATH);
+  if (manifestEntry?.mode !== '100644') return refused('the parent commit has no regular manifest to render the seats by');
+  const manifestText = bytesOf(MANIFEST_PATH, manifestEntry.oid).toString('utf8');
+  let render;
+  try {
+    render = renderedSeats({
+      manifest: parseManifest(manifestText, MANIFEST_PATH),
+      settingsText: texts[1],
+      read: (path) => {
+        const entry = entryAt(parent, path);
+        if (!entry || !REGULAR_MODES.includes(entry.mode)) throw new Error(`${path} is not a regular file at the parent commit`);
+        return { data: bytesOf(path, entry.oid), mode: entry.mode };
+      },
+    });
+  } catch {
+    return refused('its seats cannot be rendered over the parent commit');
+  }
+  const expected = new Map(render.files);
+  if (render.manifestText !== manifestText) expected.set(MANIFEST_PATH, { data: Buffer.from(render.manifestText), mode: '100644' });
+  const others = paths.filter((path) => path !== SETTINGS_PATH);
+  return [...new Set([...others, ...expected.keys()])].flatMap((path) => {
+    const want = expected.get(path);
+    const entry = others.includes(path) ? entryAt(commit, path) : undefined;
+    if (want && entry && entry.mode === want.mode && entry.oid === blobId(want.data, entry.oid.length)) return [];
+    return [{ path, reason: want ? 'not the seat or manifest the settings render' : 'beside the settings file, a path the settings do not render' }];
+  });
+}
+
 export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], { git, manifestPaths }) {
   try {
     const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
@@ -55,6 +116,19 @@ export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], {
       }
       return result.stdout;
     };
+    const entryAt = (commit, path) => {
+      const output = readGit(['ls-tree', '-z', '--full-tree', commit, '--', path], 'reading a tree entry failed');
+      if (!output) return undefined;
+      const [, mode, oid, listed] = output.match(/^(\d{6}) \w+ ([0-9a-f]+)\t([^\0]*)\0$/) ?? [];
+      if (listed !== path || oid.length !== localSha.length) throw new Error('malformed or truncated tree entry listing');
+      return { mode, oid };
+    };
+    // Git's output reaches this gate as UTF-8 text, so bytes are exact only where they hash back to their object ID.
+    const bytesOf = (path, oid) => {
+      const data = Buffer.from(readGit(['cat-file', 'blob', oid], 'reading a file failed'), 'utf8');
+      if (blobId(data, oid.length) !== oid) throw new Error(`${path} is not UTF-8 text, so it cannot be compared byte for byte`);
+      return data;
+    };
     readGit(['merge-base', '--is-ancestor', remoteSha, localSha], 'the push is not a fast-forward of main or Git could not check it');
     const listing = readGit(['rev-list', '--parents', `${remoteSha}..${localSha}`], 'listing pushed commits failed');
     if (!listing) throw new Error('the push carries no new commits');
@@ -71,7 +145,9 @@ export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], {
         if (output && !output.endsWith('\0')) throw new Error('malformed or truncated changed path listing');
         const paths = output ? output.slice(0, -1).split('\0') : [];
         if (paths.some((path) => !path)) throw new Error('malformed changed path listing');
-        const refusals = docsRouteRefusals(paths, manifestPaths, excludedDocuments);
+        const refusals = paths.includes(SETTINGS_PATH)
+          ? settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf })
+          : docsRouteRefusals(paths, manifestPaths, excludedDocuments);
         if (refusals.length) throw new Error(refusals.map(({ path, reason }) => `refused ${JSON.stringify(path)}: ${reason}`).join('\n'));
         changed ||= paths.length > 0;
       }

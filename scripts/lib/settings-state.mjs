@@ -14,7 +14,7 @@ import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from 
 import { coordinatedHomeProjects } from './home-project.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, isRecord, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
+import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -250,41 +250,6 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
   const cap = TURN_LIMITS[seat];
   if (cap !== undefined && !Number.isInteger(shipped.maxTurns)) throw new Error(`${path} at fetched main ${oid}: maxTurns is missing, so its turn cap cannot be read`);
   return { state: { ...state, turnCap: cap === undefined ? null : Math.min(cap, shipped.maxTurns) }, shared: restored.data };
-}
-
-// The settings a project's header stands for, each at its effective value: a key left out reads as its default.
-function effectiveSettings(header) {
-  return {
-    waitForOwner: header.waitForOwner,
-    planApproval: header.settings.planApproval === true,
-    claudeReviewFallback: header.claudeReviewFallback,
-    supplementalReviewer: header.supplementalReviewer,
-    greptile: header.greptile,
-    herdr: header.herdr,
-    deliveryLane: header.deliveryLane,
-    docSweep: header.docSweep,
-    docsSite: header.docsSite,
-    crossFamilyReview: header.crossFamilyReview,
-    coordinator: header.coordinator,
-    externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
-    jobHistory: header.jobHistory,
-  };
-}
-
-// Keys whose tier the card does not define: a change to one is refused rather than classified.
-const UNTIERED = ['version', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'jobHistory'];
-
-const change = (/** @type {number} */ tier, /** @type {string | null} */ direction = null) => ({ outcome: 'change', tier, direction });
-
-// The tier and direction of a project key moving from the effective value `from` to `to`. Tightening is tier 2, loosening tier 3.
-function judge(key, from, to) {
-  switch (key) {
-    case 'waitForOwner': return WAIT_LEVELS.indexOf(to) < WAIT_LEVELS.indexOf(from) ? change(2, 'tighten') : change(3, 'loosen');
-    case 'planApproval': return to ? change(2, 'tighten') : change(3, 'loosen');
-    case 'claudeReviewFallback': return to === null ? change(2, 'tighten') : change(3, from === null ? 'loosen' : 'change');
-    case 'supplementalReviewer': return change(2);
-    default: return change(4);
-  }
 }
 
 /**

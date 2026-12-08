@@ -6,12 +6,15 @@
 // hashes of those seat files did. An admitted change is also setting-only when it is only seat files,
 // their sources and the manifest, each seat within the seat policy, recorded in the pushed manifest by the
 // hash of its new bytes, and keeping every setting its old text carried, each once in the plain form.
-// scripts/gates/pre-push-main pipes the pushed paths to the CLI below.
+// The settings file is judged by its settings instead: a change to it is a settings save when it is a regular
+// non-executable file or absent at both commits, every setting it changes is Tier 2 by settingsChangeTiers in
+// runtimes.mjs, `seats` is unchanged, and every other changed path is a setting-only seat change. Its refusals
+// quote nothing of either text. scripts/gates/pre-push-main pipes the pushed paths to the CLI below.
 //
 // CLI: `docs-route.mjs <before commit> <after commit>`, newline-separated paths on stdin; prints each
 // refusal to stderr; exits 1 when any path is refused, none was given, the manifest cannot be read or
-// git cannot read a judged file, else 0. An admitted setting-only change prints `setting-only` on
-// stdout, and nothing else ever reaches stdout.
+// git cannot read a judged file, else 0. An admitted settings save prints `settings` on stdout, any other
+// admitted setting-only change prints `setting-only`, and nothing else ever reaches stdout.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,6 +22,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkAgentSource, checkCodexAgentSource, checkSeatPolicy } from './check-agents.mjs';
+import { settingsChangeTiers, SETTINGS_PATH } from './runtimes.mjs';
 import { seatSettingValues } from './seat-settings.mjs';
 
 const ROOT_DOCUMENTS = new Set(['README.md', 'GLOSSARY.md']);
@@ -187,6 +191,23 @@ function keepsSettings(installed, before, after) {
   }
 }
 
+/**
+ * Why a change to the settings file is no settings save, or null where it is one. Each side is the file's text at
+ * that commit, undefined where the commit has none and null where its entry is not a regular non-executable file.
+ */
+function settingsRefusalReason({ before, after }) {
+  if (before === null || after === null) return `not a regular non-executable file on the ${before === null ? 'before' : 'after'} side`;
+  let tiers;
+  try {
+    tiers = settingsChangeTiers(before, after);
+  } catch (error) {
+    return /** @type {Error} */ (error).message;
+  }
+  if (tiers.some(({ key }) => key === 'seats')) return 'a change to seats, which this repository makes in its seat files';
+  const beyond = tiers.find(({ tier }) => tier !== 2);
+  return beyond ? `${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save` : null;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [before, after] = process.argv.slice(2);
   // Only a regular non-executable file has text to judge: a symlink or an executable bit changes
@@ -210,13 +231,37 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error(`docs-route: cannot read ${MANIFEST_PATH} (${/** @type {Error} */ (error).message}); use the pull request route.`);
     process.exit(1);
   }
+  // The settings file's text, decoded strictly so no byte is read as another; undefined where the commit has none.
+  const settingsAt = (commit) => {
+    const listing = read(['ls-tree', commit, '--', SETTINGS_PATH], commit, SETTINGS_PATH);
+    if (listing === '') return undefined;
+    const oid = listing.match(/^100644 blob ([0-9a-f]+)\t/)?.[1];
+    if (!oid) return null;
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(read(['cat-file', 'blob', oid], commit, SETTINGS_PATH), 'latin1'));
+    } catch (error) {
+      // Bytes that are not UTF-8 hold no settings file, so they are judged as the empty text, which the reader refuses.
+      if (error instanceof TypeError) return '';
+      throw error;
+    }
+  };
   const paths = readFileSync(0, 'utf8').split('\n').filter(Boolean);
   const blobs = (path) => ({ before: blobAt(before, path), after: blobAt(after, path) });
   let refusals;
-  let settingOnly;
+  let verdict;
   try {
-    refusals = docsRouteRefusals(paths, manifestPaths, blobs);
-    settingOnly = paths.length > 0 && refusals.length === 0 && settingOnlySeatChange(paths, blobs);
+    if (paths.includes(SETTINGS_PATH)) {
+      const companions = paths.filter((path) => path !== SETTINGS_PATH);
+      const reason = settingsRefusalReason({ before: settingsAt(before), after: settingsAt(after) });
+      refusals = [...(reason ? [{ path: SETTINGS_PATH, reason }] : []), ...docsRouteRefusals(companions, manifestPaths, blobs)];
+      if (refusals.length === 0 && companions.length > 0 && !settingOnlySeatChange(companions, blobs)) {
+        refusals = companions.map((path) => ({ path, reason: 'beside the settings file, only a setting-only seat change is admitted' }));
+      }
+      verdict = 'settings';
+    } else {
+      refusals = docsRouteRefusals(paths, manifestPaths, blobs);
+      if (paths.length > 0 && refusals.length === 0 && settingOnlySeatChange(paths, blobs)) verdict = 'setting-only';
+    }
   } catch (error) {
     console.error(`docs-route: ${/** @type {Error} */ (error).message}; use the pull request route.`);
     process.exit(1);
@@ -224,8 +269,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (paths.length === 0) console.error('docs-route: no changed paths to admit.');
   for (const { path, reason } of refusals) console.error(`docs-route: refused ${path}: ${reason}.`);
   if (paths.length === 0 || refusals.length > 0) {
-    console.error('docs-route: only qualifying documentation, media and setting-only seat changes reach main directly; use the pull request route.');
+    console.error('docs-route: only qualifying documentation, media, setting-only seat changes and settings saves reach main directly; use the pull request route.');
     process.exit(1);
   }
-  if (settingOnly) console.log('setting-only');
+  if (verdict) console.log(verdict);
 }
