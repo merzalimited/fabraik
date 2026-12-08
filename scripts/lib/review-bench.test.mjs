@@ -8,7 +8,7 @@
 // Removal condition: retire with scripts/lib/review-bench.mjs.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,8 +63,8 @@ function buildFixture(scratch, extraHead = () => {}) {
   write(repo, 'docs/CODING-STANDARDS.md', 'case-era standards\n');
   write(repo, 'src/app.txt', 'base content\n');
   write(repo, 'bin/tool.sh', '#!/bin/sh\n');
+  chmodSync(join(repo, 'bin/tool.sh'), 0o755);
   gitOk(repo, 'add', '-A');
-  gitOk(repo, 'update-index', '--chmod=+x', 'bin/tool.sh');
   write(repo, '.claude/settings.json', '{"hooks":"base"}\n');
   write(repo, '.claude/settings.local.json', '{}\n');
   write(repo, '.codex/config.toml', 'model = "x"\n');
