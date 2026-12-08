@@ -410,7 +410,9 @@ function runValueData(machine, env, name) {
 // The string value `name` in the Run key's section of a reg.exe export, null where absent. A value of another type, its
 // continued lines included, and the default value never match; a line that is none of the forms reg.exe writes is refused.
 // The value name is compared as exported, since a value name built from a Windows folder name holds no `\` or `"`.
+// An unreadable line is named by its number, since another program's data may hold a credential.
 function stringValue(text, name) {
+  const unread = (number) => new Error(`reg export wrote a line herdr-setup does not read: line ${number}`);
   const unescape = (quoted) => quoted.replace(/\\(["\\])/g, '$1');
   const lines = text.split(/\r?\n/);
   let index = lines.indexOf(`[${RUN_KEY_HEADING}]`);
@@ -419,17 +421,16 @@ function stringValue(text, name) {
   for (index += 1; index < lines.length && !lines[index].startsWith('['); index += 1) {
     const line = lines[index];
     if (line === '') continue;
-    const unread = `reg export wrote a line herdr-setup does not read: ${line}`;
-    const value = /^(?:"((?:[^"\\]|\\.)*)"|@)=(.*)$/.exec(line);
-    if (value === null) throw new Error(unread);
+    const value = /^(?:"((?:[^"\\]|\\["\\])*)"|@)=(.*)$/s.exec(line);
+    if (value === null) throw unread(index + 1);
     const [, key, data] = value;
-    const string = /^"((?:[^"\\]|\\.)*)"$/.exec(data);
+    const string = /^"((?:[^"\\]|\\["\\])*)"$/.exec(data);
     if (string !== null) {
       if (key === name) found = unescape(string[1]);
     } else {
-      if (!/^(?:dword:[0-9a-f]{8}|hex(?:\([0-9a-f]+\))?:(?:[0-9a-f]{2}(?:,[0-9a-f]{2})*,?)?\\?)$/i.test(data)) throw new Error(unread);
+      if (!/^(?:dword:[0-9a-f]{8}|hex(?:\([0-9a-f]+\))?:(?:[0-9a-f]{2}(?:,[0-9a-f]{2})*,?)?\\?)$/i.test(data)) throw unread(index + 1);
       for (let last = line; last.endsWith('\\'); ) {
-        if (index + 1 >= lines.length || !/^ +[0-9a-f]{2}(?:,[0-9a-f]{2})*,?\\?$/i.test(lines[index + 1])) throw new Error(`reg export wrote a line herdr-setup does not read: ${lines[index + 1] || last}`);
+        if (index + 1 >= lines.length || !/^ +[0-9a-f]{2}(?:,[0-9a-f]{2})*,?\\?$/i.test(lines[index + 1])) throw unread(index + (index + 1 >= lines.length ? 1 : 2));
         last = lines[++index];
       }
     }
