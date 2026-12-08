@@ -2300,7 +2300,8 @@ test("panel controls match each item's category and send its key, version and ac
   const suggested = queueItem('suggested', 8, { scope: 'Build the thing.' });
   const merge = (fields) => queueItem('merge', 5, fields);
   const parkMerge = { press: 'Put aside', expected: ['act', keyOf(5), 'park', versionOf(5)] };
-  const boxed = { responses: ['Put aside', sendName(5)], boxes: [MERGE_PLACEHOLDER] };
+  // The Decisions send is the solid button whose word is Send (plan S3 `answerBox`, frozen test 4); it is pressed by its label.
+  const boxed = { responses: ['Put aside', 'Send'], boxes: [MERGE_PLACEHOLDER] };
   const unboxed = { responses: ['Put aside'], boxes: [] };
   const linearMerge = queueItem('merge', 'ENG-7', { version: versionOf(7) });
   /** @type {{ why: string, item: ReturnType<typeof queueItem>, responses: string[], boxes: string[], texts?: string[], answerLabel?: string, answer?: string, press?: string, expected?: string[] }[]} */
@@ -2308,11 +2309,11 @@ test("panel controls match each item's category and send its key, version and ac
     { why: 'a merge answered by the send control', item: merge(), ...boxed, answerLabel: 'Answer to card 5', answer: 'yes',
       texts: [CARRY_LINE], press: sendName(5), expected: ['act', keyOf(5), 'answer', versionOf(5), 'yes'] },
     { why: 'a merge put aside', item: merge(), ...boxed, texts: [CARRY_LINE], ...parkMerge },
-    { why: 'a Linear merge answered by the send control', item: linearMerge, responses: ['Put aside', sendName('ENG-7')], boxes: [MERGE_PLACEHOLDER],
+    { why: 'a Linear merge answered by the send control', item: linearMerge, responses: ['Put aside', 'Send'], boxes: [MERGE_PLACEHOLDER],
       answerLabel: 'Answer to card ENG-7', answer: 'yes', texts: [CARRY_LINE], press: sendName('ENG-7'), expected: ['act', keyOf('ENG-7'), 'answer', versionOf(7), 'yes'] },
     { why: 'a merge missing its proof', item: merge({ decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }), ...unboxed,
       texts: ['Proof missing: screenshot unreadable. Reopen the job session.', UNREAD_VERSION_LINE], ...parkMerge },
-    { why: 'a question explicitly answerable by an older queue reader', item: queueItem('question', 6, { answerable: true }), responses: [sendName(6)], boxes: ['Your answer for a'],
+    { why: 'a question explicitly answerable by an older queue reader', item: queueItem('question', 6, { answerable: true }), responses: ['Send'], boxes: ['Your answer for a'],
       answerLabel: 'Answer to card 6', answer: 'Blue.', texts: ['Which colour?'], press: sendName(6), expected: ['act', keyOf(6), 'answer', versionOf(6), 'Blue.'] },
     { why: 'a question waiting on another computer', item: queueItem('question', 7, { heldOn: 'machine-b' }), responses: [], boxes: [], texts: [heldLine('machine-b')] },
     { why: 'a question whose holding computer was not read', item: queueItem('question', 7), responses: [], boxes: [], texts: [HELD_UNREAD_LINE] },
@@ -2335,7 +2336,7 @@ test("panel controls match each item's category and send its key, version and ac
     if (row.answer !== undefined) {
       const [box] = nodesOf(tree, 'input');
       assert.equal(labelOf(box), row.answerLabel, `${row.why}: the answer box is labelled`);
-      assert.deepEqual(iconPaths(named(tree, row.press)), [SEND_ICON], `${row.why}: the send control draws the arrow`);
+      assert.deepEqual([nameOf(named(tree, row.press)), iconPaths(named(tree, row.press))], ['Send', []], `${row.why}: the send control is the word Send`);
       assert.ok(isDisabled(named(tree, row.press)), `${row.why}: the send control is off while the box is empty`);
       host.type(box, row.answer);
       assert.ok(!isDisabled(named(host.render(), row.press)), `${row.why}: the send control is on once the box holds words`);
@@ -2354,7 +2355,8 @@ test("panel controls match each item's category and send its key, version and ac
     const pressed = working.click(named(working.render(), press));
     const during = working.render();
     const parking = press === 'Put aside';
-    assert.deepEqual(iconPaths(named(during, sendName(5))), [parking ? SEND_ICON : SPINNER_ICON], `${press}: the send control shows the spinner only while it sends`);
+    // The Decisions send is the word Send, with no arrow (plan S3 `answerBox`, frozen test 4), and the spinner beside it while it sends.
+    assert.deepEqual(iconPaths(named(during, sendName(5))), parking ? [] : [SPINNER_ICON], `${press}: the send control shows the spinner only while it sends`);
     assert.ok(isDisabled(named(during, sendName(5))), `${press}: the send control is off while a command runs`);
     assert.ok(isDisabled(named(during, parking ? 'Working' : 'Put aside')), `${press}: the item's other control is off`);
     if (parking) assert.ok(!buttonsIn(during).some((button) => nameOf(button) === 'Put aside'), 'the pressed button no longer reads Put aside');
@@ -2547,6 +2549,7 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
 
   // A write the queue returned no record for cannot be undone, and says why.
   results.push(OK);
+  await selectCard(host, keyOf(7));
   await host.click(buttonOf(host.render(), keyOf(7), 'Put aside'));
   tree = host.render();
   assert.equal(undoOf(tree, 7), undefined, 'an act without a record has no Undo');
@@ -2554,6 +2557,7 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
 
   // A sent merge answer is a written action too, with no Undo: its receipt says it went to the coordinator chat, and
   // the line saying why it has no Undo follows.
+  await selectCard(host, keyOf(6));
   host.type(boxOf(host.render(), 'Answer to card 6'), 'yes');
   await host.click(named(host.render(), sendName(6)));
   tree = host.render();
@@ -2562,6 +2566,7 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   assert.equal(lines[lines.indexOf(RELAYED) + 1], noUndoCoordinator, 'card 6: the no-Undo line follows the receipt line');
   assert.equal(undoOf(tree, 6), undefined, 'card 6: a sent answer has no Undo');
   // A question's receipt says it was recorded, and why it has no Undo.
+  await selectCard(host, keyOf(12));
   host.type(boxOf(host.render(), 'Answer to card 12'), 'Blue.');
   await host.click(named(host.render(), sendName(12)));
   tree = host.render();
@@ -2572,6 +2577,7 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   assert.equal(undoOf(tree, 12), undefined, 'an answer has no Undo');
 
   // A local mark has Undo, which reopens the card and runs nothing.
+  await selectCard(host, keyOf(10));
   await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
   tree = host.render();
   assert.ok(strings(tree).includes('Dismissed'));
@@ -2805,9 +2811,9 @@ function boxOf(tree, label) {
 }
 
 const itemNames = (tree, key) => itemButtons(tree, key).map(controlName).sort();
-// Whether the view draws card `card` as a waiting item: it has a control of its own, which Undo of a receipt is not.
-const hasCard = (tree, card) => itemButtons(tree, keyOf(card)).some((button) => controlName(button) !== 'Undo');
-// The card of one item in a view that draws every card whole: the nearest element above its controls that holds the card.
+// Whether the view draws card `card` as a waiting item: it has a rail row, which a receipt has not.
+const hasCard = (tree, card) => railRowOf(tree, keyOf(card)) !== undefined;
+// The card of one item drawn whole, as the Decisions pane draws the selected one: the nearest element above its controls that holds the card.
 function cardOf(tree, key) {
   const parents = new Map(walk(tree));
   let node = itemButtons(tree, key)[0];
@@ -2816,16 +2822,36 @@ function cardOf(tree, key) {
   assert.ok(node, `the card of ${key} is drawn`);
   return node;
 }
+// The Decisions rail row of the card `key`, and a press on it, which selects the card so the detail pane draws it whole.
+const railRowOf = (tree, key) => buttonsIn(tree).find((button) => button.elementId === `fabraik-queue-row:${key}`);
+async function selectCard(host, key) {
+  const row = railRowOf(host.render(), key);
+  assert.ok(row, `the rail row of ${key} is drawn`);
+  await host.click(row);
+}
+// The Decisions detail pane, which draws the selected card whole.
+const paneOf = (tree) => nodeWithId(tree, 'fabraik-queue-list');
+// The card of `key` as the detail pane draws it once its rail row is pressed.
+async function selectedCardOf(host, key) {
+  await selectCard(host, key);
+  return cardOf(host.render(), key);
+}
 const itemScene = (items, /** @type {Exec} */ execResult = OK) => decisionsScene(panelCache(items), execResult);
+// The Decisions view of these items with the item of `key` selected, so its detail pane draws it whole.
+async function selectedScene(items, key, /** @type {Exec} */ execResult = OK) {
+  const host = await itemScene(items, execResult);
+  await selectCard(host, key);
+  return host;
+}
 
 // Scope: items that are not `menu` items. A waiting menu offers its job's own choices, an approving one such as Yes, deliver
 // included, and its press runs `answer-menu`, which is no queue command of this test's list; the waiting-menu test below pins it.
 test('no control approves, pushes, merges or marks ready: every press runs a panel command, and only typed words answer', async () => {
-  const merge = ['Put aside', sendName(5)];
+  const merge = ['Put aside', 'Send'];
   const kinds = [
     { why: 'a complete merge', item: queueItem('merge', 5), controls: merge },
     { why: 'a merge missing its proof', item: queueItem('merge', 5, { decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }), controls: ['Put aside'] },
-    { why: 'an answerable question', item: queueItem('question', 6, { answerable: true }), controls: [sendName(6)] },
+    { why: 'an answerable question', item: queueItem('question', 6, { answerable: true }), controls: ['Send'] },
     { why: 'a question waiting on another computer', item: queueItem('question', 7), controls: [] },
     { why: 'a suggested card with a scope', item: queueItem('suggested', 8, { scope: 'Build the thing.' }), controls: ['Accept card', 'Reject'] },
     { why: 'a suggested card without a scope', item: queueItem('suggested', 9), controls: ['Reject'] },
@@ -2905,7 +2931,7 @@ test('every waiting merge offers one answer box with a send control and no Yes b
   for (const { why, item, reason: held, who, nothing } of merges) {
     const decisions = await decisionsScene(panelCache([item]));
     for (const [view, host, tree, names] of [
-      ['the Decisions view', decisions, decisions.render(), (found) => itemButtons(found, item.key).map(controlName).sort()],
+      ['the Decisions view', decisions, decisions.render(), (found) => itemButtons(found, item.key).map((button) => labelOf(button) ?? nameOf(button)).sort()],
     ]) {
       assert.ok(noYesButton(tree), `${why}, ${view}: no Yes button`);
       assert.ok(!strings(tree).some((line) => line.startsWith('Yes approves') || line.startsWith('Your yes and any change')), `${why}, ${view}: no line promises a press approves`);
@@ -2922,7 +2948,7 @@ test('every waiting merge offers one answer box with a send control and no Yes b
       assert.deepEqual(names(tree), ['Put aside', sendName(item.card)], `${why}, ${view}: one send control beside Put aside`);
       assert.deepEqual(nodesOf(tree, 'input').map((box) => box.state.placeholder), [MERGE_PLACEHOLDER], `${why}, ${view}: one answer box`);
       assert.ok(strings(tree).includes(who), `${why}, ${view}: the line says the coordinator chat carries the answer`);
-      assert.deepEqual(iconPaths(named(tree, sendName(item.card))), [SEND_ICON], `${why}, ${view}: the send control draws the arrow`);
+      assert.deepEqual([nameOf(named(tree, sendName(item.card))), iconPaths(named(tree, sendName(item.card)))], ['Send', []], `${why}, ${view}: the send control is the word Send`);
       assert.ok(isDisabled(named(tree, sendName(item.card))), `${why}, ${view}: the send control is off while the box is empty`);
       host.type(nodesOf(tree, 'input')[0], 'yes');
       await host.task(() => host.emit(nodesOf(host.render(), 'input')[0], 'submit'));
@@ -2963,9 +2989,10 @@ test('a waiting menu shows each choice as a button beside its answer box, and a 
 
   // A deliver item: its chip, the decision card of its merge, each choice a button with the approving one solid, one answer box.
   const host = await itemScene([merge, deliver]);
+  await selectCard(host, deliver.key);
   const tree = host.render();
   const choices = itemButtons(tree, deliver.key);
-  assert.deepEqual(choices.map(controlName).sort(), ['No, put aside', sendName(5), 'Yes, deliver']);
+  assert.deepEqual(choices.map(controlName).sort(), ['No, put aside', 'Send', 'Yes, deliver']);
   assert.deepEqual(choices.map(labelOf).filter((label) => label?.endsWith('for card 5')).sort(), ['No, put aside for card 5', sendName(5), 'Yes, deliver for card 5']);
   assert.ok(solid(named(tree, 'Yes, deliver for card 5')), 'the approving choice is the one solid button');
   assert.ok(!solid(named(tree, 'No, put aside for card 5')), 'the other choice is outlined');
@@ -2979,6 +3006,7 @@ test('a waiting menu shows each choice as a button beside its answer box, and a 
 
   // Typed words are the answer, as a text beside no choice.
   const typed = await itemScene([merge, deliver]);
+  await selectCard(typed, deliver.key);
   typed.type(nodesOf(typed.render(), 'input')[0], 'not yet');
   await typed.click(named(typed.render(), sendName(5)));
   assert.deepEqual(answerCalls(typed).map(({ args }) => JSON.parse(args[5])), [record(askId(1), { [deliverQuestion.question]: { text: 'not yet' } })]);
@@ -3026,18 +3054,25 @@ test('a Decisions card shows when its agent asked it, as a clock time, with the 
   const earlier = waitingMenu(2, { askedAt: new Date(2026, 10, 18, 14, 2).getTime() });
   const tree = (await decisionsScene(panelCache([today, earlier]))).render();
   const drawn = strings(tree);
-  const todays = strings(cardOf(tree, today.key));
-  const earliers = strings(cardOf(tree, earlier.key));
+  // The wait time is on each card's rail row, its clock time a monospace span.
+  const todays = flatText(railRowOf(tree, today.key));
+  const earliers = flatText(railRowOf(tree, earlier.key));
   assert.ok(drawn.includes('card 5'), `a waiting menu draws its card: ${drawn.join(' | ')}`);
-  assert.ok(todays.includes(', waiting since 14:02'), `a menu asked today shows its clock time: ${todays.join(' | ')}`);
-  assert.ok(!todays.includes(', waiting since 18 Nov, 14:02'), `a menu asked today shows no date: ${todays.join(' | ')}`);
-  assert.ok(earliers.includes(', waiting since 18 Nov, 14:02'), `a menu asked on another day shows its date and time: ${earliers.join(' | ')}`);
-  assert.ok(!earliers.includes(', waiting since 14:02'), `a menu asked on another day shows its date: ${earliers.join(' | ')}`);
+  assert.ok(todays.includes('waiting since 14:02'), `a menu asked today shows its clock time: ${todays}`);
+  assert.ok(!todays.includes('waiting since 18 Nov, 14:02'), `a menu asked today shows no date: ${todays}`);
+  assert.ok(earliers.includes('waiting since 18 Nov, 14:02'), `a menu asked on another day shows its date and time: ${earliers}`);
+  assert.ok(!earliers.includes('waiting since 14:02'), `a menu asked on another day shows its date: ${earliers}`);
 });
 
 test('a Decisions card that no agent ask times says its wait time is not recorded', async () => {
   const items = [queueItem('merge', 5), queueItem('question', 6), queueItem('usage-limit', 11), queueItem('suggested', 8), queueItem('failure', 10)];
-  const drawn = strings((await decisionsScene(panelCache(items))).render());
+  // Each card in turn, as the detail pane draws it once selected.
+  const host = await decisionsScene(panelCache(items));
+  const drawn = [];
+  for (const item of items) {
+    await selectCard(host, item.key);
+    drawn.push(...strings(paneOf(host.render())));
+  }
   assert.equal(drawn.filter((line) => line === ', wait time not recorded').length, 5, `each of the five cards says so: ${drawn.join(' | ')}`);
   assert.ok(!drawn.some((line) => line.startsWith(', waiting since')), 'no card claims a time it does not have');
 });
@@ -3046,7 +3081,13 @@ test('a waiting menu whose ask time is not a past time says its wait time is unr
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
   const asked = ['abc', null, undefined, Date.now() + 60000, -1e20];
   const menus = asked.map((askedAt, i) => waitingMenu(i + 1, { askedAt }));
-  const drawn = strings((await decisionsScene(panelCache(menus))).render());
+  // Each menu in turn, as the detail pane draws it once selected.
+  const host = await decisionsScene(panelCache(menus));
+  const drawn = [];
+  for (const menu of menus) {
+    await selectCard(host, menu.key);
+    drawn.push(...strings(paneOf(host.render())));
+  }
   assert.equal(drawn.filter((line) => line === ', wait time unreadable').length, 5, `each menu says its wait time is unreadable: ${drawn.join(' | ')}`);
   assert.equal(drawn.filter((line) => line === 'Deliver').length, 5, `each menu still draws its title: ${drawn.join(' | ')}`);
   assert.ok(!drawn.some((line) => line.includes('cannot be read')), 'nothing is drawn as a problem line');
@@ -3062,15 +3103,19 @@ test("a deliver menu shows the decision card of the merge of its own repository 
 
   // The merge of the menu's own repository and numeric card, never one of another repository with the same number.
   const host = await itemScene([mergeA, mergeB, menuB]);
+  await selectCard(host, menuB.key);
   assert.deepEqual(decisionCards(cardOf(host.render(), menuB.key)), ['Ship card 5 of b.'], 'the deliver menu shows its own merge');
   const elsewhere = await itemScene([mergeA, menuB]);
+  await selectCard(elsewhere, menuB.key);
   const alone = cardOf(elsewhere.render(), menuB.key);
   assert.deepEqual(decisionCards(alone), [], 'a merge of another repository with the same card is never shown');
 
   // An ask whose repository was not read shows no decision card and says why.
   const UNREAD = 'fatal: not a repository';
   const unreadMenu = waitingMenu(2, { repository: undefined, repositoryUnread: UNREAD });
-  const blind = cardOf((await itemScene([mergeA, unreadMenu])).render(), unreadMenu.key);
+  const unplaced = await itemScene([mergeA, unreadMenu]);
+  await selectCard(unplaced, unreadMenu.key);
+  const blind = cardOf(unplaced.render(), unreadMenu.key);
   assert.deepEqual(decisionCards(blind), [], 'an ask without its repository shows no decision card');
   assert.ok(textOf(blind).includes(UNREAD), `it says why no decision card is shown: ${strings(blind).join(' | ')}`);
 });
@@ -3081,7 +3126,7 @@ test('a merge whose repository and card have a waiting menu draws no answer box 
   const menuB = waitingMenu(1, { repository: '/repos/b' });
   const decisions = (await decisionsScene(panelCache([mergeA, mergeB, menuB]))).render();
   assert.deepEqual(itemButtons(decisions, mergeB.key), [], 'the Decisions view draws no control for the merge of the waiting menu');
-  assert.deepEqual(itemButtons(decisions, mergeA.key).map(controlName).sort(), ['Put aside', sendName(5)], 'the other merge keeps its controls there');
+  assert.deepEqual(itemButtons(decisions, mergeA.key).map(controlName).sort(), ['Put aside', 'Send'], 'the other merge keeps its controls there');
 });
 
 test('the Decisions view counts and lists waiting menus', async () => {
@@ -3092,7 +3137,6 @@ test('the Decisions view counts and lists waiting menus', async () => {
   assert.ok(!lines.some((line) => line.startsWith('Nothing') && line.includes('waiting on you')), 'the Decisions view does not say nothing waits');
   const tile = lines.indexOf('a');
   assert.equal(lines[tile + 1], '2 need you', `the project's tile counts the menu: ${lines.join(' | ')}`);
-  assert.equal(lines[lines.indexOf('a', tile + 1) + 1], '2 left', `the project's group counts the menu: ${lines.join(' | ')}`);
   assert.ok(itemButtons(decisions, menu.key).some((button) => labelOf(button) === 'No, put aside for card 9'), 'the Decisions view lists the menu, answerable');
 });
 
@@ -3109,14 +3153,14 @@ const FORM_MENUS = [
 
 test('a multi-select question says in words that more than one choice may be picked', async () => {
   for (const { item, card, multiple, beside = [] } of FORM_MENUS) {
-    const lines = strings(cardOf((await itemScene([...beside, item])).render(), item.key));
+    const lines = strings(cardOf((await selectedScene([...beside, item], item.key)).render(), item.key));
     assert.equal(lines.filter((line) => /more than one/i.test(line)).length, multiple, `card ${card}: one line for each multi-select question: ${lines.join(' | ')}`);
   }
 });
 
 test('every answer box of a waiting menu shows its name as a visible label', async () => {
   for (const { item, card, beside = [] } of FORM_MENUS) {
-    const tree = cardOf((await itemScene([...beside, item])).render(), item.key);
+    const tree = cardOf((await selectedScene([...beside, item], item.key)).render(), item.key);
     const lines = strings(tree);
     const boxes = nodesOf(tree, 'input');
     assert.ok(boxes.length > 0, `card ${card} draws an answer box`);
@@ -3132,14 +3176,14 @@ test('a permission menu offers Allow once only where the panel shows its call wh
     { why: 'a command that looks like it holds a credential', item: permission(9, { input: 'Not shown here: it looks like it holds a credential', toolName: 'Bash', whole: false }) },
     { why: 'an ask that records no whole flag', item: permission(10, { toolName: 'Bash', input: 'npm test', whole: undefined }) },
   ];
-  const choices = (tree, item) => itemButtons(tree, item.key).map(controlName).filter((name) => name !== sendName(7)).sort();
+  const choices = (tree, item) => itemButtons(tree, item.key).map(controlName).filter((name) => name !== 'Send').sort();
   const wholeLines = (tree) => strings(tree).filter((line) => /\bwhole\b/i.test(line));
 
-  const open = cardOf((await itemScene([shown])).render(), shown.key);
+  const open = cardOf((await selectedScene([shown], shown.key)).render(), shown.key);
   assert.deepEqual(choices(open, shown), ['Allow once', 'Deny'], 'a call shown whole offers Allow once');
   assert.deepEqual(wholeLines(open), [], 'a call shown whole needs no line about it');
   for (const { why, item } of notWhole) {
-    const tree = cardOf((await itemScene([item])).render(), item.key);
+    const tree = cardOf((await selectedScene([item], item.key)).render(), item.key);
     assert.deepEqual(choices(tree, item), ['Deny'], `${why}: Deny and no Allow once`);
     assert.equal(wholeLines(tree).length, 1, `${why}: one line says the call is not shown whole: ${strings(tree).join(' | ')}`);
   }
@@ -3157,8 +3201,8 @@ test('a deliver menu offers Yes, deliver only where the version its job asked ab
   const versionLines = (tree) => strings(tree).filter((line) => /\bversion\b/i.test(line));
 
   const matching = waitingMenu(1, { version: DELIVER_VERSION });
-  const open = cardOf((await itemScene([merge, matching])).render(), matching.key);
-  assert.deepEqual(choices(open, matching), ['No, put aside', sendName(5), 'Yes, deliver'], 'the version asked about is shown: Yes, deliver beside the answer box');
+  const open = cardOf((await selectedScene([merge, matching], matching.key)).render(), matching.key);
+  assert.deepEqual(choices(open, matching), ['No, put aside', 'Send', 'Yes, deliver'], 'the version asked about is shown: Yes, deliver beside the answer box');
   assert.equal(nodesOf(open, 'input').length, 1, 'one answer box');
   assert.deepEqual(versionLines(open), [], 'a matching version needs no line about it');
 
@@ -3174,19 +3218,19 @@ test('a deliver menu offers Yes, deliver only where the version its job asked ab
     { why: 'no merge of its repository and card', item: waitingMenu(6, { version: DELIVER_VERSION, repository: '/repos/b' }) },
   ];
   for (const { why, item, says, offers = ['No, put aside'], beside = [merge] } of refused) {
-    const tree = cardOf((await itemScene([...beside, item])).render(), item.key);
+    const tree = cardOf((await selectedScene([...beside, item], item.key)).render(), item.key);
     assert.deepEqual(choices(tree, item), offers, `${why}: ${offers.join(', ')} only`);
     assert.deepEqual(nodesOf(tree, 'input'), [], `${why}: no answer box`);
     if (says) assert.equal(strings(tree).filter(says).length, 1, `${why}: one line says why: ${strings(tree).join(' | ')}`);
   }
 
   const ship = waitingMenu(7, { questions: [SHIP_QUESTION], version: DELIVER_VERSION });
-  const shipOpen = cardOf((await itemScene([merge, ship])).render(), ship.key);
-  assert.deepEqual(choices(shipOpen, ship), ['Fix the title first', 'No, put aside', sendName(5), 'Yes, deliver'], 'the Ship it layout at the version asked about: Yes, deliver beside the answer box');
+  const shipOpen = cardOf((await selectedScene([merge, ship], ship.key)).render(), ship.key);
+  assert.deepEqual(choices(shipOpen, ship), ['Fix the title first', 'No, put aside', 'Send', 'Yes, deliver'], 'the Ship it layout at the version asked about: Yes, deliver beside the answer box');
   assert.equal(nodesOf(shipOpen, 'input').length, 1, 'the Ship it layout draws one answer box');
 
   const two = waitingMenu(8, { questions: [COLOUR_QUESTION, SHIP_QUESTION], version: { ...DELIVER_VERSION, head: '3'.repeat(40) } });
-  const twoTree = (await itemScene([merge, two])).render();
+  const twoTree = (await selectedScene([merge, two], two.key)).render();
   assert.deepEqual(itemButtons(twoTree, two.key).map(controlName), [], 'two questions at another head: no answer control');
   assert.deepEqual(nodesOf(twoTree, 'input'), [], 'two questions at another head: no answer box');
   assert.equal(strings(twoTree).filter(notAskedAbout).length, 1, `two questions at another head: one line says why: ${strings(twoTree).join(' | ')}`);
@@ -3208,10 +3252,10 @@ test('a deliver menu the hook could not record offers no yes and says why', asyn
   const MULTI_DELIVER = { ...DELIVER_QUESTION, multiSelect: true };
 
   const two = waitingMenu(1, { questions: [DELIVER_QUESTION, { ...DELIVER_QUESTION, question: 'Really ship it?' }], versionUnread: CAUSE });
-  offersNothing((await itemScene([merge, two])).render(), two, 'two questions offering Yes, deliver');
+  offersNothing((await selectedScene([merge, two], two.key)).render(), two, 'two questions offering Yes, deliver');
 
   const multi = waitingMenu(2, { questions: [MULTI_DELIVER], versionUnread: CAUSE });
-  offersNothing((await itemScene([merge, multi])).render(), multi, 'a multi-select question offering Yes, deliver');
+  offersNothing((await selectedScene([merge, multi], multi.key)).render(), multi, 'a multi-select question offering Yes, deliver');
 });
 
 // The inbox: the panel view, drawn live from Herdr's agent list (herdr.d.ts `agents()`), whose waiting menus come from
@@ -3660,7 +3704,7 @@ test('the saved queue folder is watched again before each load of it, so a write
     'the write made during that load is read by a later one');
 });
 
-test('the Decisions view draws every waiting item once under its project in queue order', async () => {
+test('the Decisions rail draws every waiting item once, in queue order within its section', async () => {
   const items = [
     inRepository('a', 'suggested', 7, { scope: 'Build the thing.' }),
     inRepository('b', 'question', 3),
@@ -3671,31 +3715,24 @@ test('the Decisions view draws every waiting item once under its project in queu
     digestEntry,
   ];
   const boards = ['b', 'c', 'a'].map((folder) => ({ repository: `/repos/${folder}`, cards: [] }));
-  // A group heading is its folder name followed by its count; a card is drawn by its folder and card line.
-  const drawnOrder = (tree) => {
-    const lines = strings(tree);
-    return lines.flatMap((line, index) => {
-      if (/^[a-d] card \d+$/.test(line)) return [line];
-      const count = lines[index + 1] ?? '';
-      return /^(\d+ left|all handled)$/.test(count) ? [`${line} ${count}`] : [];
-    });
-  };
+  // Each rail section heading and each rail row's folder and card, in drawn order.
+  const drawnOrder = (tree) => [...walk(tree)].flatMap(([node]) => {
+    const heading = ['Holding up work', 'When you can', 'Handled'].find((name) => node.kids.includes(name));
+    if (heading !== undefined) return [heading];
+    return node.elementId?.startsWith('fabraik-queue-row:') ? [flatText(node).match(/[a-d] card \d+/)?.[0]] : [];
+  });
+  const expected = ['Holding up work', 'b card 3', 'a card 5', 'b card 9', 'When you can', 'a card 7', 'd card 2'];
 
   const host = await decisionsScene({ ...panelCache(items), boards });
-  let tree = host.render();
-  assert.deepEqual(drawnOrder(tree), ['b 2 left', 'b card 3', 'b card 9', 'a 2 left', 'a card 7', 'a card 5', 'd 1 left', 'd card 2'],
-    "the boards' projects in their order, then the others in item order, each card in cache order; c waits on nothing so has no group");
-  for (const ref of ['a card 7', 'b card 3', 'd card 2', 'a card 5', 'b card 9']) {
-    assert.equal(strings(tree).filter((line) => line === ref).length, 1, `${ref} is drawn once`);
-  }
+  assert.deepEqual(drawnOrder(host.render()), expected, 'each section holds its kinds in queue order, each card once; c waits on nothing so draws no row');
 
-  await host.click(buttonOf(tree, '/repos/d#2', 'Dismiss'));
-  tree = host.render();
-  assert.deepEqual(drawnOrder(tree), ['b 2 left', 'b card 3', 'b card 9', 'a 2 left', 'a card 7', 'a card 5', 'd all handled'], 'a group whose cards are all handled says so');
+  await selectCard(host, '/repos/d#2');
+  await host.click(buttonOf(host.render(), '/repos/d#2', 'Dismiss'));
+  assert.deepEqual(drawnOrder(host.render()), ['Holding up work', 'b card 3', 'a card 5', 'b card 9', 'When you can', 'a card 7', 'Handled'],
+    'a handled card leaves its section for Handled');
 
   const unboarded = await decisionsScene(panelCache(items));
-  assert.deepEqual(drawnOrder(unboarded.render()), ['a 2 left', 'a card 7', 'a card 5', 'b 2 left', 'b card 3', 'b card 9', 'd 1 left', 'd card 2'],
-    'without boards the projects come in item order');
+  assert.deepEqual(drawnOrder(unboarded.render()), expected, 'without boards the rail keeps the same order');
 });
 
 test('a Decisions card answers through its command and names a refusal', async () => {
@@ -3710,7 +3747,8 @@ test('a Decisions card answers through its command and names a refusal', async (
   for (const { item, answer, press, expected } of presses) {
     const decisions = await decisionsScene(panelCache([item]));
     if (answer !== undefined) decisions.type(boxOf(decisions.render(), `Answer to card ${item.card}`), answer);
-    await decisions.click(buttonOf(decisions.render(), item.key, press));
+    // A send is found by its label, which names its card; each scene holds the one item.
+    await decisions.click(named(decisions.render(), press));
     assert.deepEqual(ran(decisions), [queueCall(...expected)], `${press}: the Decisions card runs its command`);
   }
 
@@ -3725,7 +3763,7 @@ test('a Decisions card answers through its command and names a refusal', async (
 
   const unsent = await decisionsScene(panelCache([queueItem('merge', 5)]), refusedWith);
   unsent.type(boxOf(unsent.render(), 'Answer to card 5'), 'yes');
-  await unsent.click(buttonOf(unsent.render(), keyOf(5), sendName(5)));
+  await unsent.click(named(unsent.render(), sendName(5)));
   const kept = unsent.render();
   assert.ok(strings(kept).includes(`Send answer failed: ${refusal}`), `the refused answer names the send: ${strings(kept).join(' | ')}`);
   assert.ok(!strings(kept).includes(RELAYED), 'a refused answer leaves no receipt');
@@ -3735,29 +3773,33 @@ test('a Decisions card answers through its command and names a refusal', async (
 test('a handled Decisions card stays a receipt in its place until the read confirms it', async () => {
   const parked = 'Put aside; the queue confirms on its next read';
   const items = [queueItem('merge', 5), queueItem('merge', 6), queueItem('failure', 10)];
-  // Each card in drawn order: its folder and card line, or its receipt's card and title.
-  const places = (tree) => strings(tree).filter((line) => /^a card \d+(, a\d+)?$/.test(line));
+  // Each card in drawn order: its rail row's folder and card, or its receipt's card and title under Handled.
+  const places = (tree) => [...walk(tree)].flatMap(([node]) => (node.elementId?.startsWith('fabraik-queue-row:')
+    ? [flatText(node).match(/a card \d+/)?.[0]]
+    : node.kids.filter((kid) => typeof kid === 'string' && /^a card \d+, a\d+$/.test(kid))));
   const undos = (tree) => buttonsIn(tree).filter((button) => nameOf(button) === 'Undo');
   const host = await decisionsScene(panelCache(items));
   assert.deepEqual(places(host.render()), ['a card 5', 'a card 6', 'a card 10']);
 
+  await selectCard(host, keyOf(6));
   await host.click(buttonOf(host.render(), keyOf(6), 'Put aside'));
   let tree = host.render();
-  assert.deepEqual(places(tree), ['a card 5', 'a card 6, a6', 'a card 10'], 'the handled card is its receipt in its own place');
+  assert.deepEqual(places(tree), ['a card 5', 'a card 10', 'a card 6, a6'], 'the handled card is its receipt, under Handled');
   assert.ok(strings(tree).includes(parked), `the receipt says what was done: ${strings(tree).join(' | ')}`);
   assert.deepEqual(itemButtons(tree, keyOf(6)), [], 'a written answer leaves no control, Undo included');
 
-  await host.click(buttonOf(tree, keyOf(10), 'Dismiss'));
+  await selectCard(host, keyOf(10));
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
   tree = host.render();
   assert.deepEqual(places(tree), ['a card 5', 'a card 6, a6', 'a card 10, a10']);
   assert.equal(undos(tree).length, 1, 'only the local mark has Undo');
   await host.click(buttonOf(tree, keyOf(10), 'Undo'));
-  assert.deepEqual(places(host.render()), ['a card 5', 'a card 6, a6', 'a card 10'], 'Undo restores the card in its place');
+  assert.deepEqual(places(host.render()), ['a card 5', 'a card 10', 'a card 6, a6'], 'Undo restores the card to its section');
 
   host.setCache(panelCache(items));
   await readCache(host);
   tree = host.render();
-  assert.deepEqual(places(tree), ['a card 5', 'a card 6, a6', 'a card 10'], 'a reread of the same cache keeps the receipt');
+  assert.deepEqual(places(tree), ['a card 5', 'a card 10', 'a card 6, a6'], 'a reread of the same cache keeps the receipt');
   assert.ok(strings(tree).includes(parked));
 
   await reload(host, [items[0], items[2]]);
@@ -3774,11 +3816,13 @@ test("the Decisions progress counts the day's handled decisions after the read c
   const host = await decisionsScene(panelCache([queueItem('merge', 5), ...left]));
   assert.equal(progressText(host.render()), '3 waiting, 0 handled');
 
+  await selectCard(host, keyOf(5));
   await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
   assert.equal(progressText(host.render()), '2 waiting, 1 handled');
   await reload(host, left);
   assert.equal(progressText(host.render()), '2 waiting, 1 handled', 'the handled card stays counted after the read confirms it');
 
+  await selectCard(host, keyOf(10));
   await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
   assert.equal(progressText(host.render()), '1 waiting, 2 handled');
   await host.click(buttonOf(host.render(), keyOf(10), 'Undo'));
@@ -3895,7 +3939,7 @@ test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile kee
   // The Floor lights its tiles from its own table, so a merge and a question there are still blocked.
   const floor = await floorScene({ ...panelCache([]), boards: [floorBoard('a', { cards: [
     floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }),
-    floorCard(3, 'Asks', 'Building', { waitsOn: 'question' }),
+    floorCard(3, 'Asks', 'In progress', { waitsOn: 'question' }),
   ] })] });
   for (const card of [5, 3]) {
     const tile = floorTiles(floor.render()).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
@@ -3927,20 +3971,23 @@ test('j and k move the Decisions selection and stop at each end, and do nothing 
   const [box] = nodesOf(host.render(), 'input');
   host.emit(box, 'focus');
   await pressWith(host, 'j');
+  assert.equal(at(), titles[1], 'j moves nothing while an input holds the keyboard');
   await pressWith(host, 'k');
-  assert.equal(at(), titles[1], 'j and k move nothing while an input holds the keyboard');
+  assert.equal(at(), titles[1], 'k moves nothing while an input holds the keyboard');
   host.emit(box, 'blur');
 
   for (const modifier of ['control', 'alt', 'platform']) {
     await pressWith(host, 'j', { [modifier]: true });
+    assert.equal(at(), titles[1], `j moves nothing with ${modifier} held`);
     await pressWith(host, 'k', { [modifier]: true });
-    assert.equal(at(), titles[1], `j and k move nothing with ${modifier} held`);
+    assert.equal(at(), titles[1], `k moves nothing with ${modifier} held`);
   }
 
   await host.click(digestOpener(host.render(), MERGES[0]));
   await pressWith(host, 'j');
+  assert.equal(at(), titles[1], 'j moves nothing while the sheet is open');
   await pressWith(host, 'k');
-  assert.equal(at(), titles[1], 'j and k move nothing while the sheet is open');
+  assert.equal(at(), titles[1], 'k moves nothing while the sheet is open');
   await keyIn(host, 'escape');
   await pressWith(host, 'k');
   assert.equal(at(), titles[0], 'k moves again once the sheet is closed');
@@ -4009,6 +4056,8 @@ test('a card the view cannot read is a problem line in its place, beside the car
   let tree = decisions.render();
   assert.deepEqual(failed(tree), [], 'one card the Decisions view cannot read does not fail the view');
   assert.ok(strings(tree).includes('a5') && strings(tree).includes('Ship the valid card.'), 'the valid card still draws in full');
+  await selectCard(decisions, broken.key);
+  tree = decisions.render();
   assert.equal(unreadableCard(tree).length, 1, 'the card it cannot read is one problem line naming its card and saying it cannot be read');
 });
 
@@ -4038,11 +4087,14 @@ test('a project tile shows its waiting count and Coordinator line, and a board e
   let tree = host.render();
   assert.deepEqual(tiles(tree), expected({ one: '2 need you' }), 'a tile for every boarded project then the others, each with its Coordinator line');
   assert.ok(!strings(tree).some((line) => line.startsWith('Queue cache unreadable')), 'a board entry the view cannot read does not fail the view');
-  for (const ref of ['one card 5', 'neither card 8', 'elsewhere card 4']) {
-    assert.ok(strings(tree).includes(ref), `${ref} is still drawn beside the unreadable entries`);
+  // A card is drawn by its rail row, which names its folder and card.
+  const drawsCard = (found, folder, card) => flatText(railRowOf(found, `/repos/${folder}#${card}`) ?? { kids: [] }).includes(`${folder} card ${card}`);
+  for (const [folder, card] of [['one', 5], ['neither', 8], ['elsewhere', 4]]) {
+    assert.ok(drawsCard(tree, folder, card), `${folder} card ${card} is still drawn beside the unreadable entries`);
   }
 
-  await host.click(buttonOf(tree, '/repos/one#6', 'Dismiss'));
+  await selectCard(host, '/repos/one#6');
+  await host.click(buttonOf(host.render(), '/repos/one#6', 'Dismiss'));
   tree = host.render();
   assert.deepEqual(tiles(tree), expected({ one: '1 need you' }), 'a handled card no longer needs the owner');
 
@@ -4054,7 +4106,7 @@ test('a project tile shows its waiting count and Coordinator line, and a board e
       ['neither', 'Coordinator state not in this read', 'border'],
       ['elsewhere', 'Coordinator state not in this read', 'border'],
     ], `boards ${why}: a tile for each project with a waiting card`);
-    assert.ok(strings(unread.render()).includes('one card 5'), `boards ${why}: the cards still draw`);
+    assert.ok(drawsCard(unread.render(), 'one', 5), `boards ${why}: the cards still draw`);
   }
 });
 
@@ -4773,8 +4825,10 @@ test('a focused tile or outlined control gains a foreground border and a focused
   const host = await floorScene(sheetCache(SHEET_CARDS));
   await host.click(cardTileOf(host.render(), 2));
   const tree = host.render();
-  const answers = await decisionsScene(panelCache([queueItem('merge', 5)]));
-  for (const [name, node] of [['the tile of card 2', cardTileOf(tree, 2)], ["the sheet's Close", nodeWithId(tree, SHEET_CLOSE_ID)], ['the send control', named(answers.render(), sendName(5))]]) {
+  // The Inbox's send control is the outlined square; the Decisions view's is a solid button (plan S3, `solidButton`), checked below.
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  for (const [name, node] of [['the tile of card 2', cardTileOf(tree, 2)], ["the sheet's Close", nodeWithId(tree, SHEET_CLOSE_ID)], ['the send control', named(inbox.render(), sendName(7))]]) {
     assert.ok(sets(declared(node), 'border_color', 'foreground'), `${name} gains a foreground border when focused`);
     assert.notEqual(called(node, 'border_color').at(-1)?.[0], 'foreground', `${name} rests without a foreground border`);
   }
@@ -4797,11 +4851,13 @@ test('a focused tile or outlined control gains a foreground border and a focused
   assert.deepEqual(hovered(switchOf(boardTree, 4)), [], "card 4's control, on, declares no hover");
 
   const decisions = await decisionsScene(panelCache([queueItem('failure', 5)]));
-  const solid = buttonOf(decisions.render(), keyOf(5), 'Dismiss');
-  assert.deepEqual([called(solid, 'bg').at(-1)?.[0], called(solid, 'border_color').at(-1)?.[0]], ['solid', 'solid'], 'a solid button rests solid, its outline included');
-  const focused = declared(solid);
-  for (const [name, value] of [['bg', 'accent'], ['border_color', 'accent'], ['text_color', 'accent_foreground']]) {
-    assert.ok(sets(focused, name, value), `a focused solid button sets ${name} to ${value}`);
+  const answers = await decisionsScene(panelCache([queueItem('merge', 5)]));
+  for (const [name, solid] of [['Dismiss', buttonOf(decisions.render(), keyOf(5), 'Dismiss')], ['the Decisions Send', named(answers.render(), sendName(5))]]) {
+    assert.deepEqual([called(solid, 'bg').at(-1)?.[0], called(solid, 'border_color').at(-1)?.[0]], ['solid', 'solid'], `${name} rests solid, its outline included`);
+    const focused = declared(solid);
+    for (const [style, value] of [['bg', 'accent'], ['border_color', 'accent'], ['text_color', 'accent_foreground']]) {
+      assert.ok(sets(focused, style, value), `${name}, focused, sets ${style} to ${value}`);
+    }
   }
 });
 
@@ -4981,24 +5037,26 @@ test("a Decisions card leads its title with the icon of the runtime its card's c
   const gemini = queueItem('question', 7, { answerable: true });
   const menu = waitingMenu(1, { card: '8' });
   const host = await decisionsAgentScene([merge, codex, gemini, menu], boards);
-  const tree = host.render();
-  const marks = (item) => agentMarksIn(cardOf(tree, item.key));
+  // Each card as the detail pane draws it once selected.
+  const cards = new Map();
+  for (const item of [merge, codex, gemini, menu]) cards.set(item, await selectedCardOf(host, item.key));
+  const marks = (item) => agentMarksIn(cards.get(item));
   assert.deepEqual(marks(merge), [CLAUDE_ICON], 'the merge of card 5 shows the Claude mark alone');
   assert.deepEqual(marks(codex), [CODEX_ICON], 'the question of card 6 shows the Codex mark alone');
   assert.deepEqual(marks(menu), [CLAUDE_ICON], 'the menu, whose card is the text 8, shows the Claude mark alone');
   assert.deepEqual(marks(gemini), [], 'Herdr gives Gemini no icon, so no mark is drawn');
-  assert.ok(strings(cardOf(tree, gemini.key)).includes('Gemini'), `the Gemini card says its runtime: ${strings(cardOf(tree, gemini.key)).join(' | ')}`);
-  assert.ok(!strings(tree).includes('Agent unknown'), 'no card says its agent is unknown');
-  const svg = nodesOf(cardOf(tree, merge.key), 'svg').find((node) => node.path === CLAUDE_MARK.path);
+  assert.ok(strings(cards.get(gemini)).includes('Gemini'), `the Gemini card says its runtime: ${strings(cards.get(gemini)).join(' | ')}`);
+  assert.ok(![...cards.values()].some((card) => strings(card).includes('Agent unknown')), 'no card says its agent is unknown');
+  const svg = nodesOf(cards.get(merge), 'svg').find((node) => node.path === CLAUDE_MARK.path);
   assert.deepEqual(svg && called(svg, 'size'), [[18]], 'the Claude icon is 18');
-  const image = nodesOf(cardOf(tree, codex.key), 'image').find((node) => node.path === CODEX_MARK.path);
+  const image = nodesOf(cards.get(codex), 'image').find((node) => node.path === CODEX_MARK.path);
   assert.deepEqual(image && [called(image, 'w'), called(image, 'h')], [[[18]], [[18]]], 'the Codex icon is 18 by 18');
 
   host.agentPrograms = new Error('herdr is starting');
   await host.panel.load();
-  const unread = host.render();
-  assert.deepEqual(agentMarksIn(cardOf(unread, codex.key)), [], 'with Herdr unread, the Codex card draws no icon');
-  assert.ok(strings(cardOf(unread, codex.key)).includes('Codex'), 'with Herdr unread, the Codex card says its runtime by name');
+  const unread = await selectedCardOf(host, codex.key);
+  assert.deepEqual(agentMarksIn(unread), [], 'with Herdr unread, the Codex card draws no icon');
+  assert.ok(strings(unread).includes('Codex'), 'with Herdr unread, the Codex card says its runtime by name');
 });
 
 test("a Decisions card names its agent beside the agent's icon", async () => {
@@ -5009,9 +5067,9 @@ test("a Decisions card names its agent beside the agent's icon", async () => {
   ] })];
   const merge = queueItem('merge', 5);
   const codex = queueItem('question', 6, { answerable: true });
-  const tree = (await decisionsAgentScene([merge, codex], boards)).render();
+  const host = await decisionsAgentScene([merge, codex], boards);
   for (const [item, mark, name] of [[merge, CLAUDE_ICON, 'Claude'], [codex, CODEX_ICON, 'Codex']]) {
-    const card = cardOf(tree, item.key);
+    const card = await selectedCardOf(host, item.key);
     assert.deepEqual(agentMarksIn(card), [mark], `${name}: the icon is still drawn`);
     assert.equal(strings(card).filter((line) => line === name).length, 1, `${name}: the card names its agent once: ${strings(card).join(' | ')}`);
     assert.ok(![...walk(card)].some(([node]) => labelOf(node) === name), `${name}: no node is labelled with the name, which the word already gives`);
@@ -5036,9 +5094,9 @@ test('a Decisions card says its agent is unknown where its board is ambiguous or
     floorBoard('f', { cards: [floorCard(32, 'Blank runtime', 'In progress', { claim: claim('  ') })] }),
   ];
   const items = [30, 31, 32].map((card, at) => inRepository(['d', 'e', 'f'][at], 'question', card, { answerable: true }));
-  const tree = (await decisionsAgentScene(items, boards)).render();
+  const host = await decisionsAgentScene(items, boards);
   for (const item of items) {
-    const card = cardOf(tree, item.key);
+    const card = await selectedCardOf(host, item.key);
     assert.ok(strings(card).includes('Agent unknown'), `${item.key} says its agent is unknown: ${strings(card).join(' | ')}`);
     assert.deepEqual(agentMarksIn(card), [], `${item.key} draws no agent mark`);
   }
@@ -5062,14 +5120,17 @@ test('a Decisions card says its agent is unknown where the read gives no runtime
     inRepository('none', 'question', 22, { answerable: true }),
     waitingMenu(2, { repository: undefined }),
   );
-  const tree = (await decisionsAgentScene(items, boards)).render();
+  const host = await decisionsAgentScene(items, boards);
+  // Each card as the detail pane draws it once selected.
+  const drawn = [];
   for (const item of items) {
-    const card = cardOf(tree, item.key);
+    const card = await selectedCardOf(host, item.key);
+    drawn.push(...strings(host.render()));
     assert.ok(strings(card).includes('Agent unknown'), `${item.key} says its agent is unknown: ${strings(card).join(' | ')}`);
     if (item.title !== undefined) assert.ok(strings(card).includes(item.title), `${item.key} still draws its title: ${strings(card).join(' | ')}`);
     assert.deepEqual(agentMarksIn(card), [],`${item.key} draws no agent mark`);
   }
-  assert.ok(!strings(tree).some((line) => line.includes('cannot be read')), `no card falls back to its problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(!drawn.some((line) => line.includes('cannot be read')), `no card falls back to its problem line: ${drawn.join(' | ')}`);
 });
 
 test("a Decisions card takes its agent from its own project's board, not another project's card of the same number", async () => {
@@ -5080,10 +5141,11 @@ test("a Decisions card takes its agent from its own project's board, not another
   ];
   const ofA = queueItem('question', 5, { answerable: true });
   const ofB = inRepository('b', 'question', 5, { answerable: true });
-  const tree = (await decisionsAgentScene([ofA, ofB], boards)).render();
-  assert.deepEqual(agentMarksIn(cardOf(tree, ofA.key)), [CLAUDE_ICON], "a's card 5 shows the Claude mark, though b's card 5 is listed first");
-  assert.deepEqual(agentMarksIn(cardOf(tree, ofB.key)), [CODEX_ICON], "b's card 5 shows the Codex mark");
-  const svg = nodesOf(cardOf(tree, ofA.key), 'svg').find((node) => node.path === CLAUDE_MARK.path);
+  const host = await decisionsAgentScene([ofA, ofB], boards);
+  const cardA = await selectedCardOf(host, ofA.key);
+  assert.deepEqual(agentMarksIn(cardA), [CLAUDE_ICON], "a's card 5 shows the Claude mark, though b's card 5 is listed first");
+  assert.deepEqual(agentMarksIn(await selectedCardOf(host, ofB.key)), [CODEX_ICON], "b's card 5 shows the Codex mark");
+  const svg = nodesOf(cardA, 'svg').find((node) => node.path === CLAUDE_MARK.path);
   assert.equal(svg && called(svg, 'text_color').at(-1)?.[0], 'muted', 'the Claude mark is drawn in the muted colour');
 });
 
@@ -6868,7 +6930,7 @@ const mergeKey = (merge) => `/repos/a@${merge.sha}`;
 const keptFileOf = (key) => `${HOME}/fabraik-queue/reports/${keptNameOf(key.slice(0, key.lastIndexOf('@')), key.slice(key.lastIndexOf('@') + 1))}`;
 const mergeSheetName = (merge) => `a merge ${merge.sha.slice(0, 7)}`;
 const reportRead = (merge) => ({ code: 0, stdout: `${JSON.stringify(reportDocument({ sha: merge.sha }))}\n`, stderr: '' });
-const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => strings(button).includes(`a: ${merge.subject}, ${merge.time}`));
+const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => flatText(button).includes(`a: ${merge.subject}, ${merge.time}`));
 // Each view with its scene from a whole cache and the button that opens a merge in it, undefined where none is drawn.
 // `chipRow` is the element whose first child is the New chip while the merge is unseen: the opener, or on the Board the
 // merged entry's bottom line.
@@ -7000,24 +7062,31 @@ test('the merge sheet keeps the keyboard, leaves the view beneath inert and give
   const [merge, other] = MERGES;
   const reply = () => reportRead(merge);
 
-  // 1. In the Decisions view every control the plan lists is drawn beneath the sheet, and none takes a press or Tab; c
+  // 1. In the Decisions view, drawn in an overlay so its Close is drawn, every button beneath the sheet takes no press or
+  // Tab, and those buttons include a rail row, the three view tabs, Refresh, Close and the selected merge's controls; c
   // clears nothing while the sheet is open, and clears the digest once it is closed.
   const items = [queueItem('merge', 5), queueItem('suggested', 8, { scope: 'Build the thing.' }),
     queueItem('failure', 10), queueItem('failure', 13)];
-  const listed = {
-    'the Decisions view': ['Accept card', 'Clear (c)', 'Dismiss', 'Put aside', 'Reject', 'Undo', sendName(5)],
-  };
-  for (const { name, scene, opener } of MERGE_VIEWS.slice(0, 1)) {
-    const host = await scene(mergeCache(MERGES, items), reply);
+  for (const { name, opener } of MERGE_VIEWS.slice(0, 1)) {
+    const host = await loadPanel(reply, { ...DECISIONS, overlay: 'overlay-7' });
+    host.setCache(mergeCache(MERGES, items));
+    await host.panel.load();
+    await selectCard(host, keyOf(13));
     await host.click(buttonOf(host.render(), keyOf(13), 'Dismiss'));
+    await selectCard(host, keyOf(5));
+    const mergeControls = itemButtons(host.render(), keyOf(5)).map((found) => found.elementId);
+    assert.equal(mergeControls.length, 2, `${name}: the selected merge draws Put aside and its send`);
     const button = opener(host.render(), merge);
     assert.ok(button, `${name}: ${merge.subject} is drawn as a button`);
     await host.click(button);
     const tree = host.render();
     const inSheet = new Set(buttonsIn(nodeWithId(tree, SHEET_ID)));
     const beneath = buttonsIn(tree).filter((found) => !inSheet.has(found));
-    const names = beneath.map(controlName);
-    for (const control of listed[name]) assert.ok(names.includes(control), `${name}: ${control} is drawn beneath the sheet: ${names.join(' | ')}`);
+    const ids = beneath.map((found) => found.elementId);
+    assert.ok(ids.some((id) => id?.startsWith('fabraik-queue-row:')), `${name}: a rail row is beneath the sheet: ${ids.join(' | ')}`);
+    for (const id of [...['decisions', 'floor', 'board'].map((view) => `fabraik-queue-view-tab-${view}`), 'fabraik-queue-view-refresh', 'fabraik-queue-view-close', ...mergeControls]) {
+      assert.ok(ids.includes(id), `${name}: ${id} is beneath the sheet: ${ids.join(' | ')}`);
+    }
     for (const drawn of MERGES) assert.ok(beneath.includes(opener(tree, drawn)), `${name}: the line of ${drawn.subject} is beneath the sheet`);
     for (const found of beneath) {
       assert.equal(found.click, null, `${name}: ${controlName(found)} takes no press while the sheet is open`);
@@ -8960,7 +9029,7 @@ test('an ask whose card is not a positive whole number as text is a problem line
     assert.ok(queue.problems.some((problem) => problem.includes(id)), `${why}: a problem line names the ask ${id}: ${JSON.stringify(queue.problems)}`);
     assert.equal(menuItem(queue, id), undefined, `${why}: no waiting menu is listed for it`);
     const tree = (await itemScene(queue.items)).render();
-    assert.deepEqual(itemNames(tree, `${repository}#857`), ['Put aside', sendName(857)], `${why}: the merge keeps its own controls`);
+    assert.deepEqual(itemNames(tree, `${repository}#857`), ['Put aside', 'Send'], `${why}: the merge keeps its own controls`);
     assert.deepEqual(decisionCards(tree), ['Ship card 857.'], `${why}: the merge shows its decision card`);
   }
 });
@@ -9555,13 +9624,17 @@ test('1126 the queue answers a cardless Claude Coordinator question without deli
     const result = run(...args.slice(1, -2));
     return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
   });
+  // The merge's controls as the pane draws them once it is selected, then the question's.
+  await selectCard(host, merge.key);
+  const mergeTree = host.render();
+  await selectCard(host, item.key);
   const tree = host.render();
   const card = cardOf(tree, item.key);
   assert.match(textOf(card), /\bpalette\b/);
   assert.match(textOf(card), /\bCoordinator\b/);
   assert.match(textOf(card), /Which colour do you pick\?/);
   assert.deepEqual(decisionCards(card), []);
-  assert.ok(itemNames(tree, merge.key).includes('Put aside'), 'the merge still has its own controls');
+  assert.ok(itemNames(mergeTree, merge.key).includes('Put aside'), 'the merge still has its own controls');
   assert.equal(nodesOf(card, 'input').length, 1);
   for (const choice of ['Blue', 'Yes, deliver']) {
     const accessible = labelOf(buttonOf(tree, item.key, choice));
@@ -9637,7 +9710,7 @@ test('1126 the queue answers only the current working Codex question', async (t)
   assert.equal(item.deadline, ask.deadline, 'the answerable question publishes its fixture deadline');
 
   const merge = queueItem('merge', 5, { repository, decisionCard: 'Ship card 5.' });
-  const decisions = await itemScene([item, merge]);
+  const decisions = await selectedScene([item, merge], merge.key);
   assert.ok(itemNames(decisions.render(), merge.key).includes('Put aside'), 'an ordinary question leaves the same card’s merge controls available');
 
   const host = await loadPanel((_program, args) => {

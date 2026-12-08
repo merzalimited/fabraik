@@ -13,7 +13,8 @@
 // kept in `fabraik-queue/reports/`, in the file its sha and a digest of its repository name, else runs `queue.mjs report` with `<repository>@<sha>`, or joins that run
 // where one is already going; the Board also reads its merges' reports that way in the background after each queue
 // read. A copy opened with the props `{ view: "decisions" }` draws the
-// saved queue as the Decisions view: a tile for each project, then each waiting item as a whole card under its project.
+// saved queue as the Decisions view: a rail of the waiting cards in two sections, Holding up work and When you can, with a
+// tile for each project at its foot, beside the selected card drawn whole; j and k move the selection.
 // The tile's runtime controls run `queue.mjs open-coordinator` with the registered project and runtime. Each card leads its title with the agent its card's claim names,
 // or "Agent unknown". A card the view
 // cannot read is a problem line in its place. One opened with `{ view: "floor" }`
@@ -74,6 +75,18 @@ const KIND_ROLES = {
   "usage-limit": "working",
   suggested: "accent",
 };
+// A kind chip takes the Inbox's role for its kind; the Floor lights its tiles from KIND_ROLES.
+const CHIP_ROLES = { ...KIND_ROLES, merge: "ansi2", question: "ansi5" };
+// The Decisions rail's sections: the cards that hold up work, those that wait until the owner can, and the receipts.
+const HOLDING = "Holding up work";
+const WHEN_YOU_CAN = "When you can";
+const HANDLED = "Handled";
+const railSections = (items) => [
+  [HOLDING, items.filter((item) => TIER_1.includes(item.category) || item.category === "menu")],
+  [WHEN_YOU_CAN, items.filter((item) => TIER_2.includes(item.category))],
+];
+// The rail's waiting cards in drawn order, its sections one after the other.
+const railOrder = (items) => railSections(items).flatMap(([, group]) => group);
 const SEND_LABEL = "Send answer";
 // Waiting menus and native questions are queue.mjs `menu` items. The Claude deliver, permission and plan labels repeat
 // scripts/lib/owner-menu.mjs, which this panel cannot import.
@@ -381,9 +394,14 @@ function stamp(verb, iso) {
 
 // The same stamp as one line whose digits and clock time are monospace spans and whose words keep the interface font.
 function stampLine(verb, iso) {
-  if (isToday(iso)) return h_flex().child(`${verb} at `).child(monoSpan(clock(iso)));
-  const day = new Date(iso);
-  return h_flex().child(`${verb} `).child(monoSpan(String(day.getDate()))).child(` ${MONTHS[day.getMonth()]}, `).child(monoSpan(clock(iso)));
+  return timeLine(isToday(iso) ? `${verb} at ` : `${verb} `, iso);
+}
+
+// `lead`, then the clock time of `at` as a monospace span, with its date where that was not today.
+function timeLine(lead, at) {
+  if (isToday(at)) return h_flex().child(lead).child(monoSpan(clock(at)));
+  const day = new Date(at);
+  return h_flex().child(lead).child(monoSpan(String(day.getDate()))).child(` ${MONTHS[day.getMonth()]}, `).child(monoSpan(clock(at)));
 }
 
 function problemLine(t, text) {
@@ -429,7 +447,7 @@ function solidButton(t, id, label, onClick, disabled) {
 // The item's kind: its label in the foreground on a tint of its role, outlined in that role; a handled item's label is
 // muted, with no tint or outline.
 function kindChip(t, item, handled) {
-  return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[KIND_ROLES[item.category]], kindLabel(item));
+  return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[CHIP_ROLES[item.category]], kindLabel(item));
 }
 
 const chipBox = () => div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5).font_semibold();
@@ -472,10 +490,20 @@ const mergeRow = (t, unseen, first) => (unseen ? h_flex().max_w_full().items_cen
 // How long a card has waited, as the clock time its agent asked it, which needs no timer to stay true. Only a waiting
 // menu records that time; one that is not a readable past time is said to be unreadable, never drawn as a clock.
 function waitedText(item) {
-  if (item.category !== "menu") return "wait time not recorded";
-  if (!Number.isFinite(item.askedAt) || item.askedAt > Date.now() || Number.isNaN(new Date(item.askedAt).getTime())) return "wait time unreadable";
+  const unread = waitUnread(item);
+  if (unread !== null) return unread;
   return `waiting since ${isToday(item.askedAt) ? clock(item.askedAt) : datedClock(item.askedAt)}`;
 }
+
+// Why a card's wait time is not drawn as a clock, or null where it is.
+function waitUnread(item) {
+  if (item.category !== "menu") return "wait time not recorded";
+  if (!Number.isFinite(item.askedAt) || item.askedAt > Date.now() || Number.isNaN(new Date(item.askedAt).getTime())) return "wait time unreadable";
+  return null;
+}
+
+// The same wait as a line whose clock time is monospace.
+const waitedLine = (item) => (waitUnread(item) === null ? timeLine("waiting since ", item.askedAt) : div().child(waitUnread(item)));
 
 // The kind chip, the item's reference and its wait time, which lead a row and an open card.
 function cardHeading(t, item) {
@@ -1086,6 +1114,9 @@ export default class Queue extends View {
     // `<key>#<proposal>` of each retro proposal this panel made a card and no read has yet shown as one.
     /** @type {Set<string>} */
     this.picks = new Set();
+    // The key of the card the Decisions view selects, or null for the first waiting card; `selectedItem` resolves it.
+    /** @type {string | null} */
+    this.selected = null;
     this.focusHandle = cx.focus_handle();
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc.
     if (this.overlay !== null) this.focusHandle.focus();
@@ -1303,6 +1334,8 @@ export default class Queue extends View {
         throw new Error("an entry is not one this view can read");
       }
       const before = this.state.kind === "read" ? this.state.cache.items : [];
+      // A read that drops the selected card selects the card now in its place, else the last.
+      if (this.view === "decisions") this.selected = this.selectedItem(before, cache.items)?.key ?? null;
       if (this.view !== "panel") this.syncItems(cache.items);
       const listed = new Set((Array.isArray(cache.boards) ? cache.boards : []).filter(isProject)
         .flatMap((board) => (Array.isArray(board.merged) ? board.merged.map((merge) => `${board.repository}@${merge?.sha}`) : [])));
@@ -1799,9 +1832,10 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // Esc ends a drag, else closes the open sheet, else closes this copy's overlay. c clears the digest in the Decisions view,
-  // except while an input holds the keyboard, where it is typed text, and while the sheet is open, which
-  // keeps every key from the view beneath.
+  // Esc ends a drag, else closes the open sheet, else closes this copy's overlay. In the Decisions view c clears the digest,
+  // and j selects the next waiting card and k the one before, stopping at each end, with no modifier held; none of them
+  // acts while an input holds the keyboard, where it is typed text, or while the sheet is open, which keeps every key from
+  // the view beneath.
   keyDown({ key, modifiers }, cx) {
     if (key === "escape") {
       if (this.drag !== null) this.endDrag(cx);
@@ -1809,9 +1843,31 @@ export default class Queue extends View {
       else if (this.overlay !== null) closeOverlay(this.overlay);
       return;
     }
-    if (this.view !== "decisions") return;
-    if (this.sheetOpen || key !== "c" || modifiers.control || modifiers.alt || modifiers.platform || this.typing.size > 0) return;
-    if (this.state.kind === "read" && digestOf(this.state.cache).length > 0) this.clear(cx);
+    if (this.view !== "decisions" || this.state.kind !== "read") return;
+    if (this.sheetOpen || modifiers.control || modifiers.alt || modifiers.platform || this.typing.size > 0) return;
+    if (key === "c" && digestOf(this.state.cache).length > 0) this.clear(cx);
+    if ((key === "j" || key === "k") && !modifiers.shift) this.step(key === "j" ? 1 : -1, cx);
+  }
+
+  // Selects the waiting card `by` places along the rail from the selected one, stopping at each end.
+  step(by, cx) {
+    const { items } = this.state.cache;
+    const waiting = railOrder(items).filter((item) => this.handledMark(item) === undefined);
+    const next = waiting[Math.min(Math.max(waiting.indexOf(this.selectedItem(items)) + by, 0), waiting.length - 1)];
+    if (next === undefined) return;
+    this.selected = next.key;
+    cx.notify();
+  }
+
+  // The card the Decisions view selects among `items`: the one `this.selected` names while it waits, else the waiting card
+  // now in its place on the rail, else the last; the first waiting card where none is named. Only a card `next`, a read
+  // about to replace `items`, still holds can be selected.
+  selectedItem(items, next = items) {
+    const kept = new Set(next.map((item) => item.key));
+    const open = (item) => kept.has(item.key) && this.handledMark(item) === undefined;
+    const order = railOrder(items);
+    const at = order.findIndex((item) => item.key === this.selected);
+    return (at === -1 ? undefined : order.slice(at).find(open)) ?? order.filter(open).at(at === -1 ? 0 : -1);
   }
 
   // Whether the Decisions view's own controls lie beneath the open sheet, which holds none of them, so that each takes no
@@ -1828,18 +1884,24 @@ export default class Queue extends View {
       running !== undefined || off);
   }
 
-  // The answer box with its square send control at the box's height: off while the box is empty or a command of the item
-  // runs, and a spinner while the answer is sent.
+  // The answer box with its send control at the box's height: off while the box is empty or a command of the item runs.
+  // The Inbox's is a square arrow, a spinner while the answer is sent; a view's is a solid "Send", led by the spinner then.
   // A waiting menu's box is its draft `key`, and its send control sends the menu's answer.
   answerBox(t, item, label, key = versioned(item)) {
     const sending = this.running.get(item.key) === SEND_LABEL;
     const off = this.running.has(item.key) || this.drafts.get(key).value().trim() === "";
     const inert = this.beneathSheet();
-    const icon = svg(sending ? SPINNER : SEND).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.foreground);
     const send = item.category === "menu" ? (cx) => this.sendMenu(item, this.menuEntries(item), SEND_LABEL, cx) : (cx) => this.send(item, cx);
-    return h_flex().w_full().items_stretch().gap(6)
-      .child(this.answerInput(t, key, label))
-      .child(pressedBy(Button.new(`fabraik-queue-answer-${item.key}`).accessibility_label(`Send answer for ${menuRecipient(item)}`).w(28).flex_none()
+    const id = `fabraik-queue-answer-${item.key}`;
+    const name = `Send answer for ${menuRecipient(item)}`;
+    const box = h_flex().w_full().items_stretch().gap(6).child(this.answerInput(t, key, label));
+    if (this.view !== "panel") {
+      const word = sending ? h_flex().items_center().gap(6).child(svg(SPINNER).size(14).flex_none().text_color(t.solid_foreground).spin(900)).child("Send") : "Send";
+      return box.child(solidButton(t, id, word, inert ? null : (_event, cx) => send(cx), off).flex_none().accessibility_label(name));
+    }
+    const icon = svg(sending ? SPINNER : SEND).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.foreground);
+    return box
+      .child(pressedBy(Button.new(id).accessibility_label(name).w(28).flex_none()
         .flex().items_center().justify_center().rounded(6).border_1().border_color(t.border)
         .focus((s) => s.border_color(t.foreground)).disabled(off), inert ? null : (_event, cx) => send(cx))
         .when(!off && !inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
@@ -2058,7 +2120,7 @@ export default class Queue extends View {
           .child(cardHeading(t, item))
           .child(h_flex().items_center().gap(8)
             .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
-            .child(div().text_size(16).font_semibold().line_height(1.3).child(titleOf(item)))))
+            .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
         .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
         .children(this.footer(item, t));
     } catch (error) {
@@ -2120,7 +2182,7 @@ export default class Queue extends View {
     return this.handledMark(ask) ?? { receipt: sentReceipt(ask), local: false };
   }
 
-  // The digest box; each line is a button that opens its merge's sheet.
+  // The digest strip at the foot of the detail pane; its lines scroll, and each is a button that opens its merge's sheet.
   digestSection(digest, digestUnread, fetchedAt, t) {
     const unread = digestUnread.map(folderName).join(", ");
     const fetched = fetchedAt === null ? "last fetch unknown" : stamp("Fetched", fetchedAt);
@@ -2128,8 +2190,8 @@ export default class Queue extends View {
       .w_full().min_h(24).px(6).flex().justify_start().items_center().gap(6).rounded(6).border_1().border_color(t.surface)
       .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.popover))
       .when(isUnseen(repository, sha), (el) => el.child(newChip(t)))
-      .child(`${folderName(repository)}: ${subject}, ${clock(at)}`);
-    return [v_flex().px(12).py(10).gap(8).rounded(10).border_1().border_color(t.border)
+      .child(`${folderName(repository)}: ${subject}, `).child(monoSpan(clock(at)));
+    return [v_flex().flex_none().px(24).py(10).gap(8).border_t(1).border_color(t.border)
       .child(h_flex().justify_between().items_center()
         .child(h_flex().gap(8).items_center()
           .child(div().font_semibold().child("Merged in the last day"))
@@ -2138,7 +2200,8 @@ export default class Queue extends View {
           this.beneathSheet() ? null : (_event, cx) => this.clear(cx)))))
       .child(digest.length === 0
         ? (unread ? problemLine(t, `Merges not read for ${unread}`) : mutedLine(t, "Nothing new merged in the last day"))
-        : v_flex().border_l(3).border_color(t.done).pl(8).gap(4).children(digest.map(line)))
+        : v_flex().id("fabraik-queue-merged-lines").max_h(112).overflow_y_scrollbar().border_l(3).border_color(t.ansi2).pl(8).gap(4)
+          .children(digest.map(line)))
       .when(digest.length > 0 && Boolean(unread), (el) => el.child(problemLine(t, `Not read: ${unread}`)))];
   }
 
@@ -2206,44 +2269,69 @@ export default class Queue extends View {
     ];
   }
 
-  // The Decisions view's blocks: a tile for each project, then one group per project, the boards' projects in their
-  // order, then the other projects in item order; a project waiting on nothing has a tile and no group. A waiting menu
-  // whose project could not be read is in a last group of its own. A handled card is its receipt in its own place.
+  // The Decisions view: problem lines, then the rail beside the detail pane. The rail lists the waiting cards in its two
+  // sections, then the receipts of the handled ones under Handled, with a tile for each project at its foot, the boards'
+  // projects in their order, then the other projects in item order. The pane draws the selected card whole, or the empty
+  // block where nothing waits and no problem shows, above the digest strip.
   decisionLines(cache, t) {
     const { items, digestUnread, fetchedAt } = cache;
     const problems = problemTexts(cache);
     const tiered = items.filter((item) => WAITING.includes(item.category));
-    const unmarked = (group) => group.filter((item) => this.handledMark(item) === undefined).length;
-    const waiting = unmarked(tiered);
+    const open = (item) => this.handledMark(item) === undefined;
+    const unmarked = (group) => group.filter(open).length;
     const boards = Array.isArray(cache.boards) ? cache.boards : [];
     const boarded = boards.map((board) => board?.repository).filter((path) => typeof path === "string");
     const projects = [...new Set([...boarded, ...tiered.map((item) => item.repository).filter((path) => path !== undefined)])];
-    const unplaced = tiered.filter((item) => item.repository === undefined);
+    const selected = this.selectedItem(items);
     const handled = this.handled.size;
-    return [
-      ...problems.map((text) => problemLine(t, `Problem: ${text}`)),
-      ...seenNotice(t),
-      ...(waiting === 0 && problems.length === 0 ? [v_flex().px(18).py(16).gap(8).rounded(10).bg(t.raised)
-        .child(div().text_size(18).font_semibold().child("Nothing waiting on you"))
-        .when(handled > 0, (el) => el.child(mutedLine(t,
-          `You handled ${plural(handled, "card")} today. Cards answered in chat leave when the queue next confirms them.`)))] : []),
-      ...(projects.length === 0 ? [] : [h_flex().flex_wrap().gap(10).children(projects.map((repository) => {
-        const board = boards.find((entry) => entry?.repository === repository);
-        const line = coordinatorStatus(board);
-        return projectTile(t, repository, unmarked(tiered.filter((item) => item.repository === repository)), line, this.coordinatorControls(t, board, line));
-      }))]),
-      ...[...projects.map((repository) => [folderName(repository), tiered.filter((item) => item.repository === repository)]),
-        [PROJECT_UNREAD, unplaced]].flatMap(([heading, group]) => {
-        if (group.length === 0) return [];
-        const left = unmarked(group);
-        return [v_flex().gap(10)
-          .child(h_flex().items_center().gap(8)
-            .child(div().font_semibold().child(heading))
-            .child(mutedLine(t, left === 0 ? "all handled" : `${left} left`)))
-          .children(group.map((item) => this.decisionCard(item, t)))];
-      }),
-      ...this.digestSection(digestOf(cache), digestUnread, fetchedAt, t),
+    const sections = [
+      ...railSections(tiered).map(([name, group]) => [name, group.filter(open).map((item) => this.railRow(t, item, item === selected))]),
+      [HANDLED, tiered.filter((item) => !open(item)).map((item) => this.receipt(item, this.handledMark(item), t))],
     ];
+    const notes = [...problems.map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t)];
+    const empty = unmarked(tiered) === 0 && problems.length === 0 ? [v_flex().px(18).py(16).gap(8).rounded(10).bg(t.raised)
+      .child(div().text_size(18).font_semibold().child("Nothing waiting on you"))
+      .when(handled > 0, (el) => el.child(mutedLine(t,
+        `You handled ${plural(handled, "card")} today. Cards answered in chat leave when the queue next confirms them.`)))] : [];
+    const rail = v_flex().w(380).min_w(300).flex_shrink(1).min_h(0).bg(t.canvas).border_r(1).border_color(t.border)
+      .child(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().pb(10)
+        .children(sections.filter(([, rows]) => rows.length > 0).map(([name, rows]) => v_flex().px(12).pt(10).gap(8)
+          .child(h_flex().justify_between().items_center().gap(8)
+            .child(div().text_size(12.5).font_semibold().child(name))
+            .child(monoSpan(String(rows.length)).text_size(11).text_color(t.muted)))
+          .child(v_flex().gap(4).children(rows)))))
+      .when(projects.length > 0, (el) => el.child(h_flex().flex_none().flex_wrap().gap(6).px(12).py(10).border_t(1).border_color(t.border)
+        .children(projects.map((repository) => {
+          const board = boards.find((entry) => entry?.repository === repository);
+          const line = coordinatorStatus(board);
+          return projectTile(t, repository, unmarked(tiered.filter((item) => item.repository === repository)), line, this.coordinatorControls(t, board, line));
+        }))));
+    const pane = v_flex().flex_1().min_w(0).min_h(0)
+      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(v_flex().w_full().max_w(760).mx_auto().px(24).py(20)
+          .children(selected === undefined ? empty : [this.fullCard(selected, t)])))
+      .children(this.digestSection(digestOf(cache), digestUnread, fetchedAt, t));
+    return [v_flex().flex_1().min_h(0)
+      .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
+      .child(h_flex().flex_1().min_h(0).items_stretch().child(rail).child(pane))];
+  }
+
+  // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press
+  // selects it. The selected row is on `selected` with a `muted` outline.
+  railRow(t, item, selected) {
+    const folder = item.repository === undefined ? PROJECT_UNREAD : folderName(item.repository);
+    const ref = isCoordinatorMenu(item) ? menuRecipient(item) : `${folder} card ${item.card}`;
+    const agent = itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null).name;
+    const inert = this.beneathSheet();
+    return pressedBy(Button.new(`fabraik-queue-row:${item.key}`).w_full().px(10).py(8).flex().flex_col().items_start().gap(4).rounded(8)
+      .border_1().border_color(selected ? t.muted : t.canvas).when(selected, (el) => el.bg(t.selected))
+      .focus((s) => s.border_color(t.foreground)), inert ? null : (_event, cx) => { this.selected = item.key; cx.notify(); })
+      .when(!inert, (el) => el.cursor_pointer().when(!selected, (row) => row.hover((s) => s.bg(t.popover))))
+      .child(h_flex().w_full().justify_between().items_center().gap(8)
+        .child(kindChip(t, item, false))
+        .child(waitedLine(item).flex_none().text_size(11).text_color(t.muted)))
+      .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
+      .child(div().w_full().font_family(monoFace()).text_size(11).text_color(t.muted).child(`${ref}, ${agent}`));
   }
 
   // The agents the Floor reads for its projects: the tied terminals (ties is null where the terminal list was not read,
@@ -2334,17 +2422,12 @@ export default class Queue extends View {
       .child(this.headerEnd(t, cache, readAge));
   }
 
-  // The project of the card Decisions selects: the first waiting one.
-  selectedRepository(cache) {
-    return cache.items.find((item) => WAITING.includes(item.category) && this.handledMark(item) === undefined)?.repository;
-  }
-
   // The project the Board tab opens from Decisions or the Floor: in Decisions the selected card's, else the first the
   // read lists, boards before items; none while no project has been read.
   boardTarget(cache) {
     if (cache === null) return undefined;
     const boarded = Array.isArray(cache.boards) ? cache.boards.filter(isProject).map((board) => board.repository) : [];
-    return (this.view === "decisions" ? this.selectedRepository(cache) : undefined)
+    return (this.view === "decisions" ? this.selectedItem(cache.items)?.repository : undefined)
       ?? [...boarded, ...cache.items.map((item) => item.repository)].find((path) => typeof path === "string");
   }
 
@@ -3061,14 +3144,17 @@ export default class Queue extends View {
           .children(cache ? this.body(t) : []))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
     }
-    // The Decisions view draws the sheet of a merge over its own controls, which it leaves inert.
+    // The Decisions view draws the sheet of a merge over its own controls, which it leaves inert. Before a read is drawn,
+    // its state line stands where the detail pane will.
     if (this.view === "decisions") {
       const progress = cache ? this.progress(cache, t) : [];
+      const lines = this.body(t);
+      const notes = [...failures, ...(cache ? [] : lines)];
       return page
         .child(this.viewHeader(t, cache, readAge, v_flex().flex_1().min_w(0).max_w(420).gap(6).text_size(13).children(progress)))
-        .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar()
-          .child(v_flex().w_full().max_w(760).mx_auto().pt(16).px(20).pb(32).gap(24).text_size(13).line_height(1.45)
-            .children(failures).children(this.body(t))))
+        .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
+          .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
+          .children(cache ? lines : []))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
     }
     const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
