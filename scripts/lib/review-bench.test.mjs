@@ -687,6 +687,69 @@ test('new behaviour: the run command exits non-zero naming an existing result fo
   });
 });
 
+test('new behaviour: a leak marker in a seat-written attempt file marks the run contaminated', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const fake = fakeSpawn({ write: (call) => {
+      const folder = join(attemptFolder(call.cwd), 'codex');
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, 'review.md'), `the seat quoted ${MARKER}\n`);
+    } });
+    const outcome = await bench.runCase(runOptions(world, 'case-a', fake.spawn));
+    assert.equal(outcome.flag, 'contaminated: leak marker');
+  });
+});
+
+test('new behaviour: a runner that leaves no attempt folder marks the run leak-check unavailable, never clean', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const fake = fakeSpawn({ write: () => {} });
+    const outcome = await bench.runCase(runOptions(world, 'case-a', fake.spawn));
+    assert.match(outcome.flag, /^leak-check unavailable: .*attempt folder/);
+  });
+});
+
+test('new behaviour: the run command exits non-zero when the configuration runner fails', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }], 'process.exit(3);\n');
+    const invoker = join(scratch, 'invoker');
+    mkdirSync(invoker);
+    const result = runCli(world, invoker, 'case-a');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /runner exit 3/);
+  });
+});
+
+test('new behaviour: the check command exits non-zero naming each refused case and exits 0 on a clean corpus', async () => {
+  await withBenchScratch(async (scratch) => {
+    const checkCli = (corpus) => spawnSync(process.execPath, [join(root, 'scripts', 'review-bench.mjs'), 'check', '--corpus', corpus], {
+      cwd: scratch, env: { ...process.env }, encoding: 'utf8',
+    });
+    const refused = makeWorld(scratch, [{ id: 'fine' }, { id: 'leaky', card: `Card with ${MARKER}.\n` }]);
+    const failing = checkCli(refused.corpus);
+    assert.notEqual(failing.status, 0);
+    assert.match(failing.stderr, /leaky/);
+    assert.doesNotMatch(failing.stderr, /fine/);
+    rmSync(join(scratch, 'world-src'), { recursive: true, force: true });
+    rmSync(refused.corpus, { recursive: true, force: true });
+    const clean = makeWorld(scratch, [{ id: 'fine' }]);
+    const passing = checkCli(clean.corpus);
+    assert.equal(passing.status, 0, passing.stderr);
+  });
+});
+
+test('new behaviour: a pass name outside letters, digits, dot, dash and underscore is refused before anything is reserved or spawned', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const fake = fakeSpawn();
+    for (const pass of ['a/b', '..']) {
+      await assert.rejects(bench.runCase(runOptions(world, 'case-a', fake.spawn, pass)), (error) => error instanceof Error && error.message.includes(`"${pass}"`));
+    }
+    assert.equal(fake.calls.length, 0);
+    assert.equal(existsSync(join(world.corpus, 'results')), false);
+  });
+});
+
 // S3: score, target decision and public summary. Signatures these tests fix (reached through the `bench` namespace):
 //   bench.scoreCorpus({ corpus, configuration }) -> { sheet, metrics }
 //     Reads manifest.json, adjudications.json ({ [fingerprint]: { verdict, reason } }, absent = empty) and every
@@ -1005,7 +1068,8 @@ test('new behaviour: score lists each unadjudicated finding once on a blind shee
     findRun(spec, 't1').claude.findings = [{ ...same }, finding('src/c.js', 7, 'missing guard', 'known:d2')];
     const { metrics } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' });
     assert.equal(metrics.tuning.pairRecall.caught, 2);
-    assert.equal(metrics.tuning.uniqueCatches.claude, 1);
+    // d1 is shared, so it is no seat's unique catch: claude keeps d2 here plus t2's new:handle-leak.
+    assert.equal(metrics.tuning.uniqueCatches.claude, 2);
   });
 });
 

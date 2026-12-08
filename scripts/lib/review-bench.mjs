@@ -4,12 +4,15 @@
 // with a configuration's review files overlaid, so a review run in it can reach nothing later than the head. The
 // repository's history is never copied: each tree is rebuilt entry by entry from the source's objects. A run drives the
 // configuration's own review-pair runner in that repository and collects its outputs into a reserved result folder.
+// Scoring reads those folders and the owner's blind adjudications, names every unavailable metric with its cause and
+// never reports it as zero, decides the target, and prints a public summary that holds no case content.
 // Removal condition: retire with scripts/review-bench.mjs and the benchmark record.
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, homedir } from 'node:os';
-import { dirname, isAbsolute, join, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
 
 export const DEFAULT_CONFIGURATION_PATHS = [
   'AGENTS.md',
@@ -390,26 +393,28 @@ function findTranscript(id) {
   return folder === undefined ? null : join(projects, folder, `${id}.jsonl`);
 }
 
+// The run's leak flag from every file in its result folder: a leak marker, the corpus path or the source path, or a
+// Claude session whose transcript was not collected. Scoring recomputes it from the same folder.
+function leakFlag({ resultFolder, entry, corpus }) {
+  const attempt = join(resultFolder, 'attempt');
+  if (!existsSync(attempt)) return 'leak-check unavailable: the run left no attempt folder';
+  const files = readdirSync(resultFolder, { recursive: true }).map((name) => join(resultFolder, String(name))).filter((file) => statSync(file).isFile());
+  const flag = scanTranscripts({ files, leakMarkers: entry.leakMarkers, corpus, source: entry.source });
+  const missing = sessionIds(attempt).filter((id) => !existsSync(join(resultFolder, `${id}.jsonl`)));
+  if (flag !== null || missing.length === 0) return flag;
+  return `leak-check unavailable: no transcript found for session ${missing.join(', ')}`;
+}
+
 // Copies the attempt folder and any Claude transcripts into the result folder and returns the run's leak flag.
 function collect({ sealed, position, resultFolder, entry, corpus }) {
   const attempt = join(sealed, '.claude', 'worklog', `job/${position}-cross-review`, 'bench');
   if (!existsSync(attempt)) return 'leak-check unavailable: the runner left no attempt folder';
-  const collected = join(resultFolder, 'attempt');
-  cpSync(attempt, collected, { recursive: true });
-  const files = readdirSync(collected, { recursive: true }).map((name) => join(collected, String(name))).filter((file) => statSync(file).isFile());
-  const missing = [];
+  cpSync(attempt, join(resultFolder, 'attempt'), { recursive: true });
   for (const id of sessionIds(attempt)) {
     const transcript = findTranscript(id);
-    if (transcript === null) {
-      missing.push(id);
-    } else {
-      cpSync(transcript, join(resultFolder, `${id}.jsonl`));
-      files.push(join(resultFolder, `${id}.jsonl`));
-    }
+    if (transcript !== null) cpSync(transcript, join(resultFolder, `${id}.jsonl`));
   }
-  const flag = scanTranscripts({ files, leakMarkers: entry.leakMarkers, corpus, source: entry.source });
-  if (flag !== null || missing.length === 0) return flag;
-  return `leak-check unavailable: no transcript found for session ${missing.join(', ')}`;
+  return leakFlag({ resultFolder, entry, corpus });
 }
 
 /** Runs one case under one configuration in its own sealed repository and collects the outputs into a reserved folder. */
@@ -445,4 +450,286 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
     rmSync(work, { recursive: true, force: true });
     if (sealed) rmSync(sealed, { recursive: true, force: true });
   }
+}
+
+// Scoring
+
+const SEATS = ['codex', 'claude'];
+const VERDICT_PATTERN = /^(known:\S.*|new:\S.*|false-positive)$/;
+const FALSE_POSITIVE = 'false-positive';
+
+// A reading is a value or the cause it is unavailable; a metric built from a reading that holds a cause is that cause.
+const ok = (value) => ({ value, cause: null });
+const unavailable = (cause) => ({ value: undefined, cause });
+const mapReading = (reading, transform) => (reading.cause === null ? ok(transform(reading.value)) : reading);
+const bothSeats = (run, read) => {
+  const readings = SEATS.map((seat) => read(run.seats[seat]));
+  return readings.find((reading) => reading.cause !== null) ?? ok(readings.map((reading) => reading.value));
+};
+
+const sum = (values) => values.reduce((total, value) => total + value, 0);
+const mean = (values) => sum(values) / values.length;
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+const fingerprint = (caseId, { file, line, summary }) => createHash('sha256').update(JSON.stringify([caseId, file, line, summary])).digest('hex');
+
+function readAdjudications(corpus) {
+  const file = join(corpus, 'adjudications.json');
+  if (!existsSync(file)) return {};
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`adjudications.json is not valid JSON: ${error instanceof Error ? error.message : error}`);
+  }
+  if (!isRecord(raw)) throw new Error('adjudications.json must be an object keyed by finding fingerprint');
+  for (const [key, ruling] of Object.entries(raw)) {
+    if (!isRecord(ruling) || !isText(ruling.reason)) throw new Error(`adjudications.json ${key}: must be an object with a verdict and a one-line reason`);
+    if (typeof ruling.verdict !== 'string' || !VERDICT_PATTERN.test(ruling.verdict)) {
+      throw new Error(`adjudications.json ${key}: verdict ${JSON.stringify(ruling.verdict)} must be known:<defectId>, new:<label> or ${FALSE_POSITIVE}`);
+    }
+  }
+  return raw;
+}
+
+function readJsonFile(file, label) {
+  try {
+    return ok(JSON.parse(readFileSync(file, 'utf8')));
+  } catch {
+    return unavailable(`${label} ${basename(file)} is missing, unreadable or not JSON`);
+  }
+}
+
+function readFindings(folder, label) {
+  let text;
+  try {
+    text = readFileSync(join(folder, 'review.md'), 'utf8');
+  } catch {
+    return unavailable(`${label} review.md is missing or unreadable`);
+  }
+  const block = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/gi)].at(-1)?.[1] ?? '';
+  let review;
+  try {
+    review = JSON.parse(block);
+  } catch {
+    return unavailable(`${label} review.md holds no parseable review JSON`);
+  }
+  const findings = review?.findings;
+  if (!Array.isArray(findings) || findings.some((one) => !isRecord(one) || !isText(one.file) || !isText(one.summary) || !(Number.isInteger(one.line) || isText(one.line)))) {
+    return unavailable(`${label} review.md holds no valid findings list`);
+  }
+  return ok(findings.map(({ file, line, summary }) => ({ file, line, summary })));
+}
+
+function readTimes(folder, label) {
+  const outcome = readJsonFile(join(folder, 'outcome.json'), label);
+  if (outcome.cause !== null) return outcome;
+  const launch = Date.parse(outcome.value?.launchedAt);
+  const exit = Date.parse(outcome.value?.exitedAt);
+  return exit >= launch ? ok({ launch, exit }) : unavailable(`${label} outcome.json holds no valid launchedAt and exitedAt`);
+}
+
+const tokenTotal = (usage) => (isRecord(usage) && Number.isFinite(usage.input_tokens) && Number.isFinite(usage.output_tokens) ? usage.input_tokens + usage.output_tokens : null);
+
+// Codex usage is the sum over its `turn.completed` events; Claude's is the `usage` of its result file.
+function readTokens(seat, folder, label) {
+  if (seat === 'claude') {
+    const result = readJsonFile(join(folder, 'result.json'), label);
+    if (result.cause !== null) return result;
+    const total = tokenTotal(result.value?.usage);
+    return total === null ? unavailable(`${label} result.json holds no usage`) : ok(total);
+  }
+  let text;
+  try {
+    text = readFileSync(join(folder, 'events.jsonl'), 'utf8');
+  } catch {
+    return unavailable(`${label} events.jsonl is missing or unreadable`);
+  }
+  let total = 0;
+  let turns = 0;
+  for (const line of text.split('\n').filter((one) => one.trim() !== '')) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return unavailable(`${label} events.jsonl holds an unparseable line`);
+    }
+    if (event?.type !== 'turn.completed') continue;
+    const turn = tokenTotal(event.usage);
+    if (turn === null) return unavailable(`${label} events.jsonl holds a turn.completed with no usage`);
+    total += turn;
+    turns += 1;
+  }
+  return turns > 0 ? ok(total) : unavailable(`${label} events.jsonl holds no turn.completed usage`);
+}
+
+// One seat's readings of a run; `judge` returns the adjudicated verdict for a finding, or null while it has none.
+function readSeat(seat, folder, label, judge) {
+  const findings = readFindings(folder, label);
+  const rulings = mapReading(findings, (list) => list.map(judge).filter((ruling) => ruling !== null));
+  return { rulings, times: readTimes(folder, label), tokens: readTokens(seat, folder, label) };
+}
+
+const catchesOf = (run) => bothSeats(run, ({ rulings }) => mapReading(rulings, (list) => new Set(list.filter((ruling) => ruling.verdict !== FALSE_POSITIVE).map((ruling) => ruling.verdict))));
+const falsePositivesOf = (run) => mapReading(bothSeats(run, ({ rulings }) => rulings), (lists) => new Set(lists.flat().filter((ruling) => ruling.verdict === FALSE_POSITIVE).map((ruling) => ruling.key)).size);
+
+// One metric leaf: `unavailable: <cause>` when its scope is blocked, has no run or holds an unavailable input.
+function leaf({ blocked, runs, none, read, finish }) {
+  if (blocked !== null) return `unavailable: ${blocked}`;
+  if (runs.length === 0) return `unavailable: ${none}`;
+  const values = [];
+  for (const run of runs) {
+    const reading = read(run);
+    if (reading.cause !== null) return `unavailable: ${reading.cause}`;
+    values.push(reading.value);
+  }
+  return finish(values);
+}
+
+function splitMetrics({ scope, runs, blocked }) {
+  const control = runs.filter((run) => run.entry.kind === 'control');
+  const over = (selected, none, read, finish) => leaf({ blocked, runs: selected, none: `${none} in ${scope}`, read, finish });
+  const everyRun = (read, finish) => over(runs, 'no included runs', read, finish);
+  const unique = (seat, other) => everyRun(catchesOf, (sets) => sum(sets.map((pair) => [...pair[seat]].filter((id) => !pair[other].has(id)).length)));
+  const seatWall = (seat) => everyRun((run) => mapReading(run.seats[seat].times, ({ launch, exit }) => exit - launch), median);
+  const seatTokens = (seat) => everyRun((run) => run.seats[seat].tokens, sum);
+  return {
+    pairRecall: over(runs.filter((run) => run.entry.kind === 'defect'), 'no defect-case runs', (run) => mapReading(catchesOf(run), (sets) => ({ defects: run.entry.defects.map((defect) => defect.id), found: new Set(sets.flatMap((set) => [...set])) })), (found) => {
+      const missed = found.map(({ defects, found: ids }) => defects.filter((id) => !ids.has(`known:${id}`)));
+      const total = sum(found.map(({ defects }) => defects.length));
+      const caught = total - sum(missed.map((ids) => ids.length));
+      return { caught, total, value: caught / total, missed: [...new Set(missed.flat())] };
+    }),
+    uniqueCatches: { codex: unique(0, 1), claude: unique(1, 0) },
+    newFindings: everyRun(catchesOf, (sets) => sum(sets.map(([codex, claude]) => [...new Set([...codex, ...claude])].filter((id) => id.startsWith('new:')).length))),
+    falsePositives: { perPairReview: everyRun(falsePositivesOf, mean), perControl: over(control, 'no control runs', falsePositivesOf, mean) },
+    wallTimeMs: { codex: seatWall('codex'), claude: seatWall('claude'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.times), (times) => Math.max(...times.map((time) => time.exit)) - Math.min(...times.map((time) => time.launch))), median) },
+    tokens: { codex: seatTokens('codex'), claude: seatTokens('claude'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.tokens), sum), sum) },
+  };
+}
+
+/**
+ * Scores one configuration's collected runs against the blind adjudications. While a finding lacks a verdict it writes
+ * the blind sheet to <corpus>/blind-sheet.json and returns `metrics: null`.
+ */
+export function scoreCorpus({ corpus, configuration }) {
+  const manifest = readManifest(corpus);
+  if (!manifest.configurations.some((candidate) => candidate.id === configuration)) throw new Error(`score refused: no configuration "${configuration}" in the manifest`);
+  const adjudications = readAdjudications(corpus);
+  /** @type {Map<string, Map<string, { file: string, line: unknown, summary: string }>>} */
+  const unadjudicated = new Map();
+  const judgeFor = (entry) => (finding) => {
+    const key = fingerprint(entry.id, finding);
+    const ruling = adjudications[key];
+    if (ruling === undefined) {
+      unadjudicated.set(entry.id, (unadjudicated.get(entry.id) ?? new Map()).set(key, finding));
+      return null;
+    }
+    if (ruling.verdict.startsWith('known:') && !entry.defects.some((defect) => `known:${defect.id}` === ruling.verdict)) {
+      throw new Error(`adjudications.json ${key}: verdict ${ruling.verdict} names no defect of case ${entry.id}`);
+    }
+    return { key, verdict: ruling.verdict };
+  };
+
+  const runs = [];
+  const excluded = [];
+  const blockedCases = new Map();
+  for (const entry of manifest.cases) {
+    const caseFolder = join(corpus, 'results', configuration, entry.id);
+    const passes = existsSync(caseFolder) ? readdirSync(caseFolder).sort() : [];
+    const flags = [];
+    for (const pass of passes) {
+      const resultFolder = join(caseFolder, pass);
+      const flag = leakFlag({ resultFolder, entry, corpus });
+      if (flag !== null) {
+        excluded.push({ caseId: entry.id, pass, flag });
+        flags.push(flag.split(': ')[0]);
+        continue;
+      }
+      const seats = Object.fromEntries(SEATS.map((seat) => [seat, readSeat(seat, join(resultFolder, 'attempt', seat), `case ${entry.id} pass ${pass} ${seat}`, judgeFor(entry))]));
+      runs.push({ entry, pass, seats });
+    }
+    if (flags.length === passes.length) {
+      blockedCases.set(entry.id, passes.length === 0 ? `case ${entry.id} has no runs` : `every run of case ${entry.id} is excluded (${[...new Set(flags)].join(', ')})`);
+    }
+  }
+
+  const sheet = manifest.cases.flatMap((entry) => {
+    const findings = [...(unadjudicated.get(entry.id)?.values() ?? [])];
+    return findings.length === 0 ? [] : [{
+      caseId: entry.id,
+      defects: entry.defects.map(({ id, file, summary }) => ({ id, file, summary })),
+      findings: findings.map(({ file, line, summary }) => ({ file, line, summary })),
+    }];
+  });
+  const sheetFile = join(corpus, 'blind-sheet.json');
+  if (sheet.length > 0) {
+    writeFileSync(sheetFile, `${JSON.stringify(sheet, null, 2)}\n`);
+    return { sheet, metrics: null };
+  }
+  rmSync(sheetFile, { force: true });
+
+  const blockedIn = (split) => manifest.cases.filter((entry) => entry.split === split && blockedCases.has(entry.id)).map((entry) => blockedCases.get(entry.id))[0] ?? null;
+  const [tuning, holdout] = ['tuning', 'holdout'].map((name) => splitMetrics({ scope: `the ${name} split`, runs: runs.filter((run) => run.entry.split === name), blocked: blockedIn(name) }));
+  const pooled = splitMetrics({ scope: 'all splits', runs, blocked: [...blockedCases.values()][0] ?? null });
+  return { sheet, metrics: { excluded, tuning, holdout, overall: { falsePositives: pooled.falsePositives } } };
+}
+
+const figure = (value) => (typeof value === 'string' || Number.isInteger(value) ? String(value) : value.toFixed(3));
+
+/** Decides the pre-declared target: `met`, `gaps` naming every miss, or `undecided: <cause>` when an input is unavailable. */
+export function decideTarget({ target, metrics }) {
+  const tuning = metrics.tuning.pairRecall;
+  const holdout = metrics.holdout.pairRecall;
+  const { perPairReview, perControl } = metrics.overall.falsePositives;
+  const unavailableInputs = [['tuning pair recall', tuning], ['holdout pair recall', holdout], ['false positives per pair review', perPairReview], ['false positives per control review', perControl]]
+    .filter(([, input]) => typeof input === 'string').map(([name, input]) => `${name} ${input}`);
+  if (unavailableInputs.length > 0) return { outcome: `undecided: ${unavailableInputs.join('; ')}`, gaps: [] };
+  const gaps = [];
+  for (const [key, recall] of [['tuningPairRecall', tuning], ['holdoutPairRecall', holdout]]) {
+    if (recall.value < target[key]) gaps.push(`${key}: ${figure(recall.value)} is below ${target[key]}; missed ${recall.missed.join(', ')}`);
+  }
+  if (perPairReview > target.maxFalsePositivesPerPair) gaps.push(`maxFalsePositivesPerPair: ${figure(perPairReview)} exceeds ${target.maxFalsePositivesPerPair}`);
+  if (perControl > target.maxFalsePositivesPerControl) gaps.push(`maxFalsePositivesPerControl: ${figure(perControl)} exceeds ${target.maxFalsePositivesPerControl}`);
+  return { outcome: gaps.length === 0 ? 'met' : 'gaps', gaps };
+}
+
+const recallText = (recall) => (typeof recall === 'string' ? recall : `${recall.caught}/${recall.total} (${figure(recall.value)}), missed ${recall.missed.length > 0 ? recall.missed.join(', ') : 'none'}`);
+
+function splitLines(name, split) {
+  const { pairRecall, uniqueCatches, newFindings, falsePositives, wallTimeMs, tokens } = split;
+  return [
+    `${name}`,
+    `  pair recall: ${recallText(pairRecall)}`,
+    `  unique catches: codex ${figure(uniqueCatches.codex)}, claude ${figure(uniqueCatches.claude)}`,
+    `  new findings: ${figure(newFindings)}`,
+    `  false positives: ${figure(falsePositives.perPairReview)} per pair review, ${figure(falsePositives.perControl)} per control review`,
+    `  median wall time ms: codex ${figure(wallTimeMs.codex)}, claude ${figure(wallTimeMs.claude)}, pair ${figure(wallTimeMs.pair)}`,
+    `  tokens: codex ${figure(tokens.codex)}, claude ${figure(tokens.claude)}, pair ${figure(tokens.pair)}`,
+  ];
+}
+
+/** The scored configuration as text safe to publish: case ids, kinds, splits, aggregates and the target outcome only. */
+export function publicSummary({ corpus, configuration }) {
+  const { metrics } = scoreCorpus({ corpus, configuration });
+  if (metrics === null) throw new Error('summary refused: findings still lack a verdict; see blind-sheet.json in the corpus folder');
+  const manifest = readManifest(corpus);
+  const decision = decideTarget({ target: manifest.target, metrics });
+  return [
+    `configuration ${configuration}`,
+    'cases:',
+    ...manifest.cases.map((entry) => `  ${entry.id}: ${entry.kind}, ${entry.split}`),
+    ...splitLines('tuning', metrics.tuning),
+    ...splitLines('holdout', metrics.holdout),
+    'all runs',
+    `  false positives: ${figure(metrics.overall.falsePositives.perPairReview)} per pair review, ${figure(metrics.overall.falsePositives.perControl)} per control review`,
+    ...(metrics.excluded.length > 0 ? ['excluded runs:', ...metrics.excluded.map(({ caseId, pass, flag }) => `  ${caseId} pass ${pass}: ${flag.split(': ')[0]}`)] : []),
+    `target: ${decision.outcome}`,
+    ...decision.gaps.map((gap) => `  ${gap}`),
+    '',
+  ].join('\n');
 }

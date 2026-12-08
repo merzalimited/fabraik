@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Seals and runs the review-pair benchmark's cases: `check --corpus <dir>` or
-// `run --corpus <dir> --configuration <id> --case <id> --pass <p>`.
+// Seals, runs and scores the review-pair benchmark's cases: `check --corpus <dir>`,
+// `run --corpus <dir> --configuration <id> --case <id> --pass <p>` or `score --corpus <dir> --configuration <id>`.
+// Score exits 0 with the public summary, or 3 with the blind sheet written while a finding lacks a verdict.
 
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkCorpus, runCase } from './lib/review-bench.mjs';
+import { checkCorpus, publicSummary, runCase, scoreCorpus } from './lib/review-bench.mjs';
 
 const runner = (command, args, options) => new Promise((resolve, reject) => {
   const child = spawn(command, args, { ...options, stdio: ['ignore', 'ignore', 'inherit'] });
@@ -27,7 +29,17 @@ async function main() {
     console.log(`${resultFolder}: runner exit ${exitStatus}${flag ? `; ${flag}` : ''}`);
     return exitStatus === 0 ? 0 : 1;
   }
-  throw new Error('usage: review-bench.mjs check|run --corpus <dir> [--configuration <id> --case <id> --pass <p>]');
+  if (command === 'score') {
+    if (!values.configuration) throw new Error('--configuration is required');
+    const { sheet, metrics } = scoreCorpus({ corpus: values.corpus, configuration: values.configuration });
+    if (metrics === null) {
+      console.error(`${sheet.reduce((count, entry) => count + entry.findings.length, 0)} findings lack a verdict: adjudicate the blind sheet at ${join(values.corpus, 'blind-sheet.json')} into adjudications.json`);
+      return 3;
+    }
+    console.log(publicSummary({ corpus: values.corpus, configuration: values.configuration }));
+    return 0;
+  }
+  throw new Error('usage: review-bench.mjs check|run|score --corpus <dir> [--configuration <id> --case <id> --pass <p>]');
 }
 
 try {
