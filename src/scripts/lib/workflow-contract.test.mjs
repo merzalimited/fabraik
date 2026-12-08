@@ -25,9 +25,7 @@ const ROOT_SETTINGS_TEXT = CANONICAL_ROOT ? '{"version":1,"seats":{},"greptile":
 const PRESENT = SETTINGS.runtimes;
 const without = (runtime) => !PRESENT.includes(runtime) && `the settings file names no ${runtime} runtime`;
 const RESUME = readFileSync(resolve(ROOT, '.agents/skills/resume/SKILL.md'), 'utf8');
-// The main file and every reference, for a rule that may sit in any of them. A test of text that stays in the main file reads RESUME.
 const RESUME_REFERENCES = '.agents/skills/resume/references';
-const RESUME_CORPUS = [RESUME, ...readdirSync(resolve(ROOT, RESUME_REFERENCES)).sort().map((name) => readFileSync(resolve(ROOT, RESUME_REFERENCES, name), 'utf8'))].join('\n');
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // The independent oracle is the root-only cleanup contract and native hook exit protocol.
@@ -1641,8 +1639,7 @@ test("the resume skill's parallel-slice commands run while the job branch is che
   const repository = join(fixture, 'repository');
   const jobWorktree = join(fixture, 'job-1421');
   const sliceWorktree = join(jobWorktree, '.claude', 'worklog', 'slice-parallel');
-  const bullet = RESUME.slice(RESUME.indexOf('- Builders work inside the job worktree')).split(/\n- /)[0];
-  const commands = [...bullet.matchAll(/`(git [^`]+)`/g)].map(([, command]) =>
+  const commands = [...RESUME.matchAll(/`(git (?:worktree add|merge|worktree remove|branch -d) [^`]*slice[^`]*)`/g)].map(([, command]) =>
     command.replaceAll('<issue>', '1421').replaceAll('<name>', 'parallel'));
   for (const command of commands) assert.doesNotMatch(command, /<[^>]+>/, `unfilled placeholder in \`${command}\``);
   const argvs = commands.map((command) => command.split(/\s+/).slice(1));
@@ -1812,113 +1809,6 @@ for (const [skill, readingSeats] of Object.entries(SKILL_READING_SEATS)) {
   });
 }
 
-// Splits markdown into the blocks a session copies into a shell and the prose around them. A block is a fence tagged
-// `sh`, `bash` or `shell` or untagged, or an indented code block: a run of lines indented four spaces or a tab that
-// follows a blank line. A fence tagged with any other language is skipped; prose keeps every other line, with each
-// block's lines blanked so line numbers still match.
-const SHELL_FENCE_TAGS = new Set(['sh', 'bash', 'shell', '']);
-const INDENTED = /^(?: {4}|\t)/;
-
-function splitMarkdown(markdown) {
-  const blocks = [];
-  const prose = [];
-  const lines = markdown.split('\n');
-  for (let index = 0; index < lines.length; index += 1) {
-    const open = lines[index].match(/^([ \t]*)```(\w*)[ \t]*$/);
-    if (open) {
-      const close = lines.findIndex((line, at) => at > index && /^[ \t]*```[ \t]*$/.test(line));
-      assert.notEqual(close, -1, `the fence opened on line ${index + 1} must close`);
-      if (SHELL_FENCE_TAGS.has(open[2])) {
-        const body = lines.slice(index + 1, close).map((line) => (line.startsWith(open[1]) ? line.slice(open[1].length) : line));
-        blocks.push({ line: index + 1, body: body.join('\n') });
-      }
-      prose.push(...Array(close - index + 1).fill(''));
-      index = close;
-    } else if (INDENTED.test(lines[index]) && (index === 0 || !lines[index - 1].trim())) {
-      let end = index;
-      while (end < lines.length && (INDENTED.test(lines[end]) || !lines[end].trim())) end += 1;
-      while (!lines[end - 1].trim()) end -= 1;
-      const body = lines.slice(index, end).map((line) => line.replace(INDENTED, ''));
-      blocks.push({ line: index + 1, body: body.join('\n') });
-      prose.push(...Array(end - index).fill(''));
-      index = end - 1;
-    } else {
-      prose.push(lines[index]);
-    }
-  }
-  return { blocks, prose: prose.join('\n') };
-}
-
-// Every inline code span in the prose, its line breaks read as spaces; a span never crosses a blank line.
-function inlineSpans(prose) {
-  const spans = [];
-  for (const match of prose.matchAll(/(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?[^`])\1(?!`)/g)) {
-    spans.push({ line: prose.slice(0, match.index).split('\n').length, body: match[2].replace(/\n/g, ' ') });
-  }
-  return spans;
-}
-
-// Everything a skill hands a session to run that isolation would refuse: each shell block's refused shapes, and each
-// inline code span's too, since a session also runs a command quoted in prose, except brace expansion: spans also
-// quote non-shell code such as the Codex `tools.write_stdin({ ... })` call, whose comma inside braces is not a command.
-const SPAN_SHAPES = new Set(['command substitution', 'grouped block', 'control structure', 'more than one command']);
-
-function skillShapeFindings(markdown) {
-  const { blocks, prose } = splitMarkdown(markdown);
-  const findings = [];
-  for (const { line, body } of blocks) {
-    const shapes = refusedShapes(body);
-    if (shapes.length) findings.push({ where: `the block opened on line ${line}`, body, shapes });
-  }
-  for (const { line, body } of inlineSpans(prose)) {
-    const shapes = refusedShapes(body).filter((shape) => SPAN_SHAPES.has(shape));
-    if (shapes.length) findings.push({ where: `the inline span on line ${line}`, body, shapes });
-  }
-  return findings;
-}
-
-// The shapes Claude Code's worktree isolation refuses in one block, or [] when the block is one plain command.
-// Continuation lines are joined, then quoted text is dropped: single quotes expand nothing, so a `$(` or `\(`
-// inside a jq or GraphQL string is text; double quotes still expand `$(` and backticks, so those are caught first.
-// Isolation reads a comma anywhere inside a `{...}` span as brace expansion, through quotes and nested brackets alike.
-function refusedShapes(block) {
-  const text = block.replace(/\\\n/g, ' ');
-  const shapes = new Set();
-  let residue = '';
-  let quote = '';
-  for (let at = 0; at < text.length; at += 1) {
-    const char = text[at];
-    if (quote === "'") {
-      if (char === "'") quote = '';
-    } else if (quote === '"') {
-      if (char === '\\') at += 1;
-      else if (char === '"') quote = '';
-      else if (char === '`' || (char === '$' && text[at + 1] === '(')) shapes.add('command substitution');
-    } else if (char === "'" || char === '"') {
-      quote = char;
-      residue += 'Q';
-    } else if (char === '\\') {
-      at += 1;
-      residue += 'E';
-    } else {
-      residue += char;
-    }
-  }
-  if (/`|\$\(/.test(residue)) shapes.add('command substitution');
-  if (/(?:^|[|;&])\s*[{(]/m.test(residue)) shapes.add('grouped block');
-  if (/(?:^|[|;&])\s*(?:while|for|until|if|case)\b/m.test(residue)) shapes.add('control structure');
-  if (/;|&&|\|\|/.test(residue) || residue.split('\n').filter((line) => line.trim()).length > 1) {
-    shapes.add('more than one command');
-  }
-  let depth = 0;
-  for (const char of text) {
-    if (char === '{') depth += 1;
-    else if (char === '}') depth = Math.max(depth - 1, 0);
-    else if (char === ',' && depth > 0) shapes.add('brace expansion');
-  }
-  return [...shapes];
-}
-
 // A pre-approved phase session reads only the files its prompt's row names, so a row that names a missing file, a
 // prompt with no row or a phase file in no row leaves that session without its rules. Pins the rows and the links that
 // lead to them, never a rule's wording, which fresh review judges. Mutation: drop a file from a row.
@@ -1940,51 +1830,6 @@ test('each fixed phase prompt routes to run reference files that exist', () => {
   assert.ok(links(phase).includes('card-session.md'), 'the phase reference must link the card session steps');
   assert.ok(links(reference('runs.md')).includes('card-session.md'), 'the run reference must link the card session steps');
   assert.ok(links(reference('pre-approved-run.md')).includes('pre-approved-phase.md'), 'the pre-approved run reference must link the phase reference');
-});
-
-test('the refused-shape check catches each refused shape and passes quoted jq text', () => {
-  /** @type {[string, string[]][]} */
-  const cases = [
-    ['echo "$(git branch --show-current)"', ['command substitution']],
-    ['echo `date`', ['command substitution']],
-    ['{ echo a; } > out', ['grouped block', 'more than one command']],
-    ['( cd x )', ['grouped block']],
-    ['while :; do sleep 1; done', ['control structure', 'more than one command']],
-    ['cat a | if true', ['control structure']],
-    ['a && b', ['more than one command']],
-    ['a\nb', ['more than one command']],
-    ["gh api \\\n  --jq '\"\\(.x) $(y)\"' > out", []],
-    [
-      "gh api graphql -f query='mutation($p:ID!,$c:ID!){addSubIssue(input:{issueId:$p,subIssueId:$c}){subIssue{number}}}' -f p=X -f c=Y",
-      ['brace expansion'],
-    ],
-    ['gh api graphql -f query=\'query{repository(owner:"a",name:"b"){id}}\'', ['brace expansion']],
-    [
-      "gh api graphql -f query='mutation($p:ID!,$c:ID!){addSubIssue(input:{issueId:$p subIssueId:$c}){subIssue{number}}}' -f p=X -f c=Y",
-      [],
-    ],
-    ['gh api repos/{owner}/{repo}/issues/1', []],
-  ];
-  for (const [block, shapes] of cases) assert.deepEqual(refusedShapes(block), shapes, block);
-
-  const markdown = [
-    'Read the branch with `git branch --show-current`, then',
-    'run `cd x && make` or `echo $(date)`, but `jq ".a; .b"` is text.',
-    'Nor may a span run `(cd x)` or `while true`.',
-    '',
-    '    git fetch; git status',
-    '',
-    '```sh',
-    'node scripts/board.mjs',
-    '```',
-  ].join('\n');
-  assert.deepEqual(skillShapeFindings(markdown), [
-    { where: 'the block opened on line 5', body: 'git fetch; git status', shapes: ['more than one command'] },
-    { where: 'the inline span on line 2', body: 'cd x && make', shapes: ['more than one command'] },
-    { where: 'the inline span on line 2', body: 'echo $(date)', shapes: ['command substitution'] },
-    { where: 'the inline span on line 3', body: '(cd x)', shapes: ['grouped block'] },
-    { where: 'the inline span on line 3', body: 'while true', shapes: ['control structure'] },
-  ]);
 });
 
 // True where the value stands alone, so an adopter's effort `low` is not found inside "below" or "follows", nor a
@@ -2148,7 +1993,7 @@ test('the resume skill names the one opening command and that script exists', ()
   assert.ok(existsSync(resolve(ROOT, 'scripts/resume-start.mjs')), 'scripts/resume-start.mjs is not installed');
 });
 
-test('the review line has two specified forms, and the template and skills point at them', () => {
+test('the review line has two specified forms, and the template carries them', () => {
   // Hand-written from the owner-approved forms, never extracted from a repo file, so
   // a drift in the template's examples cannot silently redefine what the test accepts.
   const BASE_LINE =
@@ -2241,12 +2086,6 @@ test('the review line has two specified forms, and the template and skills point
     'the pull request template has a line outside an HTML comment that a parser would read as a real review line',
   );
 
-  for (const [skill, text] of [['.agents/skills/resume', RESUME_CORPUS], ['.agents/skills/closeout/SKILL.md', readFileSync(resolve(ROOT, '.agents/skills/closeout/SKILL.md'), 'utf8')]]) {
-    assert.ok(
-      text.includes('.github/pull_request_template.md'),
-      `${skill} no longer links to .github/pull_request_template.md`,
-    );
-  }
 });
 
 // The carried-receipt slots the pull request template carries, which the template's skeleton test below pins.

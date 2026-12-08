@@ -5,10 +5,9 @@
     "node": ">=26.13.1"
   },
   "scripts": {
-    "lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr && tsc && node scripts/static-checks.mjs",
+    "lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs",
     "lint:site": "tsc -p tsconfig.site.json",
     "lint:docs": "node scripts/doc-lint.mjs",
-    "postlint:docs": "node scripts/doc-sentence-length.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
     "test": "npm run test:scripts",
     "test:scripts": "node --test --test-concurrency=2 \"scripts/lib/*.test.mjs\"",

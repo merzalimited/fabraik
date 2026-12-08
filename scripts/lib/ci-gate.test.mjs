@@ -1543,7 +1543,7 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
   assert.equal(hookTests.name, 'Run the hook tests');
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.test, 'npm run test:scripts');
-  assert.equal(pkg.scripts.lint, 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr && tsc && node scripts/static-checks.mjs');
+  assert.equal(pkg.scripts.lint, 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');
   assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
   assert.equal(pkg.scripts['test:installed'], 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"');
   assert.deepEqual(SAMPLES.map(({ name }) => name), ['empty', 'existing-manual', 'claude-only', 'codex-only', 'both-greptile']);

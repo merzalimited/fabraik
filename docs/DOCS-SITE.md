@@ -36,9 +36,9 @@ The shared site also builds standalone product documentation without the Fabraik
 | [The MDX components wrapper](../docs-site/src/theme/MDXComponents.js) | Makes every markdown table keyboard-focusable, so one that scrolls inside its column can be scrolled from the keyboard. |
 | [docs-site/package.json](../docs-site/package.json) and its lockfile | Pinned generator dependencies, the self-hosted text font package, overrides, the `build` and `serve` scripts and the browser targets the client build needs. |
 | [docs/brand/](brand/README.md) | The folder this repository's profile names as `brand.folder`: the logo and icon files the site serves at its root, and the rules for using them. |
-| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | The tokens, their mapping onto the generator theme and Pagefind, and the navbar, logo, icon, banner, release notice, source line, search, footer, reference table, sidebar, prose-width, type scale, focus outline, code-theme, diagram and landing page patterns. |
+| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) and [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | The tokens, their mapping onto the generator theme and Pagefind, and the navbar, logo, icon, banner, release notice, source line, search, footer, reference table, sidebar, prose-width, type scale, focus outline, code-theme, diagram and landing page patterns. |
 
-[The design system](DESIGN-SYSTEM.md#component-patterns) owns the appearance and component patterns.
+[The design system](DESIGN-SYSTEM-SITE.md#component-patterns) owns the appearance and component patterns.
 
 ## How a build works
 
@@ -62,7 +62,7 @@ not resolve. The site leaves out one vendored skill whose upstream link has no t
 
 The site serves every file in the brand folder the profile names, `docs/brand/` here, at its root, the folder's `README.md` included. It does so because the config sets `staticDirectories` to that folder. The logo and icons therefore load
 from addresses such as `/favicon.svg`.
-[The design system](DESIGN-SYSTEM.md#component-patterns) names the five files the pages use.
+[The design system](DESIGN-SYSTEM-SITE.md#component-patterns) names the five files the pages use.
 
 The 13 old topic addresses, such as `/life-of-one-change/`, do not resolve. Neither do the old Markdown copies under
 `/source/` or the old stylesheet, script and brand files under `/assets/`. No redirect leads from them. The address
@@ -90,7 +90,7 @@ identity line names the build, `main`, a release or a local build, and links the
 commit's page. The menu
 opens a list. Its first entry links the main site, and each other entry links a release that has a site. When no release
 has a site, the menu says so. The menu marks the current site's entry. Search leaves the notice out of its index. [The
-design system](DESIGN-SYSTEM.md#component-patterns) holds each exact sentence. File links on rendered documents and
+design system](DESIGN-SYSTEM-SITE.md#component-patterns) holds each exact sentence. File links on rendered documents and
 reference pages point at the release tag in a release site. In any other build they point at the build's commit.
 
 ## The site profile

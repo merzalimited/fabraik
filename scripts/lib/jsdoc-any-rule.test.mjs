@@ -63,6 +63,11 @@ const failCases = [
     ['// @ts-nocheck', '// @ts-check', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
     4,
   ],
+  [
+    'a file that turns checking back on with punctuation after the directive',
+    ['// @ts-nocheck', '// @ts-check: re-enabled', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
+    4,
+  ],
   ['an inline cast whose reason is code', ['export const sample = /** @type {any} any because */(1);'], 1],
   [
     'a type on a continuation line without a star',
@@ -164,14 +169,7 @@ const passCases = [
   ['a quoted string any', ['/**', " * @param {'any' | 'owned'} x", ' */', 'export function f(x) { return x; }']],
   ['a property named any', ['/**', ' * @param {{ any: string }} x', ' */', 'export function f(x) { return x; }']],
   ['an optional property named any', ['/**', ' * @param {{ any?: string }} x', ' */', 'export function f(x) { return x; }']],
-  ['a file opted out of type checking', ['// @ts-nocheck', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }']],
   ['a quoted tag spelling inside a type', ['/** @type {"@type {any}"} */', 'export const s = "@type {any}";']],
-  [
-    'a file opted out after a leading comment',
-    ['// Copyright notice', '// @ts-nocheck', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
-  ],
-  ['a file opted out with a triple-slash directive', ['/// @ts-nocheck', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }']],
-  ['a file opted out in capitals', ['// @TS-NOCHECK', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }']],
   ['a readonly property named any', ['/**', ' * @param {{ readonly any: string }} x', ' */', 'export function f(x) { return x; }']],
   [
     'a callback parameter named any',
@@ -213,6 +211,34 @@ const passCases = [
 for (const [name, lines] of passCases) {
   test(`jsdoc-any-reason passes ${name}`, async () => {
     assert.deepEqual(await anyMessages(lines), []);
+  });
+}
+
+/** @type {[name: string, lines: string[], line: number, filePath?: string][]} */
+const noCheckCases = [
+  ['a file opted out of type checking', ['// @ts-nocheck', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'], 1],
+  [
+    'a file opted out after a leading comment',
+    ['// Copyright notice', '// @ts-nocheck', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
+    2,
+  ],
+  ['a file opted out with a triple-slash directive', ['/// @ts-nocheck', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'], 1],
+  ['a file opted out in capitals', ['// @TS-NOCHECK', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'], 1],
+  [
+    'a file opted out with punctuation after the directive',
+    ['// @ts-nocheck: legacy', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
+    1,
+  ],
+  ['the root ESLint config', ['// @ts-nocheck', 'export default [];'], 1, 'eslint.config.mjs'],
+];
+
+for (const [name, lines, line, filePath] of noCheckCases) {
+  test(`jsdoc-any-reason reports a @ts-nocheck directive in ${name}`, async () => {
+    const messages = await anyMessages(lines, filePath);
+    assert.deepEqual(
+      messages.filter((message) => message.messageId === 'noCheck').map((message) => message.line),
+      [line],
+    );
   });
 }
 

@@ -373,7 +373,7 @@ capability: it makes the file its charter names a visible tool call that Claude 
 Each keeps its other tools, its `permissionMode` and its delegation only to `explorer`, and `tester` stays without
 Write. `ANTI-REGRESSION: protected Claude seats expose Agent while preserving their other tools`,
 `ANTI-REGRESSION: exactly the writing Claude seats hold Write, and explorer and plan-reviewer keep their exact tools`
-and `the tester seat sits on each runtime's cheapest model and has no Edit or Write tool on Claude Code` in
+and `the tester seat has no Edit or Write tool on Claude Code and a workspace-write sandbox on Codex` in
 `scripts/lib/repo-invariants.test.mjs` pin these bounds. This grants no other permission.
 
 Thirty-ninth, on card #1293 the owner approved, as its acceptance criterion that a verified Antigravity-hosted Claude

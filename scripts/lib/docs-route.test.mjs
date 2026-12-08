@@ -95,7 +95,7 @@ test('a documentation path of a non-documentation type is refused for its file t
 });
 
 test('an instruction document is refused as one', () => {
-  for (const path of ['docs/CODING-STANDARDS.md', 'docs/TESTING-STRATEGY.md', 'docs/DESIGN-SYSTEM.md', 'docs/ISSUE-TRACKER.md', 'docs/DOC-SWEEP.md', 'docs/SWEEP-TRIAGE.md', 'docs/LOCAL-CI.md', 'docs/DOCS-CREDENTIAL.md']) {
+  for (const path of ['docs/CODING-STANDARDS.md', 'docs/TESTING-STRATEGY.md', 'docs/DESIGN-SYSTEM.md', 'docs/DESIGN-SYSTEM-SITE.md', 'docs/DESIGN-SYSTEM-HERDR.md', 'docs/DESIGN-SYSTEM-VIEWS.md', 'docs/ISSUE-TRACKER.md', 'docs/DOC-SWEEP.md', 'docs/SWEEP-TRIAGE.md', 'docs/LOCAL-CI.md', 'docs/DOCS-CREDENTIAL.md']) {
     assert.match(refusalReason(path), REASON.instruction, path);
   }
 });

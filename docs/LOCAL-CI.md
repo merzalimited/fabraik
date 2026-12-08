@@ -73,6 +73,15 @@ non-persisted checkout credentials remain the workflow contracts. The final `tes
 the Linux and macOS installed jobs, and a Windows installed job that either succeeded or was skipped because `reach`
 said Windows was not reached; a reached hook-test step that fails fails the Windows installed job. An unavailable laptop cannot supply a passing required check.
 
+### Windows installed run requirements
+
+Every `installed_windows` run reaches its temporary files through an 8.3 short name, as
+hosted Windows does: before any test the job creates a fresh long-named folder in the runner's temporary folder, points
+`TEMP` and `TMP` at its short path, and fails, running no further test step, when that folder gets no short name of its
+own. The job also sets `FABRAIK_REQUIRE_8DOT3=1`, under which the short-name test in `scripts/lib/board.test.mjs` fails
+where it would otherwise skip. The volume holding the runner's temporary folder must therefore make 8.3 short names;
+[the guest's setup](#install-and-seal-one-fabraik-machine) checks that on the laptop.
+
 ### Prove the public route
 
 Use the configured production Herdr cap of 12 as the initial cutover baseline.
@@ -519,7 +528,7 @@ files retain line-feed (LF) endings. Do not copy the wrapper's inherited scripts
 3. Resume Windows updates if paused, install offered updates and reboot until the existing provisioning gate can
    confirm a successful online scan, no required update, no pending restart and no pause. Then run
    `fsutil 8dot3name query C:`, because the Windows job needs the system volume to make 8.3 short names, as
-   [the testing strategy](TESTING-STRATEGY.md#6-which-suites-run-where) says. Where it reports creation disabled on
+   [Windows installed run requirements](#windows-installed-run-requirements) says. Where it reports creation disabled on
    `C:` with the registry setting at 2 (per volume), run `fsutil 8dot3name set C: 0`, which changes that volume alone.
    Where the registry setting is 1, which disables creation on every volume, stop and ask the owner, since changing it
    reaches every volume. Immediately before

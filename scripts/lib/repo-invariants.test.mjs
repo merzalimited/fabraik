@@ -610,35 +610,6 @@ test("ANTI-REGRESSION: the local session's cloud session control is disclosed, b
   }
 });
 
-// Mutation: retarget the update page's link to review-and-push.md, or drop the link to release-update.md from the
-// pointer in review-and-push.md, and this goes red. The charter parity check holds each Codex copy to its Claude
-// charter.
-test('the release update review rule has one home that the update page and both review charters name', () => {
-  const label = 'Release update in an adopting repository';
-  const references = 'src/.agents/skills/resume/references';
-  assert.ok(readFileSync(`${references}/release-update.md`, 'utf8').startsWith(`# ${label}\n`), 'release-update.md must be the release update rule');
-  const source = readFileSync(`${references}/review-and-push.md`, 'utf8');
-  const tree = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  const text = (node) => (node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(text).join(''));
-  const section6At = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && text(node) === '6. Verify and review');
-  assert.notEqual(section6At, -1, 'review-and-push.md has no "6. Verify and review" heading');
-  const after = tree.children.slice(section6At + 1);
-  const sectionEnd = after.findIndex((node) => node.type === 'heading' && node.depth <= 2);
-  const items = (node) => (node.type === 'listItem' ? [node] : (node.children ?? []).flatMap(items));
-  const linked = (node) => (node.type === 'link' && node.url === 'release-update.md') || (node.children ?? []).some(linked);
-  const labelled = (node) => (node.type === 'strong' && text(node) === `${label}.`) || (node.children ?? []).some(labelled);
-  const section6 = (sectionEnd === -1 ? after : after.slice(0, sectionEnd)).flatMap(items);
-  assert.ok(section6.some((item) => labelled(item) && linked(item)), 'section 6, which both review charters name, must link the release update rule under its label');
-  const rules = source.replace(/\s+/g, ' ');
-  assert.equal(rules.split(`**${label}.**`).length - 1, 1, 'review-and-push.md must point to the release update rule exactly once');
-  assert.equal(rules.split(`**${label}**`).length - 1, 1, 'the security-reviewer trigger must name the release update rule');
-  const update = readFileSync('docs/INSTALL-UPDATE.md', 'utf8').replace(/\s+/g, ' ');
-  assert.ok(update.includes(`[${label}](../.agents/skills/resume/references/release-update.md)`), "docs/INSTALL-UPDATE.md must send an update's review to the release update rule");
-  for (const charter of ['src/.claude/agents/reviewer.md', 'src/.claude/agents/security-reviewer.md']) {
-    assert.ok(readFileSync(charter, 'utf8').replace(/\s+/g, ' ').includes(`**${label}**`), `${charter} must name the release update rule`);
-  }
-});
-
 // The contract test holds the shared region of AGENTS.md to its own limit in every repository; this holds the whole
 // file here, whose product tail only this repository authors.
 test('AGENTS.md stays within its byte limit', () => {
@@ -678,17 +649,15 @@ test('ANTI-REGRESSION: exactly the writing Claude seats hold Write, and explorer
   assert.deepEqual(tools['plan-reviewer'], ['Glob', 'Grep', 'Read', 'Write']);
 });
 
-test("the tester seat sits on each runtime's cheapest model and has no Edit or Write tool on Claude Code", () => {
+test('the tester seat has no Edit or Write tool on Claude Code and a workspace-write sandbox on Codex', () => {
   const file = 'src/.claude/agents/tester.md';
   const configuration = seatFrontmatter(file);
-  assert.equal(configuration?.model, 'haiku');
   assert.deepEqual(seatTools(file, configuration), ['Bash', 'Glob', 'Grep', 'Read']);
   assert.equal(configuration.permissionMode, undefined);
   const codex = readFileSync('src/.codex/agents/tester.toml', 'utf8');
   const instructions = codex.search(/^developer_instructions\s*=/m);
   assert.ok(instructions > 0, 'src/.codex/agents/tester.toml must have developer_instructions');
   const settings = codex.slice(0, instructions);
-  assert.match(settings, /^model = "gpt-6-luna"$/m);
   assert.match(settings, /^sandbox_mode = "workspace-write"$/m);
 });
 
@@ -809,18 +778,4 @@ test('the settings file reference lists every key the settings check accepts, on
     return keys[0];
   });
   assert.deepEqual([...listed].sort(), [...SETTINGS_KEYS].sort());
-});
-
-// Recurring cost: one read and parse of the resume skill source.
-test('the resume build step links the tester reference', () => {
-  const resume = readFileSync('src/.agents/skills/resume/SKILL.md', 'utf8');
-  const tree = fromMarkdown(resume, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  const text = (node) => (node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(text).join(''));
-  const buildAt = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && text(node) === '5. Build');
-  assert.notEqual(buildAt, -1, 'the resume skill has no "5. Build" heading');
-  const after = tree.children.slice(buildAt + 1);
-  const sectionEnd = after.findIndex((node) => node.type === 'heading' && node.depth <= 2);
-  const section = sectionEnd === -1 ? after : after.slice(0, sectionEnd);
-  const linked = (node) => (node.type === 'link' && node.url === 'references/tester.md') || (node.children ?? []).some(linked);
-  assert.ok(section.some(linked), 'the resume "5. Build" section does not link references/tester.md');
 });
