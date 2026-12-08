@@ -1872,16 +1872,20 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
   const shellArgs = ['-ww', '-p', String(shellPid), '-o', 'pid=', '-o', 'args='];
   const sentinel = 'token=fixture-private-manual-probe-123';
   const unavailable = /^Root update unavailable: .+/;
-  const stageRefusal = (stage) => new RegExp(`^Root update unavailable: terminal worktree activity could not be verified \\(stage: ${stage}\\)\\.$`);
+  const stageRefusal = (stage, detail) => new RegExp(`^Root update unavailable: terminal worktree activity could not be verified \\(stage: ${stage}${
+    detail ? `; terminal: ${detail.terminal}; pid: ${detail.pid}; errno: ${detail.errno}` : ''}\\)\\.$`);
   const sampleComparison = stageRefusal('sample comparison');
   const processTable = stageRefusal('process table');
-  const terminalMarkers = stageRefusal('terminal markers');
-  const processIdentity = stageRefusal('process identity');
+  const attributed = (pid, errno = 'none') => ({ terminal: 't9', pid, errno });
+  const terminalMarkers = stageRefusal('terminal markers', attributed(4100));
+  const identityRefusals = [stageRefusal('process identity', attributed(4100)), stageRefusal('process identity', attributed(4102)),
+    stageRefusal('process identity', { terminal: 'none', pid: 80, errno: 'none' })];
+  const [identityReplaced, identityZombie, identityHolder] = identityRefusals;
+  const nondumpableRefusal = stageRefusal('working directories', attributed(4103, 'EACCES'));
   const workingDirectories = stageRefusal('working directories');
   const jobInventory = stageRefusal('job inventory');
-  const processRecheck = stageRefusal('process recheck');
   const herdrServerList = stageRefusal('Herdr server list');
-  const shellDetection = stageRefusal('shell detection');
+  const shellDetection = stageRefusal('shell detection', attributed(4100));
   const holder = /\bterminal t9\b/i;
   const cases = [
     { name: 'stable foreground changes from outside to the worktree', code: 1, reason: sampleComparison, cwdChanges: true },
@@ -1890,9 +1894,10 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
     { name: 'local terminal PID has a different native holder', code: 1, reason: processTable, wrongHolder: true, noPrivate: true },
     { name: 'Coordinator-only inventory omits a native holder terminal', code: 1, reason: processTable, coordinatorOnly: true, noPrivate: true },
     { name: 'holder child carries the wrong terminal marker', code: 1, reason: terminalMarkers, wrongMarker: true },
-    { name: 'Linux process identity changes between census and descriptor reads', code: 1, reason: processIdentity, linuxReplaced: true, noPrivate: true },
+    { name: 'Linux process identity changes between census and descriptor reads', code: 1, reason: identityReplaced, linuxReplaced: true, noPrivate: true },
     { name: 'verified idle shell has an unreadable directory', code: 0, reason: ROOT_ADVANCED, idle: true, missingCwd: true },
-    { name: 'active command has an unreadable directory', code: 1, reason: workingDirectories, missingCwd: true },
+    { name: 'active command has an unreadable directory', code: 1, reason: stageRefusal('working directories', attributed(4101)), missingCwd: true },
+    { name: 'active command has a non-dumpable child', code: 1, reason: nondumpableRefusal, outside: true, nondumpableChild: true },
     { name: 'Darwin verifies a live foreground with a shell title and a different image', code: 7, reason: /^Root update held: .+/, darwin: true, falseShell: true },
     { name: 'Darwin holder has an unlisted native terminal', code: 1, reason: processTable, darwin: true, extraRoot: true, noPrivate: true },
     { name: 'Darwin private read would target a changed native process', code: 1, reason: workingDirectories, darwin: true, falseShell: true, darwinReplaced: true },
@@ -1906,19 +1911,19 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
     { name: 'cached inside after the command ends', code: 0, reason: ROOT_ADVANCED, idle: true },
     { name: 'idle shell executable unreadable', code: 1, reason: shellDetection, idle: true, unreadableShellExe: true },
     { name: 'live command stays outside', code: 0, reason: ROOT_ADVANCED, outside: true },
-    { name: 'outside command changes birth identity', code: 1, reason: processRecheck, outside: true, changedBirth: true },
+    { name: 'outside command changes birth identity', code: 1, reason: stageRefusal('process recheck', attributed(4100)), outside: true, changedBirth: true },
     { name: 'native observer fails', code: 1, reason: processTable, probeFails: true },
     { name: 'Herdr server list unreadable', code: 1, reason: herdrServerList, unreadableHolders: true },
     { name: 'registered worktree folder missing', code: 1, reason: workingDirectories, missingWorktree: true },
-    { name: 'foreground member exits between samples', code: 1, reason: processRecheck, outside: true, zombie: { before: 'S', state: 'Z', threads: 1 } },
+    { name: 'foreground member exits between samples', code: 1, reason: stageRefusal('process recheck', attributed(4102)), outside: true, zombie: { before: 'S', state: 'Z', threads: 1 } },
     { name: 'stable one-thread zombie beside a live outside command', code: 0, reason: ROOT_ADVANCED, outside: true, zombie: { state: 'Z', threads: 1 }, zombieCwdUnread: true },
     { name: 'stable zombie beside a live command in the worktree', code: 7, reason: holder, zombie: { state: 'Z', threads: 1 } },
     { name: 'idle shell with a zombie in its own foreground group', code: 0, reason: ROOT_ADVANCED, idle: true, zombie: { state: 'Z', threads: 1 }, zombieCwdUnread: true },
-    { name: 'foreground group of only exited zombies', code: 1, reason: processIdentity, outside: true, zombie: { state: 'Z', threads: 1, only: true } },
-    { name: 'zombie with surviving threads', code: 1, reason: processIdentity, outside: true, zombie: { state: 'Z', threads: 2 } },
+    { name: 'foreground group of only exited zombies', code: 1, reason: identityReplaced, outside: true, zombie: { state: 'Z', threads: 1, only: true } },
+    { name: 'zombie with surviving threads', code: 1, reason: identityZombie, outside: true, zombie: { state: 'Z', threads: 2 } },
     // existing behaviour: a Herdr server or terminal leader that exited keeps refusing the write.
-    { name: 'exited Herdr server stays unavailable', code: 1, reason: processIdentity, outside: true, exited: 'holder' },
-    { name: 'exited terminal leader stays unavailable', code: 1, reason: processIdentity, outside: true, exited: 'leader' },
+    { name: 'exited Herdr server stays unavailable', code: 1, reason: identityHolder, outside: true, exited: 'holder' },
+    { name: 'exited terminal leader stays unavailable', code: 1, reason: identityReplaced, outside: true, exited: 'leader' },
     // existing behaviour: a launch folder that fails to resolve for a reason other than being missing keeps refusing the write.
     { name: 'launch folder resolves through a file', code: 1, reason: workingDirectories, outside: true, launch: join(scratch, 'note', 'job') },
     // new behaviour: a deleted launch folder is judged by its nearest existing ancestor.
@@ -1928,6 +1933,7 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
     { name: 'launch folder is a dangling link',code: 1, reason: workingDirectories, outside: true, launch: join(scratch, 'dangling', 'src') },
   ];
   const zombiePid = 4102;
+  const nondumpablePid = 4103;
   const followMain = Reflect.get(coordinator, 'followMain');
   const rootState = () => ({
     local: pinGit(root, 'rev-parse', 'refs/heads/main'),
@@ -2026,6 +2032,8 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
         session: shellPid, device: 34823, tick: 300, time: '10:00:01', state: zombieState(), threads: scenario.zombie.threads });
       if (!selfForeground && !scenario.zombie?.only) rows.push({ pid: commandPid, parent: shellPid, group: commandPid, fg: commandPid, tty: terminal,
         session: shellPid, device: 34823, tick: changedBirth ? 400 : 300, time: changedBirth ? '10:00:02' : '10:00:01' });
+      if (scenario.nondumpableChild) rows.push({ pid: nondumpablePid, parent: commandPid, group: commandPid, fg: commandPid, tty: terminal,
+        session: shellPid, device: 34823, tick: 300, time: '10:00:01' });
       if (scenario.extraRoot) rows.push({ pid: 4200, parent: holderPid, group: 4200, fg: 4200, tty: 'ttys008',
         session: 4200, device: 34824, tick: 300, time: '10:00:01' });
       return rows;
@@ -2034,6 +2042,7 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
       record(`/proc/${pid}/cwd`);
       if (scenario.missingCwd) throw new Error(sentinel);
       if (pid === shellPid) return selfForeground ? worktree : scratch;
+      if (pid === nondumpablePid) throw Object.assign(new Error(sentinel), { code: 'EACCES' });
       if (pid === zombiePid) {
         if (zombieState() === 'Z') throw new Error(sentinel);
         return scratch;
@@ -2191,10 +2200,10 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
     }
     if (scenario.idleChanges) assert.ok(reads.filter((kind) => kind === 'native shell arguments').length >= 2, name);
     if (scenario.cwdChanges) assert.ok(reads.filter((kind) => kind === commandLink).length >= 2, name);
-    if ((!scenario.darwin && code === 7) || (scenario.outside && reason !== processIdentity)) {
+    if ((!scenario.darwin && code === 7) || (scenario.outside && !identityRefusals.includes(reason))) {
       const cwdRead = events.findIndex(({ kind }) => kind === (scenario.falseShell ? shellLink : commandLink));
       assert.ok(cwdRead > native, name);
-      if (scenario.outside && reason !== workingDirectories) {
+      if (scenario.outside && reason !== workingDirectories && reason !== nondumpableRefusal) {
         const lastRead = events.findLastIndex(({ kind }) => kind === 'native metadata');
         assert.ok(lastRead > cwdRead && (code !== 0 || events.indexOf(merges[0]) > lastRead), name);
       }
@@ -2438,7 +2447,7 @@ const settledHold = (line) => SETTLED_HOLDS.find((reason) => line.includes(reaso
 // The native process reads of one follow-main pass over `rows`: each a process with its parent, group, foreground
 // group, tty, session, device, start tick and time, and where given its terminal address, folder, executable, argv and
 // the workflow root its environment carries beside the Herdr terminal marks.
-/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, exe?: string, argv?: string[], workflow?: string }} SettledProcess */
+/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, cwdError?: string, exe?: string, argv?: string[], workflow?: string }} SettledProcess */
 /** @param {{ rows: SettledProcess[], socket: string, callerPid: number }} options */
 function settledProcessOps({ rows, socket, callerPid }) {
   const metadataFields = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
@@ -2478,6 +2487,7 @@ function settledProcessOps({ rows, socket, callerPid }) {
           throw new Error('unexpected scoped process file read');
         },
         readLink(field) {
+          if (field === 'cwd' && row.cwdError) throw Object.assign(new Error(`/proc/${row.pid}/cwd`), { code: row.cwdError });
           if (field === 'cwd' && row.cwd) return row.cwd;
           if (field === 'exe' && row.exe) return row.exe;
           throw new Error('unexpected scoped process link');
@@ -2522,7 +2532,8 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * tool command in its own foreground group, which Herdr then reports as the foreground; `record` 'label-only' keeps a restored shell's argv; `mark` 'outside' names a
  * copy of the snapshot outside the store in both the argv mark and the process environment, and 'no-commit' a mark that names no commit; `environ` 'other-root'
  * names another root's store copy in the process environment only; `wait` adds the job's child terminal t6 named as its
- * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree. With `home`, the repository is instead
+ * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree; `child` adds the tool's child process 4102 working in
+ * `cwd` or failing to read it with `cwdError`, and `toolOutside` moves the tool itself out of the worktree. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
  * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
  *
@@ -2535,10 +2546,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, child?: { cwd?: string, cwdError?: string, toolOutside?: boolean }, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, child, windows = {} } = {}) {
   const root = workflowRepository(t);
   if (marker !== null) {
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
@@ -2663,8 +2674,10 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     { pid: jobPid, parent: holderPid, group: jobPid, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 200, time: '10:00:00',
       address: 't5', cwd: processesAt === 'leaderAtRoot' ? root : processDir, exe: `/usr/local/bin/${program[0]}`, workflow: claude ? environRoot : undefined },
     { pid: toolPid, parent: jobPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
-      cwd: processDir, exe: '/usr/bin/bash' },
+      cwd: child?.toolOutside ? scratch : processDir, exe: '/usr/bin/bash' },
   ];
+  if (child) rows.push({ pid: 4102, parent: toolPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300,
+    time: '10:00:01', ...(child.cwdError ? { cwdError: child.cwdError } : { cwd: child.cwd ?? processDir }) });
   if (wait) rows.push({ pid: waitPid, parent: holderPid, group: waitPid, fg: waitPid, tty: 'pts/8', session: waitPid, device: 34824,
     tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv });
   const accountHome = facing(join(scratch, 'account'));
@@ -11836,6 +11849,26 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
   assert.deepStrictEqual({ code: damaged.code, line: damaged.line, tip: damaged.tip }, { code: 1, tip: 'local',
     line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' }, damaged.line);
 });
+
+// new behaviour: a per-process observation failure names its terminal, PID, stage and errno, and never a path.
+const unverified = (errno) => `Root update unavailable: terminal worktree activity could not be verified (stage: working directories; terminal: t5; pid: 4102; errno: ${errno}).`;
+/** @type {[string, { cwd?: string, cwdError?: string, toolOutside?: boolean }][]} */
+const unavailableHome = [
+  ["ANTI-REGRESSION: coordinator home: a /proc folder that is not Chromium's sandbox form stays unavailable with its terminal, PID, stage and errno",
+    { cwd: '/proc/x1/fdinfo' }],
+  ["ANTI-REGRESSION: coordinator home: a non-dumpable child whose parent works outside the job's worktree leaves the home unavailable",
+    { cwdError: 'EACCES', toolOutside: true }],
+  ["ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable",
+    { cwd: '/proc/4194305/fdinfo', toolOutside: true }],
+];
+for (const [name, child] of unavailableHome) {
+  test(name, async (t) => {
+    if (OFF_LINUX) return t.skip(OFF_LINUX);
+    const { code, line, tip } = await settledJobFollow(t, { home: true, child });
+    assert.deepStrictEqual({ code, tip, line }, { code: 1, tip: 'local', line: unverified(child.cwdError ?? 'ENOENT') });
+    assert.ok(!line.includes('/proc/'), line);
+  });
+}
 
 // new behaviour: an incoming change to the home's project list or its coordinator contract waits for every project's jobs
 test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change', (t) => {
