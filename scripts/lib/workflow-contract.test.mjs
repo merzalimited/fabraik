@@ -1962,7 +1962,7 @@ test('each main skill file, each of its references and the shared region of AGEN
     }
   }
   for (const [path, text, limit, placement] of [
-    ['The shared region of AGENTS.md', sharedRegion, 22000, 'Keep in it only the rules every session needs in full; a rule only some sessions need goes to the home the index under "Sources of truth" names, behind a row of that index.'],
+    ['The shared region of AGENTS.md', sharedRegion, 20000, 'Keep in it only the rules every session needs in full; a rule only some sessions need goes to the home the index under "Sources of truth" names, behind a row of that index.'],
     ['.agents/skills/resume/SKILL.md', RESUME, 40000, 'Keep intake through build in it; text for a later step, an exception, a held card, merging on evidence, batch review, a run or one runtime only belongs in a reference under .agents/skills/resume/references/, read through a pointer sentence where its step or case is reached.'],
     ['.agents/skills/closeout/SKILL.md', closeout, 24000, 'Keep the ordinary closeout of one merged pull request in it; text for a rare branch belongs in a reference under .agents/skills/closeout/references/, read through a pointer sentence that names its condition where that branch is reached.'],
   ]) {

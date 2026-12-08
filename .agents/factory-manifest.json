@@ -367,7 +367,7 @@
     },
     {
       "path": ".agents/skills/resume/references/visual.md",
-      "sha256": "935dfb82e2e83c460a23f048e167b1c0848c1373f575987dd5947bb9d42e6370"
+      "sha256": "bc09f16d237c92c3fc8088681ea883d4c4efc7d6915a9026d9c9d75de2fec92e"
     },
     {
       "path": ".agents/skills/retro/SKILL.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "4054e0b030f3ea64a73742344041bede72ee47b6eb1a35f96aef6ed2fe4c1dc5"
+      "sha256": "1751fd04c9112543797fa2bf3f4ceb63985ea79883ade7d435d2377c8915f4cf"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -1003,7 +1003,7 @@
     },
     {
       "path": ".claude/skills/resume/references/visual.md",
-      "sha256": "935dfb82e2e83c460a23f048e167b1c0848c1373f575987dd5947bb9d42e6370"
+      "sha256": "bc09f16d237c92c3fc8088681ea883d4c4efc7d6915a9026d9c9d75de2fec92e"
     },
     {
       "path": ".claude/skills/retro/SKILL.md",
@@ -1015,7 +1015,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "4054e0b030f3ea64a73742344041bede72ee47b6eb1a35f96aef6ed2fe4c1dc5"
+      "sha256": "1751fd04c9112543797fa2bf3f4ceb63985ea79883ade7d435d2377c8915f4cf"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1179,7 +1179,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "d1ae1f966d1c86a06e3d4978c384e45534dc6d6423a90217833142a1e1131c30"
+      "sha256": "74b6d5957d3ad64f2a61928e4c971145e777dba6a0daa805a9ab497d178c1481"
     },
     {
       "path": "CLAUDE.md",
@@ -1825,7 +1825,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "d2c645af65515c3dbea615b7e9bcbc2fcfb0721185861d64a9be42ef6c3856ea"
+      "sha256": "2ed20551fd81698ebaf4c70e1a7a994aa917b812cd478fdf38a94e7d9fc1c290"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

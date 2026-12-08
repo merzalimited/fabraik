@@ -58,6 +58,9 @@ through these planning and presentation steps before dispatching affected work.
 
 ## Driving visual work and the accessibility audit
 
+- Visual work is complete only after the changed interaction has been driven and a current screenshot attached to its
+  pull request; work that waits shows that image inline in chat with its decision card, a job that merges on its
+  evidence shows it after the merge, and **Attaching screenshots** below says how every screenshot is attached.
 - Drive visual work as the Conventions table's `visual verification` row says, and display the screenshot inline
   in chat. No push authorisation is requested without it. Use representative views to demonstrate the changed
   interaction and its relevant visual risks, with at most ten screenshots total per pull request and fewer when

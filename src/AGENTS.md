@@ -171,22 +171,15 @@ The selected tier's required reviews cover the final tree before the pull reques
 says under "6. Verify and review", including `reviewer-supplemental` on the normal authorized dual-runtime route.
 The Surfaces table's `hard to undo` and `wide reach` rows hold this repository's answers to its two questions.
 
-Visual work is complete only after the changed interaction has been driven and a current screenshot attached to its
-pull request; work that waits shows that image inline in chat with its decision card, a job that merges on its evidence
-shows it after the merge, and [the visual reference](.agents/skills/resume/references/visual.md) says how every
-screenshot is attached.
+Visual work is complete only as [the visual reference](.agents/skills/resume/references/visual.md#driving-visual-work-and-the-accessibility-audit) says.
 
 ## Publication and machinery
 
-Push only with owner authorisation, through a draft pull request. A change the repository's
-`scripts/gates/pre-push-main` admits whole is instead pushed, on the same authorisation, as a fast-forward of `main`
-from the job worktree (`git push origin HEAD:main`), its commit carrying `Closes #<issue>`; no pull request opens, and
-only a workflow the repository triggers on a push to `main` runs. The gate alone decides what qualifies: documentation
-by its path and, where the gate judges changed lines, a setting-only seat change. The push is judged by the gate as it
-stands on the remote's `main`, never by the pushed checkout's copy, so a commit cannot admit itself by changing the gate
-or a file it loads. A repository without that gate on `main` has no direct route. A run session takes the pull request
-route whatever the gate says, since its guard admits no push to `main`, except a job a Herdr coordinator started, whose
-guard admits the direct push [deliver.md](.agents/skills/resume/references/deliver.md) describes.
+Push only with owner authorisation, through a draft pull request, or, for a change the repository's
+`scripts/gates/pre-push-main` admits whole, as the fast-forward of `main` that
+[the direct route](.agents/skills/resume/references/deliver.md#the-direct-route) describes. The push is judged by the
+gate as it stands on the remote's `main`, never by the pushed checkout's copy, so a commit cannot admit itself by
+changing the gate or a file it loads.
 
 New executable machinery in the workflow itself, or an addition to existing machinery, needs an admission the `resume`
 skill's machinery rule lists under "4. Plan". Prefer a native feature over custom code, a hook over a script, and a
@@ -199,18 +192,7 @@ to the owner as a decision.
 
 ## Shared workflow adoption
 
-The files `.agents/factory-manifest.json` lists are shared workflow bytes, and `AGENTS.md` shares only the text between
-its `factory-shared` markers. Each shared file is authored only in the manifest's `canonical` repository, under
-`src/`, and reaches any other repository only through the manifest. A workflow install writes a shared file only
-where none is and leaves an identical one as it is. A workflow update uses a named release of the canonical
-repository and its verified manifest. The standalone docs command extracts only its listed builder files from the
-same verified release into a versioned folder.
-An adopter's copy of a shared file differs from the canonical bytes only in the value of a seat's model, effort or
-turn-limit line that the adopter's own committed seat settings file names. An adopter carries no file
-of a runtime its settings file does not name, of the external review add-on unless that file turns it on, of the Herdr
-add-on unless that file turns it on, or of the documentation sweep's shared files where that file turns it off.
-A file at any such path is refused like a changed byte. A shared change reaches adopters when the owner publishes a
-release and each adopter applies it on an update card; an urgent fix is authored in the canonical repository, released,
-and applied on the owner's decision.
+Which files are shared, how a shared file is authored and reaches a repository, and the one difference and the
+absences an adopter's copy may carry are in [shared-files](.agents/skills/shared-files/SKILL.md#shared-workflow-adoption).
 
 <!-- factory-shared:end -->
