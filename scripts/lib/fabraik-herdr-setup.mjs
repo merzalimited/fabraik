@@ -11,14 +11,14 @@
 // the machine.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from './coordinator.mjs';
 import { MANIFEST_PATH, gitEnvironment, longRealpath, readManifest } from './factory-sync.mjs';
-import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories } from './fabraik-herdr.mjs';
+import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories, writeStaged } from './fabraik-herdr.mjs';
 import { quote, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
 import { coordinatedHomeProjects, homeRepositories, projectsFromListBytes } from './home-project.mjs';
@@ -33,12 +33,12 @@ const FIX_PANEL = 'check that the Herdr home is readable, then rerun herdr-check
 const FIX_RETRY = 'correct the cause, then rerun herdr-setup';
 const FIX_SETUP = 'run herdr-setup for this repository';
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-// The line reg.exe prints first in a listing of the key, which spells the hive out.
+// The heading of the key's section in reg.exe's export, which spells the hive out; the parser reads it in brackets.
 const RUN_KEY_HEADING = `HKEY_CURRENT_USER${RUN_KEY.slice('HKCU'.length)}`;
 const FIX_HC = 'check that hc server status answers, then rerun';
-const FIX_REG = 'check that reg query answers, then rerun herdr-check';
-// The longest Run command Windows runs at logon.
-const RUN_COMMAND_MAX = 260;
+const FIX_REG = 'check that reg export of the Run key works, then rerun herdr-check';
+// Windows runs a Run command only under this many characters.
+const RUN_COMMAND_LIMIT = 260;
 // The logon opener's wait for Herdr to answer, and how often it asks.
 const HERDR_WAIT = 120_000;
 const HERDR_POLL = 2000;
@@ -58,7 +58,7 @@ const refusal = (cause, fix) => Object.assign(new Error(cause), { fix });
 
 const productionMachine = {
   platform: process.platform,
-  // The node and the scripts/fabraik.mjs the Windows Run command names.
+  // The node and the scripts/fabraik.mjs the Windows logon shim runs; the Run value names only the shim.
   node: process.execPath,
   fabraik: join(dirname(fileURLToPath(import.meta.url)), '..', 'fabraik.mjs'),
   account: userInfo(),
@@ -363,23 +363,79 @@ function notificationsStep(manager, managerFailure, account) {
   }
 }
 
-// The Run command that reopens the coordinator at logon: `node` runs `fabraik` for the repository at `root`.
+// The command the logon shim runs to reopen the coordinator at logon: `node` runs `fabraik` for the repository at `root`.
 export const restartCommand = ({ node, fabraik, root, login }) => `"${node}" "${fabraik}" herdr-login --target "${root}" --login ${login}`;
-const runValueName = (root) => `Fabraik coordinator ${win32.basename(root)} ${createHash('sha256').update(root).digest('hex').slice(0, 8)}`;
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const runValueName = (root) => `Fabraik coordinator ${win32.basename(root)} ${sha256(root).slice(0, 8)}`;
+
+// The logon shim setup writes for the repository at `root`, the file recording its hash, its bytes (cmd reads `%` in a
+// batch file, so each is doubled) and the Run data, which names only the shim. cmd reads a batch file in the OEM code page,
+// so the first line, pure ASCII, switches it to UTF-8 before the command line holds a non-ASCII path. The second line turns
+// delayed expansion off, since cmd strips `!` from a line when the user has turned it on.
+function logonShim({ root, home, machine, login }) {
+  const shim = join(panelPaths(home).state, `logon-${sha256(root).slice(0, 8)}.cmd`);
+  return { shim, record: `${shim}.sha256`, bytes: Buffer.from(`@chcp 65001 >nul\r\n@setlocal DisableDelayedExpansion\r\n@${restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login }).replaceAll('%', '%%')}\r\n`), data: `"${shim}"` };
+}
+
+// The bytes of `path`, null where it is absent; throws where it cannot be read.
+function readIfPresent(path) {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 const regExe = (env) => win32.join(env.SystemRoot, 'System32', 'reg.exe');
 
-// The data of the per-user Run value `name`, null where it is absent; throws where reg.exe does not say. The whole key is
-// read, since reg.exe words a missing value in the display language but lists the values of a key the same way in all;
-// a listing without the key's own heading line, as reg.exe prints it, is no listing of the key.
+// The data of the per-user Run value `name`, null where it is absent; throws where reg.exe does not say. The key is read
+// from reg.exe's UTF-16 export, which is independent of the console's code page and writes names and data exactly as
+// stored. The whole key is read, so a missing value reads the same in any display language. One known limit: a string
+// value whose data holds a line break is refused as unreadable.
 function runValueData(machine, env, name) {
-  const query = machine.run(regExe(env), ['query', RUN_KEY], { env });
-  if (query.status !== 0) throw new Error(query.stderr?.trim() || query.error?.message || `reg query exited ${query.status}`);
-  const lines = (query.stdout ?? '').split(/\r?\n/);
-  if (!lines.includes(RUN_KEY_HEADING)) throw new Error('reg query did not list the key');
-  const prefix = `    ${name}    REG_SZ    `;
-  const line = lines.find((text) => text.startsWith(prefix));
-  return line === undefined ? null : line.slice(prefix.length);
+  const folder = mkdtempSync(join(tmpdir(), 'fabraik-run-key-'));
+  try {
+    const file = join(folder, 'run.reg');
+    const exported = machine.run(regExe(env), ['export', RUN_KEY, file, '/y'], { env });
+    if (exported.status !== 0) throw new Error(exported.stderr?.trim() || exported.error?.message || `reg export exited ${exported.status}`);
+    const bytes = readFileSync(file);
+    if (bytes[0] !== 0xff || bytes[1] !== 0xfe) throw new Error('reg export did not write UTF-16');
+    return stringValue(bytes.subarray(2).toString('utf16le'), name);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// The string value `name` in the Run key's section of a reg.exe export, null where absent. A value of another type, its
+// continued lines included, and the default value never match; a line that is none of the forms reg.exe writes is refused.
+// The value name is compared as exported, since a value name built from a Windows folder name holds no `\` or `"`.
+// An unreadable line is named by its number, since another program's data may hold a credential.
+function stringValue(text, name) {
+  const unread = (number) => new Error(`reg export wrote a line herdr-setup does not read: line ${number}`);
+  const unescape = (quoted) => quoted.replace(/\\(["\\])/g, '$1');
+  const lines = text.split(/\r?\n/);
+  let index = lines.indexOf(`[${RUN_KEY_HEADING}]`);
+  if (index === -1) throw new Error('reg export did not list the key');
+  let found = null;
+  for (index += 1; index < lines.length && !lines[index].startsWith('['); index += 1) {
+    const line = lines[index];
+    if (line === '') continue;
+    const value = /^(?:"((?:[^"\\]|\\["\\])*)"|@)=(.*)$/s.exec(line);
+    if (value === null) throw unread(index + 1);
+    const [, key, data] = value;
+    const string = /^"((?:[^"\\]|\\["\\])*)"$/.exec(data);
+    if (string !== null) {
+      if (key === name) found = unescape(string[1]);
+    } else {
+      if (!/^(?:dword:[0-9a-f]{8}|hex(?:\([0-9a-f]+\))?:(?:[0-9a-f]{2}(?:,[0-9a-f]{2})*,?)?\\?)$/i.test(data)) throw unread(index + 1);
+      for (let last = line; last.endsWith('\\'); ) {
+        if (index + 1 >= lines.length || !/^ +[0-9a-f]{2}(?:,[0-9a-f]{2})*,?\\?$/i.test(lines[index + 1])) throw unread(index + (index + 1 >= lines.length ? 1 : 2));
+        last = lines[++index];
+      }
+    }
+  }
+  return found;
 }
 
 // The names of the Run values still present for the coordinated projects of the Home at `home` whose folder exists on
@@ -407,10 +463,22 @@ function restartStep({ root, machine, env }) {
     const read = machine.run('gh', ['api', 'user', '--jq', '.login'], { env });
     const login = read.stdout?.trim() ?? '';
     if (read.status !== 0 || !isGitHubLogin(login)) return unavailable('restart', 'gh gave no GitHub login', 'run gh auth login, then rerun herdr-check');
-    const expected = restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login });
+    const { shim, record, bytes, data: expected } = logonShim({ root, home: herdrHome(env, machine.account), machine, login });
     const data = runValueData(machine, env, name);
     if (data === null) return notDone('restart', `no Run value ${name}`, FIX_SETUP);
     if (data !== expected) return notDone('restart', `the Run value ${name} runs ${data}, not ${expected}`, FIX_SETUP);
+    let written;
+    let recorded;
+    try {
+      written = readIfPresent(shim);
+      recorded = written === null ? null : readIfPresent(record);
+    } catch (error) {
+      return unavailable('restart', messageOf(error), FIX_PANEL);
+    }
+    if (written === null) return notDone('restart', `no logon shim at ${quote(shim)}`, FIX_SETUP);
+    if (recorded === null) return notDone('restart', `no recorded hash at ${quote(record)}`, FIX_SETUP);
+    if (recorded.toString('utf8').trim() !== sha256(written)) return notDone('restart', `the logon shim ${quote(shim)} no longer matches the hash ${quote(record)} records`, FIX_SETUP);
+    if (!written.equals(bytes)) return notDone('restart', `the logon shim ${quote(shim)} differs from the shim herdr-setup writes`, FIX_SETUP);
     const remaining = projects ? coordinatedRunValues(projects, root, machine, env) : [];
     return remaining.length === 0 ? done('restart') : notDone('restart', `coordinated projects keep their own Run values ${remaining.join(', ')}`, FIX_SETUP);
   } catch (error) {
@@ -520,14 +588,14 @@ export async function runHerdrCheck({ target, env, machine = productionMachine, 
   return steps.some((step) => step.state === 'not done') ? 1 : 0;
 }
 
-// The Run value setup writes on Windows, and the data it holds now (null where absent); throws a refusal where the
-// command is too long for Windows or reg.exe does not answer.
-function restartValue({ root, env, machine, login }) {
+// The Run value setup writes on Windows with its logon shim, and the data the value holds now (null where absent);
+// throws a refusal where the data is too long for Windows or reg.exe does not answer.
+function restartValue({ root, home, env, machine, login }) {
   const name = runValueName(root);
-  const command = restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login });
-  if (command.length > RUN_COMMAND_MAX) throw refusal(`the Run command is ${command.length} characters, over the ${RUN_COMMAND_MAX} Windows allows`, 'move the distribution or the repository to a shorter path, then rerun herdr-setup');
+  const shim = logonShim({ root, home, machine, login });
+  if (shim.data.length >= RUN_COMMAND_LIMIT) throw refusal(`the Run command is ${shim.data.length} characters; it must be under ${RUN_COMMAND_LIMIT}`, 'move the Herdr home to a shorter path, then rerun herdr-setup');
   try {
-    return { name, command, current: runValueData(machine, env, name) };
+    return { name, ...shim, current: runValueData(machine, env, name) };
   } catch (error) {
     throw refusal(`reg.exe at ${regExe(env)} did not answer: ${messageOf(error)}`, FIX_RETRY);
   }
@@ -544,7 +612,8 @@ function preflight({ root, env, machine }) {
   const read = machine.run('gh', ['api', 'user', '--jq', '.login'], { env });
   const login = read.stdout?.trim() ?? '';
   if (read.status !== 0 || !isGitHubLogin(login)) throw refusal('gh gave no GitHub login', 'run gh auth login, then rerun herdr-setup');
-  const restart = windows ? restartValue({ root, env, machine, login }) : null;
+  const home = herdrHome(env, account);
+  const restart = windows ? restartValue({ root, home, env, machine, login }) : null;
   const projects = homeProjects(root);
   const startup = windows || projects === null ? null : homeStartup({ projects, root, env, machine, runEnvironment });
   let retiring = [];
@@ -556,7 +625,6 @@ function preflight({ root, env, machine }) {
     }
   }
 
-  const home = herdrHome(env, account);
   const { panel, record } = panelPaths(home);
   /** @type {{ previous: string[] } | { canonical: string, expectedReceipt: ReturnType<typeof validateReceipt> } | null} */
   let panelChange = null;
@@ -794,10 +862,36 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   }
   if (opened.status !== 0 && opened.status !== 5) return rollBack('opening the coordinator', openFailure(opened));
 
-  // The Run value is written once the coordinator is open, and only where it does not already hold the command.
-  const writesRunValue = restart !== null && restart.current !== restart.command;
+  // The shim, its hash record and then the Run value are written once the coordinator is open, each only where it
+  // does not already hold its bytes.
+  let shimChanged = false;
+  if (restart) {
+    try {
+      mkdirSync(dirname(restart.shim), { recursive: true });
+      for (const [path, bytes] of [[restart.shim, restart.bytes], [restart.record, Buffer.from(`${sha256(restart.bytes)}\n`)]]) {
+        /** @type {Buffer | null} */
+        let current = null;
+        // A link is never trusted for its target's bytes: the staged write replaces it.
+        if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+          try {
+            current = readIfPresent(path);
+          } catch {
+            // An unreadable file is written over, or its write names the cause.
+          }
+        }
+        if (current === null || !current.equals(bytes)) {
+          writeStaged(`${path}.new`, path, bytes);
+          shimChanged = true;
+        }
+      }
+    } catch (error) {
+      log(`herdr-setup: incomplete (writing the logon shim failed: ${messageOf(error)}); the panel entry and the coordinator's tab are left in place; correct the cause, then rerun herdr-setup`);
+      return 4;
+    }
+  }
+  const writesRunValue = restart !== null && restart.current !== restart.data;
   if (writesRunValue) {
-    const added = machine.run(regExe(env), ['add', RUN_KEY, '/v', restart.name, '/t', 'REG_SZ', '/d', restart.command, '/f'], { env });
+    const added = machine.run(regExe(env), ['add', RUN_KEY, '/v', restart.name, '/t', 'REG_SZ', '/d', restart.data, '/f'], { env });
     if (added.status !== 0) {
       log(`herdr-setup: incomplete (writing the Run value failed: ${added.stderr?.trim() || added.error?.message || `reg add exited ${added.status}`}); the panel entry and the coordinator's tab are left in place; ${FIX_RETRY}`);
       return 4;
@@ -835,7 +929,7 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     log(`herdr-setup: incomplete (the final check reports ${failing.map((report) => `${report.step} ${report.state}`).join(', ')}); the panel entry and the coordinator's tab are left in place; correct each step the check reports, then rerun herdr-check`);
     return 4;
   }
-  if (undo.length === 0 && opened.status === 5 && !writesRunValue && !startupChanged && retiring.length === 0) {
+  if (undo.length === 0 && opened.status === 5 && !shimChanged && !writesRunValue && !startupChanged && retiring.length === 0) {
     log(`herdr-setup: already set up for ${quote(root)}; nothing changed`);
     return 3;
   }
