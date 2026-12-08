@@ -2538,6 +2538,8 @@ const MANUAL_PS_FIELDS = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart=']
 const PS_BIRTH = /^[A-Z][a-z]{2} [A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$/;
 // eslint-disable-next-line no-control-regex -- lsof paths with control characters or backslash escapes are ambiguous
 const PRINTED_PATH_ESCAPE = /[\\\x00-\x1f\x7f]/u;
+// The working-folder link of a process inside Chromium's Linux sandbox, which chroots to its helper's fdinfo folder.
+const CHROMIUM_SANDBOX_FOLDER = /^\/proc\/[1-9][0-9]*\/fdinfo$/u;
 
 function manualDirectory(path) {
   if (!posixPath.isAbsolute(path)) throw new Error();
@@ -2743,9 +2745,12 @@ function linuxScopeGenerations(scope, handles, addressOf) {
 // only when its process environment carries its workflow root mark and every live process of its terminal works in its
 // worktree; otherwise it holds with the reason. A settled job's `timers` entry holds nothing while every live process of
 // that terminal runs exactly the timer's argv in the job's worktree. Settlement is read on Linux only.
-/** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], folders: string[], platform: NodeJS.Platform, coordinatorPid: number, scope: PosixScope, currentScope: () => PosixScope, enterStage: (stage: string) => void, settling?: Map<string, { worktree: string, mark: string }>, timers?: Map<string, { job: string, argv: string[] }> }} options
+// A sandboxed child of a settling job, whose working folder reads `EACCES` (non-dumpable) or `/proc/<pid>/fdinfo` that no
+// longer resolves (Chromium's sandbox), counts as inside its worktree when every parent up to the terminal works there, the
+// job is one of `enrolledJobs` and the root has no job worktree; with that chain it otherwise holds with its PID and errno.
+/** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], folders: string[], platform: NodeJS.Platform, coordinatorPid: number, scope: PosixScope, currentScope: () => PosixScope, enterStage: (stage: string) => void, settling?: Map<string, { worktree: string, mark: string }>, timers?: Map<string, { job: string, argv: string[] }>, enrolledJobs?: Set<string> }} options
  * @returns {{ address: string, reason?: string } | undefined} */
-function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordinatorPid, scope, currentScope, enterStage, settling = new Map(), timers = new Map() }) {
+function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordinatorPid, scope, currentScope, enterStage, settling = new Map(), timers = new Map(), enrolledJobs = new Set() }) {
   const linux = platform === 'linux';
   const groups = scope.groups.filter(({ terminal }) => Number(terminal.pid) !== coordinatorPid);
   const pidOf = (address) => {
@@ -2763,7 +2768,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
   const timerPids = new Map([...timers].map(([address, timer]) => [pidOf(address), { job: pidOf(timer.job), argv: timer.argv }]));
   enterStage('working directories');
   const canonicalFolders = groups.length ? folders.map(manualDirectory) : [];
-  const inWorktree = (path) => canonicalFolders.some((folder) => beneath(path, folder));
+  const inWorktree = (path) => typeof path === 'string' && canonicalFolders.some((folder) => beneath(path, folder));
   const verifyScope = () => {
     if (!isDeepStrictEqual(scope, currentScope())) throw new Error();
   };
@@ -2779,6 +2784,23 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     if (!process) throw new Error();
     return process;
   };
+  // The working folder of `pid`, or the errno of the sandbox form a `sandboxed` process may take.
+  /** @param {string} pid @param {boolean} sandboxed @returns {{ directory: string } | { exception: 'EACCES' | 'ENOENT' }} */
+  const linuxDirectory = (pid, sandboxed) => attributed(pid, () => {
+    let link;
+    try {
+      link = handle(pid).readLink('cwd');
+    } catch (error) {
+      if (sandboxed && /** @type {NodeJS.ErrnoException} */ (error).code === 'EACCES') return { exception: 'EACCES' };
+      throw error;
+    }
+    try {
+      return { directory: manualDirectory(link) };
+    } catch (error) {
+      if (sandboxed && CHROMIUM_SANDBOX_FOLDER.test(link) && /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return { exception: 'ENOENT' };
+      throw error;
+    }
+  });
   const sample = () => {
     /** @type {Map<string, boolean>} */
     const bound = new Map();
@@ -2823,11 +2845,24 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     // A settling job and its timer are judged on every live member, idle or not.
     const observed = groups.filter(({ terminal }) => !idle.has(terminal.pid) || settlingPids.has(terminal.pid) || timerPids.has(terminal.pid));
     const pids = observed.flatMap((group) => judged(group).map(({ pid }) => pid));
+    // Only a settling job's non-terminal members may take a sandbox form.
+    const sandboxable = new Set(observed.flatMap(({ terminal, members }) => settlingPids.has(terminal.pid)
+      ? members.filter(({ pid }) => pid !== terminal.pid).map(({ pid }) => pid) : []));
     enterStage('working directories');
     if (!linux && pids.length) verifyScope();
-    const directories = linux
-      ? new Map(pids.map((pid) => [pid, attributed(pid, () => manualDirectory(handle(pid).readLink('cwd')))]))
-      : pids.length ? darwinForegroundDirectories(ops, pids, [...folders, ...canonicalFolders]) : new Map();
+    /** @type {Map<string, 'EACCES' | 'ENOENT'>} */
+    const exceptions = new Map();
+    /** @type {Map<string, string>} */
+    let directories = new Map();
+    if (linux) {
+      for (const pid of pids) {
+        const read = linuxDirectory(pid, sandboxable.has(pid));
+        if ('exception' in read) exceptions.set(pid, read.exception);
+        else directories.set(pid, read.directory);
+      }
+    } else if (pids.length) {
+      directories = darwinForegroundDirectories(ops, pids, [...folders, ...canonicalFolders]);
+    }
     const launches = new Map();
     for (const { terminal, members } of active) {
       if (!live(members).some(({ pid }) => inWorktree(directories.get(pid)))) {
@@ -2843,7 +2878,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
       const timer = timerPids.get(terminal.pid);
       if (timer) commands.set(terminal.pid, live(members).every(({ pid }) => attributed(pid, () => isDeepStrictEqual(linuxProcessFields(handle(pid), 'cmdline'), timer.argv))));
     }
-    return { idle, directories, launches, bound, commands };
+    return { idle, directories, exceptions, launches, bound, commands };
   };
 
   try {
@@ -2881,9 +2916,38 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
       if (!group) throw new Error();
       return group;
     };
+    // Each parent of `pid` up to and including its terminal is a live member of `group` working inside `folder`. Rows read
+    // one by one can race into a parent cycle, so the walk takes at most one step per member.
+    /** @param {PosixScope['groups'][number]} group @param {string} pid @param {string} folder */
+    const chained = (group, pid, folder) => {
+      const members = judged(group);
+      let row = members.find((member) => member.pid === pid);
+      for (let step = 0; row && step < members.length; step += 1) {
+        const { ppid } = row;
+        row = members.find((member) => member.pid === ppid);
+        const directory = row && second.directories.get(row.pid);
+        if (typeof directory !== 'string' || !beneath(directory, folder)) return false;
+        if (row?.pid === group.terminal.pid) return true;
+      }
+      return false;
+    };
+    enterStage('working directories');
+    /** @type {Set<string>} */
+    const accepted = new Set();
+    /** @type {{ address: string, reason: string } | undefined} */
+    let sandboxHold;
+    for (const [pid, code] of second.exceptions) {
+      const group = /** @type {PosixScope['groups'][number]} */ (groups.find(({ members }) => members.some((row) => row.pid === pid)));
+      const job = /** @type {{ address: string, worktree: string }} */ (settlingPids.get(group.terminal.pid));
+      const folder = manualDirectory(job.worktree);
+      if (!chained(group, pid, folder)) throw new ProcessObservationError(job.address, pid, code);
+      if (enrolledJobs.has(job.address) && folders.length === 0) accepted.add(pid);
+      else sandboxHold ??= { address: job.address, reason: `process ${pid} has a working folder that could not be verified (stage: working directories; errno: ${code})` };
+    }
+    if (sandboxHold) return sandboxHold;
     const within = (pid, worktree) => {
       const folder = manualDirectory(worktree);
-      return judged(groupOf(pid)).every((member) => beneath(/** @type {string} */ (second.directories.get(member.pid)), folder));
+      return judged(groupOf(pid)).every((member) => accepted.has(member.pid) || beneath(/** @type {string} */ (second.directories.get(member.pid)), folder));
     };
     const { held, exempt } = settledJobs(settlingPids, { bound: (pid) => second.bound.get(pid) === true, within: (pid, { worktree }) => within(pid, worktree) });
     if (held) return held;
@@ -3395,7 +3459,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             if (!isDeepStrictEqual(holders, await posixHolders(hc))) throw new Error();
           }
           const holder = posixManualWorktreeHolder({ ...options, folders, scope, currentScope, enterStage: (next) => { stage = next; },
-            settling, timers });
+            settling, timers, enrolledJobs: new Set(currentProjects.flatMap((activity) => [...activity.settling.keys()])) });
           if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
           if (holder) return platform === 'darwin' ? hold('a live worktree holder is running.') : holdTerminal(holder.address);
         }
