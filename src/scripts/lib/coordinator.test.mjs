@@ -2829,8 +2829,9 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     noMarker: windowsJobHeld('its workflow version predates settled root updates'),
     codex: windowsJobHeld('Codex jobs hold the root in this release'),
     macOS: windowsJobHeld('settled root updates are verified only on Linux and Windows in this release'),
+    // follow-main prints each report line cut to its 300-character report cap, which a long checkout path reaches.
     wrongPin: { code: 1, tip: 'local',
-      line: `Root update unavailable: its record t5 carries the workflow root mark ${wrongPin.mark} but the fabraik.workflow label ${wrongPin.label}.` },
+      line: `Root update unavailable: its record t5 carries the workflow root mark ${wrongPin.mark} but the fabraik.workflow label ${wrongPin.label}.`.slice(0, 300) },
     deniedProbe: unavailable,
     malformedLaunches: unavailable,
     changedSample: unavailable,
@@ -3472,6 +3473,12 @@ for read in [("read", 91, "image"), ("read", 91, "argv"), ("read", 92, "raw envi
             assert 0 < index < len(own) - 1 and own[index - 1] == own[index + 1] == ("live", read[1]), (
                 "Confirm the creation time of the process around " + repr(read)
             )
+for index, event in enumerate(events):
+    if event == ("read", 91, "image"):
+        # The creator's check that follows the next read would otherwise stand in for the launcher's own check.
+        assert events[index - 1] == events[index + 1] == ("live", 91), (
+            "Confirm the launcher's creation time immediately before and after its native image read: " + repr(events[index - 1:index + 2])
+        )
 assert not handles, "Close all scoped handles when observation completes"
 
 refused("bump", "Refuse a launcher whose process changes inside its own argv read")
