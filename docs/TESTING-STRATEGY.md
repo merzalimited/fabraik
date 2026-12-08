@@ -229,8 +229,8 @@ rule under "8. Deliver" owns how a receipt is carried.
 No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
 per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four
 installations from synthetic predecessors, as [the install evidence](INSTALL-EVIDENCE.md#release-upgrades-from-real-tags)
-describes. Real release and adopter replay is separate operator evidence. Linux and macOS run all five dependency-free generated npm suites and two upgraded suites; the hook install runs
-no suite. The Herdr-enabled sample's full suite runs the "cap lock: " tests of
+describes. Real release and adopter replay is separate operator evidence. Linux runs all five dependency-free generated npm suites and two upgraded suites, and macOS runs the `both-greptile`
+suite only, naming each omission; the hook install runs no suite. The Herdr-enabled sample's full suite runs the "cap lock: " tests of
 `scripts/lib/coordinator.test.mjs` on Linux and macOS and reports each one's result, and that of the Codex off-Linux bind
 refusal, as a diagnostic; Windows, whose full suite uses a Herdr-off sample, runs the cap lock tests in the
 `installed_windows` step `Run the cap lock tests`. Windows runs one full
@@ -242,7 +242,7 @@ at a time, and so does the generated `test:scripts` command inside the Windows `
 witnesses and repeated-init refusal; the empty and existing-manual samples run the isolation proof. All samples validate the
 generated package command before any full-suite omission diagnostic. The `codex-only` sample selects Azure Boards
 and checks its generated mappings, command/manual copies, absent direct-route files and repeated-init refusal. On
-Windows it also runs exactly `Azure commands route native card identities without GitHub issue writes` from installed
+Windows and macOS it also runs exactly `Azure commands route native card identities without GitHub issue writes` from installed
 `scripts/lib/azure-workflow.test.mjs` after omitting its full child suite. This is native command composition with
 synthetic provider responses, not live Azure acceptance. It adds no application-suite run.
 For `npm run lint`, a changed Markdown file, a
@@ -268,8 +268,8 @@ its `Run the hook tests` step lists when the change reaches the hooks. That step
 child suite when that suite runs, with the same capability skips as anywhere else on Windows; a failure before
 that suite starts fails the job without their results. `scripts/lib/ci-gate.test.mjs` holds each of these files
 to exactly one of the two routes. Full child-suite behaviour with a runtime absent, in the
-empty-repository sample, or with Greptile enabled without dependencies is not exercised on Windows; Linux and macOS
-retain those contexts. A successful installed run covers only its observed Windows version, account and actual
+empty-repository sample, or with Greptile enabled without dependencies is not exercised on Windows; Linux
+retains those contexts. A successful installed run covers only its observed Windows version, account and actual
 symbolic-link capability. Every `installed_windows` run reaches its temporary files through an 8.3 short name; [Local CI operations](LOCAL-CI.md#windows-installed-run-requirements) says how the job sets that up and what the runner's volume must provide. The laptop guest's
 account/capability results and same-candidate comparison remain unverified
 until executed; source checks and another repository's results cannot establish them. Full canonical script-suite runs
@@ -282,6 +282,23 @@ checks the child archive needs (`child-dispatch-hook`, the tests that need the a
 `process.getuid` is absent). A skip never stands in for a script defect: where a checkout's `core.fileMode` is false,
 the update records the executable bit through git's
 index. The PowerShell cases in `scripts/lib/static-checks.test.mjs` run only on Windows, the one place PSScriptAnalyzer runs, so `installed_windows` runs that file and the static checks on every run, and the macOS `installed_factory` leg runs the static checks.
+
+### macOS installed coverage
+
+The macOS `installed_factory` leg runs one full child suite, `both-greptile`, because that profile installs a superset of
+every omitted profile's test files and no installed test runs only with a runtime absent, Herdr off, Greptile off or a
+non-GitHub tracker. Each omitted profile keeps its acceptance checks and emits `full child suite omitted on macOS`.
+
+| Omitted macOS repetition | What it uniquely observed | Surviving observer |
+|---|---|---|
+| Any of the six | darwin branches: `closeout-cleanup.test.mjs`, `workflow-contract.test.mjs`, `codex-hooks-windows.test.mjs`, `run-folder.test.mjs` | none lost; macOS `both-greptile` installs them and runs them under the same skip conditions |
+| Any of the six | Guarantee 1 guard and hook tests (`unsafe-git`, `prepush`, `precommit`, `settings-policy`, `verify-green`, `check-agents`, `handoff-check`, `test-output-filter`, `codex-hook-adapters`, `posix-shell`, `run-log`, `owner-menu`) | macOS `both-greptile` (both runtimes, Herdr on); Herdr-off sample routing cases run from their own fixtures in `owner-menu.test.mjs` |
+| `claude-only`, `codex-only` | skip predicates and import resolution with a runtime absent; tracker-specific board config under markdown and Azure | Linux full suites; macOS keeps repeated-init and manifest acceptance, the Markdown shared-path scan (all platforms) and the Azure proof |
+| `empty` | docs site `local`, read by the shared-path scan in `workflow-contract.test.mjs` | Linux full suite; macOS keeps the local-site file and manifest checks, review-pair usage, stock-row retirement and isolation |
+| `existing-manual` | full suite in a hostile checkout | Linux and Windows full suites; macOS keeps hostile lint, CRLF drift check and corrupt-settings refusal |
+| `upgrade-oldest-off`, `upgrade-predecessor-home` | upgraded tree's suite (Herdr off, a file subset of `both-greptile`) | Linux full suites; macOS keeps every update, receipt, settings and drift-refusal acceptance |
+| Honesty | silent omission | every omission emits `full child suite omitted on macOS`, pinned by `installed suite selection preserves required platform execution` in `scripts/lib/ci-gate.test.mjs` |
+| Cap lock and 929 | cap lock needs Herdr; 929 needs Codex | unchanged, in macOS `both-greptile` |
 
 Repository-specific choices are adopted from local measurement, not from external publication, and local evidence
 wins on conflict.
