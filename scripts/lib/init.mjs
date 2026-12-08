@@ -648,6 +648,12 @@ function packageNotice({ key, value, expected }, manifest, answers) {
   return `${PACKAGE_PATH}: your lint script is kept. The stop gate, the pre-push hook and the tests workflow run it. This install adds code files under ${codeFolders(manifest, answers).join(', ')}; if your lint reads them by rules that do not fit them it fails, so leave those folders out of what it reads.`;
 }
 
+const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
+const SETTINGS_MOVED_REFUSAL = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
+
+// Whether the settings file no longer holds what the summary showed: nothing on a fresh plan, `state.settingsText` on a held one.
+const settingsMoved = (target, state) => textAt(target, SETTINGS_PATH) !== state.settingsText;
+
 const OWN_FILE = 'kept, it is your own file.';
 const MANUAL_NOTICE = 'kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.';
 const WORKFLOW_NOTICE = 'kept, it is your own workflow. This command cannot tell whether it reports a check named test, which the deliver steps wait for on a ready pull request. Require test in a ruleset only after you have seen a check of exactly that name reported.';
@@ -677,7 +683,9 @@ export function renderInstall({ source, manifest, target, answers, board, state,
   const manual = plannedManual(read, target, answers);
   if (manual.changed) writes.push({ path: MANUAL, data: manual.text, prior: manual.prior });
   if (!state.manifestHeld) writes.push({ path: MANIFEST_PATH, data: `${JSON.stringify({ canonical: manifest.canonical, ...(release === undefined ? {} : { release }), entries: manifest.entries }, null, 2)}\n` });
-  if (absent(SETTINGS_PATH)) writes.push({ path: SETTINGS_PATH, data: starterSettings(answers) });
+  // The settings file must still be what the summary showed: absent on a fresh plan, the held bytes otherwise.
+  if (settingsMoved(target, state)) throw Object.assign(new Error(SETTINGS_MOVED_REFUSAL), { refused: true });
+  if (state.settingsText === undefined) writes.push({ path: SETTINGS_PATH, data: starterSettings(answers) });
   for (const path of CARRIED_PATHS) {
     if (absent(path)) writes.push({ path, data: read(path) });
   }
@@ -746,6 +754,11 @@ export async function applyInstall({ target, manifest, writes, state, env = proc
     if (value !== undefined) throw new Error(`${HOOKS_KEY} was set to "${value}" since the preflight, so it was not changed`);
     if (refusals.length > 0) throw new Error(`${HOOKS_KEY} could not be read again before it was set`);
   };
+  // What the owner confirmed: the settings this install writes, or else the held bytes.
+  const recheckSettings = () => {
+    const confirmed = writes.find(({ path }) => path === SETTINGS_PATH)?.data ?? state.settingsText;
+    if (capture(target, SETTINGS_PATH)?.data.toString('utf8') !== confirmed) throw new Error(SETTINGS_MOVED);
+  };
   let result;
   try {
     result = await activate({
@@ -755,6 +768,7 @@ export async function applyInstall({ target, manifest, writes, state, env = proc
       manifest: { entries: manifest.entries },
       plannedManifestBytes: writes.find(({ path }) => path === MANIFEST_PATH)?.data ?? state.manifestBytes,
       hooksPath: state.hooksPath === undefined ? recheckHooks : undefined,
+      recheck: recheckSettings,
       indexEntries,
       priorRows: indexRows(target, indexEntries.map(({ path }) => path), env),
       env,
@@ -1056,6 +1070,11 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
       log(SETTINGS_DECLINED);
       return 1;
     }
+  }
+
+  if (settingsMoved(target, state)) {
+    log(SETTINGS_MOVED_REFUSAL);
+    return 1;
   }
 
   const { owner, ownerType, repository } = answers.board;

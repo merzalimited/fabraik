@@ -2302,15 +2302,59 @@ test('init verifies the board before it writes anything: a board that fails the 
   assert.deepEqual(verifyManifest(accepted.target), []);
 });
 
+// Plants `'not json'` in the settings file right after the activation's settings recheck has read it, which is the
+// first read of that file once this run has set core.hooksPath (`afterHooks` runs on that call). It is a one-shot
+// wrapper over fs.readFileSync, so the manifest check that follows reads the planted bytes.
+/** @param {(nativeSpawn: typeof childProcess.spawnSync, options: import('node:child_process').SpawnSyncOptionsWithStringEncoding) => void} [afterHooks] */
+function plantSettingsAfterRecheck(t, fx, afterHooks) {
+  const nativeSpawn = childProcess.spawnSync;
+  const nativeRead = fs.readFileSync;
+  let armed = false;
+  let planted = false;
+  const processes = t.mock.method(childProcess, 'spawnSync', (file, args, options) => {
+    const result = nativeSpawn(file, args, options);
+    if (!armed && file === 'git' && Array.isArray(args) && args[2] === 'config' && args.slice(-2).join(' ') === 'core.hooksPath .githooks' && result.status === 0) {
+      armed = true;
+      afterHooks?.(nativeSpawn, options);
+    }
+    return result;
+  });
+  const reads = t.mock.method(fs, 'readFileSync', (path, ...rest) => {
+    const result = nativeRead(path, ...rest);
+    if (armed && !planted && String(path) === join(fx.target, SETTINGS)) {
+      planted = true;
+      writeFileSync(join(fx.target, SETTINGS), 'not json');
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  return {
+    armed: () => armed,
+    planted: () => planted,
+    restore() {
+      processes.mock.restore();
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    },
+  };
+}
+
 test('a final manifest check that cannot run restores the prior tree and hooks setting, exit 1, where the board already existed', async (t) => {
   const answers = answersFor();
   const fx = fixture(t);
   const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
-  // The settings file appears while the command waits for GitHub, and it cannot be read as settings.
-  const run = await command(fx, answers, [() => {
-    write(fx.target, SETTINGS, 'not json');
-    return projectReply(BOARD.project);
-  }]);
+  // The settings file cannot be read as settings by the final manifest check. The plant comes after the settings
+  // binding because S6 refuses an earlier change. The file is a held one, so that the plant replaces a file this run
+  // did not publish and the rollback restores the rest.
+  write(fx.target, SETTINGS, heldSettings());
+  const plant = plantSettingsAfterRecheck(t, fx);
+  let run;
+  try {
+    run = await command(fx, answers, [projectReply(BOARD.project)]);
+  } finally {
+    plant.restore();
+  }
+  assert.ok(plant.planted(), 'the plant must follow the settings recheck');
 
   assert.equal(run.code, 1, run.lines.join('\n'));
   assert.equal(creations(run.calls).length, 0);
@@ -2326,28 +2370,18 @@ test('a rollback keeps an index row or hooks path changed after this run wrote i
     const answers = answersFor();
     const fx = fixture(child);
     const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
-    const nativeSpawn = childProcess.spawnSync;
     let fired = false;
-    const processes = child.mock.method(childProcess, 'spawnSync', (file, args, options) => {
-      const result = nativeSpawn(file, args, options);
-      if (!fired && file === 'git' && Array.isArray(args) && args[2] === 'config' && args.slice(-2).join(' ') === 'core.hooksPath .githooks' && result.status === 0) {
-        fired = true;
-        const other = nativeSpawn('git', ['-C', fx.target, 'config', '--local', 'core.hooksPath', 'other'], options);
-        assert.equal(other.status, 0, other.stderr);
-      }
-      return result;
+    // The plant comes after the settings binding because S6 refuses an earlier change.
+    const plant = plantSettingsAfterRecheck(child, fx, (nativeSpawn, options) => {
+      fired = true;
+      const other = nativeSpawn('git', ['-C', fx.target, 'config', '--local', 'core.hooksPath', 'other'], options);
+      assert.equal(other.status, 0, other.stderr);
     });
-    syncBuiltinESMExports();
     let run;
     try {
-      // The 'not json' settings plant of the final manifest check test above, so the check after the hooks write fails.
-      run = await command(fx, answers, [() => {
-        write(fx.target, SETTINGS, 'not json');
-        return projectReply(BOARD.project);
-      }]);
+      run = await command(fx, answers, [projectReply(BOARD.project)]);
     } finally {
-      processes.mock.restore();
-      syncBuiltinESMExports();
+      plant.restore();
     }
     const output = run.lines.join('\n');
     assert.ok(fired, 'the wrapper must set core.hooksPath to other right after this run set it');
