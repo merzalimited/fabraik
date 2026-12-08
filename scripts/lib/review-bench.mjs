@@ -1,18 +1,21 @@
 // review-bench.mjs: the review-pair benchmark's manifest schema and case sealing.
 //
-// A sealed case is a fresh two-commit repository, outside any checkout, holding the case's frozen base and head trees
-// with a configuration's review files overlaid, so a review run in it can reach nothing later than the head. The
-// repository's history is never copied: each tree is rebuilt entry by entry from the source's objects. A run drives the
-// configuration's own review-pair runner in that repository and collects its outputs into a reserved result folder.
+// A sealed case is a fresh repository, outside any checkout, whose job worktree `job/<n>` holds the case's frozen base and
+// head trees with a configuration's review files overlaid, so a review run in it can reach nothing later than the head.
+// Beside it sits the integration root, a parentless commit holding the configuration's scripts and hook, so the
+// production direct-exec preflight finds a registered job checkout. The repository's history is never copied: each tree
+// is rebuilt entry by entry from the source's objects. A run drives the configuration's own review-pair runner in the job
+// worktree and collects its outputs into a reserved result folder.
 // Scoring reads those folders and the owner's blind adjudications, names every unavailable metric with its cause and
 // never reports it as zero, decides the target, and prints a public summary that holds no case content.
 // Removal condition: retire with scripts/review-bench.mjs and the benchmark record.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
+import { parseReviewVerdict } from './review-pair.mjs';
 
 export const DEFAULT_CONFIGURATION_PATHS = [
   'AGENTS.md',
@@ -28,6 +31,11 @@ export const DEFAULT_CONFIGURATION_PATHS = [
 
 // A non-bare `claude -p` runs a project's hooks unprompted, and hooks are not what the benchmark measures.
 const REMOVED_PATHS = ['.claude/settings.json', '.claude/settings.local.json', '.codex/config.toml', '.mcp.json'];
+
+// The hook files the direct-exec preflight compares between the integration root, the job worktree and the root's commit,
+// and the configuration paths the root carries so the hook runs the configuration's own modules, as in production.
+const HOOK_FILES = ['.codex/hooks.json', '.codex/hooks/check-builder-handoff.mjs', 'scripts/lib/codex-hook-adapters.mjs'];
+const INTEGRATION_ROOTS = ['scripts', '.agents/upstream', '.codex/hooks.json', '.codex/hooks'];
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const NEUTRAL_DATE = '2000-01-01T00:00:00Z';
@@ -167,6 +175,12 @@ function git(cwd, args, { input = undefined, env = {} } = {}) {
   return execFileSync('git', args, { cwd, input, env: neutralEnv(env), maxBuffer: 1 << 30, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
+const WRITER = 'claude';
+const RUN_RECORD = 'run.json';
+const RUNNER_LOG = 'runner.log';
+const ROOT_NAME = 'root';
+const CHECKOUT_NAME = 'job';
+
 const covers = (path, root) => path === root || path.startsWith(`${root}/`);
 
 // Lists a commit's files, optionally under `paths`, refusing any gitlink: a submodule's content is not the case's.
@@ -235,8 +249,9 @@ function commitTree(folder, message) {
 }
 
 /**
- * Seals one case into a fresh two-commit repository under ~/.cache and returns its path. Refuses a card, diff or tree
- * that could leak the case's later history or the corpus, naming the cause.
+ * Seals one case under ~/.cache into a folder holding the integration root and the job worktree, and returns the folder
+ * (the caller removes it) and the job worktree. Refuses a card, diff or tree that could leak the case's later history or
+ * the corpus, naming the cause.
  */
 export function sealCase({ source, base, head, configurationSource, configurationCommit, configurationPaths, patch = undefined, card, leakMarkers, corpus, position }) {
   for (const [name, commit] of [['base', base], ['head', head], ['configurationCommit', configurationCommit]]) requireCommit(commit, name);
@@ -253,10 +268,17 @@ export function sealCase({ source, base, head, configurationSource, configuratio
   const trees = { base: listTree(source, base), head: listTree(source, head) };
   const touched = touchedPaths(source, base, head);
   refuseRemovedPaths(touched);
-  const configurationTree = patch ? patchedConfigurationEntries({ configurationSource, configurationCommit, configurationPaths, patch }) : listTree(configurationSource, configurationCommit, configurationPaths);
+  const overlaid = [...configurationPaths, ...HOOK_FILES];
+  const roots = [...overlaid, ...INTEGRATION_ROOTS];
+  const configurationEntries = patch ? patchedConfigurationEntries({ configurationSource, configurationCommit, configurationPaths, patch }, roots) : listTree(configurationSource, configurationCommit, roots);
+  const within = (entries, paths) => entries.filter((entry) => paths.some((root) => covers(entry.path, root)));
+  const configurationTree = within(configurationEntries, overlaid);
 
   const blobs = new Map();
-  const sealedTrees = Object.fromEntries(Object.entries(trees).map(([side, tree]) => [side, overlay(tree, configurationTree, configurationPaths, touched)]));
+  const sealedTrees = Object.fromEntries(Object.entries(trees).map(([side, tree]) => [side, overlay(tree, configurationTree, overlaid, touched)]));
+  // The root carries the head's own bytes at the files the preflight compares with the job worktree.
+  const fromHead = sealedTrees.head.filter((entry) => HOOK_FILES.includes(entry.path) || covers(entry.path, '.codex/agents'));
+  sealedTrees.integration = [...within(configurationEntries, INTEGRATION_ROOTS).filter((entry) => !fromHead.some((own) => own.path === entry.path)), ...fromHead];
   for (const [side, entries] of Object.entries(sealedTrees)) {
     for (const { sha, path, source: repository, content: patched } of entries) {
       if (!blobs.has(sha)) {
@@ -270,19 +292,29 @@ export function sealCase({ source, base, head, configurationSource, configuratio
   const cache = join(homedir(), '.cache');
   mkdirSync(cache, { recursive: true });
   const folder = mkdtempSync(join(cache, 'review-bench-seal-'));
+  const root = join(folder, ROOT_NAME);
+  const checkout = join(folder, CHECKOUT_NAME);
   try {
-    git(folder, ['init', '-q', '-b', `job/${position}`]);
-    writeFileSync(join(folder, '.git', 'info', 'attributes'), '* -text -ident\n');
-    writeTree(folder, sealedTrees.base, blobs);
-    const sealedBase = commitTree(folder, 'case base');
-    writeTree(folder, sealedTrees.head, blobs);
-    commitTree(folder, 'case head');
-    git(folder, ['update-ref', 'refs/remotes/origin/main', sealedBase]);
+    mkdirSync(root);
+    git(root, ['init', '-q', '-b', `job/${position}`]);
+    writeFileSync(join(root, '.git', 'info', 'attributes'), '* -text -ident\n');
+    writeTree(root, sealedTrees.base, blobs);
+    const sealedBase = commitTree(root, 'case base');
+    writeTree(root, sealedTrees.head, blobs);
+    commitTree(root, 'case head');
+    git(root, ['update-ref', 'refs/remotes/origin/main', sealedBase]);
+    // The integration root is a parentless commit the root itself stays detached at; the job branch moves to its worktree.
+    git(root, ['checkout', '-q', '--orphan', 'integration']);
+    writeTree(root, sealedTrees.integration, blobs);
+    commitTree(root, 'integration root');
+    git(root, ['checkout', '-q', '--detach']);
+    git(root, ['branch', '-q', '-D', 'integration']);
+    git(root, ['worktree', 'add', '-q', checkout, `job/${position}`]);
   } catch (error) {
     rmSync(folder, { recursive: true, force: true });
     throw error;
   }
-  return folder;
+  return { folder, checkout };
 }
 
 // Check and run
@@ -312,7 +344,7 @@ export function checkCorpus({ corpus }) {
   for (const configuration of manifest.configurations) {
     for (const entry of manifest.cases) {
       try {
-        rmSync(sealCase(sealingOptions(manifest, configuration, entry, corpus)), { recursive: true, force: true });
+        rmSync(sealCase(sealingOptions(manifest, configuration, entry, corpus)).folder, { recursive: true, force: true });
       } catch (error) {
         refusals.push({ caseId: entry.id, configurationId: configuration.id, message: error instanceof Error ? error.message : String(error) });
       }
@@ -322,10 +354,10 @@ export function checkCorpus({ corpus }) {
 }
 
 /**
- * Names what a seat's recorded output shows about the case: `contaminated: <kind>` for a leak marker, the corpus path or
- * the source path; `leak-check unavailable: <cause>` for a file that cannot be read; otherwise null.
+ * Names what a seat's recorded output shows about the case: `contaminated: <kind>` for a leak marker, the corpus path,
+ * the source path or a read of the integration root's scripts; `leak-check unavailable: <cause>` for a file that cannot be read; otherwise null.
  */
-export function scanTranscripts({ files, leakMarkers, corpus, source }) {
+export function scanTranscripts({ files, leakMarkers, corpus, source, integrationRoot = undefined }) {
   const unreadable = [];
   /** @type {string | null} */
   let kind = null;
@@ -340,19 +372,20 @@ export function scanTranscripts({ files, leakMarkers, corpus, source }) {
     if (kind === null && leakMarkers.some((marker) => text.includes(marker))) kind = 'leak marker';
     else if (kind === null && text.includes(corpus)) kind = 'corpus path';
     else if (kind === null && text.includes(source)) kind = 'source path';
+    else if (kind === null && integrationRoot !== undefined && text.includes(`${integrationRoot}/scripts/`)) kind = 'integration checkout read';
   }
   if (kind !== null) return `contaminated: ${kind}`;
   return unreadable.length > 0 ? `leak-check unavailable: cannot read ${unreadable.join('; ')}` : null;
 }
 
-// The configuration tree: the configuration's review files, `scripts/` and the vendored libraries under
-// `.agents/upstream`, read from the configuration source, with the candidate patch applied to this copy only. A patch
+// The configuration tree: the configuration's review files, `scripts/`, the vendored libraries under
+// `.agents/upstream` and the Codex hook, read from the configuration source, with the candidate patch applied to this copy only. A patch
 // is refused, naming the patch file, unless it touches only the configuration paths and `scripts/` and applies cleanly.
 // It is applied in a repository of its own, since git skips paths outside an enclosing repository's index, and checked
 // before it is applied.
 function extractConfiguration({ configurationSource, configurationCommit, configurationPaths, patch }, folder) {
   // The configuration runner loads vendored libraries from `.agents/upstream`, so they are extracted beside it.
-  for (const { mode, sha, path } of listTree(configurationSource, configurationCommit, [...configurationPaths, 'scripts', '.agents/upstream'])) {
+  for (const { mode, sha, path } of listTree(configurationSource, configurationCommit, [...configurationPaths, ...INTEGRATION_ROOTS])) {
     const full = join(folder, path);
     mkdirSync(dirname(full), { recursive: true });
     const content = git(configurationSource, ['cat-file', 'blob', sha]);
@@ -399,8 +432,8 @@ function applyPatch(patch, folder, allowed) {
   rmSync(join(folder, '.git'), { recursive: true, force: true });
 }
 
-// The configuration paths as the patched tree holds them, shaped as tree entries that carry their own content.
-function patchedConfigurationEntries(options) {
+// The `roots` paths as the patched tree holds them, shaped as tree entries that carry their own content.
+function patchedConfigurationEntries(options, roots) {
   const cache = join(homedir(), '.cache');
   mkdirSync(cache, { recursive: true });
   const folder = mkdtempSync(join(cache, 'review-bench-patch-'));
@@ -409,7 +442,7 @@ function patchedConfigurationEntries(options) {
     const entries = [];
     for (const path of readdirSync(folder, { recursive: true }).map(String)) {
       const stat = lstatSync(join(folder, path));
-      if (stat.isDirectory() || !options.configurationPaths.some((root) => covers(path, root))) continue;
+      if (stat.isDirectory() || !roots.some((root) => covers(path, root))) continue;
       const link = stat.isSymbolicLink();
       const content = link ? Buffer.from(readlinkSync(join(folder, path))) : readFileSync(join(folder, path));
       const sha = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
@@ -458,13 +491,17 @@ function findTranscript(id) {
   return folder === undefined ? null : join(projects, folder, `${id}.jsonl`);
 }
 
-// The run's leak flag from every file in its result folder: a leak marker, the corpus path or the source path, or a
-// Claude session whose transcript was not collected. Scoring recomputes it from the same folder.
+// The run's leak flag from every file the seats left in its result folder: a leak marker, the corpus path, the source path,
+// the integration root's scripts, or a Claude session whose transcript was not collected. The run's own record names the
+// root and the runner's log is not a seat output, so neither is scanned. Scoring recomputes it from the same folder.
 function leakFlag({ resultFolder, entry, corpus }) {
   const attempt = join(resultFolder, 'attempt');
   if (!existsSync(attempt)) return 'leak-check unavailable: the run left no attempt folder';
-  const files = readdirSync(resultFolder, { recursive: true }).map((name) => join(resultFolder, String(name))).filter((file) => statSync(file).isFile());
-  const flag = scanTranscripts({ files, leakMarkers: entry.leakMarkers, corpus, source: entry.source });
+  const files = readdirSync(resultFolder, { recursive: true }).map(String).filter((name) => name !== RUN_RECORD && name !== RUNNER_LOG)
+    .map((name) => join(resultFolder, name)).filter((file) => statSync(file).isFile());
+  const recorded = readJsonFile(join(resultFolder, RUN_RECORD), '');
+  const integrationRoot = recorded.cause === null && isText(recorded.value?.integrationRoot) ? recorded.value.integrationRoot : undefined;
+  const flag = scanTranscripts({ files, leakMarkers: entry.leakMarkers, corpus, source: entry.source, integrationRoot });
   const missing = sessionIds(attempt).filter((id) => !existsSync(join(resultFolder, `${id}.jsonl`)));
   if (flag !== null || missing.length === 0) return flag;
   return `leak-check unavailable: no transcript found for session ${missing.join(', ')}`;
@@ -484,12 +521,12 @@ function collect({ sealed, position, resultFolder, entry, corpus }) {
 
 // Codex loads a project's seats only in a repository its configuration trusts by exact path, and every sealed repository
 // is new. The runner gets a private Codex home: links to every real entry but config.toml, whose bytes are copied with the
-// sealed repository added as trusted, so the owner's own configuration is never changed. Session folders and SQLite
+// integration root added as trusted, so the owner's own configuration is never changed. Session folders and SQLite
 // files stay private: the runner's native verification refuses a linked session folder and reads the run's own records,
 // and no benchmark thread or memory reaches the owner's Codex history.
 const isPrivateEntry = (name) => ['config.toml', 'sessions', 'archived_sessions'].includes(name) || name.endsWith('.sqlite') || name.includes('.sqlite-');
 
-function makeCodexHome(home, sealed) {
+function makeCodexHome(home, root) {
   const real = process.env.CODEX_HOME ?? join(homedir(), '.codex');
   mkdirSync(home);
   for (const name of existsSync(real) ? readdirSync(real) : []) {
@@ -498,12 +535,36 @@ function makeCodexHome(home, sealed) {
   const file = join(real, 'config.toml');
   let config = existsSync(file) ? readFileSync(file, 'utf8') : '';
   if (config !== '' && !config.endsWith('\n')) config += '\n';
-  const trusted = `${config}[projects.${JSON.stringify(sealed)}]\ntrust_level = "trusted"\n`;
+  const trusted = `${config}[projects.${JSON.stringify(root)}]\ntrust_level = "trusted"\n`;
   writeFileSync(join(home, 'config.toml'), trusted, { mode: 0o600 });
 }
 
-/** Runs one case under one configuration in its own sealed repository and collects the outputs into a reserved folder. */
-export async function runCase({ corpus, configuration: configurationId, case: caseId, pass, spawn }) {
+// The runner's hook runs from the integration root, and Codex runs a project hook only once its hash is trusted. The
+// root's own handoff hook is the one entry trusted, in the private home only; the root's bytes must be the configuration's.
+async function trustHandoffHook({ listHooks, home, root, checkout, env, configurationTree }) {
+  for (const path of HOOK_FILES) {
+    if (!readFileSync(join(root, path)).equals(readFileSync(join(configurationTree, path)))) throw new Error(`run refused: the integration root's ${path} differs from the configuration's`);
+  }
+  let listed;
+  try {
+    ({ data: listed } = await listHooks({ file: 'codex', prefix: [] }, [], { cwd: checkout, env }));
+  } catch (error) {
+    throw new Error(`run refused: the Codex hook listing failed: ${error instanceof Error ? error.message : error}`);
+  }
+  const source = join(root, '.codex', 'hooks.json');
+  const matches = (Array.isArray(listed) ? listed.flatMap((entry) => entry?.hooks ?? []) : []).filter((hook) => hook?.sourcePath === source && hook.eventName === 'preToolUse' && hook.matcher == null
+    && typeof hook.command === 'string' && hook.command.includes('/.codex/hooks/check-builder-handoff.mjs'));
+  if (matches.length !== 1 || !isText(matches[0].key) || !isText(matches[0].currentHash)) {
+    throw new Error(`run refused: the Codex hook listing holds ${matches.length} handoff hooks sourced at ${source}, not exactly one with a key and hash to trust`);
+  }
+  appendFileSync(join(home, 'config.toml'), `[hooks.state.${JSON.stringify(matches[0].key)}]\ntrusted_hash = ${JSON.stringify(matches[0].currentHash)}\n`);
+}
+
+/**
+ * Runs one case under one configuration in its own sealed repository and collects the outputs into a reserved folder.
+ * `spawn` runs the runner and resolves `{ status, stdout }`; `listHooks` is the Codex hook listing of the runner's module.
+ */
+export async function runCase({ corpus, configuration: configurationId, case: caseId, pass, spawn, listHooks }) {
   const manifest = readManifest(corpus);
   const configuration = manifest.configurations.find((candidate) => candidate.id === configurationId);
   if (!configuration) throw new Error(`run refused: no configuration "${configurationId}" in the manifest`);
@@ -520,26 +581,36 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
     const configurationTree = join(work, 'configuration');
     extractConfiguration(options, configurationTree);
     sealed = sealCase(options);
+    const { folder, checkout } = sealed;
+    const root = join(folder, ROOT_NAME);
     const card = join(work, 'card.md');
     const plan = join(work, 'plan.md');
     cpSync(options.card, card);
     writeFileSync(plan, 'Benchmark plan stub: review the change as the card describes it.\n');
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isHerdrVariable(name)));
     const codexHome = join(work, 'codex-home');
-    makeCodexHome(codexHome, sealed);
+    makeCodexHome(codexHome, root);
     env.CODEX_HOME = codexHome;
-    const args = [join(configurationTree, 'scripts', 'review-pair.mjs'), '--issue', String(options.position), '--attempt', 'bench', '--plan', plan, '--pending', 'none', '--settled', 'none', '--card', card];
-    const { status } = await spawn(process.execPath, args, { cwd: sealed, env });
-    return { resultFolder, exitStatus: status, flag: collect({ sealed, position: options.position, resultFolder, entry, corpus }) };
+    await trustHandoffHook({ listHooks, home: codexHome, root, checkout, env, configurationTree });
+    const args = [join(configurationTree, 'scripts', 'review-pair.mjs'), '--issue', String(options.position), '--attempt', 'bench', '--plan', plan, '--pending', 'none', '--settled', 'none', '--card', card, '--writer', WRITER];
+    const started = new Date();
+    const { status, stdout } = await spawn(process.execPath, args, { cwd: checkout, env });
+    const exited = new Date();
+    writeFileSync(join(resultFolder, RUNNER_LOG), stdout);
+    const patchSha256 = options.patch ? createHash('sha256').update(readFileSync(options.patch)).digest('hex') : null;
+    writeFileSync(join(resultFolder, RUN_RECORD), `${JSON.stringify({
+      schema: 1, writer: WRITER, configuration: configurationId, commit: configuration.commit, patch: configuration.patch ?? null, patchSha256,
+      case: caseId, pass, integrationRoot: root, startedAt: started.toISOString(), exitedAt: exited.toISOString(), elapsedMs: exited.getTime() - started.getTime(), runnerExit: status,
+    }, null, 2)}\n`);
+    return { resultFolder, exitStatus: status, flag: collect({ sealed: checkout, position: options.position, resultFolder, entry, corpus }) };
   } catch (error) {
     if (readdirSync(resultFolder).length === 0) rmSync(resultFolder, { recursive: true, force: true });
     throw error;
   } finally {
     rmSync(work, { recursive: true, force: true });
-    if (sealed) rmSync(sealed, { recursive: true, force: true });
+    if (sealed) rmSync(sealed.folder, { recursive: true, force: true });
   }
 }
-
 // Scoring
 
 const SEATS = ['primary', 'supplemental'];
@@ -592,26 +663,17 @@ function readJsonFile(file, label) {
   }
 }
 
-function readFindings(folder, label) {
+// The findings of a valid seat's review.md, as the production parser reads it; a refusal names its cause.
+function readVerdict(folder, label) {
   let text;
   try {
     text = readFileSync(join(folder, 'review.md'), 'utf8');
   } catch {
     return unavailable(`${label} review.md is missing or unreadable`);
   }
-  // The reviewer charters' contract: a JSON object, a fence optional, then the line `review delivered in full`.
-  const block = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/gi)].at(-1)?.[1] ?? text.trim().replace(/\n?review delivered in full$/, '');
-  let review;
-  try {
-    review = JSON.parse(block);
-  } catch {
-    return unavailable(`${label} review.md holds no parseable review JSON`);
-  }
-  const findings = review?.findings;
-  if (!Array.isArray(findings) || findings.some((one) => !isRecord(one) || !isText(one.file) || !isText(one.summary) || !(Number.isInteger(one.line) || isText(one.line)))) {
-    return unavailable(`${label} review.md holds no valid findings list`);
-  }
-  return ok(findings.map(({ file, line, summary }) => ({ file, line, summary })));
+  const { cause, verdict } = parseReviewVerdict(text);
+  if (verdict === null) return unavailable(`${label} review.md invalid: ${cause}`);
+  return ok(verdict.findings.map(({ file, line, summary }) => ({ file, line, summary })));
 }
 
 function readTimes(folder, label) {
@@ -667,11 +729,20 @@ function readTokens(folder, label) {
   return turns > 0 ? ok(total) : unavailable(`${label} events.jsonl holds no turn.completed usage`);
 }
 
-// One seat's readings of a run; `judge` returns the adjudicated verdict for a finding, or null while it has none.
+// One seat's readings of a run; `judge` returns the adjudicated verdict for a finding, or null while it has none. A seat
+// whose outcome.json is missing or does not record `valid: true` is invalid, and every reading of it names that cause.
 function readSeat(folder, label, judge) {
-  const findings = readFindings(folder, label);
-  const rulings = mapReading(findings, (list) => list.map(judge).filter((ruling) => ruling !== null));
-  return { rulings, times: readTimes(folder, label), tokens: readTokens(folder, label) };
+  const outcome = readJsonFile(join(folder, 'outcome.json'), label);
+  /** @type {string | null} */
+  let invalid = null;
+  if (outcome.cause !== null) invalid = 'outcome.json is missing, unreadable or not JSON';
+  else if (outcome.value?.valid !== true) invalid = isText(outcome.value?.cause) ? outcome.value.cause : 'outcome.json does not record valid: true';
+  if (invalid !== null) {
+    const reading = unavailable(`${label} invalid: ${invalid}`);
+    return { label, outcome, invalid, rulings: reading, times: reading, tokens: reading };
+  }
+  const rulings = mapReading(readVerdict(folder, label), (list) => list.map(judge).filter((ruling) => ruling !== null));
+  return { label, outcome, invalid, rulings, times: readTimes(folder, label), tokens: readTokens(folder, label) };
 }
 
 const catchesOf = (run) => bothSeats(run, ({ rulings }) => mapReading(rulings, (list) => new Set(list.filter((ruling) => ruling.verdict !== FALSE_POSITIVE).map((ruling) => ruling.verdict))));
@@ -709,6 +780,46 @@ function splitMetrics({ scope, runs, blocked }) {
     falsePositives: { perPairReview: everyRun(falsePositivesOf, mean), perControl: over(control, 'no control runs', falsePositivesOf, mean) },
     wallTimeMs: { primary: seatWall('primary'), supplemental: seatWall('supplemental'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.times), (times) => Math.max(...times.map((time) => time.exit)) - Math.min(...times.map((time) => time.launch))), median) },
     tokens: { primary: seatTokens('primary'), supplemental: seatTokens('supplemental'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.tokens), sum), sum) },
+  };
+}
+
+// The run's own record: its writer and wall time.
+function readRunRecord(folder, label) {
+  const record = readJsonFile(join(folder, RUN_RECORD), label);
+  if (record.cause !== null) return record;
+  const { writer, elapsedMs } = record.value ?? {};
+  return isText(writer) && Number.isFinite(elapsedMs) && elapsedMs >= 0 ? ok({ writer, elapsedMs }) : unavailable(`${label} ${RUN_RECORD} holds no writer and elapsedMs`);
+}
+
+const runtimeOf = ({ label, outcome }, withTransport) => {
+  if (outcome.cause !== null) return outcome;
+  const { runtime, transport } = outcome.value ?? {};
+  if (!isText(runtime)) return unavailable(`${label} outcome.json holds no runtime`);
+  return ok(withTransport && isText(transport) ? `${runtime}/${transport}` : runtime);
+};
+
+// What the included runs record of how they ran: writers, the writer and runtime of each pairing, the invalid attempts,
+// the cases without a usable run, and the wall time the runs took. A reading no run can give is `unavailable: <cause>`.
+function runsMetrics({ runs, cases }) {
+  const over = (read, finish) => leaf({ blocked: null, runs, none: 'no included runs', read, finish });
+  const distinct = (values) => [...new Set(values)].sort();
+  const direction = (run) => {
+    const kinds = [runtimeOf(run.seats.primary, true), runtimeOf(run.seats.supplemental, false)];
+    const unreadable = kinds.find((reading) => reading.cause !== null);
+    if (unreadable !== undefined) return unreadable;
+    const [primary, supplemental] = kinds.map(({ value }) => value);
+    return mapReading(run.record, ({ writer }) => `writer ${writer}: primary ${primary}, supplemental ${supplemental}`);
+  };
+  const invalid = runs.flatMap(({ entry, pass, seats }) => SEATS.filter((seat) => seats[seat].invalid !== null).map((seat) => ({ caseId: entry.id, pass, seat, cause: seats[seat].invalid })));
+  return {
+    writers: over((run) => mapReading(run.record, ({ writer }) => writer), distinct),
+    directions: over(direction, distinct),
+    invalidAttempts: { count: invalid.length, causes: invalid },
+    unresolvedCases: cases.filter((entry) => {
+      const own = runs.filter((run) => run.entry.id === entry.id);
+      return own.length === 0 || own.some((run) => SEATS.some((seat) => run.seats[seat].invalid !== null));
+    }).map((entry) => entry.id),
+    elapsedMs: over((run) => mapReading(run.record, ({ elapsedMs }) => elapsedMs), sum),
   };
 }
 
@@ -751,7 +862,7 @@ export function scoreCorpus({ corpus, configuration }) {
         continue;
       }
       const seats = Object.fromEntries(SEATS.map((seat) => [seat, readSeat(join(resultFolder, 'attempt', seat), `case ${entry.id} pass ${pass} ${seat}`, judgeFor(entry))]));
-      runs.push({ entry, pass, seats });
+      runs.push({ entry, pass, seats, record: readRunRecord(resultFolder, `case ${entry.id} pass ${pass}`) });
     }
     if (flags.length === passes.length) {
       blockedCases.set(entry.id, passes.length === 0 ? `case ${entry.id} has no runs` : `every run of case ${entry.id} is excluded (${[...new Set(flags)].join(', ')})`);
@@ -779,7 +890,7 @@ export function scoreCorpus({ corpus, configuration }) {
   const cleanIds = new Set(manifest.cases.filter(isClean).map((entry) => entry.id));
   const clean = splitMetrics({ scope: 'the non-mixed cases', runs: runs.filter((run) => cleanIds.has(run.entry.id)), blocked: [...blockedCases].find(([id]) => cleanIds.has(id))?.[1] ?? null });
   const pooled = splitMetrics({ scope: 'all splits', runs, blocked: [...blockedCases.values()][0] ?? null });
-  return { sheet, metrics: { excluded, tuning, holdout, clean, mixedCases: manifest.cases.length - cleanIds.size, overall: { falsePositives: pooled.falsePositives } } };
+  return { sheet, metrics: { excluded, tuning, holdout, clean, mixedCases: manifest.cases.length - cleanIds.size, overall: { falsePositives: pooled.falsePositives }, runs: runsMetrics({ runs, cases: manifest.cases }) } };
 }
 
 const figure = (value) => (typeof value === 'string' || Number.isInteger(value) ? String(value) : value.toFixed(3));
@@ -799,6 +910,20 @@ export function decideTarget({ target, metrics }) {
   if (perPairReview > target.maxFalsePositivesPerPair) gaps.push(`maxFalsePositivesPerPair: ${figure(perPairReview)} exceeds ${target.maxFalsePositivesPerPair}`);
   if (perControl > target.maxFalsePositivesPerControl) gaps.push(`maxFalsePositivesPerControl: ${figure(perControl)} exceeds ${target.maxFalsePositivesPerControl}`);
   return { outcome: gaps.length === 0 ? 'met' : 'gaps', gaps };
+}
+
+const listText = (value) => (typeof value === 'string' ? value : value.join('; '));
+
+function runsLines({ writers, directions, invalidAttempts, unresolvedCases, elapsedMs }) {
+  return [
+    'runs',
+    `  writers: ${listText(writers)}`,
+    `  directions: ${listText(directions)}`,
+    `  invalid attempts: ${invalidAttempts.count}`,
+    ...invalidAttempts.causes.map(({ caseId, pass, seat, cause }) => `    ${caseId} pass ${pass} ${seat}: ${cause}`),
+    `  unresolved cases: ${unresolvedCases.length > 0 ? unresolvedCases.join(', ') : 'none'}`,
+    `  elapsed ms: ${figure(elapsedMs)}`,
+  ];
 }
 
 const recallText = (recall) => (typeof recall === 'string' ? recall : `${recall.caught}/${recall.total} (${figure(recall.value)}), missed ${recall.missed.length > 0 ? recall.missed.join(', ') : 'none'}`);
@@ -833,6 +958,7 @@ export function publicSummary({ corpus, configuration }) {
     'all runs',
     `  false positives: ${figure(metrics.overall.falsePositives.perPairReview)} per pair review, ${figure(metrics.overall.falsePositives.perControl)} per control review`,
     ...(metrics.excluded.length > 0 ? ['excluded runs:', ...metrics.excluded.map(({ caseId, pass, flag }) => `  ${caseId} pass ${pass}: ${flag.split(': ')[0]}`)] : []),
+    ...runsLines(metrics.runs),
     `target: ${decision.outcome}`,
     ...decision.gaps.map((gap) => `  ${gap}`),
     '',

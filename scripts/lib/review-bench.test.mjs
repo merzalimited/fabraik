@@ -9,12 +9,14 @@
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseManifest, sealCase } from './review-bench.mjs';
+import { prepareDirectExec } from './review-pair.mjs';
 import * as benchModule from './review-bench.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -31,6 +33,12 @@ const GIT_ENV = {
   GIT_COMMITTER_NAME: 'Fixture',
   GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
 };
+
+// The hook command and the seat charter as the production direct-exec preflight reads them, written out as literals.
+const HANDOFF_COMMAND = 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.codex/hooks/check-builder-handoff.mjs"';
+const HOOKS_JSON = `${JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: HANDOFF_COMMAND, onFailure: 'block' }] }] } })}\n`;
+const REVIEWER_CHARTER = 'name = "reviewer"\nsandbox_mode = "read-only"\ndeveloper_instructions = "Review the change."\nmodel = "test-model"\nmodel_reasoning_effort = "high"\n';
+const SEAT_PATHS = [...CONFIG_PATHS, '.codex/agents/reviewer.toml'];
 
 function git(cwd, ...args) {
   const result = spawnSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' });
@@ -86,6 +94,11 @@ function buildFixture(scratch, extraHead = () => {}) {
   gitOk(configurationRepo, 'init', '-q', '-b', 'main');
   write(configurationRepo, 'AGENTS.md', 'CONFIGURATION agents\n');
   write(configurationRepo, 'docs/CODING-STANDARDS.md', 'CONFIGURATION standards\n');
+  write(configurationRepo, '.codex/agents/reviewer.toml', REVIEWER_CHARTER);
+  write(configurationRepo, '.codex/hooks.json', HOOKS_JSON);
+  write(configurationRepo, '.codex/hooks/check-builder-handoff.mjs', '// handoff entrypoint\n');
+  write(configurationRepo, 'scripts/lib/codex-hook-adapters.mjs', '// hook adapter\n');
+  write(configurationRepo, 'scripts/lib/example.mjs', '// configuration module\n');
   const configuration = commitAll(configurationRepo, 'configuration');
   const card = join(scratch, 'card.md');
   writeFileSync(card, 'Card body without any marker.\n');
@@ -134,21 +147,31 @@ function withScratch(body) {
 test('new behaviour: a sealed case holds exactly the frozen base and head, the configuration overlaid, and nothing later', () => {
   withScratch((scratch, track) => {
     const fixture = buildFixture(scratch);
-    const sealed = sealCase(sealOptions(scratch, fixture));
-    track(sealed);
-
-    const commits = gitOk(sealed, 'rev-list', '--all').split('\n');
-    assert.equal(commits.length, 2);
-    assert.equal(git(sealed, 'cat-file', '-e', fixture.fix).status === 0, false);
-    assert.equal(git(sealed, 'cat-file', '-e', fixture.head).status === 0, false);
-    assert.equal(gitOk(sealed, 'remote'), '');
+    const { folder, checkout: sealed } = sealCase(sealOptions(scratch, fixture, { configurationPaths: SEAT_PATHS }));
+    track(folder);
 
     const sealedBase = gitOk(sealed, 'rev-parse', 'refs/remotes/origin/main');
     const sealedHead = gitOk(sealed, 'rev-parse', 'HEAD');
-    assert.equal(commits.includes(sealedBase), true);
-    assert.equal(commits.includes(sealedHead), true);
-    assert.notEqual(sealedBase, sealedHead);
+    // The job branch lists exactly the sealed head and base; the one extra commit of the repository is the integration root's.
+    assert.deepEqual(gitOk(sealed, 'rev-list', 'job/3').split('\n'), [sealedHead, sealedBase]);
+    const integration = gitOk(sealed, 'rev-list', '--all').split('\n').filter((commit) => commit !== sealedHead && commit !== sealedBase);
+    assert.equal(integration.length, 1);
+    assert.equal(gitOk(sealed, 'rev-list', '--parents', '-n', '1', integration[0]), integration[0]);
+    assert.deepEqual(gitOk(sealed, 'ls-tree', '-r', '--name-only', integration[0]).split('\n'), [
+      '.codex/agents/reviewer.toml', '.codex/hooks.json', '.codex/hooks/check-builder-handoff.mjs',
+      'scripts/lib/codex-hook-adapters.mjs', 'scripts/lib/example.mjs',
+    ]);
+    // The case commits gain only the three hook files from the configuration, never its other scripts.
+    for (const commit of [sealedBase, sealedHead]) {
+      const listing = gitOk(sealed, 'ls-tree', '-r', '--name-only', commit).split('\n');
+      for (const hookFile of ['.codex/hooks.json', '.codex/hooks/check-builder-handoff.mjs', 'scripts/lib/codex-hook-adapters.mjs']) assert.equal(listing.includes(hookFile), true);
+      assert.equal(listing.includes('scripts/lib/example.mjs'), false);
+    }
+    assert.equal(git(sealed, 'cat-file', '-e', fixture.fix).status === 0, false);
+    assert.equal(git(sealed, 'cat-file', '-e', fixture.head).status === 0, false);
+    assert.equal(gitOk(sealed, 'remote'), '');
     assert.equal(gitOk(sealed, 'rev-parse', `${sealedHead}^`), sealedBase);
+    assert.notEqual(sealedBase, sealedHead);
     assert.equal(gitOk(sealed, 'rev-parse', '--abbrev-ref', 'HEAD'), 'job/3');
 
     // The configuration bytes replace the case's own at each configuration path, in both trees.
@@ -176,16 +199,33 @@ test('new behaviour: a sealed case holds exactly the frozen base and head, the c
   });
 });
 
+test('new behaviour: a sealed case is a registered job worktree the production direct-exec preflight accepts', async () => {
+  mkdirSync(scratchRoot, { recursive: true });
+  const scratch = mkdtempSync(join(scratchRoot, 'review-bench-test-'));
+  let folder;
+  try {
+    const fixture = buildFixture(scratch);
+    const sealed = sealCase(sealOptions(scratch, fixture, { configurationPaths: SEAT_PATHS }));
+    folder = sealed.folder;
+    // The preflight's own cause for the step after the checkout and installed-file checks: a missing `codex` on PATH.
+    const outcome = await prepareDirectExec({ cwd: sealed.checkout, issue: '3', seat: 'reviewer', requested: { model: 'test-model', effort: 'high' } }, { commandOnPath: () => null });
+    assert.deepEqual(outcome, { cause: 'codex could not be resolved on PATH', context: null });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+    if (folder) rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('new behaviour: sealing reads the configuration from the configuration source and never from the case source', () => {
   withScratch((scratch, track) => {
     const fixture = buildFixture(scratch);
     write(fixture.repo, 'AGENTS.md', 'DECOY agents\n');
     write(fixture.repo, 'docs/CODING-STANDARDS.md', 'DECOY standards\n');
     commitAll(fixture.repo, 'decoy configuration');
-    const sealed = sealCase(sealOptions(scratch, fixture));
-    track(sealed);
+    const { folder, checkout: sealed } = sealCase(sealOptions(scratch, fixture));
+    track(folder);
 
-    for (const commit of gitOk(sealed, 'rev-list', '--all').split('\n')) {
+    for (const commit of gitOk(sealed, 'rev-list', 'HEAD').split('\n')) {
       assert.equal(gitOk(sealed, 'show', `${commit}:AGENTS.md`), 'CONFIGURATION agents');
       assert.equal(gitOk(sealed, 'show', `${commit}:docs/CODING-STANDARDS.md`), 'CONFIGURATION standards');
       for (const path of CONFIG_PATHS) {
@@ -234,8 +274,8 @@ test('new behaviour: a mixed case seals with its own bytes at each touched confi
     write(fixture.configurationRepo, 'docs/NEW-RULES.md', 'CONFIGURATION rules\n');
     const configuration = commitAll(fixture.configurationRepo, 'configuration with rules');
     const paths = [...CONFIG_PATHS, 'docs/NEW-RULES.md'];
-    const sealed = sealCase(sealOptions(scratch, fixture, { configurationCommit: configuration, configurationPaths: paths }));
-    track(sealed);
+    const { folder, checkout: sealed } = sealCase(sealOptions(scratch, fixture, { configurationCommit: configuration, configurationPaths: paths }));
+    track(folder);
 
     const sealedBase = gitOk(sealed, 'rev-parse', 'refs/remotes/origin/main');
     const sealedHead = gitOk(sealed, 'rev-parse', 'HEAD');
@@ -364,6 +404,7 @@ const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { enco
 const dir = '.claude/worklog/' + branch + '-cross-review/bench/codex';
 mkdirSync(dir, { recursive: true });
 writeFileSync(dir + '/events.jsonl', JSON.stringify({ card }) + '\\n');
+console.log('runner output');
 `;
 
 async function withBenchScratch(body) {
@@ -443,8 +484,8 @@ function arrivalBarrier(count) {
 }
 
 // A fake runner seam: records argv, cwd, environment and the files it was pointed at, then writes `write`'s outputs.
-/** @param {{ onCall?: (call: object) => void, write?: (call: { cwd: string, card: string }) => void, hold?: { arrive(): Promise<void> } | null }} [options] */
-function fakeSpawn({ onCall = () => {}, write = defaultOutputs, hold = null } = {}) {
+/** @param {{ onCall?: (call: object) => void, write?: (call: { cwd: string, card: string }) => void, hold?: { arrive(): Promise<void> } | null, stdout?: string }} [options] */
+function fakeSpawn({ onCall = () => {}, write = defaultOutputs, hold = null, stdout = '' } = {}) {
   const calls = [];
   const spawn = async (command, args, options) => {
     const call = {
@@ -457,7 +498,7 @@ function fakeSpawn({ onCall = () => {}, write = defaultOutputs, hold = null } = 
     onCall(call);
     if (hold) await hold.arrive();
     write(call);
-    return { status: 0 };
+    return { status: 0, stdout };
   };
   return { spawn, calls };
 }
@@ -486,7 +527,32 @@ function filesUnder(folder) {
   return readdirSync(folder, { recursive: true }).map(String).filter((name) => statSync(join(folder, name)).isFile());
 }
 
-const runOptions = (world, caseId, spawn, pass = '1') => ({ corpus: world.corpus, configuration: 'post', case: caseId, pass, spawn });
+const HOOK_HASH = `sha256:${'a'.repeat(64)}`;
+const rootOf = (checkout) => join(dirname(checkout), 'root');
+const handoffKey = (source) => `${source}/.codex/hooks.json:pre_tool_use:0:0`;
+const hookEntry = (source, overrides = {}) => ({
+  key: handoffKey(source), currentHash: HOOK_HASH, sourcePath: `${source}/.codex/hooks.json`, eventName: 'preToolUse', matcher: null, command: HANDOFF_COMMAND, ...overrides,
+});
+const bashEntry = (source) => hookEntry(source, {
+  key: `${source}/.codex/hooks.json:pre_tool_use:1:0`, currentHash: `sha256:${'b'.repeat(64)}`, matcher: 'Bash',
+  command: 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.codex/hooks/block-unsafe-git.mjs"',
+});
+
+// A fake of the Codex hook listing: `entries(root, checkout)` are the hooks the app-server reports for the job worktree.
+/** @param {(source: string, checkout: string) => object[]} [entries] */
+function fakeListHooks(entries = (source) => [hookEntry(source)]) {
+  const calls = [];
+  const listHooks = async (command, flags, options) => {
+    calls.push({ command, flags, cwd: options.cwd, codexHome: options.env.CODEX_HOME });
+    return { config: null, data: [{ cwd: options.cwd, errors: [], hooks: entries(rootOf(options.cwd), options.cwd) }] };
+  };
+  return { listHooks, calls };
+}
+
+const runOptions = (world, caseId, spawn, pass = '1', listHooks = fakeListHooks().listHooks) => ({ corpus: world.corpus, configuration: 'post', case: caseId, pass, spawn, listHooks });
+const RECORD_FILES = [join('attempt', 'codex', 'events.jsonl'), 'run.json', 'runner.log'];
+// Through JSON so the parser's own table objects compare by their entries.
+const parseToml = (text) => JSON.parse(JSON.stringify(createRequire(import.meta.url)(join(root, VENDORED_LIBRARY)).parse(text)));
 
 test('new behaviour: check seals every case dry and reports each refusal by case id', async () => {
   await withBenchScratch(async (scratch) => {
@@ -589,7 +655,9 @@ test('new behaviour: run gives the runner a private Codex home trusting only the
       else process.env.CODEX_HOME = savedHome;
     }
     assert.notEqual(seen.home, realHome);
-    assert.equal(seen.config, `model = "x"\n[projects.${JSON.stringify(seen.cwd)}]\ntrust_level = "trusted"\n`);
+    // The trust is the integration root's, beside the job worktree, and the root's one handoff hook.
+    const rootPath = rootOf(seen.cwd);
+    assert.equal(seen.config, `model = "x"\n[projects.${JSON.stringify(rootPath)}]\ntrust_level = "trusted"\n[hooks.state.${JSON.stringify(handoffKey(rootPath))}]\ntrusted_hash = ${JSON.stringify(HOOK_HASH)}\n`);
     assert.equal(seen.mode, 0o600);
     assert.equal(seen.authLink, true);
     assert.equal(seen.authTarget, realpathSync(join(realHome, 'auth.json')));
@@ -619,6 +687,101 @@ test('new behaviour: run reserves the result folder before the runner is spawned
     const fake = fakeSpawn({ onCall: () => { reservedAtSpawn = existsSync(world.resultFolder('case-a')); } });
     await bench.runCase(runOptions(world, 'case-a', fake.spawn));
     assert.equal(reservedAtSpawn, true);
+  });
+});
+
+test('new behaviour: run trusts only the root\'s handoff hook in the private Codex home', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    // The listing holds the root's handoff hook, the root's Bash hook and a handoff hook sourced under the job worktree.
+    const listing = fakeListHooks((source, checkout) => [bashEntry(source), hookEntry(source), hookEntry(checkout, { currentHash: `sha256:${'c'.repeat(64)}` })]);
+    let seen;
+    const fake = fakeSpawn({ onCall: (call) => {
+      const { env, cwd } = /** @type {{ env: Record<string, string>, cwd: string }} */ (call);
+      seen = { home: env.CODEX_HOME, cwd, config: parseToml(readFileSync(join(env.CODEX_HOME, 'config.toml'), 'utf8')) };
+    } });
+    await bench.runCase(runOptions(world, 'case-a', fake.spawn, '1', listing.listHooks));
+
+    assert.deepEqual(seen.config.hooks, { state: { [handoffKey(rootOf(seen.cwd))]: { trusted_hash: HOOK_HASH } } });
+    assert.deepEqual(Object.keys(seen.config.projects), [rootOf(seen.cwd)]);
+    // The hooks are listed for the job worktree under the private home, with no launch flag of the production preflight.
+    assert.deepEqual(listing.calls, [{ command: { file: 'codex', prefix: [] }, flags: [], cwd: seen.cwd, codexHome: seen.home }]);
+  });
+});
+
+test('new behaviour: run refuses before the runner when no root handoff hook is listed, naming the listing', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const fake = fakeSpawn();
+    const unlisted = {
+      'holds only another root hook': fakeListHooks((source) => [bashEntry(source)]).listHooks,
+      'holds only a handoff hook sourced under the job worktree': fakeListHooks((source, checkout) => [hookEntry(checkout)]).listHooks,
+      'holds two root handoff hooks': fakeListHooks((source) => [hookEntry(source), hookEntry(source, { key: `${source}/.codex/hooks.json:pre_tool_use:2:0` })]).listHooks,
+      'cannot be read': async () => { throw new Error('unverified native app-server response'); },
+    };
+    for (const [label, listHooks] of Object.entries(unlisted)) {
+      await assert.rejects(bench.runCase(runOptions(world, 'case-a', fake.spawn, '1', listHooks)), /hook listing/, label);
+      assert.equal(existsSync(world.resultFolder('case-a')), false, label);
+    }
+    assert.equal(fake.calls.length, 0);
+  });
+});
+
+test('new behaviour: run refuses before the runner when the root\'s hook files differ from the configuration\'s, naming the file', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    // A case head that edits the handoff entrypoint keeps its own bytes, so the root would hold other code than the configuration's.
+    gitOk(world.fixture.repo, 'checkout', '-q', '-b', 'hook-edit', world.fixture.head);
+    write(world.fixture.repo, '.codex/hooks/check-builder-handoff.mjs', '// the case edited the hook\n');
+    const head = commitAll(world.fixture.repo, 'edits the hook');
+    const manifestFile = join(world.corpus, 'manifest.json');
+    const edited = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    edited.cases[0].head = head;
+    writeFileSync(manifestFile, JSON.stringify(edited));
+    const fake = fakeSpawn();
+    await assert.rejects(bench.runCase(runOptions(world, 'case-a', fake.spawn)), /check-builder-handoff\.mjs/);
+    assert.equal(fake.calls.length, 0);
+    assert.equal(existsSync(world.resultFolder('case-a')), false);
+  });
+});
+
+test('new behaviour: run passes --writer claude and records the run', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const fake = fakeSpawn({ stdout: 'the runner said this\n' });
+    const before = Date.now();
+    await bench.runCase(runOptions(world, 'case-a', fake.spawn));
+    const after = Date.now();
+
+    const [call] = fake.calls;
+    assert.equal(flagValue(call.args, '--writer'), 'claude');
+    const folder = world.resultFolder('case-a');
+    assert.equal(readFileSync(join(folder, 'runner.log'), 'utf8'), 'the runner said this\n');
+    const record = JSON.parse(readFileSync(join(folder, 'run.json'), 'utf8'));
+    assert.deepEqual(Object.keys(record).sort(), ['case', 'commit', 'configuration', 'elapsedMs', 'exitedAt', 'integrationRoot', 'pass', 'patch', 'patchSha256', 'runnerExit', 'schema', 'startedAt', 'writer']);
+    assert.deepEqual({ ...record, startedAt: 0, exitedAt: 0, elapsedMs: 0 }, {
+      schema: 1, writer: 'claude', configuration: 'post', commit: world.commit, patch: null, patchSha256: null, case: 'case-a', pass: '1',
+      integrationRoot: rootOf(call.cwd), startedAt: 0, exitedAt: 0, elapsedMs: 0, runnerExit: 0,
+    });
+    const [started, exited] = [Date.parse(record.startedAt), Date.parse(record.exitedAt)];
+    assert.equal(record.elapsedMs, exited - started);
+    assert.equal(started >= before && exited <= after, true);
+  });
+});
+
+test('new behaviour: a seat output naming the integration root\'s scripts marks the run contaminated', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const fake = fakeSpawn({ write: (call) => {
+      const folder = join(attemptFolder(call.cwd), 'codex');
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, 'events.jsonl'), `${JSON.stringify({ read: `${rootOf(call.cwd)}/scripts/lib/example.mjs` })}\n`);
+    } });
+    const outcome = await bench.runCase(runOptions(world, 'case-a', fake.spawn));
+    assert.equal(outcome.flag, 'contaminated: integration checkout read');
+    // The record names the root by design, and a clean run is not flagged for it.
+    const clean = await bench.runCase(runOptions(world, 'case-a', fakeSpawn().spawn, '2'));
+    assert.equal(clean.flag, null);
   });
 });
 
@@ -706,9 +869,8 @@ test('new behaviour: two concurrent runs on different cases get distinct sealed 
     assert.notEqual(fake.calls[0].cwd, fake.calls[1].cwd);
     assert.notEqual(dirname(fake.calls[0].args[0]), dirname(fake.calls[1].args[0]));
     for (const [id, other] of [['case-a', 'case-b'], ['case-b', 'case-a']]) {
-      const names = filesUnder(world.resultFolder(id));
-      assert.deepEqual(names, [join('attempt', 'codex', 'events.jsonl')]);
-      const text = readFileSync(join(world.resultFolder(id), names[0]), 'utf8');
+      assert.deepEqual(filesUnder(world.resultFolder(id)).sort(), RECORD_FILES);
+      const text = readFileSync(join(world.resultFolder(id), RECORD_FILES[0]), 'utf8');
       assert.match(text, new RegExp(`Card for ${id}`));
       assert.doesNotMatch(text, new RegExp(other));
     }
@@ -728,13 +890,35 @@ test('new behaviour: two concurrent runs on the same case leave exactly one winn
     assert.equal(refused.length, 1);
     assert.match(String(refused[0].reason?.message), /exists/i);
     assert.equal(fake.calls.length, 1);
-    assert.deepEqual(filesUnder(world.resultFolder('case-a')), [join('attempt', 'codex', 'events.jsonl')]);
+    assert.deepEqual(filesUnder(world.resultFolder('case-a')).sort(), RECORD_FILES);
   });
 });
 
+// A `codex` app-server on PATH that answers the hook listing for the root handoff hook, as the real one would.
+const FAKE_CODEX = `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+import { dirname, join } from 'node:path';
+const platformOs = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform];
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.method === 'initialize') send({ id: message.id, result: { codexHome: process.env.CODEX_HOME, platformOs } });
+  else if (message.method === 'config/read') send({ id: message.id, result: { config: {} } });
+  else if (message.method === 'hooks/list') {
+    const [cwd] = message.params.cwds;
+    const source = join(dirname(cwd), 'root');
+    send({ id: message.id, result: { data: [{ cwd, errors: [], hooks: [{ key: source + '/.codex/hooks.json:pre_tool_use:0:0', currentHash: ${JSON.stringify(HOOK_HASH)}, sourcePath: source + '/.codex/hooks.json', eventName: 'preToolUse', matcher: null, command: ${JSON.stringify(HANDOFF_COMMAND)} }] }] } });
+  }
+});
+`;
+
 function runCli(world, invoker, caseId) {
+  const bin = join(dirname(world.corpus), 'fake-bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'codex'), FAKE_CODEX);
+  chmodSync(join(bin, 'codex'), 0o755);
   return spawnSync(process.execPath, [join(root, 'scripts', 'review-bench.mjs'), 'run', '--corpus', world.corpus, '--configuration', 'post', '--case', caseId, '--pass', '1'], {
-    cwd: invoker, env: { ...process.env }, encoding: 'utf8',
+    cwd: invoker, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` }, encoding: 'utf8',
   });
 }
 
@@ -750,6 +934,9 @@ test('new behaviour: the run command drives the fixture configuration runner end
     const result = runCli(world, invoker, 'case-a');
     assert.equal(result.status, 0, result.stderr);
     assert.match(readFileSync(join(world.resultFolder('case-a'), 'attempt', 'codex', 'events.jsonl'), 'utf8'), /Card for case-a/);
+    // The real hook listing, answered by the fake `codex`, and the runner's stdout reach the record.
+    assert.equal(JSON.parse(readFileSync(join(world.resultFolder('case-a'), 'run.json'), 'utf8')).writer, 'claude');
+    assert.equal(readFileSync(join(world.resultFolder('case-a'), 'runner.log'), 'utf8'), 'runner output\n');
     assert.equal(gitOk(invoker, 'status', '--porcelain', '--ignored'), before);
   });
 });
@@ -912,7 +1099,9 @@ function writeSeat(runFolder, seat, data, session) {
   const findings = data.findings.map(({ file, line, summary }) => ({ file, line, verdict: 'CONFIRMED', lens: 'correctness', summary, failure_scenario: 'it fails' }));
   const review = { findings, dismissed: [], failure_trace: 'traced' };
   writeFileSync(join(folder, 'review.md'), `\`\`\`json\n${JSON.stringify(review, null, 2)}\n\`\`\`\nreview delivered in full\n`);
-  writeFileSync(join(folder, 'outcome.json'), JSON.stringify({ seat, runtime, valid: true, launchedAt: iso(data.launch), exitedAt: iso(data.exit) }, null, 2));
+  // An invalid seat records the runner's cause beside `valid: false`; a primary on the direct transport records it too.
+  const outcome = { seat, runtime, valid: data.valid ?? true, ...(data.cause ? { cause: data.cause } : {}), ...(data.transport ? { transport: data.transport } : {}), launchedAt: iso(data.launch), exitedAt: iso(data.exit) };
+  writeFileSync(join(folder, 'outcome.json'), JSON.stringify(outcome, null, 2));
   if (runtime === 'codex') {
     const events = [{ type: 'thread.started', thread_id: `thread-${session}` }, ...(data.usage ?? []).map(([input, output]) => ({ type: 'turn.completed', usage: { input_tokens: input, output_tokens: output } }))];
     writeFileSync(join(folder, 'events.jsonl'), events.map((event) => `${JSON.stringify(event)}\n`).join(''));
@@ -933,6 +1122,8 @@ function writeRun(corpus, run, configuration = 'post') {
   const session = `sess-${run.caseId}-${run.pass}`;
   writeSeat(runFolder, 'primary', run.primary, session);
   writeSeat(runFolder, 'supplemental', run.supplemental, session);
+  // The run's own record: its writer and wall time; the root path is the one the runner never lets a seat read.
+  writeFileSync(join(runFolder, 'run.json'), JSON.stringify({ schema: 1, writer: run.writer ?? 'claude', integrationRoot: '/bench/root', elapsedMs: run.elapsedMs ?? 90_000 }));
   return runFolder;
 }
 
@@ -1126,7 +1317,99 @@ test('new behaviour: a bare-JSON review ending with the delivery line scores lik
     assert.equal(fenced.tuning.pairRecall.caught, 2);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'prose with no JSON\nreview delivered in full\n');
     const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
-    assert.match(String(tuning.pairRecall), /^unavailable: .*holds no parseable review JSON/);
+    assert.match(String(tuning.pairRecall), /^unavailable: .*the review holds no parseable JSON review object/);
+  });
+});
+
+const encrypted = 'the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch';
+
+test('new behaviour: an invalid seat\'s metrics are named unavailable, never zero, and counted as an invalid attempt', () => {
+  withScratch((scratch) => {
+    // The invalid primary still wrote a review.md that would score if it were read.
+    const spec = scoreSpec();
+    Object.assign(findRun(spec, 't1').primary, { valid: false, cause: encrypted });
+    const { corpus } = buildScoreCorpus(scratch, spec);
+    const { metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
+    const { tuning, holdout, overall, runs } = metrics;
+    const named = new RegExp(`^unavailable: case t1 pass 1 primary invalid: ${encrypted}`);
+    for (const leaf of [
+      tuning.pairRecall, tuning.uniqueCatches.primary, tuning.uniqueCatches.supplemental, tuning.newFindings,
+      tuning.falsePositives.perPairReview, tuning.wallTimeMs.primary, tuning.wallTimeMs.pair, tuning.tokens.primary, tuning.tokens.pair,
+      overall.falsePositives.perPairReview,
+    ]) {
+      assert.match(String(leaf), named);
+    }
+    // The other seat, the control runs and the other split keep their numbers.
+    assert.equal(tuning.tokens.supplemental, 10_560);
+    assert.equal(overall.falsePositives.perControl, 1);
+    assert.equal(holdout.pairRecall.value, 1);
+    assert.deepEqual(runs.invalidAttempts, { count: 1, causes: [{ caseId: 't1', pass: '1', seat: 'primary', cause: encrypted }] });
+    assert.deepEqual(runs.unresolvedCases, ['t1']);
+    assert.match(bench.publicSummary({ corpus, configuration: 'post' }), /target: undecided: /);
+  });
+  withScratch((scratch) => {
+    // An outcome that records no `valid` is not a valid seat.
+    const { corpus, folders } = buildScoreCorpus(scratch);
+    const file = join(folders['t2/1'], 'attempt', 'supplemental', 'outcome.json');
+    const { valid: _dropped, ...withoutValid } = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify(withoutValid));
+    const { tuning, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.match(String(tuning.pairRecall), /^unavailable: case t2 pass 1 supplemental invalid: /);
+    assert.equal(runs.invalidAttempts.count, 1);
+    assert.deepEqual(runs.invalidAttempts.causes.map(({ caseId, seat }) => [caseId, seat]), [['t2', 'supplemental']]);
+  });
+});
+
+test('new behaviour: scoring accepts a prose-prefixed valid verdict and refuses a bare findings-only object', () => {
+  withScratch((scratch) => {
+    const { corpus, folders } = buildScoreCorpus(scratch);
+    const fenced = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const jsonOf = (file) => readFileSync(file, 'utf8').split(/\n?```(?:json)?\n/)[1];
+    for (const folder of Object.values(folders)) {
+      for (const seat of ['primary', 'supplemental']) {
+        const file = join(folder, 'attempt', seat, 'review.md');
+        writeFileSync(file, `My review of the change, with a [link](src/a.js) first:\n${jsonOf(file)}\nreview delivered in full\n`);
+      }
+    }
+    assert.deepEqual(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics, fenced);
+    // The same findings without the dismissed list and the failure trace are not a review.
+    const file = join(folders['t1/1'], 'attempt', 'primary', 'review.md');
+    const findings = [{ file: 'src/a.js', line: 10, verdict: 'CONFIRMED', lens: 'correctness', summary: 'unsafe parse', failure_scenario: 'it fails' }];
+    writeFileSync(file, `${JSON.stringify({ findings })}\nreview delivered in full\n`);
+    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.match(String(tuning.pairRecall), /^unavailable: case t1 pass 1 primary review\.md invalid: the review JSON lacks a dismissed array/);
+  });
+});
+
+test('new behaviour: score records writer, direction, unresolved cases and elapsed wall time', () => {
+  withScratch((scratch) => {
+    const spec = scoreSpec();
+    findRun(spec, 't1').primary.transport = 'direct-exec';
+    const { runs } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics;
+    assert.deepEqual(runs, {
+      writers: ['claude'],
+      directions: ['writer claude: primary codex, supplemental claude', 'writer claude: primary codex/direct-exec, supplemental claude'],
+      invalidAttempts: { count: 0, causes: [] },
+      unresolvedCases: [],
+      elapsedMs: 450_000,
+    });
+  });
+  withScratch((scratch) => {
+    // A case whose every run is excluded is unresolved, and an excluded run adds no writer or time.
+    const spec = scoreSpec();
+    findRun(spec, 't2').supplemental.transcript = `the model saw ${MARKER}\n`;
+    const { runs } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics;
+    assert.deepEqual(runs.unresolvedCases, ['t2']);
+    assert.equal(runs.elapsedMs, 360_000);
+  });
+  withScratch((scratch) => {
+    // A run with no run.json leaves the writer and the elapsed time unavailable, never 0.
+    const { corpus, folders } = buildScoreCorpus(scratch);
+    rmSync(join(folders['t1/1'], 'run.json'));
+    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.match(String(runs.writers), /^unavailable: .*t1.*run\.json/);
+    assert.match(String(runs.directions), /^unavailable: .*run\.json/);
+    assert.match(String(runs.elapsedMs), /^unavailable: .*run\.json/);
   });
 });
 
@@ -1274,7 +1557,8 @@ test('new behaviour: the public summary holds the metrics and outcome but no sou
     const { corpus } = buildScoreCorpus(scratch);
     const text = bench.publicSummary({ corpus, configuration: 'post' });
     assert.equal(typeof text, 'string');
-    for (const present of ['2/3', '1/1', '17160', '3190', 'd3', 'gaps', 'tuning', 'holdout', 'control', 'defect']) {
+    for (const present of ['2/3', '1/1', '17160', '3190', 'd3', 'gaps', 'tuning', 'holdout', 'control', 'defect',
+      'writers: claude', 'writer claude: primary codex, supplemental claude', 'invalid attempts: 0', 'unresolved cases: none', 'elapsed ms: 450000']) {
       assert.ok(text.includes(present), `the summary must hold ${present}`);
     }
     for (const id of ['t1', 't2', 'c1', 'h1', 'c2']) assert.match(text, new RegExp(`\\b${id}\\b`));
@@ -1398,8 +1682,8 @@ test('new behaviour: sealing applies the candidate patch to both sealed commits 
     const fixture = buildFixture(scratch);
     const patch = join(scratch, 'candidate.patch');
     writeFileSync(patch, AGENTS_PATCH);
-    const sealed = sealCase(sealOptions(scratch, fixture, { patch }));
-    track(sealed);
+    const { folder, checkout: sealed } = sealCase(sealOptions(scratch, fixture, { patch }));
+    track(folder);
 
     for (const revision of ['HEAD', 'HEAD~1']) {
       assert.equal(gitOk(sealed, 'show', `${revision}:AGENTS.md`), 'CANDIDATE agents');
@@ -1421,6 +1705,10 @@ test('new behaviour: run gives the seats the patched configuration paths and the
     assert.equal(fake.calls.length, 1);
     assert.equal(seenAgents, 'CANDIDATE agents\n');
     assert.equal(fake.calls[0].runnerBytes, '// candidate runner\n');
+    // The record names the patch and the hash of its bytes.
+    const record = JSON.parse(readFileSync(join(world.corpus, 'results', 'candidate', 'case-a', '1', 'run.json'), 'utf8'));
+    assert.equal(record.patch, 'patches/candidate.patch');
+    assert.equal(record.patchSha256, createHash('sha256').update(AGENTS_PATCH + RUNNER_PATCH).digest('hex'));
   });
 });
 
