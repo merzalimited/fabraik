@@ -93,6 +93,8 @@ const HERDR_PATHS = [
   'scripts/coordinator.mjs',
   'scripts/lib/coordinator.mjs',
   'scripts/lib/coordinator.test.mjs',
+  'scripts/lib/coordinator-fixtures.mjs',
+  'scripts/lib/coordinator-sweep.test.mjs',
   'scripts/lib/delivery-lane-contract.test.mjs',
   'scripts/lib/cap-lock.mjs',
   'scripts/lib/herdr-cleanup.mjs',
