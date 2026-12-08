@@ -161,8 +161,8 @@ export function unbornHead(root, git) {
   } catch (error) {
     return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
   }
-  // `<object> <ref>` per reference line; `#` opens a comment line and `^` a peeled object's line.
-  return !packed.split('\n').some((line) => !line.startsWith('#') && !line.startsWith('^') && line.slice(line.indexOf(' ') + 1) === ref);
+  // `<object> <ref>` per reference line; `#` opens a comment line, and a peeled `^<object>` line has no ref to match.
+  return !packed.split('\n').some((line) => !line.startsWith('#') && line.slice(line.indexOf(' ') + 1) === ref);
 }
 
 // Records, not bytes: a checkout that converts line endings changes the bytes, not the lock. The lock is found by its
