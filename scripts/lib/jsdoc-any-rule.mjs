@@ -5,7 +5,7 @@ import { SyntaxKind } from 'typescript/unstable/ast';
 import { createVirtualFileSystem } from 'typescript/unstable/fs';
 import { API } from 'typescript/unstable/sync';
 
-const TS_DIRECTIVE = /^@ts-(check|nocheck)(?:\s|$)/i;
+const TS_DIRECTIVE = /^@ts-(check|nocheck)(?![a-z-])/i;
 const REASON = /\bany because \S/;
 const ROOT = '/fabraik-jsdoc-any';
 const CONFIG = `${ROOT}/tsconfig.json`;
