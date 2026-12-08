@@ -484,9 +484,10 @@ with a pin held the root. Settled means the job's recorded launch mark equals th
 version and the environment of its live process names that copy, its version declares settled root advance, it has a
 registered worktree in the root's inventory, and every live process of the job runs inside that worktree. The job's own
 `<folder>-job-<card>-wait` terminal, a child of the settled job running `sleep`, no longer holds the root; a
-same-parent `-wait` terminal running other work still does. A Codex job, a label-only record and a job on macOS or
-Windows still hold, with the reason `settled root updates are verified only on Linux in this release` off Linux (owner
-decision on card #80, settlement platforms; follow-up cards #107 and #108). The Coordinator starts no fresh job while
+same-parent `-wait` terminal running other work still does. A Codex job, a label-only record and a job on macOS still
+hold, with the reason `settled root updates are verified only on Linux and Windows in this release` on macOS (owner
+decision on card #80, settlement platforms; follow-up card #108); the forty-ninth entry extends settlement to Windows.
+The Coordinator starts no fresh job while
 it reports an activation hold, an instruction rule that no code enforces. The root update still holds a contract
 change against every retained pinned version, a delivery record and a held delivery lock, and a failed fast-forward
 resets and restores nothing. The home's root likewise advances past an enrolled project's job settled in that
@@ -524,3 +525,16 @@ runs with no prompt.
 `ANTI-REGRESSION: an --admin merge is refused in every session` and
 `ANTI-REGRESSION: a run or Herdr job marks ready and merges nothing while its card carries show-me-first` in
 `scripts/lib/unsafe-git.test.mjs` pin the refusals that remain.
+
+Forty-ninth, on card #107 the owner approved that the root update advances past a pinned Claude Code job on Windows
+once it is settled under the forty-seventh entry's rule, read from one native sample that holds each process handle
+and checks its creation time around every read, with each folder compared in its exact resolved spelling. The job's
+own `launch-job` launcher may work in its own registered worktree or in its project root, and nowhere else, while its
+native image is the configured Node, its native argv equals its record's pinned launch, and its sole child is
+`claude.exe`, whose environment names the pin's canonical store copy exactly once. The forty-seventh entry's
+wait-timer exemption stays Linux-only.
+`ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launcher and Claude child are bound and settled in its own worktree`,
+`on Windows follow-main advances past a settled pinned Claude job whichever of its launcher or Claude Herdr reports as the foreground`,
+`Windows observer binds a settling launcher and its Claude child under the handle and creation checks` and
+`short name: on Windows a settled pinned Claude job reached through its worktree's 8.3 alias advances main and a foreign path holds`
+in `scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.

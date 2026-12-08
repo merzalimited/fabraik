@@ -1972,8 +1972,10 @@ async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, spa
 }
 
 /** @typedef {{ readFile: (field: string, limit: number) => Buffer, readLink: (field: string) => string, close: () => void }} ProcessHandle */
-/** @typedef {{ run: (tool: string, argv: string[], input?: string) => { status: number | null, stdout: string, stderr: string }, openProcess?: (pid: number) => ProcessHandle, socket?: string, callerPid?: number, accountHome?: () => string, resolveWindowsPath?: (path: string, kind: 'file' | 'directory') => string }} ManualProcessOps */
+/** @typedef {{ run: (tool: string, argv: string[], input?: string) => { status: number | null, stdout: string, stderr: string }, openProcess?: (pid: number) => ProcessHandle, socket?: string, callerPid?: number, accountHome?: () => string, resolveWindowsPath?: (path: string, kind: 'file' | 'directory') => string, longPath?: (path: string) => string }} ManualProcessOps */
 /** @typedef {{ address: string, cwd: string, pid: number }} ManualTerminal */
+// A job the observation must still prove settled; on Windows also its recorded `launch` argv and its project `root`.
+/** @typedef {{ card: number, worktree: string, mark: string, commit: string, launch?: string[], root?: string }} SettlingJob */
 /** @typedef {ManualTerminal & { createdMs: number, reason: string | null }} PosixTerminal */
 /** @typedef {{ pid: number, instance: string }} PosixHolder */
 
@@ -2007,6 +2009,13 @@ const MAX_WINDOWS_OBSERVER_OUTPUT = 4 * 1024 * 1024;
 
 const windowsAbsolutePath = (path) => nonempty(path) && win32.parse(path).root.length > 1 && win32.isAbsolute(path);
 
+// The long, physical spelling of a Windows path that settlement compares, so an 8.3 alias names its own folder or file.
+/** @param {string} path */
+export function windowsSettlementPath(path) {
+  if (!windowsAbsolutePath(path)) throw new Error();
+  return longRealpath(path, 'win32');
+}
+
 /** @type {ManualProcessOps} */
 const nativeManualProcessOps = {
   run(tool, args, input) {
@@ -2032,6 +2041,7 @@ const nativeManualProcessOps = {
     if (kind === 'file') accessSync(physical, constants.X_OK);
     return physical;
   },
+  longPath: windowsSettlementPath,
 };
 
 /** @param {HerdrCommand} hc */
@@ -2183,6 +2193,9 @@ def observe():
     request = json.load(sys.stdin)
     holders = set(request['holders'])
     terminals = request['terminals']
+    launches = request['launches']
+    if not set(launches) <= {terminal['pid'] for terminal in terminals}:
+        raise OSError()
     socket = os.environ['HC_TERMINAL_SOCKET']
     if not socket:
         raise OSError()
@@ -2194,6 +2207,9 @@ def observe():
     get_times = kernel.GetProcessTimes
     get_times.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
     get_times.restype = wintypes.BOOL
+    query_image = kernel.QueryFullProcessImageNameW
+    query_image.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    query_image.restype = wintypes.BOOL
     wait = kernel.WaitForSingleObject
     wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     wait.restype = wintypes.DWORD
@@ -2268,6 +2284,24 @@ def observe():
             confirmed_creation(creator)
         return result
 
+    # The executable the kernel loaded, read on the held handle; unlike psutil's exe(), it never falls back to argv.
+    def native_image(pid):
+        confirmed_creation(pid)
+        buffer = ctypes.create_unicode_buffer(32_768)
+        size = wintypes.DWORD(len(buffer))
+        if not query_image(handles[pid], 0, buffer, ctypes.byref(size)):
+            raise OSError()
+        confirmed_creation(pid)
+        return buffer[:size.value]
+
+    # Every workflow root entry of the raw environment block, read to its first empty entry as psutil does; psutil's
+    # environ() keeps only the last of a duplicate name.
+    def workflow_roots(process):
+        entries = psutil._psplatform.cext.proc_environ(process.pid).split('\0')
+        entries = entries[:entries.index('')] if '' in entries else entries
+        return [entry.partition('=')[2] for entry in entries
+                if '=' in entry and entry.partition('=')[0].casefold() == 'fabraik_workflow_root']
+
     def activity(rows, creators, counts, epochs):
         roots = []
         idle = set()
@@ -2283,9 +2317,16 @@ def observe():
                     idle.add(pid)
             roots.append({'pid': pid, 'creatorPid': creator, 'creatorBirth': epochs[creator],
                           'verified': True, 'idle': pid in idle})
+        launched = []
+        for pid in launches:
+            image = native_image(pid)
+            argv = checked(pid, psutil.Process.cmdline, creators[pid])
+            children = [{'pid': child, 'workflow': checked(child, workflow_roots, pid)}
+                        for child in sorted(rows) if rows[child]['ppid'] == pid]
+            launched.append({'pid': pid, 'image': image, 'argv': argv, 'children': children})
         directories = [{'pid': pid, 'path': checked(pid, psutil.Process.cwd)}
                        for pid in sorted(rows) if pid not in idle]
-        return roots, directories
+        return roots, directories, launched
 
     selected = scoped(process_table())
     rows, creators, holder_rows, counts = selected
@@ -2305,13 +2346,13 @@ def observe():
         if any(creation[row['ppid']] > creation[pid] for pid, row in rows.items()):
             raise OSError()
         epochs = {pid: confirmed_process(pid)[1] for pid in handles}
-        roots, directories = activity(rows, creators, counts, epochs)
-        if activity(rows, creators, counts, epochs) != (roots, directories) or scoped(process_table()) != selected:
+        roots, directories, launched = activity(rows, creators, counts, epochs)
+        if activity(rows, creators, counts, epochs) != (roots, directories, launched) or scoped(process_table()) != selected:
             raise OSError()
         for pid in handles:
             confirmed_creation(pid)
         sample = [dict(rows[pid], birth=epochs[pid], image=rows[pid]['image'].casefold()) for pid in sorted(rows)]
-        return {'before': sample, 'after': sample, 'roots': roots, 'directories': directories}
+        return {'before': sample, 'after': sample, 'roots': roots, 'directories': directories, 'launches': launched}
 
 
 try:
@@ -2322,13 +2363,15 @@ except Exception:
 
 const windowsBirth = (value) => Number.isFinite(value) && value > 0;
 
-// Require a complete tree for each observed root and exactly one directory per active process.
-function readWindowsActivity(stdout, terminals, holders) {
+// Require a complete tree for each observed root, exactly one directory per active process, and one launch fact, naming
+// exactly its direct children, per requested launch.
+/** @param {unknown} stdout @param {ManualTerminal[]} terminals @param {number[]} holders @param {number[]} requested */
+function readWindowsActivity(stdout, terminals, holders, requested) {
   if (typeof stdout !== 'string' || Buffer.byteLength(stdout) > MAX_WINDOWS_OBSERVER_OUTPUT) throw new Error();
   const raw = JSON.parse(stdout);
-  if (!hasKeys(raw, 'after,before,directories,roots')) throw new Error();
-  const { before, after, roots, directories } = raw;
-  if (![before, after, roots, directories].every(Array.isArray) || !isDeepStrictEqual(before, after)) throw new Error();
+  if (!hasKeys(raw, 'after,before,directories,launches,roots')) throw new Error();
+  const { before, after, roots, directories, launches } = raw;
+  if (![before, after, roots, directories, launches].every(Array.isArray) || !isDeepStrictEqual(before, after)) throw new Error();
   const expected = new Set(terminals.map(({ pid }) => pid));
   if (roots.length !== expected.size || expected.size !== terminals.length) throw new Error();
   const rows = new Map();
@@ -2376,11 +2419,59 @@ function readWindowsActivity(stdout, terminals, holders) {
       || workingDirectories.has(directory.pid) || !windowsAbsolutePath(directory.path)) throw new Error();
     workingDirectories.set(directory.pid, directory.path);
   }
-  return { rows, idle, workingDirectories };
+
+  const strings = (value) => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  /** @type {Map<number, { image: string, argv: string[], children: { pid: number, workflow: string[] }[] }>} */
+  const facts = new Map();
+  const launchPids = launches.map((launch) => launch?.pid);
+  if (!launchPids.every((pid) => typeof pid === 'number') || !isDeepStrictEqual(launchPids.sort(byNumber), [...requested].sort(byNumber))) throw new Error();
+  for (const launch of launches) {
+    if (!hasKeys(launch, 'argv,children,image,pid') || !windowsAbsolutePath(launch.image) || !strings(launch.argv) || !launch.argv.length || !Array.isArray(launch.children)
+      || !launch.children.every((child) => hasKeys(child, 'pid,workflow') && strings(child.workflow))) throw new Error();
+    const expected = [...rows.values()].filter(({ ppid }) => ppid === launch.pid).map(({ pid }) => pid).sort(byNumber);
+    if (!isDeepStrictEqual(launch.children.map(({ pid }) => pid).sort(byNumber), expected)) throw new Error();
+    facts.set(launch.pid, launch);
+  }
+  return { rows, idle, workingDirectories, launches: facts };
 }
 
-/** @param {ManualProcessOps} ops @param {ManualTerminal[]} terminals @param {string[]} folders @param {number[]} holders */
-function windowsManualWorktreeHolder(ops, terminals, folders, holders) {
+const byNumber = (left, right) => left - right;
+// Containment in a folder in its exact spelling, so a folder differing only in letter case stays outside.
+const insideExactly = (path, folder) => path === folder || path.startsWith(folder.endsWith('\\') ? folder : folder + '\\');
+
+// The settlement order every platform shares: a settling job holds while its live process is not `bound` to its recorded
+// version, then while it is not `within` its own worktree; otherwise its terminal is exempt from the holder search.
+/**
+ * @template T
+ * @template {{ address: string }} J
+ * @param {Map<T, J>} settling
+ * @param {{ bound: (key: T, job: J) => boolean, within: (key: T, job: J) => boolean }} checks
+ * @returns {{ held?: { address: string, reason: string }, exempt: Set<T> }}
+ */
+function settledJobs(settling, { bound, within }) {
+  /** @type {Set<T>} */
+  const exempt = new Set();
+  for (const [key, job] of settling) {
+    if (!bound(key, job)) return { held: { address: job.address, reason: NOT_BOUND }, exempt };
+    if (!within(key, job)) return { held: { address: job.address, reason: NOT_SETTLED }, exempt };
+    exempt.add(key);
+  }
+  return { exempt };
+}
+
+// Known limit: the hold, an accident-catcher, resolves the launcher's program and folders but takes the pinned script by
+// its recorded spelling and the Claude child by its image name, so a registration a junction redirects to another
+// checkout outside the project root, a damaged pinned copy or a same-named substitute child passes.
+// The first terminal that holds the root, with the named reason where it is a settling job that has not settled. A settling
+// job is settled when its launcher runs the configured `node` with its recorded argv and waits on its sole child,
+// claude.exe, whose environment names its mark once, and every process of its tree works inside its own worktree, the
+// launcher, blocked while Claude lives, also at its project root.
+/**
+ * @param {ManualProcessOps} ops @param {ManualTerminal[]} terminals @param {string[]} folders @param {number[]} holders
+ * @param {string} node @param {Map<string, Required<SettlingJob>>} [settling]
+ * @returns {{ address: string, reason?: string } | undefined}
+ */
+function windowsManualWorktreeHolder(ops, terminals, folders, holders, node, settling = new Map()) {
   const { accountHome, resolveWindowsPath } = ops;
   if (!accountHome || !resolveWindowsPath) throw new Error();
   const canonical = (path, kind) => {
@@ -2396,19 +2487,51 @@ function windowsManualWorktreeHolder(ops, terminals, folders, holders) {
 
   if (terminals.some(({ address, pid }) => !LOCAL_HERDR_TERMINAL.test(address) || !positiveNumber(pid))
     || new Set(terminals.map(({ pid }) => pid)).size !== terminals.length) throw new Error();
-  const input = JSON.stringify({ holders, terminals: terminals.map(({ address, pid }) => ({ address, pid })) });
+  const settlingPids = new Map([...settling].map(([address, job]) => {
+    const terminal = terminals.find((entry) => entry.address === address);
+    if (!terminal) throw new Error();
+    return [terminal.pid, { address, ...job }];
+  }));
+  const launches = [...settlingPids.keys()];
+  const input = JSON.stringify({ holders, terminals: terminals.map(({ address, pid }) => ({ address, pid })), launches });
   if (Buffer.byteLength(input) > MAX_WINDOWS_OBSERVER_INPUT) throw new Error();
   const { status, stdout, stderr } = ops.run(interpreter, ['-I', '-B', '-S', '-c', WINDOWS_MANUAL_PROBE], input);
   if (status !== 0 || stderr !== '') throw new Error();
 
-  const { rows, idle, workingDirectories } = readWindowsActivity(stdout, terminals, holders);
+  const { rows, idle, workingDirectories, launches: facts } = readWindowsActivity(stdout, terminals, holders, launches);
+  let exempt = new Set();
+  if (settlingPids.size) {
+    const { longPath } = ops;
+    if (!longPath) throw new Error();
+    const settled = settledJobs(settlingPids, {
+      bound(pid, { mark, launch }) {
+        const { image, argv, children } = /** @type {NonNullable<ReturnType<typeof facts.get>>} */ (facts.get(pid));
+        if (!isDeepStrictEqual(argv, launch) || children.length !== 1 || new Set([image, node, launch[0]].map(longPath)).size !== 1) return false;
+        const [child] = children;
+        return rows.get(child.pid).image.toLowerCase() === 'claude.exe' && isDeepStrictEqual(child.workflow, [mark]);
+      },
+      within(pid, { worktree, root }) {
+        const [folder, launchRoot] = [longPath(worktree), longPath(root)];
+        if (insideExactly(launchRoot, folder)) return false;
+        return [...rows.values()].filter(({ rootPid }) => rootPid === pid).every((row) => {
+          const directory = longPath(workingDirectories.get(row.pid));
+          return insideExactly(directory, folder) || (row.pid === pid && directory === launchRoot);
+        });
+      },
+    });
+    if (settled.held) return settled.held;
+    exempt = settled.exempt;
+  }
+
   const registered = folders.map((folder) => canonical(folder, 'directory'));
   const inside = (path) => registered.some((folder) => insideFolder(path, folder));
   const active = new Set();
   for (const [pid, path] of workingDirectories) {
     if (inside(canonical(path, 'directory'))) active.add(rows.get(pid).rootPid);
   }
-  return terminals.find(({ pid, cwd }) => !idle.has(pid) && (active.has(pid) || inside(launchFolder(cwd, (path) => canonical(path, 'directory'), win32))))?.address;
+  const address = terminals.find(({ pid, cwd }) => !exempt.has(pid) && !idle.has(pid)
+    && (active.has(pid) || inside(launchFolder(cwd, (path) => canonical(path, 'directory'), win32))))?.address;
+  return address === undefined ? undefined : { address };
 }
 
 const MANUAL_PS_FIELDS = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
@@ -2722,12 +2845,8 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
       const folder = manualDirectory(worktree);
       return judged(groupOf(pid)).every((member) => beneath(/** @type {string} */ (second.directories.get(member.pid)), folder));
     };
-    const exempt = new Set();
-    for (const [pid, { address, worktree }] of settlingPids) {
-      if (!second.bound.get(pid)) return { address, reason: NOT_BOUND };
-      if (!within(pid, worktree)) return { address, reason: NOT_SETTLED };
-      exempt.add(pid);
-    }
+    const { held, exempt } = settledJobs(settlingPids, { bound: (pid) => second.bound.get(pid) === true, within: (pid, { worktree }) => within(pid, worktree) });
+    if (held) return held;
     for (const [pid, { job }] of timerPids) {
       if (second.commands.get(pid) && within(pid, /** @type {{ worktree: string }} */ (settlingPids.get(job)).worktree)) exempt.add(pid);
     }
@@ -2745,16 +2864,20 @@ const NOT_SETTLED = 'not yet settled in its worktree';
 const PREDATES_SETTLEMENT = 'its workflow version predates settled root updates';
 const NOT_BOUND = 'its live process is not bound to its recorded workflow version';
 const CODEX_HOLDS = 'Codex jobs hold the root in this release';
-const SETTLED_LINUX_ONLY = 'settled root updates are verified only on Linux in this release';
+const SETTLED_PLATFORMS_ONLY = 'settled root updates are verified only on Linux and Windows in this release';
+
+// The store of the repository the runner `run` acts in, `<common-dir>/fabraik-workflow` as workflowStore reads it, joined
+// in `platform`'s form.
+const storeOf = (run, platform) => () => (platform === 'win32' ? win32 : posixPath).join(run(['rev-parse', '--path-format=absolute', '--git-common-dir']).trim(), STORE);
 
 // Unlike cap accounting, a blocked or stopped-but-running job still uses its project. A running job is `held` with the
-// first one's named reason, or, on Linux, `settling` when its record binds it to the store's copy of its recorded version
-// and its card has a registered worktree, which the native observation and the version's capability marker must still
-// prove; `timers` are the local terminals that look like a settling job's own wait timer. `pins` maps each job record
-// that claims a workflow version to that commit; `unpinned` is the first job record that claims none; `invalid` is the
-// cause of the first unreadable claim.
-/** @param {{ hc: HerdrCommand, space: string, root: string, worktrees: Map<number, string>, platform: NodeJS.Platform, coordinator?: { address: string, pid: number, createdMs: number } }} options */
-async function rootJobActivity({ hc, space, root, worktrees, platform, coordinator }) {
+// first one's named reason, or, on Linux and Windows, `settling` when its record binds it to the `store` copy of its
+// recorded version, on Windows through a `launch-job` launcher of that copy's script, and its card has a registered
+// worktree, which the native observation and the version's capability marker must still prove; `timers` are the local
+// terminals that look like a settling job's own wait timer. `pins` maps each job record that claims a workflow version to
+// that commit; `unpinned` is the first job record that claims none; `invalid` is the cause of the first unreadable claim.
+/** @param {{ hc: HerdrCommand, space: string, root: string, worktrees: Map<number, string>, platform: NodeJS.Platform, store: () => string, coordinator?: { address: string, pid: number, createdMs: number } }} options */
+async function rootJobActivity({ hc, space, root, worktrees, platform, store, coordinator }) {
   const index = (rows) => {
     const terminals = new Map();
     for (const row of rows) {
@@ -2780,10 +2903,10 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, coordinat
   let held;
   let unpinned;
   let invalid;
-  let store;
+  let storePath;
   /** @type {Map<string, string>} */
   const pins = new Map();
-  /** @type {Map<string, { card: number, worktree: string, mark: string, commit: string }>} */
+  /** @type {Map<string, SettlingJob>} */
   const settling = new Map();
   /** @type {{ address: string, parent: unknown, name: unknown, argv: unknown }[]} */
   const waits = [];
@@ -2828,17 +2951,28 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, coordinat
         if (active) {
           const reason = (() => {
             if (isCodexJobRecord({ native: record })) return CODEX_HOLDS;
-            // macOS and Windows observers cannot bind a live process to its launch, so the platform decides first.
-            if (platform !== 'linux') return SETTLED_LINUX_ONLY;
+            // The macOS observer cannot bind a live process to its launch, so the platform decides first.
+            if (platform !== 'linux' && platform !== 'win32') return SETTLED_PLATFORMS_ONLY;
             if (!workflow) return PREDATES_SETTLEMENT;
             // A label-only record stays a retained claim, but nothing binds its live process to the version.
             if (workflow.mark === undefined || workflow.commit === undefined) return NOT_BOUND;
-            store ??= workflowStore(root);
-            if (workflow.mark !== join(store, workflow.commit)) return NOT_BOUND;
+            const windows = platform === 'win32';
+            storePath ??= store();
+            if (workflow.mark !== (windows ? win32 : posixPath).join(storePath, workflow.commit)) return NOT_BOUND;
+            // A Windows job's terminal process is its launcher, which must run the pinned copy's own script.
+            if (windows && (!isLaunchCommand(record.argv, 'launch-job') || record.argv[1] !== win32.join(workflow.mark, 'scripts', 'coordinator.mjs'))) return NOT_BOUND;
             const card = Number(record.labels['fabraik.card']);
             const worktree = worktrees.get(card);
+            // The worktree choice rests on the launch's own card: among the leading environment words, as `launchJob` reads
+            // them, exactly one must be the card word, and its text must be the label's exact card text.
+            if (windows) {
+              const end = record.argv.findIndex((word, i) => i >= 3 && !ENVIRONMENT_WORD.test(word));
+              const launchCards = record.argv.slice(3, end === -1 ? undefined : end).filter((word) => word.startsWith('PRE_APPROVED_RUN_CARD='));
+              const cardText = String(card);
+              if (launchCards.length !== 1 || launchCards[0] !== `PRE_APPROVED_RUN_CARD=${cardText}` || record.labels['fabraik.card'] !== cardText) return NOT_SETTLED;
+            }
             if (worktree === undefined || !LOCAL_HERDR_TERMINAL.test(address)) return NOT_SETTLED;
-            settling.set(address, { card, worktree, mark: workflow.mark, commit: workflow.commit });
+            settling.set(address, { card, worktree, mark: workflow.mark, commit: workflow.commit, ...(windows ? { launch: record.argv, root } : {}) });
             return undefined;
           })();
           if (reason !== undefined) {
@@ -3004,7 +3138,7 @@ async function pendingRootDrain({ root, git, gh, hc, herdrApp, platform }) {
     const here = localProjectSpaces(await listSpaces(herdrApp), root, platform);
     if (here.length > 1) throw new Error(manySpaces(here, root));
     const records = here.length
-      ? await rootJobActivity({ hc, space: here[0].id, root, worktrees: registeredWorktrees(root, git, platform), platform })
+      ? await rootJobActivity({ hc, space: here[0].id, root, worktrees: registeredWorktrees(root, git, platform), platform, store: storeOf(git, platform) })
       : { pins: new Map() };
     return await rootDrain({ git, gh, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
   } catch (error) {
@@ -3017,8 +3151,8 @@ async function pendingRootDrain({ root, git, gh, hc, herdrApp, platform }) {
 // `gh` and `deliveryState` locate the repository's delivery lane, read only when a shared contract changes, on `platform`,
 // and then locked on Linux and Windows; a caller that supplies no `gh` cannot advance such a change. A home names its coordinated projects in
 // `enrolledProjects`, each with a `git` runner bound to its clone, whose jobs hold this root until settled in that clone.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[] }} options */
-export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [] }) {
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[], node?: string }} options */
+export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [], node = process.execPath }) {
   const REPORT_LIMIT = 300;
   const report = (code, line) => {
     print(oneLine(line).slice(0, REPORT_LIMIT));
@@ -3048,7 +3182,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       if (!sole) return report(1, 'Root update unavailable: the sole Coordinator could not be verified for this terminal.');
       const { coordinator } = sole;
       const worktrees = registeredWorktrees(root, git, platform);
-      const initial = await rootJobActivity({ hc: observe, space: space.id, root, worktrees, platform }).catch(() => undefined);
+      const store = storeOf(git, platform);
+      const initial = await rootJobActivity({ hc: observe, space: space.id, root, worktrees, platform, store }).catch(() => undefined);
       if (!initial) return terminalUnavailable();
       // A coordinated project's jobs carry that project's space, so they hold this root through their own inventory, each
       // judged against its own clone's registered worktrees.
@@ -3062,7 +3197,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         if (seenSpaces.has(projectSpaceOf.id)) return report(1, inventoryFailure);
         seenSpaces.add(projectSpaceOf.id);
         const projectWorktrees = registeredWorktrees(project.root, project.git, platform);
-        const activity = await rootJobActivity({ hc: observe, space: projectSpaceOf.id, root: project.root, worktrees: projectWorktrees, platform }).catch(() => undefined);
+        const activity = await rootJobActivity({ hc: observe, space: projectSpaceOf.id, root: project.root, worktrees: projectWorktrees, platform,
+          store: storeOf(project.git, platform) }).catch(() => undefined);
         if (!activity) return terminalUnavailable();
         projects.push({ ...project, space: projectSpaceOf.id, activity });
       }
@@ -3070,7 +3206,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       const hold = (reason) => report(7, `Root update held: ${reason}`);
       const holdTerminal = (address) => hold(`a live job or worktree holder is running in terminal ${address}.`);
       const holdJob = ({ address, reason }) => hold(`the live job in terminal ${address} is running: ${reason}.`);
-      const holdProject = (name, { address }) => hold(`a live job of project ${name} is running in terminal ${address}.`);
+      const holdProject = (name, { address, reason }) => hold(`a live job of project ${name} is running in terminal ${address}${reason ? `: ${reason}` : ''}.`);
       const drain = rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid });
       // The comparisons read the git directory each injected runner names, read once, so they follow that runner's checkout.
       const projectGitDirs = new Map();
@@ -3151,7 +3287,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       try {
         stage = 'job inventory';
         const currentWorktrees = registeredWorktrees(root, git, platform);
-        const current = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, coordinator });
+        const current = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, store, coordinator });
         if (current.invalid) return drainHold(current);
         if (current.held) return holdJob(current.held);
         const currentSettlement = settlementHold(current.settling);
@@ -3161,7 +3297,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         const currentProjects = [];
         for (const project of projects) {
           currentProjects.push(await rootJobActivity({ hc, space: project.space, root: project.root,
-            worktrees: registeredWorktrees(project.root, project.git, platform), platform, coordinator }));
+            worktrees: registeredWorktrees(project.root, project.git, platform), platform, store: storeOf(project.git, platform), coordinator }));
         }
         const currentInvalid = projectInvalid(currentProjects);
         if (currentInvalid !== undefined) return currentInvalid;
@@ -3181,8 +3317,22 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         const folders = [...currentWorktrees.values()];
         if (platform === 'win32') {
           stage = 'native process observation';
-          const holder = current.manual.length && windowsManualWorktreeHolder(manualProcessOps, current.manual, folders, (await terminalHolders(hc)).map(({ pid }) => pid));
-          if (holder) return holdTerminal(holder);
+          let manual = current.manual;
+          if (settling.size) {
+            // A settling project job is a terminal of its project's inventory, so every inventory's terminals are observed.
+            /** @type {Map<string, ManualTerminal>} */
+            const merged = new Map();
+            for (const terminal of [current, ...currentProjects].flatMap((activity) => activity.manual)) {
+              if (merged.has(terminal.address) && !isDeepStrictEqual(merged.get(terminal.address), terminal)) throw new Error();
+              merged.set(terminal.address, terminal);
+            }
+            manual = [...merged.values()].sort(byNativePid);
+          }
+          // rootJobActivity records each Windows settling job's launch and project root.
+          const holder = manual.length ? windowsManualWorktreeHolder(manualProcessOps, manual, folders, (await terminalHolders(hc)).map(({ pid }) => pid),
+            node, /** @type {Map<string, Required<SettlingJob>>} */ (settling)) : undefined;
+          if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
+          if (holder) return holdTerminal(holder.address);
         } else if (folders.length || settling.size) {
           if ((platform !== 'linux' && platform !== 'darwin')
             || !local.some(({ address }) => address === coordinator.address)) throw new Error();
@@ -3194,7 +3344,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           const scope = currentScope();
           if (platform === 'darwin') {
             stage = 'job inventory';
-            const confirmed = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, coordinator });
+            const confirmed = await rootJobActivity({ hc, space: space.id, root, worktrees: currentWorktrees, platform, store, coordinator });
             if (confirmed.invalid) return drainHold(confirmed);
             if (confirmed.held) return holdJob(confirmed.held);
             const confirmedHold = await drainHold(confirmed);

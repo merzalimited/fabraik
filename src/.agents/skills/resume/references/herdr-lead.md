@@ -332,7 +332,8 @@ executable (its step 5), `node scripts/coordinator.mjs sweep` (a separate verifi
 procedure provides a verified checkout at the fetched target.
 
 A command active in a live Herdr terminal and using a registered job worktree holds the update; a verified idle
-shell can stay open. Where it cannot verify terminal activity, it leaves the root untouched. On Windows,
+shell can stay open. A pinned Claude job settled in its own worktree on Linux or Windows does not hold it, as that
+procedure's step 2 says. Where it cannot verify terminal activity, it leaves the root untouched. On Windows,
 enable the root observer as the Herdr add-on's Windows setup says.
 
 Report the current verified dirty or divergent reason once while it continues. A different verified root state
