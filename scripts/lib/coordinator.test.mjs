@@ -2485,13 +2485,13 @@ const FOREIGN_NODE = 'C:\\Tools\\Other\\node.exe';
  * `node` 'alias' records the launcher's Node by its 8.3 alias, and 'portable' records and runs another Node; `image`
  * 'foreign' reads another file as the launcher's native image; `argv` 'stale' gives the native launcher a later prompt than
  * its record; `children` 'two' adds a second claude.exe beside the first, and 'not-claude' runs node.exe in its place;
- * `launcherAt` 'worktree' or 'other-card' moves the launcher into card 5's or card 9's worktree; `claudeAt` 'root',
+ * `launcherAt` 'worktree' or 'other-card' moves the launcher into card 5's or card 9's worktree, and 'subfolder' into the project root's `docs` folder; `claudeAt` 'root',
  * 'case-sibling' (JOB-5 beside job-5), 'other-card', 'alias' (the worktree's 8.3 alias) or 'foreign' (a sibling folder)
  * moves Claude and its tool; `toolAt` 'root' moves the tool alone; `foreground` 'claude' makes Claude the foreground Herdr
  * reports in place of the launcher; `probe` 'denied' fails the native probe, 'malformed-launches' adds a key to its launch
- * fact and 'changed-sample' changes Claude's birth between its two samples; `longPath` replaces the fake resolver, which
+ * fact, 'duplicate-launch' lists the launch twice and 'changed-sample' changes Claude's birth between its two samples; `longPath` replaces the fake resolver, which
  * keeps each spelling and its case and maps only the Node alias to the configured Node.
- * @typedef {{ script?: 'root', node?: 'alias' | 'portable', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'changed-sample', longPath?: (path: string) => string }} WindowsSettledJob
+ * @typedef {{ script?: 'root', node?: 'alias' | 'portable', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', longPath?: (path: string) => string }} WindowsSettledJob
  */
 
 /**
@@ -2596,7 +2596,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const claudeDir = claudeAt === 'root' ? projectRoot : claudeAt === 'case-sibling' ? facing(join(scratch, 'JOB-5'))
     : claudeAt === 'other-card' ? facing(otherCheckout) : claudeAt === 'alias' ? shortNameOf(checkout)
       : claudeAt === 'foreign' ? facing(join(scratch, 'elsewhere')) : facing(checkout);
-  const launcherDir = windows.launcherAt === 'worktree' ? facing(checkout) : windows.launcherAt === 'other-card' ? facing(otherCheckout) : projectRoot;
+  const launcherDir = windows.launcherAt === 'worktree' ? facing(checkout) : windows.launcherAt === 'other-card' ? facing(otherCheckout) : windows.launcherAt === 'subfolder' ? win32.join(projectRoot, 'docs') : projectRoot;
   const nativeImage = windows.image === 'foreign' ? FOREIGN_NODE : windows.node === 'portable' ? PORTABLE_NODE : configuredNode;
   /** @type {{ pid: number, parent: number, image: string, cwd: string, workflow?: string[] }[]} */
   const tree = [
@@ -2664,11 +2664,12 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
       const sample = tree.map(({ pid, parent, image }, index) => ({ rootPid: jobPid, pid, ppid: parent, birth: 1_795_725_666 + index, image }));
       const after = structuredClone(sample);
       if (windows.probe === 'changed-sample') after[1].birth += 1;
-      const launches = request.launches.map((pid) => {
+      const launches = request.launches.flatMap((pid) => {
         if (pid !== jobPid) throw new Error('unexpected launch pid');
         const fact = { pid, image: nativeImage, argv: nativeArgv,
           children: tree.filter(({ parent }) => parent === pid).map((child) => ({ pid: child.pid, workflow: child.workflow })) };
-        return windows.probe === 'malformed-launches' ? { ...fact, cwd: launcherDir } : fact;
+        if (windows.probe === 'duplicate-launch') return [fact, fact];
+        return [windows.probe === 'malformed-launches' ? { ...fact, cwd: launcherDir } : fact];
       });
       return { status: 0, stderr: '', stdout: JSON.stringify({ before: sample, after,
         roots: [{ pid: jobPid, creatorPid: holderPid, creatorBirth: 1_795_725_665, verified: true, idle: false }],
@@ -2789,6 +2790,7 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     caseOnlySibling: { windows: { claudeAt: 'case-sibling' } },
     otherCardsWorktree: { worktree: 'both', windows: { claudeAt: 'other-card' } },
     launcherInOtherCardsWorktree: { worktree: 'both', windows: { launcherAt: 'other-card' } },
+    launcherInProjectSubfolder: { windows: { launcherAt: 'subfolder' } },
     startup: { worktree: 'none' },
     noMarker: { marker: null },
     codex: { runtime: 'codex' },
@@ -2796,6 +2798,7 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     wrongPin: { record: 'wrong-pin' },
     deniedProbe: { windows: { probe: 'denied' } },
     malformedLaunches: { windows: { probe: 'malformed-launches' } },
+    duplicateLaunch: { windows: { probe: 'duplicate-launch' } },
     changedSample: { windows: { probe: 'changed-sample' } },
   };
   const observed = {};
@@ -2825,6 +2828,7 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     caseOnlySibling: notSettled,
     otherCardsWorktree: notSettled,
     launcherInOtherCardsWorktree: notSettled,
+    launcherInProjectSubfolder: notSettled,
     startup: notSettled,
     noMarker: windowsJobHeld('its workflow version predates settled root updates'),
     codex: windowsJobHeld('Codex jobs hold the root in this release'),
@@ -2834,6 +2838,7 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
       line: `Root update unavailable: its record t5 carries the workflow root mark ${wrongPin.mark} but the fabraik.workflow label ${wrongPin.label}.`.slice(0, 300) },
     deniedProbe: unavailable,
     malformedLaunches: unavailable,
+    duplicateLaunch: unavailable,
     changedSample: unavailable,
   });
 });
