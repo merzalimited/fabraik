@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { askAnswers, askAtTerminal, parseAnswers, validateAnswers, validateBoard } from './init-answers.mjs';
+import { starterSettings } from './init-project-files.mjs';
 import { readSettingsHeader } from './runtimes.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 
@@ -261,6 +262,7 @@ function scripted(script) {
 const RUNTIMES_Q = 'Which runtimes will this repository run? (claude, codex, both)';
 const TRACKER_Q = 'Where should cards live: a GitHub Project board (teams), Markdown files in this repository (one person), a Linear team, a Jira Cloud project, or an Azure Boards project? (github/markdown/linear/jira/azure)';
 const TEAM_Q = 'The key of the Linear team that will hold the cards, the prefix of its issue IDs such as ENG:';
+const teamRefusal = (reply) => `"${reply}" is not a team key, which starts with a capital letter followed by capital letters and digits, so it was not taken. `;
 const OWNER_Q = 'GitHub login that owns the board, a personal account or an organisation:';
 const REPOSITORY_Q = 'The name of this repository on GitHub:';
 const CROSS_FAMILY_Q = `With both runtimes, a review the workflow's tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime's provider, so your Claude Code and your Codex subscriptions each receive them. Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows. Authorize cross-family review? (yes/no)`;
@@ -480,9 +482,9 @@ test('askAnswers under linear asks for the team key until it is valid and skips 
     { question: 'Is octocat a personal account or an organisation? (personal/organisation)', reply: 'personal' },
     { question: REPOSITORY_Q, reply: 'widgets' },
     { question: TEAM_Q, reply: 'eng' },
-    { question: TEAM_Q, reply: '' },
-    { question: TEAM_Q, reply: '1ENG' },
-    { question: TEAM_Q, reply: ' ENG ' },
+    { question: `${teamRefusal('eng')}${TEAM_Q}`, reply: '' },
+    { question: `${teamRefusal('')}${TEAM_Q}`, reply: '1ENG' },
+    { question: `${teamRefusal('1ENG')}${TEAM_Q}`, reply: ' ENG ' },
     { question: GREPTILE_Q, reply: 'no' },
     { question: DIRECT_DOCS_Q, reply: 'yes' },
     { question: HERDR_Q, reply: 'yes' },
@@ -511,6 +513,184 @@ test('askAnswers under linear asks for the team key until it is valid and skips 
   });
   assert.ok(linear.finished(), 'every scripted question was asked, and none beyond them');
   assert.ok(!linear.asked.some((question) => /documentation sweep|Number of the existing GitHub Project|API key|token/i.test(question)), JSON.stringify(linear.asked));
+});
+
+// The onboarding questions, written out by hand from the settled flow. `detected` is passed to askAnswers as its second
+// argument, so the suggestions never depend on this machine's PATH.
+const askDetecting = (ask, detected) => /** @type {(ask: unknown, detected: object) => Promise<ReturnType<typeof validateAnswers>>} */ (/** @type {unknown} */ (askAnswers))(ask, detected);
+const DETECTED = { claude: true, codex: true, gemini: true, antigravityOnly: false, herdr: true };
+const WINDOWS_NOTE = process.platform === 'win32' ? " On Windows, Gemini does no reviews, because Antigravity's terminal sandboxing cannot be verified there." : '';
+const found = (names) => `Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity): type the ones you use from claude, codex and gemini, separated by commas. Gemini runs through the agy command. On this machine's PATH: ${names}; that only suggests.${WINDOWS_NOTE} (Enter for ${names})`;
+const CROSS_FAMILY_BODY = `With both runtimes, a review the workflow's tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime's provider, so your Claude Code and your Codex subscriptions each receive them. Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows.`;
+const ANTIGRAVITY_NOTE = " You chose Gemini too, so each such review also sends them to Google's Antigravity for a supplemental review.";
+const CROSS_Q = (gemini) => `${CROSS_FAMILY_BODY}${gemini ? ANTIGRAVITY_NOTE : ''} Authorize cross-family review? (yes/no, Enter for yes)`;
+const GEMINI_LINE = "Gemini reviews only where Claude and Codex check each other's work, so this install records no Gemini review; Gemini stays available to run the Herdr coordinator.";
+const WHO_LINE = 'Who does each job: the recommended setup gives each job its own seat, a role whose model and effort the workflow ships and retunes with each release. Planning and reviewing run on the strongest models, building on a model sized to the work, and exploring and testing on a fast one. Where Claude and Codex are both present, reviews go to the other family. You can change who does each job later in Settings.';
+const herdrQuestion = (onPath) => `Herdr is highly recommended: it gives you a coordinator that picks up Ready cards and runs several jobs side by side, and a queue panel showing what needs you, what is running and what is next. ${onPath ? "Herdr is on this machine's PATH." : "Herdr is not on this machine's PATH; each machine installs it through the herdr-setup skill."} Use Herdr? (yes/no, Enter for yes)`;
+const COORDINATOR_Q_GEMINI = "Which runtime should run the Herdr coordinator? antigravity runs it in Google's Antigravity, which then receives the coordinator's conversation. (claude/codex/antigravity, Enter for claude)";
+const WAIT_Q = 'When should finished work wait for your yes? always: every finished card waits; on-screen: a card waits when its change shows on screen, and merges on its evidence otherwise; never: a card merges on its evidence, recorded as when-needed. In every choice a card still waits when one of the risky-case wait reasons holds. Herdr jobs do not follow this setting yet: a Herdr job for a Ready card merges on its evidence unless its card carries the show-me-first marker. (always/on-screen/never, Enter for on-screen)';
+const PLAN_Q = 'Approve each plan before anything is built? (yes/no, Enter for no)';
+const SITE_Q = "Turn on the docs website, which renders this repository's documents as one site you build and open on your machine? (yes/no, Enter for yes)";
+const SWEEP_Q = 'Turn on the weekly docs check, the documentation sweep? Yes installs the sweep-scope check and its parser packages, the documentation standard, the sweep and day-after triage manuals and the documentation format pages; the two routines run only once you create them as cloud routines on your Claude account. No leaves all of it out. (yes/no, Enter for yes)';
+const GREPTILE_DEFAULT_Q = 'Turn on the Greptile external review add-on? The repository must be connected in the Greptile dashboard first. (yes/no, Enter for no)';
+const PROJECT_Q = 'Number of the existing GitHub Project to use as the board, or "create" to have one made:';
+const PERSONAL_Q = 'Is octocat a personal account or an organisation? (personal/organisation)';
+
+// The board questions and the rest, answered with literal replies.
+const boardSteps = [
+  { question: TRACKER_Q, reply: 'github' },
+  { question: OWNER_Q, reply: 'octocat' },
+  { question: PERSONAL_Q, reply: 'personal' },
+  { question: REPOSITORY_Q, reply: 'widgets' },
+  { question: PROJECT_Q, reply: '7' },
+];
+const tailSteps = [
+  { question: DIRECT_DOCS_Q, reply: 'yes' },
+  { question: INTERFACE_Q, reply: 'no' },
+  { question: document('Coding standards'), reply: 'starter' },
+  { question: document('Testing strategy'), reply: 'starter' },
+];
+
+test('askAnswers asks the onboarding questions in order, explains who does each job before the Herdr question, and skips each one an earlier answer makes moot', async () => {
+  const everything = scripted([
+    { question: found('claude, codex, gemini'), reply: '' },
+    { question: CROSS_Q(true), reply: '' },
+    { question: `${WHO_LINE}\n${herdrQuestion(true)}`, reply: '' },
+    { question: COORDINATOR_Q_GEMINI, reply: '' },
+    { question: WAIT_Q, reply: '' },
+    { question: PLAN_Q, reply: '' },
+    ...boardSteps,
+    { question: SITE_Q, reply: '' },
+    { question: SWEEP_Q, reply: '' },
+    { question: GREPTILE_DEFAULT_Q, reply: '' },
+    ...tailSteps,
+  ]);
+  const answers = await askDetecting(everything.ask, DETECTED);
+  assert.ok(everything.finished(), 'every question was asked, in order, and none beyond them');
+  assert.equal(answers.coordinator, 'claude');
+  assert.equal(answers.herdr, true);
+
+  const single = scripted([
+    { question: found('claude, gemini'), reply: 'claude, gemini' },
+    { question: `${GEMINI_LINE}\n${WHO_LINE}\n${herdrQuestion(false)}`, reply: 'no' },
+    { question: WAIT_Q, reply: 'always' },
+    { question: PLAN_Q, reply: 'yes' },
+    ...boardSteps,
+    { question: SITE_Q, reply: 'yes' },
+    { question: SWEEP_Q, reply: 'no' },
+    { question: GREPTILE_DEFAULT_Q, reply: 'no' },
+    ...tailSteps,
+  ]);
+  const claudeOnly = await askDetecting(single.ask, { ...DETECTED, codex: false, herdr: false });
+  assert.ok(single.finished(), 'neither the cross-family question nor the coordinator question is asked');
+  assert.deepEqual(claudeOnly.runtimes, ['claude']);
+  assert.equal(claudeOnly.gemini, true);
+  assert.equal(claudeOnly.herdr, false);
+  assert.equal('coordinator' in claudeOnly, false);
+});
+
+test('askAnswers suggests the recommended setup on each empty reply and refuses any other reply with its cause', async () => {
+  const script = scripted([
+    { question: found('claude, codex, gemini'), reply: 'cobol' },
+    { question: `"cobol" is not one of claude, codex and gemini, so the reply was not taken. ${found('claude, codex, gemini')}`, reply: 'gemini' },
+    { question: `"gemini" names neither claude nor codex, and the workflow runs on at least one of them, so the reply was not taken. ${found('claude, codex, gemini')}`, reply: '' },
+    { question: CROSS_Q(true), reply: '' },
+    { question: `${WHO_LINE}\n${herdrQuestion(true)}`, reply: '' },
+    { question: COORDINATOR_Q_GEMINI, reply: '' },
+    { question: WAIT_Q, reply: 'sometimes' },
+    { question: `"sometimes" is not one of always/on-screen/never, so it was not taken. ${WAIT_Q}`, reply: '' },
+    { question: PLAN_Q, reply: '' },
+    ...boardSteps,
+    { question: SITE_Q, reply: '' },
+    { question: SWEEP_Q, reply: '' },
+    { question: GREPTILE_DEFAULT_Q, reply: '' },
+    ...tailSteps,
+  ]);
+  const answers = await askDetecting(script.ask, DETECTED);
+  assert.ok(script.finished());
+  assert.deepEqual(answers, {
+    version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude',
+    waitForOwner: 'on-screen', planApproval: false, docsSite: 'local', docSweep: true, greptile: false,
+    board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, directDocs: true,
+    userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
+    given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'],
+  });
+});
+
+// One row per value that differs from the recommended setup. `typed` holds the reply to each settings question the row
+// is asked; a key left out is a question the earlier replies make moot. `file` holds exactly the settings keys answered.
+const RECOMMENDED_TYPED = { runtimes: '', cross: '', herdr: '', coordinator: '', wait: '', plan: '', site: '', sweep: '', greptile: '' };
+const RECOMMENDED_FILE = { runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude', waitForOwner: 'on-screen', planApproval: false, docsSite: 'local', docSweep: true, greptile: false };
+const RECOMMENDED_SETTINGS = {
+  version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: true, docSweep: true, docsSite: 'local', crossFamilyReview: true,
+  planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'claude' }, supplementalReviewer: { runtime: 'antigravity' },
+};
+const without = (object, ...keys) => Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
+const ROWS = [
+  { name: 'runtimes codex', typed: { ...RECOMMENDED_TYPED, runtimes: 'codex', cross: undefined },
+    file: { ...without(RECOMMENDED_FILE, 'crossFamilyReview'), runtimes: ['codex'], gemini: false, coordinator: 'codex' },
+    settings: { ...without(RECOMMENDED_SETTINGS, 'crossFamilyReview', 'supplementalReviewer'), runtimes: ['codex'], coordinator: { runtime: 'codex' } } },
+  { name: 'crossFamilyReview no', typed: { ...RECOMMENDED_TYPED, cross: 'no' },
+    file: { ...RECOMMENDED_FILE, crossFamilyReview: false },
+    settings: without(RECOMMENDED_SETTINGS, 'crossFamilyReview', 'supplementalReviewer') },
+  { name: 'gemini no', typed: { ...RECOMMENDED_TYPED, runtimes: 'claude, codex' },
+    file: { ...RECOMMENDED_FILE, gemini: false },
+    settings: without(RECOMMENDED_SETTINGS, 'supplementalReviewer') },
+  { name: 'herdr no', typed: { ...RECOMMENDED_TYPED, herdr: 'no', coordinator: undefined },
+    file: { ...without(RECOMMENDED_FILE, 'coordinator'), herdr: false },
+    settings: { ...without(RECOMMENDED_SETTINGS, 'coordinator'), herdr: false } },
+  { name: 'coordinator antigravity', typed: { ...RECOMMENDED_TYPED, coordinator: 'antigravity' },
+    file: { ...RECOMMENDED_FILE, coordinator: 'antigravity' },
+    settings: { ...RECOMMENDED_SETTINGS, coordinator: { runtime: 'antigravity' } } },
+  { name: 'waitForOwner never', typed: { ...RECOMMENDED_TYPED, wait: 'never' },
+    file: { ...RECOMMENDED_FILE, waitForOwner: 'when-needed' },
+    settings: { ...RECOMMENDED_SETTINGS, waitForOwner: 'when-needed' } },
+  { name: 'planApproval yes', typed: { ...RECOMMENDED_TYPED, plan: 'yes' },
+    file: { ...RECOMMENDED_FILE, planApproval: true },
+    settings: { ...RECOMMENDED_SETTINGS, planApproval: true } },
+  { name: 'docsSite no', typed: { ...RECOMMENDED_TYPED, site: 'no' },
+    file: { ...RECOMMENDED_FILE, docsSite: 'off' },
+    settings: without(RECOMMENDED_SETTINGS, 'docsSite') },
+  { name: 'docSweep no', typed: { ...RECOMMENDED_TYPED, sweep: 'no' },
+    file: { ...RECOMMENDED_FILE, docSweep: false },
+    settings: { ...RECOMMENDED_SETTINGS, docSweep: false } },
+  { name: 'greptile yes', typed: { ...RECOMMENDED_TYPED, greptile: 'yes' },
+    file: { ...RECOMMENDED_FILE, greptile: true },
+    settings: { ...RECOMMENDED_SETTINGS, greptile: true } },
+];
+
+// The typed replies of a row in the order they are asked, each question matched by what it opens or asks.
+function typedSteps(typed) {
+  const settings = [
+    ['runtimes', /^Which do you have\?/], ['cross', /Authorize cross-family review\?/], ['herdr', /Use Herdr\?/], ['coordinator', /^Which runtime should run the Herdr coordinator\?/],
+    ['wait', /^When should finished work wait for your yes\?/], ['plan', /^Approve each plan before anything is built\?/],
+  ];
+  const after = [['site', /^Turn on the docs website/], ['sweep', /^Turn on the weekly docs check/], ['greptile', /^Turn on the Greptile external review add-on\?/]];
+  const pick = (list) => list.filter(([key]) => typed[key] !== undefined).map(([key, match]) => ({ match, reply: typed[key] }));
+  const literal = (steps) => steps.map(({ question, reply }) => ({ match: question, reply }));
+  return [...pick(settings), ...literal(boardSteps), ...pick(after), ...literal(tailSteps)];
+}
+
+test('typed replies and an answers file with the same answers write the same settings file, one setting at a time', async () => {
+  for (const row of ROWS) {
+    const remaining = typedSteps(row.typed);
+    const ask = async (question) => {
+      const next = remaining.shift();
+      assert.ok(next, `${row.name}: unexpected question: ${question}`);
+      if (typeof next.match === 'string') assert.equal(question, next.match, row.name);
+      else assert.match(question, next.match, row.name);
+      return next.reply;
+    };
+    const typed = await askDetecting(ask, DETECTED);
+    assert.deepEqual(remaining, [], `${row.name}: every scripted reply was asked for`);
+    const fromFile = parseAnswers(JSON.stringify({
+      version: 1, ...row.file, board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 }, directDocs: true,
+      userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
+    }), LABEL, DETECTED);
+    const expected = `${JSON.stringify(row.settings, null, 2)}\n`;
+    assert.equal(starterSettings(typed), expected, `${row.name}: typed replies`);
+    assert.equal(starterSettings(fromFile), expected, `${row.name}: answers file`);
+  }
 });
 
 // Streams standing in for a terminal: each prompt written to `output` is answered with the next reply, and the input
