@@ -132,25 +132,15 @@ Within one claim, a list of inputs the code handles the same way stays one behav
 one mutation. A spelling an accident-catcher does not read, which the first standing security guarantee in
 `AGENTS.md` calls a known limit, is no protected invariant and takes no such mutation.
 
-A `tester` run discharges an ordinary behaviour's required mutation in the orchestrator's place only when all of these
-hold. The dispatch marked the behaviour `reusable` and the tester reported it `red`. Its baseline, break and restore
-receipts, saved in the worklog word for word, select the claim's focused test and pass the three-receipt check of the `tdd` skill's "Receipts".
-The break the tester reported is the plausible mutation the plan records for the claim, so the proof is the one the
-orchestrator's own run of that mutation would give. The tester ran as a seat the session dispatched, on the session's
-own machine and environment, so the runtime the session knows is the one the tester used. A reuse check run with no path
-argument at the head the review covers, `node scripts/run-log.mjs tester reuse -- git diff --quiet <tester head> HEAD`,
-where `<tester head>` is those receipts' `head=`, reads `exit 0` and `tree=clean`, so every tracked file, the lockfile
-included, is as the tester ran it. Any later change to a tracked file fails that check. The check cannot see the runtime
-or the installed dependencies, so a change the session knows of after the tester run, such as another Node version, a
-reinstall or an edit under `node_modules`, voids the reuse as it voids a receipt under section 6, at the same head as at
-another; the orchestrator then executes and logs that mutation itself. The reuse check is never carried to another head:
-when the head moves after review, it runs again at the head to be delivered and each mutation whose check then fails is
-executed and logged before delivery, while a head the final rebase left unchanged keeps it. An exit-1 comparison
-means tracked files differ. Execute and log each owed mutation, then pass
-`--tester-recovery '{"comparison":12,"mutations":[[13,14,15]]}'` when reading and rendering the settled evidence.
-Replace these example line numbers with the comparison and each fresh baseline, break and restore receipt. Keep the
-comparison in the log. Diagnose any other nonzero result and rerun the comparison before settling reuse.
-A protected invariant's adversarial convergence mutation is never discharged by a tester run. The reviewer refuses as an unexecuted mutation a reused tester mutation that lacks a passing reuse check at the reviewed head, or whose break is not the plausible mutation the plan records.
+Independent break-and-restore proofs by the `tester` seat are required only where a claim changes a protected invariant:
+one the subject floor above names, or one on a surface the `security review`, `sign-off` or `hard to undo` row of the
+Surfaces table in `AGENTS.md` names. A claim whose test's discrimination is genuinely in doubt takes one as well. A
+tester run is evidence beside the orchestrator's own and discharges no mutation the `tdd` skill requires; a protected
+invariant keeps its adversarial convergence mutation. An ordinary bug fix or routine feature takes no tester run: its
+red-before-green, the same focused test failing for the claimed reason before the change and passing after it, and the
+fresh review of the final tree are its discrimination proof, and without qualifying red the `tdd` skill's executed
+wrong-behaviour check applies. A repair to a test or its oracle never weakens an assertion that protects a protected
+invariant.
 
 The architect fixes the observer, independent expectations and acceptance examples before implementation, then
 proposes the mode per claim; the orchestrator validates the proposal and applies the subject floor.

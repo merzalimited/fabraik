@@ -355,7 +355,7 @@
     },
     {
       "path": ".agents/skills/resume/references/tester.md",
-      "sha256": "f16b425d8d2a01f41564835ff5fd1b8e4114f226c0a1db713209140858ae581c"
+      "sha256": "55fa2c8869c7e11a0755660f527e4e0853cd986cb9e241b6e5fd5b99306a0d89"
     },
     {
       "path": ".agents/skills/resume/references/visual.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "864c14bb273dc5c85eee9cda4b943f02845d312df7fd62f8658302fbb2e3f797"
+      "sha256": "e732e9e7c46e4a2cc101e31d1db7b41501ea2d1efa37d0adc8f551e8d3bb10e2"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -631,7 +631,7 @@
     },
     {
       "path": ".claude/agents/tester.md",
-      "sha256": "805b74e919e72dc3fec11bfeb32d337b02eeaa9e991fdb17837e1051ab469fb9"
+      "sha256": "8c559ac4f73822b698f981782f8fb2970402bd195fc9167c542cbfe7cbf161fb"
     },
     {
       "path": ".claude/hooks/.gitattributes",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/tester.md",
-      "sha256": "f16b425d8d2a01f41564835ff5fd1b8e4114f226c0a1db713209140858ae581c"
+      "sha256": "55fa2c8869c7e11a0755660f527e4e0853cd986cb9e241b6e5fd5b99306a0d89"
     },
     {
       "path": ".claude/skills/resume/references/visual.md",
@@ -1007,7 +1007,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "864c14bb273dc5c85eee9cda4b943f02845d312df7fd62f8658302fbb2e3f797"
+      "sha256": "e732e9e7c46e4a2cc101e31d1db7b41501ea2d1efa37d0adc8f551e8d3bb10e2"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1087,7 +1087,7 @@
     },
     {
       "path": ".codex/agents/tester.toml",
-      "sha256": "5f2bd7a2b252324c234a492da99fdd08ffd73fe51cc6e671de26681279a960df"
+      "sha256": "3466c34fbc76718c64ae6db9ffc1dfdd229a4205f2217347d80675412fa27bf6"
     },
     {
       "path": ".codex/hooks.json",
