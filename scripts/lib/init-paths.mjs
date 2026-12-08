@@ -2,9 +2,9 @@
 // drivers can lack the volume mapping native realpath needs. Compiler files stay in one owned temporary directory.
 
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
+import fs, { accessSync, constants, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, win32 } from 'node:path';
+import { delimiter, join, resolve, win32 } from 'node:path';
 
 const BRIDGE_SCRIPT = String.raw`$PSModuleAutoLoadingPreference = 'None'
 $ErrorActionPreference = 'Stop'
@@ -79,4 +79,19 @@ export function sameWindowsDirectory(left, right) {
       throw Object.assign(new Error('Directory identity temporary cleanup failed.'), { identityTemp: temporary });
     }
   }
+}
+
+// The absolute path of the first executable regular file named `name` in a folder on `env.PATH`, null where none holds
+// one. It runs nothing: an hc command can start a core from the caller's environment.
+export function onPath(env, name) {
+  for (const folder of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    try {
+      const file = resolve(folder, name);
+      accessSync(file, constants.X_OK);
+      if (statSync(file).isFile()) return file;
+    } catch {
+      // Try the next folder.
+    }
+  }
+  return null;
 }

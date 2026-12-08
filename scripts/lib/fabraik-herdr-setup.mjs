@@ -11,9 +11,9 @@
 // the machine.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from './coordinator.mjs';
@@ -22,6 +22,7 @@ import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositori
 import { quote, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
 import { coordinatedHomeProjects, homeRepositories, projectsFromListBytes } from './home-project.mjs';
+import { onPath } from './init-paths.mjs';
 import { sameDirectory } from './init.mjs';
 import { readCoordinator } from './merge-evidence.mjs';
 import { checkContained, kindOf } from './runtimes.mjs';
@@ -131,20 +132,6 @@ const done = (step, text = 'done') => ({ step, line: `${step}: ${text}`, state: 
 const notDone = (step, cause, fix) => ({ step, line: `${step}: not done (${cause}); ${fix}`, state: 'not done', cause, fix });
 const unavailable = (step, cause, fix) => ({ step, line: `${step}: unavailable (${cause}); ${fix}`, state: 'unavailable', cause, fix });
 
-// The absolute path of the first executable regular file named `name` in a folder on `env.PATH`, null where none holds
-// one. It runs nothing: an hc command can start a core from the caller's environment.
-function onPath(env, name) {
-  for (const folder of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
-    try {
-      const file = resolve(folder, name);
-      accessSync(file, constants.X_OK);
-      if (statSync(file).isFile()) return file;
-    } catch {
-      // Try the next folder.
-    }
-  }
-  return null;
-}
 const herdrCoreInstalled = (env) => onPath(env, 'herdr-core') !== null;
 
 // The Home unit setup writes: it waits for `herdr-app ls`, then opens the Home Coordinator in the Herdr space `spaceId`.
