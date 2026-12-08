@@ -208,11 +208,15 @@ export function modeAdvice(paths) {
 
 const sharedEntries = (manifest) => manifest.entries.filter((entry) => !('region' in entry));
 
-// Only a regular file counts as held. The preflight refuses anything else at a path this command keeps or writes, so
-// something else found there later appeared after it: its write is planned, and fails when it is made.
 const diskReader = (source) => (path) => readFileSync(join(source, path));
 
-const holdsFile = (root, path) => lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
+// Only a regular file counts as held. The preflight refuses anything else at a path this command keeps or writes, so
+// something else found there later appeared after it: its write is planned, and fails when it is made. A parent that
+// is no longer a folder throws, so nothing is read through a link out of the target.
+const holdsFile = (root, path) => {
+  checkContained(root, path);
+  return lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile() === true;
+};
 
 const textAt = (root, path) => (holdsFile(root, path) ? readFileSync(join(root, path), 'utf8') : undefined);
 
@@ -992,12 +996,30 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   let alreadyInstalled;
   let problem;
   try {
-    installed = renderInstall({ source, read, manifest, target, answers, board: projectless ? answers.board : { owner, ownerType, repository, project }, state, release });
+    try {
+      installed = renderInstall({ source, read, manifest, target, answers, board: projectless ? answers.board : { owner, ownerType, repository, project }, state, release });
+    } catch (error) {
+      // A target that changed since the preflight fails a read or containment check here, before any live change, so
+      // it is refused; a programming error is not, and still escapes.
+      if (!(error instanceof TypeError || error instanceof ReferenceError) && /** @type {InstallError} */ (error).incomplete !== true) {
+        Object.assign(/** @type {InstallError} */ (error), { refused: true });
+      }
+      throw error;
+    }
     installed.kept.forEach((notice) => log(notice));
     alreadyInstalled = installed.writes.length === 0 && state.hooksPath === HOOKS_PATH;
     if (!alreadyInstalled) problem = await applyInstall({ target, manifest, writes: installed.writes, state, env });
-    else if (!holdsFile(target, MANIFEST_PATH) || !readFileSync(join(target, MANIFEST_PATH)).equals(state.manifestBytes)) {
-      throw Object.assign(new Error(`${MANIFEST_PATH}: the installed manifest changed or disappeared since the preflight, so nothing was written and this was not reported as already installed. Run again.`), { refused: true });
+    else {
+      /** @type {string | undefined} */
+      let change = 'changed or disappeared since the preflight';
+      try {
+        if (capture(target, MANIFEST_PATH)?.data.equals(state.manifestBytes) === true) change = undefined;
+      } catch (error) {
+        change = `can no longer be read (${/** @type {Error} */ (error).message})`;
+      }
+      if (change !== undefined) {
+        throw Object.assign(new Error(`${MANIFEST_PATH}: the installed manifest ${change}, so nothing was written and this was not reported as already installed. Run again.`), { refused: true });
+      }
     }
   } catch (error) {
     const { incomplete, restored, refused } = /** @type {InstallError} */ (error);
@@ -1023,10 +1045,7 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   log(`installed: ${installed.writes.length} files written`);
   if (problem !== undefined) log(problem);
   try {
-    const blank = (path) => {
-      const stat = lstatSync(join(target, path), { throwIfNoEntry: false });
-      return stat?.isFile() === true && readFileSync(join(target, path), 'utf8').includes(STARTER_MARKER);
-    };
+    const blank = (path) => capture(target, path)?.data.toString('utf8').includes(STARTER_MARKER) === true;
     const pages = starterPages(target, answers.docSweep).filter(blank);
     nextSteps({ ...installed, pages, manifest, answers, workflowCommitted: committed.status === 0, herdrLine }).forEach((step) => log(step));
     featureSummary({ settings: treeSettings(target), github: !projectless, azure: answers.board.tracker === 'azure', gate: gateWritten ? 'written' : holdsFile(target, DIRECT_DOCS_GATE) ? 'kept' : 'absent' }).forEach((line) => log(line));
