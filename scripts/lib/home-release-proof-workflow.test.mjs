@@ -25,6 +25,7 @@ test('ANTI-REGRESSION: the Home release proof workflow stays read-only, pinned, 
   assert.equal(workflow['cache-mode'], 'none');
   assert.deepEqual(Object.keys(workflow.jobs), ['proof']);
   const job = /** @type {Yaml} */ (workflow.jobs.proof);
+  assert.equal(job.permissions, undefined, 'no job may widen the workflow-level token');
   assert.equal(job.if, PROOF_IF);
   assert.deepEqual(job.strategy.matrix.os, ['ubuntu-latest', 'macos-latest', 'windows-latest']);
   assert.doesNotMatch(raw, /\b(secrets|vars)\s*[.[]/);
