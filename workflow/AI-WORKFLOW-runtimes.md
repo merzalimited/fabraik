@@ -127,8 +127,7 @@ An adopter's settings file decides which listed files it carries:
   turns each add-on on.
 - **The documentation sweep.** Where the file turns the sweep off, an install leaves out the sweep check's six files
   and the documentation standard.
-- **Workflow guides.** A legacy `workflowGuides` Boolean is retained to verify older releases. Current installs leave
-  the guides on Fabraik’s own site; older distributions retain their historical selection behavior.
+- **Workflow guides.** `workflowGuides` is retired, and the settings check refuses it. Current installs leave the guides on Fabraik’s own site.
 - **Seat values.** A seat setting the file names replaces the default value, and nothing else in the seat file.
 
 The manifest keeps every entry either way. A path the settings leave out must hold nothing, and the contract test

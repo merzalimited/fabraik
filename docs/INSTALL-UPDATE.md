@@ -291,10 +291,7 @@ Other project-file changes and GitHub settings follow by hand:
 
 ### Change the workflow guide selection
 
-Current releases leave the workflow guides and Fabraik reference pages on Fabraik’s own site. A legacy
-`workflowGuides` Boolean remains in existing settings and verifies the installed release; current installs do not
-write it. Older distributions retain their historical behavior, so use the destination release’s instructions when
-updating to an older release.
+Current releases leave the workflow guides and Fabraik reference pages on Fabraik’s own site, and the settings check refuses `workflowGuides`. Where the committed settings hold it, remove it from the working copy and run the update. The update reads the committed value only to verify the release it replaces. It removes the verified old copies of the guides and lands the key’s removal with the update. It refuses a release whose manifest lists a retired guide before writing anything.
 
 Before an update that retires the guides, save any shared-file edits outside the managed paths. Restore the verified
 installed release’s bytes and modes in both the commit and working tree. Retarget customer links to a

@@ -29,9 +29,7 @@ source-specific run diagnostics and continuous integration (CI) receipts.
 | `codex-only` | Codex | Off | Off | Required | Required | Required |
 | `both-greptile` | Claude Code and Codex | On | On | Required | Required | Required |
 
-The `empty` sample supplies the legacy `"workflowGuides": true` answer, and `existing-manual` supplies `false`. The
-other samples omit the answer. Every sample checks that the installed tree and manifest omit retired workflow guides
-and Fabraik reference files. It also checks that the installed settings omit the legacy key.
+No sample supplies the retired `workflowGuides` answer. Every sample checks that the installed tree and manifest omit retired workflow guides and Fabraik reference files. It also checks that the installed settings omit the retired key.
 
 The `codex-only` sample selects Azure Boards with complete nonsecret project, type and state mappings. It checks the
 generated Azure configuration, Azure command and manual copies, absent direct-route files and repeated-init refusal.
