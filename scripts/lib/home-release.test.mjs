@@ -116,9 +116,7 @@ function home(t, { lock = lockText(), cache = true } = {}) {
   const env = { XDG_CACHE_HOME: join(base, 'cache'), LOCALAPPDATA: join(base, 'cache') };
   const check = async (exec) => {
     const lines = [];
-    // Not a literal at the call: the cache location inputs are the ones the Home check takes beside runCheck's own.
-    const options = { target, exec, log: (line) => lines.push(line), env, platform: process.platform, home: user };
-    const status = await runCheck(options);
+    const status = await runCheck({ target, exec, log: (line) => lines.push(line), env, platform: process.platform, home: user });
     return { status, lines, text: lines.join('\n') };
   };
   // Run `change` with the cache writable, then restore the read-only state of every folder.

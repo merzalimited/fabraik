@@ -1,10 +1,11 @@
 // Check is read-only and proves the installed baseline against a supported canonical release repository.
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from './factory-sync.mjs';
 import { listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
+import { LOCK_PATH, cacheRoot, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
@@ -31,8 +32,48 @@ function trustedDrift(target, local, previous) {
   return findings;
 }
 
-/** @param {{ target: string, from?: string, exec: (args: string[]) => string, log: (line: string) => void }} options */
-export async function runCheck({ target, from, exec, log }) {
+// A Home holds a lock and a cache, no vendor tree: both are judged against the attested release, and nothing else is.
+async function checkHome({ root, exec, log, env, platform, home }) {
+  const refused = (cause) => { log(`lock: refused (${cause}); restore ${LOCK_PATH} from Git history`); log('cache: not judged, because the lock was refused'); return 1; };
+  let lock;
+  try { lock = parseLock(readRegular(root, LOCK_PATH)); } catch (error) {
+    const message = /** @type {Error} */ (error).message;
+    return refused(message.startsWith('lock ') ? message : `lock cannot be read: ${quote(message)}`);
+  }
+  let release;
+  try { release = await loadRelease({ tag: lock.tag, exec, canonical: lock.canonical }); } catch (error) {
+    log(`lock: unavailable (${quote(/** @type {Error} */ (error).message)}); sign in to gh and restore read access, then check again`);
+    log('cache: not judged, because the release could not be verified');
+    return 4;
+  }
+  const problem = lockProblem(lock, release);
+  if (problem !== null) return refused(problem);
+  log(`lock: healthy; ${lock.tag} ${lock.digest}, attested commit ${lock.commit}`);
+  let folder;
+  try { folder = join(cacheRoot(env, platform, home), release.metadata.digest.replace(':', '-')); } catch (error) {
+    log(`cache: unavailable (${quote(/** @type {Error} */ (error).message)}); put the cache location right and check again`);
+    return 4;
+  }
+  const remedy = `remove the folder after making it writable, then run fabraik init --home ${lock.tag}`;
+  try { checkContained(dirname(dirname(dirname(folder))), `fabraik/releases/${release.metadata.digest.replace(':', '-')}`); } catch (error) {
+    log(`cache: ${quote(/** @type {Error} */ (error).message)}; ${remedy}`);
+    return 1;
+  }
+  if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) {
+    log(`cache: absent at ${folder}; run fabraik init --home ${lock.tag} to rebuild it`);
+    return 1;
+  }
+  // Changed content is told before a mode that only catches accidents.
+  const modeOnly = ({ cause }) => /writable$|^executable bit/.test(cause);
+  const findings = verifyCache({ release, folder, platform }).sort((a, b) => Number(modeOnly(a)) - Number(modeOnly(b)));
+  for (const { path, cause } of findings) log(`cache: ${path} ${cause}; ${remedy}`);
+  if (findings.length > 0) return 1;
+  log(`cache: healthy; ${folder} verified, ${release.manifest.entries.length} files read-only`);
+  return 0;
+}
+
+/** @param {{ target: string, from?: string, exec: (args: string[]) => string, log: (line: string) => void, env?: Record<string, string | undefined>, platform?: string, home?: string }} options */
+export async function runCheck({ target, from, exec, log, env = {}, platform = process.platform, home = '' }) {
   if (from !== undefined && !validReleaseTag(from)) { log('usage: --from must name a numbered release tag'); return 2; }
   let root;
   try {
@@ -43,6 +84,11 @@ export async function runCheck({ target, from, exec, log }) {
   } catch (error) {
     log(`check unavailable: ${quote(/** @type {Error} */ (error).message)}; name the top folder of an accessible git worktree with --target DIR`);
     return 4;
+  }
+  if (lstatSync(join(root, LOCK_PATH), { throwIfNoEntry: false }) !== undefined) {
+    if (from !== undefined) { log('usage: --from names the release of an installed workflow, and a Home names its release in its lock'); return 2; }
+    if (lstatSync(join(root, MANIFEST_PATH), { throwIfNoEntry: false }) !== undefined) { log('check refused: target holds both a Home lock and an installed manifest; keep only one of them'); return 1; }
+    return checkHome({ root, exec, log, env, platform, home });
   }
   let local;
   let previous;

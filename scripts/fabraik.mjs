@@ -213,7 +213,7 @@ if (!options || (options.command === 'init' && options.home === undefined && opt
   }
   process.exitCode = canonical === undefined ? 1 : await runHomeInit({ target: options.target ?? process.cwd(), tag: options.home, canonical, exec: ghExec, log: report, env: process.env, platform: process.platform, home: homedir() });
 } else if (options.command === 'check') {
-  process.exitCode = await runCheck({ target: options.target ?? process.cwd(), from: options.from, exec: ghExec, log: report });
+  process.exitCode = await runCheck({ target: options.target ?? process.cwd(), from: options.from, exec: ghExec, log: report, env: process.env, platform: process.platform, home: homedir() });
 } else {
   const { answers } = options;
   const target = options.target ?? process.cwd();
