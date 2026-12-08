@@ -2661,6 +2661,92 @@ test('a view shows when it read as a clock time, with the date when that was not
   }
 });
 
+// The shared header (card #112, plan S2): every view draws the Decisions, Floor and Board tabs, and a tab opens its view in
+// the one overlay. The expected overlay calls are the owner's decision 1 and the plan's shared-header paragraph: the key
+// `fabraik-queue-view`, the tab's name as `props.view`, and for the Board the Board's own project, else the selected card's
+// project (the first waiting card is selected as Decisions opens), else the first project the read lists.
+const VIEW_TABS = ['Decisions', 'Floor', 'Board'];
+const tabsOf = (tree) => VIEW_TABS.map((name) => {
+  const found = buttonsIn(tree).filter((button) => nameOf(button).split(' ')[0] === name || labelOf(button)?.split(',')[0] === name);
+  assert.equal(found.length, 1, `one ${name} tab is drawn, found ${found.length}`);
+  return found[0];
+});
+
+// new behaviour
+test("every view's header carries the Decisions, Floor and Board tabs, the current one marked, and a tab opens its view in the one overlay", async () => {
+  const items = [inRepository('acme/api', 'merge', 1), inRepository('other/web', 'merge', 2)];
+  const boards = [floorBoard('other/web'), floorBoard('acme/api')];
+  const cache = { ...panelCache(items), boards };
+  const scenes = [
+    { name: 'Decisions', current: 'Decisions', props: { view: 'decisions' }, board: '/repos/acme/api' },
+    { name: 'the Floor', current: 'Floor', props: { view: 'floor' }, board: '/repos/other/web' },
+    { name: 'the Board', current: 'Board', props: { view: 'board', repository: '/repos/acme/api' }, board: '/repos/acme/api' },
+  ];
+  for (const scene of scenes) {
+    const host = await loadPanel(OK, scene.props);
+    host.setCache(cache);
+    await host.panel.load();
+    const tabs = tabsOf(host.render());
+    for (const [index, name] of VIEW_TABS.entries()) {
+      if (name === scene.current) {
+        assert.equal(tabs[index].click, null, `${scene.name}: the current tab, ${name}, takes no press`);
+        assert.ok(labelOf(tabs[index])?.endsWith('current view'), `${scene.name}: the current tab is marked: ${labelOf(tabs[index])}`);
+        continue;
+      }
+      host.overlays.length = 0;
+      await host.click(tabsOf(host.render())[index]);
+      const expected = name === 'Board' ? viewSpec('board', scene.board) : viewSpec(name.toLowerCase(), undefined);
+      assert.deepEqual(host.overlays, [expected], `${scene.name}: the ${name} tab opens ${name} in the one keyed overlay`);
+    }
+    assert.deepEqual(host.runs.filter(([run]) => SPACE_COMMANDS.includes(run)), [], `${scene.name}: a tab makes no space or tab`);
+  }
+
+  // A fixture with no read has no project for the Board to open, so its Board tab is off while the others stay on.
+  const unread = await loadPanel(OK, { view: 'decisions' });
+  unread.setCache(null);
+  await unread.panel.load();
+  const [decisions, floor, board] = tabsOf(unread.render());
+  assert.ok(isDisabled(board), 'the Board tab is off while no project has been read');
+  assert.ok(!isDisabled(floor), 'the Floor tab stays on');
+  assert.equal(decisions.click, null, 'the current tab takes no press');
+  await unread.click(board);
+  assert.deepEqual(unread.overlays, [], 'a press on the off Board tab opens nothing');
+});
+
+// new behaviour
+test("a view's Close is the x icon labelled Close, and Refresh stays a word", async () => {
+  for (const view of LIFECYCLE_VIEWS) {
+    const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
+    host.setCache(panelCache([queueItem('merge', 5)]));
+    await host.panel.load();
+    const tree = host.render();
+    const close = buttonsIn(tree).filter((button) => labelOf(button) === 'Close');
+    assert.equal(close.length, 1, `${view.name}: one control is labelled Close`);
+    assert.deepEqual([...walk(close[0])].map(([node]) => node).filter((node) => node.kind === 'svg').map((node) => node.path),
+      ['mods/workspace-chrome/x.svg'], `${view.name}: Close is the x icon`);
+    assert.equal(nameOf(close[0]), '', `${view.name}: Close shows no word`);
+    assert.equal(nameOf(named(tree, 'Refresh')), 'Refresh', `${view.name}: Refresh is still the word`);
+  }
+});
+
+// new behaviour
+test('the Decisions progress fills in ansi2 and sets its counts in monospace', async () => {
+  const host = await loadPanel(OK, { view: 'decisions' });
+  host.settingsValue = { font_family: 'Fira Code' };
+  host.setCache(panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]));
+  await host.panel.load();
+  const tree = host.render();
+  const flat = (node) => (typeof node === 'string' ? node : node.kids.map(flat).join(''));
+  assert.ok([...walk(tree)].some(([node]) => flat(node) === '2 waiting, 0 handled'), 'the label still reads "2 waiting, 0 handled"');
+  const indicators = nodesOf(tree, 'progress-indicator');
+  assert.equal(indicators.length, 1, 'one progress fill is drawn');
+  assert.equal(called(indicators[0], 'bg').at(-1)?.[0], 'ansi2', 'the fill is ansi2');
+  const counts = [...walk(tree)].map(([node]) => node).filter((node) => node.kids.length === 1 && ['2', '0'].includes(node.kids[0])
+    && called(node, 'font_family').length > 0);
+  assert.deepEqual(counts.map((node) => node.kids[0]), ['2', '0'], 'the waiting and handled counts are their own spans');
+  for (const count of counts) assert.deepEqual(called(count, 'font_family').at(-1), ['Fira Code'], 'a count is set in the monospace face Herdr names');
+});
+
 // The Decisions view: the same mod in a tab made with the props `{ view: 'decisions' }`. It draws each waiting item as a
 // whole card, without a row to open, in one group per project. The expected controls, commands, group order and counts
 // are written by hand from the plan's Decisions view rules, `owner-queue.mjs` ROUTES (the only actions `act` writes:
