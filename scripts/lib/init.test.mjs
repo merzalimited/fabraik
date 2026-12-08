@@ -1302,11 +1302,11 @@ test('init refuses a target settings file holding the retired workflowGuides key
   const shared = Object.fromEntries(Object.entries(SHARED_FILES).filter(([path]) => path !== guide));
   const fresh = () => fixture(t, {}, shared);
   const baseAnswers = answersFor({ board: MARKDOWN });
-  const run = async (fx, workflowGuides) => {
+  const run = async (fx) => {
     const lines = [];
     const code = await runInit({
       source: fx.source, target: fx.target, env: fx.env,
-      readAnswers: async () => parseAnswers(JSON.stringify({ ...baseAnswers, workflowGuides }), 'answers.json'),
+      readAnswers: async () => parseAnswers(JSON.stringify(baseAnswers), 'answers.json'),
       exec: (args) => { throw new Error('unexpected exec call: ' + args.join(' ')); },
       log: (line) => lines.push(line),
     });
@@ -1314,7 +1314,7 @@ test('init refuses a target settings file holding the retired workflowGuides key
   };
 
   const fx = fresh();
-  const { code, lines } = await run(fx, undefined);
+  const { code, lines } = await run(fx);
   assert.equal(code, 0, lines.join('\n'));
   assert.equal(Object.hasOwn(JSON.parse(read(fx.target, SETTINGS)), 'workflowGuides'), false, 'fresh settings omit the legacy key');
   assert.equal(read(fx.target, index).split(/\r?\n/).includes(stockRow), false, 'the starter index omits the stock guide row');
@@ -1330,7 +1330,7 @@ test('init refuses a target settings file holding the retired workflowGuides key
   const ownerSettings = Buffer.from('{\r\n  "docSweep": false, "workflowGuides": false,\r\n  "runtimes": ["claude"], "seats": {}, "version": 1\r\n}\r\n');
   write(existing.target, SETTINGS, ownerSettings);
   const beforeExisting = treeDigest(existing.target);
-  const refused = await run(existing, undefined);
+  const refused = await run(existing);
   assert.equal(refused.code, 1, refused.lines.join('\n'));
   assert.ok(refused.lines.includes('.agents/factory-settings.json: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces. Nothing was written. Put the settings file right, or move it aside, and run again.'), refused.lines.join('\n'));
   assert.deepEqual(treeDigest(existing.target), beforeExisting);
