@@ -8,7 +8,7 @@
 // Removal condition: retire with scripts/lib/review-bench.mjs.
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -560,6 +560,44 @@ test('new behaviour: run drives the configuration runner in the sealed repositor
     assert.match(readFileSync(join(world.resultFolder('case-b'), 'attempt', 'codex', 'events.jsonl'), 'utf8'), /Card for case-b/);
     assert.equal(existsSync(call.cwd), false);
     assert.equal(existsSync(dirname(call.args[0])), false);
+  });
+});
+
+test('new behaviour: run gives the runner a private Codex home trusting only the sealed repository, removed afterwards', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const realHome = join(scratch, 'real-codex-home');
+    mkdirSync(realHome);
+    writeFileSync(join(realHome, 'config.toml'), 'model = "x"\n');
+    writeFileSync(join(realHome, 'auth.json'), '{"token":"t"}\n');
+    const savedHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = realHome;
+    let seen;
+    try {
+      const fake = fakeSpawn({ onCall: (call) => {
+        const { env, cwd } = /** @type {{ env: Record<string, string>, cwd: string }} */ (call);
+        const home = env.CODEX_HOME;
+        seen = {
+          home,
+          config: readFileSync(join(home, 'config.toml'), 'utf8'),
+          mode: statSync(join(home, 'config.toml')).mode & 0o777,
+          authLink: lstatSync(join(home, 'auth.json')).isSymbolicLink(),
+          authTarget: realpathSync(join(home, 'auth.json')),
+          cwd,
+        };
+      } });
+      await bench.runCase(runOptions(world, 'case-a', fake.spawn));
+    } finally {
+      if (savedHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = savedHome;
+    }
+    assert.notEqual(seen.home, realHome);
+    assert.equal(seen.config, `model = "x"\n[projects.${JSON.stringify(seen.cwd)}]\ntrust_level = "trusted"\n`);
+    assert.equal(seen.mode, 0o600);
+    assert.equal(seen.authLink, true);
+    assert.equal(seen.authTarget, realpathSync(join(realHome, 'auth.json')));
+    assert.equal(existsSync(seen.home), false);
+    assert.equal(readFileSync(join(realHome, 'config.toml'), 'utf8'), 'model = "x"\n');
   });
 });
 

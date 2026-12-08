@@ -483,6 +483,22 @@ function collect({ sealed, position, resultFolder, entry, corpus }) {
   return leakFlag({ resultFolder, entry, corpus });
 }
 
+// Codex loads a project's seats only in a repository its configuration trusts by exact path, and every sealed repository
+// is new. The runner gets a private Codex home: links to every real entry but config.toml, whose bytes are copied with the
+// sealed repository added as trusted, so the owner's own configuration is never changed.
+function makeCodexHome(home, sealed) {
+  const real = process.env.CODEX_HOME ?? join(homedir(), '.codex');
+  mkdirSync(home);
+  for (const name of existsSync(real) ? readdirSync(real) : []) {
+    if (name !== 'config.toml') symlinkSync(join(real, name), join(home, name));
+  }
+  const file = join(real, 'config.toml');
+  let config = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  if (config !== '' && !config.endsWith('\n')) config += '\n';
+  const trusted = `${config}[projects.${JSON.stringify(sealed)}]\ntrust_level = "trusted"\n`;
+  writeFileSync(join(home, 'config.toml'), trusted, { mode: 0o600 });
+}
+
 /** Runs one case under one configuration in its own sealed repository and collects the outputs into a reserved folder. */
 export async function runCase({ corpus, configuration: configurationId, case: caseId, pass, spawn }) {
   const manifest = readManifest(corpus);
@@ -504,6 +520,9 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
     cpSync(options.card, card);
     writeFileSync(plan, 'Benchmark plan stub: review the change as the card describes it.\n');
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isHerdrVariable(name)));
+    const codexHome = join(work, 'codex-home');
+    makeCodexHome(codexHome, sealed);
+    env.CODEX_HOME = codexHome;
     const args = [join(configurationTree, 'scripts', 'review-pair.mjs'), '--issue', String(options.position), '--attempt', 'bench', '--plan', plan, '--pending', 'none', '--settled', 'none', '--card', card];
     const { status } = await spawn(process.execPath, args, { cwd: sealed, env });
     return { resultFolder, exitStatus: status, flag: collect({ sealed, position: options.position, resultFolder, entry, corpus }) };
