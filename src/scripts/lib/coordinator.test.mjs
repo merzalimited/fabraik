@@ -11862,6 +11862,8 @@ const unavailableHome = [
     { cwdError: 'EACCES', toolOutside: true }],
   ["ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable",
     { cwd: '/proc/4194305/fdinfo', toolOutside: true }],
+  ["ANTI-REGRESSION: coordinator home: an enrolled-project job's child whose working folder fails with another error code stays unavailable with its terminal, PID, stage and errno",
+    { cwdError: 'EPERM' }],
 ];
 for (const [name, child] of unavailableHome) {
   test(name, async (t) => {

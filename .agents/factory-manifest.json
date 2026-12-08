@@ -1545,7 +1545,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "827f95e98ae5de33305ab88a8ab38209046ec2bf01d5a8340035c84eef338d14"
+      "sha256": "de65bbb4af737eda7e5597a695111099f30a6d75c0e806cea24f4034ddc81c65"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
