@@ -3387,3 +3387,41 @@ test('checks wait: with no required check reported, the wait ends 1 at 10 minute
   assert.ok(unreported.callTimes.includes(5.5 * MIN), 'the wait was still reading at 5 minutes 30 seconds');
   assert.equal(unreported.stoppedAt, 6 * MIN, 'the bound is ten minutes after Ready, not after the first read');
 });
+
+test('checks wait: an unnamed rule or a base requiring no checks ends 1, and a check added to or removed from the required set during the wait is followed', async () => {
+  const rulesNaming = (...names) => [0, [
+    [{ type: 'pull_request', parameters: {} }],
+    [{ type: 'required_status_checks', parameters: { required_status_checks: names.map((context) => ({ context })) } }],
+  ]];
+  const rule = { type: 'workflows', parameters: { workflows: [{ path: '.github/workflows/<workflow>.yml', repository_id: 1 }] } };
+  const unnamed = await checksWait([{ checks: CHECKS_PASSED }], { extraRules: [rule] });
+  assert.equal(unnamed.status, 1, unnamed.lines.join('\n'));
+  assert.equal(unnamed.last, 'a ruleset requires checks it does not name, so the full required set is unknown: ["sweep-scope",{"unnamed":"workflows"}]');
+
+  const nothing = await checksWait([{ checks: CHECKS_PASSED }], { classic: [], ruled: [] });
+  assert.equal(nothing.status, 1, nothing.lines.join('\n'));
+  assert.equal(nothing.last, 'GitHub reported no configured required checks on trunk');
+
+  const added = await checksWait(
+    [{ checks: CHECKS_PASSED }, {}, { checks: CHECKS_PASSED }, { checks: checks({ test: 'pass', 'sweep-scope': 'skipping', lint: 'pass' }) }, {}],
+    { laterRules: rulesNaming('sweep-scope', 'lint') },
+  );
+  assert.equal(added.status, 0, added.lines.join('\n'));
+  assert.equal(added.last, `required checks passed on ${HEAD}`);
+  assert.equal(added.stoppedAt, MIN, 'the final re-read adds lint, which is waited for until it passes at 1:00');
+  assert.equal(added.calls.filter((call) => callKind(call) === 'view').length, 5, 'identity reads: three passes and two final reads');
+
+  const removedByStall = await checksWait(
+    Array.from({ length: 23 }, () => ({ checks: CHECKS_PASSED })),
+    { ruled: ['sweep-scope', 'lint'], laterRules: rulesNaming('sweep-scope') },
+  );
+  assert.equal(removedByStall.status, 0, removedByStall.lines.join('\n'));
+  assert.equal(removedByStall.stoppedAt, 10 * MIN, 'the no-run stall at 10:00 re-reads the set, which no longer names lint');
+
+  const removedByDeadline = await checksWait(
+    Array.from({ length: 12 }, () => ({ ...IN_PROGRESS, checks: CHECKS_PASSED })),
+    { ruled: ['sweep-scope', 'lint'], laterRules: rulesNaming('sweep-scope'), deadline: 5 },
+  );
+  assert.equal(removedByDeadline.status, 0, removedByDeadline.lines.join('\n'));
+  assert.equal(removedByDeadline.stoppedAt, 4.5 * MIN, 'the pass within one interval of the deadline re-reads the set, which no longer names lint');
+});
