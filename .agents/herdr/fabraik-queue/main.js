@@ -269,6 +269,22 @@ const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? i
 const menuTitle = (item) => (item.kind === "question" ? item.questions[0].header : item.kind === "permission" ? item.toolName : "Plan");
 const menuLine = (item) => (item.kind === "question" ? item.questions[0].question : item.kind === "permission" ? `Wants to run ${item.toolName}` : "Plan ready");
 const titleOf = (item) => (item.category === "menu" ? menuTitle(item) : item.title);
+// An Inbox ask's pill label, its theme role and the anchors leading its card; an undelivered handoff, whatever its kind,
+// and a session with no ask are Blocked.
+function askKind(ask) {
+  if (ask === undefined) return { label: "Blocked", role: "blocked", anchors: [] };
+  const anchors = [ask.kind === "permission" && ask.delivery !== "undelivered" ? ask.toolName : menuRecipient(ask), waitedText(ask)];
+  if (ask.delivery === "undelivered") return { label: "Blocked", role: "blocked", anchors };
+  if (isDeliver(ask)) return { label: DELIVER_CHIP, role: "done", anchors };
+  if (ask.kind === "permission") return { label: "Permission", role: "working", anchors };
+  if (ask.kind === "plan") return { label: "Plan", role: "ansi5", anchors };
+  return { label: "Question", role: "ansi5", anchors };
+}
+// Herdr's monospace face where its setting names one, else the face Herdr ships.
+const monoFace = () => {
+  const face = settings().font_family;
+  return typeof face === "string" && face !== "" ? face : "JetBrains Mono";
+};
 // The merge of a waiting menu's own repository and card, none where its repository was not read: the hook records the card
 // as the string the job's mark holds.
 const mergeOf = (items, menu) => (isCoordinatorMenu(menu) || menu.repository === undefined ? undefined
@@ -396,8 +412,9 @@ function kindChip(t, item, handled) {
 
 const chipBox = () => div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5).font_semibold();
 
-// A chip's label in the foreground on a tint of `role`, outlined in that role.
-const roleChip = (t, role, label) => chipBox().text_color(t.foreground).bg(role + CHIP_ALPHA).border_1().border_color(role).child(label);
+// A chip's label in the foreground on a tint of `role`, outlined in that role, led where `dotted` by a dot in that role.
+const roleChip = (t, role, label, dotted = false) => chipBox().text_color(t.foreground).bg(role + CHIP_ALPHA).border_1().border_color(role)
+  .when(dotted, (el) => el.gap(5).child(div().flex_none().size(6).rounded(3).bg(role))).child(label);
 
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
@@ -2771,11 +2788,15 @@ export default class Queue extends View {
   // The existing Needs you card also holds a working Codex or Antigravity session's unanswered question.
   needsCard(t, agent, ask) {
     const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
+    const { label, role, anchors } = askKind(ask);
+    const face = monoFace();
     return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
-      .child(div().flex_none().w(3).bg(t.blocked))
+      .child(div().flex_none().w(3).bg(t[role]))
       .child(v_flex().flex_1().min_w(0).px(12).py(10).gap(6)
         .child(h_flex().w_full().justify_between().items_start().gap(8)
           .child(v_flex().min_w(0)
+            .child(h_flex().flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true))
+              .children(anchors.map((anchor) => div().font_family(face).text_size(11).text_color(t.muted).child(anchor))))
             .child(div().text_size(13.5).child(agent.program.name))
             .child(div().text_size(12).text_color(t.muted).child(source)))
           .child(this.goControl(t, agent)))
