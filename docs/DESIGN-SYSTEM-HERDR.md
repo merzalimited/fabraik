@@ -55,7 +55,7 @@ names, and sets only sizes and weights.
 | `popover` | Background of a card's response footer band, and of a digest line under the pointer |
 | `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with a 60 percent alpha appended |
 | `selected` | The Inbox button while the Inbox is open |
-| `border` | Outline of a Needs you card, a detail well, an option tile, a card drawn whole, a receipt, the digest box; the Inbox header's bottom edge, a section heading's and each Handled and Running row's bottom edge, the footer's top edge; the send control and the outlined controls (Refresh, Close, Clear, Open Decisions, a compact card's Open) |
+| `border` | Outline of a Needs you card, a detail well, an option tile, a card drawn whole, a receipt; the digest strip's upper edge, the Inbox header's bottom edge, a section heading's and each Handled and Running row's bottom edge, the footer's top edge; the send control and the outlined controls (Clear, Open Decisions, a compact card's Open) |
 | `accent` | The outline and the base of the 15 percent fill of a suggested card's chip and of the New chip on an unseen merge; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
 | `blocked` | The bar and pill of a Blocked card; the outline and the base of the 15 percent fill of a merge's, a question's, a waiting menu's and a failure's chip |
@@ -63,20 +63,18 @@ names, and sets only sizes and weights.
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `background` | Background of an answer box and of a Needs you card's detail well |
 | `hover` | Background of an outlined, ghost or send control, and of an option tile, under the pointer |
-| `done` | The digest's marker bar |
-| `ansi2` | The bar and pill of an Awaiting your yes card; a Handled row's check |
+| `ansi2` | The bar and pill of an Awaiting your yes card; a Handled row's check; the digest's marker bar |
 | `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and the base of its 15 percent fill |
 
 A chip's fill is its role with a 15 percent alpha appended, and its outline is the role itself. Chip text and card references are held to 4.5:1, so the role colour carries the kind through the outline and fill rather than the text. Herdr gives a mod no focus ring, so focus changes colour: a focused outlined control's outline turns `foreground`, and a focused main answer turns `accent` with `accent_foreground` text, since `solid` and `foreground` are the same colour in Herdr's reference themes. The tolerated literals are the spacing, the sizes, the window overlay's share of the window and the
 screenshot height cap. The Inbox's are in the table below. Spacing elsewhere: 8 between cards in a list; a card drawn
 whole's 16 sides, 14 above its head, 12 above and below its body and 14 below its footer, with 8 between their parts; 6
-between buttons; the digest box's 12 by 10 padding and 8 between its parts; 4 between digest lines, whose own padding is
-6 at the sides with a 24 minimum height, and between a receipt's rows and 8 before a marker bar's 3 width. Shapes: 10
-card and digest-box radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7 horizontal
+between buttons; 8 between the digest's parts; 4 between digest lines, whose own padding is
+6 at the sides with a 24 minimum height, and between a receipt's rows and 8 before a marker bar's 3 width. Shapes: 10 card radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7 horizontal
 padding, a solid button of at least 28 high with 12 horizontal padding, a box at least 28 high with 8 horizontal
 padding, a send control 28 wide with a 14 icon, and the outlined controls' 24 minimum height and width with 8
 horizontal padding. Sizes: 11 for the "<folder> card <n>" text and its wait time, 11.5 for the chip, 12 for the fetch
-age, 13 for the solid button, and 16 for the title of a card drawn whole. A 360 cap bounds a screenshot's height. The
+age, 13 for the solid button, and 18 for the title of a card drawn whole. A 360 cap bounds a screenshot's height. The
 window overlay is 0.94 of the window wide and 0.9 high, centred.
 
 | Inbox part | Literals |
@@ -138,13 +136,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   Herdr's `done` is blue in its themes, so green is `ansi2`, a theme role as `ansi5` is for purple.
 
   The Inbox draws Awaiting your yes, Permission, Plan, Question and Blocked; a handoff that was not delivered is
-  Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text. Decisions
-  does not use this table: its item chips take each category's role, with merge, question, failure and waiting menu
-  in `blocked`, a usage-limit stop in `working` and a suggested item in `accent`.
+  Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text. Decisions' kind chips take this table's roles for the same kinds: a merge awaiting a yes in `ansi2`, a blocking
+  question in `ansi5`, a usage-limit stop in `working`, a suggested card in `accent`, and a failed run and a waiting
+  menu in `blocked`.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
   keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo, Decisions and Floor
-  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it. The
-  outlined controls in the footer and in the Decisions, Floor and Board views keep their `border` outline.
+  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it. The outlined controls in the footer and in the views keep their `border` outline; the views' header controls are
+  ghost controls, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its
   description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline and fill, and
@@ -162,13 +160,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   drawn.
 - Decisions, Floor and Board open over the window in Herdr's one window overlay, 0.94 of the window wide and 0.9 high,
   and a view opened while another shows takes its place. The Inbox's Decisions and Floor controls, the Board strip's
-  "<n> more" control and a project's Open board control open one. Each view's header ends with the time of its read,
-  "Read at 14:02", or "Read 18 Nov, 14:02" for a read from another day, then the outlined controls "Refresh", which is
-  off while a read runs, and "Close". Esc ends a drag, else closes the open sheet, else closes the overlay, as Close
+  "<n> more" control and a project's Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its tabs switch between the
+  views, and it ends with the time of its read, "Read at 14:02", or "Read 18 Nov, 14:02" for a read from another
+  day, then the ghost control "Refresh", which is off while a read runs, and the Close icon. Esc ends a drag, else closes the open sheet, else closes the overlay, as Close
   does. Inbox Open selects the agent's space, tab and pane. A runtime press in Decisions uses the project's locked
   Coordinator opener, which can open a space or replace a stopped Coordinator tab. See
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).
-- Answering, receipts, Undo and the merged-in-the-last-day box with its Clear live in the Decisions view, which draws
+- Answering, receipts, Undo and the merged-in-the-last-day strip with its Clear live in the Decisions view, which draws
   every item whole. The Inbox draws the waiting menu on its Needs you card and the receipt as a Handled row.
 - An item is a card drawn whole, with a `border` outline and no Close control: the kind chip with "<folder> card <n>"
   beside it, followed by its wait time: ", waiting since 14:02", with the date for another day, ", wait time not recorded" for any item but a waiting menu, or ", wait time unreadable" where the menu's ask time is not a readable past time; then the title, then the item's detail: a merge's reasons as a muted line, then its decision card as Markdown
@@ -189,7 +187,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   `muted` so its edge meets 3:1, with a square send control flush at its right end, as high as the box and 28 wide,
   outlined in `border`, with the chevron-right icon at 14 from Herdr's workspace-chrome icons and no text arrow. The
   control is labelled "Send answer for card <n>", is off and in `dim` while the box is empty or a command of the card
-  runs, and shows the spinner while the answer is sent; Enter in the box presses it. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
+  runs, and shows the spinner while the answer is sent; Enter in the box presses it. In a view's card the send control is instead a solid "Send" at the box's height, with the same label, off state
+  and key, and the spinner before its word while the answer is sent. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
   placeholder "Your answer: yes, what to change, or no", and under it a `muted` line: "Your coordinator chat gets this
   answer and carries it to the job." A merge's other answer is "Put aside". A merge whose project and card have a waiting menu has neither the box nor "Put aside",
   and says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its
@@ -271,7 +270,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   failed:", "Clear failed:", "Waiting menus unread:", "<button> failed:", "Queue cache unreadable:",
   "<folder> card <number> cannot be read:", "Merges not read for" or "Not read:", and says the cause and, where there is
   one, the next step.
-- The digest is a bordered box. Its heading "Merged in the last day" is followed by a muted note on how stale the digest
+- The digest is a strip on a `border` upper edge at the foot of the Decisions view's detail pane. Its heading "Merged in the last day" is followed by a muted note on how stale the digest
   may be, such as "Fetched at 11:40", from the oldest time the repositories were last fetched, or "last fetch unknown" where that
   time is not known; like the read time it is a clock time that stays true with no timer. "Clear (c)", an
   outlined control at least 24 by 24, sits at the end of the heading only while the digest has a line, and the key `c`
@@ -292,7 +291,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   read for <folders>" in place of the empty-digest line, or "Not read: <folders>" after the digest lines.
 - Motion is the merge sheet's slide, as on the Floor.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. Monospace sets only the Inbox's anchors,
-  its permission well, its section counts and a Handled row's reference.
+  its permission well, its section counts, a Handled row's reference and, in the views, the parts
+  [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) names.
 
 ### States
 
