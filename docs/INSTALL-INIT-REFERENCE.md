@@ -615,7 +615,8 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
   `lock differs from the lock committed at HEAD; restore .agents/fabraik-lock.json from Git history`.
 - The lock committed at `HEAD` is a link, a folder or another entry that is not a regular file:
   `the lock committed at HEAD is not a regular file; commit .agents/fabraik-lock.json as a regular file`.
-- The Home is a partial clone and Git is older than 2.45, so it cannot read without fetching:
+- Git is older than 2.45, so it cannot read without fetching, and the Home sets `extensions.partialClone`, a remote's
+  `partialCloneFilter`, or a remote's `promisor` to true:
   `Git 2.45 or later is needed to read a partial clone without fetching`.
 - The Home's current branch's ref names no commit, with or without a lock: `HEAD does not resolve to a commit`.
 - The project list or the settings file is a link, is not a regular file, or does not parse.

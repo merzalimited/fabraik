@@ -82,9 +82,10 @@ GitHub writes. `--from` is a usage error here, exit 2: the lock names the releas
 at `HEAD` through Git, leaving out the repository variables it inherits, and requires the lock in the work tree to name
 the same release field by field, so it judges the lock a clone of the Home receives. Line endings a checkout converts
 are no difference. It reads only the objects the clone holds, fetching nothing, and reads the lock's path literally
-whatever pathspec preference Git's environment sets. A partial clone read by a Git older than 2.45, which cannot refuse
-a fetch, is reported unavailable with `Git 2.45 or later is needed to read a partial clone without fetching`, and a
-current branch whose ref names no commit with `HEAD does not resolve to a commit`.
+whatever pathspec preference Git's environment sets. A Git older than 2.45 cannot refuse a fetch, so where the Home
+sets `extensions.partialClone`, a remote's `partialCloneFilter`, or a remote's `promisor` to true, such a Git is
+reported unavailable with `Git 2.45 or later is needed to read a partial clone without fetching`. A current branch
+whose ref names no commit is reported with `HEAD does not resolve to a commit`.
 
 A target that holds both a lock and `.agents/factory-manifest.json` exits 1 with
 `check refused: target holds both a Home lock and an installed manifest; keep only one of them`.

@@ -87,7 +87,8 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     settingsText = readSettingsFile(root);
     readSettingsHeader(settingsText, SETTINGS_PATH);
     gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
-    requireNoFetch(root, env);
+    // committedLockState makes the fetch check itself, so it is made here only where there is no working lock.
+    if (lock === undefined) requireNoFetch(root, env);
     // The committed lock is judged first, so a folder committed at the lock path is refused as irregular rather than
     // failing the missing-file probe on a path under the working lock.
     const committed = lock === undefined ? undefined : committedLockState(root, env, lock);

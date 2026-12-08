@@ -11,7 +11,7 @@
 //   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[];
 //     what it cannot read is a finding, never a throw.
 //   localReadEnv(env): `env` for a Git read of a Home: no replacement view, no lazy fetch, and every pathspec literal.
-//   requireNoFetch(root, env): throws where Git is too old to refuse a fetch and `root` is a partial clone.
+//   requireNoFetch(root, env): throws where Git is too old to refuse a fetch and `root`'s configuration can fetch.
 //   unbornHead(root, git): whether HEAD is a symbolic ref to a branch that does not exist yet, read through `git`, a
 //     runner for one Git command in `root`; a read Git cannot make answers false.
 //   committedLockState(root, env, lock): 'untracked' where HEAD is unborn or commits no lock, 'irregular' where it
@@ -74,38 +74,57 @@ export function lockProblem(lock, release) {
   return field === undefined ? null : `lock ${field} differs from the canonical release (${lock[field]}, release ${expected[field]})`;
 }
 
-// A pathspec preference the caller set would make Git read the lock path as a pattern, or reject it.
+const READ_VARIABLES = ['GIT_NO_REPLACE_OBJECTS', 'GIT_NO_LAZY_FETCH', 'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
+
+// A pathspec preference the caller set would make Git read the lock path as a pattern, or reject it. Windows reads
+// variable names in any case, so every spelling is removed, on every platform, before the three are set.
 /** @param {Record<string, string | undefined>} env */
 export function localReadEnv(env) {
-  const read = { ...env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
-  for (const name of ['GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) delete read[name];
-  return read;
+  const kept = Object.entries(env).filter(([name]) => !READ_VARIABLES.includes(name.toUpperCase()));
+  return { ...Object.fromEntries(kept), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
 }
 
-// A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so in a partial clone a read of a missing
-// object would fetch it. Git lowercases section and key names before matching, so the pattern ignores their case. A
-// config Git cannot read lets the caller proceed: its next Git read fails on that config before anything is fetched.
+// A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so a read of a missing object would
+// fetch it where the configuration can fetch: `extensions.partialclone` or a remote's `partialclonefilter` is set, or a
+// remote's `promisor` is true as Git reads a boolean. Git lowercases section and key names before matching, so the
+// patterns ignore their case. A config Git cannot read lets the caller proceed: its next Git read fails on that config
+// before anything is fetched.
 /** @param {string} root @param {Record<string, string | undefined>} env */
 export function requireNoFetch(root, env) {
   const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { env });
   if (probe.status === 0 || probe.error !== undefined) return;
-  const promisor = spawnSync('git', ['-C', root, 'config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$'], { env });
-  if (promisor.status === 0) throw new Error('Git 2.45 or later is needed to read a partial clone without fetching');
+  /** @param {string[]} args */
+  const config = (args) => spawnSync('git', ['-C', root, 'config', ...args], { encoding: 'utf8', env });
+  const partial = config(['--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$']);
+  // `<key> SP <value>` per line, the value printed as `true` or `false`.
+  const promisor = config(['--type=bool', '--get-regexp', '^remote\\..*\\.promisor$']);
+  if (partial.status === 0 || (promisor.status === 0 && / true$/m.test(promisor.stdout))) {
+    throw new Error('Git 2.45 or later is needed to read a partial clone without fetching');
+  }
 }
 
-// HEAD is unborn where it is a symbolic ref to a branch in neither the ref store nor a file under the Git folder; the
-// ref store's listing skips a malformed loose ref, so its file is looked for too.
+// Git's output naming a ref or a path, without the line ending Git adds; any other trailing character is the name's.
+const named = (run) => run.stdout.toString().replace(/\n$/, '');
+
+// HEAD is unborn where it is a symbolic ref to a branch the ref store does not list. Under the `files` format the
+// listing skips a malformed loose ref, so the branch's file under the Git folder must be absent too.
 /** @param {string} root @param {(args: string[]) => import('node:child_process').SpawnSyncReturns<Buffer>} git */
 export function unbornHead(root, git) {
   const target = git(['symbolic-ref', '-q', 'HEAD']);
   if (target.status !== 0) return false;
-  const ref = target.stdout.toString().trim();
+  const ref = named(target);
   const listed = git(['for-each-ref', '--format=%(refname)', ref]);
   if (listed.status !== 0 || listed.stdout.length > 0) return false;
+  const format = git(['rev-parse', '--show-ref-format']);
+  if (format.status !== 0) return false;
+  const kind = named(format);
+  if (kind === 'reftable') return true;
+  // A Git older than 2.45 echoes the unknown flag back, and such a Git can only store refs as files.
+  if (kind !== 'files' && kind !== '--show-ref-format') return false;
   const file = git(['rev-parse', '--git-path', ref]);
   if (file.status !== 0) return false;
   try {
-    return lstatSync(resolve(root, file.stdout.toString().trim()), { throwIfNoEntry: false }) === undefined;
+    return lstatSync(resolve(root, named(file)), { throwIfNoEntry: false }) === undefined;
   } catch {
     return false;
   }
@@ -120,7 +139,7 @@ export function committedLockState(root, env, lock) {
   /** @param {string[]} args */
   const git = (args) => spawnSync('git', ['-C', root, ...args], { env: read });
   const failure = (run) => new Error(`Git could not read the lock committed at HEAD (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)})`);
-  const head = git(['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const head = git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   if (head.status === 1 && head.error === undefined) {
     if (unbornHead(root, git)) return 'untracked';
     throw new Error('HEAD does not resolve to a commit');
