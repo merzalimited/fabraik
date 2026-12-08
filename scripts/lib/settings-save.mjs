@@ -130,19 +130,26 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     if (result.status !== 0) throw new Error(failure);
     return result.stdout.trim();
   };
+  // One line of output exactly as git wrote it, for an address whose folder name may begin or end with a space.
+  const line = (cwd, args) => {
+    const result = run(cwd, args);
+    if (result.status !== 0) throw new Error('origin remote is unreadable');
+    return result.stdout.replace(/\r?\n$/, '');
+  };
 
   // origin's one URL as git resolves it with `cwd`'s configuration. A relative local path is prefixed with the
   // checkout's folder as text, which the worktree would otherwise resolve against itself; git does every lookup, links
   // and the .git suffix included, and both checks pass it identical text. No refusal quotes the URL, which can hold a
   // credential.
   const destination = (cwd) => {
-    const named = originRemote((args) => ok(cwd, args, 'origin remote is unreadable'));
+    const named = originRemote((args) => line(cwd, args));
     let resolved = named;
     if (isLocalPath(named)) {
       // git expands a leading ~ itself, and Windows reads a path rooted without a drive or server from the current
-      // drive, where the worktree's can differ from the checkout's. A single leading backslash is refused on every
-      // platform, so one rule holds everywhere.
-      if (/^~|^\\(?!\\)/.test(named) || (process.platform === 'win32' && /^\/(?!\/)/.test(named))) {
+      // drive, and a drive letter with no separator after it from that drive's current folder, where the worktree's
+      // can differ from the checkout's. A single leading backslash is refused on every platform, so one rule holds
+      // everywhere.
+      if (/^~|^\\(?!\\)/.test(named) || (process.platform === 'win32' && /^\/(?!\/)|^[a-z]:(?![\\/])/i.test(named))) {
         throw new Error('origin\'s local path must be a full path or relative to the checkout');
       }
       if (!isAbsolute(named)) resolved = `${root}${sep}${named}`;
@@ -152,7 +159,7 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     const pushRewrites = run(cwd, ['config', '-z', '--get-regexp', '^url\\..*\\.pushinsteadof$']);
     if (pushRewrites.status !== 0 && pushRewrites.status !== 1) throw new Error('origin remote is unreadable');
     const pushRewritten = pushRewrites.stdout.split('\0').some((entry) => entry.includes('\n') && resolved.startsWith(entry.slice(entry.indexOf('\n') + 1)));
-    if (pushRewritten || ok(cwd, ['ls-remote', '--get-url', resolved], 'origin remote is unreadable') !== resolved) throw new Error(REWRITTEN);
+    if (pushRewritten || line(cwd, ['ls-remote', '--get-url', resolved]) !== resolved) throw new Error(REWRITTEN);
     return resolved;
   };
 
@@ -255,13 +262,15 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     return data;
   };
   // The render and the retune read the manifest, its seat files and, in the canonical repository, their sources from
-  // disk, so each starts as its pinned blob. A seat main leaves out is one the render skips.
+  // disk, so each starts as its pinned blob. A seat main leaves out is one the render skips, but the retune reads both
+  // files of each seat it retunes, so main must hold them.
   // main's manifest was read when the changes were classified, so it is there.
   const manifest = /** @type {Buffer} */ (restore(MANIFEST_PATH));
   for (const { path } of parseManifest(manifest.toString('utf8'), MANIFEST_PATH).entries) {
     if (!Object.values(SEATS).some(({ directory, extension }) => path.startsWith(`${directory}/`) && path.endsWith(extension))) continue;
-    restore(path);
-    if (canonical) restore(`src/${path}`);
+    for (const file of canonical ? [path, `src/${path}`] : [path]) {
+      if (restore(file) === undefined && retunes.has(path)) throw new Error(`${file} is not a regular file on main`);
+    }
   }
   const written = [];
   let after = before;
@@ -349,7 +358,7 @@ function isLocalPath(url) {
   if (url.includes('://')) return false;
   const colon = url.indexOf(':');
   const slash = url.indexOf('/');
-  return colon === -1 || (slash !== -1 && slash < colon) || (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(url));
+  return colon === -1 || (slash !== -1 && slash < colon) || (process.platform === 'win32' && /^[a-z]:/i.test(url));
 }
 
 // Writes `data` to `file` as a new file, so a symlink or hard link left at that path is replaced, never written through.
@@ -380,7 +389,7 @@ function removeOwned(root, run, owned) {
     }
     if (existsSync(owned.reservation)) left.push(`the reserved folder ${owned.reservation}`);
   }
-  run(root, ['update-ref', '-d', owned.ref]);
+  run(root, [...NO_HOOKS, 'update-ref', '-d', owned.ref]);
   const ref = run(root, ['for-each-ref', owned.ref]);
   if (ref.status !== 0 || ref.stdout !== '') left.push(`the private ref ${owned.ref}`);
   return left;

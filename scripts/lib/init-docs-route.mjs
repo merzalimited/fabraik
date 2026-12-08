@@ -1,5 +1,5 @@
 // The customer-owned direct route admits documentation paths and settings saves only. A settings save is a change to
-// the settings file, a regular non-executable file or absent on each side, which the workflow's settings reader reads
+// the settings file, a regular non-executable file on the pushed side and absent or one on the parent, which the workflow's settings reader reads
 // on both sides and whose pushed side is the settings save's own serialization, which changes at least one setting,
 // whose every changed setting is Tier 2 by settingsChangeTiers in runtimes.mjs and whose other changed paths, with their bytes and modes, are exactly the seats
 // and manifest renderedSeats in factory-sync.mjs renders from the new settings over the parent commit. Its refusals
@@ -53,9 +53,10 @@ const blobId = (data, length) => createHash(length === 40 ? 'sha1' : 'sha256').u
 /**
  * The refusals of a change from `parent` to `commit` that touches the settings file, whose changed paths are `paths`;
  * none admits it as a settings save. `entryAt(commit, path)` gives a path's { mode, oid } at a commit or undefined
- * where it has none, and `bytesOf(path, oid)` its exact bytes.
+ * where it has none, `bytesOf(path, oid)` its exact bytes where they are UTF-8 text, and `blobOf(oid)` its bytes as
+ * they are, since a seat's charter need not be UTF-8.
  */
-function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
+function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf, blobOf }) {
   const refused = (reason) => [{ path: SETTINGS_PATH, reason }];
   const texts = [];
   for (const [side, at] of [['before', parent], ['after', commit]]) {
@@ -63,6 +64,7 @@ function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
     if (entry && entry.mode !== '100644') return refused(`not a regular non-executable file on the ${side} side`);
     texts.push(entry && bytesOf(SETTINGS_PATH, entry.oid).toString('utf8'));
   }
+  if (texts[1] === undefined) return refused('the after side has no settings file, which the settings save always writes');
   const overrides = [];
   for (const [side, text] of [['before', texts[0]], ['after', texts[1]]]) {
     try {
@@ -71,7 +73,7 @@ function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
       return refused(`the ${side} side is not a settings file this copy of the shared workflow reads`);
     }
   }
-  if (texts[1] !== undefined && texts[1] !== `${JSON.stringify(JSON.parse(texts[1]), null, 2)}\n`) return refused('the after side is not in the form the settings save writes');
+  if (texts[1] !== `${JSON.stringify(JSON.parse(texts[1]), null, 2)}\n`) return refused('the after side is not in the form the settings save writes');
   let tiers;
   try {
     tiers = settingsChangeTiers(texts[0], texts[1]);
@@ -95,7 +97,7 @@ function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
       read: (path) => {
         const entry = entryAt(parent, path);
         if (!entry || !REGULAR_MODES.includes(entry.mode)) throw new Error(`${path} is not a regular file at the parent commit`);
-        return { data: bytesOf(path, entry.oid), mode: entry.mode };
+        return { data: blobOf(entry.oid), mode: entry.mode };
       },
     });
   } catch {
@@ -123,9 +125,10 @@ export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], {
     if (remoteSha.toLowerCase() === localSha.toLowerCase()) throw new Error('the push carries no new commits');
     if (!Array.isArray(manifestPaths) || !manifestPaths.every(normalPath)) throw new Error('malformed manifest paths');
     if (!Array.isArray(excludedDocuments) || !excludedDocuments.every(normalPath)) throw new Error('malformed linked instruction paths');
-    const readGit = (args, refusal) => {
-      const result = git(['--no-replace-objects', ...args]);
-      if (result.status !== 0 || result.error || result.signal || typeof result.stdout !== 'string') {
+    // A read of `bytes` asks the runner for the output as a Buffer rather than UTF-8 text.
+    const readGit = (args, refusal, bytes = false) => {
+      const result = git(['--no-replace-objects', ...args], bytes);
+      if (result.status !== 0 || result.error || result.signal || (bytes ? !Buffer.isBuffer(result.stdout) : typeof result.stdout !== 'string')) {
         throw new Error(`${refusal}: ${result.error?.message || result.stderr?.trim() || result.signal || `Git exit ${result.status}`}`);
       }
       return result.stdout;
@@ -143,6 +146,7 @@ export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], {
       if (blobId(data, oid.length) !== oid) throw new Error(`${path} is not UTF-8 text, so it cannot be compared byte for byte`);
       return data;
     };
+    const blobOf = (oid) => readGit(['cat-file', 'blob', oid], 'reading a file failed', true);
     readGit(['merge-base', '--is-ancestor', remoteSha, localSha], 'the push is not a fast-forward of main or Git could not check it');
     const listing = readGit(['rev-list', '--parents', `${remoteSha}..${localSha}`], 'listing pushed commits failed');
     if (!listing) throw new Error('the push carries no new commits');
@@ -160,7 +164,7 @@ export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], {
         const paths = output ? output.slice(0, -1).split('\0') : [];
         if (paths.some((path) => !path)) throw new Error('malformed changed path listing');
         const refusals = paths.includes(SETTINGS_PATH)
-          ? settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf })
+          ? settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf, blobOf })
           : docsRouteRefusals(paths, manifestPaths, excludedDocuments);
         if (refusals.length) throw new Error(refusals.map(({ path, reason }) => `refused ${JSON.stringify(path)}: ${reason}`).join('\n'));
         changed ||= paths.length > 0;
@@ -188,7 +192,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const [remoteSha, localSha, ...excludedDocuments] = process.argv.slice(2);
     const manifestPaths = readManifest(process.cwd()).entries.map(({ path }) => path);
     const result = runDirectDocsGate(remoteSha, localSha, excludedDocuments, {
-      git: (args) => spawnSync('git', args, { encoding: 'utf8' }),
+      git: (args, bytes) => (bytes ? spawnSync('git', args) : spawnSync('git', args, { encoding: 'utf8' })),
       manifestPaths,
     });
     for (const diagnostic of result.diagnostics) console.error(diagnostic);

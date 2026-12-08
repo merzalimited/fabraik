@@ -7,7 +7,7 @@
 // their sources and the manifest, each seat within the seat policy, recorded in the pushed manifest by the
 // hash of its new bytes, and keeping every setting its old text carried, each once in the plain form.
 // The settings file is judged by its settings instead: a change to it is a settings save when it is a regular
-// non-executable file or absent at both commits, the workflow's settings reader reads both sides, the pushed side is
+// non-executable file at the pushed commit and absent or one at its parent, the workflow's settings reader reads both sides, the pushed side is
 // the settings save's own serialization, it changes at least one setting and every setting it changes is Tier 2 by
 // settingsChangeTiers in runtimes.mjs, `seats` is unchanged, and every other changed path is a setting-only seat change. Its refusals
 // quote nothing of either text. scripts/gates/pre-push-main pipes the pushed paths to the CLI below.
@@ -194,7 +194,7 @@ function keepsSettings(installed, before, after) {
 
 /**
  * Why one side of a settings change is not a file the workflow's settings reader reads, or the pushed side not the
- * settings save's own serialization, or null where neither holds. Undefined text is a tree with no file. It quotes no
+ * settings save's own serialization, or null where neither holds. Undefined text is a parent with no file. It quotes no
  * part of either text.
  */
 function unreadSettingsSide(before, after) {
@@ -205,7 +205,7 @@ function unreadSettingsSide(before, after) {
       return `the ${side} side is not a settings file this copy of the shared workflow reads`;
     }
   }
-  return after === undefined || after === `${JSON.stringify(JSON.parse(after), null, 2)}\n` ? null : 'the after side is not in the form the settings save writes';
+  return after === `${JSON.stringify(JSON.parse(after), null, 2)}\n` ? null : 'the after side is not in the form the settings save writes';
 }
 
 /**
@@ -214,6 +214,7 @@ function unreadSettingsSide(before, after) {
  */
 function settingsRefusalReason({ before, after }) {
   if (before === null || after === null) return `not a regular non-executable file on the ${before === null ? 'before' : 'after'} side`;
+  if (after === undefined) return 'the after side has no settings file, which the settings save always writes';
   const unread = unreadSettingsSide(before, after);
   if (unread) return unread;
   let tiers;
