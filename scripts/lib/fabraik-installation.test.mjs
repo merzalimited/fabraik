@@ -1827,7 +1827,7 @@ const withoutHookEntry = (data) => {
  * native function first. Every rename and link the run makes is recorded as its two paths.
  * @param {import('node:test').TestContext} context @param {string} target @param {(args: string[]) => string} exec
  * @param {{ fs?: Partial<Record<WrappedFs, (native: Function, ...args: any[]) => unknown>>, spawnSync?: (native: Function, ...args: any[]) => unknown }} wrappers any because each wraps a differently typed native
- * @typedef {'chmodSync' | 'linkSync' | 'mkdirSync' | 'renameSync' | 'rmdirSync' | 'unlinkSync' | 'writeFileSync'} WrappedFs
+ * @typedef {'chmodSync' | 'linkSync' | 'lstatSync' | 'mkdirSync' | 'renameSync' | 'rmdirSync' | 'unlinkSync' | 'writeFileSync'} WrappedFs
  */
 async function wrappedUpdate(context, target, exec, wrappers) {
   const { runUpdate } = await import('./fabraik-update.mjs');
@@ -2293,9 +2293,9 @@ test('activation creates no folder through a parent that became a symlink after 
 // The activation folder an update left in the target.
 const activationFolder = (target) => readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'))[0];
 
-// new behaviour: the oracle is a file outside the target that is a hard link to the backup this run moved aside, so
-// the backup identity check alone would keep it; only the backup containment check may refuse it, and no restore may
-// link it into the target or remove it.
+// new behaviour: the oracle is a file outside the target that is a hard link to the backup this run moved aside, so it
+// passes the backup identity check; only the backup containment check refuses to restore through the link, leaving the
+// outside file untouched, and no restore may link it into the target or remove it.
 test('a rollback puts back no backup whose folder became a symlink', async (t) => {
   const { target, replies } = updateInstallation(t);
   const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
@@ -2378,6 +2378,29 @@ test('a rollback puts back a file saved over its path between its check and its 
   assert.equal(lstatSync(live).ino, savedIno);
   assert.equal(activationFolder(target), undefined);
   assert.deepEqual(liveState(target), afterSave);
+});
+
+// existing behaviour: the identity read of a backup just after its rename landed in c3a2753, before this test; the
+// oracle is the backup this run moved aside, still in the activation folder with the live bytes read before the run.
+test('a rollback keeps and names a backup whose identity could not be read once moved aside', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const path = '.githooks/fixture';
+  const victim = readFileSync(join(target, path));
+  let fired = false;
+  // The first lstat of the backup file's own path is its identity read, since containment reads only the folders above it.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { lstatSync: (call, file, ...rest) => {
+    if (!fired && inActivationFolder(file) && slashed(file).endsWith(`/backup/${path}`)) {
+      fired = true;
+      throw fixtureFault('fixture identity read failure');
+    }
+    return call(file, ...rest);
+  } } });
+  assert.ok(fired, `the wrapper must fail the identity read of the backup of ${path}`);
+  assert.equal(run.status, 4, run.output);
+  const folder = activationFolder(target);
+  assert.ok(run.output.includes(`${path} (its previous file was not put back: ${folder}/backup/${path} could not be identified once moved aside`), run.output);
+  assert.deepEqual(readFileSync(join(target, folder, 'backup', path)), victim);
+  assert.equal(lstatSync(join(target, path), { throwIfNoEntry: false }), undefined);
 });
 
 // new behaviour: the oracle is the tree as it stood before the run; the linked folder holds the staged file itself, so

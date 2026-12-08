@@ -23,10 +23,11 @@
 // recording and before this run reads its rows back at once after recording, is indistinguishable from this run's own
 // write; where that read-back fails, the window runs to the restore, but only for a row equal to the one this run
 // attempted to record. Either way its row is put back to the one read before recording. A process killed outright,
-// rather than signalled, leaves the activation folder and any backups in it for the customer. Each target and
-// activation-folder path is checked for containment and identity just before it is used, but the check and the operation
-// are separate path-based calls, so a process that replaces a folder or file in the project between them can make the
-// run read, write or move through that change; an install assumes nothing else rearranges the project while it runs.
+// rather than signalled, leaves the activation folder and any backups in it for the customer. An install or update
+// checks project and activation-folder paths at chosen points, for containment and, where it records one, identity, but
+// a check and the operation after it are separate path-based calls, so a process that replaces a folder or file in the
+// project meanwhile can make the run read, write, move or remove through that change; an install or update assumes
+// nothing else rearranges the project while it runs.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

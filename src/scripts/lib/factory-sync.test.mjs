@@ -1531,9 +1531,9 @@ test('recordIndexModes reports the rows of a split group as each batch is about 
       return { status: 0, stdout: paths.map(() => 'a'.repeat(40)).join('\n') + '\n', stderr: '' };
     }
     assert.ok(args.includes('update-index'), 'only index-recording commands are expected');
-    const batch = args.slice(args.indexOf('update-index') + 2).filter((_, i) => i % 2 === 1)
-      .map((unit) => unit.match(/^100755,[a-f0-9]{40},(.+)$/)[1]);
-    observed.push({ batch, reported: [...reported.keys()] });
+    const rows = args.slice(args.indexOf('update-index') + 2).filter((_, i) => i % 2 === 1)
+      .map((unit) => unit.match(/^(100755),([a-f0-9]{40}),(.+)$/).slice(1));
+    observed.push({ rows, reported: new Map(reported) });
     return { status: 0, stdout: '', stderr: '' };
   });
   syncBuiltinESMExports();
@@ -1548,9 +1548,11 @@ test('recordIndexModes reports the rows of a split group as each batch is about 
   }
   assert.ok(observed.length > 1, 'the one mode group must split into several update-index batches');
   let seen = 0;
-  for (const { batch, reported: before } of observed) {
-    seen += batch.length;
-    assert.deepEqual(before, entries.slice(0, seen).map(({ path }) => path), 'the rows reported before a batch must be those of the batches up to and including it');
+  const written = new Map();
+  for (const { rows, reported: before } of observed) {
+    seen += rows.length;
+    for (const [mode, object, path] of rows) written.set(path, `${mode} ${object} 0`);
+    assert.deepEqual(before, written, 'the rows reported before a batch must be those of the batches up to and including it');
   }
   assert.equal(seen, entries.length, 'each handwritten path must be indexed exactly once');
 });
