@@ -1731,9 +1731,9 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
 
   diagnostics.length = 0;
   assertInstalledSuite(observer, sample, 'empty');
-  const nativeWindows = process.platform === 'win32';
-  assert.equal(readFileSync(sentinel, 'utf8'), 'run\n'.repeat(nativeWindows ? 1 : 2), 'native default child executions');
-  if (nativeWindows) assert.deepEqual(diagnostics, ['installed profile empty: acceptance passed; full child suite omitted on Windows']);
+  const nativeOmission = { win32: 'Windows', darwin: 'macOS' }[process.platform];
+  assert.equal(readFileSync(sentinel, 'utf8'), 'run\n'.repeat(nativeOmission ? 1 : 2), 'native default child executions');
+  if (nativeOmission) assert.deepEqual(diagnostics, [`installed profile empty: acceptance passed; full child suite omitted on ${nativeOmission}`]);
   else {
     assert.equal(diagnostics.length, 2);
     assert.equal(diagnostics[0], 'installed child suite empty: {"tests":1,"pass":1,"fail":0,"skipped":0}');
@@ -1754,16 +1754,22 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
     ['linux', 'claude-only', true],
     ['linux', 'codex-only', true],
     ['linux', 'both-greptile', true],
-    ['darwin', 'empty', true],
-    ['darwin', 'existing-manual', true],
-    ['darwin', 'claude-only', true],
-    ['darwin', 'codex-only', true],
+    ['linux', 'upgrade-oldest-off', true],
+    ['linux', 'upgrade-predecessor-home', true],
+    ['darwin', 'empty', false],
+    ['darwin', 'existing-manual', false],
+    ['darwin', 'claude-only', false],
+    ['darwin', 'codex-only', false],
     ['darwin', 'both-greptile', true],
+    ['darwin', 'upgrade-oldest-off', false],
+    ['darwin', 'upgrade-predecessor-home', false],
     ['win32', 'empty', false],
     ['win32', 'existing-manual', true],
     ['win32', 'claude-only', false],
     ['win32', 'codex-only', false],
     ['win32', 'both-greptile', false],
+    ['win32', 'upgrade-oldest-off', false],
+    ['win32', 'upgrade-predecessor-home', false],
   ])) {
     diagnostics.length = 0;
     if (retained) {
@@ -1774,7 +1780,7 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
       assertInstalledSuite(observer, noExecutionSample, name, platform);
     }
     assert.deepEqual(diagnostics, retained ? []
-      : [`installed profile ${name}: acceptance passed; full child suite omitted on Windows`]);
+      : [`installed profile ${name}: acceptance passed; full child suite omitted on ${platform === 'win32' ? 'Windows' : 'macOS'}`]);
     assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault, `${platform} ${name} probe must not launch a child`);
   }
   diagnostics.length = 0;
@@ -1783,6 +1789,16 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
     assertInstalledSuite(observer, noExecutionSample, 'empty');
     assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault);
     assert.deepEqual(diagnostics, ['installed profile empty: acceptance passed; full child suite omitted on Windows']);
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(process, 'platform'), descriptor);
+  diagnostics.length = 0;
+  try {
+    Object.defineProperty(process, 'platform', { ...descriptor, value: 'darwin' });
+    assertInstalledSuite(observer, noExecutionSample, 'empty');
+    assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault);
+    assert.deepEqual(diagnostics, ['installed profile empty: acceptance passed; full child suite omitted on macOS']);
   } finally {
     Object.defineProperty(process, 'platform', descriptor);
   }
