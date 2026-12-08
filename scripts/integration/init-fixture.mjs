@@ -494,7 +494,7 @@ export function assertInstalledSuite(t, sample, name, platform = process.platfor
   assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
   const label = omittedOn(name, platform);
   if (label) {
-    t.diagnostic(`installed profile ${name}: acceptance passed; full child suite omitted on ${label}`);
+    t.diagnostic(`installed profile ${name}: full child suite omitted on ${label}`);
     return;
   }
   runSampleGit(sample, 'add', '--all');
