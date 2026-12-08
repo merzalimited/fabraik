@@ -48,13 +48,14 @@ const repositoryName = (value) => typeof value === 'string' && value.split('/').
 
 // Whether a value is a check summary: a fixed vocabulary or a hex or time pattern in each key, so no free text fits.
 function isCheckSummary(value) {
-  if (!isPlainObject(value) || !Object.keys(value).every((key) => CHECK_KEYS.includes(key))) return false;
+  if (!isPlainObject(value) || !Object.keys(value).every((key) => CHECK_KEYS.includes(key) && value[key] !== undefined)) return false;
   const { started, elapsedMs, command, receipt, tests, head, diff, evidence } = value;
   const outcome = (entry, extra) => exitCodeOf(entry) || OUTCOME_CAUSES.includes(entry) || (entry !== undefined && entry === extra);
   return isInstant(started) && countOf(elapsedMs) && outcome(command) && outcome(receipt, 'not-written')
     && (tests === undefined || (isPlainObject(tests) && Object.keys(tests).length === TEST_KEYS.length
       && TEST_KEYS.every((key) => countOf(tests[key]))))
-    && (head === undefined || HEX_40.test(head)) && (diff === undefined || diff === 'none' || HEX_16.test(diff))
+    && (head === undefined || (typeof head === 'string' && HEX_40.test(head)))
+    && (diff === undefined || (typeof diff === 'string' && (diff === 'none' || HEX_16.test(diff))))
     && (receipt === 'not-written' ? evidence === undefined : typeof evidence === 'string' && HEX_16.test(evidence));
 }
 
@@ -71,7 +72,7 @@ function isJobRecord(record) {
   if (!keys.every((key) => KEYS.includes(key)) || !keys.every((key) => key === 'schema' || field(record[key]))) return false;
   const { event, phase, at, repository, issue, parent, pr, runtime, session, check } = record;
   const observed = (entry) => entry.source === 'observed';
-  if (!event || !observed(event) || !Object.hasOwn(PHASE_OF, event.value)) return false;
+  if (!event || !observed(event) || typeof event.value !== 'string' || !Object.hasOwn(PHASE_OF, event.value)) return false;
   const opens = PHASE_OF[event.value];
   if (opens === null ? phase !== undefined : !phase || !observed(phase) || phase.value !== opens) return false;
   if (!at || !observed(at) || !isInstant(at.value)) return false;
@@ -261,7 +262,7 @@ function appendJobEvent(event, facts, { env, now, writeSync }) {
   const read = checkoutReader(facts.root, env);
   let issue = facts.issue === undefined ? null : { value: facts.issue, source: 'declared' };
   if (issue === null) {
-    const branch = JOB_BRANCH_REF.exec(read(['symbolic-ref', '--quiet', 'HEAD']) ?? '');
+    const branch = JOB_BRANCH_REF.exec((Object.hasOwn(facts, 'branch') ? facts.branch : read(['symbolic-ref', '--quiet', 'HEAD'])) ?? '');
     if (!branch) return { outcome: 'not-applicable' };
     issue = observed(Number(branch[1]));
   }
@@ -362,7 +363,8 @@ function appendJobEvent(event, facts, { env, now, writeSync }) {
  * job history on. Never throws: a refusal prints one failure line through `output` and returns `failed` with its cause,
  * while `off`, `not-applicable` and `present` print nothing and leave the file as it is.
  * @param {string} event
- * @param {{ root: string, issue?: number, repository?: { value: string, source: 'observed' | 'declared' }, parent?: number, pr?: number, runtime?: string, session?: string, check?: object }} facts
+ * @param {{ root: string, issue?: number, repository?: { value: string, source: 'observed' | 'declared' }, parent?: number, pr?: number, runtime?: string, session?: string, check?: object, branch?: string | null }} facts, `branch` being the full ref
+ *   `git symbolic-ref --quiet HEAD` printed before the command, or null for a detached HEAD, read in place of the recorder's own
  * @param {{ env?: NodeJS.ProcessEnv, output?: (line: string) => void, now?: () => Date,
  *   writeSync?: (fd: number, buffer: Uint8Array) => number }} [options]
  * @returns {JobEventResult}

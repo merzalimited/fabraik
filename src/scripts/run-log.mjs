@@ -579,8 +579,8 @@ function recordedOutcomes(read, result, cwd, exact) {
   const written = (file) => relative(cwd, resolve(cwd, file)).split(sep).join('/');
   const notPassed = summary.notPassed.map(([file, name, nesting, outcome]) => [written(file), outcome === 'unloaded' ? written(file) : name, nesting, outcome]);
   const field = `\`${encodeTestsField({ ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, summary[key]])), notPassed })}\``;
-  if (Buffer.byteLength(field) > 8192) return { cause: 'the recorded outcomes are over 8192 bytes' };
   const counts = Object.fromEntries(OUTCOME_COUNTS.filter((key) => key !== 'nested').map((key) => [key, summary[key]]));
+  if (Buffer.byteLength(field) > 8192) return { cause: 'the recorded outcomes are over 8192 bytes', counts };
   return { field, counts, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null,
     executed: executed?.map(([file, ...row]) => [written(file), ...row]) };
 }
@@ -651,7 +651,7 @@ function appendContained(logFile, text) {
   try {
     closeSync(fd);
   } catch (error) {
-    if (written) /** @type {Error & { partial?: boolean }} */ (error).partial = true;
+    if (written) Object.assign(/** @type {Error} */ (error), { partial: true, whole: true });
     throw error;
   }
 }
@@ -728,6 +728,8 @@ function launch(prepared) {
     receiptWritten = true;
     output.log(line);
   } catch (error) {
+    // A close that failed after every byte was written left a whole receipt, which the check summary counts as written.
+    receiptWritten ||= /** @type {{ whole?: boolean }} */ (error)?.whole === true;
     output.error(`run-log: could not write receipt (${/** @type {NodeJS.ErrnoException} */ (error)?.code ?? /** @type {NodeJS.ErrnoException} */ (error)?.message ?? error})`);
     if (exitCode === 0) exitCode = 1;
   }
@@ -774,16 +776,18 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   else {
     // Imported here, not at the top, so a copy of this script without the history module (a hook's pinned copy) still runs.
     // The recorder never throws and prints its own failure line; exit codes and the receipt are unaffected.
+    // The job is the one the run started on: a command that switches branch cannot move its check record to another job.
+    const branch = git(prepared.run, ['symbolic-ref', '--quiet', 'HEAD'])?.trim() || null;
     let history;
     try {
       history = await import('./lib/job-history.mjs');
-      history.recordJobEvent('verify', { root: prepared.root || prepared.cwd });
+      history.recordJobEvent('verify', { root: prepared.root || prepared.cwd, branch });
     } catch {
       process.stderr.write('job history: not recorded (verify): module-unavailable\n');
     }
     const launched = launch(prepared);
     ({ exitCode, signal: resultSignal } = launched);
-    if (history) history.recordJobEvent('check', { root: prepared.root || prepared.cwd, check: launched.check }, { now: () => new Date(launched.completed) });
+    if (history) history.recordJobEvent('check', { root: prepared.root || prepared.cwd, branch, check: launched.check }, { now: () => new Date(launched.completed) });
     else process.stderr.write('job history: not recorded (check): module-unavailable\n');
     await new Promise((resolve) => setImmediate(resolve));
   }

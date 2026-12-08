@@ -195,7 +195,7 @@ write of LF, so the fragment becomes its own bad line and the next record parses
 - A recorder that reads while another write is only partly visible prefixes its line with LF. The file can then hold
   an empty line, which the reader skips.
 - A fragment written at the same instant as another append can merge with that line. The reader reports the merged
-  line as a problem, and a later command records the lost event again.
+  line as a problem. A later command records a lost once-per-job event again; a lost `check` record stays lost.
 - Timestamps come from the local clock of the machine that wrote the line, so they can disagree across machines.
 
 ## Failure line
