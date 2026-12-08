@@ -1018,6 +1018,17 @@ test('a coordinator start counts running places from Herdr, and a job waiting on
   assert.deepEqual(shell.runs(), [jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root)]);
 });
 
+test('a coordinator start with the cap off admits a job however many running places are taken', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
+  for (const card of [11, 12, 13, 14, 15]) job.addJob(`t${card}`, card, 'claude', 'working');
+  assert.equal(await job.start(5, { cap: () => 'off' }), 0, job.lines.join('\n'));
+  assert.deepEqual(job.runs(), [jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root)]);
+  assert.ok(!job.calls.some(([kind, ...rest]) => kind === 'ls' && rest.includes('fabraik.role=job') && !rest.some((word) => word.startsWith('fabraik.card='))),
+    'running places are not listed when the cap is off');
+});
+
 test('a coordinator start does not count a stopped job\'s place, and counts it again once it works', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const root = fabraikRepository(t);
@@ -5470,22 +5481,39 @@ test('the coordinator launch exits 1 where a signal ended the runtime', async ()
   assert.equal(ended.code, 1, ended.said);
 });
 
-test('the coordinator cap reader defaults to 4 and accepts only whole numbers from 1 to 16', (t) => {
+test('the coordinator cap reader defaults to 5 and accepts a whole number from 1 or off', (t) => {
   const state = mkdtempSync(join(tmpdir(), 'coordinator-cap-'));
   t.after(() => rmSync(state, { recursive: true, force: true }));
   const path = join(state, 'lead.json');
+  const whole = (cap) => `${path} must set cap to a whole number from 1, or "off", not ${JSON.stringify(cap)}`;
 
-  assert.equal(readCap(path), 4);
-  for (const cap of [1, 16]) {
+  assert.equal(readCap(path), 5);
+  for (const text of ['{}', '{"other":1}']) {
+    writeFileSync(path, text);
+    assert.equal(readCap(path), 5, text);
+  }
+  for (const cap of [1, 17, 9007199254740991, 'off']) {
     writeFileSync(path, JSON.stringify({ cap }));
     assert.equal(readCap(path), cap);
   }
-  for (const cap of [0, 17, '4']) {
+  for (const cap of [0, -1, 2.5, '4', 'OFF', null]) {
     writeFileSync(path, JSON.stringify({ cap }));
-    assert.throws(() => readCap(path), { message: `${path} must set cap to a whole number from 1 to 16, not ${JSON.stringify(cap)}` });
+    assert.throws(() => readCap(path), { message: whole(cap) }, JSON.stringify(cap));
   }
-  writeFileSync(path, '{');
-  assert.throws(() => readCap(path), (error) => error instanceof Error && error.message.startsWith(`${path} is not JSON: `));
+  writeFileSync(path, '{"cap":9007199254740992}');
+  assert.throws(() => readCap(path), { message: `${path} sets cap too large to store exactly; the largest is 9007199254740991` });
+  for (const root of ['[]', 'null', '"x"']) {
+    writeFileSync(path, root);
+    assert.throws(() => readCap(path), { message: `${path} must hold a JSON object` }, root);
+  }
+  for (const text of ['{', '{"token":"sk-SECRET-789"']) {
+    writeFileSync(path, text);
+    assert.throws(() => readCap(path), (error) => {
+      assert.equal(/** @type {Error} */ (error).message, `${path} is not JSON`);
+      assert.ok(!/** @type {Error} */ (error).message.includes('sk-SECRET'));
+      return true;
+    }, text);
+  }
 });
 
 test('two coordinator opens racing leave one Coordinator tab, and the second closes no starting coordinator', async (t) => {

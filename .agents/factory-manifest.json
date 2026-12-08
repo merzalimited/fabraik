@@ -1545,7 +1545,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "62c5fd62c5810f5ae067e0923f3ed6524acff0316f45491721d3165e6c4cc49e"
+      "sha256": "e1f1d2f2a58c2099ea88d34bba9b79e0731a9f342e871742e6b3576f2b49b455"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1785,7 +1785,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "c1f8dabb85bd13e2969c16f9de153a1087daae544d633b421f62933a11f47d3f"
+      "sha256": "a597e6fecd9a526ddfa21e995c975053684dca57d3183a83e736f1c5bc377df1"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
