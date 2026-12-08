@@ -2548,7 +2548,8 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * wait timer, running `sleep` ('timer') or a Node command ('work') in the worktree; `child` adds the tool's child process 4102 working in
  * `cwd` or failing to read it with `cwdError`, or with `cwdErrorAfter` reading the worktree once and then failing with that code,
  * or with `cwdErrorFirst` failing once with that code and then reading `cwd` or the worktree, `grandchild` adds its child
- * process 4104 the same way, under `ppid` where given and otherwise under 4102 in the same group, and `toolOutside` moves the tool itself out of the worktree. The job's
+ * process 4104 the same way, under `ppid` where given and otherwise under 4102 in the same group, and `toolOutside` moves the tool itself out of the worktree;
+ * `terminalCwdErrorAfter` has the terminal's process 4100 read its folder once and then fail with that code. The job's
  * processes, terminal 4100, tool 4101, child and grandchild, are in pid order. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
  * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
@@ -2563,10 +2564,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, child?: SettledChild, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, child, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, child, terminalCwdErrorAfter, windows = {} } = {}) {
   const root = workflowRepository(t);
   if (marker !== null) {
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
@@ -2689,7 +2690,8 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     // The job's Claude keeps the terminal's process; its tool command runs beside it in the same foreground group, or with
     // `foreground` 'child' in its own group, which then owns the terminal's foreground.
     { pid: jobPid, parent: holderPid, group: jobPid, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 200, time: '10:00:00',
-      address: 't5', cwd: processesAt === 'leaderAtRoot' ? root : processDir, exe: `/usr/local/bin/${program[0]}`, workflow: claude ? environRoot : undefined },
+      address: 't5', cwd: processesAt === 'leaderAtRoot' ? root : processDir, exe: `/usr/local/bin/${program[0]}`, workflow: claude ? environRoot : undefined,
+      ...(terminalCwdErrorAfter ? { cwdErrorAfter: terminalCwdErrorAfter } : {}) },
     { pid: toolPid, parent: jobPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
       cwd: child?.toolOutside ? scratch : processDir, exe: '/usr/bin/bash' },
   ];
@@ -11879,6 +11881,8 @@ const unverified = (errno) => `Root update unavailable: terminal worktree activi
 const unavailableHome = [
   ["ANTI-REGRESSION: coordinator home: a /proc folder that is not Chromium's sandbox form stays unavailable with its terminal, PID, stage and errno",
     { cwd: '/proc/x1/fdinfo' }],
+  ["ANTI-REGRESSION: coordinator home: a /proc fdinfo path with a suffix is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno",
+    { cwd: '/proc/4194305/fdinfo/x' }],
   ["ANTI-REGRESSION: coordinator home: a non-dumpable child whose parent works outside the job's worktree leaves the home unavailable",
     { cwdError: 'EACCES', toolOutside: true }],
   ["ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable",
@@ -11944,6 +11948,15 @@ test('ANTI-REGRESSION: a sandboxed child whose working folder becomes unreadable
   const { code, line, tip } = await settledJobFollow(t, { home: true, child: { cwdErrorAfter: 'EACCES' } });
   assert.deepStrictEqual({ code, tip, line }, { code: 1, tip: 'local',
     line: 'Root update unavailable: terminal worktree activity could not be verified (stage: sample comparison; terminal: t5; pid: 4102; errno: EACCES).' });
+});
+
+// new behaviour: the job's terminal never takes the sandbox form, so its folder failing between samples is refused as an
+// unreadable working directory.
+test('ANTI-REGRESSION: a job terminal whose working folder becomes unreadable between samples is refused at working directories, never as a sandbox form', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, line, tip } = await settledJobFollow(t, { home: true, terminalCwdErrorAfter: 'EACCES' });
+  assert.deepStrictEqual({ code, tip, line }, { code: 1, tip: 'local',
+    line: 'Root update unavailable: terminal worktree activity could not be verified (stage: working directories; terminal: t5; pid: 4100; errno: EACCES).' });
 });
 
 // new behaviour: a sandbox form that vanishes or changes between the two samples names the second sample's errno first.
