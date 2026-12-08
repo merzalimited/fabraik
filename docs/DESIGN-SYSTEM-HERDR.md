@@ -153,12 +153,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   `dim`. The card's footer then holds only the visible label and the answer box.
 - A Handled section lists the asks the owner has answered, each as a flat row on `canvas` over a `border` bottom edge,
   not a card. Its first line is a 14 check in `ansi2`, the reference in monospace 11, the title in `muted` cut short,
-  and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the title, are the
+  and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the reference, are the
   receipt, any problem line, and the muted no-Undo reason. It has no Open control. A section heading is the name at 12.5
   semibold with its count in monospace 11 `muted` at the right, over a `border` bottom edge.
 - A Running row is flat on `canvas` over a `border` bottom edge: a 6 `working` dot, "<space>, <tab>" in semibold
-  `foreground`, the program in `muted` cut when too long, and a ghost "Open". Where a working session holds an ask
-  still offering answers, they sit under the row. A Running section with no session is not drawn.
+  `foreground`, the program in `muted` cut when too long, and a ghost "Open". A Running row offers no answers: a
+  working session whose question can be answered is in Needs you instead. A Running section with no session is not
+  drawn.
 - Decisions, Floor and Board open over the window in Herdr's one window overlay, 0.94 of the window wide and 0.9 high,
   and a view opened while another shows takes its place. The Inbox's Decisions and Floor controls, the Board strip's
   "<n> more" control and a project's Open board control open one. Each view's header ends with the time of its read,
@@ -234,7 +235,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     for a Codex or cardless Coordinator question. A Claude Code job menu gives precedence to "Yes, deliver", "Allow
     once" or "Approve plan" when offered. The other choices use outlined controls at least 24 by 24. Name each
     choice "<choice> for <reference>" and, in Decisions, put the answer box and its send control above the row. The
-    Inbox draws a plain question's choices as option tiles in the card's body instead; its deliver and permission menus
+    Inbox draws a plain question's choices as option tiles in the card's body instead; its deliver, permission and plan menus
     keep the choices in the row, with the answer box under it.
     Its placeholder is "Or type your own answer", with "Other answer for <reference>" as its label above the box.
     A permission prompt the panel does not show whole offers no "Allow once". A deliver question offers "Yes, deliver"
@@ -300,7 +301,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | No Needs you item | The header reads "Inbox" and the list opens with "Nobody needs you. <n> running.", unless a session the panel cannot read is reported |
 | One or more Needs you items | The header reads "<n> need you" |
 | A blocked session with no waiting menu | The compact Blocked card with "Answer in its tab" |
-| An ask the owner answered | It leaves Needs you, the header count and Herdr's agent order, and shows in Handled with its receipt and, where allowed, Undo; a session that is working again shows as a Running row |
+| An ask the owner answered | It leaves Needs you and the header count, and shows in Handled with its receipt and, where allowed, Undo; a blocked session's answered ask also leaves Herdr's agent order, and a working session whose question was answered stays a Running row, so in that order |
 | An undelivered handoff the owner dismissed | A Handled row with Undo, which returns it to Needs you |
 | No Handled item | No Handled section |
 | A deliver menu whose asked version is not the saved card's | A single-question menu: each choice but "Yes, deliver" and the control "Read it in Decisions" in the row, with the muted line under the row. A menu of several questions: no choice, the control "Read it in Decisions" alone, with the muted line above it. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
