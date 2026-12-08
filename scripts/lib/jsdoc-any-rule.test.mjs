@@ -68,7 +68,7 @@ const failCases = [
     ['// @ts-nocheck', '// @ts-check: re-enabled', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
     4,
   ],
-  ['an inline cast whose reason is code',['export const sample = /** @type {any} any because */(1);'], 1],
+  ['an inline cast whose reason is code', ['export const sample = /** @type {any} any because */(1);'], 1],
   [
     'a type on a continuation line without a star',
     ['/**', ' * @param', '   {any} x', ' */', 'export function f(x) { return x; }'],
