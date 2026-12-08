@@ -19,7 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { runCheck } from './fabraik-check.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
-import { localReadEnv } from './home-release.mjs';
+import { localReadEnv, requireNoFetch, unbornHead } from './home-release.mjs';
 
 const TAG = 'v1.4.0';
 const CANONICAL = 'merzalimited/fabraik';
@@ -668,7 +668,10 @@ test('home check: an older Git is refused only where the Home can fetch', async 
     { what: 'an ordinary Home passes', settings: [] },
     { what: 'a remote marked promisor=false passes', settings: [remote, ['remote.origin.promisor', 'false']] },
     { what: 'a remote with only a partial clone filter is refused', settings: [remote, ['remote.origin.partialclonefilter', 'blob:none']], refused: true },
+    { what: 'a remote whose only fetching setting is extensions.partialclone is refused', settings: [remote, ['core.repositoryformatversion', '1'], ['extensions.partialclone', 'origin']], refused: true },
+    { what: 'a remote whose only fetching setting is promisor=true is refused', settings: [remote, ['remote.origin.promisor', 'true']], refused: true },
   ];
+  const fetchingKey = /^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$/;
   for (const { what, settings, refused } of cases) {
     await t.test(what, async (st) => {
       if (process.platform === 'win32') {
@@ -681,7 +684,7 @@ test('home check: an older Git is refused only where the Home can fetch', async 
         assert.equal(set.status, 0, set.stderr);
       }
       const fetching = spawnSync('git', ['-C', fx.target, 'config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$'], { encoding: 'utf8', env: gitEnvironment() });
-      assert.equal(fetching.stdout, settings.filter(([key]) => key !== remote[0]).map(([key, value]) => `${key} ${value}\n`).join(''));
+      assert.equal(fetching.stdout, settings.filter(([key]) => fetchingKey.test(key)).map(([key, value]) => `${key} ${value}\n`).join(''));
       const path = String(process.env.PATH);
       process.env.PATH = olderGitPath(fx.base, path);
       let result;
@@ -702,6 +705,66 @@ test('home check: an older Git is refused only where the Home can fetch', async 
       }
     });
   }
+});
+
+test('requireNoFetch under an older Git returns where the configuration cannot be read', (t) => {
+  if (process.platform === 'win32') {
+    t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+    return;
+  }
+  const base = mkdtempSync(join(tmpdir(), 'fabraik-no-fetch-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const path = String(process.env.PATH);
+  const older = { PATH: olderGitPath(base, path) };
+  assert.notEqual(spawnSync('git', ['--no-lazy-fetch', 'version'], { env: older }).status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+  const missing = join(base, 'missing');
+  assert.notEqual(spawnSync('git', ['-C', missing, 'config', '--get-regexp', '^extensions'], { env: older }).status, 0, 'git can read the missing folder');
+  assert.doesNotThrow(() => requireNoFetch(missing, older));
+  const none = { PATH: join(base, 'no-git') };
+  assert.notEqual(spawnSync('git', ['--no-lazy-fetch', 'version'], { env: none }).error, undefined, 'a Git is found on the empty PATH');
+  assert.doesNotThrow(() => requireNoFetch(base, none));
+});
+
+test('home check: a reftable Home whose current branch names a tree is reported unavailable as HEAD not resolving to a commit, exit 4', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { refFormat: 'files' });
+  const git = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  writeFileSync(join(fx.target, '.git', git('symbolic-ref', 'HEAD')), `${tree}\n`);
+  git('refs', 'migrate', '--ref-format=reftable');
+  assert.equal(git('rev-parse', '--show-ref-format'), 'reftable');
+  assert.equal(git('for-each-ref', '--format=%(refname)', git('symbolic-ref', 'HEAD')), git('symbolic-ref', 'HEAD'));
+  assert.equal(git('cat-file', '-t', 'HEAD'), 'tree');
+  const result = await fx.check(exec);
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*HEAD does not resolve to a commit.*\); make the Home repository readable to Git, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy|refused/.test(line)), reply(result));
+});
+
+test('unbornHead with a symbolic HEAD and an empty listing is unborn only where the files format holds no branch file', () => {
+  const answers = (format, path = '.git/refs/heads/main\n') => (args) => {
+    const done = (stdout, status = 0) => ({ status, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
+    if (args[0] === 'symbolic-ref') return done('refs/heads/main\n');
+    if (args[0] === 'for-each-ref') return done('');
+    if (args[0] === 'rev-parse' && args[1] === '--show-ref-format') return format;
+    return done(path);
+  };
+  const root = join(tmpdir(), 'fabraik-unborn-head-absent');
+  assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('files\n'), stderr: Buffer.alloc(0) })), true, 'the injected files answer is unborn');
+  const folder = mkdtempSync(join(tmpdir(), 'fabraik-unborn-head-'));
+  try {
+    const file = join(folder, 'main');
+    writeFileSync(file, 'x\n');
+    assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('files\n'), stderr: Buffer.alloc(0) }, `${file}\n`)), false, 'the branch file exists');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('unknown\n'), stderr: Buffer.alloc(0) })), false, 'an unknown word');
+  assert.equal(unbornHead(root, answers({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) })), false, 'a failed read with no output');
 });
 
 test('localReadEnv removes every spelling of the six Git read variables and sets the three it needs', () => {

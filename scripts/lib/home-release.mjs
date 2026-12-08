@@ -92,7 +92,7 @@ export function localReadEnv(env) {
 /** @param {string} root @param {Record<string, string | undefined>} env */
 export function requireNoFetch(root, env) {
   const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { env });
-  if (probe.status === 0 || probe.error !== undefined) return;
+  if (probe.status === 0) return;
   /** @param {string[]} args */
   const config = (args) => spawnSync('git', ['-C', root, 'config', ...args], { encoding: 'utf8', env });
   const partial = config(['--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$']);

@@ -1127,6 +1127,31 @@ test('fabraik init --home TAG sets up a fresh Home whose refs are kept in the re
   assertCache(fx, release);
 });
 
+test('fabraik init --home TAG sets up a fresh reftable Home though the handed environment carries GIT_DIR naming another repository', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  rmSync(join(fx.target, '.git'), { recursive: true });
+  fx.git('init', '--quiet', '--ref-format=reftable');
+  fx.git('config', 'maintenance.auto', 'false');
+  fx.git('config', 'user.name', 'Home Owner');
+  fx.git('config', 'user.email', 'owner@example.invalid');
+  assert.equal(fx.git('rev-parse', '--show-ref-format'), 'reftable\n');
+  const other = join(fx.base, 'other');
+  mkdirSync(other);
+  const inOther = (...args) => spawnSync('git', ['-C', other, ...args], { encoding: 'utf8', env: fx.env });
+  assert.equal(inOther('init', '--quiet').status, 0);
+  assert.equal(inOther('-c', 'user.name=Other', '-c', 'user.email=other@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'other').status, 0);
+  const otherHead = headOf(other, fx.env);
+  assert.notEqual(otherHead, '', 'the other repository has no commit');
+  assert.equal(headOf(fx.target, fx.env), '', 'the Home already has a commit');
+
+  const result = fx.runWith({ GIT_DIR: join(other, '.git') }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+  assert.equal(headOf(other, fx.env), otherHead, 'the other repository moved');
+});
+
 test('fabraik init --home TAG sets up a fresh Home on an unborn branch whose name ends in a non-breaking space', (t) => {
   const release = homeRelease();
   const fx = homeScratch(t, release);
