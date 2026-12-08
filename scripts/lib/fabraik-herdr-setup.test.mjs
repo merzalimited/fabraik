@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fileSystem, { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fileSystem, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, win32 } from 'node:path';
@@ -1057,7 +1057,7 @@ const FABRAIK = 'C:\\fabraik\\scripts\\fabraik.mjs';
 const runCommand = (root, fabraik = FABRAIK) => `"${NODE}" "${fabraik}" herdr-login --target "${root}" --login octocat`;
 // The logon shim setup writes in the Herdr home's queue folder, its hash record, and the Run data naming only the shim.
 const shimOf = (home, root) => join(home, 'fabraik-queue', `logon-${sha256(root).slice(0, 8)}.cmd`);
-const shimBytes = (root, fabraik = FABRAIK) => `@chcp 65001 >nul\r\n@${runCommand(root, fabraik).replaceAll('%', '%%')}\r\n`;
+const shimBytes = (root, fabraik = FABRAIK) => `@chcp 65001 >nul\r\n@setlocal DisableDelayedExpansion\r\n@${runCommand(root, fabraik).replaceAll('%', '%%')}\r\n`;
 const runData = (shim) => `"${shim}"`;
 // The Run value of the reg.exe receipt: the data the card's `/d` argument wrote.
 const RECORDED_DATA = '"C:\\Program Files\\nodejs\\node.exe" "C:\\x y\\fabraik.mjs" herdr-login --target "C:\\x y" --login someone';
@@ -1216,7 +1216,7 @@ test('herdr-check on Windows reads the coordinator from its terminal record: the
 
 test('herdr-check on Windows reports restart not done where the Run value is absent or runs another command, and unavailable where it cannot be read', async (t) => {
   const SETUP = 'run herdr-setup for this repository';
-  const NOT_ANSWERING = 'check that reg query answers, then rerun herdr-check';
+  const NOT_ANSWERING = 'check that reg export of the Run key works, then rerun herdr-check';
   const before = WINDOWS_LINES.slice(0, 4);
   const run = async (setup) => {
     const m = windows(t);
@@ -1302,7 +1302,7 @@ test('new behaviour: herdr-check on Windows reports restart not done where the s
 
 test('new behaviour: herdr-check on Windows reports restart not done where the shim and its record agree but the shim is not what setup writes now', async (t) => {
   const { shim, line } = await shimCheck(t, (path, repository) => {
-    const bytes = `@chcp 65001 >nul\r\n@${runCommand(repository, 'C:\\old distribution\\scripts\\fabraik.mjs')}\r\n`;
+    const bytes = `@chcp 65001 >nul\r\n@setlocal DisableDelayedExpansion\r\n@${runCommand(repository, 'C:\\old distribution\\scripts\\fabraik.mjs')}\r\n`;
     writeFileSync(path, bytes);
     writeFileSync(`${path}.sha256`, `${sha256(bytes)}\n`);
   });
@@ -1460,7 +1460,7 @@ test('new behaviour: herdr-setup on Windows doubles each % of a repository path 
   const { f, win } = windowsSetup(t, { name: 'rate%PATH%' });
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 0, result.output);
-  const expected = `@chcp 65001 >nul\r\n@${runCommand(f.repository).replaceAll('%', '%%')}\r\n`;
+  const expected = `@chcp 65001 >nul\r\n@setlocal DisableDelayedExpansion\r\n@${runCommand(f.repository).replaceAll('%', '%%')}\r\n`;
   assert.ok(expected.includes('rate%%PATH%%'), expected);
   assert.equal(readFileSync(shimOf(f.home, f.repository), 'utf8'), expected);
 });
@@ -1473,6 +1473,16 @@ test('new behaviour: herdr-setup on Windows writes a shim whose first line is pu
   assert.deepEqual(shim, Buffer.from(shimBytes(f.repository), 'utf8'));
   assert.ok(shim.toString('utf8').includes('café'));
   assert.equal(shim.toString('latin1').split('\r\n')[0], '@chcp 65001 >nul');
+});
+
+test('new behaviour: herdr-setup on Windows writes a shim that disables delayed expansion before its command line, keeping a literal ! in the repository path', async (t) => {
+  const { f, win } = windowsSetup(t, { name: 'wow!HOME!' });
+  const result = await setup(f, { env: win.env });
+  assert.equal(result.status, 0, result.output);
+  const lines = readFileSync(shimOf(f.home, f.repository), 'utf8').split('\r\n');
+  assert.equal(lines[1], '@setlocal DisableDelayedExpansion');
+  assert.equal(lines[2], `@${runCommand(f.repository)}`);
+  assert.ok(lines[2].includes('wow!HOME!'), lines[2]);
 });
 
 for (const destination of ['shim', 'record']) {
@@ -1634,6 +1644,20 @@ test('herdr-setup on Windows refuses before any change where reg export writes a
     assertUnchanged(f, before);
     assert.equal(opensOf(f).length, 0, label);
   }
+});
+
+test('new behaviour: herdr-setup on Windows refuses before any change where the repository\'s own Run value is truncated in the export, writing no Run value', async (t) => {
+  const { f, win } = windowsSetup(t);
+  const base = f.machine.run;
+  const truncated = exportString(valueName(f.repository), runData(shimOf(f.home, f.repository))).slice(0, -1);
+  f.machine.run = (command, args, options = {}) => (isExport(command, args) ? writeExport(args, exportFile(truncated)) : base(command, args, options));
+  const before = snapshot(f.record);
+  const result = await setup(f, { env: win.env });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /wrote a line herdr-setup does not read/);
+  assert.deepEqual(win.adds, []);
+  assertUnchanged(f, before);
+  assert.equal(opensOf(f).length, 0);
 });
 
 test('herdr-setup on Windows writes a missing Run value and exits 0, not 3, where the panel entry and the open coordinator are already in place', async (t) => {
@@ -1880,7 +1904,7 @@ test('herdr-setup on Windows refuses a gh login ending in a hyphen before any ch
 
 // new behaviour: the Run key is read from reg.exe's UTF-16 export, so a name or data is read exactly as stored, whatever the console's code page
 const RESTART_SETUP = 'run herdr-setup for this repository';
-const NOT_ANSWERING_REG = 'check that reg query answers, then rerun herdr-check';
+const NOT_ANSWERING_REG = 'check that reg export of the Run key works, then rerun herdr-check';
 const exportTo = (file, bytes) => writeExport(['export', RUN_KEY, file, '/y'], bytes);
 
 test('new behaviour: herdr-check on Windows reports restart done for a repository folder named café 100%, its Run value name reaching the check only through the UTF-16 export', async (t) => {
@@ -1901,20 +1925,24 @@ test('new behaviour: herdr-setup on Windows with a repository folder named café
   assert.equal(win.adds.length, 1, 'the Run value was written more than once');
 });
 
-test('new behaviour: herdr-check on Windows reads a Run value name and data holding a backslash and a quote unescaped, as the export writes them escaped', async (t) => {
-  const m = windows(t, { name: 'quo"te' });
-  const home = join(dirname(m.f.home), 'herdr\\app');
-  cpSync(m.f.home, home, { recursive: true });
-  m.win.env.HERDR_APP_HOME = home;
+test('new behaviour: herdr-check on Windows reads Run data holding a backslash and a quote unescaped, as the export writes them escaped', async (t) => {
+  const m = windows(t);
   const name = valueName(m.f.repository);
-  const data = runData(shimOf(home, m.f.repository));
+  const data = runData(shimOf(m.f.home, m.f.repository));
   const line = exportString(name, data);
-  assert.ok(name.includes('"') && data.includes('\\'), `${name} ${data}`);
-  assert.ok(line.includes('\\"') && line.includes('\\\\'), line);
+  assert.ok(line.includes('\\"'), line);
   m.win.export = (file) => exportTo(file, exportFile(line));
-  const { status, lines } = await windowsCheck(m);
-  assert.deepEqual(lines, WINDOWS_LINES);
-  assert.equal(status, 0);
+  const done = await windowsCheck(m);
+  assert.deepEqual(done.lines, WINDOWS_LINES);
+  assert.equal(done.status, 0);
+
+  const other = '"C:\\Program Files\\x\\fabraik.mjs" --flag';
+  const scripted = exportString(name, other);
+  assert.ok(scripted.includes('\\\\') && scripted.includes('\\"'), scripted);
+  m.win.export = (file) => exportTo(file, exportFile(scripted));
+  const differs = await windowsCheck(m);
+  assert.deepEqual(differs.lines, [...WINDOWS_LINES.slice(0, 4), `restart: not done (the Run value ${name} runs ${other}, not ${data}); ${RESTART_SETUP}`]);
+  assert.equal(differs.status, 1);
 });
 
 test('new behaviour: herdr-check on Windows is not hidden by a dword, a multi-line hex(2) value or the default value before the repository\'s value, and reads no subkey section', async (t) => {
@@ -1938,18 +1966,30 @@ test('new behaviour: herdr-check on Windows is not hidden by a dword, a multi-li
 
 test('new behaviour: herdr-check on Windows reports restart unavailable naming the cause, exiting 4, for an unreadable line, an export without the key heading, an export not in UTF-16LE and a failed export', async (t) => {
   const utf8 = Buffer.from(['Windows Registry Editor Version 5.00', '', RUN_HEADING, ''].join('\r\n'), 'utf8');
-  for (const [label, answer, cause] of /** @type {[string, (file: string) => { status: number, stdout: string, stderr: string }, RegExp][]} */ ([
+  const unread = /wrote a line herdr-setup does not read: /;
+  const literal = (text) => new RegExp(`${unread.source}\\s*${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+  const truncated = (name, data) => exportString(name, data).slice(0, -1);
+  const noHeading = exportBytes(['Windows Registry Editor Version 5.00', '', '[HKEY_CURRENT_USER\\Software\\Other]', '']);
+  /** A file whose last line is `line`, with nothing after it, not even a line break. */
+  const endingWith = (line) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(['Windows Registry Editor Version 5.00', '', RUN_HEADING, line].join('\r\n'), 'utf16le')]);
+  for (const [label, answer, cause] of /** @type {[string, (file: string, own: { name: string, data: string }) => { status: number, stdout: string, stderr: string }, RegExp | ((own: { name: string, data: string }) => RegExp)][]} */ ([
     ['unreadable line', (file) => exportTo(file, exportFile('this is not a value')), /wrote a line herdr-setup does not read: this is not a value/],
-    ['no key heading', (file) => exportTo(file, exportBytes(['Windows Registry Editor Version 5.00', '', '[HKEY_CURRENT_USER\\Software\\Other]', ''])), /did not list the key/],
+    ['no key heading', (file) => exportTo(file, noHeading), /did not list the key/],
     ['not UTF-16LE', (file) => exportTo(file, utf8), /did not write UTF-16/],
     ['failed export', () => EXPORT_DENIED, /ERROR: Access is denied\./],
+    ['own value truncated before its closing quote', (file, { name, data }) => exportTo(file, exportFile(truncated(name, data))), (own) => literal(truncated(own.name, own.data))],
+    ['own value of no type', (file, { name }) => exportTo(file, exportFile(`"${name}"=corrupt`)), (own) => literal(`"${own.name}"=corrupt`)],
+    ['string value broken over two lines', (file, { name, data }) => exportTo(file, exportFile('"Other"="line1', '[note]"', exportString(name, data))), literal('"Other"="line1')],
+    ['hex(2) value continued by a line that is not hex bytes', (file, { name, data }) => exportTo(file, exportFile('"Long"=hex(2):61,00,\\', '  not,hex', exportString(name, data))), literal('not,hex')],
+    ['hex value ending in a backslash as the last line of the file', (file) => exportTo(file, endingWith('"Tail"=hex:61,00,\\')), literal('"Tail"=hex:61,00,\\')],
   ])) {
     const m = windows(t);
-    m.win.export = answer;
+    const own = { name: valueName(m.f.repository), data: runData(shimOf(m.f.home, m.f.repository)) };
+    m.win.export = (file) => answer(file, own);
     const { status, lines } = await windowsCheck(m);
     assert.equal(status, 4, `${label}: ${lines.join('\n')}`);
     assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4), label);
-    assert.match(causeOf(lines[4], 'restart', 'unavailable', NOT_ANSWERING_REG), cause, label);
+    assert.match(causeOf(lines[4], 'restart', 'unavailable', NOT_ANSWERING_REG), typeof cause === 'function' ? cause(own) : cause, label);
   }
 });
 
