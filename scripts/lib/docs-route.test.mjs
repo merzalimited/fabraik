@@ -1066,6 +1066,7 @@ const CORRUPT_SETTINGS = [
   ['seats missing', `${JSON.stringify({ ...JSON.parse(SAVED), seats: undefined }, null, 2)}\n`],
   ['a duplicate member', SAVED.replace('"version"', `"waitForOwner": "${SENTINEL}",\n  "version"`), 'after'],
   ['a reformatted file', `${JSON.stringify(JSON.parse(SAVED), null, 4)}\n`, 'after'],
+  ['a file without its final newline', SAVED.trimEnd(), 'after'],
   ['a canonical file with unchanged effective settings', `${JSON.stringify({ waitForOwner: 'on-screen', ...JSON.parse(settingsText()) }, null, 2)}\n`, 'after'],
 ];
 
