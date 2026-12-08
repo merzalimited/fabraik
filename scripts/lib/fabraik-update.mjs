@@ -30,6 +30,7 @@ const WORKFLOW_GUIDE_PATHS = new Set([
   'docs/AI-WORKFLOW-seats.md',
 ]);
 const isWorkflowGuidePath = (path) => WORKFLOW_GUIDE_PATHS.has(path);
+const FOLDED_WORKFLOW_GUIDE_PATHS = new Set([...WORKFLOW_GUIDE_PATHS].map(fold));
 const GUIDE_INDEX = 'docs/README.md';
 const STOCK_GUIDE_ROW = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
 const GUIDE_INDEX_OPEN_FLAGS = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -114,7 +115,7 @@ function committedSettingsValue(held) {
   try { raw = held && JSON.parse(held.data.toString('utf8')); } catch { /* settingsValue gives the invalid-JSON refusal */ }
   if (!isRecord(raw) || !Object.hasOwn(raw, 'workflowGuides')) return { ...settingsValue(held), guidesOmitted: false };
   const { workflowGuides, ...rest } = raw;
-  if (typeof workflowGuides !== 'boolean') throw new Error(`${SETTINGS_PATH}: committed workflowGuides: must be true or false; found ${quote(workflowGuides)}`);
+  if (typeof workflowGuides !== 'boolean') throw new Error(`${SETTINGS_PATH}: committed workflowGuides: must be true or false; found ${JSON.stringify(workflowGuides)}`);
   const { seats: overrides, ...values } = parseSettings(JSON.stringify(rest), SETTINGS_PATH);
   return { ...values, overrides, raw: rest, guidesOmitted: workflowGuides === false };
 }
@@ -400,7 +401,7 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   settingsChange(root, old, current, next);
   const previousPaths = new Set(previous.manifest.entries.map(({ path }) => path));
   const nextPaths = new Set(next.manifest.entries.map(({ path }) => path));
-  const listedGuide = next.manifest.entries.find(({ path }) => isWorkflowGuidePath(path));
+  const listedGuide = next.manifest.entries.find(({ path }) => FOLDED_WORKFLOW_GUIDE_PATHS.has(fold(path)));
   if (listedGuide) throw new Error(`${listedGuide.path}: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none`);
   const retiringGuides = previousPaths.has(WORKFLOW_GUIDE) && !nextPaths.has(WORKFLOW_GUIDE);
   const departingGuides = retiringGuides
