@@ -1719,3 +1719,155 @@ test('short name: herdr-check and herdr-setup on Windows read a --target named b
   assert.equal(subfolder.status, 4, subfolder.lines.join('\n'));
   assert.match(subfolder.lines.join('\n'), /target is not a git-worktree root/);
 });
+
+// A Home on Linux: the fixture's repository lists `projects` in `.agents/home-projects.json` (each `{ folder, coordinated }`
+// under a projects folder), `herdr-app` resolves from PATH, and systemctl answers daemon-reload, enable and disable as
+// systemd does for the wants link of the user's graphical session.
+const HOME_UNIT_MARKER = '# Written by fabraik herdr-setup; rerun herdr-setup to change it.';
+function homeFixture(t, projects) {
+  const /** @type {any} any because the fixture grows the fields this Home test reads */ f = setupFixture(t);
+  f.bin = join(f.root, 'bin');
+  mkdirSync(f.bin);
+  f.herdrApp = join(f.bin, 'herdr-app');
+  writeFileSync(f.herdrApp, '#!/bin/sh\n', { mode: 0o755 });
+  f.env = { HERDR_APP_HOME: f.home, PATH: `${f.bin}:${process.env.PATH}` };
+  f.unitFolder = join(f.config, 'systemd', 'user');
+  f.wants = join(f.unitFolder, 'graphical-session.target.wants');
+  f.projects = projects.map(({ folder, coordinated, enabled }) => {
+    const path = join(f.root, 'projects', folder);
+    mkdirSync(path, { recursive: true });
+    return { path, entry: { name: folder, path, repository: `owner/${folder.toLowerCase().replace(/[^a-z0-9]/g, '-')}`, board: { tracker: 'github', owner: 'owner', project: 1 }, ...(coordinated === undefined ? {} : { coordinated }) }, enabled };
+  });
+  mkdirSync(join(f.repository, '.agents'), { recursive: true });
+  writeFileSync(join(f.repository, '.agents', 'home-projects.json'), `${JSON.stringify({ projects: f.projects.map(({ entry }) => entry) })}\n`);
+  const read = f.machine.run;
+  f.machine.run = (command, args, options = {}) => {
+    const line = args.join(' ');
+    if (basename(command) !== 'systemctl' || !/^--user (daemon-reload|enable|disable)( |$)/.test(line)) return read(command, args, options);
+    f.calls.push({ name: 'systemctl', command, args, env: options.env, cwd: options.cwd });
+    const [, verb, unit] = args;
+    if (verb === 'enable') {
+      mkdirSync(f.wants, { recursive: true });
+      writeFileSync(join(f.wants, unit), '');
+    }
+    if (verb === 'disable') rmSync(join(f.wants, unit), { force: true });
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  for (const { path, enabled } of f.projects) {
+    if (!enabled) continue;
+    mkdirSync(f.wants, { recursive: true });
+    writeFileSync(join(f.wants, `${basename(path).toLowerCase().replace(/[^a-z0-9_.-]/g, '-')}-coordinator.service`), '');
+  }
+  return f;
+}
+
+// The unit bytes the plan fixes, written out by hand: the marker, the SKILL's Coordinator unit with the Home's description,
+// no After= or Wants=, and the herdr-app wait loop in front of the tab that opens the Home Coordinator.
+const homeUnitBytes = (f, spaceId = 's1') => [
+  HOME_UNIT_MARKER,
+  '[Unit]',
+  'Description=Fabraik Home coordinator',
+  'PartOf=graphical-session.target',
+  '',
+  '[Service]',
+  'Type=exec',
+  String.raw`ExecStart=/bin/sh -c 'if [ ! -f "$$1" ] || [ ! -x "$$1" ]; then printf "Cannot execute Herdr app: %%s\\n" "$$1" >&2; exit 1; fi; until "$$1" ls >/dev/null 2>&1; do sleep 2; done; exec "$$@"' wait-for-herdr "${f.herdrApp}" do tab.new --space "${spaceId}" --name "Coordinator start" --folder "${f.repository}" --argv '["${process.execPath}","scripts/coordinator.mjs","open","--login","octocat"]' --focus false`,
+  '',
+  '[Install]',
+  'WantedBy=graphical-session.target',
+  '',
+].join('\n');
+
+const systemctlChanges = (f) => f.calls.filter((call) => call.name === 'systemctl' && call.args.join(' ') !== '--user show-environment').map((call) => call.args.join(' '));
+
+test('herdr-setup in a Home writes and enables one home-coordinator unit that waits for herdr-app ls, and a second run exits 3', async (t) => {
+  const f = homeFixture(t, []);
+  const first = await setup(f, { env: f.env });
+  assert.equal(first.status, 0, first.output);
+  const unit = join(f.unitFolder, 'home-coordinator.service');
+  assert.equal(readFileSync(unit, 'utf8'), homeUnitBytes(f));
+  assert.deepEqual(readdirSync(f.unitFolder).filter((name) => name.endsWith('.service')), ['home-coordinator.service']);
+  assert.deepEqual(systemctlChanges(f), ['--user daemon-reload', '--user enable home-coordinator.service']);
+  assert.equal(existsSync(join(f.wants, 'home-coordinator.service')), true, 'the unit was not enabled');
+
+  const before = snapshot(unit);
+  f.calls.length = 0;
+  const second = await setup(f, { env: f.env });
+  assert.equal(second.status, 3, second.output);
+  assert.deepEqual(snapshot(unit), before, 'the unit was rewritten');
+  assert.deepEqual(systemctlChanges(f), [], 'a second run changed the manager');
+});
+
+test('herdr-setup in a Home disables the unit of each coordinated project and leaves a listed but uncoordinated project\'s unit enabled', async (t) => {
+  const f = homeFixture(t, [
+    { folder: 'Fab Raik', coordinated: true, enabled: true },
+    { folder: 'flow_metrics.v2', coordinated: true, enabled: true },
+    { folder: 'already-off', coordinated: true, enabled: false },
+    { folder: 'Quiet One', coordinated: false, enabled: true },
+    { folder: 'unmarked', enabled: true },
+  ]);
+  const result = await setup(f, { env: f.env });
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(systemctlChanges(f), [
+    '--user daemon-reload',
+    '--user enable home-coordinator.service',
+    '--user disable fab-raik-coordinator.service',
+    '--user disable flow_metrics.v2-coordinator.service',
+  ]);
+  assert.deepEqual(readdirSync(f.wants).sort(), ['home-coordinator.service', 'quiet-one-coordinator.service', 'unmarked-coordinator.service']);
+});
+
+test('herdr-setup in a Home refuses before any change where home-projects.json is corrupt or a home-coordinator unit it did not write exists', async (t) => {
+  const corrupt = homeFixture(t, []);
+  writeFileSync(join(corrupt.repository, '.agents', 'home-projects.json'), '{"projects": [');
+  let before = snapshot(corrupt.record);
+  let result = await setup(corrupt, { env: corrupt.env });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /nothing was changed/);
+  assert.match(result.output, /home-projects\.json/);
+  assertUnchanged(corrupt, before);
+  assert.deepEqual(systemctlChanges(corrupt), []);
+
+  const handSaved = homeFixture(t, []);
+  const hand = '[Unit]\nDescription=hand saved\n';
+  mkdirSync(handSaved.unitFolder, { recursive: true });
+  const unit = join(handSaved.unitFolder, 'home-coordinator.service');
+  writeFileSync(unit, hand);
+  before = snapshot(handSaved.record);
+  result = await setup(handSaved, { env: handSaved.env });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /nothing was changed/);
+  assert.match(result.output, /move it aside, then rerun herdr-setup/);
+  assert.deepEqual(opensOf(handSaved), [], 'the coordinator was opened');
+  assert.deepEqual(snapshot(handSaved.record), before, 'the panel record changed');
+  assert.equal(readFileSync(unit, 'utf8'), hand, 'the hand-saved unit was rewritten');
+  assert.deepEqual(systemctlChanges(handSaved), []);
+});
+
+test('herdr-check in a Home reports startup not done while a coordinated project\'s unit stays enabled or the Home unit differs', async (t) => {
+  const cases = [
+    { label: 'all in place', change: () => {}, status: 0 },
+    { label: 'unit file differs', change: (f) => writeFileSync(join(f.unitFolder, 'home-coordinator.service'), `${homeUnitBytes(f)}# edited\n`), status: 1 },
+    { label: 'unit file missing', change: (f) => rmSync(join(f.unitFolder, 'home-coordinator.service')), status: 1 },
+    { label: 'Home unit not enabled', change: (f) => rmSync(join(f.wants, 'home-coordinator.service')), status: 1 },
+    { label: 'coordinated unit enabled', change: (f) => writeFileSync(join(f.wants, 'fab-raik-coordinator.service'), ''), status: 1 },
+  ];
+  for (const { label, change, status } of cases) {
+    const f = homeFixture(t, [{ folder: 'Fab Raik', coordinated: true, enabled: false }, { folder: 'Quiet One', coordinated: false, enabled: true }]);
+    writeFileSync(f.record, `${JSON.stringify({ ...JSON.parse(readFileSync(f.record, 'utf8')), repositories: [f.repository] }, null, 2)}\n`);
+    f.spaces = [space('s1', f.repository, [SHELL_TAB, COORDINATOR_TAB])];
+    mkdirSync(f.unitFolder, { recursive: true });
+    mkdirSync(f.wants, { recursive: true });
+    writeFileSync(join(f.unitFolder, 'home-coordinator.service'), homeUnitBytes(f));
+    writeFileSync(join(f.wants, 'home-coordinator.service'), '');
+    change(f);
+    const lines = [];
+    const result = await runHerdrCheck({ target: f.repository, env: f.env, machine: f.machine, log: (line) => lines.push(line) });
+    const startup = lines.filter((line) => line.startsWith('startup:'));
+    assert.equal(startup.length, 1, `${label}: ${lines.join('\n')}`);
+    if (status === 0) assert.equal(startup[0], 'startup: done', label);
+    else assert.ok(startup[0].startsWith('startup: not done ('), `${label}: ${startup[0]}`);
+    assert.equal(result, status, `${label}: ${lines.join('\n')}`);
+    assert.deepEqual(systemctlChanges(f), [], `${label}: the check only reads`);
+  }
+});
