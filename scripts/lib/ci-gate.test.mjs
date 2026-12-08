@@ -1733,7 +1733,7 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
   assertInstalledSuite(observer, sample, 'empty');
   const nativeOmission = { win32: 'Windows', darwin: 'macOS' }[process.platform];
   assert.equal(readFileSync(sentinel, 'utf8'), 'run\n'.repeat(nativeOmission ? 1 : 2), 'native default child executions');
-  if (nativeOmission) assert.deepEqual(diagnostics, [`installed profile empty: acceptance passed; full child suite omitted on ${nativeOmission}`]);
+  if (nativeOmission) assert.deepEqual(diagnostics, [`installed profile empty: full child suite omitted on ${nativeOmission}`]);
   else {
     assert.equal(diagnostics.length, 2);
     assert.equal(diagnostics[0], 'installed child suite empty: {"tests":1,"pass":1,"fail":0,"skipped":0}');
@@ -1780,7 +1780,7 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
       assertInstalledSuite(observer, noExecutionSample, name, platform);
     }
     assert.deepEqual(diagnostics, retained ? []
-      : [`installed profile ${name}: acceptance passed; full child suite omitted on ${platform === 'win32' ? 'Windows' : 'macOS'}`]);
+      : [`installed profile ${name}: full child suite omitted on ${platform === 'win32' ? 'Windows' : 'macOS'}`]);
     assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault, `${platform} ${name} probe must not launch a child`);
   }
   diagnostics.length = 0;
@@ -1788,7 +1788,7 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
     Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
     assertInstalledSuite(observer, noExecutionSample, 'empty');
     assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault);
-    assert.deepEqual(diagnostics, ['installed profile empty: acceptance passed; full child suite omitted on Windows']);
+    assert.deepEqual(diagnostics, ['installed profile empty: full child suite omitted on Windows']);
   } finally {
     Object.defineProperty(process, 'platform', descriptor);
   }
@@ -1798,7 +1798,7 @@ test('selection sentinel', () => appendFileSync('executions', 'run\\n'));
     Object.defineProperty(process, 'platform', { ...descriptor, value: 'darwin' });
     assertInstalledSuite(observer, noExecutionSample, 'empty');
     assert.equal(readFileSync(sentinel, 'utf8'), beforeDefault);
-    assert.deepEqual(diagnostics, ['installed profile empty: acceptance passed; full child suite omitted on macOS']);
+    assert.deepEqual(diagnostics, ['installed profile empty: full child suite omitted on macOS']);
   } finally {
     Object.defineProperty(process, 'platform', descriptor);
   }
