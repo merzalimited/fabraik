@@ -857,7 +857,7 @@ function deriveFromHerdr(home, logos) {
 // Writes `data` to `target` through `staged`, created new and then renamed. Where either step fails, the staged file this
 // call created is removed before the error propagates; one found already in place was never this call's and stays. An
 // error whose removal also failed names the staged file as its `remains`.
-function writeStaged(staged, target, data) {
+export function writeStaged(staged, target, data) {
   const discard = (/** @type {Error & { remains?: string }} */ error) => {
     try {
       rmSync(staged, { force: true });

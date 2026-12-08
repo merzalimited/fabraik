@@ -18,7 +18,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from './coordinator.mjs';
 import { MANIFEST_PATH, gitEnvironment, longRealpath, readManifest } from './factory-sync.mjs';
-import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories } from './fabraik-herdr.mjs';
+import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories, writeStaged } from './fabraik-herdr.mjs';
 import { quote, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
 import { coordinatedHomeProjects, homeRepositories, projectsFromListBytes } from './home-project.mjs';
@@ -37,8 +37,8 @@ const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const RUN_KEY_HEADING = `HKEY_CURRENT_USER${RUN_KEY.slice('HKCU'.length)}`;
 const FIX_HC = 'check that hc server status answers, then rerun';
 const FIX_REG = 'check that reg query answers, then rerun herdr-check';
-// The longest Run command Windows runs at logon.
-const RUN_COMMAND_MAX = 260;
+// Windows runs a Run command only under this many characters.
+const RUN_COMMAND_LIMIT = 260;
 // The logon opener's wait for Herdr to answer, and how often it asks.
 const HERDR_WAIT = 120_000;
 const HERDR_POLL = 2000;
@@ -58,7 +58,7 @@ const refusal = (cause, fix) => Object.assign(new Error(cause), { fix });
 
 const productionMachine = {
   platform: process.platform,
-  // The node and the scripts/fabraik.mjs the Windows Run command names.
+  // The node and the scripts/fabraik.mjs the Windows logon shim runs; the Run value names only the shim.
   node: process.execPath,
   fabraik: join(dirname(fileURLToPath(import.meta.url)), '..', 'fabraik.mjs'),
   account: userInfo(),
@@ -363,22 +363,23 @@ function notificationsStep(manager, managerFailure, account) {
   }
 }
 
-// The Run command that reopens the coordinator at logon: `node` runs `fabraik` for the repository at `root`.
+// The command the logon shim runs to reopen the coordinator at logon: `node` runs `fabraik` for the repository at `root`.
 export const restartCommand = ({ node, fabraik, root, login }) => `"${node}" "${fabraik}" herdr-login --target "${root}" --login ${login}`;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const runValueName = (root) => `Fabraik coordinator ${win32.basename(root)} ${sha256(root).slice(0, 8)}`;
 
 // The logon shim setup writes for the repository at `root`, the file recording its hash, its bytes (cmd reads `%` in a
-// batch file, so each is doubled) and the Run data, which names only the shim.
+// batch file, so each is doubled) and the Run data, which names only the shim. cmd reads a batch file in the OEM code page,
+// so the first line, pure ASCII, switches it to UTF-8 before the command line holds a non-ASCII path.
 function logonShim({ root, home, machine, login }) {
   const shim = join(panelPaths(home).state, `logon-${sha256(root).slice(0, 8)}.cmd`);
-  return { shim, record: `${shim}.sha256`, bytes: `@${restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login }).replaceAll('%', '%%')}\r\n`, data: `"${shim}"` };
+  return { shim, record: `${shim}.sha256`, bytes: Buffer.from(`@chcp 65001 >nul\r\n@${restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login }).replaceAll('%', '%%')}\r\n`), data: `"${shim}"` };
 }
 
-// The text of `path`, null where it is absent; throws where it cannot be read.
+// The bytes of `path`, null where it is absent; throws where it cannot be read.
 function readIfPresent(path) {
   try {
-    return readFileSync(path, 'utf8');
+    return readFileSync(path);
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null;
     throw error;
@@ -439,8 +440,8 @@ function restartStep({ root, machine, env }) {
     }
     if (written === null) return notDone('restart', `no logon shim at ${quote(shim)}`, FIX_SETUP);
     if (recorded === null) return notDone('restart', `no recorded hash at ${quote(record)}`, FIX_SETUP);
-    if (recorded.trim() !== sha256(written)) return notDone('restart', `the logon shim ${quote(shim)} no longer matches the hash ${quote(record)} records`, FIX_SETUP);
-    if (written !== bytes) return notDone('restart', `the logon shim ${quote(shim)} differs from the shim herdr-setup writes`, FIX_SETUP);
+    if (recorded.toString('utf8').trim() !== sha256(written)) return notDone('restart', `the logon shim ${quote(shim)} no longer matches the hash ${quote(record)} records`, FIX_SETUP);
+    if (!written.equals(bytes)) return notDone('restart', `the logon shim ${quote(shim)} differs from the shim herdr-setup writes`, FIX_SETUP);
     const remaining = projects ? coordinatedRunValues(projects, root, machine, env) : [];
     return remaining.length === 0 ? done('restart') : notDone('restart', `coordinated projects keep their own Run values ${remaining.join(', ')}`, FIX_SETUP);
   } catch (error) {
@@ -555,7 +556,7 @@ export async function runHerdrCheck({ target, env, machine = productionMachine, 
 function restartValue({ root, home, env, machine, login }) {
   const name = runValueName(root);
   const shim = logonShim({ root, home, machine, login });
-  if (shim.data.length > RUN_COMMAND_MAX) throw refusal(`the Run command is ${shim.data.length} characters, over the ${RUN_COMMAND_MAX} Windows allows`, 'move the Herdr home to a shorter path, then rerun herdr-setup');
+  if (shim.data.length >= RUN_COMMAND_LIMIT) throw refusal(`the Run command is ${shim.data.length} characters; it must be under ${RUN_COMMAND_LIMIT}`, 'move the Herdr home to a shorter path, then rerun herdr-setup');
   try {
     return { name, ...shim, current: runValueData(machine, env, name) };
   } catch (error) {
@@ -830,16 +831,19 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   if (restart) {
     try {
       mkdirSync(dirname(restart.shim), { recursive: true });
-      for (const [path, bytes] of [[restart.shim, restart.bytes], [restart.record, `${sha256(restart.bytes)}\n`]]) {
-        /** @type {string | null} */
+      for (const [path, bytes] of [[restart.shim, restart.bytes], [restart.record, Buffer.from(`${sha256(restart.bytes)}\n`)]]) {
+        /** @type {Buffer | null} */
         let current = null;
-        try {
-          current = readIfPresent(path);
-        } catch {
-          // An unreadable file is written over, or its write names the cause.
+        // A link is never trusted for its target's bytes: the staged write replaces it.
+        if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+          try {
+            current = readIfPresent(path);
+          } catch {
+            // An unreadable file is written over, or its write names the cause.
+          }
         }
-        if (current !== bytes) {
-          writeFileSync(path, bytes);
+        if (current === null || !current.equals(bytes)) {
+          writeStaged(`${path}.new`, path, bytes);
           shimChanged = true;
         }
       }
