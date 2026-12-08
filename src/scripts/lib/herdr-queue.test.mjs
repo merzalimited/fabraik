@@ -4116,6 +4116,26 @@ test('a card the view cannot read is a problem line in its place, beside the car
   assert.equal(strings(tree).filter((line) => line.includes('cannot be read')).length, 1, `the menu is one problem line saying it cannot be read: ${strings(tree).join(' | ')}`);
 });
 
+test('a card key the read repeats draws its first card once, with one problem line naming the key', async () => {
+  const titles = ['First', 'Other'];
+  const first = titled('a', 'merge', 5, 'First');
+  const copy = { ...titled('a', 'merge', 6, 'Copy'), key: first.key };
+  const other = titled('a', 'merge', 7, 'Other');
+  const host = await decisionsScene(panelCache([first, copy, other]));
+  const tree = host.render();
+  const line = `Problem: ${first.key} appears more than once in the read; only its first copy is drawn`;
+  assert.equal(strings(tree).filter((text) => text === line).length, 1, `one problem line names the repeated key: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('First'), 'the first card is drawn');
+  assert.ok(!flatText(tree).includes('Copy'), 'the copy is drawn nowhere');
+  assert.equal(buttonsIn(tree).filter((button) => button.elementId?.startsWith('fabraik-queue-row:')).length, 2, 'the rail holds the first card and Other only');
+  const at = () => selectedTitle(host.render(), titles);
+  assert.equal(at(), 'First', 'the first card is selected');
+  await pressWith(host, 'j');
+  assert.equal(at(), 'Other', 'j steps past the hidden copy to the next drawn card');
+  await pressWith(host, 'k');
+  assert.equal(at(), 'First', 'k steps back to the first card');
+});
+
 // The Board's Needs you withholds its count while the read has a problem; the Decisions tab does the same.
 test('the Decisions tab draws no count while the read has a problem', async () => {
   const tabLabel = (host) => labelOf(tabsOf(host.render())[0]);
