@@ -1720,45 +1720,40 @@ test("included pages link the site's own documents, not their GitHub copies", as
   assert.deepEqual(offenders, [], `pages link a document the site shows on GitHub instead:\n${offenders.join('\n')}`);
 });
 
-// The relative URLs in the page at `file` that the site cannot answer. Docusaurus serves a link to an existing file
-// with an asset extension as an asset, and treats any other local link as a route its strict broken-link check
-// refuses unless a rendered page answers it (mdx-loader transformLinks `processLinkNode`).
-function unservedRelativeLinks(file, markdown, renderedSet) {
-  const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+// The relative URLs in the page at `file` that the site cannot answer. Docusaurus treats an extensionless local link as
+// a route, so a link to an extensionless file the site does not render breaks the strict build (mdx-loader
+// transformLinks `processLinkNode`). The links are read from the markdown as the site shows it, after the preprocessor.
+function unservedRelativeLinks(file, markdown, preprocess) {
+  const tree = fromMarkdown(preprocess(path.join(root, file), markdown), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   return markdownUrls(tree).filter((url) => {
     if (URL.canParse(url) || url.startsWith('#') || url.startsWith('/')) return false;
     const target = path.posix.join(path.posix.dirname(file), decodeURIComponent(url.replace(/[#?].*$/s, '')));
-    if (renderedSet.has(target)) return false;
-    const extension = path.posix.extname(target);
-    const isFile = existsSync(path.join(root, target)) && statSync(path.join(root, target)).isFile();
-    return !(isFile && extension !== '' && !['.md', '.mdx', '.html'].includes(extension));
+    return path.posix.extname(target) === '' && existsSync(path.join(root, target)) && statSync(path.join(root, target)).isFile();
   });
 }
 
 test('included pages link no file the site does not render', async () => {
   const { config, rendered } = await siteRenderedSet();
-  const renderedSet = new Set(rendered);
   const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
-  const offenders = rendered.flatMap((file) => unservedRelativeLinks(file, readFileSync(path.join(root, file), 'utf8'), renderedSet, preprocess).map((url) => `${file} -> ${url}`));
+  const offenders = rendered.flatMap((file) => unservedRelativeLinks(file, readFileSync(path.join(root, file), 'utf8'), preprocess).map((url) => `${file} -> ${url}`));
 
   assert.ok(rendered.length > 0, 'the rendered set is found');
   assert.deepEqual(offenders, [], `pages link a file the site does not render:\n${offenders.join('\n')}`);
 });
 
 test('the unserved-link check flags an extensionless file the site does not render in links, definitions, anchors and template guidance', async () => {
-  const { config, rendered } = await siteRenderedSet();
-  const renderedSet = new Set(rendered);
+  const { config } = await siteRenderedSet();
   const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
   const page = '.agents/skills/create-verification-skill/SKILL.md';
-  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE)', renderedSet, preprocess), ['LICENSE'], 'inline link to an extensionless file');
-  assert.deepEqual(unservedRelativeLinks(page, '[licence][l]\n\n[l]: LICENSE', renderedSet, preprocess), ['LICENSE'], 'definition of an extensionless file');
-  assert.deepEqual(unservedRelativeLinks(page, '<a href="LICENSE">licence</a>', renderedSet, preprocess), ['LICENSE'], 'raw anchor to an extensionless file');
-  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE#top)', renderedSet, preprocess), ['LICENSE#top'], 'extensionless file with a fragment');
-  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL)', renderedSet, preprocess), [], 'extensionless route of a rendered page');
-  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL.md)', renderedSet, preprocess), [], 'rendered page with its extension');
-  assert.deepEqual(unservedRelativeLinks(page, '[build](../../../docs-site/build.mjs)', renderedSet, preprocess), [], 'served file with an extension');
+  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE)', preprocess), ['LICENSE'], 'inline link to an extensionless file');
+  assert.deepEqual(unservedRelativeLinks(page, '[licence][l]\n\n[l]: LICENSE', preprocess), ['LICENSE'], 'definition of an extensionless file');
+  assert.deepEqual(unservedRelativeLinks(page, '<a href="LICENSE">licence</a>', preprocess), ['LICENSE'], 'raw anchor to an extensionless file');
+  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE#top)', preprocess), ['LICENSE#top'], 'extensionless file with a fragment');
+  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL)', preprocess), [], 'extensionless route of a rendered page');
+  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL.md)', preprocess), [], 'rendered page with its extension');
+  assert.deepEqual(unservedRelativeLinks(page, '[build](../../../docs-site/build.mjs)', preprocess), [], 'served file with an extension');
   assert.deepEqual(
-    unservedRelativeLinks('.github/pull_request_template.md', '<!-- See [the licence](../.agents/skills/create-verification-skill/LICENSE). -->\n', renderedSet, preprocess),
+    unservedRelativeLinks('.github/pull_request_template.md', '<!-- See [the licence](../.agents/skills/create-verification-skill/LICENSE). -->\n', preprocess),
     ['../.agents/skills/create-verification-skill/LICENSE'],
     'extensionless file linked in template guidance',
   );
