@@ -2,9 +2,9 @@
 // drivers can lack the volume mapping native realpath needs. Compiler files stay in one owned temporary directory.
 
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
+import fs, { accessSync, constants, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, win32 } from 'node:path';
+import { delimiter, join, resolve, win32 } from 'node:path';
 
 const BRIDGE_SCRIPT = String.raw`$PSModuleAutoLoadingPreference = 'None'
 $ErrorActionPreference = 'Stop'
@@ -79,4 +79,38 @@ export function sameWindowsDirectory(left, right) {
       throw Object.assign(new Error('Directory identity temporary cleanup failed.'), { identityTemp: temporary });
     }
   }
+}
+
+// The absolute path of the first executable regular file named `name` in a folder on `env.PATH`, null where none holds
+// one. It runs nothing: an hc command can start a core from the caller's environment.
+export function onPath(env, name) {
+  for (const folder of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    try {
+      const file = resolve(folder, name);
+      accessSync(file, constants.X_OK);
+      if (statSync(file).isFile()) return file;
+    } catch {
+      // Try the next folder.
+    }
+  }
+  return null;
+}
+
+// What this machine's PATH can run, for the terminal to suggest. It runs nothing. A PATH entry may be wrapped in one pair
+// of double quotes on any platform, as the review runner reads it. The Gemini routes run `agy`, so `antigravity` alone is
+// reported apart.
+export function installedTools(env) {
+  const path = (env.PATH ?? '').split(delimiter).map((entry) => entry.replace(/^"(.*)"$/, '$1')).join(delimiter);
+  const clean = { ...env, PATH: path };
+  const windows = process.platform === 'win32';
+  const found = (...names) => names.some((name) => (windows ? [`${name}.exe`, `${name}.cmd`] : [name]).some((file) => onPath(clean, file) !== null));
+  const foundExe = (...names) => names.some((name) => onPath(clean, windows ? `${name}.exe` : name) !== null);
+  const gemini = foundExe('agy');
+  return {
+    claude: found('claude'),
+    codex: found('codex'),
+    gemini,
+    antigravityOnly: !gemini && foundExe('antigravity'),
+    herdr: foundExe('herdr', 'herdr-app'),
+  };
 }

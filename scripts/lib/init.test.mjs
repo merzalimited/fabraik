@@ -140,9 +140,10 @@ const LINEAR = { tracker: 'linear', owner: 'octocat', ownerType: 'user', reposit
 const WEB = { runtimes: ['claude', 'codex'], crossFamilyReview: false, userInterface: true, webInterface: true, designSystem: 'starter' };
 
 // Claude Code alone, no add-on, no user interface and two starter documents, unless `changes` says otherwise.
-const answersFor = (changes = {}) => validateAnswers({
-  version: 1, runtimes: ['claude'], board: BOARD, greptile: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false, ...changes,
-}, 'answers');
+const rawAnswersFor = (changes = {}) => ({
+  version: 1, runtimes: ['claude'], board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false, ...changes,
+});
+const answersFor = (changes = {}) => validateAnswers(rawAnswersFor(changes), 'answers');
 
 const read = (root, path) => readFileSync(join(root, path), 'utf8');
 const FEATURES_HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
@@ -190,14 +191,14 @@ const check = ({ source, manifest, target, env }, answers) => preflight({ source
 function plan(fx, answers) {
   const { refusals, state } = check(fx, answers);
   assert.deepEqual(refusals, []);
-  return renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  return renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers: state.answers, board: BOARD, state });
 }
 
 // Installs into a target the preflight accepts and returns what was written.
 async function install(fx, answers) {
   const { refusals, state } = check(fx, answers);
   assert.deepEqual(refusals, []);
-  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers: state.answers, board: BOARD, state });
   await applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env });
   return writes;
 }
@@ -1237,12 +1238,12 @@ const RECORD = 'An existing settings file is the record and is never rewritten: 
 
 test('the settings an install writes name the answered runtimes and add-on, and a target whose settings file disagrees with the answers is refused', async (t) => {
   const settingsOf = (changes) => JSON.parse(plan(fixture(t), answersFor(changes)).writes.find(({ path }) => path === SETTINGS).data);
-  assert.deepEqual(settingsOf({}), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false });
-  assert.deepEqual(settingsOf({ runtimes: ['codex'], greptile: true }), { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: false, docSweep: false });
-  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: true }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true });
-  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: false }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false });
-  assert.deepEqual(settingsOf({ docSweep: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: true });
-  assert.deepEqual(settingsOf({ herdr: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, docSweep: false });
+  assert.deepEqual(settingsOf({}), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['codex'], greptile: true }), { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: true }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: false }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ docSweep: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: true, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ herdr: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, docSweep: false, planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'claude' } });
 
   // A settings file that says what the answers say, in the customer's own layout, is the record and is left as it is.
   const agreeing = fixture(t);
@@ -1273,6 +1274,118 @@ test('the settings an install writes name the answered runtimes and add-on, and 
     'seat settings in a target that holds no manifest',
     { '.claude/agents/builder.md': '---\nname: builder\nmodel: sonnet\n---\nBuilds.\n' },
   );
+});
+
+test('init compares a held settings file only on the settings the answers give, refusing a difference and keeping an agreeing or unasked value', (t) => {
+  const both = ['claude', 'codex'];
+  const OWN = { version: 1, seats: {}, greptile: false, herdr: false, docSweep: false };
+  const COORDINATOR = { runtime: 'claude', model: 'sonnet', effort: 'high' };
+  const judged = (held, raw, left = []) => {
+    const fx = fixture(t);
+    const text = `${JSON.stringify({ ...OWN, ...held })}\n`;
+    write(fx.target, SETTINGS, text);
+    const answers = rawAnswersFor(raw);
+    for (const key of left) delete answers[key];
+    const { refusals } = check(fx, validateAnswers(answers, 'answers'));
+    assert.equal(read(fx.target, SETTINGS), text, 'the held bytes stay as they were');
+    return refusals;
+  };
+  const differs = (held, raw, key, heldValue, givenValue, what) => {
+    assert.deepEqual(judged(held, raw), [`${SETTINGS}: it holds ${key} ${heldValue}, and the answers give ${givenValue}. ${RECORD}`], what);
+  };
+  differs({ runtimes: ['claude'], waitForOwner: 'always' }, { waitForOwner: 'on-screen' }, 'waitForOwner', '"always"', '"on-screen"', 'a wait level the answers change');
+  differs({ runtimes: both, crossFamilyReview: true }, { runtimes: both, crossFamilyReview: true, gemini: true }, 'gemini', 'false', 'true', 'a reviewer the file does not name');
+  differs({ runtimes: both, herdr: true, coordinator: COORDINATOR }, { runtimes: both, crossFamilyReview: false, herdr: true, coordinator: 'codex' }, 'coordinator', '"claude"', '"codex"', 'a coordinator runtime the answers change');
+  differs({ runtimes: ['claude'] }, { planApproval: true }, 'planApproval', 'unset', 'true', 'plan approval the file does not record');
+
+  assert.deepEqual(judged({ runtimes: both, herdr: true, coordinator: COORDINATOR }, { runtimes: both, crossFamilyReview: false, herdr: true, coordinator: 'claude' }), [], 'a coordinator runtime the file holds, with its own model and effort');
+  assert.deepEqual(judged({ runtimes: both, herdr: true, coordinator: COORDINATOR, waitForOwner: 'always', planApproval: true, supplementalReviewer: { runtime: 'antigravity' }, crossFamilyReview: true }, { runtimes: both, crossFamilyReview: true, herdr: true }), [], 'an older answers file that gives none of the new settings');
+  assert.deepEqual(judged({ runtimes: ['claude'], greptile: true }, {}, ['greptile']), [], 'a Greptile setting the answers leave out');
+  assert.deepEqual(judged({ runtimes: both }, { runtimes: both, crossFamilyReview: false, gemini: true }), [], 'a reviewer the answers give but would not write without cross-family review');
+});
+
+// new behaviour: the oracle is the brief's effective rule, the held runtimes and cross-family review where the answers
+// leave them out, and the judgeSettings message written by hand.
+test('init judges a gemini answer against a held settings file by the runtimes and cross-family review that govern, the held ones where the answers leave them out', (t) => {
+  const both = ['claude', 'codex'];
+  const REVIEWER = { supplementalReviewer: { runtime: 'antigravity' } };
+  const judged = (held, answers) => {
+    const fx = fixture(t);
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: both, seats: {}, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true, ...held })}\n`);
+    return check(fx, answers).refusals;
+  };
+  // Only claude on PATH, so answers that leave runtimes out resolve to one runtime before the held file is read.
+  const claudeOnPath = (raw) => validateAnswers(rawAnswersFor({ runtimes: undefined, ...raw }), 'answers', { claude: true });
+  assert.deepEqual(judged(REVIEWER, claudeOnPath({ gemini: true })), [], 'the reviewer the file names, where the answers leave runtimes and cross-family review to it');
+  assert.deepEqual(judged(REVIEWER, answersFor({ runtimes: both, crossFamilyReview: false, gemini: true })), [
+    `${SETTINGS}: it records the authorization of cross-family review, and the answers do not give it. ${RECORD}`,
+    `${SETTINGS}: it holds gemini true, and the answers give false. ${RECORD}`,
+  ], 'the reviewer the file names, where the answers decline the cross-family review it needs');
+  assert.deepEqual(judged({}, claudeOnPath({ gemini: true })), [`${SETTINGS}: it holds gemini false, and the answers give true. ${RECORD}`], 'a reviewer the file does not name, where the answers leave runtimes and cross-family review to it');
+});
+
+// new behaviour: the oracle is the brief's refusal, in the judgeSettings form that says the file turns Herdr off.
+test('init refuses a coordinator answer where a held settings file turns Herdr off and the answers leave herdr out', (t) => {
+  const fx = fixture(t);
+  write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`);
+  const answers = answersFor({ herdr: undefined, coordinator: 'claude' });
+  assertRefused(check(fx, answers).refusals, SETTINGS, /^\.agents\/factory-settings\.json: it turns the Herdr add-on off, and the answers .*coordinator.*\. An existing settings file is the record and is never rewritten: change it or the answer and run again\.$/, 'a coordinator the held Herdr setting drops');
+});
+
+// new behaviour: the oracle is the launcher's coordinatorRuntimesOf rule (an Antigravity coordinator is admitted beside the
+// runtimes) and the brief's sentence, written by hand.
+test('init refuses a held settings file whose Herdr coordinator runs on a runtime the file does not install, and accepts Antigravity or a file with Herdr off', (t) => {
+  /** @param {object} held @param {boolean} [herdr] */
+  const judged = (held, herdr) => {
+    const fx = fixture(t);
+    const bytes = `${JSON.stringify({ version: 1, seats: {}, greptile: false, docSweep: false, ...held })}\n`;
+    write(fx.target, SETTINGS, bytes);
+    const answers = validateAnswers(rawAnswersFor({ runtimes: undefined, herdr }), 'answers', { claude: true });
+    const { refusals } = check(fx, answers);
+    assert.equal(read(fx.target, SETTINGS), bytes, 'the held bytes stay as they were');
+    return refusals;
+  };
+  const CODEX_UNINSTALLED = `${SETTINGS}: it runs the Herdr coordinator on codex, which its runtimes, claude, do not include, so the coordinator could not start. ${RECORD}`;
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'codex' } }), [CODEX_UNINSTALLED], 'a Codex coordinator in a Claude-only file');
+  assert.deepEqual(judged({ runtimes: ['codex'], herdr: true }), [`${SETTINGS}: it runs the Herdr coordinator on claude by default, which its runtimes, codex, do not include, so the coordinator could not start. ${RECORD}`], 'the default coordinator in a Codex-only file');
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'antigravity' } }), [], 'an Antigravity coordinator, which the launcher admits beside the runtimes');
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: false, coordinator: { runtime: 'codex' } }), [], 'a coordinator the file leaves unused with Herdr off');
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: false, coordinator: { runtime: 'codex' } }, true), [`${SETTINGS}: it turns the Herdr add-on off, and the answers turn it on. ${RECORD}`, CODEX_UNINSTALLED], 'a coordinator the answers put to use by turning Herdr on');
+});
+
+test("init plans with a held settings file's own values where the answers leave them out", (t) => {
+  const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
+  const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
+  const planned = (answers) => {
+    const fx = fixture(t, { [SWEEP_WORKFLOW]: 'name: sweep-scope\n' });
+    write(fx.target, SETTINGS, held);
+    const { refusals, state } = check(fx, answers);
+    assert.deepEqual(refusals, []);
+    const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers: state.answers, board: BOARD, state });
+    assert.equal(read(fx.target, SETTINGS), held, 'the held bytes stay as they were');
+    return writes;
+  };
+  const { docSweep, ...omitted } = rawAnswersFor();
+  const writes = planned(validateAnswers(omitted, 'answers'));
+  assert.ok(!pathsOf(writes).includes(SWEEP_WORKFLOW));
+  const baseline = planned(answersFor({ docSweep: false }));
+  assert.deepEqual(pathsOf(writes), pathsOf(baseline));
+  assert.equal(writes.find(({ path }) => path === 'package.json').data, baseline.find(({ path }) => path === 'package.json').data);
+});
+
+// existing behaviour, restored: the oracle is the refusal the base gave this combination, written by hand.
+test('init refuses a held documentation sweep that is on, set or by omission, where the answers put the cards off GitHub and leave the sweep out, and accepts one the file turns off', (t) => {
+  const answers = answersFor({ board: MARKDOWN, docSweep: undefined });
+  assert.equal(answers.docSweep, false);
+  const judged = (held) => {
+    const fx = fixture(t);
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, ...held })}\n`);
+    return check(fx, answers).refusals;
+  };
+  const refusal = `${SETTINGS}: it turns the documentation sweep on, and the answers turn it off. ${RECORD}`;
+  assert.deepEqual(judged({ docSweep: true }), [refusal], 'a sweep the file turns on');
+  assert.deepEqual(judged({}), [refusal], 'a sweep the file leaves on by omission');
+  assert.deepEqual(judged({ docSweep: false }), [], 'a sweep the file turns off');
 });
 
 test("init writes the sweep's shared files only where the answers turn the sweep on", (t) => {
@@ -1381,6 +1494,25 @@ test('something other than a regular file at a documentation sweep page is refus
     const { refusals } = check(fx, answersFor({ docSweep }));
     assert.deepEqual(refusals, docSweep ? ['docs/ARCHITECTURE.md: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.'] : [], `the sweep turned ${docSweep ? 'on' : 'off'}`);
   }
+  // A held settings file that turns the sweep off governs where the answers leave the sweep out, which they would turn on.
+  const fx = fixture(t);
+  mkdirSync(join(fx.target, 'docs/ARCHITECTURE.md'), { recursive: true });
+  write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`);
+  const { docSweep, ...omitted } = rawAnswersFor();
+  assert.deepEqual(check(fx, validateAnswers(omitted, 'answers')).refusals, [], 'the sweep the held file turns off');
+});
+
+test("init installs with a held settings file's own values where the answers leave them out", async (t) => {
+  const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
+  const fx = fixture(t, { [SWEEP_WORKFLOW]: 'name: sweep-scope\n' });
+  const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
+  write(fx.target, SETTINGS, held);
+  const { docSweep, ...omitted } = rawAnswersFor();
+  const { code, lines } = await command(fx, validateAnswers(omitted, 'answers'), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.equal(existsSync(join(fx.target, SWEEP_WORKFLOW)), false, 'no sweep workflow is written');
+  assert.equal(existsSync(join(fx.target, 'docs/DOC-SWEEP.md')), false, 'no sweep manual is written');
+  assert.equal(read(fx.target, SETTINGS), held, 'the held bytes stay as they were');
 });
 
 test('a target whose checkout does not honour file modes gets the mode of each executable file recorded in its index', async (t) => {
@@ -1494,7 +1626,7 @@ async function command(fx, answers, replies) {
     return typeof reply === 'function' ? reply(args) : reply;
   };
   const lines = [];
-  const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answers, exec, log: (line) => lines.push(line), env: fx.env });
+  const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers: async () => answers, exec, log: (line) => lines.push(line), env: fx.env });
   return { code, lines, calls };
 }
 
@@ -1504,10 +1636,11 @@ test('init refuses a target settings file holding the retired workflowGuides key
   const stockRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
   const shared = Object.fromEntries(Object.entries(SHARED_FILES).filter(([path]) => path !== guide));
   const fresh = () => fixture(t, {}, shared);
-  const baseAnswers = answersFor({ board: MARKDOWN });
+  const baseAnswers = rawAnswersFor({ board: MARKDOWN });
   const run = async (fx) => {
     const lines = [];
     const code = await runInit({
+      yes: true,
       source: fx.source, target: fx.target, env: fx.env,
       readAnswers: async () => parseAnswers(JSON.stringify(baseAnswers), 'answers.json'),
       exec: (args) => { throw new Error('unexpected exec call: ' + args.join(' ')); },
@@ -1886,6 +2019,7 @@ test('init accepts only a distinct repository root across native path spellings'
     let boardCalls = 0;
     const lines = [];
     const code = await runInit({
+      yes: true,
       source, target, env: fx.env,
       readAnswers: async () => {
         asked += 1;
@@ -1993,6 +2127,7 @@ test('init refuses Windows directory identity failures before questions or write
   const lines = [];
   try {
     code = await runInit({
+      yes: true,
       source, target: fx.target, env: fx.env,
       readAnswers: async () => { asked += 1; return answersFor(); },
       exec: () => { boardCalls += 1; throw new Error('unexpected board call'); },
@@ -2094,6 +2229,7 @@ test('init bounds the Windows identity process and rejects unavailable results',
       const lines = [];
       try {
         code = await runInit({
+          yes: true,
           source: fx.source, target: fx.target, env,
           readAnswers: async () => {
             asked += 1;
@@ -2230,15 +2366,59 @@ test('init verifies the board before it writes anything: a board that fails the 
   assert.deepEqual(verifyManifest(accepted.target), []);
 });
 
+// Plants `bytes`, `'not json'` unless given, in the settings file right after the activation's settings recheck has
+// read it, which is the first read of that file once this run has set core.hooksPath (`afterHooks` runs on that call).
+// It is a one-shot wrapper over fs.readFileSync, so the manifest check that follows reads the planted bytes.
+/** @param {(nativeSpawn: typeof childProcess.spawnSync, options: import('node:child_process').SpawnSyncOptionsWithStringEncoding) => void} [afterHooks] */
+function plantSettingsAfterRecheck(t, fx, afterHooks, bytes = 'not json') {
+  const nativeSpawn = childProcess.spawnSync;
+  const nativeRead = fs.readFileSync;
+  let armed = false;
+  let planted = false;
+  const processes = t.mock.method(childProcess, 'spawnSync', (file, args, options) => {
+    const result = nativeSpawn(file, args, options);
+    if (!armed && file === 'git' && Array.isArray(args) && args[2] === 'config' && args.slice(-2).join(' ') === 'core.hooksPath .githooks' && result.status === 0) {
+      armed = true;
+      afterHooks?.(nativeSpawn, options);
+    }
+    return result;
+  });
+  const reads = t.mock.method(fs, 'readFileSync', (path, ...rest) => {
+    const result = nativeRead(path, ...rest);
+    if (armed && !planted && String(path) === join(fx.target, SETTINGS)) {
+      planted = true;
+      writeFileSync(join(fx.target, SETTINGS), bytes);
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  return {
+    armed: () => armed,
+    planted: () => planted,
+    restore() {
+      processes.mock.restore();
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    },
+  };
+}
+
 test('a final manifest check that cannot run restores the prior tree and hooks setting, exit 1, where the board already existed', async (t) => {
   const answers = answersFor();
   const fx = fixture(t);
   const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
-  // The settings file appears while the command waits for GitHub, and it cannot be read as settings.
-  const run = await command(fx, answers, [() => {
-    write(fx.target, SETTINGS, 'not json');
-    return projectReply(BOARD.project);
-  }]);
+  // The settings file cannot be read as settings by the final manifest check. The plant comes after the settings
+  // binding because S6 refuses an earlier change. The file is a held one, so that the plant replaces a file this run
+  // did not publish and the rollback restores the rest.
+  write(fx.target, SETTINGS, heldSettings());
+  const plant = plantSettingsAfterRecheck(t, fx);
+  let run;
+  try {
+    run = await command(fx, answers, [projectReply(BOARD.project)]);
+  } finally {
+    plant.restore();
+  }
+  assert.ok(plant.planted(), 'the plant must follow the settings recheck');
 
   assert.equal(run.code, 1, run.lines.join('\n'));
   assert.equal(creations(run.calls).length, 0);
@@ -2254,28 +2434,18 @@ test('a rollback keeps an index row or hooks path changed after this run wrote i
     const answers = answersFor();
     const fx = fixture(child);
     const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
-    const nativeSpawn = childProcess.spawnSync;
     let fired = false;
-    const processes = child.mock.method(childProcess, 'spawnSync', (file, args, options) => {
-      const result = nativeSpawn(file, args, options);
-      if (!fired && file === 'git' && Array.isArray(args) && args[2] === 'config' && args.slice(-2).join(' ') === 'core.hooksPath .githooks' && result.status === 0) {
-        fired = true;
-        const other = nativeSpawn('git', ['-C', fx.target, 'config', '--local', 'core.hooksPath', 'other'], options);
-        assert.equal(other.status, 0, other.stderr);
-      }
-      return result;
+    // The plant comes after the settings binding because S6 refuses an earlier change.
+    const plant = plantSettingsAfterRecheck(child, fx, (nativeSpawn, options) => {
+      fired = true;
+      const other = nativeSpawn('git', ['-C', fx.target, 'config', '--local', 'core.hooksPath', 'other'], options);
+      assert.equal(other.status, 0, other.stderr);
     });
-    syncBuiltinESMExports();
     let run;
     try {
-      // The 'not json' settings plant of the final manifest check test above, so the check after the hooks write fails.
-      run = await command(fx, answers, [() => {
-        write(fx.target, SETTINGS, 'not json');
-        return projectReply(BOARD.project);
-      }]);
+      run = await command(fx, answers, [projectReply(BOARD.project)]);
     } finally {
-      processes.mock.restore();
-      syncBuiltinESMExports();
+      plant.restore();
     }
     const output = run.lines.join('\n');
     assert.ok(fired, 'the wrapper must set core.hooksPath to other right after this run set it');
@@ -2356,6 +2526,7 @@ test('a second run whose receipt folder became a link to the same bytes after re
   const lines = [];
   let after;
   const code = await runInit({
+    yes: true,
     source: fx.source, target: fx.target, readAnswers: async () => answers, env: fx.env,
     exec: () => projectReply(BOARD.project),
     log: (line) => {
@@ -2548,6 +2719,7 @@ test('a reporting failure after commit says installed and verified', async (t) =
   let run;
   try {
     run = await runInit({
+      yes: true,
       source: fx.source, target: fx.target, readAnswers: async () => answers, env: fx.env,
       exec: () => projectReply(BOARD.project),
       log: (line) => { lines.push(line); installed ||= line.startsWith('installed:'); },
@@ -2566,6 +2738,8 @@ test('a reporting failure after commit says installed and verified', async (t) =
 
 test('init creates a board only where the answers say so, and never where the target already names one', async (t) => {
   const NUMBER = 12;
+  // The settings shown and the confirmation come before any board call, so the lines this test reads leave them out.
+  const withoutSettings = (lines) => [...lines.slice(0, lines.findIndex((line) => line === SETTINGS_HEADING || line === HELD_SETTINGS_HEADING)), ...lines.slice(lines.indexOf('Confirmed by --yes.') + 1)];
 
   const fresh = fixture(t);
   const first = await command(fresh, CREATING, creationReplies(NUMBER));
@@ -2576,7 +2750,7 @@ test('init creates a board only where the answers say so, and never where the ta
   const installed = treeDigest(fresh.target);
   const files = Object.keys(installed).filter((path) => !path.startsWith('.git/') && !path.endsWith('/'));
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
-  assert.deepEqual(first.lines.slice(0, 7), [measured, `created GitHub Project ${NUMBER} under ${BOARD.owner}`, disclosure, 'Local documentation gate: installed.', 'GitHub bypass readiness: unverified.', 'Release record: none, because this copy of the workflow is not at a release tag, so check and update need --from TAG.', `installed: ${files.length} files written`]);
+  assert.deepEqual(withoutSettings(first.lines).slice(0, 7), [measured, `created GitHub Project ${NUMBER} under ${BOARD.owner}`, disclosure, 'Local documentation gate: installed.', 'GitHub bypass readiness: unverified.', 'Release record: none, because this copy of the workflow is not at a release tag, so check and update need --from TAG.', `installed: ${files.length} files written`]);
   assert.equal(read(fresh.target, BOARD_CONFIG), starterBoardConfig({ ...BOARD, project: NUMBER }));
 
   // The board configuration the first run wrote names the project, so the same answers only have it verified.
@@ -2585,7 +2759,7 @@ test('init creates a board only where the answers say so, and never where the ta
   assert.deepEqual(creations(second.calls), []);
   assert.equal(second.calls.length, 1);
   assert.match(second.calls[0][3], readOf(NUMBER));
-  assert.deepEqual(second.lines, [measured, disclosure, 'Local documentation gate: existing gate preserved; behavior is unverified.', 'GitHub bypass readiness: unverified.', 'already installed: nothing written']);
+  assert.deepEqual(withoutSettings(second.lines), [measured, disclosure, 'Local documentation gate: existing gate preserved; behavior is unverified.', 'GitHub bypass readiness: unverified.', 'already installed: nothing written']);
   assert.deepEqual(treeDigest(fresh.target), installed);
 
   const named = fixture(t);
@@ -2800,6 +2974,192 @@ test('an unconfirmed creation exits 4 and writes nothing', async (t) => {
   assert.deepEqual(treeDigest(fx.target), before);
 });
 
+// The same run as `command`, with the confirmation the caller hands it, and the lines logged and the tree of the
+// target as the first call to GitHub found them.
+/** @param {Fixture} fx */
+async function confirming(fx, answers, replies, confirmation) {
+  const calls = [];
+  const lines = [];
+  const seen = [];
+  const exec = (args) => {
+    calls.push(args);
+    seen.push({ lines: [...lines], tree: treeDigest(fx.target) });
+    const reply = replies[calls.length - 1];
+    if (reply === undefined) throw new Error(`unexpected exec call: ${args.join(' ')}`);
+    return reply;
+  };
+  const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answers, exec, log: (line) => lines.push(line), env: fx.env, ...confirmation });
+  return { code, lines, calls, seen };
+}
+
+// A terminal that answers each question from `replies` and keeps the questions it was asked.
+const typing = (replies) => {
+  const asked = [];
+  return { asked, ask: async (question) => { asked.push(question); return replies.shift(); } };
+};
+
+const SETTINGS_HEADING = 'Settings this install writes to .agents/factory-settings.json:';
+const HELD_SETTINGS_HEADING = 'Settings in .agents/factory-settings.json, which this install keeps as it is and the answers agree with:';
+// The disclosures the terminal questions give, which the summary repeats under each value it will write.
+const CROSS_FAMILY_DISCLOSURE = "With both runtimes, a review the workflow's tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime's provider, so your Claude Code and your Codex subscriptions each receive them.";
+const GEMINI_REVIEW_DISCLOSURE = "A review Gemini runs sends the code it reads, the diff, the plan and the card with its comments to Google's Antigravity.";
+const COORDINATOR_DISCLOSURE = "antigravity runs it in Google's Antigravity, which then receives the coordinator's conversation.";
+const SETTINGS_LINES = [
+  '- runtimes: claude and codex',
+  '- crossFamilyReview: on',
+  `  ${CROSS_FAMILY_DISCLOSURE}`,
+  '- supplementalReviewer: runtime antigravity',
+  `  ${GEMINI_REVIEW_DISCLOSURE}`,
+  '- greptile: off',
+  '- docSweep: on',
+  '- herdr: on',
+  '- coordinator: runtime claude, model opus, effort medium',
+  '- docsSite: off',
+  '- waitForOwner: on-screen',
+  '- planApproval: off',
+];
+const CONFIRM_QUESTION = 'Write these settings and install the workflow? (yes/no)';
+const DECLINED = 'Nothing was written to the repository and no board was created. Run again and answer the questions as you want them recorded.';
+const NO_TERMINAL = 'No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.';
+const QUESTIONS_ENDED = 'The questions ended before every answer was given, so nothing was installed.';
+const CREATING_BOARD = { owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository, create: true };
+
+test('runInit shows the settings it will record before it creates a board or writes a file', async (t) => {
+  const NUMBER = 12;
+  const answers = validateAnswers(rawAnswersFor({
+    runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude', docSweep: true,
+    waitForOwner: 'on-screen', planApproval: false, board: CREATING_BOARD,
+  }), 'answers');
+
+  const fresh = fixture(t);
+  const before = treeDigest(fresh.target);
+  const first = await confirming(fresh, answers, creationReplies(NUMBER), { yes: true });
+  assert.equal(first.code, 0, first.lines.join('\n'));
+  assert.deepEqual(creations(first.calls), [['project', 'create', '--owner', BOARD.owner, '--title', BOARD.repository, '--format', 'json']]);
+  const [atCreate] = first.seen;
+  const heading = atCreate.lines.indexOf(SETTINGS_HEADING);
+  assert.notEqual(heading, -1, JSON.stringify(atCreate.lines));
+  assert.deepEqual(atCreate.lines.slice(heading, heading + 1 + SETTINGS_LINES.length), [SETTINGS_HEADING, ...SETTINGS_LINES]);
+  assert.deepEqual(atCreate.tree, before);
+
+  // A target that already holds agreeing settings shows them as held, with the same lines.
+  const second = await confirming(fresh, answers, [projectReply(NUMBER)], { yes: true });
+  assert.equal(second.code, 3, second.lines.join('\n'));
+  const held = second.lines.indexOf(HELD_SETTINGS_HEADING);
+  assert.notEqual(held, -1, JSON.stringify(second.lines));
+  assert.deepEqual(second.lines.slice(held, held + 1 + SETTINGS_LINES.length), [HELD_SETTINGS_HEADING, ...SETTINGS_LINES]);
+  assert.equal(second.lines.includes(SETTINGS_HEADING), false);
+});
+
+// new behaviour: the oracle is the coordinator readSettingsHeader resolves, its defaults written by hand.
+test("runInit shows the coordinator a held settings file resolves to, with the runtime and the model and effort its launcher passes, where the file leaves any of them out", async (t) => {
+  for (const [coordinator, line, runtimes] of /** @type {[object, string, string[]][]} */ ([
+    [{}, '- coordinator: runtime claude, model opus, effort medium', ['claude']],
+    [{ model: 'sonnet' }, '- coordinator: runtime claude, model sonnet, effort medium', ['claude']],
+    [{ runtime: 'codex' }, "- coordinator: runtime codex, with Codex's own model and effort", ['claude', 'codex']],
+  ])) {
+    const what = JSON.stringify(coordinator);
+    const fx = fixture(t);
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes, seats: {}, greptile: false, herdr: true, docSweep: false, coordinator })}\n`);
+    const run = await confirming(fx, answersFor({ herdr: undefined, runtimes }), [], {});
+    assert.equal(run.lines.at(-1), NO_TERMINAL, `${what}: ${run.lines.join('\n')}`);
+    assert.ok(run.lines.includes(HELD_SETTINGS_HEADING), `${what}: ${run.lines.join('\n')}`);
+    assert.equal(run.lines.find((shown) => shown.startsWith('- coordinator:')), line, what);
+  }
+});
+
+// new behaviour: the oracle is the disclosure each terminal question gives, copied by hand from the question text.
+test('runInit shows, under a cross-family review, an Antigravity reviewer or an Antigravity coordinator it will write or hold, the disclosure the terminal questions give for it, and no cross-family disclosure where none is written', async (t) => {
+  const both = ['claude', 'codex'];
+  const next = (lines, line) => {
+    assert.ok(lines.includes(line), `${line}: ${lines.join('\n')}`);
+    return lines[lines.indexOf(line) + 1];
+  };
+
+  // An answers file that leaves crossFamilyReview out with both runtimes, which records it on.
+  const cross = await confirming(fixture(t), answersFor({ runtimes: both }), [], {});
+  assert.equal(cross.lines.at(-1), NO_TERMINAL, cross.lines.join('\n'));
+  assert.equal(next(cross.lines, '- crossFamilyReview: on'), `  ${CROSS_FAMILY_DISCLOSURE}`);
+
+  const antigravity = await confirming(fixture(t), answersFor({ runtimes: both, crossFamilyReview: false, gemini: true, herdr: true, coordinator: 'antigravity' }), [], {});
+  assert.equal(antigravity.lines.at(-1), NO_TERMINAL, antigravity.lines.join('\n'));
+  const coordinatorLine = antigravity.lines.find((line) => line.startsWith('- coordinator: runtime antigravity'));
+  assert.ok(coordinatorLine, antigravity.lines.join('\n'));
+  assert.equal(next(antigravity.lines, coordinatorLine), `  ${COORDINATOR_DISCLOSURE}`);
+  assert.equal(antigravity.lines.some((line) => line.includes(CROSS_FAMILY_DISCLOSURE)), false, 'no cross-family review is written');
+
+  // A held Antigravity reviewer under crossFamilyReview off: the Gemini disclosure stands on its own.
+  const reviewer = fixture(t);
+  write(reviewer.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: both, seats: {}, greptile: false, herdr: false, docSweep: false, supplementalReviewer: { runtime: 'antigravity' } })}\n`);
+  const held = await confirming(reviewer, answersFor({ runtimes: both }), [], {});
+  assert.equal(held.lines.at(-1), NO_TERMINAL, held.lines.join('\n'));
+  assert.ok(held.lines.includes('- crossFamilyReview: off'), held.lines.join('\n'));
+  assert.equal(next(held.lines, '- supplementalReviewer: runtime antigravity'), `  ${GEMINI_REVIEW_DISCLOSURE}`);
+  assert.equal(held.lines.some((line) => line.includes(CROSS_FAMILY_DISCLOSURE)), false, 'no cross-family review is held');
+});
+
+test('runInit asks for confirmation only where it has a terminal to ask and --yes is not given, and records --yes as the confirmation', async (t) => {
+  const answers = answersFor({ board: MARKDOWN });
+
+  const confirmed = fixture(t);
+  const terminal = typing(['yes']);
+  const typed = await confirming(confirmed, answers, [], { ask: terminal.ask });
+  assert.equal(typed.code, 0, typed.lines.join('\n'));
+  assert.deepEqual(terminal.asked, [CONFIRM_QUESTION]);
+  assert.ok(typed.lines.includes(SETTINGS_HEADING), 'the settings are shown before the question');
+  assert.equal(typed.lines.includes('Confirmed by --yes.'), false);
+  assert.deepEqual(verifyManifest(confirmed.target), []);
+
+  // --yes is the confirmation: a terminal that could be asked is not asked, and a line says what confirmed.
+  const flagged = fixture(t);
+  const unused = typing([]);
+  const withBoth = await confirming(flagged, answers, [], { yes: true, ask: unused.ask });
+  assert.equal(withBoth.code, 0, withBoth.lines.join('\n'));
+  assert.deepEqual(unused.asked, []);
+  assert.ok(withBoth.lines.includes('Confirmed by --yes.'), JSON.stringify(withBoth.lines));
+  assert.ok(withBoth.lines.indexOf('Confirmed by --yes.') > withBoth.lines.indexOf(SETTINGS_HEADING), 'the settings come first');
+
+  // With --yes and no terminal at all the run installs as well.
+  const alone = fixture(t);
+  const withYes = await confirming(alone, answers, [], { yes: true });
+  assert.equal(withYes.code, 0, withYes.lines.join('\n'));
+  assert.ok(withYes.lines.includes('Confirmed by --yes.'));
+});
+
+test('runInit writes nothing to the repository and creates no board when the settings are declined or no confirmation can be given, refuses a reply that is neither yes nor no with its cause, and exits 2 when the input ends first', async (t) => {
+  // A creating answer set, so a board would be made were the run to go on: no call to GitHub may come.
+  const creating = validateAnswers(rawAnswersFor({ board: CREATING_BOARD }), 'answers');
+
+  const declined = fixture(t);
+  const before = treeDigest(declined.target);
+  const terminal = typing(['maybe', 'no']);
+  const no = await confirming(declined, creating, [], { ask: terminal.ask });
+  assert.equal(no.code, 1, no.lines.join('\n'));
+  assert.deepEqual(terminal.asked, [CONFIRM_QUESTION, `"maybe" is not one of yes/no, so it was not taken. ${CONFIRM_QUESTION}`]);
+  assert.equal(no.lines.at(-1), DECLINED);
+  assert.deepEqual(no.calls, []);
+  assert.deepEqual(treeDigest(declined.target), before);
+
+  for (const { what, confirmation } of [{ what: 'neither --yes nor a terminal', confirmation: {} }, { what: '--yes false and no terminal', confirmation: { yes: false } }]) {
+    const silent = fixture(t);
+    const quiet = treeDigest(silent.target);
+    const run = await confirming(silent, creating, [], confirmation);
+    assert.equal(run.code, 1, `${what}: ${run.lines.join('\n')}`);
+    assert.equal(run.lines.at(-1), NO_TERMINAL, what);
+    assert.ok(run.lines.includes(SETTINGS_HEADING), `${what}: the settings are shown before the refusal`);
+    assert.deepEqual(run.calls, [], what);
+    assert.deepEqual(treeDigest(silent.target), quiet, what);
+  }
+
+  const ended = fixture(t);
+  const kept = treeDigest(ended.target);
+  const gone = await confirming(ended, creating, [], { ask: async () => { throw new Error(QUESTIONS_ENDED); } });
+  assert.equal(gone.code, 2, gone.lines.join('\n'));
+  assert.equal(gone.lines.at(-1), QUESTIONS_ENDED);
+  assert.deepEqual(gone.calls, []);
+  assert.deepEqual(treeDigest(ended.target), kept);
+});
+
 test('the next steps follow what was kept: a kept workflow file changes the step about the check named test, and a kept lint script adds a step to run it', async (t) => {
   const NPM_INSTALL = 'Run `npm install` and commit `package-lock.json`, which the `tests` workflow needs.';
   const PULL_REQUEST = 'Commit the install on a branch and open it as a pull request: the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.';
@@ -2962,7 +3322,7 @@ test('init reads the answers only after its source is proven: a copy that differ
       calls.push(args);
       throw new Error(`unexpected exec call: ${args.join(' ')}`);
     };
-    const code = await runInit({ source: fx.source, target: fx.target, readAnswers, exec, log: (line) => lines.push(line), env: fx.env });
+    const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers, exec, log: (line) => lines.push(line), env: fx.env });
     return { code, lines, calls };
   };
 
@@ -2982,7 +3342,7 @@ test('init reads the answers only after its source is proven: a copy that differ
   assert.deepEqual(treeDigest(changed.target), beforeChanged);
 
   // The customer answers no to the creation of the board: the answers are read to that question, and exit 1 writes nothing.
-  const replies = ['claude', 'github', 'octocat', 'personal', 'widgets', 'create', 'no'];
+  const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', 'create', 'no'];
   const declined = fixture(t);
   const beforeDeclined = treeDigest(declined.target);
   const refused = await run(declined, () => askAnswers(async () => replies.shift()));
@@ -3284,7 +3644,7 @@ test('Azure installation writes exact mappings and preserves an existing configu
   const raw = {
     version: 1, runtimes: ['claude'],
     board: { tracker: 'azure', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', azure: structuredClone(azure) },
-    greptile: false, directDocs: false, docSweep: false, userInterface: false, webInterface: false,
+    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false,
     codingStandards: 'starter', testingStrategy: 'starter',
   };
   const fresh = fixture(t);
@@ -3301,7 +3661,7 @@ test('Azure installation writes exact mappings and preserves an existing configu
   });
   const calls = [];
   const lines = [];
-  const code = await runInit({ source: fresh.source, target: fresh.target, env: fresh.env,
+  const code = await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
     readAnswers: async () => validateAnswers(raw, 'Azure answers'),
     exec: (args) => { calls.push(args); throw new Error('init must not call a provider'); }, log: (line) => lines.push(line) });
   assert.equal(code, 0, lines.join('\n'));
@@ -3350,7 +3710,7 @@ test('Jira installed workflows complete synthetic filing claiming and closeout',
   };
   const raw = {
     version: 1, runtimes: ['claude'], board: { tracker: 'jira', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', jira },
-    greptile: false, directDocs: false, docSweep: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
+    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
   };
   const toolkitPaths = [...TOOLKIT_LIB.filter((name) => name !== 'board-config.mjs').map((name) => `scripts/lib/${name}`), ...CLI_ENTRY_POINTS.map((name) => `scripts/${name}`)];
   const extraShared = Object.fromEntries(toolkitPaths.map((path) => [path, readFileSync(join(REPOSITORY, path))]));
@@ -3362,7 +3722,7 @@ test('Jira installed workflows complete synthetic filing claiming and closeout',
   }
   const initCalls = [];
   const initLines = [];
-  const code = await runInit({ source: fresh.source, target: fresh.target, env: fresh.env,
+  const code = await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
     readAnswers: async () => validateAnswers(raw, 'Jira answers'),
     exec: (args) => { initCalls.push(args); throw new Error('init must not call a provider'); }, log: (line) => initLines.push(line) });
   assert.equal(code, 0, initLines.join('\n'));
@@ -3575,7 +3935,7 @@ test('Azure installed workflows complete synthetic filing claiming and closeout'
   };
   const raw = { version: 1, runtimes: ['codex'],
     board: { tracker: 'azure', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', azure },
-    greptile: false, directDocs: false, docSweep: false, userInterface: false, webInterface: false,
+    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false,
     codingStandards: 'starter', testingStrategy: 'starter' };
   const toolkitPaths = [...TOOLKIT_LIB.filter((name) => name !== 'board-config.mjs').map((name) => `scripts/lib/${name}`), ...CLI_ENTRY_POINTS.map((name) => `scripts/${name}`), 'docs/AZURE-CARDS.md'];
   const shared = Object.fromEntries(toolkitPaths.map((path) => [path, readFileSync(join(REPOSITORY, path))]));
@@ -3587,7 +3947,7 @@ test('Azure installed workflows complete synthetic filing claiming and closeout'
     t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
   }
   const initLines = [];
-  assert.equal(await runInit({ source: fresh.source, target: fresh.target, env: fresh.env,
+  assert.equal(await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
     readAnswers: async () => validateAnswers(raw, 'Azure answers'),
     exec: () => assert.fail('init must not contact a provider'), log: (line) => initLines.push(line) }), 0, initLines.join('\n'));
   assert.ok(initLines.includes(`- Documentation gate (no settings key): not installed. Azure Boards setup does not install the default gate.`), initLines.join('\n'));
@@ -3813,4 +4173,273 @@ test('Azure installed workflows complete synthetic filing claiming and closeout'
   assert.deepEqual(writes, expectedWrites);
   assert.equal(steps.length, 0);
   for (const path of [...toolkitPaths, BOARD_CONFIG, 'docs/ISSUE-TRACKER.md']) assert.ok(!read(fresh.target, path).includes(sentinel), path);
+});
+
+const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
+const MOVED_SENTENCE = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
+const ANSWERS_MOVED_SENTENCE = '.agents/factory-settings.json changed while the answers were being read, so nothing was installed. Run again to answer against the settings as they now stand.';
+const replacementSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off', waitForOwner: 'when-needed' })}\n`;
+const heldSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off' })}\n`;
+// A byte-distinct twin of the held file that decodes to the same text: an earlier duplicate key holds an invalid UTF-8
+// byte that the later valid member overrides, which both settings parsers accept.
+const twin = (byte) => Buffer.concat([Buffer.from('{"version": 1, "waitForOwner": "'), Buffer.from([byte]), Buffer.from('", "version": 1, "runtimes": ["claude"], "seats": {}, "greptile": false, "herdr": false, "docSweep": false, "docsSite": "off", "waitForOwner": "on-screen"}\n')]);
+
+// new behaviour: the oracle is the plan's sentence, the calls GitHub received and the settings bytes the reply left.
+test('init refuses a settings file that appears or changes while the settings await confirmation, before it creates a board', async (t) => {
+  const creating = answersFor({ board: CREATING_BOARD });
+  for (const [name, held] of /** @type {[string, string | undefined][]} */ ([['appears', undefined], ['changes', heldSettings()]])) {
+    const fx = fixture(t);
+    if (held !== undefined) write(fx.target, SETTINGS, held);
+    const moved = replacementSettings();
+    let asked = 0;
+    const ask = async () => {
+      asked += 1;
+      write(fx.target, SETTINGS, moved);
+      return 'yes';
+    };
+    const run = await confirming(fx, creating, creationReplies(BOARD.project), { ask });
+    assert.equal(asked, 1, `${name}: the settings were put to the terminal`);
+    assert.equal(run.code, 1, `${name}: ${run.lines.join('\n')}`);
+    assert.equal(run.lines.at(-1), MOVED_SENTENCE, name);
+    assert.deepEqual(creations(run.calls), [], `${name}: no board is created`);
+    assert.equal(read(fx.target, SETTINGS), moved, name);
+  }
+});
+
+// new behaviour: the oracle is the plan's sentence; the replacement lands when GitHub answers `project create`, after
+// the check before the board has passed, so only the check inside renderInstall can refuse it.
+test('init refuses a settings file that changes while the board is created, before it writes a file', async (t) => {
+  const fx = fixture(t);
+  const moved = replacementSettings();
+  const before = treeDigest(fx.target);
+  const replies = creationReplies(BOARD.project);
+  const calls = [];
+  const lines = [];
+  const exec = (args) => {
+    calls.push(args);
+    const reply = replies[calls.length - 1];
+    if (reply === undefined) throw new Error(`unexpected exec call: ${args.join(' ')}`);
+    if (args[0] === 'project' && args[1] === 'create') write(fx.target, SETTINGS, moved);
+    return reply;
+  };
+  const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answersFor({ board: CREATING_BOARD }), exec, log: (line) => lines.push(line), env: fx.env, ask: async () => 'yes' });
+  assert.equal(creations(calls).length, 1, 'the board was created before the settings moved');
+  assert.equal(code, 4, lines.join('\n'));
+  assert.equal(lines.at(-2), MOVED_SENTENCE);
+  assert.equal(lines.at(-1), boardLeft(BOARD.project));
+  assert.equal(read(fx.target, SETTINGS), moved);
+  // Only the replacement and the folder holding it differ from the target before the run.
+  const without = (digest) => Object.fromEntries(Object.entries(digest).filter(([path]) => path !== SETTINGS && path !== '.agents/'));
+  assert.deepEqual(without(treeDigest(fx.target)), without(before));
+});
+
+// new behaviour: the oracle is the plan's sentence, the bytes the replacement left and the target before the run.
+test('install refuses a settings file replaced after its install was planned or published, and a rollback keeps the replacement', async (t) => {
+  const THEIRS = replacementSettings();
+
+  // Held: replaced after the install was planned.
+  const held = fixture(t);
+  write(held.target, SETTINGS, heldSettings());
+  const { refusals, state } = check(held, answersFor());
+  assert.deepEqual(refusals, []);
+  const { writes } = renderInstall({ source: held.source, manifest: held.manifest, target: held.target, answers: state.answers, board: BOARD, state });
+  assert.ok(writes.length > 0);
+  assert.equal(pathsOf(writes).includes(SETTINGS), false);
+  write(held.target, SETTINGS, THEIRS);
+  const before = treeDigest(held.target);
+  await assert.rejects(
+    applyInstall({ target: held.target, manifest: held.manifest, writes, state, env: held.env }),
+    (err) => {
+      const thrown = /** @type {InstallError} */ (err);
+      assert.equal(thrown.restored, true);
+      assert.ok(thrown.message.includes(SETTINGS_MOVED), thrown.message);
+      return true;
+    },
+  );
+  assert.equal(read(held.target, SETTINGS), THEIRS);
+  assert.deepEqual(treeDigest(held.target), before);
+
+  // Fresh: replaced after this run published it, right after it set core.hooksPath.
+  const answers = answersFor();
+  const fx = fixture(t);
+  const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
+  const nativeSpawn = childProcess.spawnSync;
+  let fired = false;
+  const processes = t.mock.method(childProcess, 'spawnSync', (file, args, options) => {
+    const result = nativeSpawn(file, args, options);
+    if (!fired && file === 'git' && Array.isArray(args) && args[2] === 'config' && args.slice(-2).join(' ') === 'core.hooksPath .githooks' && result.status === 0) {
+      fired = true;
+      writeFileSync(join(fx.target, SETTINGS), THEIRS);
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  let run;
+  try {
+    run = await command(fx, answers, [projectReply(BOARD.project)]);
+  } finally {
+    processes.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const output = run.lines.join('\n');
+  assert.ok(fired, 'the wrapper must replace the settings right after this run set core.hooksPath');
+  assert.equal(run.code, 4, output);
+  assert.ok(output.includes(SETTINGS_MOVED), output);
+  assert.ok(output.includes('changed after this run wrote it, so it was left as it is'), output);
+  assert.equal(read(fx.target, SETTINGS), THEIRS);
+  assert.deepEqual(planned.filter((path) => existsSync(join(fx.target, path))), []);
+});
+
+// new behaviour: the oracle is the brief's rollback for a valid change past the recheck, the existing activation
+// refusal's sentence, and, for a second run that writes nothing, the plan's moved-settings sentence and exit 1.
+test('init refuses a valid settings change made after the activation recheck, and a second run that would write nothing refuses one made after the summary', async (t) => {
+  // Held, so the plant replaces a file this run did not publish and the rollback restores the rest.
+  const answers = answersFor();
+  const fx = fixture(t);
+  const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
+  write(fx.target, SETTINGS, heldSettings());
+  const moved = replacementSettings();
+  const plant = plantSettingsAfterRecheck(t, fx, undefined, moved);
+  let run;
+  try {
+    run = await command(fx, answers, [projectReply(BOARD.project)]);
+  } finally {
+    plant.restore();
+  }
+  assert.ok(plant.planted(), 'the plant must follow the settings recheck');
+  assert.equal(run.code, 1, run.lines.join('\n'));
+  assert.equal(run.lines.at(-1), `The install was refused and the previous files were restored: ${SETTINGS_MOVED}.`);
+  assert.equal(read(fx.target, SETTINGS), moved);
+  for (const path of planned) assert.ok(!existsSync(join(fx.target, path)), path);
+  assert.equal(spawnSync('git', ['-C', fx.target, 'config', '--local', '--get', 'core.hooksPath'], { encoding: 'utf8', env: fx.env }).status, 1);
+
+  // Already installed, so the run plans no write and no activation runs: the change lands as the kept glossary is
+  // logged, after the settings were shown and the install was rendered.
+  const again = fixture(t);
+  await install(again, answers);
+  write(again.target, 'GLOSSARY.md', '# My glossary\n');
+  const changed = `${JSON.stringify({ ...JSON.parse(read(again.target, SETTINGS)), waitForOwner: 'when-needed' }, null, 2)}\n`;
+  const lines = [];
+  let after;
+  const code = await runInit({
+    yes: true,
+    source: again.source, target: again.target, readAnswers: async () => answers, env: again.env,
+    exec: () => projectReply(BOARD.project),
+    log: (line) => {
+      lines.push(line);
+      if (after === undefined && line.startsWith('GLOSSARY.md: ')) {
+        write(again.target, SETTINGS, changed);
+        after = treeDigest(again.target);
+      }
+    },
+  });
+  const output = lines.join('\n');
+  assert.ok(after, 'the change must land as the kept glossary is logged');
+  assert.equal(code, 1, output);
+  assert.equal(lines.at(-1), MOVED_SENTENCE, output);
+  assert.equal(lines.includes('already installed: nothing written'), false, output);
+  assert.deepEqual(treeDigest(again.target), after);
+});
+
+// new behaviour: the oracle is the plan's moved-settings sentence, exit 1 and no call to GitHub.
+test('init refuses, before any board call and without throwing, a settings path that became a folder or whose folder became a link while the settings awaited confirmation', async (t) => {
+  const creating = answersFor({ board: CREATING_BOARD });
+  // Each plant runs on a fresh plan (no settings file) and on a held one, whose file the plant must move or remove first.
+  for (const held of [undefined, heldSettings()]) {
+    for (const { what, plant } of [
+      {
+        what: 'a folder at the settings path',
+        plant: (/** @type {Fixture} */ fx) => {
+          rmSync(join(fx.target, SETTINGS), { force: true });
+          mkdirSync(join(fx.target, SETTINGS), { recursive: true });
+        },
+      },
+      {
+        what: 'a link at the settings folder',
+        plant: (/** @type {Fixture} */ fx) => {
+          const elsewhere = join(fx.base, 'elsewhere');
+          if (existsSync(join(fx.target, '.agents'))) fs.renameSync(join(fx.target, '.agents'), elsewhere);
+          else mkdirSync(elsewhere);
+          folderLink(elsewhere, join(fx.target, '.agents'));
+        },
+      },
+    ]) {
+      const name = held === undefined ? what : `${what}, with a held settings file`;
+      const fx = fixture(t);
+      if (held !== undefined) write(fx.target, SETTINGS, held);
+      let run;
+      let thrown;
+      try {
+        run = await confirming(fx, creating, creationReplies(BOARD.project), { ask: async () => { plant(fx); return 'yes'; } });
+      } catch (error) {
+        thrown = error;
+      }
+      assert.ifError(thrown);
+      assert.ok(run, name);
+      assert.equal(run.code, 1, `${name}: ${run.lines.join('\n')}`);
+      assert.equal(run.lines.at(-1), MOVED_SENTENCE, name);
+      assert.deepEqual(run.calls, [], `${name}: no board is created`);
+    }
+  }
+
+  const held = twin(0xc3);
+  const replaced = twin(0xc2);
+  assert.notDeepEqual(held, replaced);
+  assert.equal(held.toString('utf8'), replaced.toString('utf8'));
+  const fx = fixture(t);
+  write(fx.target, SETTINGS, held);
+  const run = await confirming(fx, creating, creationReplies(BOARD.project), { ask: async () => { write(fx.target, SETTINGS, replaced); return 'yes'; } });
+  assert.equal(run.code, 1, run.lines.join('\n'));
+  assert.equal(run.lines.at(-1), MOVED_SENTENCE);
+  assert.deepEqual(run.calls, [], 'no board is created');
+});
+
+// new behaviour: the oracle is the brief's single snapshot, the held bytes handed to readAnswers, and the plan's
+// early-refusal sentence (P1), exit 1, no board call and no write where the file moves before the preflight.
+test('init refuses, before any board call and write, a settings file that was removed, replaced or that appeared, between the answers read and the preflight', async (t) => {
+  const creating = answersFor({ board: CREATING_BOARD });
+  for (const { what, held, folder, move } of /** @type {{ what: string, held?: string | Buffer, folder?: true, move: (fx: Fixture) => void }[]} */ ([
+    { what: 'removed', held: heldSettings(), move: (fx) => rmSync(join(fx.target, SETTINGS)) },
+    { what: 'replaced', held: twin(0xc3), move: (fx) => write(fx.target, SETTINGS, twin(0xc2)) },
+    { what: 'appeared', move: (fx) => write(fx.target, SETTINGS, replacementSettings()) },
+    { what: 'a folder that became a file', folder: true, move: (fx) => { rmSync(join(fx.target, SETTINGS), { recursive: true }); write(fx.target, SETTINGS, replacementSettings()); } },
+    { what: 'a file that became a folder', held: heldSettings(), move: (fx) => { rmSync(join(fx.target, SETTINGS)); mkdirSync(join(fx.target, SETTINGS)); } },
+  ])) {
+    const fx = fixture(t);
+    if (held !== undefined) write(fx.target, SETTINGS, held);
+    if (folder) mkdirSync(join(fx.target, SETTINGS), { recursive: true });
+    const calls = [];
+    const lines = [];
+    let after;
+    const readAnswers = async (...received) => {
+      assert.deepEqual(received, [folder ? null : held === undefined ? undefined : Buffer.from(held)], `${what}: the settings bytes the answers read is handed`);
+      move(fx);
+      after = treeDigest(fx.target);
+      return creating;
+    };
+    const code = await runInit({ source: fx.source, target: fx.target, readAnswers, exec: (args) => { calls.push(args); throw new Error('no call is expected'); }, log: (line) => lines.push(line), env: fx.env, yes: true });
+    assert.equal(code, 1, `${what}: ${lines.join('\n')}`);
+    assert.equal(lines.at(-1), ANSWERS_MOVED_SENTENCE, what);
+    assert.deepEqual(calls, [], `${what}: no board call`);
+    assert.deepEqual(treeDigest(fx.target), after, `${what}: nothing is written`);
+  }
+});
+
+// existing behaviour: the oracle is the refusal judgeSettings gives for a settings path that holds no regular file, exit 1,
+// no board call and no write, and not the sentence for a file that moved while the answers were read.
+test('init refuses, before any board call and write, a folder held at the settings path throughout, with the unreadable settings refusal', async (t) => {
+  const fx = fixture(t);
+  mkdirSync(join(fx.target, SETTINGS), { recursive: true });
+  const before = treeDigest(fx.target);
+  const calls = [];
+  const lines = [];
+  const readAnswers = async (...received) => {
+    assert.deepEqual(received, [null], 'the settings bytes the answers read is handed');
+    return answersFor({ board: CREATING_BOARD });
+  };
+  const code = await runInit({ source: fx.source, target: fx.target, readAnswers, exec: (args) => { calls.push(args); throw new Error('no call is expected'); }, log: (line) => lines.push(line), env: fx.env, yes: true });
+  assert.equal(code, 1, lines.join('\n'));
+  assert.equal(lines.at(-1), `${SETTINGS}: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.`);
+  assert.deepEqual(calls, [], 'no board call');
+  assert.deepEqual(treeDigest(fx.target), before, 'nothing is written');
 });

@@ -205,7 +205,7 @@ export function installBaseline(t, kase) {
   writeFileSync(answersPath, JSON.stringify({
     version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, greptile: false, docSweep: false, board: BOARD,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
-    herdr: kase.herdr, docsSite: kase.docsSite, ...(kase.home ? { directDocs: false } : {}),
+    herdr: kase.herdr, docsSite: kase.docsSite ?? 'off', ...(kase.home ? { directDocs: false } : {}),
   }));
 
   let distribution = releases.scratch.path;
@@ -216,7 +216,7 @@ export function installBaseline(t, kase) {
     gitIn(releases.scratch.path, index, ['read-tree', releases.baselineCommit]);
     gitIn(releases.scratch.path, index, ['checkout-index', '--all', `--prefix=${distribution}/`]);
   }
-  const init = runSample(sample, process.execPath, [join(distribution, 'scripts/fabraik.mjs'), 'init', '--target', target, '--answers', answersPath], { env: sample.initEnv });
+  const init = runSample(sample, process.execPath, [join(distribution, 'scripts/fabraik.mjs'), 'init', '--target', target, '--answers', answersPath, '--yes'], { env: sample.initEnv });
   assert.equal(init.status, 0, init.diagnostic);
 
   for (const path of starterPages(target, false)) {

@@ -330,14 +330,14 @@ export function installSample(t, name, { docSweep = false } = {}) {
   const hostile = name === 'existing-manual';
   const { root, target, remote, env, initEnv } = sampleSandbox(t, name, { hostile, replies: sourceRelease() });
   const { docsSite } = shape;
-  const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, docSweep, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}) };
+  const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, docSweep, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}), planApproval: false, waitForOwner: 'on-screen', ...(shape.herdr ? { coordinator: { runtime: shape.runtimes[0] } } : {}) };
   const answers = {
-    version: 1, runtimes: shape.runtimes, greptile: shape.greptile, herdr: shape.herdr,
+    version: 1, runtimes: shape.runtimes, gemini: false, greptile: shape.greptile, herdr: shape.herdr,
     board: shape.tracker === 'azure'
       ? { tracker: 'azure', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository, azure: AZURE }
       : shape.tracker === 'markdown' ? { tracker: 'markdown', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository } : BOARD,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
-    docSweep, docsSite,
+    docSweep, docsSite: docsSite ?? 'off',
     ...(shape.tracker === 'azure' ? { directDocs: false } : {}),
     ...(expectedSettings.crossFamilyReview === true ? { crossFamilyReview: true } : {}),
   };
@@ -359,7 +359,7 @@ export function installSample(t, name, { docSweep = false } = {}) {
   const dirty = runSample(sample, 'git', ['-C', SOURCE, 'status', '--porcelain', '--untracked-files=normal']);
   assert.equal(dirty.status, 0, dirty.diagnostic);
   t.diagnostic(JSON.stringify({ source: sha.stdout.trim(), tree: dirty.stdout ? 'dirty' : 'clean', pullRequestHead: process.env.PR_HEAD_SHA ?? null, platform: process.platform, osRelease: release(), arch: arch(), node: process.version, git: git('--version'), sample: name, settings: expectedSettings }));
-  const installed = runSample(sample, process.execPath, [join(SOURCE, 'scripts/fabraik.mjs'), 'init', '--target', target, '--answers', answersPath], { env: initEnv });
+  const installed = runSample(sample, process.execPath, [join(SOURCE, 'scripts/fabraik.mjs'), 'init', '--target', target, '--answers', answersPath, '--yes'], { env: initEnv });
   assert.equal(installed.status, 0, installed.diagnostic);
   const actualSettings = JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8'));
   assert.deepEqual(actualSettings, expectedSettings);
@@ -423,7 +423,7 @@ export function snapshot(root) {
 
 export function assertRepeatedInit(sample) {
   const before = snapshot(sample.target);
-  const repeated = runSample(sample, process.execPath, [join(SOURCE, 'scripts/fabraik.mjs'), 'init', '--target', sample.target, '--answers', sample.answersPath], { env: sample.initEnv });
+  const repeated = runSample(sample, process.execPath, [join(SOURCE, 'scripts/fabraik.mjs'), 'init', '--target', sample.target, '--answers', sample.answersPath, '--yes'], { env: sample.initEnv });
   assert.equal(repeated.status, 3, repeated.diagnostic);
   assert.deepEqual(snapshot(sample.target), before);
 }

@@ -17,9 +17,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
@@ -35,11 +35,12 @@ const MANIFEST = '.agents/factory-manifest.json';
 const SOURCE_TAG = 'v0.0.0-fixture.1';
 const SOURCE = fileURLToPath(new URL('../..', import.meta.url));
 const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 };
-const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: BOARD, greptile: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: false, board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
 const MEASUREMENT = /^AGENTS\.md is (\d+) bytes of the 32768 the installed test and Codex allow \(the shared section is \d+\)\. Keep your own part a short index that points to other documents\.$/m;
 const USAGE = /^usage: /m;
+const NO_TERMINAL = 'No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.';
 // What the first question at the terminal begins with.
-const QUESTION = /Which runtimes/;
+const QUESTION = /Which do you have/;
 // A line seeded into the instruction files of the fake home; it must reach no file of an install.
 const SENTINEL = 'SENTINEL-PERSONAL-INSTRUCTION-7f3a91c2 never belongs in a repository';
 // The files each runtime owns in an install, which exist exactly where that runtime is named.
@@ -155,7 +156,7 @@ function sourceRelease(source, env) {
 // which would point every git call of the command at the repository the suite runs in, and points the home folder at
 // a seeded one.
 /** @typedef {{ body?: string, status?: number, headers?: Record<string, string> }} PublicReply */
-/** @param {{ source?: string } & ({ legacy?: undefined, public?: undefined } | { legacy: Record<string, string>, public: Record<string, PublicReply> })} [options] */
+/** @param {{ source?: string, path?: string } & ({ legacy?: undefined, public?: undefined } | { legacy: Record<string, string>, public: Record<string, PublicReply> })} [options] */
 function scratch(t, options = {}) {
   const { source = SOURCE } = options;
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-'));
@@ -174,6 +175,7 @@ function scratch(t, options = {}) {
     { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config'), HOME: home, USERPROFILE: home, FAKE_BOARD, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, GIT_OPTIONAL_LOCKS: '0' },
     Object.keys(process.env).filter((name) => !(name in kept)),
   );
+  if (options.path !== undefined) env[Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'] = options.path;
   const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env });
   assert.equal(init.status, 0, init.stderr);
   const release = options.legacy === undefined ? sourceRelease(source, env) : undefined;
@@ -288,14 +290,15 @@ function assertFreshCalls(run, release) {
 
 const report = (run) => `exit ${run.status}\n${run.stdout}${run.stderr}`;
 
-test('fabraik init installs from an answers file without a prompt, exits 0, turns the documentation sweep on where the answers leave it out, passes the installed manifest check, and on a second run exits 3 with every file as it was', (t) => {
+test('fabraik init installs from an answers file without a prompt, exits 0, turns the documentation sweep on where the answers leave it out, passes the installed manifest check, and on a second run without --yes refuses with every file as it was', (t) => {
   const { target, home, run, answersFile, release } = scratch(t);
   const answers = answersFile('answers.json', ANSWERS);
   const homeBefore = treeDigest(home);
 
-  const first = run('init', '--target', target, '--answers', answers);
+  const first = run('init', '--target', target, '--answers', answers, '--yes');
   assert.equal(first.status, 0, report(first));
   assert.doesNotMatch(first.stdout, QUESTION);
+  assert.match(first.stdout, /^Confirmed by --yes\.$/m);
   assert.match(first.stdout, /^installed: \d+ files written$/m);
   assertInstalledFor(target, ['claude', 'codex']);
   assert.equal(JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8')).docSweep, true);
@@ -309,11 +312,82 @@ test('fabraik init installs from an answers file without a prompt, exits 0, turn
 
   const installed = treeDigest(target);
   const second = run('init', '--target', target, '--answers', answers);
-  assert.equal(second.status, 3, report(second));
+  assert.equal(second.status, 1, report(second));
   assert.doesNotMatch(second.stdout, QUESTION);
-  assert.match(second.stdout, /^already installed: nothing written$/m);
+  assert.ok(second.stdout.split('\n').includes(NO_TERMINAL), report(second));
+  // Only the release is proven: no board is read or made, and nothing is written.
+  assert.deepEqual(second.transcript, release === undefined ? [] : release.manifest.canonical === PUBLIC ? publicProof(release) : legacyProof(release));
+  assert.equal(second.transcript.some(({ gh }) => /^api graphql /.test(gh ?? '')), false);
   assert.equal(second.stdout.match(MEASUREMENT)?.[1], manualBytes, report(second));
   assert.deepEqual(treeDigest(target), installed);
+});
+
+const BARE = { version: 1, board: BOARD, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+
+// A scratch whose PATH holds stand-ins for `stubs` and git, plus on Windows the system folders git needs, so what this
+// machine has installed is never what the command detects.
+function pathScratch(t, stubs) {
+  const detected = ['claude', 'codex', 'agy', 'antigravity', 'herdr', 'herdr-app'].flatMap((name) => [name, `${name}.exe`, `${name}.cmd`]);
+  const windows = process.platform === 'win32';
+  const gitPath = spawnSync(windows ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0];
+  const system = process.env.SystemRoot ?? 'C:\\Windows';
+  // Where git's own folder may hold a detected name (/usr/bin does), only a link to git is on the PATH.
+  const others = windows ? [dirname(gitPath), join(system, 'System32'), join(system, 'System32', 'WindowsPowerShell', 'v1.0')] : [];
+  for (const folder of others) {
+    for (const name of detected) assert.equal(existsSync(join(folder, name)), false, `${folder} holds ${name}`);
+  }
+  const stubFolder = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-path-'));
+  t.after(() => rmSync(stubFolder, { recursive: true, force: true }));
+  for (const name of stubs) writeFileSync(join(stubFolder, windows ? `${name}.exe` : name), '', { mode: 0o755 });
+  if (!windows) symlinkSync(realpathSync(gitPath), join(stubFolder, 'git'));
+  return scratch(t, { path: [stubFolder, ...others].join(delimiter) });
+}
+
+test("fabraik init from an answers file with --yes installs the recommended settings for the runtimes this machine's PATH shows", (t) => {
+  const install = (stubs, answers) => {
+    const sample = pathScratch(t, stubs);
+    const installed = sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', answers), '--yes');
+    assert.equal(installed.status, 0, report(installed));
+    return { target: sample.target, settings: JSON.parse(readFileSync(join(sample.target, '.agents/factory-settings.json'), 'utf8')) };
+  };
+  const recommended = { version: 1, runtimes: ['codex'], seats: {}, greptile: false, herdr: true, docSweep: true, docsSite: 'local', planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'codex' } };
+
+  const codexOnly = install(['codex'], BARE);
+  assert.deepEqual(codexOnly.settings, recommended);
+  assertInstalledFor(codexOnly.target, ['codex']);
+
+  const both = install(['claude', 'codex', 'herdr'], { ...BARE, greptile: true });
+  assert.deepEqual(both.settings, { ...recommended, runtimes: ['claude', 'codex'], crossFamilyReview: true, greptile: true, coordinator: { runtime: 'claude' } });
+  assertInstalledFor(both.target, ['claude', 'codex']);
+  for (const path of ['.greptile/config.json', '.agents/skills/greptile/SKILL.md', '.claude/skills/greptile/SKILL.md', '.agents/skills/herdr-setup/SKILL.md', '.claude/skills/herdr-setup/SKILL.md']) {
+    assert.equal(existsSync(join(both.target, path)), true, path);
+  }
+});
+
+// new behaviour: the oracle is the brief's effective runtimes, the held file's where the answers leave runtimes out, and
+// the existing single-runtime refusal, unchanged, where no settings file is held.
+test("fabraik init from an answers file that leaves runtimes out judges cross-family review and the coordinator by a held settings file's runtimes, not this machine's PATH, and still refuses cross-family review for one runtime where none is held", (t) => {
+  for (const { what, stubs, held, answers } of [
+    { what: 'cross-family review, with only codex on PATH', stubs: ['codex'], held: { crossFamilyReview: true }, answers: { ...BARE, crossFamilyReview: true } },
+    { what: 'a codex coordinator, with only claude on PATH', stubs: ['claude'], held: { herdr: true, coordinator: { runtime: 'codex' } }, answers: { ...BARE, coordinator: 'codex' } },
+    { what: 'an antigravity coordinator, with no agy on PATH', stubs: ['claude'], held: { herdr: true, coordinator: { runtime: 'antigravity' } }, answers: { ...BARE, coordinator: 'antigravity' } },
+  ]) {
+    const sample = pathScratch(t, stubs);
+    const settings = `${JSON.stringify({ version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, ...held })}\n`;
+    mkdirSync(join(sample.target, '.agents'), { recursive: true });
+    writeFileSync(join(sample.target, '.agents/factory-settings.json'), settings);
+    const installed = sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', answers), '--yes');
+    assert.equal(installed.status, 0, `${what}: ${report(installed)}`);
+    assert.equal(readFileSync(join(sample.target, '.agents/factory-settings.json'), 'utf8'), settings, what);
+  }
+
+  const fresh = pathScratch(t, ['codex']);
+  const before = treeDigest(fresh.target);
+  const answersPath = fresh.answersFile('answers.json', { ...BARE, crossFamilyReview: true });
+  const refused = fresh.run('init', '--target', fresh.target, '--answers', answersPath, '--yes');
+  assert.equal(refused.status, 2, report(refused));
+  assert.ok(refused.stdout.includes(`${answersPath}: crossFamilyReview: is refused where runtimes names one runtime; found true`), report(refused));
+  assert.deepEqual(treeDigest(fresh.target), before);
 });
 
 test('fabraik init with only claude and then only codex, from a seeded home, exits 0, passes the installed manifest check, writes that runtime files only and no crossFamilyReview, leaves the home files unchanged and copies none of their text', (t) => {
@@ -323,7 +397,7 @@ test('fabraik init with only claude and then only codex, from a seeded home, exi
     const { target, home, run, answersFile, release } = scratch(t);
     const homeBefore = treeDigest(home);
 
-    const installed = run('init', '--target', target, '--answers', answersFile('answers.json', { ...bothAnswers, runtimes: [runtime], docSweep: false }));
+    const installed = run('init', '--target', target, '--answers', answersFile('answers.json', { ...bothAnswers, runtimes: [runtime], docSweep: false }), '--yes');
     assert.equal(installed.status, 0, `${runtime}: ${report(installed)}`);
     assertInstalledFor(target, [runtime]);
     assertFreshCalls(installed, release);
@@ -331,7 +405,7 @@ test('fabraik init with only claude and then only codex, from a seeded home, exi
   }
 });
 
-test('fabraik init exits 2 and writes nothing for an unknown argument, an answers file with an unknown key, an answers file that cannot be read, and no answers file with no terminal', (t) => {
+test('fabraik init exits 2 and writes nothing for an unknown argument, an answers file with an unknown key, an answers file that cannot be read, and no answers file with no terminal, and fabraik check exits 2 for --yes', (t) => {
   const { base, target, run, answersFile } = scratch(t);
   const before = treeDigest(target);
   const answers = answersFile('answers.json', ANSWERS);
@@ -343,6 +417,7 @@ test('fabraik init exits 2 and writes nothing for an unknown argument, an answer
     { what: 'an unknown argument', args: ['init', '--target', target, '--answers', answers, '--force'], stream: 'stderr', says: USAGE },
     { what: 'an answers file with an unknown key', args: ['init', '--target', target, '--answers', unknownKey], stream: 'stdout', says: /docsweep/ },
     { what: 'no answers file with no terminal', args: ['init', '--target', target], stream: 'stderr', says: USAGE },
+    { what: 'check with --yes', args: ['check', '--target', target, '--yes'], stream: 'stderr', says: USAGE },
     { what: 'an answers file that does not exist', args: ['init', '--target', target, '--answers', absent], stream: 'stdout', says: /^The answers file .*absent\.json could not be read \(ENOENT\)\. Nothing was written\.$/m },
   ];
   for (const { what, args, stream, says } of cases) {
@@ -359,7 +434,7 @@ test('fabraik init exits 2 and writes nothing for an unknown argument, an answer
 test('init reports the direct docs boundary without claiming GitHub readiness', (t) => {
   const fx = scratch(t);
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
-  const run = (name, changes) => fx.run('init', '--target', fx.target, '--answers', fx.answersFile(name, { ...ANSWERS, ...changes }));
+  const run = (name, changes) => fx.run('init', '--target', fx.target, '--answers', fx.answersFile(name, { ...ANSWERS, ...changes }), '--yes');
   const installed = run('default.json', {});
   assert.equal(installed.status, 0, report(installed));
   assert.ok(installed.stdout.includes(disclosure), report(installed));
@@ -390,7 +465,7 @@ test('init reports the direct docs boundary without claiming GitHub readiness', 
 
 test('fabraik init from a copy at a release tag proves that release through the stand-in, exits 0, passes the installed manifest check and records that release', (t) => {
   const { target, run, answersFile, release } = scratch(t, { source: taggedClone() });
-  const first = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  const first = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(first.status, 0, report(first));
   assert.match(first.stdout, /^installed: \d+ files written$/m);
   assertInstalledFor(target, ['claude', 'codex']);
@@ -412,7 +487,7 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
   metadata.assets[0].digest = `sha256:${'0'.repeat(64)}`;
   const { target, run, answersFile } = scratch(t, { source, legacy: { ...replies, [key]: JSON.stringify(metadata) }, public: {} });
   const before = treeDigest(target);
-  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(refused.status, 1, report(refused));
   assert.match(refused.stdout, /release tag v0\.0\.0-fixture\.1, and it cannot be proven to be that release \(release asset size or SHA-256 digest differs from canonical metadata\)/, report(refused));
   assert.deepEqual(treeDigest(target), before);
@@ -422,7 +497,7 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
 test('a tagged rerun on an installed target is refused when its release attestation fails', (t) => {
   const { base, target, run, answersFile } = scratch(t, { source: taggedClone() });
   const answers = answersFile('answers.json', ANSWERS);
-  const first = run('init', '--target', target, '--answers', answers);
+  const first = run('init', '--target', target, '--answers', answers, '--yes');
   assert.equal(first.status, 0, report(first));
   const repliesFile = join(base, 'release-replies.json');
   const replies = JSON.parse(readFileSync(repliesFile, 'utf8'));
@@ -430,7 +505,7 @@ test('a tagged rerun on an installed target is refused when its release attestat
   assert.notDeepEqual(failing, replies, 'the stand-in held a release verify reply to drop');
   writeFileSync(repliesFile, JSON.stringify(failing));
   const before = treeDigest(target);
-  const rerun = run('init', '--target', target, '--answers', answers);
+  const rerun = run('init', '--target', target, '--answers', answers, '--yes');
   assert.equal(rerun.status, 1, report(rerun));
   assert.match(rerun.stdout, /cannot be proven to be that release/, report(rerun));
   assert.deepEqual(treeDigest(target), before);
@@ -466,7 +541,7 @@ function inProcessInstall(t) {
       return verifiesAsset ? '' : replies[line];
     };
     const lines = [];
-    const code = await runInit({ source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => { lines.push(text); onLog(); }, env: fx.env });
+    const code = await runInit({ yes: true, source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => { lines.push(text); onLog(); }, env: fx.env });
     return { code, output: `exit ${code}\n${lines.join('\n')}` };
   };
   return { fx, source, git, trueBlob, changed, run };
@@ -576,7 +651,7 @@ test('ANTI-REGRESSION: a public install and check use only public release proofs
     [catalogPage(2)]: { body: JSON.stringify([release.metadata]) },
   };
   const fx = scratch(t, { source, legacy, public: replies });
-  const init = (sample) => sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', { ...ANSWERS, docSweep: false }));
+  const init = (sample) => sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', { ...ANSWERS, docSweep: false }), '--yes');
   const installed = init(fx);
   assert.equal(installed.status, 0, report(installed));
   assertFreshCalls(installed, release);
@@ -625,7 +700,7 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
   const previous = sourceRelease(legacySource, gitEnvironment());
   assert.ok(previous);
   const baseline = scratch(t, { source: legacySource });
-  const installed = baseline.run('init', '--target', baseline.target, '--answers', baseline.answersFile('answers.json', ANSWERS));
+  const installed = baseline.run('init', '--target', baseline.target, '--answers', baseline.answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(installed.status, 0, report(installed));
   assertFreshCalls(installed, previous);
   assert.deepEqual(baseline.receipt(), previous.receipt);
@@ -674,7 +749,7 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
 
   // Reuse one committed legacy target for the refusal attempts, including under a routing mutation.
   const held = scratch(t, { source: legacySource });
-  const heldInit = held.run('init', '--target', held.target, '--answers', held.answersFile('answers.json', ANSWERS));
+  const heldInit = held.run('init', '--target', held.target, '--answers', held.answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(heldInit.status, 0, report(heldInit));
   assertFreshCalls(heldInit, previous);
   held.commit();
