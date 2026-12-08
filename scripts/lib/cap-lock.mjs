@@ -1,6 +1,6 @@
 // The coordinator's shared cap lock.
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -61,6 +61,14 @@ export async function capLock(state, work) {
   } finally {
     lock.release();
   }
+}
+
+// Runs work under the machine's cap lock in <XDG_STATE_HOME or ~/.local/state>/fabraik-lead.
+export async function lockMachineCap(work, env = process.env) {
+  const state = join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
+  // The shared fabraik-lead state folder serves only the cap lock, so it is made where the lock is taken.
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  return await capLock(state, work);
 }
 
 // Off Windows the folder must be private to this account, no ancestor changeable by another; on Windows, whose folder permissions Node cannot read, it

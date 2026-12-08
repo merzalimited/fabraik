@@ -21,6 +21,9 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 const DEFAULT_CAP = 5;
 
+// The machine's lead file, which holds the shared cap: <XDG_CONFIG_HOME or ~/.config>/fabraik/lead.json.
+export const leadFilePath = (env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'fabraik', 'lead.json');
+
 // Why `value` is not an accepted cap, or undefined when it is: `'off'`, or a whole number from 1 to the largest exact one.
 function capProblem(value) {
   if (value === 'off') return undefined;
@@ -306,7 +309,7 @@ export async function readSettingsState({
   });
   const seats = read.map(({ state }) => state);
 
-  const capPath = join(configHome, 'fabraik', 'lead.json');
+  const capPath = leadFilePath({ XDG_CONFIG_HOME: configHome });
   const cap = readCap(capPath);
   const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
 
