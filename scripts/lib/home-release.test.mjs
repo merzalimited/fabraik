@@ -3,7 +3,8 @@
 // lock bytes, and a cache folder whose files and modes the test sets itself. The release is served in process by an
 // `exec` double (the attestation calls) and a mocked `fetch` (the public release route). No expected value is computed
 // by the production code under test.
-// One in-process runHomeInit test publishes a competing lock mid-run, and one unit test calls localReadEnv directly.
+// One in-process runHomeInit test publishes a competing lock mid-run, and three unit tests call localReadEnv,
+// requireNoFetch and unbornHead directly.
 // Run: node --test scripts/lib/home-release.test.mjs
 //
 // Price tag: a handful of scratch git repositories and small cache folders; no test reaches GitHub.
@@ -670,8 +671,10 @@ test('home check: an older Git is refused only where the Home can fetch', async 
     { what: 'a remote with only a partial clone filter is refused', settings: [remote, ['remote.origin.partialclonefilter', 'blob:none']], refused: true },
     { what: 'a remote whose only fetching setting is extensions.partialclone is refused', settings: [remote, ['core.repositoryformatversion', '1'], ['extensions.partialclone', 'origin']], refused: true },
     { what: 'a remote whose only fetching setting is promisor=true is refused', settings: [remote, ['remote.origin.promisor', 'true']], refused: true },
+    { what: 'a filter under a remote name beginning with a slash passes', settings: [['remote./x.partialclonefilter', 'blob:none']] },
+    { what: 'a remote named with true and a line separator, marked promisor=false, passes', settings: [['remote.origin true\u2028suffix.promisor', 'false']] },
   ];
-  const fetchingKey = /^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$/;
+  const fetchingKey = /^(extensions\.partialclone|remote\.[^]*\.(promisor|partialclonefilter))$/;
   for (const { what, settings, refused } of cases) {
     await t.test(what, async (st) => {
       if (process.platform === 'win32') {
@@ -707,7 +710,7 @@ test('home check: an older Git is refused only where the Home can fetch', async 
   }
 });
 
-test('requireNoFetch under an older Git returns where the configuration cannot be read', (t) => {
+test('requireNoFetch under an older Git throws where the configuration cannot be read', (t) => {
   if (process.platform === 'win32') {
     t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
     return;
@@ -719,10 +722,11 @@ test('requireNoFetch under an older Git returns where the configuration cannot b
   assert.notEqual(spawnSync('git', ['--no-lazy-fetch', 'version'], { env: older }).status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
   const missing = join(base, 'missing');
   assert.notEqual(spawnSync('git', ['-C', missing, 'config', '--get-regexp', '^extensions'], { env: older }).status, 0, 'git can read the missing folder');
-  assert.doesNotThrow(() => requireNoFetch(missing, older));
+  const unreadable = /the Git configuration could not be read to rule out a partial clone/;
+  assert.throws(() => requireNoFetch(missing, older), unreadable);
   const none = { PATH: join(base, 'no-git') };
   assert.notEqual(spawnSync('git', ['--no-lazy-fetch', 'version'], { env: none }).error, undefined, 'a Git is found on the empty PATH');
-  assert.doesNotThrow(() => requireNoFetch(base, none));
+  assert.throws(() => requireNoFetch(base, none), unreadable);
 });
 
 test('home check: a reftable Home whose current branch names a tree is reported unavailable as HEAD not resolving to a commit, exit 4', async (t) => {
@@ -745,26 +749,36 @@ test('home check: a reftable Home whose current branch names a tree is reported 
   assert.ok(!result.lines.some((line) => /healthy|refused/.test(line)), reply(result));
 });
 
-test('unbornHead with a symbolic HEAD and an empty listing is unborn only where the files format holds no branch file', () => {
-  const answers = (format, path = '.git/refs/heads/main\n') => (args) => {
+test('unbornHead with a symbolic HEAD and an empty listing is unborn only where the check its ref format names finds no branch', () => {
+  const answers = (format, path = '.git/refs/heads/main\n', symbolic = Buffer.from('refs/heads/main\n'), exists = 2) => (args) => {
     const done = (stdout, status = 0) => ({ status, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
-    if (args[0] === 'symbolic-ref') return done('refs/heads/main\n');
+    if (args[0] === 'symbolic-ref') return { status: 0, stdout: symbolic, stderr: Buffer.alloc(0) };
     if (args[0] === 'for-each-ref') return done('');
     if (args[0] === 'rev-parse' && args[1] === '--show-ref-format') return format;
-    return done(path);
+    if (args[0] === 'show-ref' && args[1] === '--exists' && args[2] === 'refs/heads/main') return done('', exists);
+    if (args[0] === 'rev-parse' && args[1] === '--git-path') return done(path);
+    throw new Error(`unexpected git call: ${args.join(' ')}`);
   };
-  const root = join(tmpdir(), 'fabraik-unborn-head-absent');
-  assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('files\n'), stderr: Buffer.alloc(0) })), true, 'the injected files answer is unborn');
+  const files = { status: 0, stdout: Buffer.from('files\n'), stderr: Buffer.alloc(0) };
+  const echo = { status: 0, stdout: Buffer.from('--show-ref-format\n'), stderr: Buffer.alloc(0) };
   const folder = mkdtempSync(join(tmpdir(), 'fabraik-unborn-head-'));
   try {
+    const root = join(folder, 'absent');
+    assert.equal(unbornHead(root, answers(files)), true, 'the injected files answer is unborn');
+    assert.equal(unbornHead(root, answers(echo)), true, 'the older Git echo with no branch file is unborn');
     const file = join(folder, 'main');
     writeFileSync(file, 'x\n');
-    assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('files\n'), stderr: Buffer.alloc(0) }, `${file}\n`)), false, 'the branch file exists');
+    assert.equal(unbornHead(root, answers(files, `${file}\n`)), false, 'the branch file exists');
+    assert.equal(unbornHead(root, answers(echo, `${file}\n`)), false, 'the older Git echo with a branch file');
+    const reftable = { status: 0, stdout: Buffer.from('reftable\n'), stderr: Buffer.alloc(0) };
+    assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 2)), true, 'reftable with the branch absent from the ref store');
+    assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 0)), false, 'reftable with the branch present but unlisted');
+    assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('unknown\n'), stderr: Buffer.alloc(0) })), false, 'an unknown word');
+    assert.equal(unbornHead(root, answers({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) })), false, 'a failed read with no output');
+    assert.equal(unbornHead(root, answers(files, '.git/refs/heads/main\n', Buffer.concat([Buffer.from('refs/heads/'), Buffer.from([0xff, 0x0a])]))), false, 'a branch name that is not UTF-8');
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
-  assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('unknown\n'), stderr: Buffer.alloc(0) })), false, 'an unknown word');
-  assert.equal(unbornHead(root, answers({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) })), false, 'a failed read with no output');
 });
 
 test('localReadEnv removes every spelling of the six Git read variables and sets the three it needs', () => {

@@ -815,9 +815,16 @@ function lockBytes(release, fields = {}) {
   return `{\n${Object.entries(record).map(([key, value]) => `  "${key}": ${value}`).join(',\n')}\n}\n`;
 }
 
-// A scratch target whose GitHub serves `release` on the public route, with a Git identity unless told otherwise.
-function homeScratch(t, release, { identity = true, legacy = attestReplies(release) } = {}) {
+// A scratch target whose GitHub serves `release` on the public route, with a Git identity unless told otherwise, and its
+// repository made again with `refFormat` where one is given.
+/** @param {import('node:test').TestContext} t @param {ReturnType<typeof homeRelease>} release @param {{ identity?: boolean, legacy?: Record<string, string>, refFormat?: 'files' | 'reftable' }} [options] */
+function homeScratch(t, release, { identity = true, legacy = attestReplies(release), refFormat } = {}) {
   const fx = scratch(t, { legacy, public: publicReplies(release) });
+  if (refFormat !== undefined) {
+    rmSync(join(fx.target, '.git'), { recursive: true });
+    fx.git('init', '--quiet', `--ref-format=${refFormat}`);
+    fx.git('config', 'maintenance.auto', 'false');
+  }
   if (identity) {
     fx.git('config', 'user.name', 'Home Owner');
     fx.git('config', 'user.email', 'owner@example.invalid');
@@ -1110,12 +1117,7 @@ test('fabraik init --home TAG commits on the real HEAD under a replacement view'
 
 test('fabraik init --home TAG sets up a fresh Home whose refs are kept in the reftable format', (t) => {
   const release = homeRelease();
-  const fx = homeScratch(t, release);
-  rmSync(join(fx.target, '.git'), { recursive: true });
-  fx.git('init', '--quiet', '--ref-format=reftable');
-  fx.git('config', 'maintenance.auto', 'false');
-  fx.git('config', 'user.name', 'Home Owner');
-  fx.git('config', 'user.email', 'owner@example.invalid');
+  const fx = homeScratch(t, release, { refFormat: 'reftable' });
   assert.equal(fx.git('rev-parse', '--show-ref-format'), 'reftable\n');
   assert.equal(headOf(fx.target, fx.env), '', 'the Home already has a commit');
 
@@ -1129,12 +1131,7 @@ test('fabraik init --home TAG sets up a fresh Home whose refs are kept in the re
 
 test('fabraik init --home TAG sets up a fresh reftable Home though the handed environment carries GIT_DIR naming another repository', (t) => {
   const release = homeRelease();
-  const fx = homeScratch(t, release);
-  rmSync(join(fx.target, '.git'), { recursive: true });
-  fx.git('init', '--quiet', '--ref-format=reftable');
-  fx.git('config', 'maintenance.auto', 'false');
-  fx.git('config', 'user.name', 'Home Owner');
-  fx.git('config', 'user.email', 'owner@example.invalid');
+  const fx = homeScratch(t, release, { refFormat: 'reftable' });
   assert.equal(fx.git('rev-parse', '--show-ref-format'), 'reftable\n');
   const other = join(fx.base, 'other');
   mkdirSync(other);
