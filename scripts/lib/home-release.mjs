@@ -10,8 +10,9 @@
 //     one already there that verifies; returns { folder, built }, `built` saying whether this run published it.
 //   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[];
 //     what it cannot read is a finding, never a throw.
-//   committedLockState(root, env, lock): 'untracked' where HEAD commits no lock, else 'differs' or 'same' as its record
-//     compares with `lock`; throws where Git cannot read it.
+//   committedLockState(root, env, lock): 'untracked' where HEAD commits no lock, 'irregular' where it commits the lock
+//     as other than a regular file, else 'differs' or 'same' as its record compares with `lock`; reads only local
+//     objects, with no replacement view, and throws where Git cannot read them.
 // Read-only only catches accidents; integrity rests on verifyCache against the attested release. Known limits:
 // Windows folders cannot be made read-only, and Windows keeps no executable bit, so neither is judged there.
 
@@ -69,16 +70,24 @@ export function lockProblem(lock, release) {
   return field === undefined ? null : `lock ${field} differs from the canonical release (${lock[field]}, release ${expected[field]})`;
 }
 
-// Records, not bytes: a checkout that converts line endings changes the bytes, not the lock.
+// Records, not bytes: a checkout that converts line endings changes the bytes, not the lock. The lock is found by its
+// entry in HEAD's tree, so a missing tree throws instead of reading as untracked, and its mode shows a symlink.
 /** @param {string} root @param {Record<string, string | undefined>} env @param {Record<string, unknown>} lock */
 export function committedLockState(root, env, lock) {
   /** @param {string[]} args */
-  const git = (args) => spawnSync('git', ['-C', root, ...args], { env: { ...env, GIT_NO_REPLACE_OBJECTS: '1' } });
+  const git = (args) => spawnSync('git', ['-C', root, ...args], { env: { ...env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' } });
   const failure = (run) => new Error(`Git could not read the lock committed at HEAD (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)})`);
-  const found = git(['rev-parse', '--verify', '--quiet', `HEAD:${LOCK_PATH}`]);
-  if (found.status === 1 && found.error === undefined) return 'untracked';
-  if (found.status !== 0) throw failure(found);
-  const blob = git(['cat-file', 'blob', found.stdout.toString().trim()]);
+  const head = git(['rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (head.status === 1 && head.error === undefined) return 'untracked';
+  if (head.status !== 0) throw failure(head);
+  const entry = git(['ls-tree', '-z', head.stdout.toString().trim(), '--', LOCK_PATH]);
+  if (entry.status !== 0) throw failure(entry);
+  const listed = entry.stdout.toString();
+  if (listed === '') return 'untracked';
+  // `<mode> SP <type> SP <object> TAB <path>`
+  const [mode, , oid] = listed.slice(0, listed.indexOf('\t')).split(' ');
+  if (mode !== '100644' && mode !== '100755') return 'irregular';
+  const blob = git(['cat-file', 'blob', oid]);
   if (blob.status !== 0) throw failure(blob);
   let committed;
   try {

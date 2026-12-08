@@ -57,8 +57,10 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     log(`init --home: refused (${cause}); nothing was written to the Home.`);
     return 1;
   };
-  const env = withoutRepositoryVariables(handed);
-  if (env === undefined) return refuse('the Git environment could not be read');
+  const scoped = withoutRepositoryVariables(handed);
+  if (scoped === undefined) return refuse('the Git environment could not be read');
+  // Every Git read sees the objects a clone receives: no replacement view, no fetch.
+  const env = { ...scoped, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' };
   const root = resolve(target);
   /** @param {string[]} args */
   const git = (args) => {
@@ -90,7 +92,9 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     const tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
     const missing = tracked.find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
     if (missing !== undefined) throw new Error(`${missing} is tracked at HEAD but missing; restore it from Git history`);
-    if (lock !== undefined && committedLockState(root, env, lock) === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
+    const committed = lock === undefined ? undefined : committedLockState(root, env, lock);
+    if (committed === 'irregular') throw new Error(`the lock committed at HEAD is not a regular file; commit ${LOCK_PATH} as a regular file`);
+    if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     untracked = paths.filter((path) => !tracked.includes(path));
     if (untracked.length > 0) {
       try {

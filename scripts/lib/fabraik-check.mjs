@@ -51,6 +51,11 @@ async function checkHome({ root, exec, log, env, platform, home, gitEnv }) {
     log('cache: not judged, because the lock was refused');
     return 1;
   }
+  if (committed === 'irregular') {
+    log(`lock: refused (the lock committed at HEAD is not a regular file); commit ${LOCK_PATH} as a regular file`);
+    log('cache: not judged, because the lock was refused');
+    return 1;
+  }
   if (committed === 'differs') return refused('lock differs from the lock committed at HEAD');
   let release;
   try { release = await loadRelease({ tag: lock.tag, exec, canonical: lock.canonical }); } catch (error) {
