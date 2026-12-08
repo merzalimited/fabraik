@@ -457,6 +457,38 @@ test('refuses an asset that verify-asset rejects', async (t) => {
   ], () => assert.rejects(loadRelease({ tag: PROOF_TAG, canonical: PUBLIC, exec }), { message: refusal }));
 });
 
+test('refuses release verification output it cannot trust', async (t) => {
+  const commit = '1424f371a830b59c6b50b9af59453ecd64fbc0b3';
+  // The live shape: one object whose first subject names the release and its commit, whose second names the asset.
+  const verified = (uri, sha1) => ({
+    attestation: { bundle: {} },
+    verificationResult: { statement: { predicateType: 'https://in-toto.io/attestation/release/v0.2', subject: [
+      { uri, digest: { sha1 } },
+      { name: 'fabraik-release.json', digest: { sha256: '2'.repeat(64) } },
+    ] } },
+  });
+  const own = `pkg:github/${PUBLIC}@${PROOF_TAG}`;
+  const cases = {
+    'a subject for another release': JSON.stringify(verified(`pkg:github/${PUBLIC}@v2.3.0`, commit)),
+    'a digest that is not a commit': JSON.stringify(verified(own, commit.toUpperCase())),
+    'more than one object': JSON.stringify(verified(own, commit)) + JSON.stringify(verified(own, commit)),
+  };
+  for (const [name, output] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const calls = [];
+      const exec = async (args) => {
+        calls.push(args.slice(0, 2).join(' '));
+        if (args[1] === 'verify') return output;
+        throw new Error('unexpected release call: ' + args.join(' '));
+      };
+      // No public request is expected, so a metadata or asset download fails the observer's count.
+      await observePublicRequests(t, [], () => assert.rejects(
+        loadRelease({ tag: PROOF_TAG, canonical: PUBLIC, exec }), { message: /release verification output unreadable/ }));
+      assert.deepEqual(calls, ['release verify']);
+    });
+  }
+});
+
 test('a missing gh names the release verification step and ENOENT', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'release-asset-missing-gh-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
