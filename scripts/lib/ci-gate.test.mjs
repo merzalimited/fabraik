@@ -25,10 +25,13 @@ const WORKFLOW = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '
 const workflow = load(WORKFLOW);
 // Each suite step runs through the run logger, whose strict mode fails the step when the run leaves a temporary entry.
 const STRICT_RUN = { RUN_LOG_TEMP: 'strict' };
-const INSTALLED_SUITE = { run: 'node scripts/run-log.mjs suite installed -- npm run test:installed', env: STRICT_RUN };
 const HOOK_SUITE_PREFIX = 'node scripts/run-log.mjs hook tests -- node --test ';
 const PULL_REQUEST_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const QUALITY_SHARDS = ['quality_shard_1', 'quality_shard_2'];
+const LINUX_INSTALLED_SHARDS = ['installed_linux_shard_1', 'installed_linux_shard_2'];
+const MACOS_INSTALLED_SHARDS = ['installed_macos_shard_1', 'installed_macos_shard_2'];
+const WINDOWS_INSTALLED_SHARDS = ['installed_windows_shard_1', 'installed_windows_shard_2'];
+const INSTALLED_SHARDS = [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS, ...WINDOWS_INSTALLED_SHARDS];
 const READY_SUITE = "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)";
 const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false'`;
 const PRIVATE_RUNNER_QUALIFICATION = [
@@ -620,8 +623,8 @@ function assertSuiteAdmission() {
   for (const [name, condition] of [
     ['reach', READY_SUITE],
     ...QUALITY_SHARDS.map((name) => [name, READY_SUITE]),
-    ['installed_factory', READY_SUITE],
-    ['installed_windows', WINDOWS_SUITE],
+    ...[...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS].map((name) => [name, READY_SUITE]),
+    ...WINDOWS_INSTALLED_SHARDS.map((name) => [name, WINDOWS_SUITE]),
   ]) {
     assert.equal(job(name).if, condition, `${name} must admit merge groups and skip drafts`);
   }
@@ -640,7 +643,7 @@ test('the gate job never skips and hides the required check name on drafts', () 
   const gate = job('test');
   assertGateAdmission(gate);
   assert.equal(gate.if, '${{ always() }}');
-  assert.deepEqual(gate.needs, ['reach', ...QUALITY_SHARDS, 'installed_factory', 'installed_windows']);
+  assert.deepEqual(gate.needs, ['reach', ...QUALITY_SHARDS, ...INSTALLED_SHARDS]);
   assert.deepEqual(Object.keys(workflow.jobs).filter((name) => name !== 'test').sort(), [...gate.needs].sort(), 'every other job must be one the gate requires');
   // The draft step emits only a notice under the control name.
   assert.equal(gate.steps.find((step) => step.name === 'Record a draft event without exposing the required check').if, 'github.event.pull_request.draft == true');
@@ -651,7 +654,7 @@ test('the workflow stays least-privilege: read-only token, no job override, no p
   for (const lane of Object.values(workflow.jobs)) assert.equal(lane.permissions, undefined, 'no job may widen the workflow-level token');
   assert.doesNotMatch(WORKFLOW, /secrets\./);
   const checkouts = Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((step) => step.uses?.startsWith('actions/checkout@'));
-  assert.equal(checkouts.length, 5, 'the five suite jobs must check out the source');
+  assert.equal(checkouts.length, 9, 'reach and the eight shard jobs must check out the source');
   for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
 });
 
@@ -746,6 +749,7 @@ test('the quality job type checks the site browser code after the script suite e
 // The flags each suite step inserts after `--test-concurrency=2`, before the glob, where native sharding reads them.
 const SHARD_FLAGS = '--test-shard=${{ env.TEST_SHARD }} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout';
 const SCRIPTS_SUITE = { run: `node scripts/run-log.mjs suite scripts -- node --test --test-concurrency=2 ${SHARD_FLAGS} "scripts/lib/*.test.mjs"`, env: STRICT_RUN };
+const INSTALLED_SUITE = { run: `node scripts/run-log.mjs suite installed -- node --test --test-concurrency=2 ${SHARD_FLAGS} "scripts/integration/*.test.mjs"`, env: STRICT_RUN };
 
 function isSuiteStep(step) {
   return step.run?.startsWith('node scripts/run-log.mjs suite ');
@@ -913,10 +917,10 @@ function assertLinuxRunnerBindings() {
     [
       job('reach')['runs-on'],
       ...QUALITY_SHARDS.map((name) => job(name)['runs-on']),
-      job('installed_factory').strategy.matrix.include.find((entry) => entry.platform === 'linux').runner,
+      ...LINUX_INSTALLED_SHARDS.map((name) => job(name)['runs-on']),
       job('test')['runs-on'],
     ],
-    [LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER],
+    Array(6).fill(LINUX_RUNNER),
     'Linux jobs must use the private routing qualification and hosted fallback',
   );
 }
@@ -1049,10 +1053,8 @@ test('ANTI-REGRESSION: merge-group jobs run the required gate independently on h
   assertLinuxRunnerBindings();
   const reach = job('reach');
   assertQualifiedRunnerBinding(reach.steps.find((step) => step.id === 'linux_runner').env, 'LINUX_TEST_RUNNER');
-  assert.equal(job('installed_windows')['runs-on'], NATIVE_WINDOWS_RUNNER);
-  const matrix = job('installed_factory');
-  assert.equal(matrix['runs-on'], '${{ matrix.runner }}');
-  assert.equal(matrix.strategy.matrix.include.find((entry) => entry.platform === 'macos').runner, NATIVE_MACOS_RUNNER);
+  for (const name of WINDOWS_INSTALLED_SHARDS) assert.equal(job(name)['runs-on'], NATIVE_WINDOWS_RUNNER, name);
+  for (const name of MACOS_INSTALLED_SHARDS) assert.equal(job(name)['runs-on'], NATIVE_MACOS_RUNNER, name);
   const dir = mkdtempSync(join(tmpdir(), 'ci-group-routing-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [id, variable, hosted] of [
@@ -1083,8 +1085,9 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
   const reached = confirmLanes(gateRow());
   assert.equal(reached.status, 0, 'the gate must admit a reached Windows job that succeeded');
   assert.doesNotMatch(reached.stdout, /::notice::/);
-  const skipped = confirmLanes(gateRow({ INSTALLED_WINDOWS: 'skipped', WINDOWS_REACHED: 'false' }));
-  assert.equal(skipped.status, 0, 'the gate must admit a skipped Windows job that was not reached');
+  const windowsPair = (result) => ({ INSTALLED_WINDOWS_SHARD_1: result, INSTALLED_WINDOWS_SHARD_2: result });
+  const skipped = confirmLanes(gateRow({ ...windowsPair('skipped'), WINDOWS_REACHED: 'false' }));
+  assert.equal(skipped.status, 0, 'the gate must admit a skipped Windows pair that was not reached');
   assert.ok(
     skipped.stdout.split('\n').includes('::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows.'),
     `a skip must say so: ${skipped.stdout}`,
@@ -1099,14 +1102,14 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
     ['skipped', ''],
     ['skipped', 'other'],
   ]) {
-    const refused = confirmLanes(gateRow({ INSTALLED_WINDOWS: result, WINDOWS_REACHED: windowsReached }));
-    assert.notEqual(refused.status, 0, `the gate must refuse installed_windows=${JSON.stringify(result)} with reached=${JSON.stringify(windowsReached)}`);
+    const refused = confirmLanes(gateRow({ ...windowsPair(result), WINDOWS_REACHED: windowsReached }));
+    assert.notEqual(refused.status, 0, `the gate must refuse both Windows shards=${JSON.stringify(result)} with reached=${JSON.stringify(windowsReached)}`);
     assert.doesNotMatch(refused.stdout, /::notice::/);
   }
-  for (const lane of ['REACH', ...SHARD_LANES, 'INSTALLED_FACTORY']) {
+  for (const lane of GATE_LANES.filter((name) => !name.startsWith('INSTALLED_WINDOWS_'))) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-      const row = gateRow({ [lane]: result, INSTALLED_WINDOWS: 'skipped', WINDOWS_REACHED: 'false' });
-      assert.notEqual(confirmLanes(row).status, 0, `the gate must refuse ${lane}=${result ?? 'missing'} with a skipped Windows job`);
+      const row = gateRow({ [lane]: result, ...windowsPair('skipped'), WINDOWS_REACHED: 'false' });
+      assert.notEqual(confirmLanes(row).status, 0, `the gate must refuse ${lane}=${result ?? 'missing'} with a skipped Windows pair`);
     }
   }
 });
@@ -1571,108 +1574,117 @@ test('the Windows existing-manual sample hands its installed copy to the full ch
 });
 
 test('ANTI-REGRESSION: the Windows installed job runs the hook tests exactly when reach says the hooks are reached', () => {
-  const installed = job('installed_windows');
   assert.equal(job('reach').outputs.hooks, '${{ steps.classify.outputs.hooks }}');
-  const index = installed.steps.findIndex((step) => step.name === 'Run the hook tests');
-  assert.notEqual(index, -1, 'installed_windows must have a step named Run the hook tests');
-  assert.equal(installed.steps[index].if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' }}");
-  assert.equal(installed.steps[index]['continue-on-error'], undefined, 'a failing hook step must fail the job');
-  assert.equal(installed['continue-on-error'], undefined, 'a failing leg must fail the job');
-  const suite = installed.steps.findIndex((step) => step.run === INSTALLED_SUITE.run);
-  assert.notEqual(suite, -1, 'installed_windows must run the installed suite');
-  assert.ok(index > suite, 'the hook step must follow the installed suite');
+  for (const name of WINDOWS_INSTALLED_SHARDS) {
+    const installed = job(name);
+    const index = installed.steps.findIndex((step) => step.name === 'Run the hook tests');
+    assert.notEqual(index, -1, `${name} must have a step named Run the hook tests`);
+    assert.equal(installed.steps[index].if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' && env.TEST_SHARD == '2/2' }}", name);
+    assert.equal(installed.steps[index]['continue-on-error'], undefined, `${name}: a failing hook step must fail the job`);
+    assert.equal(installed['continue-on-error'], undefined, `${name}: a failing shard must fail the job`);
+    const suite = installed.steps.findIndex((step) => step.run === INSTALLED_SUITE.run);
+    assert.notEqual(suite, -1, `${name} must run the installed suite`);
+    assert.ok(index > suite, `${name}: the hook step must follow the installed suite`);
+  }
 });
 
 test('ANTI-REGRESSION: the Windows installed job routes TEMP and TMP through an 8.3 short name before any test', () => {
-  const installed = job('installed_windows');
-  assert.equal(installed.env.FABRAIK_REQUIRE_8DOT3, '1');
-  const shortTemps = installed.steps.filter((step) => step.id === 'short_temp');
-  assert.equal(shortTemps.length, 1, 'installed_windows must have exactly one step with id short_temp');
-  const [shortTemp] = shortTemps;
-  assert.equal(shortTemp.name, 'Route the temporary folder through an 8.3 short name');
-  assert.equal(shortTemp.shell, 'pwsh');
-  assert.equal(shortTemp.if, undefined, 'the short-path step must always run');
-  assert.equal(shortTemp['continue-on-error'], undefined, 'a refused short path must fail the job');
-  const index = installed.steps.indexOf(shortTemp);
-  const suite = installed.steps.findIndex((step) => step.run === INSTALLED_SUITE.run);
-  assert.notEqual(suite, -1, 'installed_windows must run the installed suite');
-  assert.ok(index < suite, 'the short-path step must precede the installed suite');
-  for (const step of installed.steps.slice(index + 1)) {
-    assert.ok(step.if === undefined || step.if.includes("steps.short_temp.outcome == 'success'"), `${step.name} must not run after a refused short path`);
+  for (const name of WINDOWS_INSTALLED_SHARDS) {
+    const installed = job(name);
+    assert.equal(installed.env.FABRAIK_REQUIRE_8DOT3, '1', name);
+    const shortTemps = installed.steps.filter((step) => step.id === 'short_temp');
+    assert.equal(shortTemps.length, 1, `${name} must have exactly one step with id short_temp`);
+    const [shortTemp] = shortTemps;
+    assert.equal(shortTemp.name, 'Route the temporary folder through an 8.3 short name');
+    assert.equal(shortTemp.shell, 'pwsh');
+    assert.equal(shortTemp.if, undefined, `${name}: the short-path step must always run`);
+    assert.equal(shortTemp['continue-on-error'], undefined, `${name}: a refused short path must fail the job`);
+    const index = installed.steps.indexOf(shortTemp);
+    const suite = installed.steps.findIndex((step) => step.run === INSTALLED_SUITE.run);
+    assert.notEqual(suite, -1, `${name} must run the installed suite`);
+    assert.ok(index < suite, `${name}: the short-path step must precede the installed suite`);
+    for (const step of installed.steps.slice(index + 1)) {
+      assert.ok(step.if === undefined || step.if.includes("steps.short_temp.outcome == 'success'"), `${name}: ${step.name} must not run after a refused short path`);
+    }
   }
 });
 
 test('the Windows job shares the matrix job\'s steps and runs the hook step only when hooks are reached', () => {
-  const windows = job('installed_windows');
-  const matrix = job('installed_factory');
-  assert.equal(windows.if, WINDOWS_SUITE);
-  assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER);
-  assert.equal(windows.strategy, undefined);
-  assert.deepEqual([windows.steps[0], windows.steps[1], windows.steps[3]], matrix.steps.slice(0, 3));
-  const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(4);
-  assert.equal(hookTests.name, 'Run the hook tests');
-  assert.equal(hookTests.if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' }}");
-  assert.deepEqual(staticChecks, { name: 'Run the static checks', if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}", run: 'node scripts/static-checks.mjs' });
-  assert.deepEqual(staticCheckTests, {
-    name: 'Run the static-check tests',
-    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
-    run: 'node --test scripts/lib/static-checks.test.mjs',
-  });
-  assert.deepEqual(capLock, {
-    name: 'Run the cap lock tests',
-    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
-    env: { RUN_LOG_TEMP: 'strict' },
-    run: 'node scripts/run-log.mjs cap lock -- node --test --test-name-pattern="^cap lock: " scripts/lib/coordinator.test.mjs',
-  });
-  assert.deepEqual(shortNames, {
-    name: 'Run the short-name tests',
-    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
-    env: { RUN_LOG_TEMP: 'strict' },
-    run: 'node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: " scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs scripts/lib/coordinator.test.mjs',
-  });
-  assert.deepEqual(rollback, {
-    name: 'Run the activation rollback test',
-    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
-    env: { RUN_LOG_TEMP: 'strict' },
-    run: 'node scripts/run-log.mjs activation rollback -- node --test --test-name-pattern="^a failed activation leaves the prior tree$" scripts/lib/fabraik-installation.test.mjs',
-  });
-  assert.deepEqual(rest, []);
+  const linux = job('installed_linux_shard_1');
+  const followUp = "${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}";
+  for (const name of WINDOWS_INSTALLED_SHARDS) {
+    const windows = job(name);
+    assert.equal(windows.if, WINDOWS_SUITE, name);
+    assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER, name);
+    assert.equal(windows.strategy, undefined, name);
+    assert.deepEqual([windows.steps[0], windows.steps[1], windows.steps[3]], linux.steps.slice(0, 3), name);
+    const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(4);
+    assert.equal(hookTests.name, 'Run the hook tests');
+    assert.equal(hookTests.if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' && env.TEST_SHARD == '2/2' }}", name);
+    assert.deepEqual(staticChecks, { name: 'Run the static checks', if: followUp, run: 'node scripts/static-checks.mjs' }, name);
+    assert.deepEqual(staticCheckTests, {
+      name: 'Run the static-check tests',
+      if: followUp,
+      run: 'node --test scripts/lib/static-checks.test.mjs',
+    }, name);
+    assert.deepEqual(capLock, {
+      name: 'Run the cap lock tests',
+      if: followUp,
+      env: { RUN_LOG_TEMP: 'strict' },
+      run: 'node scripts/run-log.mjs cap lock -- node --test --test-name-pattern="^cap lock: " scripts/lib/coordinator.test.mjs',
+    }, name);
+    assert.deepEqual(shortNames, {
+      name: 'Run the short-name tests',
+      if: followUp,
+      env: { RUN_LOG_TEMP: 'strict' },
+      run: 'node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: " scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs scripts/lib/coordinator.test.mjs',
+    }, name);
+    assert.deepEqual(rollback, {
+      name: 'Run the activation rollback test',
+      if: followUp,
+      env: { RUN_LOG_TEMP: 'strict' },
+      run: 'node scripts/run-log.mjs activation rollback -- node --test --test-name-pattern="^a failed activation leaves the prior tree$" scripts/lib/fabraik-installation.test.mjs',
+    }, name);
+    assert.deepEqual(rest, [], name);
+  }
 });
 
 test('the installed factory matrix covers all platforms and sample shapes', () => {
-  const installed = job('installed_factory');
-  assert.equal(installed['timeout-minutes'], "${{ matrix.platform == 'macos' && contains(matrix.runner, 'macos-latest') && 35 || 20 }}");
-  assert.equal(installed.needs, 'reach', 'installed samples must use the validated runner selection');
-  assert.equal(installed['runs-on'], '${{ matrix.runner }}');
-  assert.deepEqual(installed.strategy, {
-    'fail-fast': false,
-    matrix: {
-      include: [
-        { platform: 'linux', runner: LINUX_RUNNER },
-        { platform: 'macos', runner: NATIVE_MACOS_RUNNER },
-      ],
-    },
-  }, 'the installed matrix must use the qualified Linux route and validated macOS route');
-  assert.deepEqual(installed.env, { PR_HEAD_SHA: '${{ github.event.pull_request.head.sha }}' });
-  const windows = job('installed_windows');
-  assert.equal(windows['timeout-minutes'], 30);
-  assert.equal(windows.needs, 'reach', 'installed samples must use the validated runner selection');
-  assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER);
-  assert.deepEqual(windows.env, { ...installed.env, FABRAIK_REQUIRE_8DOT3: '1' });
-  const [checkout, node, installedSuite, ...rest] = installed.steps;
-  assert.equal(checkout.uses, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
-  assert.equal(checkout.with['persist-credentials'], false);
-  assert.equal(node.uses, 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38');
-  assert.equal(node.with['node-version'], '26.13.1');
-  // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
-  assert.deepEqual(installedSuite, INSTALLED_SUITE);
-  assert.deepEqual(rest, [
-    { name: 'Run the static checks', if: "${{ !cancelled() && matrix.platform == 'macos' }}", run: 'node scripts/static-checks.mjs' },
-  ]);
-  const [windowsCheckout, windowsNode, shortTemp, windowsSuite, hookTests] = windows.steps;
-  assert.equal(shortTemp.id, 'short_temp');
-  assert.deepEqual([windowsCheckout, windowsNode, windowsSuite], [checkout, node, installedSuite]);
-  assert.equal(hookTests.name, 'Run the hook tests');
+  const shardEnv = (name) => ({ PR_HEAD_SHA: '${{ github.event.pull_request.head.sha }}', TEST_SHARD: name.endsWith('_shard_1') ? '1/2' : '2/2' });
+  for (const [names, timeout, runner] of /** @type {[string[], number | string, string][]} */ ([
+    [LINUX_INSTALLED_SHARDS, 20, LINUX_RUNNER],
+    [MACOS_INSTALLED_SHARDS, "${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}", NATIVE_MACOS_RUNNER],
+    [WINDOWS_INSTALLED_SHARDS, 30, NATIVE_WINDOWS_RUNNER],
+  ])) {
+    for (const name of names) {
+      const installed = job(name);
+      assert.equal(installed['timeout-minutes'], timeout, name);
+      assert.equal(installed.needs, 'reach', `${name}: installed samples must use the validated runner selection`);
+      assert.equal(installed['runs-on'], runner, `${name} must use the qualified Linux route or validated native route`);
+      assert.equal(installed.strategy, undefined, name);
+      const env = WINDOWS_INSTALLED_SHARDS.includes(name) ? { ...shardEnv(name), FABRAIK_REQUIRE_8DOT3: '1' } : shardEnv(name);
+      assert.deepEqual(installed.env, env, name);
+    }
+  }
+  for (const name of [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS]) {
+    const [checkout, node, installedSuite, ...rest] = job(name).steps;
+    assert.equal(checkout.uses, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
+    assert.equal(checkout.with['persist-credentials'], false);
+    assert.equal(node.uses, 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38');
+    assert.equal(node.with['node-version'], '26.13.1');
+    // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
+    assert.deepEqual(installedSuite, INSTALLED_SUITE, name);
+    assert.deepEqual(rest, MACOS_INSTALLED_SHARDS.includes(name)
+      ? [{ name: 'Run the static checks', if: "${{ !cancelled() && env.TEST_SHARD == '1/2' }}", run: 'node scripts/static-checks.mjs' }]
+      : [], name);
+  }
+  const [checkout, node, installedSuite] = job('installed_linux_shard_1').steps;
+  for (const name of WINDOWS_INSTALLED_SHARDS) {
+    const [windowsCheckout, windowsNode, shortTemp, windowsSuite, hookTests] = job(name).steps;
+    assert.equal(shortTemp.id, 'short_temp', name);
+    assert.deepEqual([windowsCheckout, windowsNode, windowsSuite], [checkout, node, installedSuite], name);
+    assert.equal(hookTests.name, 'Run the hook tests', name);
+  }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.test, 'npm run test:scripts');
   assert.equal(pkg.scripts.lint, 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');

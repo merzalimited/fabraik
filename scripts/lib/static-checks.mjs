@@ -236,7 +236,7 @@ export async function runStaticChecks({ cwd, platform = process.platform, arch =
     const { shell, powershell, workflows } = await trackedFiles(cwd);
     const checkPowerShell = powershell.length > 0 && platform === 'win32';
     if (powershell.length > 0 && !checkPowerShell) {
-      process.stderr.write(`static-checks: PowerShell scripts not checked on ${platform}: PSScriptAnalyzer runs only on Windows, in the required check's installed_windows job or npm run lint on a Windows machine.\n`);
+      process.stderr.write(`static-checks: PowerShell scripts not checked on ${platform}: PSScriptAnalyzer runs only on Windows, in the Run the static checks step of the required check's Windows installed lane or npm run lint on a Windows machine.\n`);
     }
     if (shell.length === 0 && workflows.length === 0 && !checkPowerShell) return 0;
 
