@@ -21,6 +21,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const scratchRoot = join(root, '.claude', 'worklog');
 const MARKER = 'LEAK-MARKER-7f3a';
 const CONFIG_PATHS = ['AGENTS.md', 'docs/CODING-STANDARDS.md'];
+const VENDORED_LIBRARY = '.agents/upstream/squirrelchat-smol-toml/dist/index.cjs';
 const GIT_ENV = {
   ...process.env,
   GIT_CONFIG_GLOBAL: '/dev/null',
@@ -393,6 +394,7 @@ function makeWorld(scratch, cases, runner = '// fake runner\n') {
   mkdirSync(join(scratch, 'world-src'));
   const fixture = buildFixture(join(scratch, 'world-src'));
   write(fixture.configurationRepo, 'scripts/review-pair.mjs', runner);
+  write(fixture.configurationRepo, VENDORED_LIBRARY, '// vendored library bytes\n');
   const commit = commitAll(fixture.configurationRepo, 'runner');
   gitOk(fixture.repo, 'checkout', '-q', '-b', 'side', fixture.base);
   write(fixture.repo, '.claude/settings.json', '{}\n');
@@ -514,7 +516,11 @@ test('new behaviour: check reports no refusal for a corpus whose cases all seal'
 test('new behaviour: run drives the configuration runner in the sealed repository with the fixed arguments and no Herdr variables', async () => {
   await withBenchScratch(async (scratch) => {
     const world = makeWorld(scratch, [{ id: 'case-a' }, { id: 'case-b' }], '// the configuration runner bytes\n');
-    const fake = fakeSpawn();
+    let library;
+    const fake = fakeSpawn({ onCall: (call) => {
+      const { args } = /** @type {{ args: string[] }} */ (call);
+      library = readFileSync(join(dirname(dirname(args[0])), VENDORED_LIBRARY), 'utf8');
+    } });
     const outcome = await bench.runCase(runOptions(world, 'case-b', fake.spawn));
 
     assert.equal(fake.calls.length, 1);
@@ -522,6 +528,8 @@ test('new behaviour: run drives the configuration runner in the sealed repositor
     assert.equal(call.command, process.execPath);
     assert.equal(basename(call.args[0]), 'review-pair.mjs');
     assert.equal(call.runnerBytes, '// the configuration runner bytes\n');
+    // The runner loads the vendored library from the configuration tree, so it must be extracted beside the runner.
+    assert.equal(library, '// vendored library bytes\n');
     assert.equal(flagValue(call.args, '--settled'), 'none');
     assert.equal(flagValue(call.args, '--pending'), 'none');
     assert.equal(flagValue(call.args, '--attempt'), 'bench');

@@ -60,7 +60,7 @@ The sealed trees drop the Claude Code project settings file and its local compan
 
 ### Run
 
-`run` reserves `results/<configuration>/<case>/<pass>/` by an exclusive create before it starts, so an existing folder is refused and never overwritten. It then runs the configuration's own `scripts/review-pair.mjs`, extracted from `configurationSource`, with these inputs:
+`run` reserves `results/<configuration>/<case>/<pass>/` by an exclusive create before it starts, so an existing folder is refused and never overwritten. It then runs the configuration's own `scripts/review-pair.mjs`, extracted from `configurationSource` together with the vendored libraries under `.agents/upstream` that it loads, with these inputs:
 
 - The working directory is the sealed repository.
 - The card is the snapshot, the settled findings are `none`, and one fixed neutral plan stub serves every run.

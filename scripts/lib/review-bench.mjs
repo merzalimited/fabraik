@@ -345,12 +345,14 @@ export function scanTranscripts({ files, leakMarkers, corpus, source }) {
   return unreadable.length > 0 ? `leak-check unavailable: cannot read ${unreadable.join('; ')}` : null;
 }
 
-// The configuration tree: the configuration's review files and `scripts/`, read from the configuration source, with the
-// candidate patch applied to this copy only. A patch is refused, naming the patch file, unless it touches only those
-// paths and applies cleanly. It is applied in a repository of its own, since git skips paths outside an enclosing
-// repository's index, and checked before it is applied.
+// The configuration tree: the configuration's review files, `scripts/` and the vendored libraries under
+// `.agents/upstream`, read from the configuration source, with the candidate patch applied to this copy only. A patch
+// is refused, naming the patch file, unless it touches only the configuration paths and `scripts/` and applies cleanly.
+// It is applied in a repository of its own, since git skips paths outside an enclosing repository's index, and checked
+// before it is applied.
 function extractConfiguration({ configurationSource, configurationCommit, configurationPaths, patch }, folder) {
-  for (const { mode, sha, path } of listTree(configurationSource, configurationCommit, [...configurationPaths, 'scripts'])) {
+  // The configuration runner loads vendored libraries from `.agents/upstream`, so they are extracted beside it.
+  for (const { mode, sha, path } of listTree(configurationSource, configurationCommit, [...configurationPaths, 'scripts', '.agents/upstream'])) {
     const full = join(folder, path);
     mkdirSync(dirname(full), { recursive: true });
     const content = git(configurationSource, ['cat-file', 'blob', sha]);
