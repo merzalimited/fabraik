@@ -222,15 +222,43 @@ test('new behaviour: sealing refuses a card that holds a leak marker, naming the
   });
 });
 
-test('new behaviour: sealing refuses a case whose base-to-head diff touches a configuration path', () => {
+test('new behaviour: a mixed case seals with its own bytes at each touched configuration path and the configuration\'s bytes elsewhere', () => {
+  withScratch((scratch, track) => {
+    const fixture = buildFixture(scratch, (repo) => {
+      write(repo, 'docs/CODING-STANDARDS.md', 'head-era standards\n');
+      write(repo, 'docs/NEW-RULES.md', 'rules added by the case\n');
+      gitOk(repo, 'add', 'docs/CODING-STANDARDS.md', 'docs/NEW-RULES.md');
+    });
+    // The configuration holds the added path too, so overlaying it would show.
+    write(fixture.configurationRepo, 'docs/NEW-RULES.md', 'CONFIGURATION rules\n');
+    const configuration = commitAll(fixture.configurationRepo, 'configuration with rules');
+    const paths = [...CONFIG_PATHS, 'docs/NEW-RULES.md'];
+    const sealed = sealCase(sealOptions(scratch, fixture, { configurationCommit: configuration, configurationPaths: paths }));
+    track(sealed);
+
+    const sealedBase = gitOk(sealed, 'rev-parse', 'refs/remotes/origin/main');
+    const sealedHead = gitOk(sealed, 'rev-parse', 'HEAD');
+    // A touched path keeps the case's bytes: base on base, head on head.
+    assert.equal(gitOk(sealed, 'show', `${sealedBase}:docs/CODING-STANDARDS.md`), 'case-era standards');
+    assert.equal(gitOk(sealed, 'show', `${sealedHead}:docs/CODING-STANDARDS.md`), 'head-era standards');
+    // A touched path the case added is absent on the base and the case's own on the head.
+    assert.equal(git(sealed, 'cat-file', '-e', `${sealedBase}:docs/NEW-RULES.md`).status === 0, false);
+    assert.equal(gitOk(sealed, 'show', `${sealedHead}:docs/NEW-RULES.md`), 'rules added by the case');
+    // An untouched configuration path takes the configuration's bytes on both commits.
+    for (const commit of [sealedBase, sealedHead]) {
+      assert.equal(gitOk(sealed, 'show', `${commit}:AGENTS.md`), 'CONFIGURATION agents');
+    }
+  });
+});
+
+test('new behaviour: sealing still refuses a case whose base-to-head diff touches a dropped tool settings path, naming it', () => {
   withScratch((scratch) => {
     const fixture = buildFixture(scratch, (repo) => {
-      write(repo, 'AGENTS.md', 'head-era agents\n');
-      gitOk(repo, 'add', 'AGENTS.md');
+      write(repo, '.claude/settings.json', '{"hooks":"head"}\n');
+      gitOk(repo, 'add', '-f', '.claude/settings.json');
     });
     const message = refusalMessage(() => sealCase(sealOptions(scratch, fixture)));
-    assert.match(message, /configuration path/i);
-    assert.match(message, /AGENTS\.md/);
+    assert.match(message, /\.claude\/settings\.json/);
   });
 });
 
@@ -789,7 +817,6 @@ test('new behaviour: a pass name outside letters, digits, dot, dash and undersco
 const T0 = Date.parse('2026-01-01T00:00:00.000Z');
 const iso = (seconds) => new Date(T0 + seconds * 1000).toISOString();
 const fingerprintOf = (caseId, { file, line, summary }) => createHash('sha256').update(JSON.stringify([caseId, file, line, summary])).digest('hex');
-const SOURCE = '/private/predecessor/repo';
 const CONFIGURATION_SOURCE = '/private/config-repo';
 const finding = (file, line, summary, ruling) => ({ file, line, summary, ruling });
 
@@ -851,11 +878,24 @@ function writeRun(corpus, run, configuration = 'post') {
 }
 
 // Writes manifest.json, adjudications.json and every run's results; returns the corpus folder and run folders.
+// A real source repository gives each case its base-to-head diff: a case with `mixed: true` has a head that edits a
+// configuration path, any other case a head that edits only src/app.txt. `mixed` is a fixture flag, never written.
 function buildScoreCorpus(scratch, spec = scoreSpec()) {
   const corpus = join(scratch, 'corpus');
   mkdirSync(corpus, { recursive: true });
-  const cases = spec.cases.map((entry) => ({
-    ...entry, source: SOURCE, base: 'b'.repeat(40), head: 'c'.repeat(40), card: `cards/${entry.id}.md`, leakMarkers: [MARKER],
+  const repo = join(scratch, 'score-source');
+  mkdirSync(repo);
+  gitOk(repo, 'init', '-q', '-b', 'main');
+  write(repo, 'AGENTS.md', 'case-era agents\n');
+  write(repo, 'src/app.txt', 'base content\n');
+  const base = commitAll(repo, 'base');
+  write(repo, 'src/app.txt', 'head content\n');
+  const cleanHead = commitAll(repo, 'clean head');
+  gitOk(repo, 'checkout', '-q', '-b', 'mixed', base);
+  write(repo, 'AGENTS.md', 'head-era agents\n');
+  const mixedHead = commitAll(repo, 'mixed head');
+  const cases = spec.cases.map(({ mixed, ...entry }) => ({
+    ...entry, source: repo, base, head: mixed ? mixedHead : cleanHead, card: `cards/${entry.id}.md`, leakMarkers: [MARKER],
   }));
   writeFileSync(join(corpus, 'manifest.json'), JSON.stringify(manifest({ configurationSource: CONFIGURATION_SOURCE, cases })));
   const adjudications = {};
@@ -1137,11 +1177,67 @@ test('new behaviour: the public summary holds the metrics and outcome but no sou
     }
     for (const id of ['t1', 't2', 'c1', 'h1', 'c2']) assert.match(text, new RegExp(`\\b${id}\\b`));
     const absent = [
-      SOURCE, CONFIGURATION_SOURCE, MARKER, corpus, scratch, 'cards/', 'manifest.json',
+      CONFIGURATION_SOURCE, MARKER, corpus, scratch, 'cards/', 'manifest.json',
       'unsafe parse', 'parse is unsafe', 'missing guard', 'extra check', 'real leak', 'genuine race', 'spurious',
       'defect summary', 'reason text', 'src/a.js',
     ];
     for (const secret of absent) assert.equal(text.includes(secret), false, `the summary must not hold ${secret}`);
+  });
+});
+
+// A mixed defect case m1 (its head edits AGENTS.md, a configuration path) joins the hand-worked tuning split.
+function mixedSpec() {
+  const spec = scoreSpec();
+  spec.cases.push({ id: 'm1', kind: 'defect', split: 'tuning', mixed: true, defects: [{ id: 'd5', file: 'src/m.js', summary: 'defect summary five' }] });
+  spec.runs.push({ caseId: 'm1', pass: '1',
+    codex: { launch: 0, exit: 10, usage: [[100, 10]], findings: [finding('src/m.js', 1, 'mixed bug', 'known:d5')] },
+    claude: { launch: 0, exit: 20, usage: [200, 20], findings: [] } });
+  return spec;
+}
+
+test('new behaviour: metrics.clean aggregates every non-mixed case of both splits while tuning keeps the mixed case', () => {
+  withScratch((scratch) => {
+    const { corpus } = buildScoreCorpus(scratch, mixedSpec());
+    const { sheet, metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
+    assert.deepEqual(sheet, []);
+    const { tuning, holdout, clean } = metrics;
+    // Tuning keeps m1: d5 joins the defects and is caught by codex alone.
+    assert.equal(tuning.pairRecall.caught, 3);
+    assert.equal(tuning.pairRecall.total, 4);
+    assert.deepEqual(tuning.pairRecall.missed, ['d3']);
+    assert.equal(tuning.uniqueCatches.codex, 2);
+    assert.equal(tuning.tokens.codex, 6710);
+    assert.equal(tuning.tokens.claude, 10_780);
+    assert.equal(holdout.pairRecall.total, 1);
+    // Clean is the Split shape over t1, t2, c1, h1 and c2: d1, d2 and d4 caught of d1 to d4; m1 left out.
+    assert.equal(clean.pairRecall.caught, 3);
+    assert.equal(clean.pairRecall.total, 4);
+    assert.equal(clean.pairRecall.value, 3 / 4);
+    assert.deepEqual(clean.pairRecall.missed, ['d3']);
+    assert.equal(clean.uniqueCatches.codex, 2); // new:race and d4
+    assert.equal(clean.uniqueCatches.claude, 2); // d2 and new:handle-leak
+    assert.equal(clean.newFindings, 2);
+    assert.equal(clean.falsePositives.perPairReview, 1); // 1, 2, 1, 0 and 1 over five runs
+    assert.equal(clean.falsePositives.perControl, 1);
+    assert.equal(clean.wallTimeMs.codex, 70_000); // medians of 60, 100, 80, 30, 70
+    assert.equal(clean.wallTimeMs.claude, 50_000); // 120, 40, 60, 50, 20
+    assert.equal(clean.wallTimeMs.pair, 80_000); // 125, 100, 80, 50, 70
+    assert.equal(clean.tokens.codex, 7920);
+    assert.equal(clean.tokens.claude, 12_430);
+    assert.equal(clean.tokens.pair, 20_350);
+  });
+});
+
+test('new behaviour: the public summary prints the clean aggregate and the mixed-case count and no case detail', () => {
+  withScratch((scratch) => {
+    const { corpus } = buildScoreCorpus(scratch, mixedSpec());
+    const text = bench.publicSummary({ corpus, configuration: 'post' });
+    assert.match(text, /clean/);
+    assert.match(text, /mixed[^\n]*\b1\b/i);
+    assert.ok(text.includes('3/4'), 'the summary must hold the clean recall');
+    for (const secret of [MARKER, corpus, scratch, 'cards/', 'manifest.json', 'mixed bug', 'defect summary', 'reason text', 'src/m.js', 'AGENTS.md', 'head-era agents']) {
+      assert.equal(text.includes(secret), false, `the summary must not hold ${secret}`);
+    }
   });
 });
 
@@ -1158,7 +1254,7 @@ test('new behaviour: the score command prints the public summary and exits 0 whe
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /gaps/);
     assert.match(result.stdout, /17160/);
-    assert.equal(result.stdout.includes(SOURCE), false);
+    assert.equal(result.stdout.includes(scratch), false);
   });
 });
 
