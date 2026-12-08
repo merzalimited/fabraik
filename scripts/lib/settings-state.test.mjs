@@ -431,3 +431,165 @@ test('settings state: a corrupt home project list fails the snapshot with its ca
     return true;
   });
 });
+
+// Fetched main with the four shipped seats (oracle at its cap of 90, security-reviewer at its cap of 150) and the given
+// settings, read into a state whose `classify` judges a proposed change against them.
+const shippedSeats = (security = 150) => [
+  { path: CLAUDE_BUILDER, canonical: claudeSeat('builder', 'sonnet', 'high', 150) },
+  { path: CLAUDE_ORACLE, canonical: claudeSeat('oracle', 'opus', 'high', 90) },
+  { path: CLAUDE_SECURITY, canonical: claudeSeat('security-reviewer', 'opus', 'high', security) },
+  { path: CODEX_BUILDER, canonical: codexSeat('builder', 'gpt-6.1-sol', 'medium') },
+];
+
+/** @param {{ runtimes?: string[] }} settings @param {{ seats?: ReturnType<typeof shippedSeats>, home?: string }} [options] */
+function stateOf(settings, { seats = shippedSeats(), home } = {}) {
+  const files = tree({ settings: { version: 1, seats: {}, ...settings }, seats });
+  if (Array.isArray(settings.runtimes) && !settings.runtimes.includes('codex')) files.delete(CODEX_BUILDER);
+  return readSettingsState({ root: folder(), git: fakeGit(files).git, configHome: folder(), home, now: () => 0 });
+}
+
+// The result of classifying `proposed` against `settings` at fetched main. A refusal may be thrown or rejected.
+const classified = async (settings, proposed, options) => (await stateOf(settings, options)).classify(proposed);
+const refusedChange = (settings, proposed, message, options) =>
+  assert.rejects(async () => classified(settings, proposed, options), { message });
+
+const projectChange = (key, value) => ({ scope: 'project', key, value });
+const seatChange = (runtime, seat, setting, value) => ({ scope: 'project', key: 'seats', runtime, seat, setting, value });
+/** @param {number} tier @param {string | null} [direction] */
+const changed = (tier, direction = null) => ({ outcome: 'change', tier, direction });
+
+test('settings state: a machine setting change is tier 1', async () => {
+  const { home } = homeWithList(JSON.stringify({ projects: [listed('alpha', true), listed('beta', true), listed('gamma', true)] }));
+  assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 6 }), changed(1));
+  assert.deepEqual(await classified({}, { scope: 'machine', key: 'enrolledProjects', value: ['alpha', 'beta'] }, { home }), changed(1));
+
+  await refusedChange({}, { scope: 'machine', key: 'cap', value: 0 }, 'cap must be a whole number from 1 to 16, not 0');
+  await refusedChange({}, { scope: 'machine', key: 'cap', value: 17 }, 'cap must be a whole number from 1 to 16, not 17');
+  await refusedChange({}, { scope: 'machine', key: 'enrolledProjects', value: ['alpha', 'alpha'] }, 'enrolledProjects must be a list of distinct project names');
+});
+
+test('settings state: seat overrides and the supplemental reviewer are tier 2', async () => {
+  assert.deepEqual(await classified({}, seatChange('claude', 'builder', 'model', 'opus')), changed(2));
+  assert.deepEqual(await classified({}, seatChange('codex', 'builder', 'model_reasoning_effort', 'high')), changed(2));
+  assert.deepEqual(await classified({}, projectChange('supplementalReviewer', { runtime: 'antigravity', model: 'model-a' })), changed(2));
+  // Replacing or removing a supplemental reviewer is the same tier.
+  const set = { supplementalReviewer: { runtime: 'antigravity', model: 'model-a' } };
+  assert.deepEqual(await classified(set, projectChange('supplementalReviewer', { runtime: 'antigravity', model: 'model-b' })), changed(2));
+  assert.deepEqual(await classified(set, projectChange('supplementalReviewer', undefined)), changed(2));
+});
+
+test('settings state: tightening waitForOwner, planApproval or claudeReviewFallback is tier 2 and loosening is tier 3', async () => {
+  const waits = [
+    ['when-needed', 'on-screen', changed(2, 'tighten')],
+    ['on-screen', 'always', changed(2, 'tighten')],
+    ['when-needed', 'always', changed(2, 'tighten')],
+    ['always', 'on-screen', changed(3, 'loosen')],
+    ['on-screen', 'when-needed', changed(3, 'loosen')],
+    ['always', 'when-needed', changed(3, 'loosen')],
+  ];
+  for (const [from, to, expected] of waits) {
+    assert.deepEqual(await classified({ waitForOwner: from }, projectChange('waitForOwner', to)), expected, `${from} to ${to}`);
+  }
+  // Removing the key sets its effective default, always; the key absent means always.
+  assert.deepEqual(await classified({ waitForOwner: 'on-screen' }, projectChange('waitForOwner', undefined)), changed(2, 'tighten'));
+  assert.deepEqual(await classified({}, projectChange('waitForOwner', 'when-needed')), changed(3, 'loosen'));
+
+  assert.deepEqual(await classified({ planApproval: false }, projectChange('planApproval', true)), changed(2, 'tighten'));
+  assert.deepEqual(await classified({}, projectChange('planApproval', true)), changed(2, 'tighten'));
+  assert.deepEqual(await classified({ planApproval: true }, projectChange('planApproval', false)), changed(3, 'loosen'));
+  assert.deepEqual(await classified({ planApproval: true }, projectChange('planApproval', undefined)), changed(3, 'loosen'));
+
+  const fallback = { runtime: 'antigravity', model: 'claude-opus-5-5-high' };
+  const other = { runtime: 'antigravity', model: 'claude-sonnet-5-5-low' };
+  assert.deepEqual(await classified({ claudeReviewFallback: fallback }, projectChange('claudeReviewFallback', undefined)), changed(2, 'tighten'));
+  assert.deepEqual(await classified({}, projectChange('claudeReviewFallback', fallback)), changed(3, 'loosen'));
+  assert.deepEqual(await classified({ claudeReviewFallback: fallback }, projectChange('claudeReviewFallback', other)), changed(3, 'change'));
+});
+
+test('settings state: structural keys are tier 4', async () => {
+  /** @type {[string, unknown][]} */
+  const structural = [
+    ['runtimes', ['claude']],
+    ['herdr', true],
+    ['greptile', true],
+    ['docSweep', false],
+    ['docsSite', 'local'],
+    ['crossFamilyReview', true],
+  ];
+  for (const [key, value] of structural) {
+    assert.deepEqual(await classified({}, projectChange(key, value)), changed(4), key);
+  }
+});
+
+test('settings state: a change to a key with no tier is refused with its cause', async () => {
+  const untiered = [
+    ['version', 1],
+    ['deliveryLane', false],
+    ['workflowGuides', false],
+    ['coordinator', { runtime: 'codex', model: 'gpt-6-sol', effort: 'high' }],
+    ['externalReviewUnavailable', true],
+  ];
+  for (const [key, value] of untiered) {
+    await refusedChange({}, projectChange(key, value), `the tier of ${key} is not defined, so this change cannot be classified`);
+  }
+
+  // The settings reader's own causes: an unknown key, and a retired one.
+  await refusedChange(
+    {},
+    projectChange('foo', 1),
+    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, workflowGuides, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`,
+  );
+  await refusedChange(
+    {},
+    projectChange('preApprovedRun', true),
+    `${SETTINGS}: preApprovedRun is retired: remove it; waitForOwner sets when finished work waits for you`,
+  );
+  await refusedChange({}, { scope: 'cluster', key: 'cap', value: 6 }, 'unknown settings scope "cluster"');
+});
+
+test('settings state: a change that leaves the effective value as it is is unchanged', async () => {
+  const unchanged = { outcome: 'unchanged' };
+  // An absent key means its default, so naming the default, or removing a key that holds it, changes nothing.
+  assert.deepEqual(await classified({}, projectChange('planApproval', false)), unchanged);
+  assert.deepEqual(await classified({ waitForOwner: 'always' }, projectChange('waitForOwner', undefined)), unchanged);
+  assert.deepEqual(await classified({}, projectChange('waitForOwner', 'always')), unchanged);
+  assert.deepEqual(await classified({ waitForOwner: 'on-screen' }, projectChange('waitForOwner', 'on-screen')), unchanged);
+  assert.deepEqual(await classified({}, projectChange('claudeReviewFallback', undefined)), unchanged);
+  assert.deepEqual(await classified({ planApproval: true }, projectChange('planApproval', true)), unchanged);
+  assert.deepEqual(await classified({}, projectChange('docsSite', 'off')), unchanged);
+});
+
+test('settings state: a maxTurns override is refused under Codex and above the oracle and security-reviewer caps, with its cause', async () => {
+  await refusedChange(
+    {},
+    seatChange('codex', 'builder', 'maxTurns', 60),
+    `${SETTINGS}: seats.codex.builder: is not a setting of the codex runtime (known: model, model_reasoning_effort); found "maxTurns"; ${RECOVERY}`,
+  );
+  const above = (path, file, cap, value) =>
+    `${path}: ${file}: the turn limit of this seat must be one line maxTurns: N with N a whole number from 1 to ${cap}; found ["maxTurns: ${value}"]`;
+
+  await refusedChange({}, seatChange('claude', 'oracle', 'maxTurns', 91), above(CLAUDE_ORACLE, 'oracle.md', 90, 91));
+  await refusedChange({}, seatChange('claude', 'security-reviewer', 'maxTurns', 151), above(CLAUDE_SECURITY, 'security-reviewer.md', 150, 151));
+  // A seat shipped below its policy cap is held to the lower shipped value.
+  await refusedChange({}, seatChange('claude', 'security-reviewer', 'maxTurns', 121), above(CLAUDE_SECURITY, 'security-reviewer.md', 120, 121), { seats: shippedSeats(120) });
+
+  // The nearest allowed values classify.
+  assert.deepEqual(await classified({}, seatChange('claude', 'oracle', 'maxTurns', 89)), changed(2));
+  assert.deepEqual(await classified({}, seatChange('claude', 'security-reviewer', 'maxTurns', 120)), changed(2));
+});
+
+test('settings state: a seat change under a runtime the repository leaves out is refused', async () => {
+  const claudeOnly = { runtimes: ['claude'] };
+  await refusedChange(
+    claudeOnly,
+    seatChange('codex', 'builder', 'model_reasoning_effort', 'high'),
+    `${SETTINGS}: seats.codex: names a seat although runtimes leaves codex out; found "builder"`,
+  );
+  await refusedChange(
+    claudeOnly,
+    projectChange('crossFamilyReview', true),
+    `${SETTINGS}: crossFamilyReview: is refused where runtimes names one runtime; found true`,
+  );
+  // The nearest allowed case: the runtime the repository keeps.
+  assert.deepEqual(await classified(claudeOnly, seatChange('claude', 'builder', 'model', 'opus')), changed(2));
+});
