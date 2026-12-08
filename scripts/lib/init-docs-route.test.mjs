@@ -312,7 +312,8 @@ test('ANTI-REGRESSION adopter gate admits only a push equal to the full render, 
 // The reader's own refusal of each text would quote the sentinel, and a JSON parser quotes the first ten characters of
 // the text, so the check looks for the sentinel's first four. Each text but the first three reads, with its fault
 // mended, as a Tier 2 change from the base and to the repaired file. Only a pushed file must be the save's own
-// serialization and change a tiered key, so the last three are judged on the after side alone.
+// serialization and change a tiered key, so the last five are judged on the after side alone; a case with a fourth
+// field must also be refused for that cause.
 const SENTINEL = 'zqxj-sentinel-value';
 const SAVED = settingsText({ supplementalReviewer: { runtime: 'antigravity' } });
 const CORRUPT_SETTINGS = [
@@ -326,11 +327,12 @@ const CORRUPT_SETTINGS = [
   ['a reformatted file', `${JSON.stringify(JSON.parse(SAVED), null, 4)}\n`, 'after'],
   ['a file without its final newline', SAVED.trimEnd(), 'after'],
   ['a canonical file with unchanged effective settings', `${JSON.stringify({ waitForOwner: 'on-screen', ...JSON.parse(settingsText()) }, null, 2)}\n`, 'after'],
+  ['a canonical file whose seats gain only an empty runtime', settingsText({ seats: { codex: {} } }), 'after', 'changes no setting'],
 ];
 
 test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing it', (t) => {
   const repo = adopter(t);
-  for (const [label, corrupt, only] of CORRUPT_SETTINGS) {
+  for (const [label, corrupt, only, cause] of CORRUPT_SETTINGS) {
     repo.command('reset', '-q', '--hard', repo.main);
     const after = repo.commit({ [SETTINGS_PATH]: corrupt });
     repo.command('reset', '-q', '--hard', repo.main);
@@ -343,6 +345,7 @@ test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing 
       assert.equal(result.status, 1, where);
       assert.ok(result.stderr.includes(SETTINGS_PATH), `${where}: ${result.stderr}`);
       assert.match(result.stderr, /pull request route/, where);
+      if (cause) assert.ok(result.stderr.includes(cause), `${where}: ${result.stderr}`);
       assert.ok(!`${result.stdout}${result.stderr}`.includes(SENTINEL.slice(0, 4)), `${where}: ${result.stderr}`);
     }
   }

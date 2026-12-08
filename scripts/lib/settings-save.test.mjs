@@ -182,7 +182,7 @@ function withSaveRemote({ canonical = false, gate = 'real', repoName = 'repo' },
     const remoteMain = () => ok(remote, ['rev-parse', 'main']);
     const marker = (name) => join(markers, name);
     const hook = (place, name, body) => write(join(place === 'remote' ? remote : commonDir, 'hooks', name), `#!/bin/sh\n${body}\n`, 0o755);
-    const worktrees = () => ok(repo, ['worktree', 'list', '--porcelain']).split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length));
+    const worktrees = () => ok(repo, ['worktree', 'list', '--porcelain', '-z']).split('\0').filter((field) => field.startsWith('worktree ')).map((field) => field.slice('worktree '.length));
 
     const save = (extraEnv, edits) => spawnSync(process.execPath, [join(repo, 'scripts', 'settings.mjs'), 'main', ...edits], { cwd: repo, encoding: 'utf8', env: { ...env, ...extraEnv } });
 
@@ -525,21 +525,24 @@ test('a corrupt machine-local lead file neither stops a save nor is blamed on ma
 });
 
 // new behaviour
-test('a stale adopter gate refusal names the current release\'s gate helper as the remedy', () => {
+test('a stale adopter gate refusal names replacing its helper through a pull request as the remedy', () => {
   withSaveRemote({ gate: 'refusing' }, ({ remoteMain, save, assertNothingLeft }) => {
     const before = remoteMain();
     const result = save('planApproval=true');
     assert.equal(result.status, 1, output(result));
     assert.ok(output(result).includes(NOTHING_SAVED), output(result));
-    for (const remedy of ['current release', 'helper']) assert.ok(output(result).includes(remedy), output(result));
+    assert.ok(output(result).includes('if main\'s push gate predates the settings save, replace its helper with the current release\'s stock helper through a pull request, or add the settings case to a custom gate'), output(result));
+    assert.ok(!output(result).includes('which replaces'), output(result));
     assert.equal(remoteMain(), before);
     assertNothingLeft('a stale gate refusal');
   });
 });
 
 // new behaviour
-test('a worktree path git quotes in its plain listing is still verified as registered', () => {
-  withSaveRemote({ repoName: 'repo "quoted"' }, ({ remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
+// Git quotes no path in its plain listing, and a newline, the one character that splits it, is invalid in a Windows path.
+test('a worktree path the plain listing splits is still verified as registered', { skip: process.platform === 'win32' && 'no Windows path can hold a newline' }, () => {
+  withSaveRemote({ repoName: 'repo\nsplit' }, ({ repo, remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
+    assert.ok(!ok(repo, ['worktree', 'list', '--porcelain']).split('\n').includes(`worktree ${repo}`), 'the plain listing keeps the path whole');
     const before = remoteMain();
     const result = save('planApproval=true');
     assert.equal(result.status, 0, output(result));
@@ -705,6 +708,28 @@ test('a fetch URL rewrite of origin\'s resolved URL is refused before any fetch'
 });
 
 // new behaviour
+test('a push rewrite only the throwaway worktree\'s configuration loads is refused and reaches no other repository', () => {
+  withSaveRemote({}, ({ root, repo, commonDir, remote, ok, remoteMain, save, assertNothingLeft }) => {
+    // The other repository holds main too, so a push sent there would be judged against it and land.
+    const other = join(root, 'other.git');
+    ok(root, ['clone', '-q', '--bare', remote, other]);
+    const otherRefs = ok(other, ['for-each-ref']);
+    // The checkout's own configuration loads the rewrite only in a linked worktree, whose git directory is under worktrees/.
+    const rewrite = join(root, 'worktree-only.gitconfig');
+    writeFileSync(rewrite, `[url "${other}"]\n\tpushInsteadOf = ${remote}\n`);
+    ok(repo, ['config', `includeIf.gitdir:${commonDir}/worktrees/.path`, rewrite]);
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 1, output(result));
+    assert.ok(output(result).includes(NOTHING_SAVED), output(result));
+    assert.ok(!output(result).includes(other), `the other repository's path was printed: ${output(result)}`);
+    assert.equal(ok(other, ['for-each-ref']), otherRefs, 'the push reached another repository');
+    assert.equal(remoteMain(), before);
+    assertNothingLeft('a worktree-only rewrite');
+  });
+});
+
+// new behaviour
 test('the commit runs no hook and no clean filter, and main receives exactly the written bytes', () => {
   for (const intrusion of ['pre-commit hook', 'clean filter']) {
     withSaveRemote({}, ({ repo, remote, ok, remoteMain, remoteFile, marker, hook, save, advanceMain, assertNothingLeft }) => {
@@ -742,10 +767,32 @@ test('the commit runs no hook and no clean filter, and main receives exactly the
 });
 
 // new behaviour
+test('a checkout hook that edits or stages in the throwaway worktree changes nothing main receives', () => {
+  withSaveRemote({}, ({ remote, ok, remoteMain, remoteFile, marker, hook, save, assertNothingLeft }) => {
+    // Inside the new worktree the hook sets a second Tier 2 key and stages an unrelated file through the index.
+    const edited = marker('edited');
+    writeFileSync(edited, settingsText({ waitForOwner: 'always' }));
+    hook('repo', 'post-checkout', `cp '${edited}' ${SETTINGS_PATH}\nmkdir -p docs && printf 'x\\n' > docs/x.md && git add docs/x.md`);
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.equal(`${remoteFile(after, SETTINGS_PATH)}\n`, settingsText({ planApproval: true }), 'main holds other settings than the pinned file plus the batch');
+    assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH]);
+    assert.equal(ok(remote, ['ls-tree', '--name-only', after, '--', 'docs/x.md']), '', 'the staged file reached main');
+    assertNothingLeft('a checkout hook');
+  });
+});
+
+// new behaviour
 test('an origin URL carrying credentials is refused before any fetch and never printed', () => {
   for (const [label, secret, url] of [
     ['a user and password', 's3cret-pass', 'https://user:s3cret-pass@127.0.0.1:9/owner/canonical'],
     ['a token', 'ghp_t0kenvalue', 'https://ghp_t0kenvalue@127.0.0.1:9/owner/canonical'],
+    ['a query token', 'qtok3n-secret', 'https://127.0.0.1:9/owner/canonical?token=qtok3n-secret'],
+    ['a fragment', 'fr4gment-secret', 'https://127.0.0.1:9/owner/canonical#fr4gment-secret'],
   ]) {
     withSaveRemote({}, ({ repo, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
       ok(repo, ['remote', 'set-url', 'origin', url]);
