@@ -32,8 +32,8 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   <slice>-inbox -- herdr-app shot $R/inbox/view.png`, and look at the picture.
 - Frozen observation: the hero "Inbox", the "Decisions" and "Floor" ghost controls, "Nobody needs you. 0 running." at
   the top of the recessed list, since the private core runs no agent, and no problem line. A Handled or Running
-  heading is drawn only when it has a row. This proves the entry point and the empty
-  display only: the Inbox draws the same text before its waiting-menu read returns, so that read is unverified here.
+  heading is drawn only when it has a row. This proves the entry point and the empty display only: the Inbox draws the
+  same text before its waiting-menu read returns, so that read is unverified here.
 - Failed read: a problem line such as "Queue cache unreadable: ..." or "Waiting menus unread: ..." in place of or above
   the list. That fails the proof even with the header drawn.
 - Look of a card, where a session waits: a bar and pill in one role per kind, anchors in monospace, a footer band
@@ -45,7 +45,7 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 
 ## Gotchas
 
-- The private core runs no agent, so Needs you and Handled are empty by construction. An answer through a waiting menu writes to
-  a live session and is unverified here: the run cannot safely meet a waiting agent without starting one against the
-  live board.
+- The private core runs no agent, so Needs you and Handled are empty by construction. An answer through a waiting menu
+  writes to a live session and is unverified here: the run cannot safely meet a waiting agent without starting one
+  against the live board.
 - "0 running." counts the private core's agents. A higher count means the window is reading another core, so stop.
