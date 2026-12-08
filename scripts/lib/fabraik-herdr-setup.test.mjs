@@ -1724,8 +1724,8 @@ test('short name: herdr-check and herdr-setup on Windows read a --target named b
 // under a projects folder), `herdr-app` resolves from PATH, and systemctl answers daemon-reload, enable and disable as
 // systemd does for the wants link of the user's graphical session.
 const HOME_UNIT_MARKER = '# Written by fabraik herdr-setup; rerun herdr-setup to change it.';
-function homeFixture(t, projects) {
-  const /** @type {any} any because the fixture grows the fields this Home test reads */ f = setupFixture(t);
+function homeFixture(t, projects, options) {
+  const /** @type {any} any because the fixture grows the fields this Home test reads */ f = setupFixture(t, options);
   f.bin = join(f.root, 'bin');
   mkdirSync(f.bin);
   f.herdrApp = join(f.bin, 'herdr-app');
@@ -1745,7 +1745,12 @@ function homeFixture(t, projects) {
     const line = args.join(' ');
     if (basename(command) !== 'systemctl' || !/^--user (daemon-reload|enable|disable)( |$)/.test(line)) return read(command, args, options);
     f.calls.push({ name: 'systemctl', command, args, env: options.env, cwd: options.cwd });
-    const [, verb, unit] = args;
+    // As systemctl reads them: an argument starting with `-` before a `--` is an option, and the ones after it are unit names.
+    const [, verb, ...operands] = args;
+    const separator = operands.indexOf('--');
+    const unrecognized = (separator === -1 ? operands : operands.slice(0, separator)).find((operand) => operand.startsWith('-'));
+    if (unrecognized !== undefined) return { status: 1, stdout: '', stderr: `systemctl: unrecognized option '${unrecognized}'` };
+    const unit = operands.at(-1);
     if (verb === 'enable') {
       mkdirSync(f.wants, { recursive: true });
       writeFileSync(join(f.wants, unit), '');
@@ -1778,7 +1783,8 @@ const homeUnitBytes = (f, spaceId = 's1') => [
   '',
 ].join('\n');
 
-const systemctlChanges = (f) => f.calls.filter((call) => call.name === 'systemctl' && call.args.join(' ') !== '--user show-environment').map((call) => call.args.join(' '));
+// The unit operations, whether or not a unit name follows a `--` separator.
+const systemctlChanges = (f) => f.calls.filter((call) => call.name === 'systemctl' && call.args.join(' ') !== '--user show-environment').map((call) => call.args.filter((arg) => arg !== '--').join(' '));
 
 test('herdr-setup in a Home writes and enables one home-coordinator unit that waits for herdr-app ls, and a second run exits 3', async (t) => {
   const f = homeFixture(t, []);
@@ -1964,4 +1970,97 @@ test('herdr-check on Windows in a Home reports restart not done while a coordina
       assert.equal(lines[4], 'restart: done', label);
     }
   }
+});
+
+test('herdr-setup in a Home keeps the Home unit enabled where a coordinated project\'s folder is named home', async (t) => {
+  const f = homeFixture(t, [{ folder: 'Home', coordinated: true, enabled: true }]);
+  const result = await setup(f, { env: f.env });
+  assert.equal(result.status, 0, result.output);
+  assert.equal(existsSync(join(f.wants, 'home-coordinator.service')), true, 'the Home unit was disabled');
+  assert.equal(systemctlChanges(f).includes('--user disable home-coordinator.service'), false, systemctlChanges(f).join('\n'));
+  f.spaces = [space('s1', f.repository, [SHELL_TAB, COORDINATOR_TAB])];
+  const lines = [];
+  await runHerdrCheck({ target: f.repository, env: f.env, machine: f.machine, log: (line) => lines.push(line) });
+  assert.deepEqual(lines.filter((line) => line.startsWith('startup:')), ['startup: done'], lines.join('\n'));
+});
+
+test('herdr-setup in a Home refuses before any change where a coordinated project\'s unit name is another listed project\'s', async (t) => {
+  const f = homeFixture(t, [{ folder: 'one/App', coordinated: true, enabled: false }, { folder: 'two/App', coordinated: false, enabled: true }]);
+  const before = snapshot(f.record);
+  const result = await setup(f, { env: f.env });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /nothing was changed/);
+  for (const { path } of f.projects) assert.ok(result.output.includes(path), `the refusal does not name ${path}: ${result.output}`);
+  assert.deepEqual(systemctlChanges(f), []);
+  assert.equal(existsSync(join(f.unitFolder, 'home-coordinator.service')), false, 'the Home unit was written');
+  assert.equal(existsSync(join(f.wants, 'app-coordinator.service')), true, 'the uncoordinated project\'s unit was disabled');
+  assertUnchanged(f, before);
+});
+
+test('herdr-setup in a Home disables a coordinated unit whose name begins with a hyphen', async (t) => {
+  const f = homeFixture(t, [{ folder: 'Équipe', coordinated: true, enabled: true }]);
+  assert.equal(existsSync(join(f.wants, '-quipe-coordinator.service')), true, 'the fixture did not enable the unit');
+  const result = await setup(f, { env: f.env });
+  assert.equal(result.status, 0, result.output);
+  assert.ok(systemctlChanges(f).includes('--user disable -quipe-coordinator.service'), systemctlChanges(f).join('\n'));
+  assert.equal(existsSync(join(f.wants, '-quipe-coordinator.service')), false, 'the coordinated unit stays enabled');
+});
+
+test('herdr-check in a Home reports startup not done where the Home has no Herdr space', async (t) => {
+  const f = homeFixture(t, [{ folder: 'Quiet One', coordinated: false, enabled: true }]);
+  writeFileSync(f.record, `${JSON.stringify({ ...JSON.parse(readFileSync(f.record, 'utf8')), repositories: [f.repository] }, null, 2)}\n`);
+  f.spaces = [];
+  mkdirSync(f.unitFolder, { recursive: true });
+  mkdirSync(f.wants, { recursive: true });
+  writeFileSync(join(f.unitFolder, 'home-coordinator.service'), homeUnitBytes(f));
+  writeFileSync(join(f.wants, 'home-coordinator.service'), '');
+  const lines = [];
+  const status = await runHerdrCheck({ target: f.repository, env: f.env, machine: f.machine, log: (line) => lines.push(line) });
+  const startup = lines.filter((line) => line.startsWith('startup:'));
+  assert.equal(startup.length, 1, lines.join('\n'));
+  assert.ok(startup[0].startsWith('startup: not done ('), startup[0]);
+  assert.ok(startup[0].endsWith('run herdr-setup for this repository'), startup[0]);
+  assert.equal(status, 1, lines.join('\n'));
+});
+
+test('herdr-setup in a Home refuses before any change where a path holds a character the unit cannot carry', async (t) => {
+  const f = homeFixture(t, [], { name: 'repo$home' });
+  const before = snapshot(f.record);
+  const result = await setup(f, { env: f.env });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /nothing was changed/);
+  assert.equal(existsSync(join(f.unitFolder, 'home-coordinator.service')), false, 'a unit was written');
+  assert.deepEqual(systemctlChanges(f), []);
+  assertUnchanged(f, before);
+});
+
+test('herdr-setup in a Home stops incomplete where the Home\'s Herdr space id is not plain', async (t) => {
+  const f = homeFixture(t, []);
+  f.spaces = [space('s 1', f.repository, [SHELL_TAB])];
+  const result = await setup(f, { env: f.env });
+  assert.equal(result.status, 4, result.output);
+  assert.equal(existsSync(join(f.unitFolder, 'home-coordinator.service')), false, 'a unit was written');
+  assert.deepEqual(systemctlChanges(f), []);
+});
+
+test('herdr-setup on Windows in a Home keeps its own Run value where the list names the Home checkout as coordinated', async (t) => {
+  const { f, win } = windowsSetup(t);
+  mkdirSync(join(f.repository, '.agents'), { recursive: true });
+  writeFileSync(join(f.repository, '.agents', 'home-projects.json'), `${JSON.stringify({ projects: [{ name: 'Home', path: f.repository, repository: 'owner/home', board: { tracker: 'github', owner: 'owner', project: 1 }, coordinated: true }] })}\n`);
+  win.value = runCommand(f.repository);
+  const inner = f.machine.run;
+  const deletes = [];
+  f.machine.run = (command, args, options = {}) => {
+    if (command === REG_EXE && args[0] === 'delete') {
+      deletes.push(args);
+      win.value = undefined;
+      return { status: 0, stdout: 'The operation completed successfully.\r\n', stderr: '' };
+    }
+    return inner(command, args, options);
+  };
+  const result = await setup(f, { env: win.env });
+  assert.ok([0, 3].includes(result.status), result.output);
+  assert.deepEqual(deletes, [], 'the Home\'s own Run value was deleted');
+  const { lines } = await windowsCheck({ f, win });
+  assert.equal(lines.find((line) => line.startsWith('restart:')), 'restart: done', lines.join('\n'));
 });
