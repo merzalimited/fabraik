@@ -1901,6 +1901,8 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/coordinator.mjs',
     'scripts/lib/coordinator.mjs',
     'scripts/lib/coordinator.test.mjs',
+    'scripts/lib/coordinator-fixtures.mjs',
+    'scripts/lib/coordinator-sweep.test.mjs',
     'scripts/lib/delivery-lane-contract.test.mjs',
     'scripts/lib/herdr-cleanup.mjs',
     'scripts/lib/workflow-capabilities.json',

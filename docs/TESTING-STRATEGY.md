@@ -214,9 +214,8 @@ Each shard's log carries a `per-file duration: <ms> ms <path>` line for each tes
 printed at the end of the run by `scripts/lib/test-file-timings.mjs`. A file the reporter identified from Node's events but for which it saw no
 whole-file completion prints `per-file duration unavailable: <path>`, never a blank. The reporter covers only the files
 it can identify from those events and never changes the exit status. A lane's slowest shard cannot finish faster than its
-slowest file, because a file is never split across shards: `coordinator.test.mjs` sets that floor for quality,
-`init-runtime-samples.test.mjs` for the Linux and macOS installed lanes, and `init-samples.test.mjs` for the Windows
-installed lane.
+slowest file, because a file is never split across shards: `init-runtime-samples.test.mjs` sets that floor for the Linux
+and macOS installed lanes, and `init-samples.test.mjs` for the Windows installed lane.
 Which runner each job uses, and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For the `resume` skill's deliver
 step, the required `test` check therefore covers `npm run lint`, `npm run test:scripts` and `npm run test:installed` across
 their shards, and `npm run lint:site` unless `reach` reports `site=false`; no workflow job runs `npm run lint:docs`, which reruns locally on a new head. The `sweep-scope`
