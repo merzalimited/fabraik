@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fileSystem, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fileSystem, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, win32 } from 'node:path';
@@ -1056,6 +1056,10 @@ const valueName = (root) => `Fabraik coordinator ${win32.basename(root)} ${sha25
 const NODE = 'C:\\Program Files\\nodejs\\node.exe';
 const FABRAIK = 'C:\\fabraik\\scripts\\fabraik.mjs';
 const runCommand = (root, fabraik = FABRAIK) => `"${NODE}" "${fabraik}" herdr-login --target "${root}" --login octocat`;
+// The logon shim setup writes in the Herdr home's queue folder, its hash record, and the Run data naming only the shim.
+const shimOf = (home, root) => join(home, 'fabraik-queue', `logon-${sha256(root).slice(0, 8)}.cmd`);
+const shimBytes = (root) => `@${runCommand(root).replaceAll('%', '%%')}\r\n`;
+const runData = (shim) => `"${shim}"`;
 // The Run value of the reg.exe receipt: the data the card's `/d` argument wrote.
 const RECORDED_DATA = '"C:\\Program Files\\nodejs\\node.exe" "C:\\x y\\fabraik.mjs" herdr-login --target "C:\\x y" --login someone';
 // reg query's answer for a present value, the recorded `Probe` answer with this key, name and data.
@@ -1319,9 +1323,10 @@ const WINDOWS_COMMANDS = ['git', 'hc', REG_EXE, 'gh', 'herdr-app', process.execP
 
 test('herdr-setup on Windows writes the Run value once, after the coordinator opens, and a second run with the value equal exits 3 with no write', async (t) => {
   const { f, win } = windowsSetup(t);
+  const shim = shimOf(f.home, f.repository);
   const first = await setup(f, { env: win.env });
   assert.equal(first.status, 0, first.output);
-  assert.deepEqual(win.adds, [['add', RUN_KEY, '/v', valueName(f.repository), '/t', 'REG_SZ', '/d', runCommand(f.repository), '/f']]);
+  assert.deepEqual(win.adds, [['add', RUN_KEY, '/v', valueName(f.repository), '/t', 'REG_SZ', '/d', runData(shim), '/f']]);
   const order = win.seen.map(({ command }) => command);
   assert.ok(win.seen.findIndex(({ command, args }) => command === REG_EXE && args[0] === 'add') > order.indexOf(process.execPath), 'the Run value was written before the coordinator opened');
   assert.deepEqual(first.lines.slice(-6, -1), WINDOWS_LINES);
@@ -1330,6 +1335,54 @@ test('herdr-setup on Windows writes the Run value once, after the coordinator op
   const second = await setup(f, { env: win.env });
   assert.equal(second.status, 3, second.output);
   assert.equal(win.adds.length, 1, 'the second run wrote the Run value again');
+});
+
+test('new behaviour: herdr-setup on Windows writes the logon shim and its hash record after the coordinator opens and before the Run value, which names only the shim', async (t) => {
+  const { f, win } = windowsSetup(t);
+  const shim = shimOf(f.home, f.repository);
+  const inner = f.machine.run;
+  const present = {};
+  f.machine.run = (command, args, options = {}) => {
+    if (command === process.execPath) present.atOpen = existsSync(shim);
+    if (command === REG_EXE && args[0] === 'add') present.atAdd = [existsSync(shim), existsSync(`${shim}.sha256`)];
+    return inner(command, args, options);
+  };
+  const first = await setup(f, { env: win.env });
+  assert.equal(first.status, 0, first.output);
+  assert.equal(readFileSync(shim, 'utf8'), shimBytes(f.repository));
+  assert.equal(readFileSync(`${shim}.sha256`, 'utf8'), `${sha256(shimBytes(f.repository))}\n`);
+  assert.deepEqual(present, { atOpen: false, atAdd: [true, true] }, 'the shim and its record were not written between the coordinator opening and the Run value');
+  assert.equal(win.adds.length, 1);
+  const data = win.adds[0][7];
+  assert.equal(data, runData(shim));
+  assert.ok(data.length <= 260, `${data.length} characters`);
+  assert.ok(!data.includes(FABRAIK) && !data.includes(NODE), data);
+  const before = snapshot(shim);
+  const record = snapshot(`${shim}.sha256`);
+  const second = await setup(f, { env: win.env });
+  assert.equal(second.status, 3, second.output);
+  assert.equal(win.adds.length, 1, 'the second run wrote the Run value again');
+  assert.deepEqual(snapshot(shim), before, 'the second run rewrote the shim');
+  assert.deepEqual(snapshot(`${shim}.sha256`), record, 'the second run rewrote the record');
+});
+
+test('new behaviour: herdr-setup on Windows doubles each % of a repository path in the logon shim', async (t) => {
+  const { f, win } = windowsSetup(t, { name: 'rate%PATH%' });
+  const result = await setup(f, { env: win.env });
+  assert.equal(result.status, 0, result.output);
+  const expected = `@${runCommand(f.repository).replaceAll('%', '%%')}\r\n`;
+  assert.ok(expected.includes('rate%%PATH%%'), expected);
+  assert.equal(readFileSync(shimOf(f.home, f.repository), 'utf8'), expected);
+});
+
+test('new behaviour: herdr-setup on Windows reports a failed logon shim write as incomplete with exit 4, writing no Run value', async (t) => {
+  const { f, win } = windowsSetup(t);
+  mkdirSync(shimOf(f.home, f.repository));
+  const result = await setup(f, { env: win.env });
+  assert.equal(result.status, 4, result.output);
+  assert.match(result.lines.at(-1) ?? '', /^herdr-setup: incomplete \(writing the logon shim failed: .+\); the panel entry and the coordinator's tab are left in place; correct the cause, then rerun herdr-setup$/);
+  assert.deepEqual(win.adds, []);
+  assert.equal(opensOf(f).length, 1);
 });
 
 // The coordinator's terminal as it reads in the seconds after the open: the tab's PowerShell wrapper has not started
@@ -1387,16 +1440,31 @@ test('herdr-setup on Windows does not wait where the coordinator was already ope
   assert.ok(result.lines.some((line) => line.startsWith('coordinator: not done (') && line.includes('runs no coordinator')), result.output);
 });
 
-test('herdr-setup on Windows refuses a Run command over 260 characters before any change, naming its length and the shorter path', async (t) => {
-  const { f, win } = windowsSetup(t, { name: 'r'.repeat(220) });
+// The fixture's Herdr home moved under a parent folder whose name makes the quoted shim path `length` characters.
+function moveHomeForRunLength(f, length) {
+  const quoted = (parent) => runData(shimOf(join(f.root, parent, 'herdr-app'), f.repository)).length;
+  const parent = 'p'.repeat(1 + length - quoted('p'));
+  mkdirSync(join(f.root, parent));
+  const home = join(f.root, parent, 'herdr-app');
+  renameSync(f.home, home);
+  f.home = home;
+  f.record = join(home, 'fabraik-queue', 'machine.json');
+  assert.equal(quoted(parent), length);
+  return home;
+}
+
+test('new behaviour: herdr-setup on Windows refuses a Run value of the quoted shim path over 260 characters before any change, naming its length and the shorter Herdr home', async (t) => {
+  const { f, win } = windowsSetup(t);
+  const home = moveHomeForRunLength(f, 261);
+  win.env.HERDR_APP_HOME = home;
   const before = snapshot(f.record);
-  const length = runCommand(f.repository).length;
-  assert.ok(length > 260, `the fixture command is ${length} characters`);
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 1, result.output);
-  assert.deepEqual(result.lines, [`herdr-setup: refused ("the Run command is ${length} characters, over the 260 Windows allows"); nothing was changed; move the distribution or the repository to a shorter path, then rerun herdr-setup`]);
+  assert.deepEqual(result.lines, ['herdr-setup: refused ("the Run command is 261 characters, over the 260 Windows allows"); nothing was changed; move the Herdr home to a shorter path, then rerun herdr-setup']);
   assertUnchanged(f, before);
   assert.deepEqual(win.adds, []);
+  assert.equal(existsSync(shimOf(home, f.repository)), false, 'a shim was written');
+  assert.equal(existsSync(`${shimOf(home, f.repository)}.sha256`), false, 'a record was written');
 });
 
 test('herdr-setup on Windows refuses before any change where reg.exe does not answer, naming reg.exe and its path', async (t) => {
@@ -1435,16 +1503,17 @@ test('herdr-setup on Windows writes a missing Run value and exits 0, not 3, wher
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 0, result.output);
   assert.equal(win.adds.length, 2, 'the missing Run value was not written again');
-  assert.equal(win.value, runCommand(f.repository));
+  assert.equal(win.value, runData(shimOf(f.home, f.repository)));
 });
 
-test('herdr-setup on Windows accepts a Run command of exactly 260 characters', async (t) => {
-  const probe = windowsSetup(t, { name: 'a' });
-  const { f, win } = windowsSetup(t, { name: 'a'.repeat(1 + 260 - runCommand(probe.f.repository).length) });
-  assert.equal(runCommand(f.repository).length, 260);
+test('new behaviour: herdr-setup on Windows accepts a Run value of the quoted shim path of exactly 260 characters', async (t) => {
+  const { f, win } = windowsSetup(t);
+  const home = moveHomeForRunLength(f, 260);
+  win.env.HERDR_APP_HOME = home;
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 0, result.output);
   assert.equal(win.adds.length, 1);
+  assert.equal(win.adds[0][7].length, 260);
 });
 
 test('herdr-setup on Windows reports a failed Run value write as incomplete with exit 4, leaving the panel entry and the coordinator\'s tab', async (t) => {
@@ -1919,10 +1988,10 @@ test('herdr-setup on Windows in a Home deletes each coordinated project\'s Run v
   const named = (folder) => listed.find((project) => project.folder === folder)?.name;
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 0, result.output);
-  assert.deepEqual(win.adds, [['add', RUN_KEY, '/v', valueName(f.repository), '/t', 'REG_SZ', '/d', runCommand(f.repository), '/f']]);
+  assert.deepEqual(win.adds, [['add', RUN_KEY, '/v', valueName(f.repository), '/t', 'REG_SZ', '/d', runData(shimOf(f.home, f.repository)), '/f']]);
   assert.deepEqual(deletes, [named('Fab Raik'), named('flow_metrics.v2')].map((name) => ['delete', RUN_KEY, '/v', name, '/f']));
   assert.deepEqual([...values.keys()].sort(), [named('Quiet One'), named('unmarked'), named('Not Cloned')].sort());
-  assert.equal(win.value, runCommand(f.repository), 'the Home\'s own Run value was deleted');
+  assert.equal(win.value, runData(shimOf(f.home, f.repository)), 'the Home\'s own Run value was deleted');
 });
 
 test('herdr-setup on Windows in a Home refuses before any change where home-projects.json is corrupt', async (t) => {
@@ -2048,7 +2117,7 @@ test('herdr-setup on Windows in a Home keeps its own Run value where the list na
   const { f, win } = windowsSetup(t);
   mkdirSync(join(f.repository, '.agents'), { recursive: true });
   writeFileSync(join(f.repository, '.agents', 'home-projects.json'), `${JSON.stringify({ projects: [{ name: 'Home', path: f.repository, repository: 'owner/home', board: { tracker: 'github', owner: 'owner', project: 1 }, coordinated: true }] })}\n`);
-  win.value = runCommand(f.repository);
+  win.value = runData(shimOf(f.home, f.repository));
   const inner = f.machine.run;
   const deletes = [];
   f.machine.run = (command, args, options = {}) => {
