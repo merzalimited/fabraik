@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1718,6 +1718,30 @@ test("included pages link the site's own documents, not their GitHub copies", as
 
   assert.ok(rendered.length > 0, 'the rendered set is found');
   assert.deepEqual(offenders, [], `pages link a document the site shows on GitHub instead:\n${offenders.join('\n')}`);
+});
+
+// The relative URLs in the page at `file` that the site cannot answer. Docusaurus serves a link to an existing file
+// with an asset extension as an asset, and treats any other local link as a route its strict broken-link check
+// refuses unless a rendered page answers it (mdx-loader transformLinks `processLinkNode`).
+function unservedRelativeLinks(file, markdown, renderedSet) {
+  const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  return markdownUrls(tree).filter((url) => {
+    if (URL.canParse(url) || url.startsWith('#') || url.startsWith('/')) return false;
+    const target = path.posix.join(path.posix.dirname(file), decodeURIComponent(url.replace(/[#?].*$/s, '')));
+    if (renderedSet.has(target)) return false;
+    const extension = path.posix.extname(target);
+    const isFile = existsSync(path.join(root, target)) && statSync(path.join(root, target)).isFile();
+    return !(isFile && extension !== '' && !['.md', '.mdx', '.html'].includes(extension));
+  });
+}
+
+test('included pages link only pages the site renders or files it serves', async () => {
+  const { rendered } = await siteRenderedSet();
+  const renderedSet = new Set(rendered);
+  const offenders = rendered.flatMap((file) => unservedRelativeLinks(file, readFileSync(path.join(root, file), 'utf8'), renderedSet).map((url) => `${file} -> ${url}`));
+
+  assert.ok(rendered.length > 0, 'the rendered set is found');
+  assert.deepEqual(offenders, [], `pages link a file the site neither renders nor serves:\n${offenders.join('\n')}`);
 });
 
 test('the GitHub-copy link check reads raw HTML anchors, dot-segment paths and canonical src/ sources', () => {
