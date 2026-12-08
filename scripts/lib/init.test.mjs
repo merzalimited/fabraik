@@ -2868,6 +2868,140 @@ test('an unconfirmed creation exits 4 and writes nothing', async (t) => {
   assert.deepEqual(treeDigest(fx.target), before);
 });
 
+// The same run as `command`, with the confirmation the caller hands it, and the lines logged and the tree of the
+// target as the first call to GitHub found them.
+/** @param {Fixture} fx */
+async function confirming(fx, answers, replies, confirmation) {
+  const calls = [];
+  const lines = [];
+  const seen = [];
+  const exec = (args) => {
+    calls.push(args);
+    seen.push({ lines: [...lines], tree: treeDigest(fx.target) });
+    const reply = replies[calls.length - 1];
+    if (reply === undefined) throw new Error(`unexpected exec call: ${args.join(' ')}`);
+    return reply;
+  };
+  const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answers, exec, log: (line) => lines.push(line), env: fx.env, ...confirmation });
+  return { code, lines, calls, seen };
+}
+
+// A terminal that answers each question from `replies` and keeps the questions it was asked.
+const typing = (replies) => {
+  const asked = [];
+  return { asked, ask: async (question) => { asked.push(question); return replies.shift(); } };
+};
+
+const SETTINGS_HEADING = 'Settings this install writes to .agents/factory-settings.json:';
+const HELD_SETTINGS_HEADING = 'Settings in .agents/factory-settings.json, which this install keeps as it is and the answers agree with:';
+const SETTINGS_LINES = [
+  '- runtimes: claude and codex',
+  '- crossFamilyReview: on',
+  '- supplementalReviewer: runtime antigravity',
+  "  Each cross-family review also sends the code it reads, the diff, the plan, and the card with its comments to Google's Antigravity, for a supplemental review.",
+  '- greptile: off',
+  '- docSweep: on',
+  '- herdr: on',
+  '- coordinator: runtime claude',
+  '- docsSite: off',
+  '- waitForOwner: on-screen',
+  '- planApproval: off',
+];
+const CONFIRM_QUESTION = 'Write these settings and install the workflow? (yes/no)';
+const DECLINED = 'Nothing was written to the repository and no board was created. Run again and answer the questions as you want them recorded.';
+const NO_TERMINAL = 'No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.';
+const QUESTIONS_ENDED = 'The questions ended before every answer was given, so nothing was installed.';
+const CREATING_BOARD = { owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository, create: true };
+
+test('runInit shows the settings it will record before it creates a board or writes a file', async (t) => {
+  const NUMBER = 12;
+  const answers = validateAnswers(rawAnswersFor({
+    runtimes: ['claude', 'codex'], crossFamilyReview: true, gemini: true, herdr: true, coordinator: 'claude', docSweep: true,
+    waitForOwner: 'on-screen', planApproval: false, board: CREATING_BOARD,
+  }), 'answers');
+
+  const fresh = fixture(t);
+  const before = treeDigest(fresh.target);
+  const first = await confirming(fresh, answers, creationReplies(NUMBER), { yes: true });
+  assert.equal(first.code, 0, first.lines.join('\n'));
+  assert.deepEqual(creations(first.calls), [['project', 'create', '--owner', BOARD.owner, '--title', BOARD.repository, '--format', 'json']]);
+  const [atCreate] = first.seen;
+  const heading = atCreate.lines.indexOf(SETTINGS_HEADING);
+  assert.notEqual(heading, -1, JSON.stringify(atCreate.lines));
+  assert.deepEqual(atCreate.lines.slice(heading, heading + 12), [SETTINGS_HEADING, ...SETTINGS_LINES]);
+  assert.deepEqual(atCreate.tree, before);
+
+  // A target that already holds agreeing settings shows them as held, with the same lines.
+  const second = await confirming(fresh, answers, [projectReply(NUMBER)], { yes: true });
+  assert.equal(second.code, 3, second.lines.join('\n'));
+  const held = second.lines.indexOf(HELD_SETTINGS_HEADING);
+  assert.notEqual(held, -1, JSON.stringify(second.lines));
+  assert.deepEqual(second.lines.slice(held, held + 12), [HELD_SETTINGS_HEADING, ...SETTINGS_LINES]);
+  assert.equal(second.lines.includes(SETTINGS_HEADING), false);
+});
+
+test('runInit asks for confirmation only where it has a terminal to ask and --yes is not given, and records --yes as the confirmation', async (t) => {
+  const answers = answersFor({ board: MARKDOWN });
+
+  const confirmed = fixture(t);
+  const terminal = typing(['yes']);
+  const typed = await confirming(confirmed, answers, [], { ask: terminal.ask });
+  assert.equal(typed.code, 0, typed.lines.join('\n'));
+  assert.deepEqual(terminal.asked, [CONFIRM_QUESTION]);
+  assert.ok(typed.lines.includes(SETTINGS_HEADING), 'the settings are shown before the question');
+  assert.equal(typed.lines.includes('Confirmed by --yes.'), false);
+  assert.deepEqual(verifyManifest(confirmed.target), []);
+
+  // --yes is the confirmation: a terminal that could be asked is not asked, and a line says what confirmed.
+  const flagged = fixture(t);
+  const unused = typing([]);
+  const withBoth = await confirming(flagged, answers, [], { yes: true, ask: unused.ask });
+  assert.equal(withBoth.code, 0, withBoth.lines.join('\n'));
+  assert.deepEqual(unused.asked, []);
+  assert.ok(withBoth.lines.includes('Confirmed by --yes.'), JSON.stringify(withBoth.lines));
+  assert.ok(withBoth.lines.indexOf('Confirmed by --yes.') > withBoth.lines.indexOf(SETTINGS_HEADING), 'the settings come first');
+
+  // With --yes and no terminal at all the run installs as well.
+  const alone = fixture(t);
+  const withYes = await confirming(alone, answers, [], { yes: true });
+  assert.equal(withYes.code, 0, withYes.lines.join('\n'));
+  assert.ok(withYes.lines.includes('Confirmed by --yes.'));
+});
+
+test('runInit writes nothing to the repository and creates no board when the settings are declined or no confirmation can be given, refuses a reply that is neither yes nor no with its cause, and exits 2 when the input ends first', async (t) => {
+  // A creating answer set, so a board would be made were the run to go on: no call to GitHub may come.
+  const creating = validateAnswers(rawAnswersFor({ board: CREATING_BOARD }), 'answers');
+
+  const declined = fixture(t);
+  const before = treeDigest(declined.target);
+  const terminal = typing(['maybe', 'no']);
+  const no = await confirming(declined, creating, [], { ask: terminal.ask });
+  assert.equal(no.code, 1, no.lines.join('\n'));
+  assert.deepEqual(terminal.asked, [CONFIRM_QUESTION, `"maybe" is not one of yes/no, so it was not taken. ${CONFIRM_QUESTION}`]);
+  assert.equal(no.lines.at(-1), DECLINED);
+  assert.deepEqual(no.calls, []);
+  assert.deepEqual(treeDigest(declined.target), before);
+
+  for (const { what, confirmation } of [{ what: 'neither --yes nor a terminal', confirmation: {} }, { what: '--yes false and no terminal', confirmation: { yes: false } }]) {
+    const silent = fixture(t);
+    const quiet = treeDigest(silent.target);
+    const run = await confirming(silent, creating, [], confirmation);
+    assert.equal(run.code, 1, `${what}: ${run.lines.join('\n')}`);
+    assert.equal(run.lines.at(-1), NO_TERMINAL, what);
+    assert.ok(run.lines.includes(SETTINGS_HEADING), `${what}: the settings are shown before the refusal`);
+    assert.deepEqual(run.calls, [], what);
+    assert.deepEqual(treeDigest(silent.target), quiet, what);
+  }
+
+  const ended = fixture(t);
+  const kept = treeDigest(ended.target);
+  const gone = await confirming(ended, creating, [], { ask: async () => { throw new Error(QUESTIONS_ENDED); } });
+  assert.equal(gone.code, 2, gone.lines.join('\n'));
+  assert.equal(gone.lines.at(-1), QUESTIONS_ENDED);
+  assert.deepEqual(gone.calls, []);
+  assert.deepEqual(treeDigest(ended.target), kept);
+});
+
 test('the next steps follow what was kept: a kept workflow file changes the step about the check named test, and a kept lint script adds a step to run it', async (t) => {
   const NPM_INSTALL = 'Run `npm install` and commit `package-lock.json`, which the `tests` workflow needs.';
   const PULL_REQUEST = 'Commit the install on a branch and open it as a pull request: the pre-push hook refuses a push that creates `main`, and direct pushes require a qualifying gate already on remote `main`.';

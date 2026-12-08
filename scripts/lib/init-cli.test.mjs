@@ -38,6 +38,7 @@ const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', proj
 const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
 const MEASUREMENT = /^AGENTS\.md is (\d+) bytes of the 32768 the installed test and Codex allow \(the shared section is \d+\)\. Keep your own part a short index that points to other documents\.$/m;
 const USAGE = /^usage: /m;
+const NO_TERMINAL = 'No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.';
 // What the first question at the terminal begins with.
 const QUESTION = /Which do you have/;
 // A line seeded into the instruction files of the fake home; it must reach no file of an install.
@@ -288,14 +289,15 @@ function assertFreshCalls(run, release) {
 
 const report = (run) => `exit ${run.status}\n${run.stdout}${run.stderr}`;
 
-test('fabraik init installs from an answers file without a prompt, exits 0, turns the documentation sweep on where the answers leave it out, passes the installed manifest check, and on a second run exits 3 with every file as it was', (t) => {
+test('fabraik init installs from an answers file without a prompt, exits 0, turns the documentation sweep on where the answers leave it out, passes the installed manifest check, and on a second run without --yes refuses with every file as it was', (t) => {
   const { target, home, run, answersFile, release } = scratch(t);
   const answers = answersFile('answers.json', ANSWERS);
   const homeBefore = treeDigest(home);
 
-  const first = run('init', '--target', target, '--answers', answers);
+  const first = run('init', '--target', target, '--answers', answers, '--yes');
   assert.equal(first.status, 0, report(first));
   assert.doesNotMatch(first.stdout, QUESTION);
+  assert.match(first.stdout, /^Confirmed by --yes\.$/m);
   assert.match(first.stdout, /^installed: \d+ files written$/m);
   assertInstalledFor(target, ['claude', 'codex']);
   assert.equal(JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8')).docSweep, true);
@@ -309,9 +311,12 @@ test('fabraik init installs from an answers file without a prompt, exits 0, turn
 
   const installed = treeDigest(target);
   const second = run('init', '--target', target, '--answers', answers);
-  assert.equal(second.status, 3, report(second));
+  assert.equal(second.status, 1, report(second));
   assert.doesNotMatch(second.stdout, QUESTION);
-  assert.match(second.stdout, /^already installed: nothing written$/m);
+  assert.ok(second.stdout.split('\n').includes(NO_TERMINAL), report(second));
+  // Only the release is proven: no board is read or made, and nothing is written.
+  assert.deepEqual(second.transcript, release === undefined ? [] : release.manifest.canonical === PUBLIC ? publicProof(release) : legacyProof(release));
+  assert.equal(second.transcript.some(({ gh }) => /^api graphql /.test(gh ?? '')), false);
   assert.equal(second.stdout.match(MEASUREMENT)?.[1], manualBytes, report(second));
   assert.deepEqual(treeDigest(target), installed);
 });
@@ -331,7 +336,7 @@ test('fabraik init with only claude and then only codex, from a seeded home, exi
   }
 });
 
-test('fabraik init exits 2 and writes nothing for an unknown argument, an answers file with an unknown key, an answers file that cannot be read, and no answers file with no terminal', (t) => {
+test('fabraik init exits 2 and writes nothing for an unknown argument, an answers file with an unknown key, an answers file that cannot be read, and no answers file with no terminal, and fabraik check exits 2 for --yes', (t) => {
   const { base, target, run, answersFile } = scratch(t);
   const before = treeDigest(target);
   const answers = answersFile('answers.json', ANSWERS);
@@ -343,6 +348,7 @@ test('fabraik init exits 2 and writes nothing for an unknown argument, an answer
     { what: 'an unknown argument', args: ['init', '--target', target, '--answers', answers, '--force'], stream: 'stderr', says: USAGE },
     { what: 'an answers file with an unknown key', args: ['init', '--target', target, '--answers', unknownKey], stream: 'stdout', says: /docsweep/ },
     { what: 'no answers file with no terminal', args: ['init', '--target', target], stream: 'stderr', says: USAGE },
+    { what: 'check with --yes', args: ['check', '--target', target, '--yes'], stream: 'stderr', says: USAGE },
     { what: 'an answers file that does not exist', args: ['init', '--target', target, '--answers', absent], stream: 'stdout', says: /^The answers file .*absent\.json could not be read \(ENOENT\)\. Nothing was written\.$/m },
   ];
   for (const { what, args, stream, says } of cases) {
