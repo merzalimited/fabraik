@@ -3187,6 +3187,20 @@ test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leav
   assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's next and previous agent leave the answered session out");
 });
 
+// new behaviour: an ask the queue already holds as queued or sent, never answered in this panel, is Handled (owner decision 1).
+test('an ask the queue already holds as queued or sent is Handled, not Needs you', async () => {
+  for (const [delivery, receipt] of [['queued', 'Sent; waiting for the job to take it'], ['sent', 'Sent; waiting for the job to take it']]) {
+    const ask = waitingMenu(1, { card: '7', delivery, answerable: false });
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+    const tree = host.render();
+    const drawn = strings(tree);
+    assert.ok(!drawn.includes('1 need you'), `${delivery}: the ask is not counted: ${drawn.join(' | ')}`);
+    assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, `${delivery}: no Needs you card`);
+    assert.ok(drawn.includes('Handled') && drawn.includes(receipt), `${delivery}: Handled holds its receipt: ${drawn.join(' | ')}`);
+    assert.deepEqual(host.agentOrders.at(-1), ['t2'], `${delivery}: Herdr's order leaves the session out`);
+  }
+});
+
 // new behaviour: a dismissed undelivered handoff is Handled with Undo, and Undo returns it to Needs you.
 test('a dismissed undelivered handoff is a Handled row with Undo, and Undo returns it to Needs you', async () => {
   const ask = waitingMenu(1, { card: '7', delivery: 'undelivered', answerable: false, cause: 'the job did not read it', words: 'yes please' });
@@ -9248,6 +9262,37 @@ test('1126 the queue answers only the current working Codex question', async (t)
 });
 
 // new behaviour
+// new behaviour: a running session whose held question is answered stays a plain Running row; its receipt is drawn once, in Handled.
+test('a running session whose held question is answered stays a plain Running row', async (t) => {
+  const { home, repository, terminals, commandCanReadTerminal, run, answer, ask, file, menus } = codexJobMenuFixture(t);
+  const id = writeAsk(home, 't1', 1, { fields: ask });
+  const key = 'menu:t1/' + id;
+  assert.ok(menuItem(menus(terminals('working')), id)?.answerable, 'the held question is answerable while Codex works');
+  const merge = queueItem('merge', 5, { repository, decisionCard: 'Ship card 5.' });
+  const host = await loadPanel((_program, args) => {
+    if (args[1] !== 'menus' && args[1] !== 'answer-menu') return OK;
+    if (args[1] === 'answer-menu' && !commandCanReadTerminal) {
+      writeFileSync(file(id, 'answer'), JSON.stringify(answer(id)));
+      return OK;
+    }
+    const result = run(...args.slice(1, -2));
+    return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+  }, {}, { lifecycle: true });
+  host.terminalList = terminals('working');
+  host.agentList = [{ ...herdrAgent('t1', 'working', 1), app: 'codex', program: CODEX, tab_name: 'job 5' }];
+  host.setCache(panelCache([merge]));
+  await host.started();
+  await host.task(() => host.render());
+  await host.click(buttonOf(host.render(), key, 'Yes, deliver'));
+  const tree = host.render();
+  const drawn = strings(tree);
+  assert.ok(drawn.includes('Running') && drawn.includes('Handled'), `the session runs and its receipt is Handled: ${drawn.join(' | ')}`);
+  assert.deepEqual(itemNames(tree, key), [], 'the Running row offers no answer');
+  assert.equal(drawn.filter((line) => line === 'Answer queued').length, 1, `the receipt is drawn once, in Handled, not again under Running: ${drawn.join(' | ')}`);
+  assert.deepEqual(host.agentOrders.at(-1), ['t1'], 'the running session stays in the agent order');
+  await host.panel.close();
+});
+
 test('1126 the Codex receipt stays sent after terminal replacement', (t) => {
   const { home, ask, answer, submit, commandCanReadTerminal, terminals, menus, file } = codexJobMenuFixture(t);
   const id = writeAsk(home, 't1', 1, { fields: ask });
