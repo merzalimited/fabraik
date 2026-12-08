@@ -241,6 +241,27 @@ test('settings: the cap command refuses malformed arguments before reading anyth
 });
 
 // new behaviour
+test('settings: the cap command reports a save it could not flush as saved but not durable', async () => {
+  const root = folder();
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"herdr":true}');
+  const env = { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() };
+  const { main } = await import(COMMAND_URL);
+  const run = async (cause) => {
+    const printed = [];
+    const loadCapLock = async () => ({ lockMachineCap: async () => { throw cause; } });
+    const code = await main(['machine', 'cap=7'], { root, env, print: (line) => printed.push(line), printError: (line) => printed.push(line), loadCapLock });
+    return { code, printed };
+  };
+  const flushed = await run(Object.assign(new Error('the folder could not be flushed to disk (EIO)'), { saved: true }));
+  assert.equal(flushed.code, 1);
+  assert.deepEqual(flushed.printed, ['The cap is saved and applies at once, but the folder could not be flushed to disk (EIO), so a crash may undo it.']);
+  const refused = await run(new Error('the lead file could not be written (EACCES)'));
+  assert.equal(refused.code, 1);
+  assert.deepEqual(refused.printed, ['the lead file could not be written (EACCES)']);
+});
+
+// new behaviour
 test('settings: in a repository with Herdr off the cap command refuses before touching the lead file, and with Herdr\'s files missing it says to install them', () => {
   const scratch = folder();
   const root = join(scratch, 'repo');
