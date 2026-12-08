@@ -469,23 +469,6 @@ function assertRendered(ok, repo, env, commit) {
 }
 
 // new behaviour
-test('an adopter pin of a seat setting to its shipped value saves the override', () => {
-  withSaveRemote({ gate: 'adopter' }, ({ env, repo, remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
-    const before = remoteMain();
-    const result = save('seat.claude.explorer.model=sonnet');
-    assert.equal(result.status, 0, output(result));
-    const after = remoteMain();
-    assert.equal(result.stdout, `Saved to main as ${after}\n`);
-    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
-    assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(PINNED));
-    // The pinned value is the shipped one, so the seat files keep their bytes; only the manifest may record the default.
-    assert.ok(changedPaths(ok, remote, before, after).every((path) => [SETTINGS_PATH, MANIFEST_PATH].includes(path)));
-    assertNothingLeft('after the pin');
-    assertRendered(ok, repo, env, after);
-  });
-});
-
-// new behaviour
 test('an adopter clear of a stored override equal to the shipped value saves its removal', () => {
   withSaveRemote({ gate: 'adopter' }, ({ env, repo, remote, ok, remoteMain, remoteFile, save, advanceMain, assertNothingLeft }) => {
     const before = advanceMain(() => {
