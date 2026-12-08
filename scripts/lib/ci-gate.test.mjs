@@ -1082,11 +1082,12 @@ function confirmLanes(env) {
 }
 
 test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach says Windows was not reached', () => {
-  const reached = confirmLanes(gateRow());
+  const pullRequest = { EVENT: 'pull_request' };
+  const reached = confirmLanes(gateRow(pullRequest));
   assert.equal(reached.status, 0, 'the gate must admit a reached Windows job that succeeded');
   assert.doesNotMatch(reached.stdout, /::notice::/);
   const windowsPair = (result) => ({ INSTALLED_WINDOWS_SHARD_1: result, INSTALLED_WINDOWS_SHARD_2: result });
-  const skipped = confirmLanes(gateRow({ ...windowsPair('skipped'), WINDOWS_REACHED: 'false' }));
+  const skipped = confirmLanes(gateRow({ ...pullRequest, ...windowsPair('skipped'), WINDOWS_REACHED: 'false' }));
   assert.equal(skipped.status, 0, 'the gate must admit a skipped Windows pair that was not reached');
   assert.ok(
     skipped.stdout.split('\n').includes('::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows.'),
@@ -1102,13 +1103,16 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
     ['skipped', ''],
     ['skipped', 'other'],
   ]) {
-    const refused = confirmLanes(gateRow({ ...windowsPair(result), WINDOWS_REACHED: windowsReached }));
+    const refused = confirmLanes(gateRow({ ...pullRequest, ...windowsPair(result), WINDOWS_REACHED: windowsReached }));
     assert.notEqual(refused.status, 0, `the gate must refuse both Windows shards=${JSON.stringify(result)} with reached=${JSON.stringify(windowsReached)}`);
     assert.doesNotMatch(refused.stdout, /::notice::/);
   }
+  const mergeGroup = confirmLanes(gateRow({ EVENT: 'merge_group', ...windowsPair('skipped'), WINDOWS_REACHED: 'false' }));
+  assert.notEqual(mergeGroup.status, 0, 'the gate must refuse a skipped Windows pair on a merge group');
+  assert.doesNotMatch(mergeGroup.stdout, /::notice::/);
   for (const lane of GATE_LANES.filter((name) => !name.startsWith('INSTALLED_WINDOWS_'))) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-      const row = gateRow({ [lane]: result, ...windowsPair('skipped'), WINDOWS_REACHED: 'false' });
+      const row = gateRow({ ...pullRequest, [lane]: result, ...windowsPair('skipped'), WINDOWS_REACHED: 'false' });
       assert.notEqual(confirmLanes(row).status, 0, `the gate must refuse ${lane}=${result ?? 'missing'} with a skipped Windows pair`);
     }
   }
@@ -1451,7 +1455,7 @@ test('ANTI-REGRESSION: merge-group classification uses the exact checked-out syn
   };
   const docsOnly = classifyCheckout(fixture, groupEnv);
   assert.equal(docsOnly.status, 0, docsOnly.stderr);
-  assert.equal(docsOnly.written, 'hooks=false\nwindows=false\nsite=false\n', 'the group base ref must classify as main');
+  assert.equal(docsOnly.written, 'hooks=false\nwindows=true\nsite=false\n', 'the group base ref must classify as main, and a merge group keeps Windows on');
 
   fixture.git('merge', '--no-ff', '--quiet', '-m', 'second merge group', nextHead);
   const secondGroup = fixture.git('rev-parse', 'HEAD');

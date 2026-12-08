@@ -1,6 +1,7 @@
 # The required `test` check covers ready pull requests and synthetic merge groups. Both check the
 # proposed merge result so the required check catches failures introduced by combining changes.
-# Windows is skipped when the base is main and every changed path is on the `reach` skip list.
+# Windows is skipped only on a pull request whose base is main and whose every changed path is on
+# the `reach` skip list; a merge group always runs Windows.
 #
 # A draft runs only the two-second gate job under its control name (see `test` below), so
 # marking the pull request ready (or pushing to a ready pull request) is what starts the suite;
@@ -113,8 +114,9 @@ jobs:
           grep -qvE '^(README\.md$|GLOSSARY\.md$|docs/(CODING-STANDARDS|DESIGN-SYSTEM|EXTRACTION-RECORD|HTML-RENDERING|INSTALL|ISSUE-TRACKER|LOCAL-CI|README|RELEASE-NOTES-TEMPLATE|TESTING-STRATEGY)\.md$|\.agents/REPOSITORY\.md$|\.github/ci-runner/macos/(lifecycle\.sh|provision\.sh|run-macos\.sh|com\.fabraik\.ci-macos\.plist)$|\.github/ci-runner/run-linux\.sh$|\.github/ci-runner/fabraik-ci-linux\.service$)' <<<"$changed" || status=$?
           # 1 means every path matched; 0, or a grep error, keeps Windows on. A base other than main also
           # keeps it on, because changing a pull request's base starts no new run: a skip decided against
-          # another base would otherwise carry over to main.
-          if [ "$status" -eq 1 ] && [ "$BASE_REF" = "main" ]; then windows=false; fi
+          # another base would otherwise carry over to main. A merge group always runs Windows, so only a
+          # pull request may skip it.
+          if [ "$status" -eq 1 ] && [ "$BASE_REF" = "main" ] && [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then windows=false; fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "windows=$windows"
           # Against the merge result quality checks, through pathspecs so no quoted path display can hide a site file.
@@ -369,9 +371,10 @@ jobs:
 
   # Branch protection requires the stable `test` check. It passes only when reach, both quality
   # shards and both Linux and both macOS installed shards succeeded, and the two Windows shards
-  # either both succeeded with `reach` saying Windows was reached or were both skipped with `reach`
-  # saying it was not. Windows shard 2/2's hook step runs exactly when `reach` says the change can
-  # touch the hooks, so a failing hook suite fails that shard. GitHub reports
+  # either both succeeded with `reach` saying Windows was reached or, on a pull request only, were
+  # both skipped with `reach` saying it was not; a merge group always requires Windows. Windows
+  # shard 2/2's hook step runs exactly when `reach` says the change can touch the hooks, so a
+  # failing hook suite fails that shard. GitHub reports
   # a SKIPPED required job as success, so this job never skips: on a draft it runs under the name
   # `ci-control-no-test`, emitting no check named `test` at all, and `always()` keeps a
   # cancelled or failed dependency from turning into a skip.
@@ -398,7 +401,8 @@ jobs:
           INSTALLED_WINDOWS_SHARD_1: ${{ needs.installed_windows_shard_1.result }}
           INSTALLED_WINDOWS_SHARD_2: ${{ needs.installed_windows_shard_2.result }}
           WINDOWS_REACHED: ${{ needs.reach.outputs.windows }}
+          EVENT: ${{ github.event_name }}
         run: |
           echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED"
-          if [[ "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
-          [[ "$REACH" == "success" && "$QUALITY_SHARD_1" == "success" && "$QUALITY_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_1" == "success" && "$INSTALLED_LINUX_SHARD_2" == "success" && "$INSTALLED_MACOS_SHARD_1" == "success" && "$INSTALLED_MACOS_SHARD_2" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS_SHARD_1" == "success" && "$INSTALLED_WINDOWS_SHARD_2" == "success" ) || ( "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ) ) ]]
+          if [[ "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
+          [[ "$REACH" == "success" && "$QUALITY_SHARD_1" == "success" && "$QUALITY_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_1" == "success" && "$INSTALLED_LINUX_SHARD_2" == "success" && "$INSTALLED_MACOS_SHARD_1" == "success" && "$INSTALLED_MACOS_SHARD_2" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS_SHARD_1" == "success" && "$INSTALLED_WINDOWS_SHARD_2" == "success" ) || ( "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ) ) ]]
