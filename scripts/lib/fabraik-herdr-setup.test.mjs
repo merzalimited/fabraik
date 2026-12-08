@@ -1093,7 +1093,7 @@ const writeExport = (args, bytes, done = EXPORT_DONE) => {
 const UNREADABLE_EXPORTS = /** @type {[string, Buffer, RegExp][]} */ ([
   ['empty', Buffer.alloc(0), /did not write UTF-16/],
   ['blank lines', exportBytes(['', '']), /did not list the key/],
-  ['garbled', exportFile('Ph\u00f6nix \ufffd\ufffd REG_SZ '), /wrote a line herdr-setup does not read/],
+  ['garbled', exportFile('Ph\u00f6nix \ufffd\ufffd REG_SZ '), /wrote a line herdr-setup does not read: line 4\b/],
 ]);
 const WINDOWS_STEPS = ['core', 'panel', 'coordinator', 'notifications', 'restart'];
 const WINDOWS_LINES = ['core: done', 'panel: done', 'coordinator: done', 'notifications: off (notifications run on Linux only)', 'restart: done'];
@@ -1654,7 +1654,7 @@ test('new behaviour: herdr-setup on Windows refuses before any change where the 
   const before = snapshot(f.record);
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /wrote a line herdr-setup does not read/);
+  assert.match(result.output, /wrote a line herdr-setup does not read: line 4\b/);
   assert.deepEqual(win.adds, []);
   assertUnchanged(f, before);
   assert.equal(opensOf(f).length, 0);
@@ -1966,24 +1966,36 @@ test('new behaviour: herdr-check on Windows is not hidden by a dword, a multi-li
 
 test('new behaviour: herdr-check on Windows reports restart unavailable naming the cause, exiting 4, for an unreadable line, an export without the key heading, an export not in UTF-16LE and a failed export', async (t) => {
   const utf8 = Buffer.from(['Windows Registry Editor Version 5.00', '', RUN_HEADING, ''].join('\r\n'), 'utf8');
-  const unread = /wrote a line herdr-setup does not read: /;
-  const literal = (text) => new RegExp(`${unread.source}\\s*${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
   const truncated = (name, data) => exportString(name, data).slice(0, -1);
+  /** The refusal of the line `bad` among the export's `values`, which start at line 4 after the version line, a blank line and the key heading. */
+  const unreadAt = (values, bad) => {
+    assert.ok(values.includes(bad), bad);
+    return new RegExp(`^reg export wrote a line herdr-setup does not read: line ${4 + values.indexOf(bad)}$`);
+  };
+  /** @type {[string, (own: { name: string, data: string }) => string[], (own: { name: string, data: string }) => string][]} */
+  const unreadable = [
+    ['unreadable line', () => ['this is not a value'], () => 'this is not a value'],
+    ['own value truncated before its closing quote', ({ name, data }) => [truncated(name, data)], ({ name, data }) => truncated(name, data)],
+    ['own value of no type', ({ name }) => [`"${name}"=corrupt`], ({ name }) => `"${name}"=corrupt`],
+    ['string value broken over two lines', ({ name, data }) => ['"Other"="line1', '[note]"', exportString(name, data)], () => '"Other"="line1'],
+    ['hex(2) value continued by a line that is not hex bytes', ({ name, data }) => ['"Long"=hex(2):61,00,\\', '  not,hex', exportString(name, data)], () => '  not,hex'],
+    ['dword with 4 digits beside the own value', ({ name, data }) => [exportString(name, data), '"Other"=dword:0001'], () => '"Other"=dword:0001'],
+    ['hex byte of one digit beside the own value', ({ name, data }) => [exportString(name, data), '"Other"=hex:0,01'], () => '"Other"=hex:0,01'],
+    ['unrelated value written with single backslashes', ({ name, data }) => [exportString(name, data), '"Other"="C:\\Users\\tool.exe"'], () => '"Other"="C:\\Users\\tool.exe"'],
+    ['own value written with single backslashes', ({ name, data }) => [singly(name, data)], ({ name, data }) => singly(name, data)],
+    ['unrelated truncated value holding a credential', ({ name, data }) => [exportString(name, data), truncated('Other', 'C:\\tool.exe --token=SECRET-DUMMY-1234')], () => truncated('Other', 'C:\\tool.exe --token=SECRET-DUMMY-1234')],
+  ];
+  /** The own value with its quotes escaped as the export does and the backslashes of the shim path left single. */
+  const singly = (name, data) => `"${name}"="\\"${data.slice(1, -1).replaceAll('/', '\\')}\\""`;
   const noHeading = exportBytes(['Windows Registry Editor Version 5.00', '', '[HKEY_CURRENT_USER\\Software\\Other]', '']);
   /** A file whose last line is `line`, with nothing after it, not even a line break. */
   const endingWith = (line) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(['Windows Registry Editor Version 5.00', '', RUN_HEADING, line].join('\r\n'), 'utf16le')]);
   for (const [label, answer, cause] of /** @type {[string, (file: string, own: { name: string, data: string }) => { status: number, stdout: string, stderr: string }, RegExp | ((own: { name: string, data: string }) => RegExp)][]} */ ([
-    ['unreadable line', (file) => exportTo(file, exportFile('this is not a value')), /wrote a line herdr-setup does not read: this is not a value/],
+    ...unreadable.map(([name, values, bad]) => [name, (file, own) => exportTo(file, exportFile(...values(own))), (own) => unreadAt(values(own), bad(own))]),
     ['no key heading', (file) => exportTo(file, noHeading), /did not list the key/],
     ['not UTF-16LE', (file) => exportTo(file, utf8), /did not write UTF-16/],
     ['failed export', () => EXPORT_DENIED, /ERROR: Access is denied\./],
-    ['own value truncated before its closing quote', (file, { name, data }) => exportTo(file, exportFile(truncated(name, data))), (own) => literal(truncated(own.name, own.data))],
-    ['own value of no type', (file, { name }) => exportTo(file, exportFile(`"${name}"=corrupt`)), (own) => literal(`"${own.name}"=corrupt`)],
-    ['string value broken over two lines', (file, { name, data }) => exportTo(file, exportFile('"Other"="line1', '[note]"', exportString(name, data))), literal('"Other"="line1')],
-    ['hex(2) value continued by a line that is not hex bytes', (file, { name, data }) => exportTo(file, exportFile('"Long"=hex(2):61,00,\\', '  not,hex', exportString(name, data))), literal('not,hex')],
-    ['hex value ending in a backslash as the last line of the file', (file) => exportTo(file, endingWith('"Tail"=hex:61,00,\\')), literal('"Tail"=hex:61,00,\\')],
-    ['dword with 4 digits beside the own value', (file, { name, data }) => exportTo(file, exportFile(exportString(name, data), '"Other"=dword:0001')), literal('"Other"=dword:0001')],
-    ['hex byte of one digit beside the own value', (file, { name, data }) => exportTo(file, exportFile(exportString(name, data), '"Other"=hex:0,01')), literal('"Other"=hex:0,01')],
+    ['hex value ending in a backslash as the last line of the file', (file) => exportTo(file, endingWith('"Tail"=hex:61,00,\\')), /^reg export wrote a line herdr-setup does not read: line 4$/],
   ])) {
     const m = windows(t);
     const own = { name: valueName(m.f.repository), data: runData(shimOf(m.f.home, m.f.repository)) };
@@ -1992,7 +2004,18 @@ test('new behaviour: herdr-check on Windows reports restart unavailable naming t
     assert.equal(status, 4, `${label}: ${lines.join('\n')}`);
     assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4), label);
     assert.match(causeOf(lines[4], 'restart', 'unavailable', NOT_ANSWERING_REG), typeof cause === 'function' ? cause(own) : cause, label);
+    assert.ok(!lines.join('\n').includes('SECRET-DUMMY-1234'), `${label}: ${lines.join('\n')}`);
   }
+});
+
+test('new behaviour: herdr-check on Windows reads a Run key export whose values hold U+2028 and U+2029', async (t) => {
+  const m = windows(t);
+  const line = exportString('Other', 'a\u2028b\u2029c');
+  assert.ok(line.includes('\u2028') && line.includes('\u2029'), line);
+  m.win.export = (file) => exportTo(file, exportFile(line, exportString(valueName(m.f.repository), runData(shimOf(m.f.home, m.f.repository)))));
+  const { status, lines } = await windowsCheck(m);
+  assert.deepEqual(lines, WINDOWS_LINES);
+  assert.equal(status, 0);
 });
 
 test('new behaviour: herdr-check on Windows leaves no fabraik-run-key temporary folder behind after a successful read or a failed parse', async (t) => {
