@@ -139,6 +139,12 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     const named = originRemote((args) => ok(cwd, args, 'origin remote is unreadable'));
     let resolved = named;
     if (isLocalPath(named)) {
+      // git expands a leading ~ itself, and Windows reads a path rooted without a drive or server from the current
+      // drive, where the worktree's can differ from the checkout's. A single leading backslash is refused on every
+      // platform, so one rule holds everywhere.
+      if (/^~|^\\(?!\\)/.test(named) || (process.platform === 'win32' && /^\/(?!\/)/.test(named))) {
+        throw new Error('origin\'s local path must be a full path or relative to the checkout');
+      }
       if (!isAbsolute(named)) resolved = `${root}${sep}${named}`;
     } else if (carriesCredentials(named)) throw new Error('origin\'s URL carries credentials; remove them from it and use a credential helper');
     // The fetch and the push name the URL itself, which git rewrites again: the fetch by `insteadOf`, the push by a
