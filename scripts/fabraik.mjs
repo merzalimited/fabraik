@@ -37,6 +37,7 @@ import { runDocs } from './lib/fabraik-docs.mjs';
 import { runMove } from './lib/fabraik-move.mjs';
 import { runHerdr } from './lib/fabraik-herdr.mjs';
 import { askAtTerminal, confirmAtTerminal, parseAnswers, validateBoard } from './lib/init-answers.mjs';
+import { installedTools } from './lib/init-paths.mjs';
 import { checkContained, isRecord, kindOf, refusal } from './lib/runtimes.mjs';
 import { MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './lib/fabraik-release.mjs';
@@ -85,7 +86,7 @@ function readAnswersText(path) {
 }
 
 function readAnswersFile(path) {
-  return parseAnswers(readAnswersText(path), path);
+  return parseAnswers(readAnswersText(path), path, installedTools(process.env));
 }
 
 // The board a move-cards run is answered with: a file of one `board` object that names no tracker, because the command
