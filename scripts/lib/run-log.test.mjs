@@ -1740,6 +1740,24 @@ function exactFixture(t) {
     '',
   ].join('\n'));
   writeFileSync(join(dir, 'b.test.mjs'), "import { test } from 'node:test';\ntest('twice', () => {});\n");
+  writeFileSync(join(dir, 'c.test.mjs'), [
+    "import { test } from 'node:test';",
+    "test('parent', async (t) => {",
+    "  await t.test('child one', () => {});",
+    "  await t.test('child two', () => {});",
+    '});',
+    '',
+  ].join('\n'));
+  writeFileSync(join(dir, 'helper.mjs'), "import { test } from 'node:test';\nexport const register = () => test('from helper', () => {});\n");
+  writeFileSync(join(dir, 'd.test.mjs'), [
+    "import { describe } from 'node:test';",
+    "import { register } from './helper.mjs';",
+    "describe('suite D', () => { register(); });",
+    '',
+  ].join('\n'));
+  for (const name of ['e.test.mjs', 'f.test.mjs']) {
+    writeFileSync(join(dir, name), "import { register } from './helper.mjs';\nregister();\n");
+  }
   // The outer runner marks its test processes with NODE_TEST_CONTEXT; the run under test must be a plain one.
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...TEST_ENV };
@@ -1788,6 +1806,50 @@ test('run-log --exact-test refuses a command whose tests it cannot count', (t) =
     assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
     assert.deepEqual(started(fake.calls), [], `${name} must start no command`);
     assert.equal(existsSync(join(dir, '.claude')), false, `${name} must write no receipt`);
+  }
+});
+
+test('run-log --exact-test covers the subtests a named test runs', (t) => {
+  const exactRun = exactFixture(t);
+  const r = exactRun(['parent'], ['c.test.mjs']);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.equal(r.exit, 'exit 0', r.receipt);
+  assert.deepEqual(testsField(r.receipt).value, { pass: 3, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 2, notPassed: [] }, r.receipt);
+});
+
+test('run-log --exact-test reads tests an imported module registers', (t) => {
+  const exactRun = exactFixture(t);
+  const found = exactRun(['suite D from helper'], ['d.test.mjs']);
+  assert.equal(found.status, 0, `${found.stdout}${found.stderr}`);
+  assert.equal(found.exit, 'exit 0', found.receipt);
+  const twice = exactRun(['from helper'], ['e.test.mjs', 'f.test.mjs']);
+  assert.equal(twice.status, 1, `${twice.stdout}${twice.stderr}`);
+  assert.equal(twice.exit, 'exit 1', twice.receipt);
+  const failure = twice.stderr.split('\n').find((line) => line.startsWith('run-log: exact test selection failed:'));
+  assert.ok(failure?.includes('e.test.mjs') && failure.includes('f.test.mjs'), twice.stderr);
+  assert.doesNotMatch(twice.stderr, /test outcomes unread/);
+});
+
+test('run-log --exact-test fails loud when two titles name the same test', (t) => {
+  const exactRun = exactFixture(t);
+  const r = exactRun(['inner', 'suite A inner'], ['a.test.mjs']);
+  assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+  assert.equal(r.exit, 'exit 1', r.receipt);
+  const failure = r.stderr.split('\n').find((line) => line.startsWith('run-log: exact test selection failed:'));
+  assert.ok(failure?.includes('"inner"') && failure.includes('"suite A inner"'), r.stderr);
+});
+
+test('run-log --exact-test refuses an option it would read as a label word', (t) => {
+  for (const args of [
+    ['--exact-test=twice', 'exact', '--', 'node', '--test', 'a.test.mjs'],
+    ['exact', '--exact-test', 'twice', '--', 'node', '--test', 'a.test.mjs'],
+  ]) {
+    const dir = freshDir(t, 'run-log-exact-');
+    const fake = fakeSpawn();
+    const r = runMain(dir, args, { spawnSync: fake.spawnSync });
+    assert.equal(r.exitCode, 2, `${args.join(' ')}: ${r.stderr}`);
+    assert.deepEqual(started(fake.calls), [], `${args.join(' ')} must start no command`);
+    assert.equal(existsSync(join(dir, '.claude')), false, `${args.join(' ')} must write no receipt`);
   }
 });
 
