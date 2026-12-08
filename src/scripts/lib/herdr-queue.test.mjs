@@ -3236,10 +3236,10 @@ function needsCardAt(tree, address) {
 }
 
 // new behaviour: each kind's bar and pill take the locked role and label of the plan's Kinds table (card 111's mapping:
-// Awaiting your yes green `done`, Permission amber `working`, Plan and Question purple `ansi5`, Blocked red `blocked`).
+// Awaiting your yes green `ansi2` (Herdr's `done` is blue in every theme), Permission amber `working`, Plan and Question purple `ansi5`, Blocked red `blocked`).
 test("each inbox ask draws its kind's role on its bar and pill", async () => {
   const kinds = [
-    { why: 'a deliver ask', ask: waitingMenu(1), label: 'Awaiting your yes', role: 'done' },
+    { why: 'a deliver ask', ask: waitingMenu(1), label: 'Awaiting your yes', role: 'ansi2' },
     { why: 'a permission ask', ask: waitingMenu(1, { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }), label: 'Permission', role: 'working' },
     { why: 'a plan ask', ask: waitingMenu(1, { kind: 'plan', questions: undefined, toolName: 'ExitPlanMode', plan: '# The plan' }), label: 'Plan', role: 'ansi5' },
     { why: 'any other question', ask: waitingMenu(1, { questions: [COLOUR_QUESTION] }), label: 'Question', role: 'ansi5' },
@@ -3262,6 +3262,57 @@ test("each inbox ask draws its kind's role on its bar and pill", async () => {
     assert.ok(dot, `${why}: the pill leads with its dot`);
     assert.equal(called(dot, 'bg').at(-1)?.[0], role, `${why}: the dot is ${role}`);
   }
+});
+
+// new behaviour: a Handled row's check is green, as the Awaiting your yes bar is, in `ansi2` and not Herdr's blue `done`.
+test("a Handled row's check icon is drawn in ansi2", async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  const checks = nodesOf(host.render(), 'svg').filter((icon) => icon.path === 'mods/workspace-chrome/check.svg');
+  assert.equal(checks.length, 1, 'the Handled row draws one check');
+  assert.equal(called(checks[0], 'text_color').at(-1)?.[0], 'ansi2', "the check is the theme's ansi2");
+});
+
+// new behaviour: the Inbox list sits on `canvas`, under the raised cards. A test-order gap: it passed before this test.
+test('the Inbox list has its background on canvas', async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)] });
+  const list = nodeWithId(host.render(), 'fabraik-queue-list');
+  assert.ok(list, 'the Inbox list is drawn');
+  assert.equal(called(list, 'bg').at(-1)?.[0], 'canvas', 'the list is on canvas');
+});
+
+// new behaviour: a Needs you card sets its own text size of 12.5, which its outlined answers, answer box and problem line and
+// a compact card's outlined Open inherit; the solid main answer keeps its own 13 (prototype: .btn-sec 12, .input-box 12.5,
+// .btn-solid 12.5; the plan picks one card size of 12.5).
+test('a Needs you card sets text size 12.5 that its outlined answers, answer box and problem line inherit', async () => {
+  // The size `node` is drawn at: the innermost text_size set from the node up to the card.
+  const inheritedSize = (card, node) => {
+    const parents = new Map(walk(card));
+    for (let up = node; up; up = parents.get(up)) {
+      const set = called(up, 'text_size').at(-1);
+      if (set) return set[0];
+    }
+    return undefined;
+  };
+  const permission = waitingMenu(1, { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const question = waitingMenu(2, { card: '7', questions: [COLOUR_QUESTION] });
+  const host = await inboxScene({
+    agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('t3', 'blocked', 3)],
+    printed: () => ({ items: [permission, question], problems: [] }),
+  });
+  const [box] = nodesOf(host.render(), 'input');
+  host.type(box, 'x'.repeat(501));
+  host.emit(box, 'submit');
+  const tree = host.render();
+  const permissionCard = needsCardAt(tree, 't1');
+  assert.equal(inheritedSize(permissionCard, buttonOf(permissionCard, permission.key, 'Deny')), 12.5, 'the outlined Deny is 12.5');
+  assert.equal(inheritedSize(permissionCard, buttonOf(permissionCard, permission.key, 'Allow once')), 13, 'the solid main answer keeps its 13');
+  const questionCard = needsCardAt(tree, 't2');
+  assert.equal(inheritedSize(questionCard, nodesOf(questionCard, 'input')[0]), 12.5, 'the answer box is 12.5');
+  assert.equal(sizeOf(questionCard, 'Send answer failed: the answer is 501 characters, over the 500 limit'), 12.5, 'the problem line is 12.5');
+  const compact = needsCardAt(tree, 't3');
+  assert.equal(inheritedSize(compact, nodeWithId(compact, 'fabraik-queue-go-t3')), 12.5, "a compact card's outlined Open is 12.5");
 });
 
 // new behaviour: the anchors take Herdr's mono setting where it is a name, else JetBrains Mono, as mods/changes/main.js does.
