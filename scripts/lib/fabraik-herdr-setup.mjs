@@ -11,8 +11,8 @@
 // the machine.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -388,17 +388,47 @@ function readIfPresent(path) {
 
 const regExe = (env) => win32.join(env.SystemRoot, 'System32', 'reg.exe');
 
-// The data of the per-user Run value `name`, null where it is absent; throws where reg.exe does not say. The whole key is
-// read, since reg.exe words a missing value in the display language but lists the values of a key the same way in all;
-// a listing without the key's own heading line, as reg.exe prints it, is no listing of the key.
+// The data of the per-user Run value `name`, null where it is absent; throws where reg.exe does not say. The key is read
+// from reg.exe's UTF-16 export, which is independent of the console's code page and writes names and data exactly as
+// stored. The whole key is read, so a missing value reads the same in any display language. One known limit: a string
+// value whose data holds a line break is refused as unreadable.
 function runValueData(machine, env, name) {
-  const query = machine.run(regExe(env), ['query', RUN_KEY], { env });
-  if (query.status !== 0) throw new Error(query.stderr?.trim() || query.error?.message || `reg query exited ${query.status}`);
-  const lines = (query.stdout ?? '').split(/\r?\n/);
-  if (!lines.includes(RUN_KEY_HEADING)) throw new Error('reg query did not list the key');
-  const prefix = `    ${name}    REG_SZ    `;
-  const line = lines.find((text) => text.startsWith(prefix));
-  return line === undefined ? null : line.slice(prefix.length);
+  const folder = mkdtempSync(join(tmpdir(), 'fabraik-run-key-'));
+  try {
+    const file = join(folder, 'run.reg');
+    const exported = machine.run(regExe(env), ['export', RUN_KEY, file, '/y'], { env });
+    if (exported.status !== 0) throw new Error(exported.stderr?.trim() || exported.error?.message || `reg export exited ${exported.status}`);
+    const bytes = readFileSync(file);
+    if (bytes[0] !== 0xff || bytes[1] !== 0xfe) throw new Error('reg export did not write UTF-16');
+    return stringValue(bytes.subarray(2).toString('utf16le'), name);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// The string value `name` in the Run key's section of a reg.exe export, null where absent. A value of another type, its
+// continued lines included, and the default value never match.
+function stringValue(text, name) {
+  const unescape = (quoted) => quoted.replace(/\\(["\\])/g, '$1');
+  const lines = text.split(/\r?\n/);
+  let index = lines.indexOf(`[${RUN_KEY_HEADING}]`);
+  if (index === -1) throw new Error('reg export did not list the key');
+  let found = null;
+  for (index += 1; index < lines.length && !lines[index].startsWith('['); index += 1) {
+    const line = lines[index];
+    if (line === '') continue;
+    const value = /^(?:"((?:[^"\\]|\\.)*)"|@)=(.*)$/.exec(line);
+    if (value === null) throw new Error(`reg export wrote a line herdr-setup does not read: ${line}`);
+    const [, key, data] = value;
+    const string = /^"((?:[^"\\]|\\.)*)"$/.exec(data);
+    if (key !== undefined && string !== null) {
+      if (unescape(key) === name) found = unescape(string[1]);
+    } else {
+      let last = line;
+      while (last.endsWith('\\') && index + 1 < lines.length) last = lines[++index];
+    }
+  }
+  return found;
 }
 
 // The names of the Run values still present for the coordinated projects of the Home at `home` whose folder exists on
