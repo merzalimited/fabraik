@@ -5,8 +5,8 @@
 // usage, a dirty tree, owed or invalid pre-review evidence, an unsafe or existing attempt path or a malformed
 // seat/settings file, with nothing launched.
 //
-// Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none>`'s report and refuses while
-// the evidence is owed.
+// Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none> --pending <text>`'s report
+// and refuses while the evidence is owed.
 //
 // --claude-fallback runs the primary `reviewer` on Antigravity Claude (`agy`) when Claude Code is unavailable on a
 // Codex-built job. It needs --writer codex, --seats primary and fetched main settings that name both runtimes,
@@ -1407,7 +1407,7 @@ export async function main(args = process.argv.slice(2), {
       throw new UsageError('the tree is dirty: commit or discard uncommitted changes before a review');
     }
     const preReview = spawnSync(process.execPath, [fileURLToPath(new URL('../job-evidence.mjs', import.meta.url)), '--pre-review',
-      '--evidence', options.evidence === 'none' ? 'none' : resolve(cwd, options.evidence)], { cwd, encoding: 'utf8' });
+      '--evidence', options.evidence === 'none' ? 'none' : resolve(cwd, options.evidence), '--pending', options.pending], { cwd, encoding: 'utf8' });
     if (preReview.stdout) output.log(preReview.stdout.trimEnd());
     if (preReview.error || preReview.status !== 0) {
       throw new UsageError(preReview.error ? messageOf(preReview.error) : preReview.stderr.trimEnd() || 'pre-review evidence is owed');

@@ -8,6 +8,8 @@
 //
 // `--pre-review --evidence <file|none>` instead checks a job's declared test labels and mutation triplets
 // (pass, red and restored run-log lines) against the worklog before any reviewer starts, one line per owed field.
+// It also derives the convergence checks the branch's changed paths owe from the `json title="Convergence paths"`
+// block in docs/TESTING-STRATEGY.md; a check whose backticked command `--pending` names is deferred, not owed.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -39,7 +41,7 @@ export const CODEX_NATIVE_CAVEAT =
   'is still the coordinator\'s step.';
 
 export const JOB_EVIDENCE_USAGE =
-  'usage: node scripts/job-evidence.mjs --pre-review --evidence <file|none> [--worklog <file>]\n' +
+  'usage: node scripts/job-evidence.mjs --pre-review --evidence <file|none> [--pending <text>] [--worklog <file>]\n' +
   '       node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
   "                                     (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]\n" +
   "                                     [--publish-receipt <line> ...] [--release-check '<JSON>']\n" +
@@ -1420,17 +1422,110 @@ function mutationProblems(test, pass, red, restored) {
   return { problems, unchecked: patterns.length === 0 };
 }
 
+const CONVERGENCE_FENCE = '```json title="Convergence paths"';
+const MATCHER_KEYS = ['prefixes', 'suffixes', 'paths'];
+
+/** @typedef {{ prefixes?: string[], suffixes?: string[], paths?: string[] }} PathMatcher */
+
+/** @param {unknown} value @param {string} field @returns {PathMatcher} */
+function readMatcher(value, field) {
+  if (!isRecord(value)) throw new Error(`convergence block: ${field} must be "always" or an object of path lists`);
+  for (const [key, list] of Object.entries(value)) {
+    if (!MATCHER_KEYS.includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
+    if (!Array.isArray(list) || !list.every((item) => typeof item === 'string' && item !== '')) {
+      throw new Error(`convergence block: ${field}.${key} must be an array of non-empty strings`);
+    }
+  }
+  return value;
+}
+
+/** @param {PathMatcher} matcher @param {string} path */
+const matchesPath = ({ prefixes = [], suffixes = [], paths = [] }, path) =>
+  prefixes.some((prefix) => path.startsWith(prefix)) || suffixes.some((suffix) => path.endsWith(suffix)) || paths.includes(path);
+
+/**
+ * The convergence checks a change owes, from the testing strategy's `json title="Convergence paths"` block: a JSON
+ * array of `{ argv, owedWhen, notOwedWhen? }` entries. A path matching `owedWhen` owes the check; otherwise one matching
+ * `notOwedWhen` does not; otherwise, where `notOwedWhen` exists, it is `uncovered` and owes the check until investigated.
+ * `owedWhen: "always"` owes the check on every head. Checks keep block order and paths keep input order.
+ * @param {string} strategyText @param {string[]} changedPaths
+ * @returns {{ unavailable: string } | { checks: { argv: string[], owed: boolean, owedBy: string[], uncovered: string[] }[] }}
+ * @throws {Error} `convergence block: <problem>` for a malformed block or more than one block
+ */
+export function owedConvergenceChecks(strategyText, changedPaths) {
+  const lines = strategyText.split(/\r?\n/);
+  const starts = lines.flatMap((line, index) => (line === CONVERGENCE_FENCE ? [index] : []));
+  if (starts.length === 0) return { unavailable: `the testing strategy has no ${CONVERGENCE_FENCE.slice(3)} block` };
+  if (starts.length > 1) throw new Error(`convergence block: the testing strategy holds ${starts.length} blocks, not one`);
+  const end = lines.indexOf('```', starts[0] + 1);
+  if (end === -1) throw new Error('convergence block: the block has no closing fence');
+  /** @type {unknown} */
+  let entries;
+  try {
+    entries = JSON.parse(lines.slice(starts[0] + 1, end).join('\n'));
+  } catch (error) {
+    throw new Error(`convergence block: invalid JSON (${messageOf(error)})`);
+  }
+  if (!Array.isArray(entries) || entries.length === 0) throw new Error('convergence block: the block must be a non-empty JSON array of entries');
+  const seen = new Set();
+  return {
+    checks: entries.map((entry, index) => {
+      const field = `entry ${index + 1}`;
+      if (!isRecord(entry)) throw new Error(`convergence block: ${field} must be an object`);
+      for (const key of Object.keys(entry)) {
+        if (!['argv', 'owedWhen', 'notOwedWhen'].includes(key)) throw new Error(`convergence block: ${field} has unknown key "${key}"`);
+      }
+      const { argv, owedWhen, notOwedWhen } = entry;
+      if (!Array.isArray(argv) || argv.length === 0 || !argv.every((arg) => typeof arg === 'string' && arg !== '')) {
+        throw new Error(`convergence block: ${field}.argv must be a non-empty array of non-empty strings`);
+      }
+      const key = JSON.stringify(argv);
+      if (seen.has(key)) throw new Error(`convergence block: ${field}.argv duplicates an earlier entry's (${formatCommand(argv)})`);
+      seen.add(key);
+      if (owedWhen === 'always') {
+        if (notOwedWhen !== undefined) throw new Error(`convergence block: ${field}.notOwedWhen cannot sit beside owedWhen "always"`);
+        return { argv, owed: true, owedBy: [], uncovered: [] };
+      }
+      const owes = readMatcher(owedWhen, `${field}.owedWhen`);
+      const excludes = notOwedWhen === undefined ? null : readMatcher(notOwedWhen, `${field}.notOwedWhen`);
+      const owedBy = changedPaths.filter((path) => matchesPath(owes, path));
+      const uncovered = excludes ? changedPaths.filter((path) => !matchesPath(owes, path) && !matchesPath(excludes, path)) : [];
+      return { argv, owed: owedBy.length > 0 || uncovered.length > 0, owedBy, uncovered };
+    }),
+  };
+}
+
+/**
+ * Reads `<root>/docs/TESTING-STRATEGY.md` and the paths the branch changed since its merge base, and derives the owed
+ * convergence checks; an absent strategy is `unavailable`, never "nothing owed".
+ * @param {string} root @param {string} base @param {NodeJS.ProcessEnv} env
+ */
+function readOwedConvergenceChecks(root, base, env) {
+  const strategyPath = join(root, 'docs', 'TESTING-STRATEGY.md');
+  let strategy;
+  try {
+    strategy = readFileSync(strategyPath, 'utf8');
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return { unavailable: 'docs/TESTING-STRATEGY.md is absent' };
+    throw new InputError(`testing strategy ${strategyPath} is unreadable (${messageOf(error)})`);
+  }
+  const changed = gitRun(root, env, ['diff', '-z', '--name-only', '--no-renames', base, 'HEAD']);
+  if (changed === null) throw new InputError(`unreadable changed paths between ${shortHead(base)} and HEAD`);
+  return owedConvergenceChecks(strategy, changed.split('\0').filter((path) => path !== ''));
+}
+
 /**
  * `--pre-review`: checks the declared test labels and mutation triplets against the worklog and reports each owed field.
- * @param {{ evidence: string, worklog: string | null }} request
+ * @param {{ evidence: string, pending: string, worklog: string | null }} request
  * @param {ReturnType<typeof readGitSnapshot>} before
  * @param {{ cwd: string, env: NodeJS.ProcessEnv, output: Pick<Console, 'log' | 'error'> }} context
  */
-function runPreReview({ evidence, worklog }, before, { cwd, env, output }) {
+function runPreReview({ evidence, pending, worklog }, before, { cwd, env, output }) {
   const declaration = readDeclaration(evidence, cwd);
   const base = gitRun(cwd, env, ['merge-base', 'origin/main', 'HEAD'])?.trim() ?? '';
   if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
-  const { parsedLog } = loadWorklog(before.root, before.branch, worklog, cwd);
+  const convergence = readOwedConvergenceChecks(before.root, base, env);
+  const { parsedLog, worklogAbsent } = loadWorklog(before.root, before.branch, worklog, cwd);
   const receiptAt = new Map(parsedLog.receipts.map((receipt) => [receipt.line, receipt]));
   const triplets = declaration.mutations.map((mutation, index) => {
     const [pass, red, restored] = MUTATION_RECEIPTS.map((name) => {
@@ -1464,6 +1559,39 @@ function runPreReview({ evidence, worklog }, before, { cwd, env, output }) {
       lines.push(`mutation "${mutation.test}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`);
     }
   }
+  const owedChecks = 'checks' in convergence ? convergence.checks.filter((check) => check.owed) : [];
+  const evaluation = evaluateChecks({
+    receipts: parsedLog.receipts,
+    state: before,
+    requiredChecks: owedChecks.map(({ argv }) => ({ argv })),
+    allowDirty: false,
+    worklogAbsent,
+    verifyCarry: (carry) => verifyGitCarry(before.root, env, carry),
+  });
+  if ('unavailable' in convergence) lines.push(`convergence checks: unavailable (${convergence.unavailable})`);
+  else {
+    for (const check of convergence.checks) {
+      const { argv, owedBy, uncovered } = check;
+      const command = formatCommand(argv);
+      if (!check.owed) {
+        lines.push(`\`${command}\`: not owed (no changed path owes it)`);
+        continue;
+      }
+      const result = evaluation.checks[owedChecks.indexOf(check)];
+      const cause = owedBy.length > 0
+        ? `changed path ${owedBy[0]}${owedBy.length > 1 ? ` and ${owedBy.length - 1} more` : ''}`
+        : uncovered.length > 0 ? 'uncovered changed paths' : 'every head';
+      if (result.status === 'reusable') lines.push(`\`${command}\`: reusable (${result.reason})`);
+      else if (pending.includes(`\`${command}\``)) lines.push(`\`${command}\`: pending (named in --pending; owed by ${cause})`);
+      else refuse(`\`${command}\``, `owed (${result.reason}; owed by ${cause})`);
+      for (const path of uncovered) lines.push(`uncovered path ${path} for \`${command}\`: owed until investigated`);
+    }
+  }
+  // A declared mutation's receipts are judged by its triplet fields above, never again as unresolved failures.
+  const declaredLines = new Set(triplets.flatMap(({ pass, red, restored }) => [pass.line, red.line, restored.line]));
+  for (const receipt of evaluation.otherFailed.filter(({ line }) => !declaredLines.has(line))) {
+    refuse(`unresolved failure (${receipt.label})`, `${receipt.outcome} for ${formatCommand(receipt.command)}`);
+  }
   lines.push(owed === 0 ? 'pre-review: ready' : `pre-review: owed (${owed})`);
   output.log(lines.join('\n'));
   return owed === 0 ? EXIT_OK : EXIT_OWED;
@@ -1479,6 +1607,7 @@ function parseCliArgs(args) {
       options: {
         'pre-review': { type: 'boolean', default: false },
         evidence: { type: 'string' },
+        pending: { type: 'string' },
         'checks-only': { type: 'boolean', default: false },
         render: { type: 'boolean', default: false },
         'render-evidence': { type: 'boolean', default: false },
@@ -1516,9 +1645,10 @@ function parseCliArgs(args) {
     });
     if (conflicts.length > 0) throw new InputError(`--pre-review cannot be combined with ${conflicts.map((name) => `--${name}`).join(', ')}`);
     if (values.evidence === undefined) throw new InputError('--pre-review requires --evidence <file|none>');
-    return { preReview: { evidence: values.evidence, worklog: values.worklog ?? null } };
+    return { preReview: { evidence: values.evidence, pending: values.pending ?? '', worklog: values.worklog ?? null } };
   }
   if (values.evidence !== undefined) throw new InputError(`--evidence requires --pre-review\n${JOB_EVIDENCE_USAGE}`);
+  if (values.pending !== undefined) throw new InputError(`--pending requires --pre-review\n${JOB_EVIDENCE_USAGE}`);
 
   const modes = [values['checks-only'], values.render, values['render-evidence']];
   if (modes.filter(Boolean).length > 1) {

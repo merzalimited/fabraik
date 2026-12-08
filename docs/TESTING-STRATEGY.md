@@ -239,6 +239,36 @@ rule under "8. Deliver" owns how a receipt is carried.
 | `npm run test:scripts` | Any path, and any new head even when no path changed: the suite reads the tracked tree as a whole and queries git about the repository itself |
 | `npm run lint:docs`, in a job that changes documentation | Any path: it resolves every cited path and link against the whole tracked tree |
 
+For `node scripts/job-evidence.mjs --pre-review`, the block below lists the paths that owe each check: a path matching `owedWhen` owes it, one matching only `notOwedWhen` does not, a path matching neither owes it until investigated wherever the entry lists `notOwedWhen`, and `"always"` owes it on every head.
+
+```json title="Convergence paths"
+[
+  {
+    "argv": ["npm", "run", "lint"],
+    "owedWhen": {
+      "prefixes": ["scripts/", ".claude/hooks/", ".codex/hooks/", "docs-site/", ".agents/herdr/", ".githooks/", "src/.githooks/", ".github/workflows/", "src/.github/workflows/"],
+      "suffixes": [".sh", ".ps1", ".psm1", ".psd1"],
+      "paths": [".github/actionlint.yaml", ".github/actionlint.yml", "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", "tsconfig.json", "package.json", "package-lock.json", ".npmrc"]
+    },
+    "notOwedWhen": {
+      "prefixes": [".codex/agents/", "src/", "docs/", ".github/", ".agents/"],
+      "suffixes": [".md"]
+    }
+  },
+  {
+    "argv": ["npm", "run", "test:scripts"],
+    "owedWhen": "always"
+  },
+  {
+    "argv": ["npm", "run", "lint:docs"],
+    "owedWhen": {
+      "prefixes": ["docs/", "docs-site/", ".codex/agents/", "src/.codex/agents/"],
+      "suffixes": [".md"]
+    }
+  }
+]
+```
+
 No path is ruled out for the script or documentation checks. `test:installed` constructs six fresh installations
 per platform: five sample installs, plus a separate Git-hook install with dependencies. It also upgrades four
 installations from synthetic predecessors, as [the install evidence](INSTALL-EVIDENCE.md#release-upgrades-from-real-tags)
