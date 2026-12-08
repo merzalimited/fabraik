@@ -229,8 +229,8 @@ export async function readSettingsState({
     const after = readSettingsHeader(text, SETTINGS_PATH);
 
     if (seatChange) {
-      if (stated === undefined) throw new Error(`${JSON.stringify(seat)} is not a ${JSON.stringify(runtime)} seat of the manifest`);
-      const { state, shared } = stated;
+      // The readers refuse an unknown seat before this point, so stated is defined here.
+      const { state, shared } = /** @type {NonNullable<typeof stated>} */ (stated);
       const values = proposedSeats.get(state.path) ?? {};
       const problems = overrideProblems(state.path, shared, substituteSeatSettings(state.path, shared, values).data);
       if (problems.length > 0) throw new Error(`${state.path}: ${problems.join('; ')}`);

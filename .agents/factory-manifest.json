@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "13050cb2f56152e1f2304c3b32b11879e872f93665451059a9794aea6a643274"
+      "sha256": "351e3eeb934198cd9735c8c1d90eab1ab006799493720e9b953ef7c388e64a44"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
