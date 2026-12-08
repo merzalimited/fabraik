@@ -1752,6 +1752,10 @@
       "sha256": "09eb3bf9af69e72cdcb1df1ba00c59b3b086c1e18faf42c5ed0fc005bf6e60f1"
     },
     {
+      "path": "scripts/lib/settings-state.test.mjs",
+      "sha256": "dad367f422fa7d630874e0a0be4d7febd4ec08bcef60ccad04c79643c63fba5b"
+    },
+    {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
       "sha256": "b57cd2ac0dd12babb05a3c19f12bdb1d6192640c834bb01d460607af14b67424"
     },
