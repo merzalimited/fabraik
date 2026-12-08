@@ -203,14 +203,7 @@ receives run in its installed suite instead, as described below. The `installed_
 retain fresh init and installation acceptance; full child suites run in the selected profiles and the separate real
 Git-hook observer. The [installation matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured
 platform coverage and proof limits; source-specific run diagnostics and receipts establish observed results.
-`LINUX_TEST_RUNNER` selects `reach`, `quality`, the Linux installed leg and final `test` directly; the Windows and macOS
-installed jobs each consume one validated selection, `WINDOWS_TEST_RUNNER` and `MACOS_TEST_RUNNER`. The [route selection
-contract](LOCAL-CI.md#select-a-route) owns accepted values, Linux case handling, the case-sensitive Windows and macOS
-selections and exact runner labels. Invalid selections fail `reach`. These variables do not change documentation
-deployment or sweep-scope routing. The Windows laptop route replaces hosted Windows Server coverage with Windows 11
-coverage for that run, and the Mac route replaces hosted macOS coverage with the guest's macOS release. It is
-conditional configuration, not evidence of an activated runner or passing guest. [Local CI operations](LOCAL-CI.md) owns
-activation gates, isolation, independent golden/image maintenance and hosted recovery. For the `resume` skill's deliver
+Which runner each job uses, and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For the `resume` skill's deliver
 step, the required `test` check therefore covers `npm run lint`, `npm run test:scripts` and `npm run test:installed`,
 and `npm run lint:site` unless `reach` reports `site=false`; no workflow job runs `npm run lint:docs`, which reruns locally on a new head. The `sweep-scope`
 workflow also starts from `main` on every pull request and is the second required check: off a sweep or triage branch
@@ -245,7 +238,7 @@ suite, the generated dependency-free npm command in `existing-manual`, and the d
 hook install, with the documentation sweep on. On Windows that install runs the profile-dependent tests of
 `workflow-contract.test.mjs` and `doc-lint-links.test.mjs`, and `sweep-scope.test.mjs`, on their own, because the
 `existing-manual` suite has run the rest of the set. The installed suite runs two outer test files
-at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite: with the outer limit at two throughout, that command at four measured slower on the stand-in Windows machine (median 210 s against 187 s), so two stays. All five Windows samples retain fresh init, settings and manifest
+at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite; [Local CI operations](LOCAL-CI.md#resource-budget-and-shared-network) records the measurement behind that limit. All five Windows samples retain fresh init, settings and manifest
 witnesses and repeated-init refusal; the empty and existing-manual samples run the isolation proof. All samples validate the
 generated package command before any full-suite omission diagnostic. The `codex-only` sample selects Azure Boards
 and checks its generated mappings, command/manual copies, absent direct-route files and repeated-init refusal. On
@@ -277,12 +270,7 @@ that suite starts fails the job without their results. `scripts/lib/ci-gate.test
 to exactly one of the two routes. Full child-suite behaviour with a runtime absent, in the
 empty-repository sample, or with Greptile enabled without dependencies is not exercised on Windows; Linux and macOS
 retain those contexts. A successful installed run covers only its observed Windows version, account and actual
-symbolic-link capability. Every `installed_windows` run reaches its temporary files through an 8.3 short name, as
-hosted Windows does: before any test the job creates a fresh long-named folder in the runner's temporary folder, points
-`TEMP` and `TMP` at its short path, and fails, running no further test step, when that folder gets no short name of its
-own. The job also sets `FABRAIK_REQUIRE_8DOT3=1`, under which the short-name test in `scripts/lib/board.test.mjs` fails
-where it would otherwise skip. The volume holding the runner's temporary folder must therefore make 8.3 short names;
-[the guest's setup](LOCAL-CI.md#install-and-seal-one-fabraik-machine) checks that on the laptop. The laptop guest's
+symbolic-link capability. Every `installed_windows` run reaches its temporary files through an 8.3 short name; [Local CI operations](LOCAL-CI.md#windows-installed-run-requirements) says how the job sets that up and what the runner's volume must provide. The laptop guest's
 account/capability results and same-candidate comparison remain unverified
 until executed; source checks and another repository's results cannot establish them. Full canonical script-suite runs
 and installed-suite runs under both accounts with and without permission to create symbolic links remain manual checks;
