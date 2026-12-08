@@ -186,6 +186,7 @@ panel, and the progress fill's width changes over 200 milliseconds.
 | No cache | "No queue read yet" in the detail pane, under the shared header |
 | A cache it cannot read | "Queue cache unreadable: <cause>" in the detail pane, under the shared header |
 | A card it cannot draw | "<folder> card <number> cannot be read: <cause>" as a problem line in its place, and the rest of the view drawn |
+| A card key the read repeats | Its first card drawn once, and one "Problem:" line naming the key |
 | A card whose read gives no claimed runtime | "Agent unknown" in place of its agent mark, with the card drawn whole |
 | Problems in the cache | One "Problem:" line each, first |
 | No waiting card and no problem | The empty block, and "Nothing left waiting on you" in the header, with no bar while no card is counted |

@@ -1319,7 +1319,7 @@ export default class Queue extends View {
     try {
       const text = await readTextFile(`${this.home}/fabraik-queue/queue.json`);
       if (text === null) { this.state = { kind: "absent" }; return; }
-      const cache = JSON.parse(text);
+      let cache = JSON.parse(text);
       if (cache?.format !== CACHE_FORMAT || !Array.isArray(cache.problems) || !Array.isArray(cache.items)
         || !Array.isArray(cache.digestUnread) || !cache.digestUnread.every((path) => typeof path === "string")
         || Number.isNaN(Date.parse(cache.refreshedAt))
@@ -1329,6 +1329,18 @@ export default class Queue extends View {
       if (!cache.items.every((item) => CATEGORIES.includes(item?.category))) throw new Error("an entry has no known category");
       if (!cache.items.every((item) => !TIERS.includes(item.category) || typeof item.repository === "string")) {
         throw new Error("an entry is not one this view can read");
+      }
+      // A waiting card whose key an earlier waiting card holds is not drawn; one problem line names each repeated key.
+      const firsts = new Set();
+      const repeated = new Set();
+      const items = cache.items.filter((item) => {
+        if (!WAITING.includes(item.category)) return true;
+        if (!firsts.has(item.key)) { firsts.add(item.key); return true; }
+        repeated.add(item.key);
+        return false;
+      });
+      if (repeated.size > 0) {
+        cache = { ...cache, items, problems: [...cache.problems, ...[...repeated].map((key) => `${key} appears more than once in the read; only its first copy is drawn`)] };
       }
       const before = this.state.kind === "read" ? this.state.cache.items : [];
       // A read that drops the selected card selects the card now in its place, else the last.
