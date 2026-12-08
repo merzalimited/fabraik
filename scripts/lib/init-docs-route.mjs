@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MANIFEST_PATH, parseManifest, readManifest, renderedSeats } from './factory-sync.mjs';
 import { settingsChangeTiers, SETTINGS_PATH } from './runtimes.mjs';
-import { parseSettings } from './seat-settings.mjs';
+import { parseSettings, seatsRecord } from './seat-settings.mjs';
 
 const ROOT_DOCUMENTS = new Set(['README.md', 'GLOSSARY.md']);
 const EXTENSIONS = new Set(['md', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'mp4', 'mov', 'webm', 'pdf']);
@@ -77,6 +77,9 @@ function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
   } catch (error) {
     return refused(/** @type {Error} */ (error).message);
   }
+  // The tiers compare the raw seats objects, so seats count as changed only where a stored override changed.
+  const overrides = (text) => JSON.stringify(seatsRecord(new Map([...parseSettings(text, SETTINGS_PATH).seats].filter(([, values]) => Object.keys(values).length > 0))));
+  if (overrides(texts[0]) === overrides(texts[1])) tiers = tiers.filter(({ key }) => key !== 'seats');
   if (tiers.length === 0) return refused('the settings file changes no setting');
   const beyond = tiers.find(({ tier }) => tier !== 2);
   if (beyond) return refused(`${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`);

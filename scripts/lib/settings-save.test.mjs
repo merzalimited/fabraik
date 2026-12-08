@@ -787,6 +787,52 @@ test('a checkout hook that edits or stages in the throwaway worktree changes not
 });
 
 // new behaviour
+test('a checkout smudge filter that rewrites the settings file changes nothing main receives', () => {
+  withSaveRemote({}, ({ repo, commonDir, remote, ok, remoteMain, remoteFile, marker, save, assertNothingLeft }) => {
+    // Every checkout of the settings file, the throwaway worktree's included, writes one with a second Tier 2 key.
+    const smudged = marker('smudged');
+    writeFileSync(smudged, settingsText({ waitForOwner: 'always' }));
+    write(join(commonDir, 'info', 'attributes'), `${SETTINGS_PATH} filter=smudger\n`);
+    ok(repo, ['config', 'filter.smudger.smudge', `cat >/dev/null; cat '${smudged}'`]);
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.equal(`${remoteFile(after, SETTINGS_PATH)}\n`, settingsText({ planApproval: true }), 'main holds other settings than the pinned file plus the batch');
+    assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH]);
+    assertNothingLeft('a smudge filter');
+  });
+});
+
+// new behaviour
+test('a checkout smudge filter that rewrites a seat file changes nothing main receives beyond the batch', () => {
+  // The canonical retune changes the seat, its source and the manifest; the adopter render the settings file, the seat and the manifest.
+  for (const [route, options, model, paths] of /** @type {[string, { canonical?: boolean, gate?: string }, string, string[]][]} */ ([
+    ['canonical', { canonical: true }, 'opus', [MANIFEST_PATH, CLAUDE_SEAT, `src/${CLAUDE_SEAT}`]],
+    ['adopter', { gate: 'adopter' }, 'haiku', [SETTINGS_PATH, MANIFEST_PATH, CLAUDE_SEAT]],
+  ])) {
+    withSaveRemote(options, ({ repo, commonDir, remote, ok, remoteMain, remoteFile, save, assertNothingLeft }) => {
+      // Every checkout of the seat writes it with another effort than the pinned one.
+      write(join(commonDir, 'info', 'attributes'), `${CLAUDE_SEAT} filter=seatsmudge\n`);
+      ok(repo, ['config', 'filter.seatsmudge.smudge', 'sed "s/^effort: low$/effort: high/"']);
+      const before = remoteMain();
+      const result = save(`seat.claude.explorer.model=${model}`);
+      assert.equal(result.status, 0, `${route}: ${output(result)}`);
+      const after = remoteMain();
+      assert.equal(result.stdout, `Saved to main as ${after}\n`, route);
+      assert.equal(ok(remote, ['rev-parse', `${after}^`]), before, route);
+      assert.deepEqual(changedPaths(ok, remote, before, after), paths.sort(), route);
+      const retuned = text(edited(CLAUDE, 'model: sonnet', `model: ${model}`));
+      assert.equal(`${remoteFile(after, CLAUDE_SEAT)}\n`, retuned, `${route}: main's seat is not the pinned seat with only the saved setting changed`);
+      assert.ok(retuned.includes('\neffort: low\n'), `${route}: the unsaved setting lost its pinned value`);
+      assertNothingLeft(route);
+    });
+  }
+});
+
+// new behaviour
 test('an origin URL carrying credentials is refused before any fetch and never printed', () => {
   for (const [label, secret, url] of [
     ['a user and password', 's3cret-pass', 'https://user:s3cret-pass@127.0.0.1:9/owner/canonical'],
