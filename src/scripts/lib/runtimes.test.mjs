@@ -214,6 +214,13 @@ test('ANTI-REGRESSION: a settings file that still holds productManager is told t
   }
 });
 
+test('readSettingsHeader refuses the retired workflowGuides key with the retirement message', () => {
+  const message = 'settings.json: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces';
+  assert.throws(() => header({ workflowGuides: false }), { message });
+  assert.throws(() => header({ workflowGuides: true }), { message });
+  assert.throws(() => readSettingsHeader(JSON.stringify({ version: 1, workflowGuides: false }), 'settings.json', { admitUnknownKeys: true }), { message });
+});
+
 test('ANTI-REGRESSION: waitForOwner is admitted as always, on-screen or when-needed whichever runtimes run, no file or no key means always, and any other value, a retired value, a near spelling or the retired preApprovedRun is refused by name', () => {
   for (const extra of [{ waitForOwner: 'always' }, { waitForOwner: 'on-screen' }, { waitForOwner: 'when-needed' }, {}]) {
     assert.deepEqual(header(extra).runtimes, ['claude', 'codex'], JSON.stringify(extra));

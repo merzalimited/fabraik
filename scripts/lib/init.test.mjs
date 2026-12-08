@@ -1295,7 +1295,7 @@ async function command(fx, answers, replies) {
   return { code, lines, calls };
 }
 
-test('init accepts legacy workflow guide answers without installing workflow guides', async (t) => {
+test('init refuses a target settings file holding the retired workflowGuides key and installs no workflow guides', async (t) => {
   const guide = 'docs/AI-WORKFLOW.md';
   const index = 'docs/README.md';
   const stockRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
@@ -1313,14 +1313,7 @@ test('init accepts legacy workflow guide answers without installing workflow gui
     return { code, lines };
   };
 
-  const invalid = fresh();
-  const beforeInvalid = treeDigest(invalid.target);
-  const invalidResult = await run(invalid, 'false');
-  assert.equal(invalidResult.code, 2, invalidResult.lines.join('\n'));
-  assert.match(invalidResult.lines.join('\n'), /^answers\.json: workflowGuides: must be true or false; found "false"$/m);
-  assert.deepEqual(treeDigest(invalid.target), beforeInvalid);
-
-  for (const workflowGuides of [false, true, undefined]) {
+  for (const workflowGuides of [undefined]) {
     const fx = fresh();
     const { code, lines } = await run(fx, workflowGuides);
     assert.equal(code, 0, lines.join('\n'));
@@ -1338,9 +1331,11 @@ test('init accepts legacy workflow guide answers without installing workflow gui
   const existing = fresh();
   const ownerSettings = Buffer.from('{\r\n  "docSweep": false, "workflowGuides": false,\r\n  "runtimes": ["claude"], "seats": {}, "version": 1\r\n}\r\n');
   write(existing.target, SETTINGS, ownerSettings);
-  const accepted = await run(existing, true);
-  assert.equal(accepted.code, 0, accepted.lines.join('\n'));
-  assert.deepEqual(readFileSync(join(existing.target, SETTINGS)), ownerSettings);
+  const beforeExisting = treeDigest(existing.target);
+  const refused = await run(existing, undefined);
+  assert.equal(refused.code, 1, refused.lines.join('\n'));
+  assert.ok(refused.lines.includes('.agents/factory-settings.json: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces. Nothing was written. Put the settings file right, or move it aside, and run again.'), refused.lines.join('\n'));
+  assert.deepEqual(treeDigest(existing.target), beforeExisting);
 });
 
 test('init adds Codex compaction settings without owning the project config', async (t) => {
