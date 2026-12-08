@@ -669,7 +669,7 @@ test('askAnswers, where Gemini is chosen with both runtimes, says in the cross-f
     if (replies.length === 0) throw ended;
     return /** @type {string} */ (replies.shift());
   }, DETECTED), ended);
-  assert.equal(asked[1], `${CROSS_FAMILY_BODY} A review Gemini runs sends the code it reads, the diff, the plan and the card with its comments to Google's Antigravity. Authorize cross-family review? (yes/no, Enter for yes)`);
+  assert.equal(asked[1], CROSS_Q(true));
 });
 
 // One row per value that differs from the recommended setup. `typed` holds the reply to each settings question the row

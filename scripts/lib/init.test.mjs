@@ -4158,6 +4158,9 @@ const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings
 const MOVED_SENTENCE = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
 const replacementSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off', waitForOwner: 'when-needed' })}\n`;
 const heldSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off' })}\n`;
+// A byte-distinct twin of the held file that decodes to the same text: an earlier duplicate key holds an invalid UTF-8
+// byte that the later valid member overrides, which both settings parsers accept.
+const twin = (byte) => Buffer.concat([Buffer.from('{"version": 1, "waitForOwner": "'), Buffer.from([byte]), Buffer.from('", "version": 1, "runtimes": ["claude"], "seats": {}, "greptile": false, "herdr": false, "docSweep": false, "docsSite": "off", "waitForOwner": "on-screen"}\n')]);
 
 // new behaviour: the oracle is the plan's sentence, the calls GitHub received and the settings bytes the reply left.
 test('init refuses a settings file that appears or changes while the settings await confirmation, before it creates a board', async (t) => {
@@ -4357,9 +4360,6 @@ test('init refuses, before any board call and without throwing, a settings path 
     }
   }
 
-  // A byte-distinct twin of the held file that decodes to the same text: an earlier duplicate key holds an invalid UTF-8
-  // byte that the later valid member overrides, which both settings parsers accept.
-  const twin = (byte) => Buffer.concat([Buffer.from('{"version": 1, "waitForOwner": "'), Buffer.from([byte]), Buffer.from('", "version": 1, "runtimes": ["claude"], "seats": {}, "greptile": false, "herdr": false, "docSweep": false, "docsSite": "off", "waitForOwner": "on-screen"}\n')]);
   const held = twin(0xc3);
   const replaced = twin(0xc2);
   assert.notDeepEqual(held, replaced);
@@ -4374,10 +4374,11 @@ test('init refuses, before any board call and without throwing, a settings path 
 
 // new behaviour: the oracle is the brief's single snapshot, the held bytes handed to readAnswers, and the plan's
 // moved-settings sentence, exit 1, no board call and no write where the file moves before the preflight.
-test('init refuses, before any board call and write, a settings file that was removed, or that appeared, between the answers read and the preflight', async (t) => {
+test('init refuses, before any board call and write, a settings file that was removed, replaced or that appeared, between the answers read and the preflight', async (t) => {
   const creating = answersFor({ board: CREATING_BOARD });
-  for (const { what, held, move } of /** @type {{ what: string, held: string | undefined, move: (fx: Fixture) => void }[]} */ ([
+  for (const { what, held, move } of /** @type {{ what: string, held: string | Buffer | undefined, move: (fx: Fixture) => void }[]} */ ([
     { what: 'removed', held: heldSettings(), move: (fx) => rmSync(join(fx.target, SETTINGS)) },
+    { what: 'replaced', held: twin(0xc3), move: (fx) => write(fx.target, SETTINGS, twin(0xc2)) },
     { what: 'appeared', held: undefined, move: (fx) => write(fx.target, SETTINGS, replacementSettings()) },
   ])) {
     const fx = fixture(t);
