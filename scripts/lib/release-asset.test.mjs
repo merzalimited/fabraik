@@ -8,7 +8,7 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitEnvironment } from './factory-sync.mjs';
 import { MAX_BYTES, listReleases, loadRelease, parseReleaseAsset, validAssetSize } from './fabraik-release.mjs';
-import { buildReleaseAsset } from './release-asset.mjs';
+import { buildReleaseAsset, groupedBySize } from './release-asset.mjs';
 
 const COMMAND = fileURLToPath(new URL('../release-asset.mjs', import.meta.url));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -695,4 +695,113 @@ test('release asset: the asset size bound is checked by length', () => {
   assert.equal(validAssetSize(MAX_BYTES + 1), false);
   assert.equal(validAssetSize(0), false);
   assert.throws(() => parseReleaseAsset(Buffer.alloc(0), 'v1.0.0'), { message: /^release asset size is outside/ });
+});
+
+test('release asset: manifest files keep their literal bytes, each under its own path, in manifest order', () => {
+  // The blob text inside z.bin imitates a cat-file header, so a reader that splits on it would misattribute bytes.
+  const zBytes = Buffer.concat([Buffer.from(Array.from({ length: 256 }, (_, byte) => byte)), Buffer.from(`\n${'0'.repeat(40)} blob 3\nabc\n`)]);
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/z.bin', sha256: hash(zBytes) },
+    { path: '.githooks/fixture', executable: true, sha256: hash(HOOK) },
+    { path: 'assets/a.bin', sha256: hash(HOOK) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n` },
+    { path: 'assets/z.bin', mode: '100644', bytes: zBytes },
+    { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
+    { path: 'assets/a.bin', mode: '100644', bytes: HOOK },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  const expected = Buffer.from(`${JSON.stringify({
+    format: 1,
+    tag: 'v1.0.0',
+    renderer: 1,
+    decisions: ['Keep customer files.'],
+    requiredSettings: [],
+    manifest,
+    files: [
+      { path: 'AGENTS.md', base64: Buffer.from(REGION).toString('base64') },
+      { path: 'assets/z.bin', base64: zBytes.toString('base64') },
+      { path: '.githooks/fixture', base64: Buffer.from(HOOK).toString('base64') },
+      { path: 'assets/a.bin', base64: Buffer.from(HOOK).toString('base64') },
+    ],
+  }, null, 2)}\n`);
+  const built = buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision });
+  assert.deepEqual(built.bytes, expected);
+  assert.equal(built.digest, 'sha256:' + hash(expected));
+});
+
+test('ANTI-REGRESSION: release asset: an object of exactly 64 MiB builds and one byte more is refused', () => {
+  const LIMIT = 64 * 1024 * 1024;
+  /** The minimal release whose AGENTS.md is this many bytes, the region and its fingerprint staying MANIFEST's. @param {number} size */
+  const withAgentsOfSize = (size) => {
+    const shared = `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n`;
+    return commitEntries(synthetic, [
+      { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
+      { path: 'AGENTS.md', mode: '100644', bytes: Buffer.concat([Buffer.from(shared), Buffer.alloc(size - shared.length, '#')]) },
+      { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
+      { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    ]);
+  };
+  assert.deepEqual(buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withAgentsOfSize(LIMIT) }).bytes, Buffer.from(expectedMinimalAsset(MANIFEST)));
+  const oversize = withAgentsOfSize(LIMIT + 1);
+  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: oversize }), { message: new RegExp(`^AGENTS\\.md at ${oversize} is over the 64 MiB object limit`) });
+});
+
+test('release asset: a manifest entry whose blob is missing from the object store is refused by path', () => {
+  // new behaviour: the batched preflight refuses a missing object by its manifest path.
+  const missing = 'a blob no other fixture commit writes\n';
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/missing.bin', sha256: hash(missing) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n` },
+    { path: 'assets/missing.bin', mode: '100644', bytes: missing },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  const object = git(synthetic, ['rev-parse', `${revision}:assets/missing.bin`]);
+  rmSync(join(synthetic, '.git', 'objects', object.slice(0, 2), object.slice(2)));
+  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: new RegExp(`^assets/missing\\.bin at ${revision} is not a readable blob`) });
+});
+
+test("release asset: entries are grouped in manifest order so each group's blobs total at most 64 MiB", () => {
+  // new behaviour: the split bounds what one batched read holds.
+  const MiB = 1024 * 1024;
+  const [a, b, c] = ['a', 'b', 'c'].map((object) => ({ path: `${object}.bin`, object }));
+  const sizes = new Map([['a', 40 * MiB], ['b', 24 * MiB], ['c', 64 * MiB]]);
+  assert.deepStrictEqual(groupedBySize([a, b, c], sizes), [[a, b], [c]]);
+});
+
+test('release asset: a build whose entries span two size groups reads each group in its own batched call', () => {
+  // new behaviour: each size group is read by its own batched call.
+  const padded = (/** @type {string} */ head, /** @type {number} */ size) => Buffer.concat([Buffer.from(head), Buffer.alloc(size - head.length, '#')]);
+  const shared = `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n`;
+  const agents = padded(shared, 40 * 1024 * 1024);
+  const second = padded('second\n', 40 * 1024 * 1024);
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/second.bin', sha256: hash(second) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: agents },
+    { path: 'assets/second.bin', mode: '100644', bytes: second },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  const scratch = mkdtempSync(join(tmpdir(), 'release-asset-trace-'));
+  try {
+    const trace = join(scratch, 'trace2.json');
+    const run = spawnSync(process.execPath, [COMMAND, 'v1.0.0', '--revision', revision, '--out', join(scratch, 'fabraik-release.json')], { cwd: synthetic, encoding: 'utf8', env: { ...gitEnvironment(), GIT_TRACE2_EVENT: trace } });
+    assert.equal(run.status, 0, run.stderr);
+    const starts = readFileSync(trace, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((record) => record.event === 'start');
+    const checks = starts.filter(({ argv }) => argv.filter((arg) => arg !== '--no-replace-objects').join(' ').endsWith('cat-file --batch-check'));
+    // One batch-check per groupsOf call (manifest, entries, notes: 3) and per readBlobs call (manifest 1, entries 2 groups, notes 1).
+    assert.equal(checks.length, 3 + 1 + 2 + 1);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
