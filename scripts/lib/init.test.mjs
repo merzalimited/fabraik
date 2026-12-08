@@ -2344,6 +2344,126 @@ test('a second run whose receipt changed or vanished since the preflight exits 1
   }
 });
 
+// new behaviour: the oracle is the plan's exit code and refusal naming the manifest and the link, and the tree as the
+// plant left it. The link is planted as the kept notice is logged, once the install is rendered, because every read of
+// rendering under `.agents` would otherwise meet it first and the receipt check would never be reached.
+test('a second run whose receipt folder became a link to the same bytes after rendering exits 1, names the manifest and the link and writes nothing', async (t) => {
+  const fx = fixture(t);
+  const answers = answersFor();
+  await install(fx, answers);
+  write(fx.target, 'GLOSSARY.md', '# My glossary\n');
+  const moved = join(fx.base, 'agents-moved');
+  const lines = [];
+  let after;
+  const code = await runInit({
+    source: fx.source, target: fx.target, readAnswers: async () => answers, env: fx.env,
+    exec: () => projectReply(BOARD.project),
+    log: (line) => {
+      lines.push(line);
+      if (after === undefined && line.startsWith('GLOSSARY.md: ')) {
+        fs.renameSync(join(fx.target, '.agents'), moved);
+        folderLink(moved, join(fx.target, '.agents'));
+        after = treeDigest(fx.target);
+      }
+    },
+  });
+  const output = lines.join('\n');
+  assert.ok(after, 'the link must be planted as the kept glossary is logged');
+  assert.equal(code, 1, output);
+  assert.ok(lines.some((line) => line.startsWith(MANIFEST_PATH) && /its parent [^\n]* is a symlink/.test(line)), output);
+  assert.equal(lines.includes('already installed: nothing written'), false, output);
+  assert.deepEqual(treeDigest(fx.target), after);
+});
+
+// new behaviour: the oracle is the plan's exit code and the injected cause in a refusal naming the manifest, and the
+// tree as it stood after the preflight.
+test('a second run whose receipt cannot be read after the preflight exits 1, names the manifest and the cause and writes nothing', async (t) => {
+  const fx = fixture(t);
+  const answers = answersFor();
+  await install(fx, answers);
+  const receipt = join(fx.target, MANIFEST_PATH);
+  const nativeRead = fs.readFileSync;
+  let armed = false;
+  let fired = false;
+  const reading = t.mock.method(fs, 'readFileSync', (...args) => {
+    if (armed && !fired && args[0] === receipt) {
+      fired = true;
+      throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+    }
+    return Reflect.apply(nativeRead, fs, args);
+  });
+  syncBuiltinESMExports();
+  let after;
+  let failure;
+  let run;
+  try {
+    run = await command(fx, answers, [() => {
+      after = treeDigest(fx.target);
+      armed = true;
+      return projectReply(BOARD.project);
+    }]).catch((error) => { failure = error; });
+  } finally {
+    reading.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(fired, 'the wrapper must fail the receipt read after the preflight');
+  assert.ifError(failure);
+  assert.ok(run);
+  const output = run.lines.join('\n');
+  assert.equal(run.code, 1, output);
+  assert.ok(run.lines.some((line) => line.startsWith(MANIFEST_PATH) && line.includes('EIO')), output);
+  assert.equal(run.lines.includes('already installed: nothing written'), false, output);
+  assert.deepEqual(treeDigest(fx.target), after);
+});
+
+// new behaviour: the oracle is the plan's exit code and refusal of a parent link, no hard link made live in the target,
+// and the tree as the plant left it.
+test('a run whose kept folder became a link to the same bytes after the preflight exits 1 naming the link, before any live change', async (t) => {
+  const fx = fixture(t);
+  const answers = answersFor();
+  await install(fx, answers);
+  rmSync(join(fx.target, 'GLOSSARY.md'));
+  const moved = join(fx.base, 'docs-moved');
+  let after;
+  let run;
+  const live = await linkedLive(t, async () => {
+    run = await command(fx, answers, [() => {
+      fs.renameSync(join(fx.target, 'docs'), moved);
+      folderLink(moved, join(fx.target, 'docs'));
+      after = treeDigest(fx.target);
+      return projectReply(BOARD.project);
+    }]);
+  });
+  const output = run.lines.join('\n');
+  assert.equal(run.code, 1, output);
+  assert.deepEqual(live, [], output);
+  assert.ok(run.lines.some((line) => /^docs\/\S+: its parent [^\n]* is a symlink/.test(line)), output);
+  assert.deepEqual(treeDigest(fx.target), after);
+});
+
+// new behaviour: the oracle is the plan's exit code and capture's refusal of a file that is not a regular one, which
+// names the path and what stands there, and the tree as the plant left it.
+test('a run whose package file became a link after the preflight exits 1 naming it, with no uncaught error and nothing written', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, async (t) => {
+  const fx = fixture(t);
+  const answers = answersFor();
+  write(fx.target, 'package.json', '{"name":"mine"}\n');
+  const outside = join(fx.base, 'package.json');
+  let after;
+  let failure;
+  const run = await command(fx, answers, [() => {
+    fs.renameSync(join(fx.target, 'package.json'), outside);
+    symlinkSync(outside, join(fx.target, 'package.json'), 'file');
+    after = treeDigest(fx.target);
+    return projectReply(BOARD.project);
+  }]).catch((error) => { failure = error; });
+  assert.ifError(failure);
+  assert.ok(run);
+  const output = run.lines.join('\n');
+  assert.equal(run.code, 1, output);
+  assert.ok(run.lines.some((line) => line.startsWith('package.json is not a regular file (a symlink)')), output);
+  assert.deepEqual(treeDigest(fx.target), after);
+});
+
 test('an install ends by listing every optional feature with the state its settings file gives, after its last step', async (t) => {
   const fx = fixture(t, { 'docs-site/build.mjs': '// The docs site build.\n' });
   write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'local', planApproval: true, waitForOwner: 'on-screen' })}\n`);
