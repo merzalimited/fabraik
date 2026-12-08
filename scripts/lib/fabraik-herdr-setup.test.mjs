@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fileSystem, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fileSystem, { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, win32 } from 'node:path';
@@ -1039,12 +1039,10 @@ test('herdr-setup refuses a macOS machine before any change', async (t) => {
   assert.ok(f.calls.every((call) => call.name === 'git'), 'a macOS machine is refused after git reads only, with no other machine read or write');
 });
 
-// The Windows machine's recorded answers, copied from the receipts under .claude/worklog (hc server status, reg query, hc get).
+// The Windows machine's recorded answers, copied from the receipts under .claude/worklog (hc server status, hc get).
 // Records carry the fixture's own space s1 and tab t2 in their labels and are otherwise as recorded.
 const HC_STATUS_LIVE = "{\"core\":{\"id\":\"cb2b6079b13feca695039db9fcf3a32a\",\"name\":\"win-uvlc1vu296k\"},\"finished\":0,\"holder\":{\"current\":true,\"instance\":\"472bea6950fe7ad5184e88e2d51c32c6\",\"pid\":4912,\"terminals\":1},\"holders\":[{\"current\":true,\"instance\":\"472bea6950fe7ad5184e88e2d51c32c6\",\"pid\":4912,\"terminals\":1}],\"installed_by\":null,\"keeps_running_after_logout\":null,\"live\":1,\"logout_linger_user\":null,\"pid\":7220,\"uptime_ms\":120002,\"version\":\"0.1.22\"}\n";
 const HC_STATUS_NO_CORE_STDERR = "{\"error\":{\"hint\":\"open Herdr on that Windows machine, or run 'hc server start' there\",\"kind\":\"unavailable\",\"message\":\"the Windows core is not reachable: The system cannot find the file specified. (os error 2)\"}}\n";
-const REG_ABSENT = { status: 1, stdout: "\r\n\r\n", stderr: "ERROR: The system was unable to find the specified registry key or value.\r\n" };
-const REG_PRESENT_RECORDED = "\r\nHKEY_CURRENT_USER\\Software\\Fabraik589Probe\r\n    Probe    REG_SZ    \"C:\\Program Files\\nodejs\\node.exe\" \"C:\\x y\\fabraik.mjs\" herdr-login --target \"C:\\x y\" --login someone\r\n\r\n";
 const R7_RUNNING = "{\"address\":\"t5\",\"argv\":[\"powershell.exe\",\"-NoExit\",\"-Command\",\"& 'node' 'C:\\\\r\\\\scripts\\\\coordinator.mjs' 'launch' '--runtime' 'claude' '--login' 'owner' '--model' 'opus' '--effort' 'medium'\"],\"cols\":120,\"created_ms\":1795726188608,\"cwd\":\"C:\\\\Users\\\\tester\",\"die_with_parent\":false,\"exit_code\":null,\"finished_ms\":null,\"foreground\":{\"argv\":[\"C:\\\\Program Files\\\\nodejs\\\\node.exe\",\"C:\\\\r\\\\scripts\\\\coordinator.mjs\",\"launch\",\"--runtime\",\"claude\",\"--login\",\"owner\",\"--model\",\"opus\",\"--effort\",\"medium\"],\"cwd\":\"C:\\\\Users\\\\tester\",\"name\":\"node.exe\",\"pid\":6080},\"identity\":\"ghostty\",\"keep\":true,\"labels\":{\"herdr.seen\":\"0\",\"herdr.space\":\"s1\",\"herdr.tab\":\"t2\",\"where\":\"~ / probe-claude\"},\"name\":null,\"notify\":true,\"parent\":null,\"pid\":5180,\"reason\":null,\"reported\":false,\"rm\":false,\"rows\":33,\"screen\":\"exact\",\"signal\":null,\"state\":\"live\",\"status\":null,\"status_ms\":null,\"template\":null,\"title\":\"claude\",\"turn\":0}\n";
 const R7_EXITED = "{\"address\":\"t6\",\"argv\":[\"powershell.exe\",\"-NoExit\",\"-Command\",\"& 'node' 'C:\\\\r\\\\scripts\\\\coordinator.mjs' 'launch' '--runtime' 'claude' '--login' 'owner'\"],\"cols\":120,\"created_ms\":1795726203733,\"cwd\":\"C:\\\\Users\\\\tester\",\"die_with_parent\":false,\"exit_code\":null,\"finished_ms\":null,\"foreground\":{\"argv\":[\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\"-NoExit\",\"-Command\",\"& 'node' 'C:\\\\r\\\\scripts\\\\coordinator.mjs' 'launch' '--runtime' 'claude' '--login' 'owner'\"],\"cwd\":\"C:\\\\Users\\\\tester\",\"name\":\"powershell.exe\",\"pid\":3220},\"identity\":\"ghostty\",\"keep\":true,\"labels\":{\"herdr.seen\":\"0\",\"herdr.space\":\"s1\",\"herdr.tab\":\"t2\",\"where\":\"~ / probe-exited\"},\"name\":null,\"notify\":true,\"parent\":null,\"pid\":3220,\"reason\":null,\"reported\":false,\"rm\":false,\"rows\":33,\"screen\":\"exact\",\"signal\":null,\"state\":\"live\",\"status\":null,\"status_ms\":null,\"template\":null,\"title\":\"Administrator: C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\"turn\":0}\n";
 const R7C_RESTORED = "{\"address\":\"t1\",\"argv\":[\"powershell.exe\",\"-NoExit\",\"-Command\",\"$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $l = $ExecutionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }\"],\"cols\":120,\"created_ms\":1795725665994,\"cwd\":\"C:\\\\Users\\\\tester\",\"die_with_parent\":false,\"exit_code\":null,\"finished_ms\":null,\"foreground\":{\"argv\":[\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\"-NoExit\",\"-Command\",\"$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $l = $ExecutionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }\"],\"cwd\":\"C:\\\\Users\\\\tester\",\"name\":\"powershell.exe\",\"pid\":5124},\"identity\":\"ghostty\",\"keep\":true,\"labels\":{\"herdr.seen\":\"0\",\"herdr.space\":\"s1\",\"herdr.tab\":\"t2\",\"where\":\"~ / 1\"},\"name\":null,\"notify\":true,\"parent\":null,\"pid\":5124,\"reason\":null,\"reported\":false,\"rm\":false,\"rows\":33,\"screen\":\"exact\",\"signal\":null,\"state\":\"live\",\"status\":null,\"status_ms\":null,\"template\":null,\"title\":\"Administrator: C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\"turn\":0}\n";
@@ -1063,30 +1061,44 @@ const shimBytes = (root, fabraik = FABRAIK) => `@chcp 65001 >nul\r\n@${runComman
 const runData = (shim) => `"${shim}"`;
 // The Run value of the reg.exe receipt: the data the card's `/d` argument wrote.
 const RECORDED_DATA = '"C:\\Program Files\\nodejs\\node.exe" "C:\\x y\\fabraik.mjs" herdr-login --target "C:\\x y" --login someone';
-// reg query's answer for a present value, the recorded `Probe` answer with this key, name and data.
-const regPresent = (name, data) => ({
-  status: 0,
-  stdout: REG_PRESENT_RECORDED.replace('Software\\Fabraik589Probe', 'Software\\Microsoft\\Windows\\CurrentVersion\\Run').replace(`    Probe    REG_SZ    ${RECORDED_DATA}`, `    ${name}    REG_SZ    ${data}`),
-  stderr: '',
-});
-// reg query's answer for the whole Run key: its heading and one `    <name>    <type>    <data>` line per value, whatever the display language.
-const regListing = (...values) => ({
-  status: 0,
-  stdout: `\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n${values.map(([name, type, data]) => `    ${name}    ${type}    ${data}\r\n`).join('')}\r\n`,
-  stderr: '',
-});
-const OTHER_RUN_VALUES = [
-  ['OneDrive', 'REG_SZ', '"C:\\Users\\tester\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe" /background'],
-  ['SecurityHealth', 'REG_EXPAND_SZ', '%windir%\\system32\\SecurityHealthSystray.exe'],
+// The Run key as `reg export` writes it: a UTF-16LE file with its byte order mark, a version line, the key's heading and
+// one line per value, each line ending in CRLF. A value of another type is `hex(n):` bytes continued by a trailing `\`.
+const RUN_HEADING = '[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]';
+const exportEscaped = (text) => text.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+const exportBytes = (lines) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`${lines.join('\r\n')}\r\n`, 'utf16le')]);
+const exportFile = (...values) => exportBytes(['Windows Registry Editor Version 5.00', '', RUN_HEADING, ...values, '']);
+/** One string value, as the export writes it. */
+const exportString = (name, data) => `"${exportEscaped(name)}"="${exportEscaped(data)}"`;
+/** One expandable string value: `hex(2):` bytes of the data and its terminator, 25 to a line, continued lines indented. */
+const exportExpand = (name, data) => {
+  const hex = [...Buffer.from(`${data}\0`, 'utf16le')].map((byte) => byte.toString(16).padStart(2, '0'));
+  const rows = Array.from({ length: Math.ceil(hex.length / 25) }, (_, row) => hex.slice(row * 25, row * 25 + 25).join(','));
+  return `"${exportEscaped(name)}"=hex(2):${rows.join(',\\\r\n  ')}`;
+};
+const OTHER_RUN_LINES = [
+  exportString('OneDrive', '"C:\\Users\\tester\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe" /background'),
+  exportExpand('SecurityHealth', '%windir%\\system32\\SecurityHealthSystray.exe'),
 ];
-// The answer to `reg query <key> /v <name>` for an absent value on a Windows installed in German.
-const REG_ABSENT_GERMAN = { status: 1, stdout: '\r\n', stderr: 'FEHLER: Das System kann den angegebenen Registrierungsschl\u00fcssel oder -wert nicht finden.\r\n' };
-// The whole-key query's answer where the value's own query answered `own`: the other values of the key where the value is absent.
-const regKey = (own) => (own === REG_ABSENT ? regListing(...OTHER_RUN_VALUES) : own);
+const EXPORT_DONE = { status: 0, stdout: 'The operation completed successfully.\r\n', stderr: '' };
+// The same success as a Windows installed in German words it.
+const EXPORT_DONE_GERMAN = { status: 0, stdout: 'Der Vorgang wurde erfolgreich beendet.\r\n', stderr: '' };
+const EXPORT_DENIED = { status: 1, stdout: '', stderr: 'ERROR: Access is denied.\r\n' };
+const isExport = (command, args) => command === REG_EXE && args.length === 4 && args[0] === 'export' && args[1] === RUN_KEY && args[3] === '/y';
+// What a machine's export does: reg.exe writes `bytes` to the path it was given and answers `done`.
+const writeExport = (args, bytes, done = EXPORT_DONE) => {
+  writeFileSync(args[2], bytes);
+  return done;
+};
+// Files the export can hold that herdr-check and herdr-setup must refuse, each with the cause the refusal names.
+const UNREADABLE_EXPORTS = /** @type {[string, Buffer, RegExp][]} */ ([
+  ['empty', Buffer.alloc(0), /did not write UTF-16/],
+  ['blank lines', exportBytes(['', '']), /did not list the key/],
+  ['garbled', exportFile('Ph\u00f6nix \ufffd\ufffd REG_SZ '), /wrote a line herdr-setup does not read/],
+]);
 const WINDOWS_STEPS = ['core', 'panel', 'coordinator', 'notifications', 'restart'];
 const WINDOWS_LINES = ['core: done', 'panel: done', 'coordinator: done', 'notifications: off (notifications run on Linux only)', 'restart: done'];
 
-// The machine of `fixture` as a Windows one: hc answers `server status` and `get`, reg.exe answers `query`, gh answers
+// The machine of `fixture` as a Windows one: hc answers `server status` and `get`, reg.exe answers `export`, gh answers
 // the login, and `herdr-app ls` and git answer as in `fixture`. Every call is kept in `seen`, which includes the ones
 // `fixture` would answer (pgrep, systemctl) so a test can show none was made.
 function windows(t, { record = R7_RUNNING, terminal = 't5', name = 'repository' } = {}) {
@@ -1101,11 +1113,17 @@ function windows(t, { record = R7_RUNNING, terminal = 't5', name = 'repository' 
     env,
     /** @type {{ command: string, args: string[], env?: object }[]} */
     seen: [],
-    status: /** @type {unknown} */ ({ status: 0, stdout: HC_STATUS_LIVE, stderr: '' }),
+    status: /** @type {any} any because a test hands hc an answer of any shape, a missing hc included */ ({ status: 0, stdout: HC_STATUS_LIVE, stderr: '' }),
     records: { [terminal]: record },
-    reg: /** @type {(name: string) => unknown} */ ((name) => regPresent(name, runData(shimOf(f.home, f.repository)))),
-    /** @type {(() => unknown) | undefined} */
-    key: undefined,
+    /** The data of the repository's own Run value; undefined leaves it out of the export. */
+    own: /** @type {string | undefined} */ (runData(shimOf(f.home, f.repository))),
+    /** The export lines of the values after the repository's own. */
+    extra: /** @type {() => string[]} */ (() => []),
+    /** The answer to `reg export`, given the path it writes to; undefined writes the key's lines to it. */
+    export: /** @type {((file: string) => { status: number, stdout: string, stderr: string }) | undefined} */ (undefined),
+    done: EXPORT_DONE,
+    /** The paths the export was asked to write. */
+    exports: /** @type {string[]} */ ([]),
     gh: { status: 0, stdout: 'octocat\n', stderr: '' },
   };
   f.machine.run = (command, args, options = {}) => {
@@ -1114,8 +1132,10 @@ function windows(t, { record = R7_RUNNING, terminal = 't5', name = 'repository' 
     if (command === 'hc' && args[0] === 'get' && args[2] === '--json') {
       return args[1] in win.records ? { status: 0, stdout: win.records[args[1]], stderr: '' } : { status: 1, stdout: '', stderr: `no terminal ${args[1]}` };
     }
-    if (command === REG_EXE && args[0] === 'query' && args[1] === RUN_KEY && args[2] === '/v') return win.reg(args[3]);
-    if (command === REG_EXE && args.join(' ') === `query ${RUN_KEY}`) return win.key ? win.key() : regKey(win.reg(valueName(f.repository)));
+    if (isExport(command, args)) {
+      win.exports.push(args[2]);
+      return win.export ? win.export(args[2]) : writeExport(args, exportFile(...OTHER_RUN_LINES, ...(win.own === undefined ? [] : [exportString(valueName(f.repository), win.own)]), ...win.extra()), win.done);
+    }
     if (command === 'gh' && args.join(' ') === 'api user --jq .login') return win.gh;
     return base(command, args, options);
   };
@@ -1145,7 +1165,8 @@ test('herdr-check on Windows prints core, panel, coordinator, notifications and 
   assert.equal(status, 0);
   assert.deepEqual(win.seen.filter(({ command }) => command === 'hc').map(({ args }) => args), [['server', 'status'], ['get', 't5', '--json']]);
   assert.deepEqual(win.seen.find(({ command }) => command === 'hc')?.env, win.env, 'hc server status runs under the caller\'s whole environment');
-  assert.deepEqual(win.seen.filter(({ command }) => command === REG_EXE).map(({ args }) => args), [['query', RUN_KEY]]);
+  assert.deepEqual(win.seen.filter(({ command }) => command === REG_EXE).map(({ args }) => args), [['export', RUN_KEY, win.exports[0], '/y']]);
+  assert.ok(win.exports[0].startsWith(join(tmpdir(), 'fabraik-run-key-')), win.exports[0]);
   assert.deepEqual(win.seen.filter(({ command }) => command === 'gh').map(({ args }) => args), [['api', 'user', '--jq', '.login']]);
   assert.deepEqual(win.seen.filter(({ command }) => command === 'herdr-app').map(({ args }) => args), [['ls']]);
   assert.ok(win.seen.every(({ command }) => ['git', 'hc', REG_EXE, 'gh', 'herdr-app'].includes(command)), JSON.stringify(win.seen.map(({ command }) => command)));
@@ -1203,7 +1224,7 @@ test('herdr-check on Windows reports restart not done where the Run value is abs
     return { ...m, ...(await windowsCheck(m)) };
   };
 
-  let result = await run(({ win }) => { win.reg = () => REG_ABSENT; });
+  let result = await run(({ win }) => { win.own = undefined; });
   const name = valueName(result.f.repository);
   assert.deepEqual(result.lines, [...before, `restart: not done (no Run value ${name}); ${SETUP}`]);
   assert.equal(result.status, 1);
@@ -1212,14 +1233,14 @@ test('herdr-check on Windows reports restart not done where the Run value is abs
     ['the long command setup wrote before the shim', ({ repository }) => runCommand(repository)],
     ['the shim path followed by more', ({ home, repository }) => `${runData(shimOf(home, repository))} --extra`],
   ])) {
-    const other = await run(({ f, win }) => { win.reg = (asked) => regPresent(asked, dataFor(f)); });
+    const other = await run(({ f, win }) => { win.own = dataFor(f); });
     const { repository } = other.f;
     assert.deepEqual(other.lines, [...before, `restart: not done (the Run value ${valueName(repository)} runs ${dataFor(other.f)}, not ${runData(shimOf(other.f.home, repository))}); ${SETUP}`], label);
     assert.equal(other.status, 1, label);
   }
 
   for (const [label, setup] of /** @type {[string, (m: ReturnType<typeof windows>) => void][]} */ ([
-    ['reg failing otherwise', ({ win }) => { win.reg = () => ({ status: 1, stdout: '', stderr: 'ERROR: Access is denied.\r\n' }); }],
+    ['reg failing otherwise', ({ win }) => { win.export = () => EXPORT_DENIED; }],
     ['gh failing', ({ win }) => { win.gh = { status: 1, stdout: '', stderr: 'gh: not logged in' }; }],
   ])) {
     const unread = await run(setup);
@@ -1246,7 +1267,7 @@ test('herdr-check on Windows compares the Run value to the expected command exac
   const { repository } = m.f;
   const shim = shimOf(m.f.home, repository);
   const data = runData(shim.replace('logon-', 'Logon-'));
-  m.win.reg = (asked) => regPresent(asked, data);
+  m.win.own = data;
   const { status, lines } = await windowsCheck(m);
   assert.equal(status, 1);
   assert.deepEqual(lines[4], `restart: not done (the Run value ${valueName(repository)} runs ${data}, not ${runData(shim)}); run herdr-setup for this repository`);
@@ -1315,17 +1336,16 @@ test('herdr-check on Windows reports restart unavailable where the shim or its r
   }
 });
 
-// new behaviour: an exit-0 whole-key reply that does not hold the key's own heading is unreadable, never an absent value
-const UNREADABLE_KEY_REPLIES = /** @type {[string, string][]} */ ([['empty', ''], ['blank lines', '\r\n\r\n'], ['garbled', 'Ph\u00f6nix \ufffd\ufffd REG_SZ \r\n']]);
-
-test('herdr-check on Windows reports restart unavailable where reg query exits 0 with an empty or garbled reply', async (t) => {
-  for (const [label, stdout] of UNREADABLE_KEY_REPLIES) {
+// new behaviour: an exit-0 export that does not hold the key's own heading, or that holds a line herdr-setup cannot read, is unreadable, never an absent value
+test('herdr-check on Windows reports restart unavailable where reg export writes an empty, headingless or garbled file', async (t) => {
+  for (const [label, bytes, cause] of UNREADABLE_EXPORTS) {
     const m = windows(t);
-    m.win.key = () => ({ status: 0, stdout, stderr: '' });
+    m.win.export = (file) => writeExport(['export', RUN_KEY, file, '/y'], bytes);
     const { status, lines } = await windowsCheck(m);
     assert.equal(status, 4, `${label}: ${lines.join('\n')}`);
     assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4), label);
     assert.match(lines[4], /^restart: unavailable \(.+\); \S/, label);
+    assert.match(lines[4], cause, label);
   }
 });
 
@@ -1363,16 +1383,17 @@ function windowsSetup(t, options) {
     adds: [],
     /** @type {string | undefined} */
     value: undefined,
-    /** The answer to `reg query <key> /v <name>` for an absent value. */
-    absent: REG_ABSENT,
+    /** The export lines of the values after the repository's own. */
+    extra: /** @type {() => string[]} */ (() => []),
+    /** The answer to `reg export` after it wrote the key's lines to its file. */
+    done: EXPORT_DONE,
     addResult: /** @type {{ status: number, stdout: string, stderr: string }} */ ({ status: 0, stdout: 'The operation completed successfully.\r\n', stderr: '' }),
   };
   f.machine.run = (command, args, options = {}) => {
     win.seen.push({ command, args });
     if (command === 'hc' && args.join(' ') === 'server status') return { status: 0, stdout: HC_STATUS_LIVE, stderr: '' };
     if (command === 'hc' && args.join(' ') === 'get t5 --json') return { status: 0, stdout: R7_RUNNING, stderr: '' };
-    if (command === REG_EXE && args.join(' ') === `query ${RUN_KEY}`) return win.value === undefined ? regListing(...OTHER_RUN_VALUES) : regPresent(valueName(f.repository), win.value);
-    if (command === REG_EXE && args[0] === 'query') return win.value === undefined ? win.absent : regPresent(args[3], win.value);
+    if (isExport(command, args)) return writeExport(args, exportFile(...OTHER_RUN_LINES, ...(win.value === undefined ? [] : [exportString(valueName(f.repository), win.value)]), ...win.extra()), win.done);
     if (command === REG_EXE && args[0] === 'add') {
       win.adds.push(args);
       if (win.addResult.status === 0) win.value = args[7];
@@ -1589,7 +1610,7 @@ test('new behaviour: herdr-setup on Windows refuses a Run value of the quoted sh
 test('herdr-setup on Windows refuses before any change where reg.exe does not answer, naming reg.exe and its path', async (t) => {
   const { f, win } = windowsSetup(t);
   const base = f.machine.run;
-  f.machine.run = (command, args, options = {}) => (command === REG_EXE && args[0] === 'query' ? { status: 1, stdout: '', stderr: 'ERROR: Access is denied.\r\n' } : base(command, args, options));
+  f.machine.run = (command, args, options = {}) => (isExport(command, args) ? EXPORT_DENIED : base(command, args, options));
   const before = snapshot(f.record);
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 1, result.output);
@@ -1600,15 +1621,15 @@ test('herdr-setup on Windows refuses before any change where reg.exe does not an
   assert.deepEqual(win.adds, []);
 });
 
-test('herdr-setup on Windows refuses before any change where reg query exits 0 with an empty or garbled reply, writing no Run value', async (t) => {
-  for (const [label, stdout] of UNREADABLE_KEY_REPLIES) {
+test('herdr-setup on Windows refuses before any change where reg export writes an empty, headingless or garbled file, writing no Run value', async (t) => {
+  for (const [label, bytes, cause] of UNREADABLE_EXPORTS) {
     const { f, win } = windowsSetup(t);
     const base = f.machine.run;
-    f.machine.run = (command, args, options = {}) => (command === REG_EXE && args.join(' ') === `query ${RUN_KEY}` ? { status: 0, stdout, stderr: '' } : base(command, args, options));
+    f.machine.run = (command, args, options = {}) => (isExport(command, args) ? writeExport(args, bytes) : base(command, args, options));
     const before = snapshot(f.record);
     const result = await setup(f, { env: win.env });
     assert.equal(result.status, 1, `${label}: ${result.output}`);
-    assert.match(result.output, /reg query did not list the key/, label);
+    assert.match(result.output, cause, label);
     assert.deepEqual(win.adds, [], label);
     assertUnchanged(f, before);
     assert.equal(opensOf(f).length, 0, label);
@@ -1817,15 +1838,14 @@ test('herdr-setup on Windows counts the time its coordinator reads take toward t
 
 test('herdr-check on Windows reads the Run value from the whole key, so a missing value reads as not done in any display language', async (t) => {
   const absent = windows(t);
-  absent.win.reg = () => REG_ABSENT_GERMAN;
-  absent.win.key = () => regListing(...OTHER_RUN_VALUES);
+  absent.win.own = undefined;
+  absent.win.done = EXPORT_DONE_GERMAN;
   const missing = await windowsCheck(absent);
   assert.deepEqual(missing.lines, [...WINDOWS_LINES.slice(0, 4), `restart: not done (no Run value ${valueName(absent.f.repository)}); run herdr-setup for this repository`]);
   assert.equal(missing.status, 1);
 
   const present = windows(t);
-  present.win.reg = () => REG_ABSENT_GERMAN;
-  present.win.key = () => regListing(...OTHER_RUN_VALUES, [valueName(present.f.repository), 'REG_SZ', runData(shimOf(present.f.home, present.f.repository))]);
+  present.win.done = EXPORT_DONE_GERMAN;
   const found = await windowsCheck(present);
   assert.deepEqual(found.lines, WINDOWS_LINES);
   assert.equal(found.status, 0, found.lines.join('\n'));
@@ -1833,7 +1853,7 @@ test('herdr-check on Windows reads the Run value from the whole key, so a missin
 
 test('herdr-setup on Windows writes a missing Run value where reg.exe words its absence in another language', async (t) => {
   const { f, win } = windowsSetup(t);
-  win.absent = REG_ABSENT_GERMAN;
+  win.done = EXPORT_DONE_GERMAN;
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 0, result.output);
   assert.equal(win.adds.length, 1);
@@ -1842,7 +1862,7 @@ test('herdr-setup on Windows writes a missing Run value where reg.exe words its 
 test('herdr-check on Windows reports restart unavailable where gh gives a login ending in a hyphen, though the Run value names it', async (t) => {
   const m = windows(t);
   m.win.gh = { status: 0, stdout: 'octocat-\n', stderr: '' };
-  m.win.reg = (name) => regPresent(name, `${runData(shimOf(m.f.home, m.f.repository))}-`);
+  m.win.own = `${runData(shimOf(m.f.home, m.f.repository))}-`;
   const { status, lines } = await windowsCheck(m);
   assert.equal(status, 4, lines.join('\n'));
   causeOf(lines[4], 'restart', 'unavailable', 'run gh auth login, then rerun herdr-check');
@@ -1856,6 +1876,96 @@ test('herdr-setup on Windows refuses a gh login ending in a hyphen before any ch
   assert.ok(result.output.includes('gh gave no GitHub login'), result.output);
   assert.deepEqual(win.adds, []);
   assert.deepEqual(opensOf(f), []);
+});
+
+// new behaviour: the Run key is read from reg.exe's UTF-16 export, so a name or data is read exactly as stored, whatever the console's code page
+const RESTART_SETUP = 'run herdr-setup for this repository';
+const NOT_ANSWERING_REG = 'check that reg query answers, then rerun herdr-check';
+const exportTo = (file, bytes) => writeExport(['export', RUN_KEY, file, '/y'], bytes);
+
+test('new behaviour: herdr-check on Windows reports restart done for a repository folder named café 100%, its Run value name reaching the check only through the UTF-16 export', async (t) => {
+  const m = windows(t, { name: 'café 100%' });
+  assert.ok(valueName(m.f.repository).includes('café 100%'), valueName(m.f.repository));
+  const { status, lines } = await windowsCheck(m);
+  assert.deepEqual(lines, WINDOWS_LINES);
+  assert.equal(status, 0);
+  assert.equal(m.win.exports.length, 1, 'the Run key was not exported');
+});
+
+test('new behaviour: herdr-setup on Windows with a repository folder named café 100% exits 3 on a second run with exactly one reg add overall', async (t) => {
+  const { f, win } = windowsSetup(t, { name: 'café 100%' });
+  const first = await setup(f, { env: win.env });
+  assert.equal(first.status, 0, first.output);
+  const second = await setup(f, { env: win.env });
+  assert.equal(second.status, 3, second.output);
+  assert.equal(win.adds.length, 1, 'the Run value was written more than once');
+});
+
+test('new behaviour: herdr-check on Windows reads a Run value name and data holding a backslash and a quote unescaped, as the export writes them escaped', async (t) => {
+  const m = windows(t, { name: 'quo"te' });
+  const home = join(dirname(m.f.home), 'herdr\\app');
+  cpSync(m.f.home, home, { recursive: true });
+  m.win.env.HERDR_APP_HOME = home;
+  const name = valueName(m.f.repository);
+  const data = runData(shimOf(home, m.f.repository));
+  const line = exportString(name, data);
+  assert.ok(name.includes('"') && data.includes('\\'), `${name} ${data}`);
+  assert.ok(line.includes('\\"') && line.includes('\\\\'), line);
+  m.win.export = (file) => exportTo(file, exportFile(line));
+  const { status, lines } = await windowsCheck(m);
+  assert.deepEqual(lines, WINDOWS_LINES);
+  assert.equal(status, 0);
+});
+
+test('new behaviour: herdr-check on Windows is not hidden by a dword, a multi-line hex(2) value or the default value before the repository\'s value, and reads no subkey section', async (t) => {
+  const before = [exportString('Before', 'x'), '"Count"=dword:00000001', exportExpand('Long', 'x'.repeat(40)), '@="default"'];
+  assert.ok(before[2].includes('\\\r\n  '), 'the hex(2) value is not continued over lines');
+  const run = async (own) => {
+    const m = windows(t);
+    const name = valueName(m.f.repository);
+    const sub = [`${RUN_HEADING.slice(0, -1)}\\Sub]`, exportString(name, 'other')];
+    const value = own ? [exportString(name, runData(shimOf(m.f.home, m.f.repository)))] : [];
+    m.win.export = (file) => exportTo(file, exportBytes(['Windows Registry Editor Version 5.00', '', RUN_HEADING, ...before, ...value, '', ...sub, '']));
+    return { name, ...(await windowsCheck(m)) };
+  };
+  const found = await run(true);
+  assert.deepEqual(found.lines, WINDOWS_LINES);
+  assert.equal(found.status, 0);
+  const missing = await run(false);
+  assert.deepEqual(missing.lines, [...WINDOWS_LINES.slice(0, 4), `restart: not done (no Run value ${missing.name}); ${RESTART_SETUP}`]);
+  assert.equal(missing.status, 1);
+});
+
+test('new behaviour: herdr-check on Windows reports restart unavailable naming the cause, exiting 4, for an unreadable line, an export without the key heading, an export not in UTF-16LE and a failed export', async (t) => {
+  const utf8 = Buffer.from(['Windows Registry Editor Version 5.00', '', RUN_HEADING, ''].join('\r\n'), 'utf8');
+  for (const [label, answer, cause] of /** @type {[string, (file: string) => { status: number, stdout: string, stderr: string }, RegExp][]} */ ([
+    ['unreadable line', (file) => exportTo(file, exportFile('this is not a value')), /wrote a line herdr-setup does not read: this is not a value/],
+    ['no key heading', (file) => exportTo(file, exportBytes(['Windows Registry Editor Version 5.00', '', '[HKEY_CURRENT_USER\\Software\\Other]', ''])), /did not list the key/],
+    ['not UTF-16LE', (file) => exportTo(file, utf8), /did not write UTF-16/],
+    ['failed export', () => EXPORT_DENIED, /ERROR: Access is denied\./],
+  ])) {
+    const m = windows(t);
+    m.win.export = answer;
+    const { status, lines } = await windowsCheck(m);
+    assert.equal(status, 4, `${label}: ${lines.join('\n')}`);
+    assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4), label);
+    assert.match(causeOf(lines[4], 'restart', 'unavailable', NOT_ANSWERING_REG), cause, label);
+  }
+});
+
+test('new behaviour: herdr-check on Windows leaves no fabraik-run-key temporary folder behind after a successful read or a failed parse', async (t) => {
+  for (const [label, answer] of /** @type {[string, ((file: string) => { status: number, stdout: string, stderr: string }) | undefined][]} */ ([
+    ['successful read', undefined],
+    ['failed parse', (file) => exportTo(file, exportFile('this is not a value'))],
+  ])) {
+    const m = windows(t);
+    m.win.export = answer;
+    await windowsCheck(m);
+    assert.equal(m.win.exports.length, 1, `${label}: the Run key was not exported`);
+    const folder = dirname(m.win.exports[0]);
+    assert.ok(basename(folder).startsWith('fabraik-run-key-'), `${label}: ${folder}`);
+    assert.equal(existsSync(folder), false, `${label}: ${folder} was left behind`);
+  }
 });
 
 // new behaviour: a --target spelt by its Windows 8.3 short name is the same repository root as its long spelling. This
@@ -2091,12 +2201,10 @@ test('herdr-setup on Windows in a Home deletes each coordinated project\'s Run v
     { folder: 'unmarked' },
   ]);
   const values = new Map(listed.filter(({ value }) => value).map(({ name, path }) => [name, runCommand(path)]));
-  const inner = f.machine.run;
   const deletes = [];
+  win.extra = () => [...values].map(([name, data]) => exportString(name, data));
+  const inner = f.machine.run;
   f.machine.run = (command, args, options = {}) => {
-    if (command === REG_EXE && args.join(' ') === `query ${RUN_KEY}`) {
-      return regListing(...OTHER_RUN_VALUES, ...(win.value === undefined ? [] : [[valueName(f.repository), 'REG_SZ', win.value]]), ...[...values].map(([name, data]) => [name, 'REG_SZ', data]));
-    }
     if (command === REG_EXE && args[0] === 'delete') {
       deletes.push(args);
       values.delete(args[3]);
@@ -2144,8 +2252,7 @@ test('herdr-check on Windows in a Home reports restart not done while a coordina
     const m = windows(t);
     const { f, win } = m;
     const [coordinated, quiet] = listWindowsHome(f, [{ folder: 'Fab Raik', coordinated: true }, { folder: 'Quiet One', coordinated: false }]);
-    win.key = () => regListing(...OTHER_RUN_VALUES, [valueName(f.repository), 'REG_SZ', runData(shimOf(f.home, f.repository))],
-      ...(coordinatedValue ? [[coordinated.name, 'REG_SZ', runCommand(coordinated.path)]] : []), [quiet.name, 'REG_SZ', runCommand(quiet.path)]);
+    win.extra = () => [...(coordinatedValue ? [exportString(coordinated.name, runCommand(coordinated.path))] : []), exportString(quiet.name, runCommand(quiet.path))];
     const { status: got, lines } = await windowsCheck(m);
     assert.equal(got, status, `${label}: ${lines.join('\n')}`);
     assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4), label);
