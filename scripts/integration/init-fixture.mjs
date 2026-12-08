@@ -3,7 +3,7 @@
 // the profile-dependent tests and the sweep-scope tests on their own.
 // The existing-manual sample is also hostile: it holds a home marker, customer folders and scripts, a readme citing a customer
 // path, a non-default epic label and a lint that counts the customer folder as a root, with line-ending conversion and run marks on.
-// It runs the adopter documentation lint and the full suite, then judges a CRLF checkout of the contract files by its drift check.
+// It runs the adopter documentation lint, judges a CRLF checkout of the contract files by its drift check, then runs the full suite on Linux and Windows.
 // Windows and macOS also run one focused Azure command proof in the Codex-only sample; both omit the other
 // empty-repository and absent-runtime child contexts, and Windows also the dependency-free Greptile one.
 // Only the wire fixture installs npm dependencies, and it installs with the documentation sweep on. Retire with the installed-platform proof,

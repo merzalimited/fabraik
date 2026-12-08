@@ -62,7 +62,8 @@ configuration file in the `supabase` folder. After init it uses a non-default ep
 counts the `supabase` folder as a path root. Line-ending conversion is on, and four session run marks are set for init,
 the lint and the child suite. On all three platforms it first runs that adopter documentation lint. It then checks out
 the installed pinned contract files with carriage-return line endings, and the installed drift check must report none
-of them. The Herdr-only contract file is absent, since this sample has Herdr off. Last, it runs its full child suite.
+of them. The Herdr-only contract file is absent, since this sample has Herdr off.
+Last, on Linux and Windows, it runs its full child suite.
 A home-marker path leak fails this sample, and so does a shared document that names a missing `supabase` path. So does
 a drift check that compares line endings byte for byte.
 

@@ -291,14 +291,14 @@ non-GitHub tracker. Each omitted profile keeps its acceptance checks and emits `
 
 | Omitted macOS repetition | What it uniquely observed | Surviving observer |
 |---|---|---|
-| Any of the six | darwin branches: `closeout-cleanup.test.mjs`, `coordinator.test.mjs`, `workflow-contract.test.mjs`, `codex-hooks-windows.test.mjs`, `run-folder.test.mjs` | none lost; all installed and run in macOS `both-greptile` |
+| Any of the six | darwin branches: `closeout-cleanup.test.mjs`, `workflow-contract.test.mjs`, `codex-hooks-windows.test.mjs`, `run-folder.test.mjs` | none lost; macOS `both-greptile` installs them and runs them under the same skip conditions |
 | Any of the six | Guarantee 1 guard and hook tests (`unsafe-git`, `prepush`, `precommit`, `settings-policy`, `verify-green`, `check-agents`, `handoff-check`, `test-output-filter`, `codex-hook-adapters`, `posix-shell`, `run-log`, `owner-menu`) | macOS `both-greptile` (both runtimes, Herdr on); Herdr-off sample routing cases run from their own fixtures in `owner-menu.test.mjs` |
 | `claude-only`, `codex-only` | skip predicates and import resolution with a runtime absent; tracker-specific board config under markdown and Azure | Linux full suites; macOS keeps repeated-init and manifest acceptance, the Markdown shared-path scan (all platforms) and the Azure proof |
-| `empty` | docs site `local` (no installed test reads it) | Linux full suite; macOS keeps review-pair usage, stock-row retirement and isolation |
+| `empty` | docs site `local`, read by the shared-path scan in `workflow-contract.test.mjs` | Linux full suite; macOS keeps the local-site file and manifest checks, review-pair usage, stock-row retirement and isolation |
 | `existing-manual` | full suite in a hostile checkout | Linux and Windows full suites; macOS keeps hostile lint, CRLF drift check and corrupt-settings refusal |
 | `upgrade-oldest-off`, `upgrade-predecessor-home` | upgraded tree's suite (Herdr off, a file subset of `both-greptile`) | Linux full suites; macOS keeps every update, receipt, settings and drift-refusal acceptance |
 | Honesty | silent omission | every omission emits `full child suite omitted on macOS`, pinned by `installed suite selection preserves required platform execution` in `scripts/lib/ci-gate.test.mjs` |
-| Cap lock and 929 | Herdr-only | unchanged, in macOS `both-greptile` |
+| Cap lock and 929 | cap lock needs Herdr; 929 needs Codex | unchanged, in macOS `both-greptile` |
 
 Repository-specific choices are adopted from local measurement, not from external publication, and local evidence
 wins on conflict.

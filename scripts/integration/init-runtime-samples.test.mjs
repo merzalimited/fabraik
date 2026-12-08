@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { SAMPLES, assertInstalledSuite, assertRepeatedInit, childSuiteCounts, installSample, omittedOn, runSample, runSampleGit } from './init-fixture.mjs';
+import { SAMPLES, assertInstalledSuite, assertRepeatedInit, childSuiteCounts, childSuiteOutcomes, installSample, omittedOn, runSample, runSampleGit } from './init-fixture.mjs';
 
 for (const { name } of SAMPLES.slice(2)) {
   test(`installed factory: ${name}`, async (t) => {
@@ -20,12 +20,14 @@ for (const { name } of SAMPLES.slice(2)) {
     }
     assertInstalledSuite(t, sample, name);
     if (name === 'codex-only' && omittedOn(name)) {
+      const title = 'Azure commands route native card identities without GitHub issue writes';
       const azure = runSample(sample, process.execPath, [
         '--test', '--test-reporter=tap',
-        '--test-name-pattern=^Azure commands route native card identities without GitHub issue writes$',
+        `--test-name-pattern=^${title}$`,
         'scripts/lib/azure-workflow.test.mjs',
       ]);
       assert.equal(azure.status, 0, azure.diagnostic);
+      assert.deepEqual(childSuiteOutcomes(azure.stdout, (found) => found === title), [{ title, result: 'pass' }], azure.diagnostic);
       const counts = childSuiteCounts(azure.stdout, azure.diagnostic);
       assert.equal(counts.pass, 1, azure.diagnostic);
       t.diagnostic(`installed Azure command proof: ${JSON.stringify(counts)}`);
