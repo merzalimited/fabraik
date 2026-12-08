@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { SAMPLES, assertInstalledSuite, assertRepeatedInit, childSuiteCounts, installSample, runSample, runSampleGit } from './init-fixture.mjs';
+import { SAMPLES, assertInstalledSuite, assertRepeatedInit, childSuiteCounts, installSample, omittedOn, runSample, runSampleGit } from './init-fixture.mjs';
 
 for (const { name } of SAMPLES.slice(2)) {
   test(`installed factory: ${name}`, async (t) => {
@@ -19,7 +19,7 @@ for (const { name } of SAMPLES.slice(2)) {
       assert.equal(config.PARKED_LANE, null);
     }
     assertInstalledSuite(t, sample, name);
-    if (name === 'codex-only' && process.platform === 'win32') {
+    if (name === 'codex-only' && omittedOn(name)) {
       const azure = runSample(sample, process.execPath, [
         '--test', '--test-reporter=tap',
         '--test-name-pattern=^Azure commands route native card identities without GitHub issue writes$',

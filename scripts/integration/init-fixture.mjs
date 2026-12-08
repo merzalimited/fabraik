@@ -4,8 +4,8 @@
 // The existing-manual sample is also hostile: it holds a home marker, customer folders and scripts, a readme citing a customer
 // path, a non-default epic label and a lint that counts the customer folder as a root, with line-ending conversion and run marks on.
 // It runs the adopter documentation lint and the full suite, then judges a CRLF checkout of the contract files by its drift check.
-// Windows also runs one focused Azure command proof in the Codex-only sample; it omits the other
-// empty-repository, absent-runtime and dependency-free Greptile child contexts.
+// Windows and macOS also run one focused Azure command proof in the Codex-only sample; both omit the other
+// empty-repository and absent-runtime child contexts, and Windows also the dependency-free Greptile one.
 // Only the wire fixture installs npm dependencies, and it installs with the documentation sweep on. Retire with the installed-platform proof,
 // not the narrower installer and hook policy tests.
 import assert from 'node:assert/strict';
