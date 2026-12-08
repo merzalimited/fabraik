@@ -1214,44 +1214,43 @@ test('fabraik init --home TAG fetches nothing into a clone missing objects', asy
     assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
     const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', clone);
     assert.equal(result.status, 1, report(result));
-    assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); nothing was written to the Home\.$/m, report(result));
+    assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a Home without fetching.*\); nothing was written to the Home\.$/m, report(result));
     assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
     assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
   });
 });
 
-test('fabraik init --home TAG under an older Git is refused only where the Home can fetch', async (t) => {
+test('fabraik init --home TAG under an older Git is refused for any Home and writes nothing', async (t) => {
   const release = homeRelease();
-  const remote = ['remote.origin.url', 'https://example.invalid/home.git'];
   const cases = [
-    { what: 'an ordinary Home is set up', settings: [] },
-    { what: 'a remote marked promisor=false is set up', settings: [remote, ['remote.origin.promisor', 'false']] },
-    { what: 'a remote with only a partial clone filter is refused and nothing is written', settings: [remote, ['remote.origin.partialclonefilter', 'blob:none']], refused: true },
+    { what: 'an ordinary fresh Home without a lock', prepare: () => {} },
+    {
+      what: 'an ordinary Home with a committed lock',
+      prepare: (fx) => {
+        mkdirSync(join(fx.target, '.agents'), { recursive: true });
+        writeFileSync(join(fx.target, LOCK), lockBytes(release));
+        writeFileSync(join(fx.target, PROJECT_LIST), PROJECT_LIST_BYTES);
+        writeFileSync(join(fx.target, SETTINGS), SETTINGS_BYTES);
+        fx.commit();
+      },
+    },
   ];
-  for (const { what, settings, refused } of cases) {
+  for (const { what, prepare } of cases) {
     await t.test(what, (st) => {
       if (process.platform === 'win32') {
         st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
         return;
       }
       const fx = homeScratch(st, release);
-      for (const [key, value] of settings) fx.git('config', key, value);
-      const fetching = spawnSync('git', ['-C', fx.target, 'config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$'], { encoding: 'utf8', env: fx.env });
-      assert.equal(fetching.stdout, settings.filter(([key]) => key !== remote[0]).map(([key, value]) => `${key} ${value}\n`).join(''));
+      prepare(fx);
       const PATH = olderGitPath(fx.base, String(fx.env.PATH));
       const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
       assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
       const before = homeImage(fx);
       const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
-      if (refused) {
-        assert.equal(result.status, 1, report(result));
-        assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); nothing was written to the Home\.$/m, report(result));
-        assert.deepEqual(homeImage(fx), before);
-      } else {
-        assert.equal(result.status, 0, report(result));
-        assert.deepEqual(trackedPaths(fx), HOME_PATHS);
-        assertCache(fx, release);
-      }
+      assert.equal(result.status, 1, report(result));
+      assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a Home without fetching.*\); nothing was written to the Home\.$/m, report(result));
+      assert.deepEqual(homeImage(fx), before);
     });
   }
 });

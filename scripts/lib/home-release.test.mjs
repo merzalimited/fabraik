@@ -3,8 +3,8 @@
 // lock bytes, and a cache folder whose files and modes the test sets itself. The release is served in process by an
 // `exec` double (the attestation calls) and a mocked `fetch` (the public release route). No expected value is computed
 // by the production code under test.
-// One in-process runHomeInit test publishes a competing lock mid-run, and three unit tests call localReadEnv,
-// requireNoFetch and unbornHead directly.
+// One in-process runHomeInit test publishes a competing lock mid-run, and two unit tests call localReadEnv
+// and unbornHead directly.
 // Run: node --test scripts/lib/home-release.test.mjs
 //
 // Price tag: a handful of scratch git repositories and small cache folders; no test reaches GitHub.
@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { runCheck } from './fabraik-check.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
-import { localReadEnv, requireNoFetch, unbornHead } from './home-release.mjs';
+import { localReadEnv, unbornHead } from './home-release.mjs';
 
 const TAG = 'v1.4.0';
 const CANONICAL = 'merzalimited/fabraik';
@@ -162,6 +162,24 @@ function olderGitPath(base, path) {
     '  if [ "$arg" = --no-lazy-fetch ]; then echo "unknown option: --no-lazy-fetch" >&2; exit 129; fi',
     'done',
     'unset GIT_NO_LAZY_FETCH',
+    `PATH='${path.replaceAll("'", "'\\''")}'`,
+    'export PATH',
+    'exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return `${folder}${delimiter}${path}`;
+}
+
+// The PATH that puts a stand-in before `path` whose probe with --no-lazy-fetch ends by SIGKILL, as a Git killed from
+// outside does, and which runs the real Git found on `path` otherwise. POSIX only.
+function signalGitPath(base, path) {
+  const folder = join(base, 'signal-git');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'git'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    '  if [ "$arg" = --no-lazy-fetch ]; then kill -KILL $$; fi',
+    'done',
     `PATH='${path.replaceAll("'", "'\\''")}'`,
     'export PATH',
     'exec git "$@"',
@@ -502,7 +520,7 @@ test('home check: a lock HEAD names but the clone does not hold is reported unav
       process.env.PATH = path;
     }
     assert.equal(result.status, 4, reply(result));
-    assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); make the Home repository readable to Git, then check again$/, reply(result));
+    assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git 2\.45 or later is needed to read a Home without fetching.*\); make the Home repository readable to Git, then check again$/, reply(result));
     assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
     assert.deepEqual(store(), before, 'check fetched an object');
   });
@@ -661,75 +679,48 @@ test('home check: a branch ref naming a tree is reported unavailable as HEAD not
   assert.ok(!result.lines.some((line) => /healthy|refused/.test(line)), reply(result));
 });
 
-test('home check: an older Git is refused only where the Home can fetch', async (t) => {
-  const exec = serve(t);
-  const healthy = `lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`;
-  const remote = ['remote.origin.url', 'https://example.invalid/home.git'];
-  const cases = [
-    { what: 'an ordinary Home passes', settings: [] },
-    { what: 'a remote marked promisor=false passes', settings: [remote, ['remote.origin.promisor', 'false']] },
-    { what: 'a remote with only a partial clone filter is refused', settings: [remote, ['remote.origin.partialclonefilter', 'blob:none']], refused: true },
-    { what: 'a remote whose only fetching setting is extensions.partialclone is refused', settings: [remote, ['core.repositoryformatversion', '1'], ['extensions.partialclone', 'origin']], refused: true },
-    { what: 'a remote whose only fetching setting is promisor=true is refused', settings: [remote, ['remote.origin.promisor', 'true']], refused: true },
-    { what: 'a remote with an empty name marked promisor=true is refused', settings: [['remote..promisor', 'true']], refused: true },
-    { what: 'a remote with an empty name and a partial clone filter is refused', settings: [['remote..partialclonefilter', 'blob:none']], refused: true },
-    { what: 'a filter under a remote name beginning with a slash passes', settings: [['remote./x.partialclonefilter', 'blob:none']] },
-    { what: 'a junk promisor value under a remote name beginning with a slash passes', settings: [['remote./x.promisor', 'garbage']] },
-    { what: 'a remote named with true and a line separator, marked promisor=false, passes', settings: [['remote.origin true\u2028suffix.promisor', 'false']] },
-  ];
-  const fetchingKey = /^(extensions\.partialclone|remote\.[^]*\.(promisor|partialclonefilter))$/;
-  for (const { what, settings, refused } of cases) {
-    await t.test(what, async (st) => {
-      if (process.platform === 'win32') {
-        st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
-        return;
-      }
-      const fx = home(st);
-      for (const [key, value] of settings) {
-        const set = spawnSync('git', ['-C', fx.target, 'config', key, value], { encoding: 'utf8', env: gitEnvironment() });
-        assert.equal(set.status, 0, set.stderr);
-      }
-      const fetching = spawnSync('git', ['-C', fx.target, 'config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$'], { encoding: 'utf8', env: gitEnvironment() });
-      assert.equal(fetching.stdout, settings.filter(([key]) => fetchingKey.test(key)).map(([key, value]) => `${key} ${value}\n`).join(''));
-      const path = String(process.env.PATH);
-      process.env.PATH = olderGitPath(fx.base, path);
-      let result;
-      try {
-        const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8' });
-        assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
-        result = await fx.check(exec);
-      } finally {
-        process.env.PATH = path;
-      }
-      if (refused) {
-        assert.equal(result.status, 4, reply(result));
-        assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); make the Home repository readable to Git, then check again$/, reply(result));
-        assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
-      } else {
-        assert.equal(result.status, 0, reply(result));
-        assert.ok(result.lines.includes(healthy), reply(result));
-      }
-    });
-  }
-});
-
-test('requireNoFetch under an older Git throws where the configuration cannot be read', (t) => {
+test('home check: an older Git is refused for any Home, exit 4', async (t) => {
   if (process.platform === 'win32') {
     t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
     return;
   }
-  const base = mkdtempSync(join(tmpdir(), 'fabraik-no-fetch-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const exec = serve(t);
+  const fx = home(t);
   const path = String(process.env.PATH);
-  const older = { PATH: olderGitPath(base, path) };
-  assert.notEqual(spawnSync('git', ['--no-lazy-fetch', 'version'], { env: older }).status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
-  const missing = join(base, 'missing');
-  assert.notEqual(spawnSync('git', ['-C', missing, 'config', '--get-regexp', '^extensions'], { env: older }).status, 0, 'git can read the missing folder');
-  const unreadable = /the Git configuration could not be read to rule out a partial clone/;
-  assert.throws(() => requireNoFetch(missing, older), unreadable);
-  const none = { PATH: join(base, 'no-git') };
-  assert.notEqual(spawnSync('git', ['--no-lazy-fetch', 'version'], { env: none }).error, undefined, 'a Git is found on the empty PATH');
-  assert.throws(() => requireNoFetch(base, none), unreadable);
+  process.env.PATH = olderGitPath(fx.base, path);
+  let result;
+  try {
+    const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8' });
+    assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+    result = await fx.check(exec);
+  } finally {
+    process.env.PATH = path;
+  }
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git 2\.45 or later is needed to read a Home without fetching.*\); make the Home repository readable to Git, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+});
+
+test('home check: a Git probe ended by a signal is reported as Git not running, exit 4', async (t) => {
+  if (process.platform === 'win32') {
+    t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+    return;
+  }
+  const exec = serve(t);
+  const fx = home(t);
+  const path = String(process.env.PATH);
+  process.env.PATH = signalGitPath(fx.base, path);
+  let result;
+  try {
+    const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8' });
+    assert.equal(probe.signal, 'SIGKILL', 'the stand-in does not end the probe by a signal');
+    result = await fx.check(exec);
+  } finally {
+    process.env.PATH = path;
+  }
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git could not be run \(SIGKILL\).*\); make the Home repository readable to Git, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
 });
 
 test('home check: a reftable Home whose current branch names a tree is reported unavailable as HEAD not resolving to a commit, exit 4', async (t) => {
