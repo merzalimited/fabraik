@@ -156,12 +156,14 @@ node "../fabraik-{{TAG}}/scripts/fabraik.mjs" init --target "."
 Init asks the [installation questions](INSTALL-INIT-REFERENCE.md#the-questions) at the terminal. Answer them for this
 project:
 
-- Choose the runtimes you actually use. When you select both, decide whether to authorize cross-family sharing.
+- Name the tools you use from Claude, Codex and Gemini. Init suggests the ones it finds on your PATH, and Enter takes them. When you select both Claude and Codex, decide whether to authorize cross-family sharing.
+- Herdr is recommended, and Enter takes yes. Choose when finished work waits for your yes, and whether each plan needs approval.
 - Unless you have connected the repository and chosen that service, leave Greptile off.
-- Only where you run this repository's work in Herdr, turn the Herdr add-on on.
 - Choose your real interface type and your existing standards or starter pages.
 
-For noninteractive use, init reads an [answers file](INSTALL-INIT-REFERENCE.md#the-questions) instead.
+Before it writes anything, init shows the settings it will record and asks you to confirm them. For noninteractive use, init
+reads an [answers file](INSTALL-INIT-REFERENCE.md#the-questions) instead and takes the recommended setup for what your PATH shows;
+add `--yes` to confirm the settings it shows, as [Run it from a script](INSTALL-INIT-REFERENCE.md#run-it-from-a-script) says.
 The workflow explanation guides and reference pages are on Fabraik’s own site. The installed skills and checks
 govern the workflow.
 
@@ -376,8 +378,8 @@ A repository installed without the gate gets it from a second run of init. That 
 
 1. Take a copy of the workflow whose manifest matches the installed one, such as the release or commit this repository was installed from. Init refuses any other copy.
 2. Write an answers file, as [The questions](INSTALL-INIT-REFERENCE.md#the-questions) describes, with `"directDocs": true`.
-3. Give every other answer as the repository holds it: its tracker, board and documents. Where a document's fixed path holds a pointer page, answer the path that page links, so the gate excludes the document itself. Copy `runtimes`, `greptile`, `docSweep`, `herdr` and `docsSite` from its settings file, giving a key it leaves out its default. Where both runtimes run, as they do when `runtimes` is left out, give `crossFamilyReview` as the settings file holds it, else `false`. Where one runtime runs, leave `crossFamilyReview` out of the answers file, which refuses it there. Leave its other keys, such as `planApproval`, `waitForOwner`, `seats` and `coordinator`, where they are: the answers file refuses them.
-4. Run `init` with `--answers` and that file, as [The command](INSTALL-INIT-REFERENCE.md#the-command) shows. The terminal questions never ask `docsSite`, so use the file.
+3. Give every other answer as the repository holds it: its tracker, board and documents. Where a document's fixed path holds a pointer page, answer the path that page links, so the gate excludes the document itself. Leave out each settings key you do not mean to change: a key the answers leave out takes the settings file's own value, and init compares the settings file only with the keys the answers give. Where you give one, copy it from the settings file: `runtimes`, `greptile`, `docSweep`, `herdr`, `docsSite`, `waitForOwner`, `planApproval`, `coordinator` (its runtime) or `gemini` (true where the file names the Antigravity reviewer). Where one runtime runs, leave `crossFamilyReview` out of the answers file, which refuses it there. Leave `seats` out: the answers file refuses it.
+4. Run `init` with `--answers` and that file, as [The command](INSTALL-INIT-REFERENCE.md#the-command) shows. Add `--yes` where there is no terminal to confirm the settings.
 5. Read any refusal in [What it refuses](INSTALL-INIT-REFERENCE.md#what-it-refuses). A carried file unlike this copy's, or a different helper at `scripts/lib/docs-route.mjs`, stops the run.
 6. Merge the files the run writes through a pull request.
 

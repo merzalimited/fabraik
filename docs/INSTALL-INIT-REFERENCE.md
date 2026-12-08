@@ -20,6 +20,7 @@ every result.
 |---|---|
 | [The command](#the-command) | Options, defaults and the fixed order of work |
 | [The questions](#the-questions) | Each question, its answers-file key, whether it is required, accepted values and where the answer is recorded |
+| [The settings summary and confirmation](#the-settings-summary-and-confirmation) | What init shows before it writes, how `--yes` and a terminal confirm, and how to run it from a script |
 | [What it writes](#what-it-writes) | The shared files, the carried files and the files that belong to the project |
 | [Codex compaction configuration](#codex-compaction-configuration) | The two Codex settings init and update merge, and how the merge treats an existing file |
 | [Documentation lint ownership and delivery](#documentation-lint-ownership-and-delivery) | Which lint files are shared, which belong to the project, and how an update treats them |
@@ -48,7 +49,7 @@ installs, and [the repository profile](../.agents/REPOSITORY.md#product) holds t
 ## The command
 
 ```text title="Usage"
-node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" init [--target "{{TARGET}}"] [--answers "{{ANSWERS_FILE}}"]
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" init [--target "{{TARGET}}"] [--answers "{{ANSWERS_FILE}}"] [--yes]
 ```
 
 Replace `{{FABRAIK_DISTRIBUTION}}` with the path of the Fabraik distribution. The options table describes `{{TARGET}}`
@@ -58,6 +59,7 @@ and `{{ANSWERS_FILE}}`.
 |---|---|---|---|
 | `--target {{TARGET}}` | The repository to install into | No | The current directory |
 | `--answers {{ANSWERS_FILE}}` | An answers file, as [The questions](#the-questions) describes | No | None: the command asks the questions at the terminal. With no terminal and no answers file, it exits 2 without asking |
+| `--yes` | Confirms the settings init shows, in place of a terminal's yes. Any other command refuses it as a usage error | No | None: a run with a terminal asks for the confirmation, and a run with neither a terminal nor `--yes` writes nothing and exits 1 |
 
 `init` works in a fixed order. It first checks the arguments. Unknown or repeated options, extra arguments,
 or no answers file where standard input is no terminal are usage errors. It reports them before it looks at the
@@ -75,7 +77,8 @@ commit the tag names must be the commit the release attests. Init then reads eve
 with replacement objects turned off, never from the work tree. Only a fresh install, where the target holds no manifest,
 records the release. A failed proof refuses with nothing written. Sign in to `gh` and retry once read access to
 the canonical releases works, or install from a fresh copy. Init makes the reads its closing steps need before it creates a
-board or writes a file, so a failed read refuses with nothing written. It then checks or creates the board, writes as
+board or writes a file, so a failed read refuses with nothing written. It then shows the settings it records and asks for
+[the confirmation](#the-settings-summary-and-confirmation), and only then checks or creates the board, writes as
 [What it writes](#what-it-writes) says, and last requires the installed manifest check to find nothing. Before the
 write, the command loads no file of the target as code and invokes none of its hooks. Git reads the target's own
 configuration as any git command does, a program that configuration names included.
@@ -97,8 +100,9 @@ in the order shown. The command refuses a key that is not listed.
 
 | Question | Key | Required | Accepted values | Where the answer is recorded |
 |---|---|---|---|---|
-| Which runtimes will this repository run? | `runtimes` | Yes | An array naming `claude`, `codex` or both, each once. At the terminal: `claude`, `codex` or `both` | `runtimes` in `.agents/factory-settings.json`; it decides which shared files init writes |
-| Authorize cross-family review? Asked after `both` | `crossFamilyReview` | Where `runtimes` names both; refused where it names one | `true` or `false`. At the terminal: `yes` or `no`, to a question that says what the other model family's provider receives and that the answer is no push authorisation or other approval | `"crossFamilyReview": true` in `.agents/factory-settings.json`, written only for `true`; `false` records nothing, and each job then asks before its first cross-family review |
+| Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity): type the ones you use from claude, codex and gemini, separated by commas. Gemini runs through the agy command | `runtimes` | No where `claude` or `codex` is on this machine's PATH; otherwise yes | An array naming `claude`, `codex` or both, each once. Left out, it takes the runtimes found on this machine's PATH, and a file that leaves it out with neither found refuses with `answers.json: runtimes: is required, because neither claude nor codex was found on this machine's PATH`. At the terminal: names from `claude`, `codex` and `gemini` separated by commas, and Enter takes the ones found. The question lists them as `On this machine's PATH: <names>; that only suggests.` and ends `(Enter for <names>)`, or `nothing found` and no Enter default. Where `antigravity` is on PATH without `agy`, it says gemini is not suggested, since the Gemini routes run `agy`. On Windows it says Gemini does no reviews, because Antigravity's terminal sandboxing cannot be verified there. A reply with a name outside the three, or with neither `claude` nor `codex`, is asked again with its cause in front | `runtimes` in `.agents/factory-settings.json`; it decides which shared files init writes |
+| Asked with the runtimes: whether Gemini is one of the tools you have | `gemini` | No | `true` or `false`. Left out, it is `true` where `agy` is on this machine's PATH, else `false`. At the terminal: the reply to the question above | No settings key of its own. Gemini reviews only where Claude and Codex check each other's work, so `"supplementalReviewer": {"runtime": "antigravity"}` is written only where `gemini`, both runtimes and `crossFamilyReview` are all true. Otherwise no Gemini review is recorded, and the Herdr question and the summary say so; Gemini stays available to run the Herdr coordinator |
+| Authorize cross-family review? Asked only after both Claude and Codex | `crossFamilyReview` | No; refused where `runtimes` names one | `true` or `false`; `true` when omitted where `runtimes` names both. At the terminal: `yes` or `no`, Enter for `yes`, to a question that says what the other model family's provider receives and that the answer is no push authorisation or other approval. Where gemini was chosen, it adds that each such review also sends them to Google's Antigravity for a supplemental review | `"crossFamilyReview": true` in `.agents/factory-settings.json`, written only for `true`; `false` records nothing, and each job then asks before its first cross-family review |
 | Where should cards live: a GitHub Project board (teams), Markdown files in this repository (one person), a Linear team, a Jira Cloud project, or an Azure Boards project? (github/markdown/linear/jira/azure) | `board.tracker` | No | `github` (default where omitted), `markdown`, `linear`, `jira` or `azure`. All hold GitHub `owner`, `ownerType` and `repository` for pull requests. Markdown is for one person; Linear adds `team`; Jira adds only `jira`; Azure adds only `azure`, the nonsecret configurations in the Jira and Azure rows. Non-GitHub trackers refuse GitHub `project`, `create` and `docSweep: true`; Jira and Azure also refuse `team`. Other trackers refuse provider-only settings | `scripts/lib/board-config.mjs` records `TRACKER`. Non-GitHub trackers create or verify no GitHub Project and ask no sweep question. Markdown holds one card per repository file ([manual](MARKDOWN-CARDS.md)); Linear records `LINEAR_TEAM` and starter `LINEAR_STATES` without a Linear request ([manual](LINEAR-CARDS.md)); Jira records validated `JIRA_CONFIG` without a Jira request ([manual](JIRA-CARDS.md)); Azure records validated `AZURE_CONFIG` without an Azure request ([manual](AZURE-CARDS.md)) |
 | GitHub login that owns the board | `board.owner` | Yes | 1 to 39 letters, digits or hyphens, with no hyphen first, last or doubled | `scripts/lib/board-config.mjs` |
 | Is it a personal account or an organisation? | `board.ownerType` | Yes | `user` or `organization`. At the terminal: `personal`, `organisation` or `organization` | `scripts/lib/board-config.mjs`; it chooses how init asks GitHub about the board |
@@ -107,18 +111,25 @@ in the order shown. The command refuses a key that is not listed.
 | Jira site origin and project key, then a status ID for each of the six columns, an issue-type ID for each of the five kinds, and the blocking-link type ID. Asked only for Jira | `board.jira`: exactly `site`, `project`, `states`, `issueTypes`, `blockLinkType` | Where `board.tracker` is `jira`; refused otherwise | The exact keys, canonical IDs, site restrictions and native compatibility rules are in [Jira configuration](JIRA-CARDS.md#configuration). Init refuses unknown keys at every mapping level | `JIRA_CONFIG` in `scripts/lib/board-config.mjs`. Init asks for and stores no email, token or credential, and performs no Jira administrative operation |
 | Azure organization slug, existing project universally unique identifier (UUID), then work-item types and states as JSON objects. Asked only for Azure | `board.azure`: exactly `organization`, `project`, `workItemTypes`, `states` | Where `board.tracker` is `azure`; refused otherwise | The exact keys, bounds, per-type six-column mapping and native compatibility rules are in [Azure configuration](AZURE-CARDS.md#configuration). Init refuses unknown keys at every level | `AZURE_CONFIG` in `scripts/lib/board-config.mjs`. Init asks for and stores no credential, makes no Azure request and creates no native resource |
 | Number of the existing GitHub Project, or `create` | `board.project` (a whole number of 1 or more) or `board.create` (`true`) | Exactly one of them where cards are on GitHub. Not asked, and refused in an answers file, where cards are markdown, Linear, Jira or Azure | Init accepts `create` only for a personal account. At the terminal, a yes or no to the question "Create a GitHub Project named ... with the Status and Workstream fields the workflow reads?" follows a `create` reply; no ends the run with nothing written | `scripts/lib/board-config.mjs` holds the project number |
-| Turn on the Greptile external review add-on? | `greptile` | Yes | `true` or `false`. At the terminal: `yes` or `no`. Connect the repository in the Greptile dashboard first | `greptile` in `.agents/factory-settings.json`; init writes the add-on's files only for `true` |
+| Who does each job: the recommended setup gives each job its own seat, a role whose model and effort the workflow ships and retunes with each release. Planning and reviewing run on the strongest models, building on a model sized to the work, and exploring and testing on a fast one. Where Claude and Codex are both present, reviews go to the other family. You can change who does each job later in Settings. Herdr is highly recommended: it gives you a coordinator that picks up Ready cards and runs several jobs side by side, and a queue panel showing what needs you, what is running and what is next. Use Herdr? | `herdr` | No | Boolean: `true` when omitted, or `false`. At the terminal: `yes` or `no`, Enter for `yes`. The question adds whether Herdr is on this machine's PATH, and where it is not, that each machine installs it through the `herdr-setup` skill. Where gemini is chosen and one runtime runs or cross-family review is declined, it first says that this install records no Gemini review. Asked for every tracker | `herdr` in `.agents/factory-settings.json`, always written; `true` writes the queue panel under `.agents/herdr/`, the queue reader, the coordinator and its cap lock, the weekly local retro, the `herdr-setup` skill with its `.claude/skills/` copy, and their tests, which each machine then follows once, running `herdr-setup` and `herdr-check` |
+| Which runtime should run the Herdr coordinator? Asked only with Herdr | `coordinator` | No | A runtime name: one of `runtimes`, or `antigravity` where `gemini` is `true`; `claude` when omitted where Claude runs, else `codex`. At the terminal: Enter takes that default. The question says that `antigravity` runs the coordinator in Google's Antigravity, which then receives the coordinator's conversation. Refused where `herdr` is `false` (`coordinator: is refused where herdr is false`), and refused outside the allowed names, an object included (`coordinator: must be claude or codex, or antigravity where gemini is true`, naming the runtimes of the file) | `"coordinator": {"runtime": "<runtime>"}` in `.agents/factory-settings.json`, written only with Herdr. Init sets only the runtime; a held file's `model` and `effort` are kept |
+| When should finished work wait for your yes? always: every finished card waits; on-screen: a card waits when its change shows on screen, and merges on its evidence otherwise; never: a card merges on its evidence, recorded as when-needed | `waitForOwner` | No | `always`, `on-screen` or `when-needed`; `on-screen` when omitted. At the terminal: `always`, `on-screen` or `never`, Enter for `on-screen`; `never` records `when-needed`. The question says that in every choice a card still waits when one of the risky-case wait reasons holds, and that a Herdr job for a Ready card does not follow the setting: it merges on its evidence unless its card carries the `show-me-first` marker. Any other value is refused: `answers.json: waitForOwner: must be always or on-screen or when-needed; found "sometimes"` | `waitForOwner` in `.agents/factory-settings.json`, always written |
+| Approve each plan before anything is built? | `planApproval` | No | `true` or `false`; `false` when omitted. At the terminal: `yes` or `no`, Enter for `no` | `planApproval` in `.agents/factory-settings.json`, always written |
+| Turn on the docs website, which renders this repository's documents as one site you build and open on your machine? | `docsSite` | No | `local` when omitted, `off` or `online`. At the terminal: `yes` for `local`, or `no` for `off`, Enter for `yes`; only an answers file turns it `online` | `docsSite` in `.agents/factory-settings.json`, written only for `local` or `online`; `local` writes the docs site's files under `docs-site/`, and `online` also its build workflow `.github/workflows/docs-site-build.yml`; [Open or publish your docs site](INSTALL-DOCS-SITE.md) gives the steps that follow |
+| Turn on the weekly docs check, the documentation sweep? Asked only where cards are on a GitHub Project | `docSweep` | No | Boolean: `true` when omitted where cards are on GitHub, the sweep state a settings file without the key gives, or `false`. At the terminal: `yes` or `no`, Enter for `yes`. Not asked where cards are markdown, Linear, Jira or Azure, which records `false`; those trackers refuse `true` | `docSweep` in `.agents/factory-settings.json`, always written; `true` writes everything [the documentation sweep add-on](#the-documentation-sweep-add-on) lists |
+| Turn on the Greptile external review add-on? | `greptile` | No | `true` or `false`; `false` when omitted. At the terminal: `yes` or `no`, Enter for `no`. Connect the repository in the Greptile dashboard first | `greptile` in `.agents/factory-settings.json`; init writes the add-on's files only for `true` |
 | Install the default documentation gate? Asked after Greptile, except for Azure | `directDocs` | No | Boolean: `true` when omitted from a version-1 answers file, except Azure, which defaults to `false` and refuses `true`; `false` declines creation. At the terminal: an explicit `yes` or `no`, with no blank default | No settings key; controls creation of the customer-owned gate and helper [The documentation route](INSTALL-DOC-ROUTE.md) describes. Init preserves existing files, so declining does not disable an existing gate. A later run answering `true` adds a missing gate, as [Add the gate after install](INSTALL-WORKFLOW.md#add-the-gate-after-install) says. |
-| Turn on the documentation sweep? Asked after the documentation gate | `docSweep` | No | Boolean: `true` when omitted where cards are on GitHub, the sweep state a settings file without the key gives, or `false`. At the terminal: `yes` or `no`. Not asked where cards are markdown, Linear, Jira or Azure, which records `false`; those trackers refuse `true` | `docSweep` in `.agents/factory-settings.json`, always written; `true` writes everything [the documentation sweep add-on](#the-documentation-sweep-add-on) lists |
-| Turn on the Herdr add-on, which runs this repository's work in the Herdr terminal app? Asked after the documentation sweep | `herdr` | No | Boolean: `false` when omitted, or `true`. At the terminal: `yes` or `no`. Asked for every tracker | `herdr` in `.agents/factory-settings.json`, always written; `true` writes the queue panel under `.agents/herdr/`, the queue reader, the coordinator and its cap lock, the weekly local retro, the `herdr-setup` skill with its `.claude/skills/` copy, and their tests, which each machine then follows once, running `herdr-setup` and `herdr-check` |
-| None: no terminal question asks it, so only an answers file sets it | `docsSite` | No | `off` when omitted, `local` or `online` | `docsSite` in `.agents/factory-settings.json`, written only for `local` or `online`; `local` writes the docs site's files under `docs-site/`, and `online` also its build workflow `.github/workflows/docs-site-build.yml`; [Open or publish your docs site](INSTALL-DOCS-SITE.md) gives the steps that follow |
 | Does the project have a user interface? | `userInterface` | Yes | `true` or `false` | `docs/DESIGN-SYSTEM.md` is a starter page for `true` and a page recording that there is none for `false`; also the `visual verification` row of the profile |
 | Is it a web interface, driven in a browser? | `webInterface` | Yes, in an answers file even where `userInterface` is `false` | `true` or `false`; `false` where `userInterface` is `false`. Asked only where there is a user interface | The `visual verification` row of the profile and, where Codex runs, `.codex/rules/playwright.rules`. No program reads this answer back |
 | Coding standards, testing strategy and (with a user interface) design system: the path of your existing document, or `starter` | `codingStandards`, `testingStrategy`, `designSystem` | `codingStandards` and `testingStrategy`: yes. `designSystem`: where `userInterface` is `true`; refused where it is `false` | `starter` or a repository-relative path of letters, digits, dots, hyphens, underscores and forward slashes, with no empty, `.`, `..` or `.git` segment, `.git` in any letter case | The page at `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` or `docs/DESIGN-SYSTEM.md`: a starter page, a page that points to the named document, or the named document itself where the answer is that fixed path |
 
-Every answers file holds `version`, which must be `1`. At the terminal, the command asks yes or no, runtimes, tracker, kind-of-owner and Linear
-team-key questions again on a reply outside their set. It judges every other reply once, and an answer outside its
-rule ends the run with exit 2.
+Every answers file holds `version`, which must be `1`. A key the file leaves out takes the recommended value for what this
+machine's PATH shows, as the table gives it; only `runtimes` is then required, and only where neither `claude` nor `codex`
+is found. A key in the file wins over the recommendation. `seats` is refused: init writes `"seats": {}`. At the terminal, a reply outside the
+choices of a question with a fixed set is asked again, with the cause in front of the question, for example
+`"sometimes" is not one of always/on-screen/never, so it was not taken.` and, for a Linear team key,
+`"eng" is not a team key, which starts with a capital letter followed by capital letters and digits, so it was not taken.`
+It judges each free-text reply once, and an answer outside its rule ends the run with exit 2.
 
 An example answers file, for a personal account that has the command make the board:
 
@@ -157,11 +168,60 @@ Except for Azure, which skips it, the terminal documentation-gate question expla
 [GitHub bypass boundary](INSTALL-DOC-ROUTE.md) before it asks for an explicit choice. It repeats until the answer is
 `yes` or `no`.
 
-In an answers file, `"create": true` is the confirmation to make the board. `"crossFamilyReview": true` records the
-standing authorization the terminal question asks for. With it, each cross-family review sends the other model
-family's provider the code it reads, the diff, the plan, and the card with its comments. So both the Claude Code and
-the Codex subscriptions receive them. A document path must name a regular file the target already holds and its ignore
+In an answers file, `"create": true` is the confirmation to make the board. `"crossFamilyReview": true`, which is also
+what a file with both runtimes and no `crossFamilyReview` key gives, records the standing authorization the terminal
+question asks for. With it, each cross-family review sends the other model family's provider the code it reads, the diff,
+the plan, and the card with its comments. So both the Claude Code and the Codex subscriptions receive them, and with
+`gemini` true Google's Antigravity receives them too, for a supplemental review. A document path must name a regular file the target already holds and its ignore
 rules do not hide, as the example's `testingStrategy` answer does.
+
+## The settings summary and confirmation
+
+Before it creates a board or writes a file, and after the release proof and the reads its closing steps need, init logs the
+settings it records in `.agents/factory-settings.json`, in the order of the settings file:
+
+```text title="Output"
+Settings this install writes to .agents/factory-settings.json:
+- runtimes: claude and codex
+- crossFamilyReview: on
+- supplementalReviewer: runtime antigravity
+  Each cross-family review also sends the code it reads, the diff, the plan, and the card with its comments to Google's Antigravity, for a supplemental review.
+- greptile: off
+- docSweep: on
+- herdr: on
+- coordinator: runtime claude
+- docsSite: local
+- waitForOwner: on-screen
+- planApproval: off
+```
+
+Booleans read `on` or `off`, and runtimes join with ` and `. The `coordinator` line appears only with Herdr. Where Gemini
+was chosen but no reviewer is written, the line reads `- supplementalReviewer: off. Gemini reviews only where Claude and Codex check each other's work.`; with no Gemini it reads `- supplementalReviewer: off`. Where the
+target already holds the settings file, the heading reads `Settings in .agents/factory-settings.json, which this install keeps as it is and the answers agree with:`
+and the lines are the file's own values, which init keeps as they are.
+
+Init then needs a confirmation, and writes nothing and creates no board without one:
+
+| Run | What init does |
+|---|---|
+| `--yes` given | Logs `Confirmed by --yes.` and goes on |
+| A terminal, no `--yes` | Asks `Write these settings and install the workflow? (yes/no)`, again on any other reply. A no logs `Nothing was written to the repository and no board was created. Run again and answer the questions as you want them recorded.` and exits 1. Input that ends before the reply exits 2 |
+| No terminal and no `--yes` | Logs `No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.` and exits 1 |
+
+A settings file that appears or changes after the summary is refused before the board is created, exit 1, with `.agents/factory-settings.json changed after the settings were shown, so nothing was installed. Run again to see the settings as they now stand.` One that changes while the install is put live ends the install with a message naming `.agents/factory-settings.json changed after the settings were shown`. Init puts back the other files it wrote and keeps that settings file as it stands, and [Exit codes](#exit-codes) gives the result.
+
+### Run it from a script
+
+Give the answers file and `--yes`: the file answers the board, the interface and the documents, and
+init resolves every settings key the file leaves out to the recommended setup for the tools on this machine's PATH.
+
+```sh title="Terminal"
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" init --target "{{TARGET}}" --answers "{{ANSWERS_FILE}}" --yes
+```
+
+Read the summary in the output before relying on it. Without `--yes`, a run with no terminal shows the settings and
+exits 1. A key the file gives overrides the recommendation, and a script still needs `"create": true` or a project
+number in the file for the board. With neither `claude` nor `codex` on PATH, the file must name `runtimes`. A script that must not depend on the machine's PATH names every settings key it cares about.
 
 ## What it writes
 
@@ -337,7 +397,10 @@ endings, legacy exports and executable configurations without executing them.
 
 Answering yes to the sweep question installs the add-on. It records `"docSweep": true`, or keeps a held settings file
 that already leaves the sweep on by holding no `docSweep` key. An answers file for a GitHub board that leaves the key
-out does the same. An answer of no records `"docSweep": false` and installs none of it. Because of that, init refuses an answers file that leaves the key out where the target already holds a settings file with `"docSweep": false`. It refuses one too where the target holds a `package.json` that either parser refusal in [What it refuses](#what-it-refuses) names. Give `"docSweep": false` to install without the sweep, as such a file did before.
+out does the same. An answer of no records `"docSweep": false` and installs none of it. Where the target already holds a
+settings file, a key the answers leave out takes the file's own value, so an answers file that leaves `docSweep` out
+keeps a held `"docSweep": false` and installs none of the add-on. A held file is compared only on the keys the answers
+give. Where the sweep is on, init refuses a `package.json` that either parser refusal in [What it refuses](#what-it-refuses) names. Give `"docSweep": false` to install without the sweep.
 
 - **Shared files.** The six files of the `sweep-scope` check: `.github/workflows/sweep-scope.yml`,
   `scripts/sweep-scope-check.mjs` and four modules under `scripts/lib/`. Also the
@@ -410,7 +473,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | This copy is at several release tags | Install from a copy at exactly one release tag |
 | This copy is at a release tag, and init cannot prove it is that release: `gh` is not installed or signed in, or an attestation fails (`release <tag> attestation could not be verified (<cause>)` or `release asset fabraik-release.json of <tag> attestation could not be verified (<cause>)`); the release cannot be read; its manifest names another canonical repository or differs from the one published with that release; or the tag names a commit other than the one the release attests (`the tag names commit <commit>, and the release attests <commit>`). Init also refuses where git cannot read the copy's tag, or a file of the tagged commit (`<path> is not in release commit <commit>, so nothing was installed`) | Install `gh` and run `gh auth login`, or take a fresh copy of that release, and run again; for a failed read, restore access to the canonical releases |
 | The manifest already differs from the one this copy installs, or cannot be read | For an existing install, use [named-release update](INSTALL-UPDATE.md). Restore an unreadable installed manifest from its committed baseline |
-| The settings file names other runtimes, a different Greptile setting, a different Herdr setting, a different cross-family review authorization, a different documentation sweep setting, or seat settings while no manifest is installed | It is the record, and init never rewrites it: change it or the answer and run again |
+| The settings file differs from an answer the answers give, on `runtimes`, `greptile`, `herdr`, `crossFamilyReview`, `docSweep`, `docsSite`, `gemini` (whether it names the Antigravity reviewer), `coordinator` (its runtime only), `waitForOwner` or `planApproval`, or it names seat settings while no manifest is installed. The message reads `.agents/factory-settings.json: it holds <key> <held value>, and the answers give <given value>.` for the last four | It is the record, and init never rewrites it: change it or the answer and run again. A key the answers leave out takes the file's value and is never compared |
 | `AGENTS.md` already holds a different shared section, or a marker string where it cannot be read as the section | For a different shared section, use [named-release update](INSTALL-UPDATE.md); repair misplaced markers before retrying |
 | `AGENTS.md` holds the shared section and the part after it would fail the installed test (its headings, its Surfaces section or rows, or its security review links) | Init changes nothing in the file; put that part right and run again |
 | Init cannot read the Surfaces or Conventions heading because its line ends with a carriage return or ends the file | Give the heading a line-feed ending and put its table beneath it; installation leaves the customer file unchanged |
@@ -437,10 +500,12 @@ These exit 2, with nothing written:
 - answers outside their rules
 - a `create` under an organisation
 - an answers file that cannot be read; the line names the file and the cause, such as `ENOENT`
-- questions at the terminal cut short before every answer is given
-- an unknown argument
+- an answers file that names no `runtimes` where neither `claude` nor `codex` is on this machine's PATH, a `coordinator` where `herdr` is `false` or outside the allowed names, or a `waitForOwner` or `planApproval` outside its values
+- questions at the terminal cut short before every answer is given, or the input ending before the confirmation reply
+- an unknown argument, or `--yes` given to a command other than `init`
 
-Declining the creation at the terminal exits 1 with nothing written.
+These exit 1, with nothing written: declining the creation at the terminal, a no to the confirmation of the settings, and
+a run with no terminal and no `--yes`, which shows the settings and asks to be run again with `--yes`.
 
 ## The closing feature list
 
@@ -476,7 +541,7 @@ For the settings an install chooses, see [Settings chosen at install](INSTALL-UP
 |---|---|
 | 0 | Installed; something was written |
 | 3 | Already installed; `already installed: nothing written` |
-| 1 | Refused; nothing asked of GitHub but reads, and nothing written or every written file put back. That includes a copy at several release tags and a copy at a release tag that cannot be proven to be that release. Where init created a board, the exit is 4 instead |
+| 1 | Refused, or the settings not confirmed; nothing asked of GitHub but reads, and nothing written or every written file put back. That includes a copy at several release tags and a copy at a release tag that cannot be proven to be that release. Where init created a board, the exit is 4 instead |
 | 2 | Usage error, answers that are invalid or cannot be read, or questions cut short; nothing written |
 | 4 | Incomplete: a board was created or may exist, activation left a path as it stands, or the install is complete with a problem |
 

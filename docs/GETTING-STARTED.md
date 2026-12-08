@@ -138,19 +138,25 @@ For a private release, you can also use the matching [private documentation addr
 
    | Question | Your answer |
    |---|---|
-   | Which runtimes will this repository run? | `claude`, `codex` or `both`, for the runtimes you use |
-   | Authorize cross-family review? Init asks it only after `both` | After you read what the question says is shared, `yes` or `no` |
+   | Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity) | The ones you use from `claude`, `codex` and `gemini`, separated by commas. Enter takes the ones init found on your PATH |
+   | Authorize cross-family review? Init asks it only with both Claude and Codex | After you read what the question says is shared, `yes` or `no` |
+   | Use Herdr? | Unless you run this repository's work in Herdr, `no`. A yes adds a question for the coordinator's runtime, where Enter takes the default |
+   | When should finished work wait for your yes? | Enter for `on-screen` |
+   | Approve each plan before anything is built? | Enter for `no` |
    | Where should cards live | `github` |
    | GitHub login that owns the board | Your personal GitHub login |
    | Is it a personal account or an organisation? | `personal` |
    | The name of this repository on GitHub | The `{{PROJECT}}` part of `{{OWNER}}/{{PROJECT}}` |
    | Number of the existing GitHub Project, or `create` | `create`, then `yes` to confirm the board |
+   | Turn on the docs website? | `no`, which leaves the website out of this first install |
+   | Turn on the weekly docs check, the documentation sweep? | `no` |
    | Turn on the Greptile external review add-on? | `no` |
    | Install the default documentation gate? | `yes` |
-   | Turn on the documentation sweep? | `no` |
-   | Turn on the Herdr add-on? | Unless you run this repository's work in Herdr, `no` |
    | Does the project have a user interface? | Your real answer; `yes` adds a question about a web interface |
    | Coding standards, testing strategy and design system | `starter` for each |
+
+   Init then prints the settings it will record and asks `Write these settings and install the workflow? (yes/no)`. Answer
+   `yes`; init creates the board only after that.
 
    Init prints `created GitHub Project` with the board's number and your login. It ends with `installed:`, the count
    of files it wrote, and eight numbered steps. Phase 3 follows the first seven, and Phase 5 covers the eighth. If init
