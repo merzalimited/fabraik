@@ -23,6 +23,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
+import { main as settingsCommand } from '../settings.mjs';
 import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './board-config.mjs';
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
@@ -34,11 +35,11 @@ import * as coordinator from './coordinator.mjs';
 import * as closeout from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
-import { aclGrantsOthers, capLock, lockLeadFile } from './cap-lock.mjs';
+import { aclGrantsOthers, capLock, lockLeadFile, lockMachineCap } from './cap-lock.mjs';
 import { readCap } from './settings-state.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { openEventRoute } from './merge-watch.mjs';
-import { isHerdrPath } from './runtimes.mjs';
+import { isHerdrPath, treeSettings } from './runtimes.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { STORE, repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
@@ -1016,6 +1017,18 @@ test('a coordinator start counts running places from Herdr, and a job waiting on
   shell.addJob('t13', 13, 'bash', null);
   assert.equal(await shell.start(5, { cap: () => 1 }), 0, shell.lines.join('\n'));
   assert.deepEqual(shell.runs(), [jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root)]);
+});
+
+test('a coordinator start with the cap off admits a job however many running places are taken', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
+  for (const card of [11, 12, 13, 14, 15]) job.addJob(`t${card}`, card, 'claude', 'working');
+  assert.equal(await job.start(5, { cap: () => 'off' }), 0, job.lines.join('\n'));
+  assert.deepEqual(job.runs(), [jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root)]);
+  const machineWide = (call) => call[0] === 'ls' && JSON.stringify(call.filter((word, at) => call[at - 1] === '--label')) === JSON.stringify(['fabraik.role=job']);
+  assert.ok(!job.calls.some(machineWide),
+    'running places are not listed when the cap is off');
 });
 
 test('a coordinator start does not count a stopped job\'s place, and counts it again once it works', async (t) => {
@@ -5470,22 +5483,43 @@ test('the coordinator launch exits 1 where a signal ended the runtime', async ()
   assert.equal(ended.code, 1, ended.said);
 });
 
-test('the coordinator cap reader defaults to 4 and accepts only whole numbers from 1 to 16', (t) => {
+test('the coordinator cap reader defaults to 5 and accepts a whole number from 1 or off', (t) => {
   const state = mkdtempSync(join(tmpdir(), 'coordinator-cap-'));
   t.after(() => rmSync(state, { recursive: true, force: true }));
   const path = join(state, 'lead.json');
+  const whole = (cap) => `${path} must set cap to a whole number from 1, or "off", not ${JSON.stringify(cap)}`;
 
-  assert.equal(readCap(path), 4);
-  for (const cap of [1, 16]) {
+  assert.equal(readCap(path), 5);
+  for (const text of ['{}', '{"other":1}']) {
+    writeFileSync(path, text);
+    assert.equal(readCap(path), 5, text);
+  }
+  for (const cap of [1, 17, 9007199254740991, 'off']) {
     writeFileSync(path, JSON.stringify({ cap }));
     assert.equal(readCap(path), cap);
   }
-  for (const cap of [0, 17, '4']) {
+  for (const cap of [0, -1, 2.5, '4', 'OFF', null]) {
     writeFileSync(path, JSON.stringify({ cap }));
-    assert.throws(() => readCap(path), { message: `${path} must set cap to a whole number from 1 to 16, not ${JSON.stringify(cap)}` });
+    assert.throws(() => readCap(path), { message: whole(cap) }, JSON.stringify(cap));
   }
-  writeFileSync(path, '{');
-  assert.throws(() => readCap(path), (error) => error instanceof Error && error.message.startsWith(`${path} is not JSON: `));
+  writeFileSync(path, '{"cap":9007199254740992}');
+  assert.throws(() => readCap(path), { message: `${path} sets cap too large to store exactly; the largest is 9007199254740991` });
+  writeFileSync(path, '{"cap": 1e309}');
+  assert.throws(() => readCap(path), { message: `${path} sets cap too large to store exactly; the largest is 9007199254740991` });
+  writeFileSync(path, '{"cap": -1e309}');
+  assert.throws(() => readCap(path), { message: `${path} must set cap to a whole number from 1, or "off", not -Infinity` });
+  for (const root of ['[]', 'null', '"x"']) {
+    writeFileSync(path, root);
+    assert.throws(() => readCap(path), { message: `${path} must hold a JSON object` }, root);
+  }
+  for (const text of ['{', '{"token":"sk-SECRET-789"']) {
+    writeFileSync(path, text);
+    assert.throws(() => readCap(path), (error) => {
+      assert.equal(/** @type {Error} */ (error).message, `${path} is not JSON`);
+      assert.ok(!/** @type {Error} */ (error).message.includes('sk-SECRET'));
+      return true;
+    }, text);
+  }
 });
 
 test('two coordinator opens racing leave one Coordinator tab, and the second closes no starting coordinator', async (t) => {
@@ -5864,6 +5898,54 @@ test('cap lock: a SQLite database swapped in before it is locked keeps its journ
     swapped.close();
   }
   assert.equal(message, `${path} is not a lock file: is not empty`);
+});
+
+// new behaviour
+test('cap lock: a cap save writes inside a held cap lock and keeps other keys', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-cap-save-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"herdr":true}');
+  const state = lockFolder(t);
+  mkdirSync(join(state, 'fabraik-lead'), { mode: 0o700 });
+  const path = join(state, 'fabraik-lead', 'cap.lock');
+  const config = join(root, 'config');
+  const lead = join(config, 'fabraik', 'lead.json');
+  mkdirSync(dirname(lead), { recursive: true });
+  writeFileSync(lead, '{"cap":3,"keep":"x"}');
+  const holder = await lockHolder(path, true);
+  t.after(() => holder.stop());
+
+  const attempted = Promise.withResolvers();
+  // Set before the holder is stopped, so work that runs while the holder still holds the lock sees it false.
+  let released = false;
+  let recorded;
+  const loadCapLock = async () => ({
+    lockMachineCap: (work, env) => {
+      attempted.resolve(undefined);
+      return lockMachineCap(async () => {
+        assert.equal(released, true, 'the save waited for the holder to exit');
+        const probe = await lockLeadFile(path, { shared: true, waitMs: 0, create: false });
+        probe?.release();
+        assert.equal(probe, undefined, 'the save holds the cap lock while it writes');
+        const result = await work();
+        recorded = readFileSync(lead, 'utf8');
+        return result;
+      }, env);
+    },
+  });
+  const printed = [];
+  const errors = [];
+  const saving = settingsCommand(['machine', 'cap=7'], { root, env: { XDG_CONFIG_HOME: config, XDG_STATE_HOME: state },
+    print: (line) => printed.push(line), printError: (line) => errors.push(line), loadCapLock });
+  await Promise.race([attempted.promise, saving.then(() => { throw new Error('saved without taking the cap lock'); })]);
+  assert.equal(readFileSync(lead, 'utf8'), '{"cap":3,"keep":"x"}');
+  assert.equal(holder.running(), true, 'the holder still holds the cap lock');
+  released = true;
+  await holder.stop();
+  assert.equal(await saving, 0, [...printed, ...errors].join('\n'));
+  assert.deepEqual(JSON.parse(recorded), { cap: 7, keep: 'x' });
+  assert.deepEqual(printed, ['Saved on this machine. Applies at once.']);
 });
 
 test('ANTI-REGRESSION: coordinator open closes nothing it cannot prove stopped', async () => {
@@ -10659,6 +10741,40 @@ test('coordinator command starts an unfinished job through the hc on PATH under 
     'FABRAIK_COORDINATED_JOB=1', pinMark(root, main), 'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high']);
   assert.equal(command.at(-1), JOB_PROMPT(5));
   assert.ok(args.includes('--keep'), 'the session is kept');
+});
+
+// new behaviour
+test('the coordinator command honours the cap the settings command saved, refusing at 1 and starting at off', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // Card 11's running job terminal, in the shapes `hc ls` and `hc get` give it, is seen only by the machine-wide count.
+  const running = jobFixture({ spaces: [], pages: READY_BOARD() });
+  running.addJob('t11', 11, 'claude', 'working');
+  const listing = (terminals) => JSON.stringify({ hidden_finished: 0, machines: [], terminals });
+  const { root, calls, run } = wireFixture(t, { ...CARD_5_UNDERWAY,
+    hc: { ...WIRE_COORDINATOR_GET, ls: listing([]), run: JSON.stringify({ address: 't10' }),
+      'ls:--label:fabraik.role=job:--json': listing(running.terminals),
+      'ls:--label:fabraik.role=job:--label:fabraik.space=spproject1:--label:fabraik.card=5:--all:--json': listing([]),
+      'get:t11:--json': JSON.stringify(running.details.t11) } });
+  const XDG_CONFIG_HOME = join(dirname(root), 'config');
+  const XDG_STATE_HOME = lockFolder(t);
+  assert.equal(treeSettings(dirname(SCRIPTS)).herdr, true, 'the settings command runs from a tree with Herdr on');
+  const save = (value) => spawnSync(process.execPath, [join(SCRIPTS, 'settings.mjs'), 'machine', `cap=${value}`],
+    { encoding: 'utf8', env: { ...process.env, XDG_CONFIG_HOME, XDG_STATE_HOME } });
+  const start = () => run(['start', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0', XDG_CONFIG_HOME, XDG_STATE_HOME });
+  const runs = () => calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run');
+
+  const one = save('1');
+  assert.equal(one.status, 0, one.stdout + one.stderr);
+  const refused = start();
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.ok((refused.stdout + refused.stderr).includes('1 of 1 running places are taken'), refused.stdout + refused.stderr);
+  assert.equal(runs().length, 0);
+
+  const off = save('off');
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+  const started = start();
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  assert.equal(runs().length, 1);
 });
 
 test('coordinator command starts the job at the settings model and effort whatever its environment holds', (t) => {

@@ -64,7 +64,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -76,8 +76,8 @@ import { coordinatedHomeProjects, localHomeProject } from './lib/home-project.mj
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, requireVersionedCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
-import { capLock } from './lib/cap-lock.mjs';
-import { readCap } from './lib/settings-state.mjs';
+import { lockMachineCap } from './lib/cap-lock.mjs';
+import { leadFilePath, readCap } from './lib/settings-state.mjs';
 import { isCanonicalLeadFolder } from './lib/pre-approved-run.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';
@@ -423,22 +423,16 @@ async function main(args) {
       env: options.command === 'follow-main' ? { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } : gitEnvironment(),
       encoding: 'utf8', stdio: 'pipe', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
     const git = gitAt(root);
-    const state = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
-    // This command uses the shared fabraik-lead state folder only for the cap lock, so it makes the folder where the lock is taken.
-    const lockCap = async (work) => {
-      mkdirSync(state, { recursive: true, mode: 0o700 });
-      return await capLock(state, work);
-    };
     if (options.command === 'follow-main') {
       return await followMain({ ...options, root, coordinatorRoot, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID,
-        capLock: lockCap, git, gh: runGh, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
+        capLock: lockMachineCap, git, gh: runGh, print, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
     }
     if (options.command === 'open') {
       if (chooser && configuredTracker() !== 'github') throw new Error('opening from the Herdr chooser requires a GitHub tracker');
       const login = options.login ?? readGitHubLogin(runGh);
       if (login === null) throw new Error('gh gave no GitHub login');
       return await openCoordinator({ root, login, runtimeOverride: options.runtimeOverride, git, herdrApp, hc: herdrCommand('hc'),
-        capLock: lockCap, print });
+        capLock: lockMachineCap, print });
     }
     const tracker = { rawGh: runGh, print, readBoard: project?.readBoard };
     if (options.command === 'cards') return await listCards(tracker);
@@ -493,8 +487,8 @@ async function main(args) {
       return kind;
     };
     return await startJob({ root, coordinatorRoot, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
-      now: Date.now, cap: () => readCap(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'fabraik', 'lead.json')),
-      capLock: lockCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, ...tracker });
+      now: Date.now, cap: () => readCap(leadFilePath()),
+      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, ...tracker });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';
     const reason = /** @type {Error} */ (error).message;

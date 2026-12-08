@@ -99,7 +99,8 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   job with a verified, active unanswered question frees its place. So does `fabraik.stopped=<kind>` outside
   `working`, or a kept shell whose foreground is the terminal's own process and whose `argv` is no longer the
   launch form. At the cap, `start` names the cards taking places. `cap` in
-  `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json`, a whole number from 1 to 16, sets the cap; a missing file means 4.
+  `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` sets it: 1 or more (5 if unset) or `"off"` to not count;
+  `node scripts/settings.mjs machine cap=<n|off>` saves it.
 - **Confirm a start.** Fresh Claude Code prints `Card <N>'s job session <name> is starting in tab job <N> with session
   <id>, requesting model <model> at effort <effort>, not yet confirmed: hc get <name> --json shows it.` Fresh Codex prints `Card
   <N>'s Codex job session <name> is starting in tab job <N>: hc get <name> --json shows it.`, naming a chosen model and

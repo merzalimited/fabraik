@@ -447,19 +447,21 @@ test('settings state: the machine snapshot reads the lead file\'s cap whatever t
   assert.deepEqual((await machineOf(set.configHome, { settings })).snapshot.machine.cap, { value: 6, path: set.path });
 
   const absent = leadFile();
-  assert.deepEqual((await machineOf(absent.configHome, { settings })).snapshot.machine.cap, { value: 4, path: absent.path });
+  assert.deepEqual((await machineOf(absent.configHome, { settings })).snapshot.machine.cap, { value: 5, path: absent.path });
+
+  const off = leadFile('{ "cap": "off" }');
+  assert.deepEqual((await machineOf(off.configHome, { settings })).snapshot.machine.cap, { value: 'off', path: off.path });
 });
 
 test('settings state: a corrupt lead file fails the snapshot with its cause', async () => {
   const notJson = leadFile('{ "cap": ');
   await assert.rejects(machineOf(notJson.configHome), (error) => {
-    const { message } = /** @type {Error} */ (error);
-    assert.ok(message.startsWith(`${notJson.path} is not JSON: `), message);
+    assert.equal(/** @type {Error} */ (error).message, `${notJson.path} is not JSON`);
     return true;
   });
 
-  const tooMany = leadFile('{ "cap": 17 }');
-  await assert.rejects(machineOf(tooMany.configHome), { message: `${tooMany.path} must set cap to a whole number from 1 to 16, not 17` });
+  const zero = leadFile('{ "cap": 0 }');
+  await assert.rejects(machineOf(zero.configHome), { message: `${zero.path} must set cap to a whole number from 1, or "off", not 0` });
 });
 
 test('settings state: a lead file that is a directory fails the snapshot with its cause', async () => {
@@ -547,11 +549,15 @@ const changed = (tier, direction = null) => ({ outcome: 'change', tier, directio
 test('settings state: a machine setting change is tier 1', async () => {
   const { home } = homeWithList(JSON.stringify({ projects: [listed('alpha', true), listed('beta', true), listed('gamma', true)] }));
   assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 6 }), changed(1));
-  assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 16 }), changed(1));
+  assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 17 }), changed(1));
+  assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 9007199254740991 }), changed(1));
+  assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 'off' }), changed(1));
   assert.deepEqual(await classified({}, { scope: 'machine', key: 'enrolledProjects', value: ['alpha', 'beta'] }, { home }), changed(1));
 
-  await refusedChange({}, { scope: 'machine', key: 'cap', value: 0 }, 'cap must be a whole number from 1 to 16, not 0');
-  await refusedChange({}, { scope: 'machine', key: 'cap', value: 17 }, 'cap must be a whole number from 1 to 16, not 17');
+  await refusedChange({}, { scope: 'machine', key: 'cap', value: 0 }, 'cap must be a whole number from 1, or "off", not 0');
+  await refusedChange({}, { scope: 'machine', key: 'cap', value: 2.5 }, 'cap must be a whole number from 1, or "off", not 2.5');
+  await refusedChange({}, { scope: 'machine', key: 'cap', value: 'OFF' }, 'cap must be a whole number from 1, or "off", not "OFF"');
+  await refusedChange({}, { scope: 'machine', key: 'cap', value: 9007199254740992 }, 'cap is too large to store exactly; the largest is 9007199254740991');
   await refusedChange({}, { scope: 'machine', key: 'enrolledProjects', value: ['alpha', 'alpha'] }, 'enrolledProjects must be a list of distinct project names');
 });
 

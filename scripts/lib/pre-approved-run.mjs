@@ -826,7 +826,6 @@ export function insideWindowsProfile(home, folder) {
   return relation !== '..' && !relation.startsWith('..\\') && !win32.isAbsolute(relation);
 }
 
-export const MAX_CAP = 16;
 export function isCanonicalLeadFolder(folder, platform = process.platform) {
   const stat = lstatSync(folder);
   const posix = platform !== 'win32';

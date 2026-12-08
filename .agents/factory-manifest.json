@@ -275,7 +275,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "3d773c31399743bb8f2b64ec08f53e23d5a1502e50a46445aa33195772adc9fc"
+      "sha256": "0d86897db4f548d420fa4137b0fc3b96d0a5d3d2ff04c6860ce99c0e57efc019"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -911,7 +911,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "3d773c31399743bb8f2b64ec08f53e23d5a1502e50a46445aa33195772adc9fc"
+      "sha256": "0d86897db4f548d420fa4137b0fc3b96d0a5d3d2ff04c6860ce99c0e57efc019"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1348,7 +1348,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "b883f051b9fc05becf454ebb09dfbd92ae8a332997304bfec1f27e7f52eaceed",
+      "sha256": "a53d031c734888b9141bb013156d7c161a5524cc4208a0e62beb55f1ceaed67e",
       "executable": true
     },
     {
@@ -1541,11 +1541,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "1a9a19aa232df407533c2f58cc79f7b5fb7a9a09f40c699d10d8f3daacdad2ac"
+      "sha256": "ccfd88bc729097c89b09d11f77da57533330bffdfefa205a474fd2637fc8ca70"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "62c5fd62c5810f5ae067e0923f3ed6524acff0316f45491721d3165e6c4cc49e"
+      "sha256": "26926b47950dbf91f7233bea6bcf5a8dba108c467784b1b00c6747839a0b9bbe"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
-      "sha256": "6cb1002c08fe5056f3611317cad0f92ae619c619752f126a62ade3d0fc26cb4f"
+      "sha256": "dc62b51d6e5183b804f0c65d5bba1d6846743edd0fcf39270c5409bbd2218d25"
     },
     {
       "path": "scripts/lib/linear-api.mjs",
@@ -1713,7 +1713,7 @@
     },
     {
       "path": "scripts/lib/pre-approved-run.mjs",
-      "sha256": "75e038da92bbaaeba8593e3df3e79c8b95f68c000fafdba82560aceceaaadfe3"
+      "sha256": "a6ce72466afefac16750f5c275aeb7ab9526dcf33e1f03433540c85ec95d10bd"
     },
     {
       "path": "scripts/lib/pre-approved-run.test.mjs",
@@ -1781,11 +1781,15 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "eb71e5c2d8e57096c04bf47ce5339fbcc22d421d49abbd52464aa576ce7bf965"
+      "sha256": "49b7bece3b4338e10b544002c846df1696e70ab17a3a398685a79bd0fa08c15d"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "c1f8dabb85bd13e2969c16f9de153a1087daae544d633b421f62933a11f47d3f"
+      "sha256": "a597e6fecd9a526ddfa21e995c975053684dca57d3183a83e736f1c5bc377df1"
+    },
+    {
+      "path": "scripts/lib/settings.test.mjs",
+      "sha256": "aac283054b36e72931e8bbe4c04f6b4ab3e00e869e1afa4c01acb766b866e1d6"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
@@ -1880,6 +1884,10 @@
     {
       "path": "scripts/run-log.mjs",
       "sha256": "da7a5527500b1da501325958df32e3307da9fc1d1f0f3dc2061510a8b1acc22c"
+    },
+    {
+      "path": "scripts/settings.mjs",
+      "sha256": "ebdc13a0754a7fb08ad9674aa12bd3274127a46e4d0b3cf08bc9a9a41e6ef5d2"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

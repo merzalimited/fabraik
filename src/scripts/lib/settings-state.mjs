@@ -2,27 +2,38 @@
 // change. The project half is read from the repository's fetched main; the machine half is the lead file's cap and a home's
 // enrolled projects.
 //
-// Taking a snapshot writes nothing. Every refusal is a thrown Error naming its cause, and git's own output is never
+// Taking a snapshot writes nothing; writeCap saves the cap under the caller's lock. Every refusal is a thrown Error naming its cause, and git's own output is never
 // echoed because it can hold credentials.
 
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
 import { coordinatedHomeProjects } from './home-project.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { MAX_CAP } from './pre-approved-run.mjs';
-import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
+import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, isRecord, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
-const DEFAULT_CAP = 4;
+const DEFAULT_CAP = 5;
 
-// The shared cap from the file at `path`: DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
+// The machine's lead file, which holds the shared cap: <XDG_CONFIG_HOME or ~/.config>/fabraik/lead.json.
+export const leadFilePath = (env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'fabraik', 'lead.json');
+
+// Why `value` is not an accepted cap, or undefined when it is: `'off'`, or a whole number from 1 to the largest exact one.
+function capProblem(value) {
+  if (value === 'off') return undefined;
+  if (value === Infinity) return `cap is too large to store exactly; the largest is ${Number.MAX_SAFE_INTEGER}`;
+  if (!Number.isInteger(value) || value < 1) return `cap must be a whole number from 1, or "off", not ${typeof value === 'number' ? String(value) : JSON.stringify(value)}`;
+  if (value > Number.MAX_SAFE_INTEGER) return `cap is too large to store exactly; the largest is ${Number.MAX_SAFE_INTEGER}`;
+  return undefined;
+}
+
+// The shared cap from the file at `path`: a whole number or 'off', DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
 export function readCap(path) {
   let entry;
   let regular;
@@ -46,11 +57,129 @@ export function readCap(path) {
   try {
     settings = JSON.parse(text);
   } catch (error) {
-    throw new Error(`${path} is not JSON: ${/** @type {Error} */ (error).message}`);
+    // The parser's message can quote the file's text, so it is dropped.
+    throw new Error(`${path} is not JSON`);
   }
-  const cap = settings?.cap;
-  if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CAP) throw new Error(`${path} must set cap to a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(cap)}`);
-  return cap;
+  if (!isRecord(settings)) throw new Error(`${path} must hold a JSON object`);
+  if (!('cap' in settings)) return DEFAULT_CAP;
+  const problem = capProblem(settings.cap);
+  if (problem) throw new Error(`${path} ${problem.replace(/^cap must be /, 'must set cap to ').replace(/^cap is too large/, 'sets cap too large')}`);
+  return settings.cap;
+}
+
+// The cap a command-line token names: a whole number from 1 written without a sign, zeros or exponent, or 'off'. Never rounds.
+/** @param {string} token @returns {number | 'off'} */
+export function parseCap(token) {
+  if (token === 'off') return token;
+  const whole = /^[1-9][0-9]*$/.test(token);
+  const problem = capProblem(whole ? Number(token) : token);
+  if (problem) throw new Error(whole ? `${problem} (got ${token})` : problem);
+  return Number(token);
+}
+
+// Saves `value` as the cap of the lead file at `path`, keeping its other keys, and returns 'durable' or throws. It runs only
+// under the cap lock. No refusal quotes the file. A throw whose `saved` is true means the value is visible but its folder
+// flush failed. The folder flush is written here, not taken from herdr-cleanup.mjs, because a file every install receives
+// cannot import a Herdr file.
+/** @param {string} path @param {number | 'off'} value @param {{ open?: typeof openSync, fsync?: typeof fsyncSync, rename?: typeof renameSync }} [seams] @returns {'durable'} */
+export function writeCap(path, value, { open = openSync, fsync = fsyncSync, rename = renameSync } = {}) {
+  const problem = capProblem(value);
+  if (problem) throw new Error(problem);
+  const folder = dirname(path);
+  /** @type {Record<string, any>} */ // any because it is the parsed lead file, an untrusted object
+  let root = {};
+  let keptMode = 0o600;
+  let entry;
+  try {
+    entry = lstatSync(path, { bigint: true });
+  } catch (error) {
+    const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (code !== 'ENOENT') throw new Error(`${path} cannot be read: ${code ?? message}`);
+  }
+  if (entry === undefined) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  else {
+    if (entry.isSymbolicLink()) throw new Error(`${path} is a symbolic link; the cap is saved only to a regular file`);
+    if (!entry.isFile()) throw new Error(`${path} is not a regular file`);
+    const changed = new Error(`${path} changed while it was being read; nothing was saved`);
+    let file;
+    try {
+      // The descriptor is the file that is read, since O_NOFOLLOW is zero on Windows and the entry could change after lstat.
+      try {
+        file = open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ELOOP') throw changed;
+        throw error;
+      }
+      const opened = fstatSync(file, { bigint: true });
+      if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) throw changed;
+      keptMode = Number(opened.mode & 0o777n);
+      /** @type {[object, string][]} */
+      const rewritten = [];
+      /** @type {any} */ // any because it is whatever the file holds
+      let parsed;
+      // The TypeScript library does not yet declare the reviver's third argument, `context`, so the reviver is passed through unknown.
+      const reviver = /** @this {object} @param {string} key @param {unknown} number @param {{ source?: string }} context */ function (key, number, context) {
+        if (typeof number === 'number' && context.source !== JSON.stringify(number)) rewritten.push([this, key]);
+        return number;
+      };
+      let bytes;
+      try {
+        bytes = readFileSync(file);
+      } catch (error) {
+        const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+        throw new Error(`${path} cannot be read: ${code ?? message}`);
+      }
+      try {
+        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), /** @type {(key: string, value: unknown) => unknown} */ (/** @type {unknown} */ (reviver)));
+      } catch {
+        throw new Error(`${path} is not JSON`);
+      }
+      if (!isRecord(parsed)) throw new Error(`${path} must hold a JSON object`);
+      // The root's own cap is replaced by the save; any other number that would change on rewrite is refused.
+      if (rewritten.some(([holder, key]) => holder !== parsed || key !== 'cap')) throw new Error(`${path} holds a number the save would rewrite; nothing was saved`);
+      root = parsed;
+    } finally {
+      if (file !== undefined) closeSync(file);
+    }
+  }
+  root.cap = value;
+  const text = `${JSON.stringify(root, null, 2)}\n`;
+
+  const stage = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  let staged = false;
+  try {
+    const file = open(stage, constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_WRONLY, 0o600);
+    staged = true;
+    try {
+      writeFileSync(file, text);
+      if (keptMode !== 0o600 && process.platform !== 'win32') fchmodSync(file, keptMode);
+      fsync(file);
+    } finally {
+      closeSync(file);
+    }
+    rename(stage, path);
+  } catch (error) {
+    if (staged) {
+      try {
+        unlinkSync(stage);
+      } catch { /* the stage is already gone */ }
+    }
+    throw error;
+  }
+
+  if (process.platform !== 'win32') {
+    try {
+      const directory = open(folder, constants.O_RDONLY);
+      try {
+        fsync(directory);
+      } finally {
+        closeSync(directory);
+      }
+    } catch (error) {
+      throw Object.assign(new Error(`${folder} could not be flushed to disk (${/** @type {NodeJS.ErrnoException} */ (error).code ?? 'unknown'})`), { saved: true });
+    }
+  }
+  return 'durable';
 }
 
 export const SETTINGS_SCHEMA = Object.freeze({
@@ -188,7 +317,7 @@ export async function readSettingsState({
   });
   const seats = read.map(({ state }) => state);
 
-  const capPath = join(configHome, 'fabraik', 'lead.json');
+  const capPath = leadFilePath({ XDG_CONFIG_HOME: configHome });
   const cap = readCap(capPath);
   const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
 
@@ -198,7 +327,8 @@ export async function readSettingsState({
     if (scope === 'machine') {
       if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
       if (key === 'cap') {
-        if (!Number.isInteger(value) || value < 1 || value > MAX_CAP) throw new Error(`cap must be a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(value)}`);
+        const problem = capProblem(value);
+        if (problem) throw new Error(problem);
         return value === cap ? { outcome: 'unchanged' } : change(1);
       }
       if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');

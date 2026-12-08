@@ -3479,8 +3479,9 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // Refused, exit 1, before any GitHub read where `parent` is missing, that setting cannot be read (the cause is printed) or a live terminal of the card is
 // running a program for it. Before any tab, a card with a job branch, worktree or draft pull request (see listUnfinished) starts
 // only on the verdict `continue` or `stopped`, `hostname` naming this machine, and is refused, naming its verdict, on any other or where a
-// read fails; a card with none needs a startable Ready card or a verified same-parent Codex stale claim. Under `capLock` it
-// counts running places, the live job terminals running that are not blocked on the owner, and refuses at `cap()` of them. It verifies the parent is the project's sole running Coordinator on an installed
+// read fails; a card with none needs a startable Ready card or a verified same-parent Codex stale claim. Under `capLock`, with a
+// whole-number `cap()`, it counts running places, the live job terminals running that are not blocked on the owner, and refuses at
+// `cap()` of them; a cap of `off` skips the count. It verifies the parent is the project's sole running Coordinator on an installed
 // runtime and rereads recorded jobs and registered worktree holders before choosing the runtime. A new job uses the
 // requested runtime, else its named model's runtime, else the live Coordinator's runtime, except that under an Antigravity Coordinator a fresh job runs Claude Code (Codex where Claude Code is not installed) and a Claude job there uses Opus at medium (`jobRuntimeUnder`, `claudeSessionOf`). Existing jobs keep their runtime. A conflicting request refuses
 // before any mutation. Launching Codex requires a preflight and binding reader. An unreadable reply, record, cap or
@@ -3496,7 +3497,7 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // project's own space runs a Coordinator, and refuses any Codex job, fresh, recorded or stopped, whose binding needs a
 // Coordinator in the project's space. A fresh start pauses, exit 1, while its root's follow-main owes a drain, and a
 // project's also while the home's does, read through `homeGit` bound to `coordinatorRoot`.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, homeGit?: (args: string[]) => string, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
+/** @param {TrackerTools & { root: string, coordinatorRoot?: string, homeGit?: (args: string[]) => string, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
 export async function startJob({ root, coordinatorRoot = root, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, readBoard, ...tracker }) {
@@ -3586,11 +3587,13 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
   try {
     const result = await capLock(async () => {
       const limit = cap();
-      if (!Number.isInteger(limit) || limit < 1) throw new Error(`the cap must be a whole number of at least 1, not ${JSON.stringify(limit)}`);
-      const taken = await placesTaken(hc, now);
-      if (taken.length >= limit) {
-        print(`Card ${card} not started: ${taken.length} of ${limit} running places are taken (cards ${taken.join(', ')}); a job waiting on the owner takes none.`);
-        return 1;
+      if (limit !== 'off') {
+        if (!Number.isInteger(limit) || limit < 1) throw new Error(`the cap must be a whole number of at least 1 or "off", not ${JSON.stringify(limit)}`);
+        const taken = await placesTaken(hc, now);
+        if (taken.length >= limit) {
+          print(`Card ${card} not started: ${taken.length} of ${limit} running places are taken (cards ${taken.join(', ')}); a job waiting on the owner takes none.`);
+          return 1;
+        }
       }
       const { currentSpace, coordinator, runtime } = await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform });
       if (coordinatorRoot === root && !coordinatorRuntimesOf(settings, settings.installed).includes(runtime)) {
