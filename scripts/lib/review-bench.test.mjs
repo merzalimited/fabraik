@@ -1,6 +1,6 @@
 // review-bench.test.mjs: the review-pair benchmark's manifest schema and case sealing, over real temporary git
-// repositories read back with git. The source fixture has a base commit, a head commit, a post-head fix commit and a
-// configuration commit holding distinct bytes for the configuration paths.
+// repositories read back with git. The source fixture has a base commit, a head commit and a post-head fix commit; a
+// second, configuration repository holds the configuration commit with distinct bytes for the configuration paths.
 //
 // Recurring cost: one small source repository per case built in the test, and a sealed repository per sealing, each
 // a handful of git subprocesses; no network. Temporary folders sit under the job's worklog folder and each test
@@ -79,12 +79,15 @@ function buildFixture(scratch, extraHead = () => {}) {
   const head = gitOk(repo, 'rev-parse', 'HEAD');
   write(repo, 'src/fix.txt', 'post-head fix\n');
   const fix = commitAll(repo, 'post-head fix');
-  write(repo, 'AGENTS.md', 'CONFIGURATION agents\n');
-  write(repo, 'docs/CODING-STANDARDS.md', 'CONFIGURATION standards\n');
-  const configuration = commitAll(repo, 'configuration');
+  const configurationRepo = join(scratch, 'configuration');
+  mkdirSync(configurationRepo);
+  gitOk(configurationRepo, 'init', '-q', '-b', 'main');
+  write(configurationRepo, 'AGENTS.md', 'CONFIGURATION agents\n');
+  write(configurationRepo, 'docs/CODING-STANDARDS.md', 'CONFIGURATION standards\n');
+  const configuration = commitAll(configurationRepo, 'configuration');
   const card = join(scratch, 'card.md');
   writeFileSync(card, 'Card body without any marker.\n');
-  return { repo, base, head, fix, configuration, card };
+  return { repo, configurationRepo, base, head, fix, configuration, card };
 }
 
 function sealOptions(scratch, fixture, overrides = {}) {
@@ -94,6 +97,7 @@ function sealOptions(scratch, fixture, overrides = {}) {
     source: fixture.repo,
     base: fixture.base,
     head: fixture.head,
+    configurationSource: fixture.configurationRepo,
     configurationCommit: fixture.configuration,
     configurationPaths: CONFIG_PATHS,
     card: fixture.card,
@@ -170,6 +174,43 @@ test('new behaviour: a sealed case holds exactly the frozen base and head, the c
   });
 });
 
+test('new behaviour: sealing reads the configuration from the configuration source and never from the case source', () => {
+  withScratch((scratch, track) => {
+    const fixture = buildFixture(scratch);
+    write(fixture.repo, 'AGENTS.md', 'DECOY agents\n');
+    write(fixture.repo, 'docs/CODING-STANDARDS.md', 'DECOY standards\n');
+    commitAll(fixture.repo, 'decoy configuration');
+    const sealed = sealCase(sealOptions(scratch, fixture));
+    track(sealed);
+
+    for (const commit of gitOk(sealed, 'rev-list', '--all').split('\n')) {
+      assert.equal(gitOk(sealed, 'show', `${commit}:AGENTS.md`), 'CONFIGURATION agents');
+      assert.equal(gitOk(sealed, 'show', `${commit}:docs/CODING-STANDARDS.md`), 'CONFIGURATION standards');
+      for (const path of CONFIG_PATHS) {
+        assert.doesNotMatch(gitOk(sealed, 'show', `${commit}:${path}`), /DECOY|case-era/);
+      }
+    }
+  });
+});
+
+test('new behaviour: sealing refuses a configuration commit absent from the configuration source, naming it', () => {
+  withScratch((scratch) => {
+    const fixture = buildFixture(scratch);
+    write(fixture.repo, 'AGENTS.md', 'DECOY agents\n');
+    const decoy = commitAll(fixture.repo, 'decoy configuration');
+    const savedHome = process.env.HOME;
+    process.env.HOME = scratch;
+    try {
+      const message = refusalMessage(() => sealCase(sealOptions(scratch, fixture, { configurationCommit: decoy })));
+      assert.match(message, /configurationCommit/);
+      const cache = join(scratch, '.cache');
+      assert.deepEqual(existsSync(cache) ? readdirSync(cache).filter((name) => name.startsWith('review-bench-seal-')) : [], []);
+    } finally {
+      process.env.HOME = savedHome;
+    }
+  });
+});
+
 test('new behaviour: sealing refuses a card that holds a leak marker, naming the marker', () => {
   withScratch((scratch) => {
     const fixture = buildFixture(scratch);
@@ -207,6 +248,7 @@ function manifest(overrides = {}) {
   const commit = 'a'.repeat(40);
   return {
     schema: 1,
+    configurationSource: 'configuration-repo',
     configurationPaths: ['AGENTS.md', 'docs/CODING-STANDARDS.md'],
     configurations: [{ id: 'post', commit }],
     cases: [
@@ -235,8 +277,16 @@ function manifest(overrides = {}) {
 test('new behaviour: a well-formed manifest parses to its configurations and cases', () => {
   const parsed = parseManifest(JSON.stringify(manifest()));
   assert.equal(parsed.schema, 1);
+  assert.equal(parsed.configurationSource, 'configuration-repo');
   assert.equal(parsed.cases[0].id, 'case-1');
   assert.equal(parsed.configurations[0].id, 'post');
+});
+
+test('new behaviour: parseManifest refuses a missing or blank configurationSource, naming the field', () => {
+  const { configurationSource: _omitted, ...withoutSource } = manifest();
+  for (const text of [JSON.stringify(withoutSource), JSON.stringify(manifest({ configurationSource: '   ' }))]) {
+    assert.match(refusalMessage(() => parseManifest(text)), /configurationSource/);
+  }
 });
 
 test('new behaviour: parseManifest refuses a parent-relative configuration path, naming the field', () => {
@@ -269,7 +319,7 @@ test('new behaviour: parseManifest refuses a duplicate case id, naming the field
 //     spawn(command, args, { cwd, env }) -> Promise<{ status }>; flag is null, `contaminated: <kind>` or
 //     `leak-check unavailable: <cause>`; the attempt folder is copied to <resultFolder>/attempt/.
 //   bench.scanTranscripts({ files, leakMarkers, corpus, source }) -> same flag values.
-// Configuration commits and case trees both resolve in the case's `source` repository, as sealCase's own signature has.
+// Configuration commits resolve in the manifest's `configurationSource` repository and case trees in the case's `source`.
 
 // The S2 functions are not exported yet, so the namespace is typed loosely: each test fails by its own TypeError.
 const bench = /** @type {Record<string, any>} */ (benchModule); // any because the S2 exports do not exist yet
@@ -306,14 +356,15 @@ async function withBenchScratch(body) {
   }
 }
 
-// One source repository holds every case (and the configuration commit with its fake runner); `cases` lists
+// One source repository holds every case and a configuration repository holds the configuration commit with its fake
+// runner, named by the manifest's `configurationSource`; `cases` lists
 // `{ id, kind, head, card, leakMarkers }` overrides, `head: 'touching'` choosing a head whose diff touches a
 // configuration path. Returns the corpus folder and what the tests compare against.
 function makeWorld(scratch, cases, runner = '// fake runner\n') {
   mkdirSync(join(scratch, 'world-src'));
   const fixture = buildFixture(join(scratch, 'world-src'));
-  write(fixture.repo, 'scripts/review-pair.mjs', runner);
-  const commit = commitAll(fixture.repo, 'runner');
+  write(fixture.configurationRepo, 'scripts/review-pair.mjs', runner);
+  const commit = commitAll(fixture.configurationRepo, 'runner');
   gitOk(fixture.repo, 'checkout', '-q', '-b', 'side', fixture.base);
   write(fixture.repo, 'AGENTS.md', 'case-era agents changed\n');
   const touchingHead = commitAll(fixture.repo, 'touches configuration');
@@ -329,7 +380,7 @@ function makeWorld(scratch, cases, runner = '// fake runner\n') {
     };
   });
   writeFileSync(join(corpus, 'manifest.json'), JSON.stringify(manifest({
-    configurationPaths: CONFIG_PATHS, configurations: [{ id: 'post', commit }], cases: entries,
+    configurationSource: fixture.configurationRepo, configurationPaths: CONFIG_PATHS, configurations: [{ id: 'post', commit }], cases: entries,
   })));
   return { corpus, fixture, commit, resultFolder: (id, pass = '1') => join(corpus, 'results', 'post', id, pass) };
 }
