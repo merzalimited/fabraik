@@ -1,5 +1,6 @@
-// settings-state.mjs — the settings schema, the cap reader, and the machine and project snapshot. The project half is read
-// from the repository's fetched main; the machine half is the lead file's cap and a home's enrolled projects.
+// settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, and the classifier of a proposed
+// change. The project half is read from the repository's fetched main; the machine half is the lead file's cap and a home's
+// enrolled projects.
 //
 // Taking a snapshot writes nothing. Every refusal is a thrown Error naming its cause, and git's own output is never
 // echoed because it can hold credentials.
@@ -114,9 +115,44 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
   const shipped = seatSettingValues(path, restored.data);
   const changed = Object.keys(named).filter((name) => named[name] !== shipped[name]).sort();
   const state = { runtime, seat, path, shipped, override: { ...named }, changed };
-  if (runtime !== 'claude') return state;
+  if (runtime !== 'claude') return { state, shared: restored.data };
   const cap = TURN_LIMITS.get(seat);
-  return { ...state, turnCap: cap === undefined ? null : Math.min(cap, shipped.maxTurns) };
+  return { state: { ...state, turnCap: cap === undefined ? null : Math.min(cap, shipped.maxTurns) }, shared: restored.data };
+}
+
+// The settings a project's header stands for, each at its effective value: a key left out reads as its default.
+function effectiveSettings(header) {
+  return {
+    waitForOwner: header.waitForOwner,
+    planApproval: header.settings.planApproval === true,
+    claudeReviewFallback: header.claudeReviewFallback,
+    supplementalReviewer: header.supplementalReviewer,
+    greptile: header.greptile,
+    herdr: header.herdr,
+    deliveryLane: header.deliveryLane,
+    docSweep: header.docSweep,
+    workflowGuides: header.workflowGuides,
+    docsSite: header.docsSite,
+    crossFamilyReview: header.crossFamilyReview,
+    coordinator: header.coordinator,
+    externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
+  };
+}
+
+// Keys whose tier the card does not define: a change to one is refused rather than classified.
+const UNTIERED = ['version', 'deliveryLane', 'workflowGuides', 'coordinator', 'externalReviewUnavailable'];
+
+const change = (/** @type {number} */ tier, /** @type {string | null} */ direction = null) => ({ outcome: 'change', tier, direction });
+
+// The tier and direction of a project key moving from the effective value `from` to `to`. Tightening is tier 2, loosening tier 3.
+function judge(key, from, to) {
+  switch (key) {
+    case 'waitForOwner': return WAIT_LEVELS.indexOf(to) < WAIT_LEVELS.indexOf(from) ? change(2, 'tighten') : change(3, 'loosen');
+    case 'planApproval': return to ? change(2, 'tighten') : change(3, 'loosen');
+    case 'claudeReviewFallback': return to === null ? change(2, 'tighten') : change(3, from === null ? 'loosen' : 'change');
+    case 'supplementalReviewer': return change(2);
+    default: return change(4);
+  }
 }
 
 /**
@@ -139,7 +175,7 @@ export async function readSettingsState({
   const header = readSettingsHeader(settingsText, SETTINGS_PATH);
   const { seats: overrides } = settingsWithSeats(settingsText, manifest);
 
-  const seats = RUNTIMES.filter((runtime) => header.runtimes.includes(runtime)).flatMap((runtime) => {
+  const read = RUNTIMES.filter((runtime) => header.runtimes.includes(runtime)).flatMap((runtime) => {
     const { directory, extension } = SEATS[runtime];
     return manifest.entries
       .filter(({ path }) => path.startsWith(`${directory}/`) && path.endsWith(extension))
@@ -147,35 +183,72 @@ export async function readSettingsState({
       .sort((a, b) => (a.seat < b.seat ? -1 : 1))
       .map(({ entry, seat }) => readSeat(git, oid, runtime, seat, entry, overrides.get(entry.path) ?? {}, manifest.seatDefaults.get(entry.path) ?? {}));
   });
+  const seats = read.map(({ state }) => state);
 
   const capPath = join(configHome, 'fabraik', 'lead.json');
+  const cap = readCap(capPath);
+  const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
+
+  // Validates a proposed change through the readers that judge the real files, then gives its tier and direction.
+  const classify = (/** @type {Record<string, any>} */ proposal) => { // any because a proposal is untrusted input, checked below
+    const { scope, key, value } = proposal;
+    if (scope === 'machine') {
+      if (key === 'cap') {
+        if (!Number.isInteger(value) || value < 1 || value > MAX_CAP) throw new Error(`cap must be a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(value)}`);
+        return value === cap ? { outcome: 'unchanged' } : change(1);
+      }
+      if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');
+      return JSON.stringify(value) === JSON.stringify(enrolled) ? { outcome: 'unchanged' } : change(1);
+    }
+    if (scope !== 'project') throw new Error(`unknown settings scope ${JSON.stringify(scope)}`);
+
+    const proposed = structuredClone(header.settings);
+    const set = (/** @type {Record<string, any>} */ target, /** @type {string} */ name) => { // any because the target is a parsed settings object
+      if (value === undefined) delete target[name];
+      else target[name] = value;
+    };
+    const seatChange = key === 'seats';
+    if (seatChange) {
+      const { runtime, seat, setting } = proposal;
+      proposed.seats ??= {};
+      proposed.seats[runtime] ??= {};
+      proposed.seats[runtime][seat] ??= {};
+      set(proposed.seats[runtime][seat], setting);
+    } else {
+      set(proposed, key);
+    }
+    const text = JSON.stringify(proposed);
+    const { seats: proposedSeats } = settingsWithSeats(text, manifest);
+    const after = readSettingsHeader(text, SETTINGS_PATH);
+
+    if (seatChange) {
+      const { runtime, seat, setting } = proposal;
+      const { state, shared } = /** @type {NonNullable<typeof read[number]>} */ (read.find((entry) => entry.state.runtime === runtime && entry.state.seat === seat));
+      const values = proposedSeats.get(state.path) ?? {};
+      const problems = overrideProblems(state.path, shared, substituteSeatSettings(state.path, shared, values).data);
+      if (problems.length > 0) throw new Error(`${state.path}: ${problems.join('; ')}`);
+      return (values[setting] ?? state.shipped[setting]) === (state.override[setting] ?? state.shipped[setting]) ? { outcome: 'unchanged' } : change(2);
+    }
+    if (UNTIERED.includes(key)) throw new Error(`the tier of ${key} is not defined, so this change cannot be classified`);
+    const from = { runtimes: header.runtimes, ...effectiveSettings(header) }[key];
+    const to = { runtimes: after.runtimes, ...effectiveSettings(after) }[key];
+    return JSON.stringify(from) === JSON.stringify(to) ? { outcome: 'unchanged' } : judge(key, from, to);
+  };
+
   return {
+    classify,
     snapshot: {
       readAt: new Date(now()).toISOString(),
       machine: {
-        cap: { value: readCap(capPath), path: capPath },
+        cap: { value: cap, path: capPath },
         enrolledProjects: home === undefined
           ? { state: 'not-applicable', cause: 'no home given' }
-          : { state: 'read', names: coordinatedHomeProjects(home).map(({ name }) => name) },
+          : { state: 'read', names: /** @type {string[]} */ (enrolled) },
       },
       project: {
         oid,
         runtimes: header.runtimes,
-        settings: {
-          waitForOwner: header.waitForOwner,
-          planApproval: header.settings.planApproval === true,
-          claudeReviewFallback: header.claudeReviewFallback,
-          supplementalReviewer: header.supplementalReviewer,
-          greptile: header.greptile,
-          herdr: header.herdr,
-          deliveryLane: header.deliveryLane,
-          docSweep: header.docSweep,
-          workflowGuides: header.workflowGuides,
-          docsSite: header.docsSite,
-          crossFamilyReview: header.crossFamilyReview,
-          coordinator: header.coordinator,
-          externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
-        },
+        settings: effectiveSettings(header),
         seats,
       },
     },
