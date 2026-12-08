@@ -23,6 +23,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
+import { main as settingsCommand } from '../settings.mjs';
 import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './board-config.mjs';
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
@@ -34,7 +35,7 @@ import * as coordinator from './coordinator.mjs';
 import * as closeout from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
-import { aclGrantsOthers, capLock, lockLeadFile } from './cap-lock.mjs';
+import { aclGrantsOthers, capLock, lockLeadFile, lockMachineCap } from './cap-lock.mjs';
 import { readCap } from './settings-state.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { openEventRoute } from './merge-watch.mjs';
@@ -5503,6 +5504,10 @@ test('the coordinator cap reader defaults to 5 and accepts a whole number from 1
   }
   writeFileSync(path, '{"cap":9007199254740992}');
   assert.throws(() => readCap(path), { message: `${path} sets cap too large to store exactly; the largest is 9007199254740991` });
+  writeFileSync(path, '{"cap": 1e309}');
+  assert.throws(() => readCap(path), { message: `${path} sets cap too large to store exactly; the largest is 9007199254740991` });
+  writeFileSync(path, '{"cap": -1e309}');
+  assert.throws(() => readCap(path), { message: `${path} must set cap to a whole number from 1, or "off", not -Infinity` });
   for (const root of ['[]', 'null', '"x"']) {
     writeFileSync(path, root);
     assert.throws(() => readCap(path), { message: `${path} must hold a JSON object` }, root);
@@ -5911,9 +5916,6 @@ test('cap lock: a cap save writes inside a held cap lock and keeps other keys', 
   const holder = await lockHolder(path, true);
   t.after(() => holder.stop());
 
-  // Both modules are read at test time: the command and the cap lock's machine-wide entry are absent until they are built.
-  const { main } = await import(pathToFileURL(join(SCRIPTS, 'settings.mjs')).href);
-  const { lockMachineCap } = /** @type {typeof import('./cap-lock.mjs') & { lockMachineCap: (work: () => unknown, env: Record<string, string>) => Promise<unknown> }} */ (await import('./cap-lock.mjs'));
   const attempted = Promise.withResolvers();
   // Set before the holder is stopped, so work that runs while the holder still holds the lock sees it false.
   let released = false;
@@ -5934,7 +5936,7 @@ test('cap lock: a cap save writes inside a held cap lock and keeps other keys', 
   });
   const printed = [];
   const errors = [];
-  const saving = main(['machine', 'cap=7'], { root, env: { XDG_CONFIG_HOME: config, XDG_STATE_HOME: state },
+  const saving = settingsCommand(['machine', 'cap=7'], { root, env: { XDG_CONFIG_HOME: config, XDG_STATE_HOME: state },
     print: (line) => printed.push(line), printError: (line) => errors.push(line), loadCapLock });
   await Promise.race([attempted.promise, saving.then(() => { throw new Error('saved without taking the cap lock'); })]);
   assert.equal(readFileSync(lead, 'utf8'), '{"cap":3,"keep":"x"}');

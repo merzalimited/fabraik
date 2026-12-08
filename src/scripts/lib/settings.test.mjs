@@ -3,13 +3,14 @@
 
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, constants, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, closeSync, constants, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isHerdrPath } from './runtimes.mjs';
 import * as settingsState from './settings-state.mjs';
+import { main } from '../settings.mjs';
 
 const sandbox = mkdtempSync(join(tmpdir(), 'settings-'));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
@@ -148,6 +149,34 @@ test('settings: a failed folder flush after the rename reports the value saved b
 });
 
 // new behaviour
+test('settings: a short write of the staged file refuses the save and leaves the lead file untouched', { skip: WINDOWS && 'Windows has no FIFO to fill' }, () => {
+  // Larger than the pipe's whole capacity, so a pipe with one chunk of room takes part of the write rather than all of it.
+  const original = JSON.stringify({ cap: 3, keep: 'x'.repeat(70000) });
+  const { dir, path } = leadWith(original);
+  const fifoFolder = folder();
+  const fifo = join(fifoFolder, 'full');
+  execFileSync('mkfifo', [fifo]);
+  const full = openSync(fifo, constants.O_RDWR | constants.O_NONBLOCK);
+  // Fill the pipe to its capacity, then free one chunk, so the next write is short.
+  const chunk = Buffer.alloc(4096);
+  try {
+    for (;;) writeSync(full, chunk);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EAGAIN') throw error;
+  }
+  readSync(full, chunk, 0, chunk.length, null);
+  const open = (file, flags, mode) => {
+    if (!(flags & constants.O_CREAT)) return openSync(file, flags, mode);
+    closeSync(openSync(file, flags, mode));
+    return full;
+  };
+  const error = refusal(() => settingsState.writeCap(path, 7, { open, fsync: () => {} }));
+  assert.equal(error.saved, undefined);
+  assert.equal(readFileSync(path, 'utf8'), original);
+  assert.deepEqual(listing(dir), ['lead.json']);
+});
+
+// new behaviour
 test('settings: a symbolic link, a non-object root or a malformed lead file is refused and left untouched', (t) => {
   const refused = [
     ['[]', 'must hold a JSON object'],
@@ -164,6 +193,12 @@ test('settings: a symbolic link, a non-object root or a malformed lead file is r
     assert.equal(readFileSync(path, 'utf8'), text);
     assert.deepEqual(listing(dir), ['lead.json']);
   }
+
+  const badBytes = Buffer.concat([Buffer.from('{"cap":3,"keep":"caf'), Buffer.from([0xe9]), Buffer.from('"}')]);
+  const bad = leadWith(badBytes);
+  assert.equal(refusal(() => settingsState.writeCap(bad.path, 7)).message, `${bad.path} is not JSON`);
+  assert.deepEqual(readFileSync(bad.path), badBytes);
+  assert.deepEqual(listing(bad.dir), ['lead.json']);
 
   const directory = folder();
   const asDirectory = join(directory, 'lead.json');
@@ -212,11 +247,21 @@ test('settings: parseCap reads a whole number from 1 or off and refuses anything
     refusal(() => settingsState.parseCap(token));
   }
   assert.match(refusal(() => settingsState.parseCap('9007199254740993')).message, /9007199254740993/);
+  const huge = '9'.repeat(309);
+  assert.equal(refusal(() => settingsState.parseCap(huge)).message, `cap is too large to store exactly; the largest is 9007199254740991 (got ${huge})`);
+});
+
+// new behaviour
+test('settings: a lead file that cannot be read is refused as unreadable, not as malformed', () => {
+  const { dir, path } = leadWith(ORIGINAL);
+  // The same file opened write-only: fstat matches the entry, and the read fails with EBADF.
+  const open = (file, flags, mode) => openSync(file, !(flags & (constants.O_WRONLY | constants.O_RDWR)) ? constants.O_WRONLY : flags, mode);
+  assert.equal(refusal(() => settingsState.writeCap(path, 7, { open })).message, `${path} cannot be read: EBADF`);
+  assert.equal(readFileSync(path, 'utf8'), ORIGINAL);
+  assert.deepEqual(listing(dir), ['lead.json']);
 });
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
-// Imported at test time, so the file still loads while the command is absent.
-const COMMAND_URL = pathToFileURL(join(SCRIPTS, 'settings.mjs')).href;
 const USAGE = 'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>';
 const HERDR_OFF = 'The cap is a machine-wide Herdr setting and this repository has Herdr turned off: change it from a repository with Herdr turned on.';
 const HERDR_MISSING = 'This repository turns Herdr on but lacks the Herdr add-on\'s files: install them, then retry.';
@@ -229,7 +274,6 @@ test('settings: the cap command refuses malformed arguments before reading anyth
   writeFileSync(join(root, '.agents', 'factory-settings.json'), '{');
   const env = { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() };
   const loadCapLock = () => { throw new Error('the cap lock was loaded'); };
-  const { main } = await import(COMMAND_URL);
   for (const args of [[], ['machine'], ['machine', 'cap=0'], ['machine', 'cap=off', 'x'], ['project', 'cap=3'], ['machine', 'notifications=on']]) {
     const printed = [];
     const errors = [];
@@ -246,7 +290,6 @@ test('settings: the cap command reports a save it could not flush as saved but n
   mkdirSync(join(root, '.agents'));
   writeFileSync(join(root, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"herdr":true}');
   const env = { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() };
-  const { main } = await import(COMMAND_URL);
   const run = async (cause) => {
     const printed = [];
     const loadCapLock = async () => ({ lockMachineCap: async () => { throw cause; } });
@@ -311,5 +354,16 @@ syncBuiltinESMExports();
   const missing = run();
   assert.equal(missing.status, 1, missing.stdout + missing.stderr);
   assert.equal((missing.stdout + missing.stderr).trimEnd(), HERDR_MISSING);
+  assertUntouched();
+
+  // Run through a symbolic link to the repository, the command refuses the same way.
+  if (NEEDS_FILE_SYMLINK.skip) return;
+  const linkedRoot = join(scratch, 'linked-repo');
+  symlinkSync(root, linkedRoot, 'dir');
+  writeFileSync(settings, '{"version":1,"seats":{},"herdr":false}');
+  const linked = spawnSync(process.execPath, [join(linkedRoot, 'scripts', 'settings.mjs'), 'machine', 'cap=7'],
+    { cwd: root, encoding: 'utf8', env: { ...process.env, XDG_CONFIG_HOME: config, XDG_STATE_HOME: state } });
+  assert.equal(linked.status, 1, linked.stdout + linked.stderr);
+  assert.equal((linked.stdout + linked.stderr).trimEnd(), HERDR_OFF);
   assertUntouched();
 });
