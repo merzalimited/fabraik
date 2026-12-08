@@ -1871,3 +1871,76 @@ test('herdr-check in a Home reports startup not done while a coordinated project
     assert.deepEqual(systemctlChanges(f), [], `${label}: the check only reads`);
   }
 });
+
+// A Home on Windows: the fixture's repository lists `projects` (each `{ folder, coordinated, exists, value }`) under a
+// projects folder. Returns each project's path and the name of its Run value, written out by hand from the naming rule
+// (folder name and the first 8 hex of sha256 of the real path).
+function listWindowsHome(f, projects) {
+  const listed = projects.map(({ folder, coordinated, exists = true, value = true }) => {
+    const path = join(f.root, 'projects', folder);
+    if (exists) mkdirSync(path, { recursive: true });
+    return { folder, path, name: valueName(exists ? realpathSync(path) : path), value, entry: { name: folder, path, repository: `owner/${folder.toLowerCase().replace(/[^a-z0-9]/g, '-')}`, board: { tracker: 'github', owner: 'owner', project: 1 }, ...(coordinated === undefined ? {} : { coordinated }) } };
+  });
+  mkdirSync(join(f.repository, '.agents'), { recursive: true });
+  writeFileSync(join(f.repository, '.agents', 'home-projects.json'), `${JSON.stringify({ projects: listed.map(({ entry }) => entry) })}\n`);
+  return listed;
+}
+
+test('herdr-setup on Windows in a Home deletes each coordinated project\'s Run value and keeps an uncoordinated project\'s', async (t) => {
+  const { f, win } = windowsSetup(t);
+  const listed = listWindowsHome(f, [
+    { folder: 'Fab Raik', coordinated: true },
+    { folder: 'flow_metrics.v2', coordinated: true },
+    { folder: 'No Value', coordinated: true, value: false },
+    { folder: 'Not Cloned', coordinated: true, exists: false },
+    { folder: 'Quiet One', coordinated: false },
+    { folder: 'unmarked' },
+  ]);
+  const values = new Map(listed.filter(({ value }) => value).map(({ name, path }) => [name, runCommand(path)]));
+  const inner = f.machine.run;
+  const deletes = [];
+  f.machine.run = (command, args, options = {}) => {
+    if (command === REG_EXE && args.join(' ') === `query ${RUN_KEY}`) {
+      return regListing(...OTHER_RUN_VALUES, ...(win.value === undefined ? [] : [[valueName(f.repository), 'REG_SZ', win.value]]), ...[...values].map(([name, data]) => [name, 'REG_SZ', data]));
+    }
+    if (command === REG_EXE && args[0] === 'delete') {
+      deletes.push(args);
+      values.delete(args[3]);
+      return { status: 0, stdout: 'The operation completed successfully.\r\n', stderr: '' };
+    }
+    return inner(command, args, options);
+  };
+  const named = (folder) => listed.find((project) => project.folder === folder)?.name;
+  const result = await setup(f, { env: win.env });
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(win.adds, [['add', RUN_KEY, '/v', valueName(f.repository), '/t', 'REG_SZ', '/d', runCommand(f.repository), '/f']]);
+  assert.deepEqual(deletes, [named('Fab Raik'), named('flow_metrics.v2')].map((name) => ['delete', RUN_KEY, '/v', name, '/f']));
+  assert.deepEqual([...values.keys()].sort(), [named('Quiet One'), named('unmarked'), named('Not Cloned')].sort());
+  assert.equal(win.value, runCommand(f.repository), 'the Home\'s own Run value was deleted');
+});
+
+test('herdr-check on Windows in a Home reports restart not done while a coordinated project\'s Run value remains', async (t) => {
+  const SETUP = 'run herdr-setup for this repository';
+  const cases = [
+    { label: 'coordinated value remains', coordinatedValue: true, status: 1 },
+    { label: 'only an uncoordinated value remains', coordinatedValue: false, status: 0 },
+  ];
+  for (const { label, coordinatedValue, status } of cases) {
+    const m = windows(t);
+    const { f, win } = m;
+    const [coordinated, quiet] = listWindowsHome(f, [{ folder: 'Fab Raik', coordinated: true }, { folder: 'Quiet One', coordinated: false }]);
+    win.key = () => regListing(...OTHER_RUN_VALUES, [valueName(f.repository), 'REG_SZ', runCommand(f.repository)],
+      ...(coordinatedValue ? [[coordinated.name, 'REG_SZ', runCommand(coordinated.path)]] : []), [quiet.name, 'REG_SZ', runCommand(quiet.path)]);
+    const { status: got, lines } = await windowsCheck(m);
+    assert.equal(got, status, `${label}: ${lines.join('\n')}`);
+    assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4), label);
+    if (coordinatedValue) {
+      assert.ok(lines[4].startsWith('restart: not done ('), `${label}: ${lines[4]}`);
+      assert.ok(lines[4].includes(coordinated.name), `${label}: the line does not name ${coordinated.name}: ${lines[4]}`);
+      assert.ok(!lines[4].includes(quiet.name), `${label}: ${lines[4]}`);
+      assert.ok(lines[4].endsWith(`; ${SETUP}`), `${label}: ${lines[4]}`);
+    } else {
+      assert.equal(lines[4], 'restart: done', label);
+    }
+  }
+});
