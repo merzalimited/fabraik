@@ -983,8 +983,8 @@ test('ANTI-REGRESSION Fabraik gate admits a settings-file-only tightening and a 
   });
 });
 
-test('ANTI-REGRESSION Fabraik gate refuses an ordinary documentation push, a media push and a standalone seat push', () => {
-  withScratchRemote(({ commit, commitEntries, gate, push, remoteMain, reset }) => {
+test('ANTI-REGRESSION Fabraik gate refuses an ordinary documentation push and a media push', () => {
+  withScratchRemote(({ commit, gate, push, remoteMain, reset }) => {
     const seed = remoteMain();
     const settingsOnly = (result, label) => {
       assert.notEqual(result.status, 0, label);
@@ -997,11 +997,29 @@ test('ANTI-REGRESSION Fabraik gate refuses an ordinary documentation push, a med
 
     reset(seed);
     settingsOnly(gate(seed, commit(['docs/samples/x.mp4'])), 'a media push');
+  });
+});
+
+test("ANTI-REGRESSION Fabraik gate admits a save that retunes only Fabraik's own seats", () => {
+  withScratchRemote(({ commit, commitEntries, gate, push, remoteMain, reset }) => {
+    const seed = remoteMain();
+    const seat = commitEntries(recordedSeat(CLAUDE_RETUNED));
+    // The entries reached the index only, and the gate admits a push only from its checked-out tree.
+    reset(seat);
+    const admitted = gate(seed, seat);
+    assert.equal(admitted.status, 0, `a seat-only retune: ${admitted.stderr}`);
+    assert.equal(admitted.stdout, 'setting-only\n');
+    const pushed = push();
+    assert.equal(pushed.status, 0, pushed.stderr);
+    assert.equal(remoteMain(), seat);
 
     reset(seed);
-    const seat = commitEntries(recordedSeat(CLAUDE_RETUNED));
-    reset(seat);
-    settingsOnly(gate(seed, seat), 'a standalone setting-only seat push');
+    const retuned = commitEntries(recordedSeat(CLAUDE_RETUNED));
+    reset(retuned);
+    const mixed = commit(['docs/note.md']);
+    const refused = gate(seed, mixed);
+    assert.notEqual(refused.status, 0, 'the same seat retune with a documentation file in the push');
+    assert.equal(refused.stdout, '');
   });
 });
 
