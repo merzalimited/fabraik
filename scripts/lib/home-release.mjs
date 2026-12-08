@@ -12,8 +12,9 @@
 //     what it cannot read is a finding, never a throw.
 //   localReadEnv(env): `env` for a Git read of a Home: no replacement view, no lazy fetch, and every pathspec literal.
 //   requireNoFetch(env): throws where Git cannot be run, or is older than 2.45 and so cannot refuse a lazy fetch.
-//   unbornHead(root, git): whether HEAD is a symbolic ref to a branch that does not exist yet, read through `git`, a
-//     runner for one Git command in `root`; a read Git cannot make answers false.
+//   unbornHead(git): whether HEAD is a symbolic ref to a branch Git's own existence check finds absent, read through
+//     `git`, a runner for one Git command in the Home; needs Git 2.43 or later, which the floor guarantees; a read Git
+//     cannot make answers false.
 //   committedLockState(root, env, lock): 'untracked' where HEAD is unborn or commits no lock, 'irregular' where it
 //     commits the lock as other than a regular file, else 'differs' or 'same' as its record compares with `lock`; reads
 //     only local objects, with no replacement view, and throws where HEAD names no commit or Git cannot read them.
@@ -22,7 +23,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { TextDecoder, isDeepStrictEqual } from 'node:util';
 import { quote, receiptProblem, requireReleaseRepository } from './fabraik-release.mjs';
 import { isRecord, kindOf } from './runtimes.mjs';
@@ -105,46 +106,18 @@ const named = (run) => {
   return Buffer.from(name).equals(bytes) ? name : null;
 };
 
-// HEAD is unborn where it is a symbolic ref, named in UTF-8, to a branch the ref store does not list. Under `reftable`
-// the listing can omit a branch whose object is missing, so `show-ref --exists` must also find no branch; under the
-// `files` format the listing skips a malformed loose ref and a packed one naming a missing object, so the branch's file
-// under the Git folder must be absent and the packed-refs file, where there is one, must hold no line naming it.
-/** @param {string} root @param {(args: string[]) => import('node:child_process').SpawnSyncReturns<Buffer>} git */
-export function unbornHead(root, git) {
+// HEAD is unborn where it is a symbolic ref, named in UTF-8, to a branch the ref store does not list. Git's own
+// existence check decides: `show-ref --exists` exits 2 only where the branch is absent. It needs Git 2.43 or later,
+// which the 2.45 floor guarantees.
+/** @param {(args: string[]) => import('node:child_process').SpawnSyncReturns<Buffer>} git */
+export function unbornHead(git) {
   const target = git(['symbolic-ref', '-q', 'HEAD']);
   if (target.status !== 0) return false;
   const ref = named(target);
   if (ref === null) return false;
   const listed = git(['for-each-ref', '--format=%(refname)', ref]);
   if (listed.status !== 0 || listed.stdout.length > 0) return false;
-  const format = git(['rev-parse', '--show-ref-format']);
-  if (format.status !== 0) return false;
-  const kind = named(format);
-  // `show-ref --exists` exits 2 only where the branch is absent; reftable needs a Git that has it.
-  if (kind === 'reftable') return git(['show-ref', '--exists', ref]).status === 2;
-  // A Git older than 2.45 echoes the unknown flag back, and such a Git can only store refs as files.
-  if (kind !== 'files' && kind !== '--show-ref-format') return false;
-  const file = git(['rev-parse', '--git-path', ref]);
-  if (file.status !== 0) return false;
-  const path = named(file);
-  if (path === null) return false;
-  try {
-    if (lstatSync(resolve(root, path), { throwIfNoEntry: false }) !== undefined) return false;
-  } catch {
-    return false;
-  }
-  const packedFile = git(['rev-parse', '--git-path', 'packed-refs']);
-  if (packedFile.status !== 0) return false;
-  const packedPath = named(packedFile);
-  if (packedPath === null) return false;
-  let packed;
-  try {
-    packed = readFileSync(resolve(root, packedPath), 'utf8');
-  } catch (error) {
-    return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
-  }
-  // `<object> <ref>` per reference line; `#` opens a comment line, and a peeled `^<object>` line has no ref to match.
-  return !packed.split('\n').some((line) => !line.startsWith('#') && line.slice(line.indexOf(' ') + 1) === ref);
+  return git(['show-ref', '--exists', ref]).status === 2;
 }
 
 // Records, not bytes: a checkout that converts line endings changes the bytes, not the lock. The lock is found by its
@@ -158,7 +131,7 @@ export function committedLockState(root, env, lock) {
   const failure = (run) => new Error(`Git could not read the lock committed at HEAD (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)})`);
   const head = git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   if (head.status === 1 && head.error === undefined) {
-    if (unbornHead(root, git)) return 'untracked';
+    if (unbornHead(git)) return 'untracked';
     throw new Error('HEAD does not resolve to a commit');
   }
   if (head.status !== 0) throw failure(head);

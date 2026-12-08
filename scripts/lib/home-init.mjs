@@ -95,7 +95,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     if (committed === 'irregular') throw new Error(`the lock committed at HEAD is not a regular file; commit ${LOCK_PATH} as a regular file`);
     if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
-    if (head === '' && !unbornHead(root, (args) => spawnSync('git', ['-C', root, ...args], { env }))) throw new Error('HEAD does not resolve to a commit');
+    if (head === '' && !unbornHead((args) => spawnSync('git', ['-C', root, ...args], { env }))) throw new Error('HEAD does not resolve to a commit');
     const paths = [...POLICY_FILES.map(([path]) => path), LOCK_PATH];
     const tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
     const missing = tracked.find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);

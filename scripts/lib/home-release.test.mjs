@@ -3,8 +3,8 @@
 // lock bytes, and a cache folder whose files and modes the test sets itself. The release is served in process by an
 // `exec` double (the attestation calls) and a mocked `fetch` (the public release route). No expected value is computed
 // by the production code under test.
-// One in-process runHomeInit test publishes a competing lock mid-run, and two unit tests call localReadEnv
-// and unbornHead directly.
+// One in-process runHomeInit test publishes a competing lock mid-run, two unit tests call localReadEnv and unbornHead
+// directly, and one runs Git's own existence check on scratch repositories of both ref formats.
 // Run: node --test scripts/lib/home-release.test.mjs
 //
 // Price tag: a handful of scratch git repositories and small cache folders; no test reaches GitHub.
@@ -765,56 +765,99 @@ test('home check: a Home whose current branch is only in packed-refs and names a
   assert.ok(!result.lines.some((line) => /healthy|refused/.test(line)), reply(result));
 });
 
-test('unbornHead with a symbolic HEAD and an empty listing is unborn only where the check its ref format names finds no branch', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'fabraik-unborn-head-'));
-  const answers = (format, path = '.git/refs/heads/main\n', symbolic = Buffer.from('refs/heads/main\n'), exists = 2, packed = join(folder, 'no-packed-refs'), listing = '') => (args) => {
-    const done = (stdout, status = 0) => ({ status, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
-    if (args[0] === 'symbolic-ref') return { status: 0, stdout: symbolic, stderr: Buffer.alloc(0) };
-    if (args[0] === 'for-each-ref') return done(listing);
-    if (args[0] === 'rev-parse' && args[1] === '--show-ref-format') return format;
-    if (args[0] === 'show-ref' && args[1] === '--exists' && args[2] === 'refs/heads/main') return done('', exists);
-    if (args[0] === 'rev-parse' && args[1] === '--git-path' && args[2] === 'packed-refs') return packed === 'fail' ? done('', 1) : done(`${packed}\n`);
-    if (args[0] === 'rev-parse' && args[1] === '--git-path') return done(path);
-    throw new Error(`unexpected git call: ${args.join(' ')}`);
+test("Git's existence check finds no branch only where the current branch is new, in both ref formats", (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'fabraik-exists-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const run = (dir, ...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: gitEnvironment() });
+  const git = (dir, ...args) => {
+    const step = run(dir, ...args);
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
   };
-  const files = { status: 0, stdout: Buffer.from('files\n'), stderr: Buffer.alloc(0) };
-  const echo = { status: 0, stdout: Buffer.from('--show-ref-format\n'), stderr: Buffer.alloc(0) };
-  try {
-    const root = join(folder, 'absent');
-    assert.equal(unbornHead(root, answers(files)), true, 'the injected files answer is unborn');
-    assert.equal(unbornHead(root, answers(echo)), true, 'the older Git echo with no branch file is unborn');
-    const file = join(folder, 'main');
-    writeFileSync(file, 'x\n');
-    assert.equal(unbornHead(root, answers(files, `${file}\n`)), false, 'the branch file exists');
-    assert.equal(unbornHead(root, answers(echo, `${file}\n`)), false, 'the older Git echo with a branch file');
-    const reftable = { status: 0, stdout: Buffer.from('reftable\n'), stderr: Buffer.alloc(0) };
-    assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 2)), true, 'reftable with the branch absent from the ref store');
-    assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 0)), false, 'reftable with the branch present but unlisted');
-    assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 1)), false, 'reftable with a failed existence check');
-    assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('unknown\n'), stderr: Buffer.alloc(0) })), false, 'an unknown word');
-    assert.equal(unbornHead(root, answers({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) })), false, 'a failed read with no output');
-    assert.equal(unbornHead(root, answers(files, '.git/refs/heads/main\n', Buffer.concat([Buffer.from('refs/heads/'), Buffer.from([0xff, 0x0a])]))), false, 'a branch name that is not UTF-8');
-    const commit = 'a'.repeat(40);
-    const packed = join(folder, 'packed-refs');
-    writeFileSync(packed, `# pack-refs with: peeled fully-peeled sorted\n${commit} refs/heads/other\n^${commit}\n`);
-    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), true, 'a packed-refs file naming only another branch');
-    writeFileSync(packed, `${commit} refs/heads/main\n`);
-    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), false, 'a packed branch the listing omits');
-    writeFileSync(packed, `${commit}\trefs/heads/main\n`);
-    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), false, 'a packed record separated by a tab');
-    writeFileSync(packed, Buffer.concat([Buffer.from(`${commit} refs/heads/main`), Buffer.from([0xff, 0x0a])]));
-    assert.equal(unbornHead(root, answers(files, undefined, Buffer.from('refs/heads/main\uFFFD\n'), 2, packed)), true, 'a packed name whose invalid byte decodes like the branch');
-    const commentPacked = join(folder, 'comment-packed-refs');
-    writeFileSync(commentPacked, '# refs/heads/main\n');
-    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, commentPacked)), true, 'a comment line naming the branch');
-    const folderPath = join(folder, 'packed-folder');
-    mkdirSync(folderPath);
-    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, folderPath)), false, 'a packed-refs path Git cannot read as a file');
-    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, 'fail')), false, 'a failed packed-refs path read');
-    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, undefined, 'refs/heads/main/x\n')), false, 'a listing naming a ref below the branch');
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
+  const version = /^git version (\d+)\.(\d+)/.exec(git(base, 'version'));
+  assert.ok(version !== null && (Number(version[1]) > 2 || (Number(version[1]) === 2 && Number(version[2]) >= 45)), `this Git is older than 2.45: ${version?.[0]}`);
+  const repository = (name, format) => {
+    const dir = join(base, name);
+    git(base, 'init', '--quiet', `--ref-format=${format}`, dir);
+    assert.equal(git(dir, 'rev-parse', '--show-ref-format'), format);
+    return dir;
+  };
+  const committed = (name, format) => {
+    const dir = repository(name, format);
+    git(dir, '-c', 'user.name=Home', '-c', 'user.email=home@example.invalid', '-c', 'commit.gpgSign=false', '-c', `core.hooksPath=${join(base, 'no-hooks')}`, 'commit', '--quiet', '--allow-empty', '-m', 'one');
+    return dir;
+  };
+  const dropCommit = (dir) => {
+    const commit = git(dir, 'rev-parse', 'HEAD');
+    rmSync(join(dir, '.git', 'objects', commit.slice(0, 2), commit.slice(2)));
+    assert.notEqual(run(dir, 'cat-file', '-e', commit).status, 0, `${dir}: the commit is still present`);
+  };
+  // The branch `.git/HEAD` names, read from the file so a branch Git cannot read still has a name.
+  const branchOf = (dir) => readFileSync(join(dir, '.git', 'HEAD'), 'utf8').trim().slice('ref: '.length);
+  // `symbolic-ref -q HEAD`'s status, and `show-ref --exists`'s status for the branch it names.
+  const statuses = (dir) => {
+    const symbolic = run(dir, 'symbolic-ref', '-q', 'HEAD');
+    return [symbolic.status, symbolic.status === 0 ? run(dir, 'show-ref', '--exists', symbolic.stdout.trim()).status : null];
+  };
+
+  assert.deepEqual(statuses(repository('fresh-files', 'files')), [0, 2], 'a fresh files repository');
+  assert.deepEqual(statuses(repository('fresh-reftable', 'reftable')), [0, 2], 'a fresh reftable repository');
+
+  const looseMissing = committed('loose-missing', 'files');
+  dropCommit(looseMissing);
+  assert.ok(existsSync(join(looseMissing, '.git', branchOf(looseMissing))), 'no loose branch file');
+  assert.deepEqual(statuses(looseMissing), [0, 0], 'a files loose branch naming a missing commit');
+
+  // A junk or empty loose branch file fails `symbolic-ref` itself, and the existence check does not read it as absent.
+  for (const [name, bytes] of [['loose-junk', 'junk\n'], ['loose-empty', '']]) {
+    const dir = committed(name, 'files');
+    const file = join(dir, '.git', branchOf(dir));
+    assert.ok(existsSync(file), `${name}: no loose branch file`);
+    writeFileSync(file, bytes);
+    const [symbolic] = statuses(dir);
+    assert.notEqual(symbolic, 0, `${name}: symbolic-ref reads the branch`);
+    assert.notEqual(run(dir, 'show-ref', '--exists', branchOf(dir)).status, 2, `${name}: the existence check finds no branch`);
   }
+
+  const packedMissing = committed('packed-missing', 'files');
+  const packedBranch = branchOf(packedMissing);
+  const packedCommit = git(packedMissing, 'rev-parse', 'HEAD');
+  git(packedMissing, 'pack-refs', '--all');
+  assert.equal(existsSync(join(packedMissing, '.git', packedBranch)), false, 'the loose branch file is still there');
+  assert.match(readFileSync(join(packedMissing, '.git', 'packed-refs'), 'utf8'), new RegExp(`^${packedCommit} ${packedBranch}$`, 'm'));
+  dropCommit(packedMissing);
+  assert.deepEqual(statuses(packedMissing), [0, 0], 'a files branch only in packed-refs naming a missing commit');
+
+  const reftableMissing = committed('reftable-missing', 'reftable');
+  dropCommit(reftableMissing);
+  assert.deepEqual(statuses(reftableMissing), [0, 0], 'a reftable branch naming a missing commit');
+
+  // Built as a loose file, then migrated, because Git refuses to write a branch naming a tree.
+  const reftableTree = committed('reftable-tree', 'files');
+  writeFileSync(join(reftableTree, '.git', branchOf(reftableTree)), `${git(reftableTree, 'rev-parse', 'HEAD^{tree}')}\n`);
+  git(reftableTree, 'refs', 'migrate', '--ref-format=reftable');
+  assert.equal(git(reftableTree, 'rev-parse', '--show-ref-format'), 'reftable');
+  assert.equal(git(reftableTree, 'cat-file', '-t', 'HEAD'), 'tree');
+  assert.deepEqual(statuses(reftableTree), [0, 0], 'a reftable branch naming a tree');
+});
+
+test("unbornHead decides by Git's existence check once HEAD names an unlisted branch", () => {
+  const ref = 'refs/heads/main';
+  const done = (stdout, status = 0) => ({ status, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
+  // Answers only the calls `replies` names, keyed by their arguments joined by spaces; any other call throws.
+  const runner = (replies) => (args) => {
+    const key = args.join(' ');
+    if (!Object.hasOwn(replies, key)) throw new Error(`unexpected git call: ${key}`);
+    return replies[key];
+  };
+  const unlisted = { 'symbolic-ref -q HEAD': done(`${ref}\n`), [`for-each-ref --format=%(refname) ${ref}`]: done('') };
+  const checked = (status) => runner({ ...unlisted, [`show-ref --exists ${ref}`]: done('', status) });
+  assert.equal(unbornHead(checked(2)), true, 'exit 2: the branch is absent');
+  assert.equal(unbornHead(checked(0)), false, 'exit 0: the branch exists');
+  assert.equal(unbornHead(checked(1)), false, 'exit 1: the check failed');
+  assert.equal(unbornHead(runner({ 'symbolic-ref -q HEAD': { ...done(''), stdout: Buffer.concat([Buffer.from('refs/heads/'), Buffer.from([0xff, 0x0a])]) } })), false, 'a HEAD name that is not UTF-8');
+  assert.equal(unbornHead(runner({ ...unlisted, [`for-each-ref --format=%(refname) ${ref}`]: done(`${ref}/x\n`) })), false, 'a listing naming a ref below the branch');
+  assert.equal(unbornHead(runner({ 'symbolic-ref -q HEAD': done('', 1) })), false, 'a failed symbolic-ref');
 });
 
 test('localReadEnv removes every spelling of the six Git read variables and sets the three it needs', () => {
