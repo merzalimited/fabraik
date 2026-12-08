@@ -1,7 +1,7 @@
 # Run Fabraik's Linux, Windows and macOS checks locally
 
 Fabraik's [tests workflow](../.github/workflows/tests.yml) can send its Linux jobs to one fresh-container runner, its
-Windows installed job to an independently owned Windows 11 guest and its macOS installed job to a disposable Tart
+Windows installed shards to an independently owned Windows 11 guest and its macOS installed shards to a disposable Tart
 machine on a separate Mac. All three routes default to hosted runners. Install the
 [Linux service](../.github/ci-runner/fabraik-ci-linux.service), [Linux entry point](../.github/ci-runner/run-linux.sh),
 [Windows service](../.github/ci-runner/fabraik-ci-windows.service), [fence](../.github/ci-runner/fence.rules),
@@ -28,10 +28,10 @@ repository ignore all three variables, including invalid values. Any jobs they r
 [GitHub workflow contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts) ·
 [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
-On the private same-repository route, `LINUX_TEST_RUNNER` selects `reach`, `quality`, the Linux
-`installed_factory` matrix entry and the final `test` job. On a ready pull request, `reach` validates it before
-checkout or classification. `quality` waits for `reach` and skips the site package install and type check only
-when `reach` reports `site=false`. [Testing strategy](TESTING-STRATEGY.md#6-which-suites-run-where)
+On the private same-repository route, `LINUX_TEST_RUNNER` selects `reach`, both quality shards (`quality_shard_1` and `quality_shard_2`),
+both Linux installed shards (`installed_linux_shard_1` and `installed_linux_shard_2`) and the final `test` job. On a
+ready pull request, `reach` validates it before checkout or classification. Both quality shards wait for `reach`, and
+the first skips the site package install and type check only when `reach` reports `site=false`. [Testing strategy](TESTING-STRATEGY.md#6-which-suites-run-where)
 
 | `LINUX_TEST_RUNNER` value | Linux route | Result |
 |---|---|---|
@@ -44,10 +44,11 @@ Standard Code for Information Interchange (ASCII), to match
 [GitHub's case-insensitive expression comparison](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#operators).
 Values are not trimmed. The invalid-value hosted route lets validation report the cause even when the laptop is off.
 
-On that same route, `reach` also validates `WINDOWS_TEST_RUNNER` and `MACOS_TEST_RUNNER`. The `installed_windows` job
-and the macOS entry in `installed_factory` use its runner outputs. On either route, the Windows job runs the
-hook-test step when the change reaches the hooks. When the base is `main` and every changed path is on the Windows
-skip list, `reach` reports `windows=false` and `installed_windows` starts no Windows runner.
+On that same route, `reach` also validates `WINDOWS_TEST_RUNNER` and `MACOS_TEST_RUNNER`. The two
+`installed_windows_shard_*` jobs and the two `installed_macos_shard_*` jobs use its runner outputs. On either route,
+the second Windows shard runs the hook-test step when the change reaches the hooks. On a pull request whose base is
+`main` and whose every changed path is on the Windows skip list, `reach` reports `windows=false` and both Windows shards
+start no Windows runner; a merge group always reports `windows=true`.
 
 | Variable value | Windows route | Result |
 |---|---|---|
@@ -69,13 +70,14 @@ step](INSTALL-RELEASE-REFERENCE.md#release-notes-template) owns that procedure. 
 coverage, and selecting the Mac route replaces hosted macOS coverage with the guest's macOS release. Record the actual
 operating-system release in each run; the hosted `windows-latest` and `macos-latest` images can change. The default
 merge-result checkout, action pins, job commands, draft behavior, cancellation, read-only workflow token and
-non-persisted checkout credentials remain the workflow contracts. The final `test` requires successful reach, quality and
-the Linux and macOS installed jobs, and a Windows installed job that either succeeded or was skipped because `reach`
-said Windows was not reached; a reached hook-test step that fails fails the Windows installed job. An unavailable laptop cannot supply a passing required check.
+non-persisted checkout credentials remain the workflow contracts. The final `test` requires successful reach and all eight shard jobs: both quality shards, both
+Linux installed shards, both macOS installed shards, and a Windows shard pair that either succeeded or, on a pull
+request only, was skipped because `reach` said Windows was not reached; a reached hook-test step that fails fails the
+second Windows shard. An unavailable laptop cannot supply a passing required check.
 
 ### Windows installed run requirements
 
-Every `installed_windows` run reaches its temporary files through an 8.3 short name, as
+Every `installed_windows_shard_*` run reaches its temporary files through an 8.3 short name, as
 hosted Windows does: before any test the job creates a fresh long-named folder in the runner's temporary folder, points
 `TEMP` and `TMP` at its short path, and fails, running no further test step, when that folder gets no short name of its
 own. The job also sets `FABRAIK_REQUIRE_8DOT3=1`, under which the short-name test in `scripts/lib/board.test.mjs` fails
@@ -110,11 +112,11 @@ personal runner labels, job conclusions and the successful Windows hook step for
    review before cutover. [GitHub event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
 4. Open a draft and confirm that `ci-control-no-test` runs on hosted Linux and that no `test` check appears.
    Use a documentation-only ready pull request against `main` that changes only a path on the Windows skip list,
-   such as this manual. Confirm that `installed_windows` is skipped and `test` succeeds.
+   such as this manual. Confirm that both `installed_windows_shard_*` jobs are skipped and `test` succeeds.
 5. Use a real first-time contributor's ready fork pull request with a harmless change under `scripts/lib/`.
    Keep the workflow files and test commands intact. Record the `tests` approval hold before any job in that
    workflow executes. Have a maintainer with write access inspect the change and record their approval of the run.
-   Confirm that `installed_windows` and its **Run the hook tests** step both succeed.
+   Confirm that both `installed_windows_shard_*` jobs succeed and that the **Run the hook tests** step of `installed_windows_shard_2` succeeds.
    [GitHub fork approval procedure](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 6. Record the pull request and run links, exact head, base and tested merge revisions, and each job conclusion.
    Read the actual labels and images for every executed job and confirm they are GitHub-hosted. Require a successful
@@ -160,7 +162,7 @@ probe passes. [Queue delivery card #1332](https://github.com/zaingulel/fabraik/i
    both distinct synthetic group revisions and their `merge_group` runs. For each group, require
    an accepted `test` and an accepted, runner-free `sweep-scope` skip
    on that group's revision. Record run and job links, conclusions and actual runner labels and images for
-   `reach`, `quality`, both `installed_factory` legs, the applicable Windows job and `test`. Require GitHub-hosted
+   `reach`, all eight shard jobs and `test`; a merge group always runs both Windows shards. Require GitHub-hosted
    runners for all executed jobs and retain the successful Windows hook step on the group that reaches it.
    [Merge group workflow event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group) ·
    [Workflow job evidence](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run)
@@ -307,10 +309,11 @@ loaded the agent, with a 60 GiB free-space floor, and takes nothing from the lap
 | Windows | 4 | 10 GiB / none | 2048 | Only the service's six listed capabilities, `no-new-privileges` |
 
 Matching jobs queue behind each singleton. With all three personal routes selected, a ready private
-same-repository pull request uses separate Linux registrations for `reach`, `quality`, the Linux installed leg
-and final `test`. It uses one Mac machine for the macOS installed job. When the Windows job runs, the job and
-its hook-test step share one Windows guest boot. `reach` takes the first Linux registration because `quality`
-and the Linux installed leg both wait for it. Run ordinary local suites separately from occupied Fabraik CI slots; the
+same-repository pull request uses separate Linux registrations for `reach`, the quality shards, the Linux installed shards
+and final `test`. It uses one Mac machine for both macOS installed shards. When the Windows jobs run, each Windows
+shard takes its own Windows guest boot, and the hook-test step shares the second shard's boot. The private routes keep
+their singleton labels, so a lane's two shards queue one after the other on a single private runner. `reach` takes the
+first Linux registration because the quality shards and the Linux installed shards all wait for it. Run ordinary local suites separately from occupied Fabraik CI slots; the
 [local-suite allocation](#bound-ordinary-local-suites) below governs their test-file workers.
 
 The generated `test:scripts` command inside the Windows `existing-manual` child suite stays at two test files at once:
@@ -447,7 +450,7 @@ exit codes in the personal guide. Do not retain registration contents or credent
    configuration, or use an active registration in a negative control.
 5. After source review and authorized publication, compare hosted, laptop, outage and hosted recovery with fresh
    supported pull-request events on identical head, base and merge identities. Observe the draft control without a
-   required `test`; then record ready `reach`, `quality`, the Linux installed leg and final `test`, each on a distinct
+   required `test`; then record ready `reach`, the quality shards, the Linux installed shards and final `test`, each on a distinct
    JIT registration. Keep the Windows route unchanged and compare actual pass/fail/skip counts. Stop Linux while
    idle, observe queued or non-successful required work, cancel if needed, select hosted and require every lane and
    the final gate to pass on that same candidate. Restore laptop only after all proofs pass and recheck the existing
@@ -527,7 +530,7 @@ files retain line-feed (LF) endings. Do not copy the wrapper's inherited scripts
    Unknown or joined state stops sealing. Never dump credentials or firmware variables.
 3. Resume Windows updates if paused, install offered updates and reboot until the existing provisioning gate can
    confirm a successful online scan, no required update, no pending restart and no pause. Then run
-   `fsutil 8dot3name query C:`, because the Windows job needs the system volume to make 8.3 short names, as
+   `fsutil 8dot3name query C:`, because each Windows shard needs the system volume to make 8.3 short names, as
    [Windows installed run requirements](#windows-installed-run-requirements) says. Where it reports creation disabled on
    `C:` with the registry setting at 2 (per volume), run `fsutil 8dot3name set C: 0`, which changes that volume alone.
    Where the registry setting is 1, which disables creation on every volume, stop and ask the owner, since changing it
@@ -555,8 +558,8 @@ files retain line-feed (LF) endings. Do not copy the wrapper's inherited scripts
 Start only the reviewed service; it obtains Fabraik's new registration before boot. Verify real standard `ci`
 membership, limited scheduled-task identity, runner labels, Windows release, tool versions and symbolic-link
 capability. Use `Get-CimInstance Win32_ComputerSystemProduct` and `Get-NetAdapter` to read UUID/MAC and compare the
-SID and firmware identity across resets. Run the Windows installed job's `npm run test:installed` and exact
-`Run the hook tests` command on the selected native runner, preserving actual pass/fail/skip counts, the 20 slowest
+SID and firmware identity across resets. Run `npm run test:installed` across the two Windows installed shards and the exact
+`Run the hook tests` command on the second shard, on the selected native runner, preserving actual pass/fail/skip counts, the 20 slowest
 top-level test lines each full child suite logs (`slowest test`, or `test timings unavailable` when none exist) and
 guest exit codes.
 
@@ -570,9 +573,9 @@ Before accepting laptop routing, record every real-boundary proof:
 
 After source review and authorized publication, use a real ready pull request. Run hosted first, then laptop, using
 fresh supported pull-request events on identical head, base and merge SHA values. If any revision changes, repeat both
-routes on one candidate. Compare the native Windows job's steps on both routes and exact pass/fail/skip counts;
+routes on one candidate. Compare both native Windows shards' steps on both routes and exact pass/fail/skip counts;
 unexplained skips stop acceptance. Exercise outage and hosted recovery on that same candidate: change
-`WINDOWS_TEST_RUNNER` to the hosted route, create a fresh supported event and observe the native Windows job and the
+`WINDOWS_TEST_RUNNER` to the hosted route, create a fresh supported event and observe both native Windows shards and the
 final gate succeed. Restore laptop only after every proof passes, then recheck the existing project's operation.
 Source hashes or another platform's green results cannot substitute for these observations. Close technical acceptance only after every
 technical criterion and the actual merged state are verified; keep product activation and entitlement recorded as
@@ -781,7 +784,7 @@ gh variable set MACOS_TEST_RUNNER --body mac --repo zaingulel/fabraik
 gh variable list --repo zaingulel/fabraik --json name,value --jq '.[] | select(.name == "MACOS_TEST_RUNNER") | .value'
 ```
 
-The read-back must print `mac`. Run a ready pull request on the Mac route and require its macOS installed job to
+The read-back must print `mac`. Run a ready pull request on the Mac route and require both macOS installed shards to
 succeed on a `fabraik-mac-macos-*` runner within 15 minutes with the launcher log still empty; a job that needs more
 resources, or more time, returns to review or to hosted recovery. With the Mac asleep, the session's state read exits
 255, the owner is told in plain words and the macOS job stays `queued` with `test` not `success`; after waking, the
@@ -900,7 +903,7 @@ node scripts/ci-runners.mjs start
 The command reads the route variables and the Linux and Windows service states for private delivery. On the
 [private same-repository route](#select-a-route), the variables determine which services the jobs use. The
 command reads the Mac state only when `MACOS_TEST_RUNNER` reads exactly `mac`. It starts each selected service or
-agent that is stopped. A skipped Windows job leaves the started machine idle until the stop check. It
+agent that is stopped. Skipped Windows shards leave the started machine idle until the stop check. It
 runs `reset-failed` first for a failed service, leaves one already starting alone, and reads each start back. When the
 variable read fails, it starts every stopped service and the Mac agent and says so.
 
@@ -1022,16 +1025,16 @@ No periodic checker, registry or image distribution mechanism is supplied here.
 
 For recovery within the authorized operation, select the hosted route under [Select a route](#select-a-route), then
 create a fresh workflow-supported pull-request event. Existing queued jobs retain their selection. Use the same head, base and merge
-candidate for the comparison. For Linux, confirm `reach`, `quality`, the Linux installed leg, every other required lane
-and final `test`; for Windows, confirm the native Windows job, hook-test step included where reached, and the final gate
-from actual run data. For macOS, set `MACOS_TEST_RUNNER=hosted` and confirm the macOS installed job on `macos-latest`
-and the final gate.
+candidate for the comparison. For Linux, confirm `reach`, the quality shards, the Linux installed shards, every other required lane
+and final `test`; for Windows, confirm both native Windows shards, hook-test step included where reached, and the final
+gate from actual run data. For macOS, set `MACOS_TEST_RUNNER=hosted` and confirm both macOS installed shards on
+`macos-latest` and the final gate.
 Stop the affected Fabraik service or the Mac agent when local execution is unsafe, retaining the Windows and macOS
 goldens and the pinned image references for review.
 Leave laptop routing disabled until the failed gate or proof is resolved. A successful hosted recovery proves the
 hosted candidate only; local Linux, Windows 11 and macOS commissioning results remain separately owed.
 
-When `installed_windows` on the laptop runner fails at its step `Route the temporary folder through an 8.3 short name`
+When either `installed_windows_shard_*` job on the laptop runner fails at its step `Route the temporary folder through an 8.3 short name`
 with the error that the volume gave the folder no 8.3 short name, the golden's system volume makes no 8.3 short names.
 A job disk cannot fix it, because its administrator passwords are gone: refresh the golden as [Preserve the golden and wrapper image](#preserve-the-golden-and-wrapper-image) says, whose step 3 of
 [Install and seal one Fabraik machine](#install-and-seal-one-fabraik-machine) sets it, and keep the current golden
