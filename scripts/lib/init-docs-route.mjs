@@ -63,9 +63,10 @@ function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
     if (entry && entry.mode !== '100644') return refused(`not a regular non-executable file on the ${side} side`);
     texts.push(entry && bytesOf(SETTINGS_PATH, entry.oid).toString('utf8'));
   }
+  const overrides = [];
   for (const [side, text] of [['before', texts[0]], ['after', texts[1]]]) {
     try {
-      parseSettings(text, SETTINGS_PATH);
+      overrides.push(JSON.stringify(seatsRecord(parseSettings(text, SETTINGS_PATH).seats)));
     } catch {
       return refused(`the ${side} side is not a settings file this copy of the shared workflow reads`);
     }
@@ -78,8 +79,7 @@ function settingsSaveRefusals(paths, parent, commit, { entryAt, bytesOf }) {
     return refused(/** @type {Error} */ (error).message);
   }
   // The tiers compare the raw seats objects, so seats count as changed only where a stored override changed.
-  const overrides = (text) => JSON.stringify(seatsRecord(new Map([...parseSettings(text, SETTINGS_PATH).seats].filter(([, values]) => Object.keys(values).length > 0))));
-  if (overrides(texts[0]) === overrides(texts[1])) tiers = tiers.filter(({ key }) => key !== 'seats');
+  if (overrides[0] === overrides[1]) tiers = tiers.filter(({ key }) => key !== 'seats');
   if (tiers.length === 0) return refused('the settings file changes no setting');
   const beyond = tiers.find(({ tier }) => tier !== 2);
   if (beyond) return refused(`${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`);

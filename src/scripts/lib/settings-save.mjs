@@ -28,8 +28,8 @@
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, renderSettings, retuneCanonicalSeats } from './factory-sync.mjs';
+import { join, resolve } from 'node:path';
+import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, parseManifest, renderSettings, retuneCanonicalSeats } from './factory-sync.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRemote } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
@@ -104,11 +104,17 @@ export async function saveToMain(changes, { root, print, printError, printProgre
     const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     return { status: result.error ? null : result.status, signal: result.signal, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
   };
+  // A blob's exact bytes, which a text read would alter where they are not UTF-8.
+  const blobBytes = (object) => {
+    const result = spawnSync(executable, ['cat-file', 'blob', object], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (result.error || result.status !== 0) throw new Error('main could not be read');
+    return result.stdout;
+  };
   const owned = { ref: `refs/${RESERVATIONS}/${randomBytes(8).toString('hex')}`, reservation: '', worktree: false };
   let code;
   try {
     const git = defaultRunner(executable, 'git.exe', { cwd: root, env: { ...env, GIT_NO_LAZY_FETCH: '1' } });
-    code = await save(changes, { root, run, git, owned, print, printError, printProgress });
+    code = await save(changes, { root, run, blobBytes, git, owned, print, printError, printProgress });
   } catch (error) {
     printError(`settings: ${/** @type {Error} */ (error).message}; nothing was saved.`);
     code = 1;
@@ -118,16 +124,18 @@ export async function saveToMain(changes, { root, print, printError, printProgre
   return left.length > 0 ? 1 : code;
 }
 
-async function save(changes, { root, run, git, owned, print, printError, printProgress }) {
+async function save(changes, { root, run, blobBytes, git, owned, print, printError, printProgress }) {
   const ok = (cwd, args, failure) => {
     const result = run(cwd, args);
     if (result.status !== 0) throw new Error(failure);
     return result.stdout.trim();
   };
 
-  // origin's one URL as git resolves it with `cwd`'s configuration. No refusal quotes the URL, which can hold a credential.
+  // origin's one URL as git resolves it with `cwd`'s configuration, a local path made absolute against the checkout,
+  // which the worktree would otherwise resolve against itself. No refusal quotes the URL, which can hold a credential.
   const destination = (cwd) => {
-    const resolved = originRemote((args) => ok(cwd, args, 'origin remote is unreadable'));
+    const named = originRemote((args) => ok(cwd, args, 'origin remote is unreadable'));
+    const resolved = isLocalPath(named) ? resolve(root, named) : named;
     if (carriesCredentials(resolved)) throw new Error('origin\'s URL carries credentials; remove them from it and use a credential helper');
     // The fetch and the push name the URL itself, which git rewrites again: the fetch by `insteadOf`, the push by a
     // matching `pushInsteadOf` first.
@@ -225,18 +233,31 @@ async function save(changes, { root, run, git, owned, print, printError, printPr
       if (Object.keys(settings.seats[runtime]).length === 0) delete settings.seats[runtime];
     }
   }
-  // The render and the retune read the seat files, their sources and the manifest from disk, so each starts as its pinned blob.
-  const seatDirectories = Object.values(SEATS).flatMap(({ directory }) => [directory, `src/${directory}`]);
-  for (const path of ok(root, ['ls-tree', '-r', '--name-only', '-z', pinned, '--', MANIFEST_PATH, ...seatDirectories], 'main could not be read').split('\0').filter(Boolean)) {
-    const blob = run(root, ['cat-file', 'blob', `${pinned}:${path}`]);
-    if (blob.status !== 0) throw new Error('main could not be read');
-    writeFileSync(join(tree, path), blob.stdout);
+  // Writes `path`'s blob on main to the worktree as a new regular file and returns its bytes, or undefined where main
+  // has no such path; anything else main holds there is refused.
+  const restore = (path) => {
+    const listed = ok(root, ['ls-tree', pinned, '--', path], 'main could not be read');
+    if (listed === '') return undefined;
+    const [mode, type] = listed.split(/\s/);
+    if (type !== 'blob' || !['100644', '100755'].includes(mode)) throw new Error(`${path} is not a regular file on main`);
+    const data = blobBytes(`${pinned}:${path}`);
+    writeAnew(join(tree, path), data, mode === '100755' ? 0o755 : 0o644);
+    return data;
+  };
+  // The render and the retune read the manifest, its seat files and, in the canonical repository, their sources from
+  // disk, so each starts as its pinned blob. A seat main leaves out is one the render skips.
+  // main's manifest was read when the changes were classified, so it is there.
+  const manifest = /** @type {Buffer} */ (restore(MANIFEST_PATH));
+  for (const { path } of parseManifest(manifest.toString('utf8'), MANIFEST_PATH).entries) {
+    if (!Object.values(SEATS).some(({ directory, extension }) => path.startsWith(`${directory}/`) && path.endsWith(extension))) continue;
+    restore(path);
+    if (canonical) restore(`src/${path}`);
   }
   const written = [];
   let after = before;
   if (saved.some(({ proposal }) => !canonical || proposal.key !== 'seats')) {
     after = `${JSON.stringify(settings, null, 2)}\n`;
-    writeFileSync(join(tree, SETTINGS_PATH), after);
+    writeAnew(join(tree, SETTINGS_PATH), after);
     written.push(SETTINGS_PATH);
   }
   if (canonical) {
@@ -301,10 +322,26 @@ function put(target, name, value) {
 // Whether `url` can carry credentials: any query or fragment, a password in its userinfo, or any userinfo over http,
 // https or git, where the user name can be a token.
 function carriesCredentials(url) {
-  if (/[?#]/.test(url)) return true;
   const authority = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)/i.exec(url);
-  const at = authority?.[2].lastIndexOf('@') ?? -1;
-  return authority !== null && at !== -1 && (authority[2].slice(0, at).includes(':') || /^(?:https?|git)$/i.test(authority[1]));
+  if (authority === null) return false;
+  if (/[?#]/.test(url)) return true;
+  const at = authority[2].lastIndexOf('@');
+  return at !== -1 && (authority[2].slice(0, at).includes(':') || /^(?:https?|git)$/i.test(authority[1]));
+}
+
+// Whether git reads `url` as a local path, by its own rule: no scheme, and no colon before the first slash, as an
+// scp-like host:path has, apart from a Windows drive letter.
+function isLocalPath(url) {
+  if (url.includes('://')) return false;
+  const colon = url.indexOf(':');
+  const slash = url.indexOf('/');
+  return colon === -1 || (slash !== -1 && slash < colon) || (process.platform === 'win32' && /^[a-z]:[\\/]/i.test(url));
+}
+
+// Writes `data` to `file` as a new file, so a symlink or hard link left at that path is replaced, never written through.
+function writeAnew(file, data, mode) {
+  rmSync(file, { force: true });
+  writeFileSync(file, data, { mode });
 }
 
 // Whether git lists `path` as one of the checkout's worktrees, or 'unverified' when the listing cannot be read.
