@@ -1304,6 +1304,34 @@ test('init compares a held settings file only on the settings the answers give, 
   assert.deepEqual(judged({ runtimes: both }, { runtimes: both, crossFamilyReview: false, gemini: true }), [], 'a reviewer the answers give but would not write without cross-family review');
 });
 
+// new behaviour: the oracle is the brief's effective rule, the held runtimes and cross-family review where the answers
+// leave them out, and the judgeSettings message written by hand.
+test('init judges a gemini answer against a held settings file by the runtimes and cross-family review that govern, the held ones where the answers leave them out', (t) => {
+  const both = ['claude', 'codex'];
+  const REVIEWER = { supplementalReviewer: { runtime: 'antigravity' } };
+  const judged = (held, answers) => {
+    const fx = fixture(t);
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: both, seats: {}, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true, ...held })}\n`);
+    return check(fx, answers).refusals;
+  };
+  // Only claude on PATH, so answers that leave runtimes out resolve to one runtime before the held file is read.
+  const claudeOnPath = (raw) => validateAnswers(rawAnswersFor({ runtimes: undefined, ...raw }), 'answers', { claude: true });
+  assert.deepEqual(judged(REVIEWER, claudeOnPath({ gemini: true })), [], 'the reviewer the file names, where the answers leave runtimes and cross-family review to it');
+  assert.deepEqual(judged(REVIEWER, answersFor({ runtimes: both, crossFamilyReview: false, gemini: true })), [
+    `${SETTINGS}: it records the authorization of cross-family review, and the answers do not give it. ${RECORD}`,
+    `${SETTINGS}: it holds gemini true, and the answers give false. ${RECORD}`,
+  ], 'the reviewer the file names, where the answers decline the cross-family review it needs');
+  assert.deepEqual(judged({}, claudeOnPath({ gemini: true })), [`${SETTINGS}: it holds gemini false, and the answers give true. ${RECORD}`], 'a reviewer the file does not name, where the answers leave runtimes and cross-family review to it');
+});
+
+// new behaviour: the oracle is the brief's refusal, in the judgeSettings form that says the file turns Herdr off.
+test('init refuses a coordinator answer where a held settings file turns Herdr off and the answers leave herdr out', (t) => {
+  const fx = fixture(t);
+  write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`);
+  const answers = answersFor({ herdr: undefined, coordinator: 'claude' });
+  assertRefused(check(fx, answers).refusals, SETTINGS, /^\.agents\/factory-settings\.json: it turns the Herdr add-on off, and the answers .*coordinator.*\. An existing settings file is the record and is never rewritten: change it or the answer and run again\.$/, 'a coordinator the held Herdr setting drops');
+});
+
 test("init plans with a held settings file's own values where the answers leave them out", (t) => {
   const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
   const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
@@ -1322,6 +1350,21 @@ test("init plans with a held settings file's own values where the answers leave 
   const baseline = planned(answersFor({ docSweep: false }));
   assert.deepEqual(pathsOf(writes), pathsOf(baseline));
   assert.equal(writes.find(({ path }) => path === 'package.json').data, baseline.find(({ path }) => path === 'package.json').data);
+});
+
+// new behaviour: the oracle is the refusal the base gave this combination, written by hand.
+test('init refuses a held documentation sweep that is on, set or by omission, where the answers put the cards off GitHub and leave the sweep out, and accepts one the file turns off', (t) => {
+  const answers = answersFor({ board: MARKDOWN, docSweep: undefined });
+  assert.equal(answers.docSweep, false);
+  const judged = (held) => {
+    const fx = fixture(t);
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, ...held })}\n`);
+    return check(fx, answers).refusals;
+  };
+  const refusal = `${SETTINGS}: it turns the documentation sweep on, and the answers turn it off. ${RECORD}`;
+  assert.deepEqual(judged({ docSweep: true }), [refusal], 'a sweep the file turns on');
+  assert.deepEqual(judged({}), [refusal], 'a sweep the file leaves on by omission');
+  assert.deepEqual(judged({ docSweep: false }), [], 'a sweep the file turns off');
 });
 
 test("init writes the sweep's shared files only where the answers turn the sweep on", (t) => {
@@ -2302,11 +2345,11 @@ test('init verifies the board before it writes anything: a board that fails the 
   assert.deepEqual(verifyManifest(accepted.target), []);
 });
 
-// Plants `'not json'` in the settings file right after the activation's settings recheck has read it, which is the
-// first read of that file once this run has set core.hooksPath (`afterHooks` runs on that call). It is a one-shot
-// wrapper over fs.readFileSync, so the manifest check that follows reads the planted bytes.
+// Plants `bytes`, `'not json'` unless given, in the settings file right after the activation's settings recheck has
+// read it, which is the first read of that file once this run has set core.hooksPath (`afterHooks` runs on that call).
+// It is a one-shot wrapper over fs.readFileSync, so the manifest check that follows reads the planted bytes.
 /** @param {(nativeSpawn: typeof childProcess.spawnSync, options: import('node:child_process').SpawnSyncOptionsWithStringEncoding) => void} [afterHooks] */
-function plantSettingsAfterRecheck(t, fx, afterHooks) {
+function plantSettingsAfterRecheck(t, fx, afterHooks, bytes = 'not json') {
   const nativeSpawn = childProcess.spawnSync;
   const nativeRead = fs.readFileSync;
   let armed = false;
@@ -2323,7 +2366,7 @@ function plantSettingsAfterRecheck(t, fx, afterHooks) {
     const result = nativeRead(path, ...rest);
     if (armed && !planted && String(path) === join(fx.target, SETTINGS)) {
       planted = true;
-      writeFileSync(join(fx.target, SETTINGS), 'not json');
+      writeFileSync(join(fx.target, SETTINGS), bytes);
     }
     return result;
   });
@@ -2936,15 +2979,20 @@ const typing = (replies) => {
 
 const SETTINGS_HEADING = 'Settings this install writes to .agents/factory-settings.json:';
 const HELD_SETTINGS_HEADING = 'Settings in .agents/factory-settings.json, which this install keeps as it is and the answers agree with:';
+// The disclosures the terminal questions give, which the summary repeats under each value it will write.
+const CROSS_FAMILY_DISCLOSURE = "With both runtimes, a review the workflow's tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime's provider, so your Claude Code and your Codex subscriptions each receive them.";
+const GEMINI_REVIEW_DISCLOSURE = "A review Gemini runs sends the same materials to Google's Antigravity.";
+const COORDINATOR_DISCLOSURE = "antigravity runs it in Google's Antigravity, which then receives the coordinator's conversation.";
 const SETTINGS_LINES = [
   '- runtimes: claude and codex',
   '- crossFamilyReview: on',
+  `  ${CROSS_FAMILY_DISCLOSURE}`,
   '- supplementalReviewer: runtime antigravity',
-  "  Each cross-family review also sends the code it reads, the diff, the plan, and the card with its comments to Google's Antigravity, for a supplemental review.",
+  `  ${GEMINI_REVIEW_DISCLOSURE}`,
   '- greptile: off',
   '- docSweep: on',
   '- herdr: on',
-  '- coordinator: runtime claude',
+  '- coordinator: runtime claude, model opus, effort medium',
   '- docsSite: off',
   '- waitForOwner: on-screen',
   '- planApproval: off',
@@ -2970,7 +3018,7 @@ test('runInit shows the settings it will record before it creates a board or wri
   const [atCreate] = first.seen;
   const heading = atCreate.lines.indexOf(SETTINGS_HEADING);
   assert.notEqual(heading, -1, JSON.stringify(atCreate.lines));
-  assert.deepEqual(atCreate.lines.slice(heading, heading + 12), [SETTINGS_HEADING, ...SETTINGS_LINES]);
+  assert.deepEqual(atCreate.lines.slice(heading, heading + 1 + SETTINGS_LINES.length), [SETTINGS_HEADING, ...SETTINGS_LINES]);
   assert.deepEqual(atCreate.tree, before);
 
   // A target that already holds agreeing settings shows them as held, with the same lines.
@@ -2978,8 +3026,45 @@ test('runInit shows the settings it will record before it creates a board or wri
   assert.equal(second.code, 3, second.lines.join('\n'));
   const held = second.lines.indexOf(HELD_SETTINGS_HEADING);
   assert.notEqual(held, -1, JSON.stringify(second.lines));
-  assert.deepEqual(second.lines.slice(held, held + 12), [HELD_SETTINGS_HEADING, ...SETTINGS_LINES]);
+  assert.deepEqual(second.lines.slice(held, held + 1 + SETTINGS_LINES.length), [HELD_SETTINGS_HEADING, ...SETTINGS_LINES]);
   assert.equal(second.lines.includes(SETTINGS_HEADING), false);
+});
+
+// new behaviour: the oracle is the coordinator readSettingsHeader resolves, its defaults written by hand.
+test('runInit shows the coordinator a held settings file resolves to, with its runtime, model and effort, where the file leaves any of them out', async (t) => {
+  for (const [coordinator, line] of /** @type {[object, string][]} */ ([
+    [{}, '- coordinator: runtime claude, model opus, effort medium'],
+    [{ model: 'sonnet' }, '- coordinator: runtime claude, model sonnet, effort medium'],
+  ])) {
+    const what = JSON.stringify(coordinator);
+    const fx = fixture(t);
+    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, docSweep: false, coordinator })}\n`);
+    const run = await confirming(fx, answersFor({ herdr: undefined }), [], {});
+    assert.equal(run.lines.at(-1), NO_TERMINAL, `${what}: ${run.lines.join('\n')}`);
+    assert.ok(run.lines.includes(HELD_SETTINGS_HEADING), `${what}: ${run.lines.join('\n')}`);
+    assert.equal(run.lines.find((shown) => shown.startsWith('- coordinator:')), line, what);
+  }
+});
+
+// new behaviour: the oracle is the disclosure each terminal question gives, copied by hand from the question text.
+test('runInit shows, under a cross-family review or an Antigravity coordinator it will write, the disclosure the terminal questions give for it, and no cross-family disclosure where none is written', async (t) => {
+  const both = ['claude', 'codex'];
+  const next = (lines, line) => {
+    assert.ok(lines.includes(line), `${line}: ${lines.join('\n')}`);
+    return lines[lines.indexOf(line) + 1];
+  };
+
+  // An answers file that leaves crossFamilyReview out with both runtimes, which records it on.
+  const cross = await confirming(fixture(t), answersFor({ runtimes: both }), [], {});
+  assert.equal(cross.lines.at(-1), NO_TERMINAL, cross.lines.join('\n'));
+  assert.equal(next(cross.lines, '- crossFamilyReview: on'), `  ${CROSS_FAMILY_DISCLOSURE}`);
+
+  const antigravity = await confirming(fixture(t), answersFor({ runtimes: both, crossFamilyReview: false, gemini: true, herdr: true, coordinator: 'antigravity' }), [], {});
+  assert.equal(antigravity.lines.at(-1), NO_TERMINAL, antigravity.lines.join('\n'));
+  const coordinatorLine = antigravity.lines.find((line) => line.startsWith('- coordinator: runtime antigravity'));
+  assert.ok(coordinatorLine, antigravity.lines.join('\n'));
+  assert.equal(next(antigravity.lines, coordinatorLine), `  ${COORDINATOR_DISCLOSURE}`);
+  assert.equal(antigravity.lines.some((line) => line.includes(CROSS_FAMILY_DISCLOSURE)), false, 'no cross-family review is written');
 });
 
 test('runInit asks for confirmation only where it has a terminal to ask and --yes is not given, and records --yes as the confirmation', async (t) => {
@@ -4168,4 +4253,85 @@ test('install refuses a settings file replaced after its install was planned or 
   assert.ok(output.includes('changed after this run wrote it, so it was left as it is'), output);
   assert.equal(read(fx.target, SETTINGS), THEIRS);
   assert.deepEqual(planned.filter((path) => existsSync(join(fx.target, path))), []);
+});
+
+// new behaviour: the oracle is the brief's rollback for a valid change past the recheck, the existing activation
+// refusal's sentence, and, for a second run that writes nothing, the plan's moved-settings sentence and exit 1.
+test('init refuses a valid settings change made after the activation recheck, and a second run that would write nothing refuses one made after the summary', async (t) => {
+  // Held, so the plant replaces a file this run did not publish and the rollback restores the rest.
+  const answers = answersFor();
+  const fx = fixture(t);
+  const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
+  write(fx.target, SETTINGS, heldSettings());
+  const moved = replacementSettings();
+  const plant = plantSettingsAfterRecheck(t, fx, undefined, moved);
+  let run;
+  try {
+    run = await command(fx, answers, [projectReply(BOARD.project)]);
+  } finally {
+    plant.restore();
+  }
+  assert.ok(plant.planted(), 'the plant must follow the settings recheck');
+  assert.equal(run.code, 1, run.lines.join('\n'));
+  assert.equal(run.lines.at(-1), `The install was refused and the previous files were restored: ${SETTINGS_MOVED}.`);
+  assert.equal(read(fx.target, SETTINGS), moved);
+  for (const path of planned) assert.ok(!existsSync(join(fx.target, path)), path);
+  assert.equal(spawnSync('git', ['-C', fx.target, 'config', '--local', '--get', 'core.hooksPath'], { encoding: 'utf8', env: fx.env }).status, 1);
+
+  // Already installed, so the run plans no write and no activation runs: the change lands as the kept glossary is
+  // logged, after the settings were shown and the install was rendered.
+  const again = fixture(t);
+  await install(again, answers);
+  write(again.target, 'GLOSSARY.md', '# My glossary\n');
+  const changed = `${JSON.stringify({ ...JSON.parse(read(again.target, SETTINGS)), waitForOwner: 'when-needed' }, null, 2)}\n`;
+  const lines = [];
+  let after;
+  const code = await runInit({
+    yes: true,
+    source: again.source, target: again.target, readAnswers: async () => answers, env: again.env,
+    exec: () => projectReply(BOARD.project),
+    log: (line) => {
+      lines.push(line);
+      if (after === undefined && line.startsWith('GLOSSARY.md: ')) {
+        write(again.target, SETTINGS, changed);
+        after = treeDigest(again.target);
+      }
+    },
+  });
+  const output = lines.join('\n');
+  assert.ok(after, 'the change must land as the kept glossary is logged');
+  assert.equal(code, 1, output);
+  assert.equal(lines.at(-1), MOVED_SENTENCE, output);
+  assert.equal(lines.includes('already installed: nothing written'), false, output);
+  assert.deepEqual(treeDigest(again.target), after);
+});
+
+// new behaviour: the oracle is the plan's moved-settings sentence, exit 1 and no call to GitHub.
+test('init refuses, before any board call and without throwing, a settings path that became a folder or whose folder became a link while the settings awaited confirmation', async (t) => {
+  const creating = answersFor({ board: CREATING_BOARD });
+  for (const { what, plant } of [
+    { what: 'a folder at the settings path', plant: (/** @type {Fixture} */ fx) => mkdirSync(join(fx.target, SETTINGS), { recursive: true }) },
+    {
+      what: 'a link at the settings folder',
+      plant: (/** @type {Fixture} */ fx) => {
+        const elsewhere = join(fx.base, 'elsewhere');
+        mkdirSync(elsewhere);
+        folderLink(elsewhere, join(fx.target, '.agents'));
+      },
+    },
+  ]) {
+    const fx = fixture(t);
+    let run;
+    let thrown;
+    try {
+      run = await confirming(fx, creating, creationReplies(BOARD.project), { ask: async () => { plant(fx); return 'yes'; } });
+    } catch (error) {
+      thrown = error;
+    }
+    assert.ifError(thrown);
+    assert.ok(run, what);
+    assert.equal(run.code, 1, `${what}: ${run.lines.join('\n')}`);
+    assert.equal(run.lines.at(-1), MOVED_SENTENCE, what);
+    assert.deepEqual(run.calls, [], `${what}: no board is created`);
+  }
 });

@@ -322,8 +322,11 @@ test('fabraik init installs from an answers file without a prompt, exits 0, turn
   assert.deepEqual(treeDigest(target), installed);
 });
 
-test("fabraik init from an answers file with --yes installs the recommended settings for the runtimes this machine's PATH shows", (t) => {
-  const bare = { version: 1, board: BOARD, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+const BARE = { version: 1, board: BOARD, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+
+// A scratch whose PATH holds stand-ins for `stubs` and git, plus on Windows the system folders git needs, so what this
+// machine has installed is never what the command detects.
+function pathScratch(t, stubs) {
   const detected = ['claude', 'codex', 'agy', 'antigravity', 'herdr', 'herdr-app'].flatMap((name) => [name, `${name}.exe`, `${name}.cmd`]);
   const windows = process.platform === 'win32';
   const gitPath = spawnSync(windows ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0];
@@ -333,28 +336,57 @@ test("fabraik init from an answers file with --yes installs the recommended sett
   for (const folder of others) {
     for (const name of detected) assert.equal(existsSync(join(folder, name)), false, `${folder} holds ${name}`);
   }
+  const stubFolder = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-path-'));
+  t.after(() => rmSync(stubFolder, { recursive: true, force: true }));
+  for (const name of stubs) writeFileSync(join(stubFolder, windows ? `${name}.exe` : name), '', { mode: 0o755 });
+  if (!windows) symlinkSync(realpathSync(gitPath), join(stubFolder, 'git'));
+  return scratch(t, { path: [stubFolder, ...others].join(delimiter) });
+}
+
+test("fabraik init from an answers file with --yes installs the recommended settings for the runtimes this machine's PATH shows", (t) => {
   const install = (stubs, answers) => {
-    const stubFolder = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-path-'));
-    t.after(() => rmSync(stubFolder, { recursive: true, force: true }));
-    for (const name of stubs) writeFileSync(join(stubFolder, windows ? `${name}.exe` : name), '', { mode: 0o755 });
-    if (!windows) symlinkSync(realpathSync(gitPath), join(stubFolder, 'git'));
-    const sample = scratch(t, { path: [stubFolder, ...others].join(delimiter) });
+    const sample = pathScratch(t, stubs);
     const installed = sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', answers), '--yes');
     assert.equal(installed.status, 0, report(installed));
     return { target: sample.target, settings: JSON.parse(readFileSync(join(sample.target, '.agents/factory-settings.json'), 'utf8')) };
   };
   const recommended = { version: 1, runtimes: ['codex'], seats: {}, greptile: false, herdr: true, docSweep: true, docsSite: 'local', planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'codex' } };
 
-  const codexOnly = install(['codex'], bare);
+  const codexOnly = install(['codex'], BARE);
   assert.deepEqual(codexOnly.settings, recommended);
   assertInstalledFor(codexOnly.target, ['codex']);
 
-  const both = install(['claude', 'codex', 'herdr'], { ...bare, greptile: true });
+  const both = install(['claude', 'codex', 'herdr'], { ...BARE, greptile: true });
   assert.deepEqual(both.settings, { ...recommended, runtimes: ['claude', 'codex'], crossFamilyReview: true, greptile: true, coordinator: { runtime: 'claude' } });
   assertInstalledFor(both.target, ['claude', 'codex']);
   for (const path of ['.greptile/config.json', '.agents/skills/greptile/SKILL.md', '.claude/skills/greptile/SKILL.md', '.agents/skills/herdr-setup/SKILL.md', '.claude/skills/herdr-setup/SKILL.md']) {
     assert.equal(existsSync(join(both.target, path)), true, path);
   }
+});
+
+// new behaviour: the oracle is the brief's effective runtimes, the held file's where the answers leave runtimes out, and
+// the existing single-runtime refusal, unchanged, where no settings file is held.
+test("fabraik init from an answers file that leaves runtimes out judges cross-family review and the coordinator by a held settings file's runtimes, not this machine's PATH, and still refuses cross-family review for one runtime where none is held", (t) => {
+  for (const { what, stubs, held, answers } of [
+    { what: 'cross-family review, with only codex on PATH', stubs: ['codex'], held: { crossFamilyReview: true }, answers: { ...BARE, crossFamilyReview: true } },
+    { what: 'a codex coordinator, with only claude on PATH', stubs: ['claude'], held: { herdr: true, coordinator: { runtime: 'codex' } }, answers: { ...BARE, coordinator: 'codex' } },
+  ]) {
+    const sample = pathScratch(t, stubs);
+    const settings = `${JSON.stringify({ version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, ...held })}\n`;
+    mkdirSync(join(sample.target, '.agents'), { recursive: true });
+    writeFileSync(join(sample.target, '.agents/factory-settings.json'), settings);
+    const installed = sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', answers), '--yes');
+    assert.equal(installed.status, 0, `${what}: ${report(installed)}`);
+    assert.equal(readFileSync(join(sample.target, '.agents/factory-settings.json'), 'utf8'), settings, what);
+  }
+
+  const fresh = pathScratch(t, ['codex']);
+  const before = treeDigest(fresh.target);
+  const answersPath = fresh.answersFile('answers.json', { ...BARE, crossFamilyReview: true });
+  const refused = fresh.run('init', '--target', fresh.target, '--answers', answersPath, '--yes');
+  assert.equal(refused.status, 2, report(refused));
+  assert.ok(refused.stdout.includes(`${answersPath}: crossFamilyReview: is refused where runtimes names one runtime; found true`), report(refused));
+  assert.deepEqual(treeDigest(fresh.target), before);
 });
 
 test('fabraik init with only claude and then only codex, from a seeded home, exits 0, passes the installed manifest check, writes that runtime files only and no crossFamilyReview, leaves the home files unchanged and copies none of their text', (t) => {
