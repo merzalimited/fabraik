@@ -3425,3 +3425,33 @@ test('checks wait: an unnamed rule or a base requiring no checks ends 1, and a c
   assert.equal(removedByDeadline.status, 0, removedByDeadline.lines.join('\n'));
   assert.equal(removedByDeadline.stoppedAt, 4.5 * MIN, 'the pass within one interval of the deadline re-reads the set, which no longer names lint');
 });
+
+test('checks wait: the deadline argument bounds the wait, no read starts after it, and a last read or read error ending after it gives 75', async () => {
+  const pending = { ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) };
+  const beforeLast = Array.from({ length: 89 }, () => pending);
+  const deadlinePassed = (run, minutes) => {
+    assert.equal(run.status, 75, run.lines.join('\n'));
+    assert.ok(run.last.startsWith(`the deadline ${at(minutes)} passed before the required checks settled: `), run.last);
+  };
+
+  const lateIdentity = await checksWait([...beforeLast, { ...pending, identityTakes: MIN }]);
+  deadlinePassed(lateIdentity, 45);
+  assert.equal(callKind(lateIdentity.calls.at(-1)), 'view', 'no checks, run, job or other read follows the identity read that ended after the deadline');
+  assert.equal(lateIdentity.callTimes.at(-1), 44.5 * MIN, 'that identity read started at 44:30');
+
+  const lateRules = await checksWait([...beforeLast, { checks: CHECKS_PASSED }, { checks: CHECKS_PASSED }], { rulesTakes: 40_000 });
+  deadlinePassed(lateRules, 45);
+  assert.equal(lateRules.stoppedAt, 45 * MIN + 10_000, 'the final rules re-read ends at 45:10');
+
+  const lateError = await checksWait([...beforeLast, { checks: CHECKS_PASSED }, { identity: [1, 'boom'], identityTakes: 40_000, checks: CHECKS_PASSED }]);
+  deadlinePassed(lateError, 45);
+
+  const bounded = await checksWait(Array.from({ length: 50 }, () => pending), { deadline: 20 });
+  deadlinePassed(bounded, 20);
+  assert.equal(bounded.stoppedAt, 20 * MIN, 'the argument, not the invocation, bounds the wait');
+
+  const expired = await checksWait([{ checks: CHECKS_PASSED }], { deadline: -1 });
+  assert.equal(expired.status, 75, expired.lines.join('\n'));
+  assert.equal(expired.last, `the deadline ${at(-1)} passed before the required checks settled: none read`);
+  assert.deepEqual(expired.calls, [], 'a deadline already passed starts no read');
+});
