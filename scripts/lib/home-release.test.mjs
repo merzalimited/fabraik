@@ -184,6 +184,10 @@ test('home check: a corrupt or edited lock is refused with its cause and exits 1
       what: 'a valid lock edited away from the one committed at HEAD', says: /\(lock differs from the lock committed at HEAD\)/,
       make: (st) => home(st, { committed: lockText({ tag: '"v1.3.0"', id: '40', assetId: '400', digest: `"${OTHER_DIGEST}"` }) }),
     },
+    {
+      what: 'a lock committed at HEAD that differs only in its commit', says: /\(lock differs from the lock committed at HEAD\)/,
+      make: (st) => home(st, { committed: lockText({ commit: `"${'f'.repeat(40)}"` }) }),
+    },
   ];
   for (const { what, make, says } of cases) {
     await t.test(what, async (st) => {
@@ -328,6 +332,21 @@ test('home check: a committed lock Git cannot read is reported unavailable, neve
   assert.equal(result.status, 4, reply(result));
   assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(result));
   assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+
+  // Git itself cannot resolve the path: a corrupt tree makes rev-parse exit with a status other than 0 or 1, where an absent one exits 1.
+  const broken = home(t);
+  const tree = spawnSync('git', ['-C', broken.target, 'rev-parse', 'HEAD:.agents'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(tree.status, 0, tree.stderr);
+  const folder = tree.stdout.trim();
+  const loose = join(broken.target, '.git', 'objects', folder.slice(0, 2), folder.slice(2));
+  chmodSync(loose, 0o644);
+  writeFileSync(loose, 'not a Git object\n');
+  const probe = spawnSync('git', ['-C', broken.target, 'rev-parse', '--verify', '--quiet', `HEAD:${LOCK}`], { encoding: 'utf8', env: gitEnvironment() });
+  assert.ok(probe.status !== 0 && probe.status !== 1, `rev-parse exited ${probe.status}`);
+  const unresolved = await broken.check(exec);
+  assert.equal(unresolved.status, 4, reply(unresolved));
+  assert.match(lineWith(unresolved, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(unresolved));
+  assert.ok(!unresolved.lines.some((line) => /healthy/.test(line)), reply(unresolved));
 });
 
 test('home check: a regular file at .agents is checked as an installed workflow and reported unavailable, exit 4', async (t) => {

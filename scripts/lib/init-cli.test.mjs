@@ -957,6 +957,16 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
         writeHomeFile(fx, LOCK, lockBytes(release));
       },
     },
+    {
+      what: 'a lock committed at HEAD that is not valid JSON', says: /lock differs from the lock committed at HEAD; restore \.agents\/fabraik-lock\.json from Git history/,
+      prepare: (fx) => {
+        writeHomeFile(fx, LOCK, 'this is not json\n');
+        writeHomeFile(fx, PROJECT_LIST, PROJECT_LIST_BYTES);
+        writeHomeFile(fx, SETTINGS, SETTINGS_BYTES);
+        fx.commit();
+        writeHomeFile(fx, LOCK, lockBytes(release));
+      },
+    },
     { what: 'invalid project list', prepare: (fx) => writeHomeFile(fx, PROJECT_LIST, 'not a project list\n') },
     { what: 'invalid settings', prepare: (fx) => writeHomeFile(fx, SETTINGS, '{"version":2}\n') },
     { what: 'failed attestation', legacy: { [verifyAssetLine(release)]: hash(release.bytes) } },
