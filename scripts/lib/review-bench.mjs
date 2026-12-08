@@ -181,12 +181,14 @@ function listTree(source, commit, paths = []) {
   });
 }
 
-function refuseTouchedPaths(source, base, head, configurationPaths) {
-  const touched = git(source, ['diff', '--name-only', '-z', '--no-renames', base, head]).toString('utf8').split('\0').filter(Boolean);
-  for (const path of touched) {
-    if (configurationPaths.some((root) => covers(path, root))) throw new Error(`sealing refused: the case diff touches configuration path ${path}`);
-    if (REMOVED_PATHS.some((root) => covers(path, root))) throw new Error(`sealing refused: the case diff touches removed tool-settings path ${path}`);
-  }
+const touchedPaths = (source, base, head) => git(source, ['diff', '--name-only', '-z', '--no-renames', base, head]).toString('utf8').split('\0').filter(Boolean);
+
+const touchesAny = (touched, roots) => touched.some((path) => roots.some((root) => covers(path, root)));
+
+// A tool-settings path is dropped from every sealed commit, so a diff touching one has no sealed form.
+function refuseRemovedPaths(touched) {
+  const path = touched.find((one) => REMOVED_PATHS.some((root) => covers(one, root)));
+  if (path !== undefined) throw new Error(`sealing refused: the case diff touches removed tool-settings path ${path}`);
 }
 
 function refuseLeak(content, where, leakMarkers, corpus) {
@@ -197,9 +199,11 @@ function refuseLeak(content, where, leakMarkers, corpus) {
 }
 
 // A case tree with the configuration overlaid and the tool settings removed: the files that go into one sealed commit.
-function overlay(caseTree, configurationTree, configurationPaths) {
+// A path the case diff touches keeps the case's own bytes, or its absence, and the configuration does not reach it.
+function overlay(caseTree, configurationTree, configurationPaths, touched) {
   const dropped = [...configurationPaths, ...REMOVED_PATHS];
-  return [...caseTree.filter((entry) => !dropped.some((root) => covers(entry.path, root))), ...configurationTree];
+  const kept = caseTree.filter((entry) => touched.includes(entry.path) || !dropped.some((root) => covers(entry.path, root)));
+  return [...kept, ...configurationTree.filter((entry) => !touched.includes(entry.path))];
 }
 
 function writeTree(folder, entries, blobs) {
@@ -247,11 +251,12 @@ export function sealCase({ source, base, head, configurationSource, configuratio
 
   refuseLeak(readFileSync(card, 'utf8'), 'the card', leakMarkers, corpus);
   const trees = { base: listTree(source, base), head: listTree(source, head) };
-  refuseTouchedPaths(source, base, head, configurationPaths);
+  const touched = touchedPaths(source, base, head);
+  refuseRemovedPaths(touched);
   const configurationTree = patch ? patchedConfigurationEntries({ configurationSource, configurationCommit, configurationPaths, patch }) : listTree(configurationSource, configurationCommit, configurationPaths);
 
   const blobs = new Map();
-  const sealedTrees = Object.fromEntries(Object.entries(trees).map(([side, tree]) => [side, overlay(tree, configurationTree, configurationPaths)]));
+  const sealedTrees = Object.fromEntries(Object.entries(trees).map(([side, tree]) => [side, overlay(tree, configurationTree, configurationPaths, touched)]));
   for (const [side, entries] of Object.entries(sealedTrees)) {
     for (const { sha, path, source: repository, content: patched } of entries) {
       if (!blobs.has(sha)) {
@@ -733,8 +738,11 @@ export function scoreCorpus({ corpus, configuration }) {
 
   const blockedIn = (split) => manifest.cases.filter((entry) => entry.split === split && blockedCases.has(entry.id)).map((entry) => blockedCases.get(entry.id))[0] ?? null;
   const [tuning, holdout] = ['tuning', 'holdout'].map((name) => splitMetrics({ scope: `the ${name} split`, runs: runs.filter((run) => run.entry.split === name), blocked: blockedIn(name) }));
+  const isClean = (entry) => !touchesAny(touchedPaths(entry.source, entry.base, entry.head), manifest.configurationPaths);
+  const cleanIds = new Set(manifest.cases.filter(isClean).map((entry) => entry.id));
+  const clean = splitMetrics({ scope: 'the non-mixed cases', runs: runs.filter((run) => cleanIds.has(run.entry.id)), blocked: [...blockedCases].find(([id]) => cleanIds.has(id))?.[1] ?? null });
   const pooled = splitMetrics({ scope: 'all splits', runs, blocked: [...blockedCases.values()][0] ?? null });
-  return { sheet, metrics: { excluded, tuning, holdout, overall: { falsePositives: pooled.falsePositives } } };
+  return { sheet, metrics: { excluded, tuning, holdout, clean, mixedCases: manifest.cases.length - cleanIds.size, overall: { falsePositives: pooled.falsePositives } } };
 }
 
 const figure = (value) => (typeof value === 'string' || Number.isInteger(value) ? String(value) : value.toFixed(3));
@@ -783,6 +791,8 @@ export function publicSummary({ corpus, configuration }) {
     ...manifest.cases.map((entry) => `  ${entry.id}: ${entry.kind}, ${entry.split}`),
     ...splitLines('tuning', metrics.tuning),
     ...splitLines('holdout', metrics.holdout),
+    ...splitLines('clean', metrics.clean),
+    `mixed cases: ${metrics.mixedCases}`,
     'all runs',
     `  false positives: ${figure(metrics.overall.falsePositives.perPairReview)} per pair review, ${figure(metrics.overall.falsePositives.perControl)} per control review`,
     ...(metrics.excluded.length > 0 ? ['excluded runs:', ...metrics.excluded.map(({ caseId, pass, flag }) => `  ${caseId} pass ${pass}: ${flag.split(': ')[0]}`)] : []),

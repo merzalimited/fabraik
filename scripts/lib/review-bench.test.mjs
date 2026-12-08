@@ -387,16 +387,16 @@ async function withBenchScratch(body) {
 
 // One source repository holds every case and a configuration repository holds the configuration commit with its fake
 // runner, named by the manifest's `configurationSource`; `cases` lists
-// `{ id, kind, head, card, leakMarkers }` overrides, `head: 'touching'` choosing a head whose diff touches a
-// configuration path. Returns the corpus folder and what the tests compare against.
+// `{ id, kind, head, card, leakMarkers }` overrides, `head: 'touching'` choosing a head whose diff touches a dropped
+// tool settings path. Returns the corpus folder and what the tests compare against.
 function makeWorld(scratch, cases, runner = '// fake runner\n') {
   mkdirSync(join(scratch, 'world-src'));
   const fixture = buildFixture(join(scratch, 'world-src'));
   write(fixture.configurationRepo, 'scripts/review-pair.mjs', runner);
   const commit = commitAll(fixture.configurationRepo, 'runner');
   gitOk(fixture.repo, 'checkout', '-q', '-b', 'side', fixture.base);
-  write(fixture.repo, 'AGENTS.md', 'case-era agents changed\n');
-  const touchingHead = commitAll(fixture.repo, 'touches configuration');
+  write(fixture.repo, '.claude/settings.json', '{}\n');
+  const touchingHead = commitAll(fixture.repo, 'touches tool settings');
   gitOk(fixture.repo, 'checkout', '-q', 'main');
   const corpus = join(scratch, 'corpus');
   mkdirSync(join(corpus, 'cards'), { recursive: true });
@@ -496,7 +496,7 @@ test('new behaviour: check seals every case dry and reports each refusal by case
     const { refusals } = bench.checkCorpus({ corpus: world.corpus });
     assert.deepEqual(refusals.map((refusal) => refusal.caseId).sort(), ['leaky', 'touchy']);
     assert.match(refusals.find((refusal) => refusal.caseId === 'leaky').message, /leak marker/i);
-    assert.match(refusals.find((refusal) => refusal.caseId === 'touchy').message, /configuration path/i);
+    assert.match(refusals.find((refusal) => refusal.caseId === 'touchy').message, /removed tool-settings path \.claude\/settings\.json/);
     assert.equal(refusals.every((refusal) => refusal.configurationId === 'post'), true);
     // Dry: no sealed repository is left behind.
     const cache = join(scratch, '.cache');

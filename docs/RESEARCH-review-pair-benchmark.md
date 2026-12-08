@@ -56,7 +56,7 @@ Every configuration is a commit of the same workflow repository. One top-level `
 
 The configuration's bytes for `configurationPaths` then replace those paths in both trees, read from `configurationSource`. Author, date and messages are neutral. The branch name carries the case's position, never its historical number. The base is the repository's `origin/main` reference, and the repository has no remote, so `gh` resolves nothing.
 
-The sealed trees drop the Claude Code project settings file and its local companion, `.codex/config.toml` and `.mcp.json`, because a project's hooks run unprompted and hooks are not what the benchmark measures. Sealing refuses a case whose base-to-head diff touches a configuration path or a dropped path. It also refuses a case whose sealed tree, card or plan holds any leak marker or the corpus path.
+The sealed trees drop the Claude Code project settings file and its local companion, `.codex/config.toml` and `.mcp.json`, because a project's hooks run unprompted and hooks are not what the benchmark measures. Sealing refuses a case whose base-to-head diff touches a dropped path. A case whose diff touches a configuration path is mixed: at each touched path both sealed commits keep the case's own bytes (absence stays absence), and every untouched configuration path comes from the configuration. A candidate patch applies only to the configuration tree, so its edits to a path a mixed case touches do not reach that case. Sealing also refuses a case whose sealed tree, card or plan holds any leak marker or the corpus path.
 
 ### Run
 
@@ -88,7 +88,7 @@ Each verdict carries a one-line reason. Identical findings reuse their verdict, 
 
 ### Metrics
 
-Metrics are computed per configuration, with the tuning and holdout splits apart.
+Metrics are computed per configuration, with the tuning and holdout splits apart. A third aggregate, `clean`, covers every case of both splits that is not mixed, computed from the case source's base-to-head diff against the manifest's configuration paths. Configurations are compared on `clean`, and the target below is still decided on the two splits. The public summary prints `clean` and the count of mixed cases, and no case detail.
 
 | Metric | Definition |
 |---|---|
