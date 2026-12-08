@@ -469,6 +469,8 @@ test('the Herdr add-on owns the queue panel files', () => {
     'scripts/coordinator.mjs',
     'scripts/lib/coordinator.mjs',
     'scripts/lib/coordinator.test.mjs',
+    'scripts/lib/coordinator-fixtures.mjs',
+    'scripts/lib/coordinator-sweep.test.mjs',
     'scripts/lib/delivery-lane-contract.test.mjs',
     'scripts/lib/cap-lock.mjs',
     'scripts/local-retro.mjs',
