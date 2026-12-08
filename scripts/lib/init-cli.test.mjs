@@ -899,6 +899,23 @@ test('fabraik init --home TAG reruns: nothing to do exits 3, a missing cache is 
     assert.deepEqual(trackedPaths(fx), HOME_PATHS);
     for (const [path, bytes] of Object.entries(left)) assert.equal(readFileSync(join(fx.target, path), 'utf8'), bytes, path);
   });
+
+  await t.test('a committed Home with no Git identity rebuilds its missing cache', (st) => {
+    const fx = homeScratch(st, release);
+    const first = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(first.status, 0, report(first));
+    const head = headOf(fx.target, fx.env);
+    fx.git('config', '--unset', 'user.name');
+    fx.git('config', '--unset', 'user.email');
+    fx.git('config', 'user.useConfigOnly', 'true');
+    makeWritable(cacheFolder(fx, release));
+    rmSync(cacheFolder(fx, release), { recursive: true });
+    const rebuilt = fx.runWith({ GIT_AUTHOR_NAME: undefined, GIT_AUTHOR_EMAIL: undefined, GIT_COMMITTER_NAME: undefined, GIT_COMMITTER_EMAIL: undefined, EMAIL: undefined }, 'init', '--home', release.tag, '--target', fx.target);
+    assert.equal(rebuilt.status, 0, report(rebuilt));
+    assertCache(fx, release);
+    assert.equal(headOf(fx.target, fx.env), head);
+    assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  });
 });
 
 test('fabraik init --home TAG refuses and writes nothing', async (t) => {
@@ -922,6 +939,24 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
     { what: 'lock with an unknown key', prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { x: '1' })) },
     { what: 'lock with id 0', says: /lock id/, prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { id: '0' })) },
     { what: 'lock for the same tag with another valid digest', says: /lock digest differs from the canonical release/, prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { digest: `"sha256:${'1'.repeat(64)}"` })) },
+    {
+      what: 'a tracked lock deleted from the work tree', says: /\.agents\/fabraik-lock\.json is tracked at HEAD but missing; restore it from Git history/,
+      prepare: (fx) => {
+        const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+        assert.equal(set.status, 0, report(set));
+        rmSync(join(fx.target, LOCK));
+      },
+    },
+    {
+      what: 'a working lock that differs from the lock committed at HEAD', says: /lock differs from the lock committed at HEAD; restore \.agents\/fabraik-lock\.json from Git history/,
+      prepare: (fx) => {
+        writeHomeFile(fx, LOCK, lockBytes(homeRelease('v1.3.0', 40, 400)));
+        writeHomeFile(fx, PROJECT_LIST, PROJECT_LIST_BYTES);
+        writeHomeFile(fx, SETTINGS, SETTINGS_BYTES);
+        fx.commit();
+        writeHomeFile(fx, LOCK, lockBytes(release));
+      },
+    },
     { what: 'invalid project list', prepare: (fx) => writeHomeFile(fx, PROJECT_LIST, 'not a project list\n') },
     { what: 'invalid settings', prepare: (fx) => writeHomeFile(fx, SETTINGS, '{"version":2}\n') },
     { what: 'failed attestation', legacy: { [verifyAssetLine(release)]: hash(release.bytes) } },
@@ -983,6 +1018,29 @@ test('fabraik init --home TAG refuses when the cache cannot be published and lea
   assert.ok(lstatSync(held).isFile());
   assert.equal(readFileSync(held, 'utf8'), holder);
   assert.deepEqual({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) }, before);
+});
+
+test('fabraik init --home TAG reports a staging folder it cannot create as a refusal, never a crash', (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) {
+    t.diagnostic('Not run: a read-only git folder refuses a new staging folder only on POSIX, and never for root');
+    return;
+  }
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const gitFolder = join(fx.target, '.git');
+  chmodSync(gitFolder, 0o555);
+  // Restored here, not in t.after: after hooks run in the order they were added, so the scratch folder's removal would
+  // run first and fail on the read-only git folder.
+  try {
+    const before = { tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) };
+    const refused = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(refused.status, 1, report(refused));
+    assert.match(refused.stdout, /^init --home: refused \(.*EACCES.*\); nothing was written to the Home\.$/m, report(refused));
+    assert.doesNotMatch(refused.stderr, /^\s+at /m, report(refused));
+    assert.deepEqual({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) }, before);
+  } finally {
+    chmodSync(gitFolder, 0o755);
+  }
 });
 
 test('fabraik init --home exits 2 with an answers file, a --from tag or a malformed tag', (t) => {

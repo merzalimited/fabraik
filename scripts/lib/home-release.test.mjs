@@ -1,8 +1,9 @@
-// home-release.test.mjs — Home `check`: runCheck on a Home re-verifies its lock against the attested release and its
+// home-release.test.mjs — a Home's lock and cache: runCheck on a Home re-verifies its lock against the attested release and its
 // cache against that release. A Home is written here by hand from a synthetic release of three files, one executable:
 // lock bytes, and a cache folder whose files and modes the test sets itself. The release is served in process by an
 // `exec` double (the attestation calls) and a mocked `fetch` (the public release route). No expected value is computed
 // by the production code under test.
+// One in-process runHomeInit test publishes a competing lock mid-run.
 // Run: node --test scripts/lib/home-release.test.mjs
 //
 // Price tag: a handful of scratch git repositories and small cache folders; no test reaches GitHub.
@@ -11,11 +12,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { runCheck } from './fabraik-check.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
+import { runHomeInit } from './home-init.mjs';
 
 const TAG = 'v1.4.0';
 const CANONICAL = 'merzalimited/fabraik';
@@ -128,7 +130,7 @@ function home(t, { lock = lockText(), cache = true } = {}) {
       chmodSync(folder, 0o555);
     }
   };
-  return { base, target, folder, check, edit };
+  return { base, target, user, env, folder, check, edit };
 }
 
 const reply = (result) => `exit ${result.status}\n${result.text}`;
@@ -244,4 +246,33 @@ test('home check: a target holding both a lock and an installed manifest is refu
   assert.equal(result.status, 1, reply(result));
   assert.ok(result.text.includes('target holds both a Home lock and an installed manifest'), reply(result));
   assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+});
+
+test('home init: a lock another run publishes during release verification is judged before any commit', async (t) => {
+  const fx = home(t, { lock: null, cache: false });
+  for (const [key, value] of [['user.name', 'Home Owner'], ['user.email', 'owner@example.invalid']]) {
+    const set = spawnSync('git', ['-C', fx.target, 'config', key, value], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(set.status, 0, set.stderr);
+  }
+  const competing = lockText({ digest: `"${OTHER_DIGEST}"` });
+  const served = serve(t);
+  let raced = false;
+  // The competitor publishes its lock while this run proves the release, after the preflight found none.
+  const exec = (args) => {
+    if (!raced && args[0] === 'release' && args[1] === 'verify-asset') {
+      raced = true;
+      mkdirSync(join(fx.target, '.agents'), { recursive: true });
+      writeFileSync(join(fx.target, LOCK), competing);
+    }
+    return served(args);
+  };
+  const lines = [];
+  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec, log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
+  const result = { status, text: lines.join('\n') };
+
+  assert.equal(status, 4, reply(result));
+  assert.ok(lines.some((line) => /^init --home: incomplete: .* written but the Home is not set up \(lock digest differs from the canonical release \(sha256:1{64}, release sha256:[0-9a-f]{64}\)\); run fabraik init --home v1\.4\.0 again$/.test(line)), reply(result));
+  const head = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(head.stdout, '', 'nothing is committed');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), competing);
 });
