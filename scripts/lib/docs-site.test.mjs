@@ -1052,20 +1052,26 @@ test('site swatches every inline-code hex colour and leaves other code alone', a
   }
 
   const swatchOf = (value) => ({ type: 'text', value: '', data: { hName: 'span', hProperties: { className: ['color-swatch'], ariaHidden: 'true', style: `background-color: ${value}` } } });
-  const isSwatch = (node) => node.type === 'text' && node.data?.hName === 'span';
-  const parents = [];
+  const isWrapper = (node) => node.data?.hName === 'span' && node.data.hProperties?.className?.length === 1 && node.data.hProperties.className[0] === 'color-value';
+  const wrappers = [];
   /** @param {import('mdast').Nodes} node */
   const collect = (node) => {
-    if ('children' in node) { parents.push(node); node.children.forEach(collect); }
+    if (isWrapper(node)) wrappers.push(node);
+    if ('children' in node) node.children.forEach(collect);
   };
   collect(tree);
 
-  const found = parents.flatMap((parent) => parent.children.flatMap((child, index) => (isSwatch(child) ? [{ child, next: parent.children[index + 1] }] : [])));
-  assert.deepStrictEqual(found.map(({ child }) => child), ['#eef3f8', '#8BD5EF', '#fff'].map(swatchOf));
-  assert.deepStrictEqual(found.map(({ next }) => [next.type, next.value]), [['inlineCode', '#eef3f8'], ['inlineCode', '#8BD5EF'], ['inlineCode', '#fff']], 'each swatch sits directly before its inline code');
+  const withoutPosition = (node) => ({ ...Object.fromEntries(Object.entries(node).filter(([key]) => key !== 'position')), ...('children' in node ? { children: node.children.map(withoutPosition) } : {}) });
+  const wrapperOf = (value) => ({ type: 'colorValue', data: { hName: 'span', hProperties: { className: ['color-value'] } }, children: [swatchOf(value), { type: 'inlineCode', value }] });
+  assert.deepStrictEqual(wrappers.map(withoutPosition), ['#eef3f8', '#8BD5EF', '#fff'].map(wrapperOf), 'each colour is wrapped with its swatch directly before its inline code');
 
-  const withoutSwatches = (node) => ({ ...node, children: node.children?.filter((child) => !isSwatch(child)).map(withoutSwatches) });
-  assert.deepStrictEqual(withoutSwatches(tree), withoutSwatches(before), 'nothing but the swatches changes, so the non-colour code and the fenced block are untouched');
+  const unwrap = (node) => ({ ...node, ...('children' in node ? { children: node.children.map((child) => unwrap(isWrapper(child) ? child.children[1] : child)) } : {}) });
+  assert.deepStrictEqual(unwrap(tree), before, 'nothing but the wrappers changes, so the non-colour code and the fenced block are untouched');
+
+  const site = cssRules(readFileSync(path.join(root, 'src/docs-site/src/css/custom.css'), 'utf8'));
+  const wrapperRule = site.find(([selectors]) => selectors.includes('.color-value'));
+  assert.ok(wrapperRule, 'the site stylesheet has a .color-value rule');
+  assert.match(wrapperRule[1], /(?:^|;|\s)white-space:\s*nowrap\b/, 'the wrapper never wraps between the swatch and its value');
 });
 
 test('site front matter keeps only the title and description', async () => {
