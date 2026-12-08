@@ -93,15 +93,14 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   Codex job startup requires the versioned executable and hooks the owner has trusted in Codex's `/hooks`.
   `start` admits a startable `Ready` card, a card with a branch, worktree or draft on a `continue` or `stopped` verdict,
   or a stopped Codex job with a verified same-parent stale claim. Jobs build in parallel and [reserve delivery from their own terminal](herdr-job.md#delivery-in-the-job).
-- **Running places.** Under the cap lock, with a whole-number cap, `start` lists the job terminals visible to its Herdr
-  core with `hc ls --label fabraik.role=job --json` and reads each with `hc get <address> --json`. A running place is a live job
+- **Running places.** Under the cap lock, `start` lists the job terminals visible to its Herdr core with `hc ls --label
+  fabraik.role=job --json` and reads each with `hc get <address> --json`. A running place is a live job
   terminal still running a program, including a just-started or resumed process. A blocked job or a working Codex
   job with a verified, active unanswered question frees its place. So does `fabraik.stopped=<kind>` outside
   `working`, or a kept shell whose foreground is the terminal's own process and whose `argv` is no longer the
   launch form. At the cap, `start` names the cards taking places. `cap` in
-  `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` sets the cap: a whole number from 1, or `"off"`, which skips the
-  count so every otherwise eligible start goes ahead; with none saved it is 5.
-  `node scripts/settings.mjs machine cap=<n|off>` saves it under the cap lock.
+  `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json`, an integer from 1 or `"off"`, is the cap, 5 if unset;
+  `node scripts/settings.mjs machine cap=<n|off>` saves it.
 - **Confirm a start.** Fresh Claude Code prints `Card <N>'s job session <name> is starting in tab job <N> with session
   <id>, requesting model <model> at effort <effort>, not yet confirmed: hc get <name> --json shows it.` Fresh Codex prints `Card
   <N>'s Codex job session <name> is starting in tab job <N>: hc get <name> --json shows it.`, naming a chosen model and
