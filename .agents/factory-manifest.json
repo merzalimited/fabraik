@@ -1629,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/job-history.golden.jsonl",
-      "sha256": "3135f1ccc680adc903da2670fd1ce072134d73ec17ffd0d30ffe745e6e47b0c9"
+      "sha256": "3b0481e06220ef6c40dcaee7436f7d52edee637325a28cbb9cfd655e7b923802"
     },
     {
       "path": "scripts/lib/job-history.mjs",
@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/job-history.test.mjs",
-      "sha256": "002338793aee50c812dd8d58e54f85385152ea2cfeda5d72401a120b81030b70"
+      "sha256": "85f7d51bfc287420038b791d1159e23fa0c28f4b79d93558b1e58640f2a97316"
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
