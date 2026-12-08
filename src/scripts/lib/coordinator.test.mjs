@@ -2480,6 +2480,7 @@ const fixtureHolders = (pid) => ({ code: 0, stdout: JSON.stringify({ holders: [{
 const WINDOWS_NODE_ALIAS = 'C:\\PROGRA~1\\nodejs\\node.exe';
 const PORTABLE_NODE = 'C:\\Tools\\Node\\node-portable.exe';
 const FOREIGN_NODE = 'C:\\Tools\\Other\\node.exe';
+const NETWORK_NODE = '\\\\server\\share\\node.exe';
 /**
  * The Windows conditions settledJobFollow breaks one at a time: `script` 'root' launches the root's own coordinator script;
  * `node` 'alias' records the launcher's Node by its 8.3 alias, and 'portable' records and runs another Node; `image`
@@ -2490,8 +2491,10 @@ const FOREIGN_NODE = 'C:\\Tools\\Other\\node.exe';
  * moves Claude and its tool; `toolAt` 'root' moves the tool alone; `foreground` 'claude' makes Claude the foreground Herdr
  * reports in place of the launcher; `probe` 'denied' fails the native probe, 'malformed-launches' adds a key to its launch
  * fact, 'duplicate-launch' lists the launch twice and 'changed-sample' changes Claude's birth between its two samples; `longPath` replaces the fake resolver, which
- * keeps each spelling and its case and maps only the Node alias to the configured Node.
- * @typedef {{ script?: 'root', node?: 'alias' | 'portable', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', longPath?: (path: string) => string }} WindowsSettledJob
+ * keeps each spelling and its case and maps only the Node alias to the configured Node, and with `junction` also card 5's
+ * registered worktree to the project root; `labelCard` 9 gives the terminal the label of card 9 while its launch names
+ * card 5, and `node` 'network' records a UNC Node program.
+ * @typedef {{ labelCard?: 9, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', longPath?: (path: string) => string }} WindowsSettledJob
  */
 
 /**
@@ -2582,7 +2585,8 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const label = record === 'wrong-pin' ? fetchedOid : pin;
   const markWord = `FABRAIK_WORKFLOW_ROOT=${markRoot}`;
   const configuredNode = process.platform === 'win32' ? process.execPath : WINDOWS_NODE;
-  const recordedNode = windows.node === 'alias' ? WINDOWS_NODE_ALIAS : windows.node === 'portable' ? PORTABLE_NODE : configuredNode;
+  const recordedNode = windows.node === 'alias' ? WINDOWS_NODE_ALIAS : windows.node === 'portable' ? PORTABLE_NODE
+    : windows.node === 'network' ? NETWORK_NODE : configuredNode;
   const launcher = [recordedNode, win32.join(windows.script === 'root' ? projectRoot : markRoot, 'scripts', 'coordinator.mjs'), 'launch-job',
     ...retainedArgv([markWord]).slice(1)];
   const argv = !claude ? ['codex'] : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
@@ -2598,6 +2602,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
       : claudeAt === 'foreign' ? facing(join(scratch, 'elsewhere')) : facing(checkout);
   const launcherDir = windows.launcherAt === 'worktree' ? facing(checkout) : windows.launcherAt === 'other-card' ? facing(otherCheckout) : windows.launcherAt === 'subfolder' ? win32.join(projectRoot, 'docs') : projectRoot;
   const nativeImage = windows.image === 'foreign' ? FOREIGN_NODE : windows.node === 'portable' ? PORTABLE_NODE : configuredNode;
+  const registeredWorktree = facing(checkout);
   /** @type {{ pid: number, parent: number, image: string, cwd: string, workflow?: string[] }[]} */
   const tree = [
     { pid: jobPid, parent: holderPid, image: win32.basename(nativeImage).toLowerCase(), cwd: launcherDir },
@@ -2619,7 +2624,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   job.details.t5 = { address: 't5', name: `${folder.slice(0, 32 - '-job-5'.length)}-job-5`, state: 'live', keep: true, cwd: projectRoot,
     created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: terminalForeground(),
     status: { app: claude ? 'claude-code' : 'codex', state: 'working' },
-    labels: claude ? { ...workflowLabels(pin), 'fabraik.workflow': label } : { ...codexLabels, 'fabraik.runtime': 'codex' } };
+    labels: claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) } :{ ...codexLabels, 'fabraik.runtime': 'codex' } };
   const timerArgv = wait === 'timer' ? ['sleep', '600'] : [process.execPath, 'build.mjs'];
   if (wait) {
     job.terminals.push({ address: 't6', cwd: checkout, state: 'live' });
@@ -2654,7 +2659,8 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
       if (kind === 'directory' || win32.normalize(path) === interpreter) return win32.normalize(path);
       throw new Error('unexpected native path resolution');
     },
-    longPath: windows.longPath ?? ((path) => (path === WINDOWS_NODE_ALIAS ? configuredNode : win32.normalize(path))),
+    longPath: windows.longPath ?? ((path) => (path === WINDOWS_NODE_ALIAS ? configuredNode
+      : windows.junction && win32.normalize(path) === registeredWorktree ? projectRoot : win32.normalize(path))),
     /** @param {string} _tool @param {string[]} _argv @param {string} [input] */
     run(_tool, _argv, input) {
       if (windows.probe === 'denied') return { status: 1, stdout: '', stderr: '' };
@@ -2791,6 +2797,15 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     otherCardsWorktree: { worktree: 'both', windows: { claudeAt: 'other-card' } },
     launcherInOtherCardsWorktree: { worktree: 'both', windows: { launcherAt: 'other-card' } },
     launcherInProjectSubfolder: { windows: { launcherAt: 'subfolder' } },
+    // The worktree is chosen by the card the verified launch names; a terminal label that disagrees holds.
+    launchCardDiffersFromLabel: { worktree: 'both', windows: { labelCard: 9, claudeAt: 'other-card', launcherAt: 'other-card' } },
+    // A registered worktree that resolves to the project root never settles a job.
+    worktreeResolvesToRoot: { windows: { junction: true, claudeAt: 'root', toolAt: 'root' } },
+    // A stale record's network program is never resolved: the argv comparison fails first.
+    staleRecordNetworkProgram: { windows: { node: 'network', argv: 'stale', longPath: (path) => {
+      if (path.startsWith('\\\\')) throw new Error('network access');
+      return win32.normalize(path);
+    } } },
     startup: { worktree: 'none' },
     noMarker: { marker: null },
     codex: { runtime: 'codex' },
@@ -2829,6 +2844,9 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     otherCardsWorktree: notSettled,
     launcherInOtherCardsWorktree: notSettled,
     launcherInProjectSubfolder: notSettled,
+    launchCardDiffersFromLabel: notSettled,
+    worktreeResolvesToRoot: notSettled,
+    staleRecordNetworkProgram: notBound,
     startup: notSettled,
     noMarker: windowsJobHeld('its workflow version predates settled root updates'),
     codex: windowsJobHeld('Codex jobs hold the root in this release'),
@@ -2861,6 +2879,13 @@ test('on Windows follow-main advances past a settled pinned Claude job whichever
   }
   const advanced = { code: 0, tip: 'fetched' };
   assert.deepStrictEqual(observed, { launcherForeground: advanced, claudeForeground: advanced, enrolledProject: advanced }, reports.join('\n'));
+
+  // Finding G of the code-1 review: an enrolled project's hold names its reason as a pinned job's own hold does.
+  const held = await settledJobFollow(t, { platform: 'win32', home: true, windows: { script: 'root' } });
+  assert.deepStrictEqual({ code: held.code, line: held.line, tip: held.tip }, {
+    code: 7, tip: 'local',
+    line: 'Root update held: a live job of project enrolled is running in terminal t5: its live process is not bound to its recorded workflow version.',
+  });
 });
 
 // new behaviour: Claude's working folder spelt by its worktree's 8.3 alias resolves to that worktree, so the job settles,
@@ -3125,30 +3150,94 @@ test('coordinator holds main for an uncached Windows worktree command', async (t
   }
 });
 
-test('Windows observer uses verified package files and synthetic process identities', async (t) => {
-  const coordinatorSource = readFileSync(new URL('./coordinator.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const probe = coordinatorSource.split('const WINDOWS_MANUAL_PROBE = String.raw`\n', 2)[1]?.split('\n`;', 1)[0];
-  assert.ok(probe, 'the embedded Windows observer must be present');
-  const interpreter = process.platform === 'win32'
-    ? join(userInfo().homedir, '.local', 'share', 'fabraik', 'root-observer', 'Scripts', 'python.exe')
-    : 'python3';
-
-  const probeHarness = String.raw`
+// Python that loads the embedded Windows observer's definitions into `scope` without invoking its command-line entry point.
+const OBSERVER_HARNESS = String.raw`
 import ast
 import sys
 
-# Load the observer definitions without invoking the command-line entry point.
 probe = ast.parse(sys.stdin.read())
 assert isinstance(probe.body[-1], ast.Try)
 probe.body.pop()
 scope = {"__name__": "fixture"}
 exec(compile(probe, "<embedded Windows observer>", "exec"), scope)
 `;
+
+// Python for the fake Windows kernel the observer tests share: three synthetic processes, their creation times and
+// handles, and `install_kernel(image)`, which installs it with the test's own native image query.
+const OBSERVER_KERNEL = String.raw`
+import ctypes
+from ctypes import wintypes
+import io
+import json
+import os
+from types import SimpleNamespace
+
+events = []
+epochs = {90: 1_700_000_000, 91: 1_700_000_001, 92: 1_700_000_002}
+filetimes = {90: 133_444_736_000_000_000, 91: 133_444_736_010_000_000, 92: 133_444_736_020_000_000}
+handles = {}
+
+def open_process(rights, inherit, pid):
+    assert rights == 0x101000 and not inherit and pid in epochs
+    handle = pid + 1000
+    assert handle not in handles
+    handles[handle] = pid
+    events.append(("open", pid))
+    return handle
+
+def wait(handle, interval):
+    assert handle in handles and interval == 0
+    events.append(("live", handles[handle]))
+    return 258
+
+def times(handle, creation, *_unused):
+    value = filetimes[handles[handle]]
+    created = ctypes.cast(creation, ctypes.POINTER(wintypes.FILETIME)).contents
+    created.dwLowDateTime = value & 0xffffffff
+    created.dwHighDateTime = value >> 32
+    return True
+
+def close(handle):
+    events.append(("close", handles.pop(handle)))
+    return True
+
+class Call:
+    def __init__(self, function):
+        self.function = function
+
+    def __call__(self, *args):
+        return self.function(*args)
+
+def install_kernel(image):
+    kernel = SimpleNamespace(OpenProcess=Call(open_process), WaitForSingleObject=Call(wait), GetProcessTimes=Call(times),
+                             QueryFullProcessImageNameW=Call(image), CloseHandle=Call(close))
+    ctypes.WinDLL = lambda *_args, **_kwargs: kernel
+
+sys.platform = "win32"
+os.environ["HC_TERMINAL_SOCKET"] = "fixture"
+`;
+
+/**
+ * Runs `fixture` in the scope of the embedded Windows observer under the account's Python, undefined where it is missing.
+ * @param {string} fixture
+ */
+function runWindowsObserver(fixture) {
+  const coordinatorSource = readFileSync(new URL('./coordinator.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const probe = coordinatorSource.split('const WINDOWS_MANUAL_PROBE = String.raw`\n', 2)[1]?.split('\n`;', 1)[0];
+  assert.ok(probe, 'the embedded Windows observer must be present');
+  const interpreter = process.platform === 'win32'
+    ? join(userInfo().homedir, '.local', 'share', 'fabraik', 'root-observer', 'Scripts', 'python.exe')
+    : 'python3';
+  const result = spawnSync(interpreter, ['-I', '-B', '-S', '-c', OBSERVER_HARNESS + fixture], {
+    input: probe, encoding: 'utf8', timeout: 15_000, windowsHide: true,
+  });
+  return /** @type {NodeJS.ErrnoException | undefined} */ (result.error)?.code === 'ENOENT' ? undefined : result;
+}
+
+test('Windows observer uses verified package files and synthetic process identities', async (t) => {
   const run = (name, fixture) => t.test(name, (subtest) => {
-    const result = spawnSync(interpreter, ['-I', '-B', '-S', '-c', probeHarness + fixture], {
-      input: probe, encoding: 'utf8', timeout: 15_000, windowsHide: true,
-    });
-    if (/** @type {NodeJS.ErrnoException | undefined} */ (result.error)?.code === 'ENOENT') {
+    const result = runWindowsObserver(fixture);
+    if (!result) {
       subtest.skip('Python interpreter for the Windows observer fixture is missing');
       return;
     }
@@ -3206,19 +3295,7 @@ with TemporaryDirectory(prefix="observer-package-") as tmp:
     assert not marker.exists(), "The initializer must not run before rejecting a redirected package child"
 `);
 
-  await run('confirms synthetic process identities and keeps their handles through final verification', String.raw`
-import ctypes
-from ctypes import wintypes
-import io
-import json
-import os
-from types import SimpleNamespace
-
-events = []
-epochs = {90: 1_700_000_000, 91: 1_700_000_001, 92: 1_700_000_002}
-filetimes = {90: 133_444_736_000_000_000, 91: 133_444_736_010_000_000, 92: 133_444_736_020_000_000}
-handles = {}
-
+  await run('confirms synthetic process identities and keeps their handles through final verification', OBSERVER_KERNEL + String.raw`
 class FakeProcess:
     def __init__(self, pid):
         assert pid in epochs
@@ -3243,50 +3320,15 @@ def table():
     events.append(("snapshot",))
     return {90: (80, "holder.exe"), 91: (90, "node.exe"), 92: (91, "worker.exe")}
 
-def open_process(rights, inherit, pid):
-    assert rights == 0x101000 and not inherit and pid in epochs
-    handle = pid + 1000
-    assert handle not in handles
-    handles[handle] = pid
-    events.append(("open", pid))
-    return handle
-
-def wait(handle, interval):
-    assert handle in handles and interval == 0
-    events.append(("live", handles[handle]))
-    return 258
-
-def times(handle, creation, *_unused):
-    value = filetimes[handles[handle]]
-    created = ctypes.cast(creation, ctypes.POINTER(wintypes.FILETIME)).contents
-    created.dwLowDateTime = value & 0xffffffff
-    created.dwHighDateTime = value >> 32
-    return True
-
-def close(handle):
-    events.append(("close", handles.pop(handle)))
-    return True
-
-class Call:
-    def __init__(self, function):
-        self.function = function
-
-    def __call__(self, *args):
-        return self.function(*args)
-
 def image(handle, flags, buffer, size):
     path = ctypes.create_unicode_buffer(r"C:\Program Files\nodejs\node.exe")
     ctypes.memmove(buffer, path, ctypes.sizeof(path))
     ctypes.cast(size, ctypes.POINTER(wintypes.DWORD)).contents.value = len(path) - 1
     return True
 
-kernel = SimpleNamespace(OpenProcess=Call(open_process), WaitForSingleObject=Call(wait),
-                         GetProcessTimes=Call(times), QueryFullProcessImageNameW=Call(image), CloseHandle=Call(close))
-ctypes.WinDLL = lambda *_args, **_kwargs: kernel
+install_kernel(image)
 scope["process_table"] = table
 scope["load_psutil"] = lambda: SimpleNamespace(Process=FakeProcess)
-sys.platform = "win32"
-os.environ["HC_TERMINAL_SOCKET"] = "fixture"
 request = json.dumps({"holders": [90], "terminals": [{"pid": 91, "address": "t1"}], "launches": []})
 sys.stdin = io.StringIO(request)
 sample = scope["observe"]()
@@ -3322,39 +3364,12 @@ assert not handles, "Close all scoped handles when observation rejects a mismatc
 // new behaviour: the observer reads a settling launcher's native image and argv, and each direct child's raw workflow root
 // entries, each under the held handle with its creation time confirmed around the read, and compares them across both reads.
 test('Windows observer binds a settling launcher and its Claude child under the handle and creation checks', (t) => {
-  // The extraction and harness repeat those of the observer test above, whose body this claim leaves unchanged.
-  const coordinatorSource = readFileSync(new URL('./coordinator.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const probe = coordinatorSource.split('const WINDOWS_MANUAL_PROBE = String.raw`\n', 2)[1]?.split('\n`;', 1)[0];
-  assert.ok(probe, 'the embedded Windows observer must be present');
-  const interpreter = process.platform === 'win32'
-    ? join(userInfo().homedir, '.local', 'share', 'fabraik', 'root-observer', 'Scripts', 'python.exe')
-    : 'python3';
-  const fixture = String.raw`
-import ast
-import ctypes
-from ctypes import wintypes
-import io
-import json
-import os
-import sys
-from types import SimpleNamespace
-
-# Load the observer definitions without invoking the command-line entry point.
-probe = ast.parse(sys.stdin.read())
-assert isinstance(probe.body[-1], ast.Try)
-probe.body.pop()
-scope = {"__name__": "fixture"}
-exec(compile(probe, "<embedded Windows observer>", "exec"), scope)
-
+  const fixture = OBSERVER_KERNEL + String.raw`
 IMAGE = r"C:\Program Files\nodejs\node.exe"
 MARK = r"C:\r\.git\fabraik-workflow\0123456789abcdef0123456789abcdef01234567"
 ARGV = [IMAGE, MARK + r"\scripts\coordinator.mjs", "launch-job", "FABRAIK_WORKFLOW_ROOT=" + MARK, "claude"]
 ONE_MARK = "FABRAIK_WORKFLOW_ROOT=" + MARK + "\0PATH=C:\\Windows\0"
 
-events = []
-epochs = {90: 1_700_000_000, 91: 1_700_000_001, 92: 1_700_000_002}
-filetimes = {90: 133_444_736_000_000_000, 91: 133_444_736_010_000_000, 92: 133_444_736_020_000_000}
-handles = {}
 faults = set()
 blocks = {92: ONE_MARK}
 argv_reads = []
@@ -3396,26 +3411,6 @@ def table():
     events.append(("snapshot",))
     return {90: (80, "holder.exe"), 91: (90, "node.exe"), 92: (91, "claude.exe")}
 
-def open_process(rights, inherit, pid):
-    assert rights == 0x101000 and not inherit and pid in epochs
-    handle = pid + 1000
-    assert handle not in handles
-    handles[handle] = pid
-    events.append(("open", pid))
-    return handle
-
-def wait(handle, interval):
-    assert handle in handles and interval == 0
-    events.append(("live", handles[handle]))
-    return 258
-
-def times(handle, creation, *_unused):
-    value = filetimes[handles[handle]]
-    created = ctypes.cast(creation, ctypes.POINTER(wintypes.FILETIME)).contents
-    created.dwLowDateTime = value & 0xffffffff
-    created.dwHighDateTime = value >> 32
-    return True
-
 def image(handle, flags, buffer, size):
     events.append(("read", handles[handle], "image"))
     if "zero image" in faults:
@@ -3427,25 +3422,10 @@ def image(handle, flags, buffer, size):
     length.value = len(IMAGE)
     return True
 
-def close(handle):
-    events.append(("close", handles.pop(handle)))
-    return True
-
-class Call:
-    def __init__(self, function):
-        self.function = function
-
-    def __call__(self, *args):
-        return self.function(*args)
-
-kernel = SimpleNamespace(OpenProcess=Call(open_process), WaitForSingleObject=Call(wait), GetProcessTimes=Call(times),
-                         QueryFullProcessImageNameW=Call(image), CloseHandle=Call(close))
-ctypes.WinDLL = lambda *_args, **_kwargs: kernel
+install_kernel(image)
 scope["process_table"] = table
 psutil = SimpleNamespace(Process=FakeProcess, _psplatform=SimpleNamespace(cext=SimpleNamespace(proc_environ=raw_environ)))
 scope["load_psutil"] = lambda: psutil
-sys.platform = "win32"
-os.environ["HC_TERMINAL_SOCKET"] = "fixture"
 request = json.dumps({"holders": [90], "terminals": [{"pid": 91, "address": "t1"}], "launches": [91]})
 
 def observe():
@@ -3498,12 +3478,21 @@ assert ("read", 91, "image") in events, "Read the native image of the launcher"
 
 blocks[92] = "FABRAIK_WORKFLOW_ROOT=" + MARK + "\0fabraik_workflow_root=" + MARK + "\0"
 assert len(observe()["launches"][0]["children"][0]["workflow"]) == 2, "Keep every workflow root entry of the raw block"
+
+# Like psutil's parse_environ_block, read entries only up to the first empty one.
+blocks[92] = "A=1\0FABRAIK_WORKFLOW_ROOT=" + MARK + "\0\0FABRAIK_WORKFLOW_ROOT=" + r"C:\stale" + "\0"
+after_empty = observe()["launches"][0]["children"][0]["workflow"]
+blocks[92] = "A=1\0\0FABRAIK_WORKFLOW_ROOT=" + MARK + "\0"
+after_first = observe()["launches"][0]["children"][0]["workflow"]
 blocks[92] = ONE_MARK
+assert (after_empty, after_first) == ([MARK], []), (
+    "Read entries only up to the first empty one: " + repr((after_empty, after_first))
+)
 
 refused("drift", "Refuse a launch fact that changes between the two reads")
 `;
-  const result = spawnSync(interpreter, ['-I', '-B', '-S', '-c', fixture], { input: probe, encoding: 'utf8', timeout: 15_000, windowsHide: true });
-  if (/** @type {NodeJS.ErrnoException | undefined} */ (result.error)?.code === 'ENOENT') {
+  const result = runWindowsObserver(fixture);
+  if (!result) {
     t.skip('Python interpreter for the Windows observer fixture is missing');
     return;
   }
