@@ -40,12 +40,13 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   under the card's body, and quiet ghost controls. Check the kind against the mapping in the design system's Queue
   panel. A drive that cannot meet a waiting agent leaves this unverified.
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
-  longer counts it, and a Handled row shows the receipt with a ghost Undo where one is offered. Press Undo and the
-  card returns to Needs you.
+  longer counts it, and its Handled row shows the receipt with no Undo, since a sent answer cannot be taken back.
+- Dismiss, where an undelivered handoff waits: press Dismiss, then take a fresh `shot`. The card has left Needs you
+  and its Handled row shows a ghost Undo. Press Undo and the card returns to Needs you.
 
 ## Gotchas
 
-- The private core runs no agent, so Needs you and Handled are empty by construction. An answer through a waiting menu
-  writes to a live session and is unverified here: the run cannot safely meet a waiting agent without starting one
-  against the live board.
+- The default private core runs no agent, so Needs you and Handled are empty unless the drive adds stand-in sessions
+  with saved asks. An answer through a waiting menu writes to a live session and is unverified here: the run cannot
+  safely meet a waiting agent without starting one against the live board.
 - "0 running." counts the private core's agents. A higher count means the window is reading another core, so stop.

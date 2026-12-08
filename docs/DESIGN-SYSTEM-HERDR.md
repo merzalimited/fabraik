@@ -39,7 +39,8 @@ These patterns govern the Herdr add-on's queue panel, the Inbox, whose implement
 [main.js](../src/.agents/herdr/fabraik-queue/main.js). The Decisions, Floor and Board [views over the
 window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window) are drawn by the same mod. Herdr's theme roles, read through its `theme()`, stand in for
 tokens, so the panel follows the owner's light or dark Herdr theme and adds no colour value of its own. It uses
-Herdr's interface font throughout and sets only sizes and weights.
+Herdr's interface font, except the monospace parts that the rule under [component patterns](#component-patterns)
+names, and sets only sizes and weights.
 
 ### Theme roles
 
@@ -60,8 +61,8 @@ Herdr's interface font throughout and sets only sizes and weights.
 | `blocked` | The bar and pill of a Blocked card; the outline and the base of the 15 percent fill of a merge's, a question's, a waiting menu's and a failure's chip |
 | `working` | A Running row's dot; the bar and pill of a Permission card; the outline and the base of the 15 percent fill of a usage-limit stop's chip; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
-| `background` | Background of an answer box |
-| `hover` | Background of an outlined or send control under the pointer |
+| `background` | Background of an answer box and of a Needs you card's detail well |
+| `hover` | Background of an outlined, ghost or send control, and of an option tile, under the pointer |
 | `done` | The digest's marker bar |
 | `ansi2` | The bar and pill of an Awaiting your yes card; a Handled row's check |
 | `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and the base of its 15 percent fill |
@@ -118,10 +119,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   outline: a deliver ask's decision card, a permission's input in monospace with a muted "$ " before a Bash command,
   or a plan as Markdown; a question has none, since its text is the title. Under the body a footer band on `popover`
   under a `border` top edge holds the ask's answers as the patterns below draw them, and a card with no answers has
-  no footer. Open selects the session's space, tab and pane. A session that has asked no menu is a compact card on
-  `surface` in the Blocked role: its pill, "Answer in its tab" at 12.5 semibold, an outlined "Open" and the meta
-  line. With no Needs you item the list opens with the muted line "Nobody needs you. <n> running."
-- The Queue's colour for each kind is locked, and no builder or later change picks another:
+  no footer. For a single-question menu or an undelivered handoff the footer's row comes first, then any problem line,
+  then its other lines: the answer box under its label, or a handoff's "Not delivered" line; for a menu of several
+  questions the question groups come first, then any problem line, then the row ending in "Send answers". Open selects
+  the session's space, tab and pane. A session that has asked no menu is a compact card on `surface` in the Blocked
+  role: its pill, "Answer in its tab" at 12.5 semibold, an outlined "Open" and the meta line. With no Needs you item
+  the list opens with the muted line "Nobody needs you. <n> running."
+- The Inbox's colour for each Needs you card's kind is locked, and no builder or later change picks another:
 
   | Kind | Role |
   |---|---|
@@ -134,11 +138,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   Herdr's `done` is blue in its themes, so green is `ansi2`, a theme role as `ansi5` is for purple.
 
   The Inbox draws Awaiting your yes, Permission, Plan, Question and Blocked; a handoff that was not delivered is
-  Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text.
+  Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text. Decisions
+  does not use this table: its item chips take each category's role, with merge, question, failure and waiting menu
+  in `blocked`, a usage-limit stop in `working` and a suggested item in `accent`.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
   keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo, Decisions and Floor
-  in the Inbox are ghost controls. The outlined controls in the footer and in the Decisions, Floor and Board views
-  keep their `border` outline.
+  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it. The
+  outlined controls in the footer and in the Decisions, Floor and Board views keep their `border` outline.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its
   description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline and fill, and
@@ -227,8 +233,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   - A menu of one single-select question has each choice as a button in the footer's row. The first option is solid
     for a Codex or cardless Coordinator question. A Claude Code job menu gives precedence to "Yes, deliver", "Allow
     once" or "Approve plan" when offered. The other choices use outlined controls at least 24 by 24. Name each
-    choice "<choice> for <reference>" and put the answer box and its send control above the row. The Inbox draws a
-    plain question's choices as option tiles in the card's body instead.
+    choice "<choice> for <reference>" and, in Decisions, put the answer box and its send control above the row. The
+    Inbox draws a plain question's choices as option tiles in the card's body instead; its deliver and permission menus
+    keep the choices in the row, with the answer box under it.
     Its placeholder is "Or type your own answer", with "Other answer for <reference>" as its label above the box.
     A permission prompt the panel does not show whole offers no "Allow once". A deliver question offers "Yes, deliver"
     and the answer box only where the version its job asked about is the version of the decision card it shows; the
@@ -238,8 +245,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     about:
     <cause>" where the job could not read it, or "The decision card shown is not the version the job asked about" where
     a decision card is shown. In the Inbox that case also offers the outlined control "Read it in Decisions", which
-    opens the Decisions view, whose read gives the card. A choice sends at once; typed
-    words send as the answer.
+    opens the Decisions view, whose read gives the card. In the Inbox, a single-question menu keeps the choices and
+    that control in the row with the muted line under it, while a menu of several questions has the muted line above
+    its control alone. A choice sends at once; typed words send as the answer.
   - A menu of several questions, or of a multi-select question, draws for each question its text, its options'
     descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping row
     of Toggles (the Show me first switch's pattern, each named "<choice> for <reference>") and its own answer box with no
@@ -282,7 +290,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   a repository's digest was not read, the digest shows it as a problem line naming the repository folders: "Merges not
   read for <folders>" in place of the empty-digest line, or "Not read: <folders>" after the digest lines.
 - Motion is the merge sheet's slide, as on the Floor.
-- No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. Monospace sets only the Inbox's anchors, its permission well and its section counts.
+- No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. Monospace sets only the Inbox's anchors,
+  its permission well, its section counts and a Handled row's reference.
 
 ### States
 
@@ -294,7 +303,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | An ask the owner answered | It leaves Needs you, the header count and Herdr's agent order, and shows in Handled with its receipt and, where allowed, Undo; a session that is working again shows as a Running row |
 | An undelivered handoff the owner dismissed | A Handled row with Undo, which returns it to Needs you |
 | No Handled item | No Handled section |
-| A deliver menu whose asked version is not the saved card's | Each choice but "Yes, deliver", or no answer control where the menu has several questions, under the muted line "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>", and the control "Read it in Decisions" |
+| A deliver menu whose asked version is not the saved card's | A single-question menu: each choice but "Yes, deliver" and the control "Read it in Decisions" in the row, with the muted line under the row. A menu of several questions: no choice, the control "Read it in Decisions" alone, with the muted line above it. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
 | Waiting menus that could not be read | "Waiting menus unread: <cause>" as a problem line (its label leads it), first, with the sessions still shown |
 | A saved queue it cannot read | "Queue cache unreadable: <cause>" as a problem line, with the sessions still shown |
 | Sessions Herdr reports that the panel cannot read | "Herdr reported <n> sessions this panel cannot read" as a problem line |
