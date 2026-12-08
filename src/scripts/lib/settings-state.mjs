@@ -138,6 +138,7 @@ function effectiveSettings(header) {
     crossFamilyReview: header.crossFamilyReview,
     coordinator: header.coordinator,
     externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
+    jobHistory: header.jobHistory,
   };
 }
 
