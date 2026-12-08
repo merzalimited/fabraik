@@ -1982,6 +1982,8 @@ test('new behaviour: herdr-check on Windows reports restart unavailable naming t
     ['string value broken over two lines', (file, { name, data }) => exportTo(file, exportFile('"Other"="line1', '[note]"', exportString(name, data))), literal('"Other"="line1')],
     ['hex(2) value continued by a line that is not hex bytes', (file, { name, data }) => exportTo(file, exportFile('"Long"=hex(2):61,00,\\', '  not,hex', exportString(name, data))), literal('not,hex')],
     ['hex value ending in a backslash as the last line of the file', (file) => exportTo(file, endingWith('"Tail"=hex:61,00,\\')), literal('"Tail"=hex:61,00,\\')],
+    ['dword with 4 digits beside the own value', (file, { name, data }) => exportTo(file, exportFile(exportString(name, data), '"Other"=dword:0001')), literal('"Other"=dword:0001')],
+    ['hex byte of one digit beside the own value', (file, { name, data }) => exportTo(file, exportFile(exportString(name, data), '"Other"=hex:0,01')), literal('"Other"=hex:0,01')],
   ])) {
     const m = windows(t);
     const own = { name: valueName(m.f.repository), data: runData(shimOf(m.f.home, m.f.repository)) };
