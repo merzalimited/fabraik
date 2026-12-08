@@ -27,10 +27,12 @@ import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ghArgvPrefix } from './gh-exec.mjs';
-import { awaitRequiredSet, parseRequiredReports, requiredCheckArgs } from './merge-evidence.mjs';
+import { deliveryOriginSlug } from './home-project.mjs';
+import { awaitRequiredSet, originRepository, parseRequiredReports, readOrigin, requiredCheckArgs } from './merge-evidence.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, readManagedRecord, readManagedRecordSnapshot } from './pre-approved-run.mjs';
 
 export const WATCH_INTERVAL_MS = 30_000;
+export const CHECKS_LIMIT_MS = 45 * 60_000;
 export const queueNodeId = (id) => typeof id === 'string' && /^[A-Za-z0-9_+/=-]+$/.test(id);
 
 // The pull request states and GitHub's MergeStateStatus values.
@@ -78,6 +80,15 @@ async function supersededByNewerRun(link, ghExec) {
     throw new Error(`unreadable workflow runs: ${JSON.stringify(workflow_runs ?? null)}`);
   }
   return workflow_runs.some((run) => run.run_number > run_number && UNFINISHED_RUN_STATUSES.has(run.status));
+}
+
+// The base branch's full required set, or the reason it is unknown: a ruleset that requires checks it does not name.
+async function requiredSetOf(baseRefName, ghExec) {
+  const { classic, ruled } = await awaitRequiredSet(baseRefName, ghExec);
+  if (ruled.some((entry) => typeof entry !== 'string')) {
+    return { refusal: `a ruleset requires checks it does not name, so the full required set is unknown: ${JSON.stringify(ruled)}` };
+  }
+  return { required: new Set([...classic, ...ruled]) };
 }
 
 // One bucket per reported required check, plus `unreported` for each required name not listed yet. A
@@ -234,14 +245,8 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
       await ghExec(['pr', 'view', pr, '--json', 'baseRefName,headRefName,isCrossRepository']),
     );
     record?.('deliver', { headRefName, isCrossRepository });
-    const { classic, ruled } = await awaitRequiredSet(baseRefName, ghExec);
-    if (ruled.some((entry) => typeof entry !== 'string')) {
-      return {
-        exitCode: 1,
-        reason: `a ruleset requires checks it does not name, so the full required set is unknown: ${JSON.stringify(ruled)}`,
-      };
-    }
-    const required = new Set([...classic, ...ruled]);
+    const { required, refusal } = await requiredSetOf(baseRefName, ghExec);
+    if (refusal !== undefined) return { exitCode: 1, reason: refusal };
     const stall = createStallWatch(pr, ghExec, now);
     let woken = 'start';
     /** @type {{ anchor: number, spent: number } | undefined} */
@@ -317,6 +322,64 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
     }
   } catch (err) {
     return { exitCode: 1, reason: failureText(err) };
+  }
+}
+
+const PLAIN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// Resolves to { exitCode, reason }: 0 once every required check passed or was skipped on the open, ready pull request at
+// `head` based on the repository's default branch, confirmed again after that pass, 1 for every refusal and 74 when the
+// origin lookup or a `gh` read fails or a reply is unreadable. Every read after the origin lookup is bound to the github.com
+// repository the worktree's origin names, which any `GH_REPO` in `env` must agree with. `ghExec` is the synchronous
+// read the origin lookup needs and `ghRead` the awaited one.
+export async function watchChecks({ pr, head, gitExec, ghExec, ghRead, env, sleep }) {
+  let slug;
+  let origin;
+  try {
+    origin = readOrigin({ git: gitExec });
+    slug = deliveryOriginSlug(origin);
+  } catch (err) {
+    return { exitCode: 1, reason: failureText(err) };
+  }
+  if (!FULL_NAME.test(slug)) return { exitCode: 1, reason: `the origin names no plain repository: ${slug}` };
+  const named = env.GH_REPO?.replace(/^github\.com\//, '');
+  if (named && named.toLowerCase() !== slug.toLowerCase()) {
+    return { exitCode: 1, reason: `GH_REPO does not name the origin's repository ${slug}` };
+  }
+  const bound = (name) => ({ ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${name}` });
+  try {
+    const repo = originRepository({ git: gitExec, exec: (args) => ghExec(args, bound(slug)), origin });
+    if (repo.nameWithOwner.toLowerCase() !== slug.toLowerCase()) {
+      return { exitCode: 1, reason: `the origin ${slug} does not match the repository GitHub reports, ${repo.nameWithOwner}` };
+    }
+    const read = (args) => ghRead(args, bound(repo.nameWithOwner));
+    const base = repo.defaultBranch;
+    if (!PLAIN_BRANCH.test(base)) return { exitCode: 1, reason: `the default branch ${JSON.stringify(base)} is not one plain branch name` };
+    const { required, refusal } = await requiredSetOf(base, read);
+    if (refusal !== undefined) return { exitCode: 1, reason: refusal };
+    // The reason the pull request can no longer be delivered, or undefined while it is open, ready and based on the default branch.
+    const refusedIdentity = async () => {
+      const { state, isDraft, headRefOid, baseRefName } = JSON.parse(await read(['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,baseRefName']));
+      if (!PR_STATES.has(state) || typeof isDraft !== 'boolean' || !/^[0-9a-f]{40}$/.test(headRefOid) || typeof baseRefName !== 'string' || baseRefName === '') {
+        throw new Error(`unreadable pull request identity: ${JSON.stringify({ state, isDraft, headRefOid, baseRefName })}`);
+      }
+      if (state !== 'OPEN' || headRefOid !== head) return `the pull request is no longer open at ${head}: ${state} at ${headRefOid}`;
+      if (isDraft) return 'the pull request was returned to draft';
+      if (baseRefName !== base) return `the pull request base ${baseRefName} is not the default branch ${base}`;
+      return undefined;
+    };
+    for (;;) {
+      const refused = await refusedIdentity();
+      if (refused !== undefined) return { exitCode: 1, reason: refused };
+      const buckets = await readRequiredBuckets(pr, required, read);
+      if (buckets.every((bucket) => bucket === 'pass' || bucket === 'skipping')) {
+        const refusedFinal = await refusedIdentity();
+        return refusedFinal === undefined ? { exitCode: 0, reason: `required checks passed on ${head}` } : { exitCode: 1, reason: refusedFinal };
+      }
+      await sleep(WATCH_INTERVAL_MS);
+    }
+  } catch (err) {
+    return { exitCode: 74, reason: failureText(err) };
   }
 }
 
