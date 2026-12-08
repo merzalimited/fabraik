@@ -5,7 +5,8 @@ description: "Check an installed repository to see what needs attention: blank s
 # Check an install
 
 Check an installed repository to see what needs attention: blank starter pages, changed shared files, newer releases
-and the size of `AGENTS.md`. Check writes nothing.
+and the size of `AGENTS.md`. Check writes nothing. A repository set up as a [Home](INSTALL-INIT-REFERENCE.md#set-up-a-home)
+holds no installed workflow; [Check a Home](#check-a-home) covers it.
 
 ```text title="Usage"
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" check [--target "{{TARGET}}"] [--from "{{TAG}}"]
@@ -19,8 +20,9 @@ repository's root. `{{TAG}}` is the originally installed release, needed only wh
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" check --target "{{TARGET}}"
 ```
 
-Check reports four categories, each as healthy, a finding or unavailable, and exits with one of the codes in
-[Read the report](#read-the-report).
+For an installed workflow, check reports four categories, each as healthy, a finding or unavailable, and exits with
+one of the codes in [Read the report](#read-the-report). A Fabraik Home, which holds a lock and no installed workflow,
+is checked as [Check a Home](#check-a-home) says.
 
 ## Run the check
 
@@ -53,7 +55,7 @@ writes. Identify the original release before proceeding.
 
 ## Read the report
 
-Once check validates the target root, the report covers all four categories independently. A healthy category says
+Once check validates the target root of an installed workflow, the report covers all four categories independently. A healthy category says
 that no action is needed. A finding names the evidence and remedy. An unavailable category names the missing
 observation. The report goes to standard output, and only a usage error goes to standard error.
 
@@ -64,12 +66,37 @@ observation. The report goes to standard output, and only a usage error goes to 
 | `lag` | Eligible immutable published releases after the installed release, ordered by publication time then release identifier, including prereleases; check names the installed tag and the newest tag, printed after `latest` | Review the newer releases' decisions and choose an update tag. This is a publication count, not version arithmetic. Failed, malformed or incomplete reads, or an absent installed release, mean unavailable rather than zero; repair read access or the baseline and retry |
 | `manual` | Root `AGENTS.md` bytes and shared-region bytes; actionable findings begin at 29492 root bytes (`near`) and intensify at 32768 or above (`at or above`). Both yield exit 1 when all categories are available | Shorten the root manual and link supporting documents. Check compares against Codex's default **combined** allowance of 32768 bytes; it proves neither the configured allowance nor the size of all loaded project instructions |
 
-| Check exit | Meaning |
+| Check exit for an installed workflow | Meaning |
 |---|---|
 | 0 | Check observes all four categories as healthy; lag may be a valid zero |
 | 1 | Actionable findings, with every category available |
 | 2 | Invalid command arguments |
 | 4 | At least one category is unavailable, even if other categories also have findings |
+
+## Check a Home
+
+A repository that holds a lock, `fabraik-lock.json` in its `.agents` folder, is a Home, set up by
+[`init --home`](INSTALL-INIT-REFERENCE.md#set-up-a-home). It holds no vendor tree, so check judges only its lock and
+its cache, each against the release the lock names, which check proves as it does for an installed workflow. It makes no
+GitHub writes. `--from` is a usage error here, exit 2: the lock names the release.
+
+A target that holds both a lock and `.agents/factory-manifest.json` exits 1 with
+`check refused: target holds both a Home lock and an installed manifest; keep only one of them`.
+
+| Line | Exit |
+|---|---|
+| `lock: healthy; <tag> <digest>, attested commit <commit>` | 0 if the cache is also healthy |
+| `lock: refused (<cause>); restore .agents/fabraik-lock.json from Git history`, then `cache: not judged, because the lock was refused` | 1 |
+| `lock: unavailable (<cause>); sign in to gh and restore read access, then check again`, then `cache: not judged, because the release could not be verified` | 4 |
+| `cache: healthy; <folder> verified, <n> files read-only` | 0 if the lock is also healthy |
+| `cache: <path> <cause>; remove the folder after making it writable, then run fabraik init --home <tag>`, one line for each difference | 1 |
+| `cache: absent at <folder>; run fabraik init --home <tag> to rebuild it` | 1 |
+| `cache: unavailable (<cause>); put the cache location right and check again`, where the platform gives no cache location | 4 |
+
+The cache is judged against the attested release, so a changed file, an extra or missing entry or a writable file or
+folder is a finding. Changed content is listed before a mode difference, which only catches accidents. A link at
+`fabraik` or `fabraik/releases` in the cache base is refused with the same remedy. Windows folders cannot be made
+read-only and Windows keeps no executable bit, so neither is judged there.
 
 ## Next steps
 
