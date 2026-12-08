@@ -29,7 +29,8 @@ test('ANTI-REGRESSION: the Home release proof workflow stays read-only, pinned, 
   assert.deepEqual(Object.keys(job).sort(), ['if', 'runs-on', 'steps', 'strategy', 'timeout-minutes']);
   assert.equal(job['runs-on'], '${{ matrix.os }}');
   assert.equal(job.if, PROOF_IF);
-  assert.deepEqual(job.strategy.matrix.os, ['ubuntu-latest', 'macos-latest', 'windows-latest']);
+  // The whole strategy, so no `include` adds a runner the operating-system axis does not name.
+  assert.deepEqual(job.strategy, { 'fail-fast': false, matrix: { os: ['ubuntu-latest', 'macos-latest', 'windows-latest'] } });
   assert.doesNotMatch(raw, /\b(secrets|vars)\s*[.[]/);
   const uses = job.steps.filter((/** @type {Yaml} */ step) => step.uses !== undefined);
   assert.ok(uses.length > 0, 'the job must use pinned actions');
