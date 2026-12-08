@@ -11883,6 +11883,8 @@ const unavailableHome = [
     { cwd: '/proc/x1/fdinfo' }],
   ["ANTI-REGRESSION: coordinator home: a /proc fdinfo path with a suffix is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno",
     { cwd: '/proc/4194305/fdinfo/x' }],
+  ["ANTI-REGRESSION: coordinator home: a /proc fdinfo path under another folder is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno",
+    { cwd: '/tmp/job-mount/proc/4194305/fdinfo' }],
   ["ANTI-REGRESSION: coordinator home: a non-dumpable child whose parent works outside the job's worktree leaves the home unavailable",
     { cwdError: 'EACCES', toolOutside: true }],
   ["ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable",
@@ -11901,8 +11903,8 @@ for (const [name, child] of unavailableHome) {
   });
 }
 
-// new behaviour: a sandboxed member's walk must reach the job's terminal, so one whose parent has left the group refuses.
-test("ANTI-REGRESSION: coordinator home: a sandboxed member whose parent has left the job's group leaves the home unavailable", async (t) => {
+// new behaviour: a sandboxed member's walk must reach the job's terminal, so one whose parent is outside the observed tree refuses.
+test("ANTI-REGRESSION: coordinator home: a sandboxed member whose parent is outside the terminal's observed tree leaves the home unavailable", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { code, line, tip } = await settledJobFollow(t, { home: true, child: { grandchild: { cwdError: 'EACCES', ppid: '1' } } });
   assert.deepStrictEqual({ code, tip, line }, { code: 1, tip: 'local',
@@ -11959,7 +11961,8 @@ test('ANTI-REGRESSION: a job terminal whose working folder becomes unreadable be
     line: 'Root update unavailable: terminal worktree activity could not be verified (stage: working directories; terminal: t5; pid: 4100; errno: EACCES).' });
 });
 
-// new behaviour: a sandbox form that vanishes or changes between the two samples names the second sample's errno first.
+// new behaviour: a sandbox form that vanishes or changes between the two samples names the second sample's errno, or the
+// first sample's when the second has none.
 /** @type {[string, SettledChild, string][]} */
 const sampleTransitions = [
   ['ANTI-REGRESSION: a sandboxed child whose working folder becomes readable between samples names its terminal, PID, stage and errno',

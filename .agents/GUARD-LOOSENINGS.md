@@ -555,8 +555,11 @@ terminal that is no settling job, leaves the root untouched. Process identity ch
 `ANTI-REGRESSION: coordinator home: a non-dumpable child whose parent works outside the job's worktree leaves the home unavailable`,
 `ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable`,
 `ANTI-REGRESSION: coordinator home: a /proc folder that is not Chromium's sandbox form stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: coordinator home: a /proc fdinfo path with a suffix is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: coordinator home: a /proc fdinfo path under another folder is not Chromium's sandbox form and stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: a job terminal whose working folder becomes unreadable between samples is refused at working directories, never as a sandbox form`,
 `ANTI-REGRESSION: coordinator home: an enrolled-project job's child whose working folder fails with another error code stays unavailable with its terminal, PID, stage and errno`,
-`ANTI-REGRESSION: coordinator home: a sandboxed member whose parent has left the job's group leaves the home unavailable`,
+`ANTI-REGRESSION: coordinator home: a sandboxed member whose parent is outside the terminal's observed tree leaves the home unavailable`,
 `ANTI-REGRESSION: coordinator home: a Chromium renderer under a sandboxed zygote whose parent works outside the job's worktree leaves the home unavailable`,
 `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium sandbox child`,
 `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a non-dumpable child` and
