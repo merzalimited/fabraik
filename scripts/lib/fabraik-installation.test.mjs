@@ -2290,7 +2290,9 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
 
   const retargeted = '.agents/skills/shared-files/SKILL.md#guard-and-capability-activation';
   linked.put('AGENTS.md', manual(REGION, retargeted));
+  linked.put(SETTINGS_PATH, JSON.stringify({ ...options.settings, workflowGuides: true }));
   commitFixture(linked.target);
+  linked.put(SETTINGS_PATH, JSON.stringify(options.settings));
   const lines = [];
   assert.equal(await runUpdate({ target: linked.target, tag: NEXT_TAG, exec: fixtureExec(linkedReplies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.equal(lstatSync(join(linked.target, guide), { throwIfNoEntry: false }), undefined);
