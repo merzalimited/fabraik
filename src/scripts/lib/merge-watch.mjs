@@ -4,7 +4,7 @@
 // `gh pr checks --required` lists a check only once GitHub has created its run, so the full
 // required set is read first, from the base branch's classic protection and every page of its
 // rules; a required name the checks have not listed yet counts as `unreported`. So does a failed
-// required check while a newer run of the same workflow on the same head commit has not finished,
+// required check, and in the required-check wait a cancelled one too, while a newer run of the same workflow on the same head commit has not finished,
 // because that run will report the check again. The first `gh`
 // failure stops the watch with no retry and no further read, and so does a successful reply it cannot read: a
 // required-check list that is not a list of names, a pull request state or merge state it does not know,
@@ -91,23 +91,30 @@ async function requiredSetOf(baseRefName, ghExec) {
   return { required: new Set([...classic, ...ruled]) };
 }
 
-// One bucket per reported required check, plus `unreported` for each required name not listed yet. A
-// failed check superseded by a newer unfinished run of its workflow counts as `unreported` too.
-async function readRequiredBuckets(pr, required, ghExec) {
+const FAILED_ONLY = new Set(['fail']);
+const FAILED_OR_CANCELLED = new Set(['fail', 'cancel']);
+
+// One bucket per reported required check, plus `unreported` for each required name not listed yet, with the names
+// GitHub listed. A check in `rerun`, failed by default, superseded by a newer unfinished run of its workflow counts as
+// `unreported` too.
+async function readRequiredBuckets(pr, required, ghExec, rerun = FAILED_ONLY) {
   let output;
   try {
     output = await ghExec(requiredCheckArgs(pr));
   } catch (err) {
     if (!failureText(err).includes(NOTHING_REPORTED)) throw err;
-    return required.size === 0 ? [] : ['unreported'];
+    return { buckets: required.size === 0 ? [] : ['unreported'], reported: new Map() };
   }
   const { checks, unreported } = parseRequiredReports(output, required);
   // One read at a time, in the checks' order.
   const buckets = [];
+  const reported = new Map();
   for (const check of checks) {
-    buckets.push(check.bucket === 'fail' && await supersededByNewerRun(check.link, ghExec) ? 'unreported' : check.bucket);
+    const bucket = rerun.has(check.bucket) && await supersededByNewerRun(check.link, ghExec) ? 'unreported' : check.bucket;
+    buckets.push(bucket);
+    reported.set(check.name, bucket);
   }
-  return [...unreported.map(() => 'unreported'), ...buckets];
+  return { buckets: [...unreported.map(() => 'unreported'), ...buckets], reported };
 }
 
 // A run or job time as milliseconds; NaN unless GitHub sent a parseable string.
@@ -273,7 +280,7 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
         return { exitCode: 0, reason: 'merged' };
       }
       if (state === 'CLOSED') return { exitCode: 1, reason: 'closed without merging' };
-      const buckets = await readRequiredBuckets(pr, required, ghExec);
+      const { buckets } = await readRequiredBuckets(pr, required, ghExec);
       const view = `${state} ${mergeStateStatus}`;
       if (buckets.includes('fail')) return { exitCode: 1, reason: `a required check failed: ${buckets.join(' ')}` };
       if (mergeStateStatus === 'DIRTY' || mergeStateStatus === 'BEHIND') {
@@ -326,13 +333,14 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
 }
 
 const PLAIN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const REPORT_LIMIT_MS = 10 * 60_000;
 
 // Resolves to { exitCode, reason }: 0 once every required check passed or was skipped on the open, ready pull request at
 // `head` based on the repository's default branch, confirmed again after that pass, 1 for every refusal and 74 when the
 // origin lookup or a `gh` read fails or a reply is unreadable. Every read after the origin lookup is bound to the github.com
 // repository the worktree's origin names, which any `GH_REPO` in `env` must agree with. `ghExec` is the synchronous
 // read the origin lookup needs and `ghRead` the awaited one.
-export async function watchChecks({ pr, head, gitExec, ghExec, ghRead, env, sleep }) {
+export async function watchChecks({ pr, head, ready, gitExec, ghExec, ghRead, env, now, sleep }) {
   let slug;
   let origin;
   try {
@@ -368,13 +376,20 @@ export async function watchChecks({ pr, head, gitExec, ghExec, ghRead, env, slee
       if (baseRefName !== base) return `the pull request base ${baseRefName} is not the default branch ${base}`;
       return undefined;
     };
+    const stall = createStallWatch(pr, read, now);
     for (;;) {
       const refused = await refusedIdentity();
       if (refused !== undefined) return { exitCode: 1, reason: refused };
-      const buckets = await readRequiredBuckets(pr, required, read);
+      const { buckets, reported } = await readRequiredBuckets(pr, required, read, FAILED_OR_CANCELLED);
+      if (buckets.includes('fail') || buckets.includes('cancel')) return { exitCode: 1, reason: `a required check failed: ${buckets.join(' ')}` };
       if (buckets.every((bucket) => bucket === 'pass' || bucket === 'skipping')) {
         const refusedFinal = await refusedIdentity();
         return refusedFinal === undefined ? { exitCode: 0, reason: `required checks passed on ${head}` } : { exitCode: 1, reason: refusedFinal };
+      }
+      const stalled = await stall.check(head, buckets);
+      if (stalled !== undefined) return { exitCode: 1, reason: stalled };
+      if (reported.size === 0 && now() >= ready + REPORT_LIMIT_MS) {
+        return { exitCode: 1, reason: `no required check has reported for ${head} within 10 minutes of Ready` };
       }
       await sleep(WATCH_INTERVAL_MS);
     }
