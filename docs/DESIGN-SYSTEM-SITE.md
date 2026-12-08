@@ -63,8 +63,8 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
     background is set on the menus only, so the phone "On this page" button keeps the generator's look.
 - A colour swatch, shown only on the site, precedes each inline-code hex colour (`#rgb` or `#rrggbb`): a `1em` circle
   (`50%` radius), inline-block and `middle`-aligned, with a 1px `border` in `muted` and `space-1` after it. It is filled
-  with the value as written in both modes and is decorative (`aria-hidden`); the written value is its label. GitHub
-  shows the value as code.
+  with the value as written in both modes and is decorative (`aria-hidden`); the written value is its label. The swatch
+  and its value sit in one span that does not wrap, so a line never breaks between them. GitHub shows the value as code.
 - Paragraphs, lists and block quotes placed directly in a document's text are at most `prose-width` wide. Tables, code
   blocks and diagrams keep the full column.
 - The type scale holds at every width. Body text is `font-text` at the browser's 16px with the body line height.

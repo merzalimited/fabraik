@@ -1203,7 +1203,7 @@
     },
     {
       "path": "docs-site/docusaurus.config.mjs",
-      "sha256": "3c957a35aab30fb479cf1d6e5930c0a0d704ecdc75db750d238542689ac38259"
+      "sha256": "4c2f8a97085a980ae711302a7787356390947bfb9d568250a0a97287293c2cd9"
     },
     {
       "path": "docs-site/open.mjs",
@@ -1263,7 +1263,7 @@
     },
     {
       "path": "docs-site/src/css/custom.css",
-      "sha256": "5960fdea20c960dee9c670f99334cce50ff5e66164e244f4131ec0bda73ac74f"
+      "sha256": "a2ee275b82708e0d03d0f0e3898c703397624a684a0c676a3194583e428da8b9"
     },
     {
       "path": "docs-site/src/theme/DocItem/Content/index.js",

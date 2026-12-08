@@ -73,8 +73,9 @@ function refuseLoaderMarks() {
   return (tree, file) => visit(tree, file);
 }
 
-// Puts a decorative swatch before each inline-code hex colour, filled with the value as written. The empty text node
-// carries its element through `data`, which survives both Markdown and MDX pages; GitHub shows the value as code.
+// Puts a decorative swatch before each inline-code hex colour, filled with the value as written, and wraps the pair in
+// one span so a line never breaks between them. The empty text node carries its element through `data`, which survives
+// both Markdown and MDX pages; GitHub shows the value as code.
 function colorSwatches() {
   const hexColour = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
   const visit = (node) => {
@@ -87,7 +88,7 @@ function colorSwatches() {
         value: '',
         data: { hName: 'span', hProperties: { className: ['color-swatch'], ariaHidden: 'true', style: `background-color: ${child.value}` } },
       };
-      return [swatch, child];
+      return [{ type: 'colorValue', data: { hName: 'span', hProperties: { className: ['color-value'] } }, children: [swatch, child] }];
     });
   };
   return (tree) => visit(tree);

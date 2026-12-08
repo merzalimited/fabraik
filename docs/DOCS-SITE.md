@@ -293,9 +293,11 @@ and the include and exclude lists. The include list is the profile's documents. 
 requires the rendered set to include the pull request template from `.github/`,
 because rendered documents link it. The build fails on a broken Markdown link. The template carries no front matter,
 since GitHub pastes it into every pull request body. So the front matter function gives that page its title, and the
-case asserts it. The swatch case runs the configured remark plugin over a parsed fixture and asserts a swatch before each hex colour in inline code and none elsewhere. It also asserts the Mermaid theme, the brand static directory and the front matter function. It
+case asserts it. It also asserts the Mermaid theme, the brand static directory and the front matter function. It
 requires each icon and logo path to name a file in the brand folder the profile names, `docs/brand/`. It also requires the Reference menu, the search item,
-and the Pagefind script and stylesheet. Four cases cover front matter and link targets. The first gives the front matter
+and the Pagefind script and stylesheet. The swatch case runs the configured remark plugin over a parsed fixture and
+asserts each hex colour in inline code is wrapped with a swatch before it, and that the stylesheet keeps the pair on one
+line. Four cases cover front matter and link targets. The first gives the front matter
 function hostile keys and requires only a string title and description to survive. The second gives it front matter in
 `javascript`, `js`, `toml` and other non-YAML languages, with case, spacing, CRLF and a byte order mark varied. It
 requires the function to refuse each one, naming the file, before it calls the default parser. Plain, `yaml` and `yml`
