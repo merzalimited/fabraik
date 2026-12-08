@@ -365,7 +365,25 @@ function notificationsStep(manager, managerFailure, account) {
 
 // The Run command that reopens the coordinator at logon: `node` runs `fabraik` for the repository at `root`.
 export const restartCommand = ({ node, fabraik, root, login }) => `"${node}" "${fabraik}" herdr-login --target "${root}" --login ${login}`;
-const runValueName = (root) => `Fabraik coordinator ${win32.basename(root)} ${createHash('sha256').update(root).digest('hex').slice(0, 8)}`;
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const runValueName = (root) => `Fabraik coordinator ${win32.basename(root)} ${sha256(root).slice(0, 8)}`;
+
+// The logon shim setup writes for the repository at `root`, the file recording its hash, its bytes (cmd reads `%` in a
+// batch file, so each is doubled) and the Run data, which names only the shim.
+function logonShim({ root, home, machine, login }) {
+  const shim = join(panelPaths(home).state, `logon-${sha256(root).slice(0, 8)}.cmd`);
+  return { shim, record: `${shim}.sha256`, bytes: `@${restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login }).replaceAll('%', '%%')}\r\n`, data: `"${shim}"` };
+}
+
+// The text of `path`, null where it is absent; throws where it cannot be read.
+function readIfPresent(path) {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 const regExe = (env) => win32.join(env.SystemRoot, 'System32', 'reg.exe');
 
@@ -407,10 +425,22 @@ function restartStep({ root, machine, env }) {
     const read = machine.run('gh', ['api', 'user', '--jq', '.login'], { env });
     const login = read.stdout?.trim() ?? '';
     if (read.status !== 0 || !isGitHubLogin(login)) return unavailable('restart', 'gh gave no GitHub login', 'run gh auth login, then rerun herdr-check');
-    const expected = restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login });
+    const { shim, record, bytes, data: expected } = logonShim({ root, home: herdrHome(env, machine.account), machine, login });
     const data = runValueData(machine, env, name);
     if (data === null) return notDone('restart', `no Run value ${name}`, FIX_SETUP);
     if (data !== expected) return notDone('restart', `the Run value ${name} runs ${data}, not ${expected}`, FIX_SETUP);
+    let written;
+    let recorded;
+    try {
+      written = readIfPresent(shim);
+      recorded = written === null ? null : readIfPresent(record);
+    } catch (error) {
+      return unavailable('restart', messageOf(error), FIX_PANEL);
+    }
+    if (written === null) return notDone('restart', `no logon shim at ${quote(shim)}`, FIX_SETUP);
+    if (recorded === null) return notDone('restart', `no recorded hash at ${quote(record)}`, FIX_SETUP);
+    if (recorded.trim() !== sha256(written)) return notDone('restart', `the logon shim ${quote(shim)} no longer matches the hash ${quote(record)} records`, FIX_SETUP);
+    if (written !== bytes) return notDone('restart', `the logon shim ${quote(shim)} differs from the shim herdr-setup writes`, FIX_SETUP);
     const remaining = projects ? coordinatedRunValues(projects, root, machine, env) : [];
     return remaining.length === 0 ? done('restart') : notDone('restart', `coordinated projects keep their own Run values ${remaining.join(', ')}`, FIX_SETUP);
   } catch (error) {
@@ -520,14 +550,14 @@ export async function runHerdrCheck({ target, env, machine = productionMachine, 
   return steps.some((step) => step.state === 'not done') ? 1 : 0;
 }
 
-// The Run value setup writes on Windows, and the data it holds now (null where absent); throws a refusal where the
-// command is too long for Windows or reg.exe does not answer.
-function restartValue({ root, env, machine, login }) {
+// The Run value setup writes on Windows with its logon shim, and the data the value holds now (null where absent);
+// throws a refusal where the data is too long for Windows or reg.exe does not answer.
+function restartValue({ root, home, env, machine, login }) {
   const name = runValueName(root);
-  const command = restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login });
-  if (command.length > RUN_COMMAND_MAX) throw refusal(`the Run command is ${command.length} characters, over the ${RUN_COMMAND_MAX} Windows allows`, 'move the distribution or the repository to a shorter path, then rerun herdr-setup');
+  const shim = logonShim({ root, home, machine, login });
+  if (shim.data.length > RUN_COMMAND_MAX) throw refusal(`the Run command is ${shim.data.length} characters, over the ${RUN_COMMAND_MAX} Windows allows`, 'move the Herdr home to a shorter path, then rerun herdr-setup');
   try {
-    return { name, command, current: runValueData(machine, env, name) };
+    return { name, ...shim, current: runValueData(machine, env, name) };
   } catch (error) {
     throw refusal(`reg.exe at ${regExe(env)} did not answer: ${messageOf(error)}`, FIX_RETRY);
   }
@@ -544,7 +574,8 @@ function preflight({ root, env, machine }) {
   const read = machine.run('gh', ['api', 'user', '--jq', '.login'], { env });
   const login = read.stdout?.trim() ?? '';
   if (read.status !== 0 || !isGitHubLogin(login)) throw refusal('gh gave no GitHub login', 'run gh auth login, then rerun herdr-setup');
-  const restart = windows ? restartValue({ root, env, machine, login }) : null;
+  const home = herdrHome(env, account);
+  const restart = windows ? restartValue({ root, home, env, machine, login }) : null;
   const projects = homeProjects(root);
   const startup = windows || projects === null ? null : homeStartup({ projects, root, env, machine, runEnvironment });
   let retiring = [];
@@ -556,7 +587,6 @@ function preflight({ root, env, machine }) {
     }
   }
 
-  const home = herdrHome(env, account);
   const { panel, record } = panelPaths(home);
   /** @type {{ previous: string[] } | { canonical: string, expectedReceipt: ReturnType<typeof validateReceipt> } | null} */
   let panelChange = null;
@@ -794,10 +824,33 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   }
   if (opened.status !== 0 && opened.status !== 5) return rollBack('opening the coordinator', openFailure(opened));
 
-  // The Run value is written once the coordinator is open, and only where it does not already hold the command.
-  const writesRunValue = restart !== null && restart.current !== restart.command;
+  // The shim, its hash record and then the Run value are written once the coordinator is open, each only where it
+  // does not already hold its bytes.
+  let shimChanged = false;
+  if (restart) {
+    try {
+      mkdirSync(dirname(restart.shim), { recursive: true });
+      for (const [path, bytes] of [[restart.shim, restart.bytes], [restart.record, `${sha256(restart.bytes)}\n`]]) {
+        /** @type {string | null} */
+        let current = null;
+        try {
+          current = readIfPresent(path);
+        } catch {
+          // An unreadable file is written over, or its write names the cause.
+        }
+        if (current !== bytes) {
+          writeFileSync(path, bytes);
+          shimChanged = true;
+        }
+      }
+    } catch (error) {
+      log(`herdr-setup: incomplete (writing the logon shim failed: ${messageOf(error)}); the panel entry and the coordinator's tab are left in place; correct the cause, then rerun herdr-setup`);
+      return 4;
+    }
+  }
+  const writesRunValue = restart !== null && restart.current !== restart.data;
   if (writesRunValue) {
-    const added = machine.run(regExe(env), ['add', RUN_KEY, '/v', restart.name, '/t', 'REG_SZ', '/d', restart.command, '/f'], { env });
+    const added = machine.run(regExe(env), ['add', RUN_KEY, '/v', restart.name, '/t', 'REG_SZ', '/d', restart.data, '/f'], { env });
     if (added.status !== 0) {
       log(`herdr-setup: incomplete (writing the Run value failed: ${added.stderr?.trim() || added.error?.message || `reg add exited ${added.status}`}); the panel entry and the coordinator's tab are left in place; ${FIX_RETRY}`);
       return 4;
@@ -835,7 +888,7 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     log(`herdr-setup: incomplete (the final check reports ${failing.map((report) => `${report.step} ${report.state}`).join(', ')}); the panel entry and the coordinator's tab are left in place; correct each step the check reports, then rerun herdr-check`);
     return 4;
   }
-  if (undo.length === 0 && opened.status === 5 && !writesRunValue && !startupChanged && retiring.length === 0) {
+  if (undo.length === 0 && opened.status === 5 && !shimChanged && !writesRunValue && !startupChanged && retiring.length === 0) {
     log(`herdr-setup: already set up for ${quote(root)}; nothing changed`);
     return 3;
   }
