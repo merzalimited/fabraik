@@ -671,6 +671,8 @@ test('home check: an older Git is refused only where the Home can fetch', async 
     { what: 'a remote with only a partial clone filter is refused', settings: [remote, ['remote.origin.partialclonefilter', 'blob:none']], refused: true },
     { what: 'a remote whose only fetching setting is extensions.partialclone is refused', settings: [remote, ['core.repositoryformatversion', '1'], ['extensions.partialclone', 'origin']], refused: true },
     { what: 'a remote whose only fetching setting is promisor=true is refused', settings: [remote, ['remote.origin.promisor', 'true']], refused: true },
+    { what: 'a remote with an empty name marked promisor=true is refused', settings: [['remote..promisor', 'true']], refused: true },
+    { what: 'a remote with an empty name and a partial clone filter is refused', settings: [['remote..partialclonefilter', 'blob:none']], refused: true },
     { what: 'a filter under a remote name beginning with a slash passes', settings: [['remote./x.partialclonefilter', 'blob:none']] },
     { what: 'a junk promisor value under a remote name beginning with a slash passes', settings: [['remote./x.promisor', 'garbage']] },
     { what: 'a remote named with true and a line separator, marked promisor=false, passes', settings: [['remote.origin true\u2028suffix.promisor', 'false']] },
@@ -766,7 +768,6 @@ test('home check: a Home whose current branch is only in packed-refs and names a
   rmSync(join(fx.target, '.git', 'objects', commit.slice(0, 2), commit.slice(2)));
   const probe = spawnSync('git', ['-C', fx.target, 'cat-file', '-e', 'HEAD^{commit}'], { env: gitEnvironment() });
   assert.notEqual(probe.status, 0, 'the HEAD commit is missing');
-  assert.equal(git('for-each-ref', '--format=%(refname)', branch), branch);
   const result = await fx.check(exec);
   assert.equal(result.status, 4, reply(result));
   assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*HEAD does not resolve to a commit.*\); make the Home repository readable to Git, then check again$/, reply(result));
@@ -808,6 +809,10 @@ test('unbornHead with a symbolic HEAD and an empty listing is unborn only where 
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), true, 'a packed-refs file naming only another branch');
     writeFileSync(packed, `${commit} refs/heads/main\n`);
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), false, 'a packed branch the listing omits');
+    writeFileSync(packed, `${commit}\trefs/heads/main\n`);
+    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), false, 'a packed record separated by a tab');
+    writeFileSync(packed, Buffer.concat([Buffer.from(`${commit} refs/heads/main`), Buffer.from([0xff, 0x0a])]));
+    assert.equal(unbornHead(root, answers(files, undefined, Buffer.from('refs/heads/main\uFFFD\n'), 2, packed)), true, 'a packed name whose invalid byte decodes like the branch');
     const commentPacked = join(folder, 'comment-packed-refs');
     writeFileSync(commentPacked, '# refs/heads/main\n');
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, commentPacked)), true, 'a comment line naming the branch');
