@@ -4086,6 +4086,33 @@ test('init refuses a settings file that appears or changes while the settings aw
   }
 });
 
+// new behaviour: the oracle is the plan's sentence; the replacement lands when GitHub answers `project create`, after
+// the check before the board has passed, so only the check inside renderInstall can refuse it.
+test('init refuses a settings file that changes while the board is created, before it writes a file', async (t) => {
+  const fx = fixture(t);
+  const moved = replacementSettings();
+  const before = treeDigest(fx.target);
+  const replies = creationReplies(BOARD.project);
+  const calls = [];
+  const lines = [];
+  const exec = (args) => {
+    calls.push(args);
+    const reply = replies[calls.length - 1];
+    if (reply === undefined) throw new Error(`unexpected exec call: ${args.join(' ')}`);
+    if (args[0] === 'project' && args[1] === 'create') write(fx.target, SETTINGS, moved);
+    return reply;
+  };
+  const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answersFor({ board: CREATING_BOARD }), exec, log: (line) => lines.push(line), env: fx.env, ask: async () => 'yes' });
+  assert.equal(creations(calls).length, 1, 'the board was created before the settings moved');
+  assert.equal(code, 4, lines.join('\n'));
+  assert.equal(lines.at(-2), MOVED_SENTENCE);
+  assert.equal(lines.at(-1), boardLeft(BOARD.project));
+  assert.equal(read(fx.target, SETTINGS), moved);
+  // Only the replacement and the folder holding it differ from the target before the run.
+  const without = (digest) => Object.fromEntries(Object.entries(digest).filter(([path]) => path !== SETTINGS && path !== '.agents/'));
+  assert.deepEqual(without(treeDigest(fx.target)), without(before));
+});
+
 // new behaviour: the oracle is the plan's sentence, the bytes the replacement left and the target before the run.
 test('install refuses a settings file replaced after its install was planned or published, and a rollback keeps the replacement', async (t) => {
   const THEIRS = replacementSettings();
