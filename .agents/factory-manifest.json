@@ -94,6 +94,14 @@
       "sha256": "edebc9e4fcfe102114012575eaa9600b9b5fd08c311664f389c36e7bc717740f"
     },
     {
+      "path": ".agents/skills/council/SKILL.md",
+      "sha256": "b2f1fc90cd54e638750083ca7ad7001909eb8321577529bd9b2e12632e963a8f"
+    },
+    {
+      "path": ".agents/skills/council/references/launch.md",
+      "sha256": "1b816d474c2834689bb80ad7b0d1ac765815e09db63c48b671f159559911631d"
+    },
+    {
       "path": ".agents/skills/cross-review/SKILL.md",
       "sha256": "9cb0ddfd4466ec2a2c66dc9fae7be1a1dd246467aa11289b4b2f29713cbbb0a0"
     },
@@ -720,6 +728,14 @@
     {
       "path": ".claude/skills/codebase-design/agents/openai.yaml",
       "sha256": "edebc9e4fcfe102114012575eaa9600b9b5fd08c311664f389c36e7bc717740f"
+    },
+    {
+      "path": ".claude/skills/council/SKILL.md",
+      "sha256": "b2f1fc90cd54e638750083ca7ad7001909eb8321577529bd9b2e12632e963a8f"
+    },
+    {
+      "path": ".claude/skills/council/references/launch.md",
+      "sha256": "1b816d474c2834689bb80ad7b0d1ac765815e09db63c48b671f159559911631d"
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
