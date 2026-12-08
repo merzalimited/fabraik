@@ -41,7 +41,7 @@
 // modeAdvice(paths): the one refusal for executable files whose mode a checkout that takes no mode from the disk has
 // not recorded yet.
 // runInit({ source, target, readAnswers, exec, log, env, yes, ask }): the exit code, and the one place the order of work is
-// written: the target and the copy are judged, `readAnswers` is awaited for the validated answers, the preflight runs,
+// written: the target and the copy are judged, `readAnswers` is awaited, with the settings bytes read once (`undefined` where none, `null` where no regular file), for the validated answers, the preflight runs and must have read the same bytes,
 // for a copy at a release tag that release is proven, the settings the install records are logged and confirmed (`yes`
 // is the confirmation of a run with no terminal, `ask(question)` puts the question to a terminal, and a run with neither
 // is refused with nothing written; a no exits 1 and an `ask` that rejects exits 2), the board is verified or created (other trackers have no
@@ -634,7 +634,7 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   }
   const hooksPath = judgeHooksPath(target, env, refusals);
   const state = {
-    answers, settingsBytes, manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
+    answers, settingsBytes, settingsUnread: settingsUnread !== undefined, manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
     directDocsGateHeld: !blocked.has(DIRECT_DOCS_GATE) && holdsFile(target, DIRECT_DOCS_GATE),
     directDocsHelperHeld: !blocked.has(DIRECT_DOCS_HELPER) && holdsFile(target, DIRECT_DOCS_HELPER),
   };
@@ -971,7 +971,7 @@ const CONFIRM_QUESTION = 'Write these settings and install the workflow? (yes/no
 const SETTINGS_DECLINED = 'Nothing was written to the repository and no board was created. Run again and answer the questions as you want them recorded.';
 const NO_CONFIRMATION = 'No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.';
 
-/** @param {{ source: string, target: string, readAnswers: () => Promise<any>, exec: any, log: (line: string) => unknown, env?: NodeJS.ProcessEnv, yes?: boolean, ask?: (question: string) => Promise<string> }} input any because the answers are the validated object and exec the GitHub call, both of which the callers and tests stand in for */
+/** @param {{ source: string, target: string, readAnswers: (settingsBytes?: Buffer | null) => Promise<any>, exec: any, log: (line: string) => unknown, env?: NodeJS.ProcessEnv, yes?: boolean, ask?: (question: string) => Promise<string> }} input any because the answers are the validated object and exec the GitHub call, both of which the callers and tests stand in for */
 export async function runInit({ source, target, readAnswers, exec, log, env: handed = process.env, yes = false, ask }) {
   const env = withoutRepositoryVariables(handed);
   let atRoot;
@@ -1006,8 +1006,10 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     return 1;
   }
   let answers;
+  // The settings path is read once, here: the answers are judged from these bytes, and the preflight's own read must agree.
+  const answered = settingsAt(target);
   try {
-    answers = await readAnswers();
+    answers = await readAnswers(answered);
   } catch (error) {
     log(/** @type {Error} */ (error).message);
     return /** @type {InstallError} */ (error).declined === true ? 1 : 2;
@@ -1038,6 +1040,13 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     return 1;
   }
   const { refusals, state } = preflighted;
+  // Nothing at the path, its bytes, or a path that is no regular file: both reads must find the same, and a path neither
+  // read could use is left to the preflight's own refusal.
+  const preflightSaw = state.settingsUnread ? null : state.settingsBytes;
+  if (!(answered instanceof Buffer && preflightSaw instanceof Buffer ? answered.equals(preflightSaw) : answered === preflightSaw)) {
+    log(SETTINGS_MOVED_REFUSAL);
+    return 1;
+  }
   // A held settings file governs the install, so everything after this reads the answers it settled.
   answers = state.answers;
   if (state.manualBytes !== undefined) {

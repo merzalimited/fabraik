@@ -112,7 +112,7 @@ export function settingsSummary({ text, held, gemini }) {
   }
   lines.push(`- greptile: ${on(greptile)}`, `- docSweep: ${on(docSweep)}`, `- herdr: ${on(herdr)}`);
   if (herdr) {
-    lines.push(`- coordinator: ${shown(coordinator)}`);
+    lines.push(coordinator.runtime === 'codex' ? "- coordinator: runtime codex, with Codex's own model and effort" : `- coordinator: ${shown(coordinator)}`);
     if (coordinator.runtime === 'antigravity') lines.push(`  ${COORDINATOR_DISCLOSURE}`);
   }
   lines.push(`- docsSite: ${docsSite}`, `- waitForOwner: ${waitForOwner}`, `- planApproval: ${on(settings.planApproval === true)}`);

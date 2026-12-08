@@ -181,7 +181,7 @@ export const DIRECT_DOCS_DISCLOSURE = 'The direct documentation route uses a loc
 export const YES_NO = new Map([['yes', true], ['no', false]]);
 // The disclosures the terminal questions give, which the settings summary repeats under each value it shows.
 export const CROSS_FAMILY_DISCLOSURE = 'With both runtimes, a review the workflow\'s tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime\'s provider, so your Claude Code and your Codex subscriptions each receive them.';
-export const GEMINI_REVIEW_DISCLOSURE = 'A review Gemini runs sends the same materials to Google\'s Antigravity.';
+export const GEMINI_REVIEW_DISCLOSURE = 'A review Gemini runs sends the code it reads, the diff, the plan and the card with its comments to Google\'s Antigravity.';
 export const COORDINATOR_DISCLOSURE = 'antigravity runs it in Google\'s Antigravity, which then receives the coordinator\'s conversation.';
 const CROSS_FAMILY_BODY = `${CROSS_FAMILY_DISCLOSURE} Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows.`;
 const GEMINI_LINE = 'Gemini reviews only where Claude and Codex check each other\'s work, so this install records no Gemini review; Gemini stays available to run the Herdr coordinator.';

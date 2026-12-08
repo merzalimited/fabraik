@@ -38,7 +38,7 @@ import { runMove } from './lib/fabraik-move.mjs';
 import { runHerdr } from './lib/fabraik-herdr.mjs';
 import { askAtTerminal, confirmAtTerminal, parseAnswers, validateBoard } from './lib/init-answers.mjs';
 import { installedTools } from './lib/init-paths.mjs';
-import { SETTINGS_PATH, checkContained, isRecord, kindOf, readSettingsFile, readSettingsHeader, refusal } from './lib/runtimes.mjs';
+import { SETTINGS_PATH, checkContained, isRecord, kindOf, readSettingsHeader, refusal } from './lib/runtimes.mjs';
 import { MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './lib/fabraik-release.mjs';
 
@@ -85,23 +85,25 @@ function readAnswersText(path) {
   }
 }
 
-// The tools an init answers file is judged by: this machine's PATH, with the runtimes a held settings file names in place
-// of the claude and codex the PATH shows, so a file that leaves runtimes out is judged by the runtimes that govern. A
-// settings file that cannot be read leaves the PATH to judge, and init refuses that file itself.
-function answersTools(target) {
+// The tools an init answers file is judged by: this machine's PATH, with the runtimes a held settings file names, and
+// whether it names Antigravity as reviewer or coordinator, in place of what the PATH shows, so a file that leaves them out
+// is judged by what governs. `settingsBytes` are the ones runInit read once: none (undefined), a path that is no regular
+// file (null) or bytes that do not parse leave the PATH to judge, and init refuses that file itself.
+/** @param {Buffer | null | undefined} settingsBytes */
+function answersTools(settingsBytes) {
   const tools = installedTools(process.env);
+  if (!settingsBytes) return tools;
   try {
-    const text = readSettingsFile(target);
-    if (text === undefined) return tools;
-    const { runtimes } = readSettingsHeader(text, SETTINGS_PATH);
-    return { ...tools, claude: runtimes.includes('claude'), codex: runtimes.includes('codex') };
+    const { runtimes, supplementalReviewer, coordinator } = readSettingsHeader(settingsBytes.toString('utf8'), SETTINGS_PATH);
+    return { ...tools, claude: runtimes.includes('claude'), codex: runtimes.includes('codex'), gemini: supplementalReviewer?.runtime === 'antigravity' || coordinator.runtime === 'antigravity' };
   } catch {
     return tools;
   }
 }
 
-function readAnswersFile(path, target) {
-  return parseAnswers(readAnswersText(path), path, answersTools(target));
+/** @param {Buffer | null | undefined} settingsBytes */
+function readAnswersFile(path, settingsBytes) {
+  return parseAnswers(readAnswersText(path), path, answersTools(settingsBytes));
 }
 
 // The board a move-cards run is answered with: a file of one `board` object that names no tracker, because the command
@@ -203,7 +205,7 @@ if (!options || (options.command === 'init' && options.answers === undefined && 
   process.exitCode = await runInit({
     source: distribution,
     target,
-    readAnswers: answers === undefined ? () => askAtTerminal({ input: process.stdin, output: process.stdout }) : async () => readAnswersFile(answers, target),
+    readAnswers: answers === undefined ? () => askAtTerminal({ input: process.stdin, output: process.stdout }) : async (settingsBytes) => readAnswersFile(answers, settingsBytes),
     exec: ghExec,
     log: console.log,
     env: process.env,
