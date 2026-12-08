@@ -6,8 +6,7 @@
 // on stdout; 2 on a bad argument, before any file is read, the reason and usage on stderr.
 // Run: node scripts/settings.mjs machine cap=<whole number from 1|off>
 
-import { resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { treeSettings } from './lib/runtimes.mjs';
 import { leadFilePath, parseCap, writeCap } from './lib/settings-state.mjs';
 
@@ -60,6 +59,6 @@ export async function main(args, {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2));
 }

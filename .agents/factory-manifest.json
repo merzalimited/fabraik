@@ -275,7 +275,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "cf989d56052208fe6456b6d3335c441438d3e9f3694cb8cd3d45429f43838fad"
+      "sha256": "0d86897db4f548d420fa4137b0fc3b96d0a5d3d2ff04c6860ce99c0e57efc019"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -911,7 +911,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "cf989d56052208fe6456b6d3335c441438d3e9f3694cb8cd3d45429f43838fad"
+      "sha256": "0d86897db4f548d420fa4137b0fc3b96d0a5d3d2ff04c6860ce99c0e57efc019"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1781,7 +1781,7 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "6e02ff22db8e7f3ba7029f8f39b980d945bd1b786d21c4089c56b0f44cef7866"
+      "sha256": "49b7bece3b4338e10b544002c846df1696e70ab17a3a398685a79bd0fa08c15d"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
@@ -1887,7 +1887,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "98c60a86f38420c5237e0a8ff4aadab8f442e7b9a32f67c0c29e7a2be6d35ef9"
+      "sha256": "ebdc13a0754a7fb08ad9674aa12bd3274127a46e4d0b3cf08bc9a9a41e6ef5d2"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",

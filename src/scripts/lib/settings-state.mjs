@@ -6,7 +6,7 @@
 // echoed because it can hold credentials.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
@@ -27,7 +27,8 @@ export const leadFilePath = (env = process.env) => join(env.XDG_CONFIG_HOME || j
 // Why `value` is not an accepted cap, or undefined when it is: `'off'`, or a whole number from 1 to the largest exact one.
 function capProblem(value) {
   if (value === 'off') return undefined;
-  if (!Number.isInteger(value) || value < 1) return `cap must be a whole number from 1, or "off", not ${JSON.stringify(value)}`;
+  if (value === Infinity) return `cap is too large to store exactly; the largest is ${Number.MAX_SAFE_INTEGER}`;
+  if (!Number.isInteger(value) || value < 1) return `cap must be a whole number from 1, or "off", not ${typeof value === 'number' ? String(value) : JSON.stringify(value)}`;
   if (value > Number.MAX_SAFE_INTEGER) return `cap is too large to store exactly; the largest is ${Number.MAX_SAFE_INTEGER}`;
   return undefined;
 }
@@ -121,8 +122,15 @@ export function writeCap(path, value, { open = openSync, fsync = fsyncSync, rena
         if (typeof number === 'number' && context.source !== JSON.stringify(number)) rewritten.push([this, key]);
         return number;
       };
+      let bytes;
       try {
-        parsed = JSON.parse(readFileSync(file, 'utf8'), /** @type {(key: string, value: unknown) => unknown} */ (/** @type {unknown} */ (reviver)));
+        bytes = readFileSync(file);
+      } catch (error) {
+        const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+        throw new Error(`${path} cannot be read: ${code ?? message}`);
+      }
+      try {
+        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), /** @type {(key: string, value: unknown) => unknown} */ (/** @type {unknown} */ (reviver)));
       } catch {
         throw new Error(`${path} is not JSON`);
       }
@@ -143,7 +151,7 @@ export function writeCap(path, value, { open = openSync, fsync = fsyncSync, rena
     const file = open(stage, constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_WRONLY, 0o600);
     staged = true;
     try {
-      writeSync(file, text);
+      writeFileSync(file, text);
       if (keptMode !== 0o600 && process.platform !== 'win32') fchmodSync(file, keptMode);
       fsync(file);
     } finally {
