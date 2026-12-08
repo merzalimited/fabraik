@@ -672,6 +672,7 @@ test('home check: an older Git is refused only where the Home can fetch', async 
     { what: 'a remote whose only fetching setting is extensions.partialclone is refused', settings: [remote, ['core.repositoryformatversion', '1'], ['extensions.partialclone', 'origin']], refused: true },
     { what: 'a remote whose only fetching setting is promisor=true is refused', settings: [remote, ['remote.origin.promisor', 'true']], refused: true },
     { what: 'a filter under a remote name beginning with a slash passes', settings: [['remote./x.partialclonefilter', 'blob:none']] },
+    { what: 'a junk promisor value under a remote name beginning with a slash passes', settings: [['remote./x.promisor', 'garbage']] },
     { what: 'a remote named with true and a line separator, marked promisor=false, passes', settings: [['remote.origin true\u2028suffix.promisor', 'false']] },
   ];
   const fetchingKey = /^(extensions\.partialclone|remote\.[^]*\.(promisor|partialclonefilter))$/;
@@ -773,18 +774,19 @@ test('home check: a Home whose current branch is only in packed-refs and names a
 });
 
 test('unbornHead with a symbolic HEAD and an empty listing is unborn only where the check its ref format names finds no branch', () => {
-  const answers = (format, path = '.git/refs/heads/main\n', symbolic = Buffer.from('refs/heads/main\n'), exists = 2) => (args) => {
+  const folder = mkdtempSync(join(tmpdir(), 'fabraik-unborn-head-'));
+  const answers = (format, path = '.git/refs/heads/main\n', symbolic = Buffer.from('refs/heads/main\n'), exists = 2, packed = join(folder, 'no-packed-refs')) => (args) => {
     const done = (stdout, status = 0) => ({ status, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) });
     if (args[0] === 'symbolic-ref') return { status: 0, stdout: symbolic, stderr: Buffer.alloc(0) };
     if (args[0] === 'for-each-ref') return done('');
     if (args[0] === 'rev-parse' && args[1] === '--show-ref-format') return format;
     if (args[0] === 'show-ref' && args[1] === '--exists' && args[2] === 'refs/heads/main') return done('', exists);
+    if (args[0] === 'rev-parse' && args[1] === '--git-path' && args[2] === 'packed-refs') return done(`${packed}\n`);
     if (args[0] === 'rev-parse' && args[1] === '--git-path') return done(path);
     throw new Error(`unexpected git call: ${args.join(' ')}`);
   };
   const files = { status: 0, stdout: Buffer.from('files\n'), stderr: Buffer.alloc(0) };
   const echo = { status: 0, stdout: Buffer.from('--show-ref-format\n'), stderr: Buffer.alloc(0) };
-  const folder = mkdtempSync(join(tmpdir(), 'fabraik-unborn-head-'));
   try {
     const root = join(folder, 'absent');
     assert.equal(unbornHead(root, answers(files)), true, 'the injected files answer is unborn');
@@ -796,9 +798,16 @@ test('unbornHead with a symbolic HEAD and an empty listing is unborn only where 
     const reftable = { status: 0, stdout: Buffer.from('reftable\n'), stderr: Buffer.alloc(0) };
     assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 2)), true, 'reftable with the branch absent from the ref store');
     assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 0)), false, 'reftable with the branch present but unlisted');
+    assert.equal(unbornHead(root, answers(reftable, undefined, undefined, 1)), false, 'reftable with a failed existence check');
     assert.equal(unbornHead(root, answers({ status: 0, stdout: Buffer.from('unknown\n'), stderr: Buffer.alloc(0) })), false, 'an unknown word');
     assert.equal(unbornHead(root, answers({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) })), false, 'a failed read with no output');
     assert.equal(unbornHead(root, answers(files, '.git/refs/heads/main\n', Buffer.concat([Buffer.from('refs/heads/'), Buffer.from([0xff, 0x0a])]))), false, 'a branch name that is not UTF-8');
+    const commit = 'a'.repeat(40);
+    const packed = join(folder, 'packed-refs');
+    writeFileSync(packed, `# pack-refs with: peeled fully-peeled sorted\n${commit} refs/heads/other\n^${commit}\n`);
+    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), true, 'a packed-refs file naming only another branch');
+    writeFileSync(packed, `${commit} refs/heads/main\n`);
+    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), false, 'a packed branch the listing omits');
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
