@@ -732,3 +732,19 @@ test('release asset: manifest files keep their literal bytes, each under its own
   assert.deepEqual(built.bytes, expected);
   assert.equal(built.digest, 'sha256:' + hash(expected));
 });
+
+test('ANTI-REGRESSION: release asset: an object of exactly 64 MiB builds and one byte more is refused', () => {
+  const LIMIT = 64 * 1024 * 1024;
+  /** The minimal release whose AGENTS.md is this many bytes, the region and its fingerprint staying MANIFEST's. @param {number} size */
+  const withAgentsOfSize = (size) => {
+    const shared = `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n`;
+    return commitEntries(synthetic, [
+      { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(MANIFEST, null, 2)}\n` },
+      { path: 'AGENTS.md', mode: '100644', bytes: Buffer.concat([Buffer.from(shared), Buffer.alloc(size - shared.length, '#')]) },
+      { path: '.githooks/fixture', mode: '100755', bytes: HOOK },
+      { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+    ]);
+  };
+  assert.deepEqual(buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withAgentsOfSize(LIMIT) }).bytes, Buffer.from(expectedMinimalAsset(MANIFEST)));
+  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withAgentsOfSize(LIMIT + 1) }));
+});
