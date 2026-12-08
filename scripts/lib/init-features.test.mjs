@@ -11,7 +11,7 @@ import { readSettingsHeader, SETTINGS_KEYS } from './runtimes.mjs';
 // not features are listed test-side; `deliveryLane`, like `coordinator`, tunes the Herdr add-on rather than turning a
 // feature on.
 
-const NOT_FEATURES = ['version', 'runtimes', 'seats', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'workflowGuides', 'supplementalReviewer', 'claudeReviewFallback'];
+const NOT_FEATURES = ['version', 'runtimes', 'seats', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback'];
 const HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
 const SWEEP_CLAUSE = '. Turn the documentation sweep on too, so it keeps the documents in its scope current';
 const DOCS_SITE_HOW = 'set `"docsSite": "local"`, or `"online"` to build it on each push to `main` as the build output `docs-site`, run a release update with that change uncommitted. Then write the site profile, and for `online` publish that output with a workflow of your own, as the distribution\'s `docs/INSTALL-DOCS-SITE.md` says';
@@ -68,7 +68,7 @@ test('the closing summary gives each feature\'s state as the settings file reads
     `- Merging on evidence (\`waitForOwner\`): off (always). Turn on: ${WAIT_HOW}.`,
     `${GATE_OFF}${GATE_HOW}`,
   ]);
-  const everythingOn = withKeys({ runtimes: ['claude', 'codex'], planApproval: true, greptile: true, herdr: true, docSweep: true, workflowGuides: true, docsSite: 'online', crossFamilyReview: true, waitForOwner: 'when-needed' });
+  const everythingOn = withKeys({ runtimes: ['claude', 'codex'], planApproval: true, greptile: true, herdr: true, docSweep: true, docsSite: 'online', crossFamilyReview: true, waitForOwner: 'when-needed' });
   assert.deepEqual(summaryOf(everythingOn), [
     HEADING,
     `- Plan approval (\`planApproval\`): on. Turn on: ${PLAN_HOW}.`,
@@ -92,7 +92,7 @@ test('the closing summary gives each feature\'s state as the settings file reads
   assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: false, greptile: false, herdr: false, docSweep: true }))), {
     planApproval: 'off', greptile: 'off', herdr: 'off', docSweep: 'on', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)',
   });
-  assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: false, greptile: false, herdr: false, docSweep: false, workflowGuides: false, crossFamilyReview: true }))), {
+  assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: false, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true }))), {
     planApproval: 'off', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'on', waitForOwner: 'off (always)',
   });
 });

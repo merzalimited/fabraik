@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, honoursFileModes, isGithubRepository, parseManifest, recordIndexModes, regionText, renderSeat, replaceRegion, verifyManifest } from './factory-sync.mjs';
 import { CANONICAL, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
-import { checkContained, DOCS_SITE_WORKFLOW, isRecord, isWorkflowGuidePath, kindOf, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
+import { checkContained, DOCS_SITE_WORKFLOW, isRecord, kindOf, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
 import { blankFencedBlocks } from './doc-lint.mjs';
 import { extractMarkdownLinks, resolveLinkTarget } from './doc-lint-links.mjs';
 import { manualSecurityLinkTargets } from './init-manual.mjs';
@@ -20,6 +20,16 @@ import { CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, mergeCodexCompact
 const fold = (value) => value.normalize('NFC').toLowerCase();
 const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 const WORKFLOW_GUIDE = 'docs/AI-WORKFLOW.md';
+const WORKFLOW_GUIDE_PATHS = new Set([
+  'docs/AI-WORKFLOW.md',
+  'docs/AI-WORKFLOW-board.md',
+  'docs/AI-WORKFLOW-enforcement.md',
+  'docs/AI-WORKFLOW-evidence.md',
+  'docs/AI-WORKFLOW-job.md',
+  'docs/AI-WORKFLOW-runtimes.md',
+  'docs/AI-WORKFLOW-seats.md',
+]);
+const isWorkflowGuidePath = (path) => WORKFLOW_GUIDE_PATHS.has(path);
 const GUIDE_INDEX = 'docs/README.md';
 const STOCK_GUIDE_ROW = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
 const GUIDE_INDEX_OPEN_FLAGS = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);

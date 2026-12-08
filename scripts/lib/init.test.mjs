@@ -1043,9 +1043,9 @@ test('the settings an install writes name the answered runtimes and add-on, and 
 
   // A settings file that says what the answers say, in the customer's own layout, is the record and is left as it is.
   const agreeing = fixture(t);
-  const ownLayout = '{"docSweep":false,"greptile":false,"runtimes":["claude"],"seats":{},"version":1,"workflowGuides":false}\n';
+  const ownLayout = '{"docSweep":false,"greptile":false,"runtimes":["claude"],"seats":{},"version":1}\n';
   write(agreeing.target, SETTINGS, ownLayout);
-  assert.ok(!pathsOf(install(agreeing, answersFor({ workflowGuides: false }))).includes(SETTINGS));
+  assert.ok(!pathsOf(install(agreeing, answersFor({}))).includes(SETTINGS));
   assert.equal(read(agreeing.target, SETTINGS), ownLayout);
 
   const refuses = (held, sentence, what, extraShared, answers = answersFor()) => {
@@ -1313,20 +1313,18 @@ test('init refuses a target settings file holding the retired workflowGuides key
     return { code, lines };
   };
 
-  for (const workflowGuides of [undefined]) {
-    const fx = fresh();
-    const { code, lines } = await run(fx, workflowGuides);
-    assert.equal(code, 0, lines.join('\n'));
-    assert.equal(Object.hasOwn(JSON.parse(read(fx.target, SETTINGS)), 'workflowGuides'), false, 'fresh settings omit the legacy key');
-    assert.equal(read(fx.target, index).split(/\r?\n/).includes(stockRow), false, 'the starter index omits the stock guide row');
-    assert.doesNotMatch(lines.join('\n'), /Workflow guides \(/i);
-    assert.equal(existsSync(join(fx.target, guide)), false);
-    assert.deepEqual(verifyManifest(fx.target), []);
+  const fx = fresh();
+  const { code, lines } = await run(fx, undefined);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.equal(Object.hasOwn(JSON.parse(read(fx.target, SETTINGS)), 'workflowGuides'), false, 'fresh settings omit the legacy key');
+  assert.equal(read(fx.target, index).split(/\r?\n/).includes(stockRow), false, 'the starter index omits the stock guide row');
+  assert.doesNotMatch(lines.join('\n'), /Workflow guides \(/i);
+  assert.equal(existsSync(join(fx.target, guide)), false);
+  assert.deepEqual(verifyManifest(fx.target), []);
 
-    const securityRow = read(fx.target, 'AGENTS.md').split('\n').find((line) => /^\|\s*security review\s*\|/.test(line));
-    assert.ok(securityRow?.includes('](' + GUARD_SKILL + '#guard-and-capability-activation)'),
-      'the security review row links the required guard section');
-  }
+  const securityRow = read(fx.target, 'AGENTS.md').split('\n').find((line) => /^\|\s*security review\s*\|/.test(line));
+  assert.ok(securityRow?.includes('](' + GUARD_SKILL + '#guard-and-capability-activation)'),
+    'the security review row links the required guard section');
 
   const existing = fresh();
   const ownerSettings = Buffer.from('{\r\n  "docSweep": false, "workflowGuides": false,\r\n  "runtimes": ["claude"], "seats": {}, "version": 1\r\n}\r\n');

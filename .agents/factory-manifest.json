@@ -1549,7 +1549,7 @@
     },
     {
       "path": "scripts/lib/doc-lint-links.test.mjs",
-      "sha256": "5c8ee38ca454304cd11803401d567e60bc6daa0f3194e9ac2e1657087d8afd35"
+      "sha256": "aee4163f3f5eef1a42a830cd42f193514d9286c50966a2d4b781dc17e281d10d"
     },
     {
       "path": "scripts/lib/doc-lint-verdict.mjs",
@@ -1733,19 +1733,19 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "d6755b5dd5a19029d4e3bd4354c69c83f794a8d04720a5518ae0b62a117cdbb2"
+      "sha256": "665c62451f05fc1ad032c1d0fa5eab1ce8c14a5c1418d3e4b5c1d3a094fbc907"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "5a611d484a9245773e6d75022df2aca819ef246e8a059a282a73accb1e8ed73c"
+      "sha256": "62616259165e4fe16093e3c387b2fc5b73d94eabc908d10baa57c42790bf2b55"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
-      "sha256": "bffcf9ea2a745fc0c86e6890eb434f951a03597bbb7e1d7cba89636abeb07141"
+      "sha256": "424a62612c5e5b0ac0aa1aa95595e602a6eaa0b1a44e25496f18e4ff2e1beeed"
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "063f61789c70624321193c3f7c964d4b7d24bfb77f4d7cd54e7e1b05288ef4b3"
+      "sha256": "5af0c5e80a3e5ba89d30882a2c172fcc79ba7a96b39d8b51cdc60441dbc35158"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
