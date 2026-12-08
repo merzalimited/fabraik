@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/factory-sync.mjs",
-      "sha256": "3434e069a1ec9bddb75cdf6be6cffc079bac977b8eacd6c9a2a7b3a4151381d8"
+      "sha256": "a4a52153fdda6a9580ff18f1fdd54006be79c2720245430def1608073e109086"
     },
     {
       "path": "scripts/lib/factory-sync.test.mjs",

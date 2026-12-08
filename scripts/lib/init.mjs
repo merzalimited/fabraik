@@ -16,7 +16,8 @@
 // `sharedWrites`, the manifest entries of the shared files the target lacks, which renderInstall writes without
 // judging the target again; `hooksPath`, the hooks path in effect, or undefined where none is; and
 // `directDocsGateHeld` and `directDocsHelperHeld`, whether each customer path held a regular file; `manifestHeld`, whether
-// the preflight found the installed manifest, which decides whether the install writes its own; and
+// the preflight found the installed manifest, which decides whether the install writes its own and whether the run
+// records a release; `manifestBytes`, the bytes of the manifest it judged, which are the receipt the install leaves; and
 // `codexConfig`, the file as `capture` (activation.mjs) read it, its rendered data and normalization flag for
 // a selected Codex runtime.
 // That config is decoded and parsed using the distribution parser before any external mutation.
@@ -66,7 +67,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, indexRows } from './activation.mjs';
-import { MANIFEST_PATH, entryState, honoursFileModes, readManifest, regionText, verifyManifest } from './factory-sync.mjs';
+import { MANIFEST_PATH, entryState, honoursFileModes, parseManifest, readManifest, regionText, verifyManifest } from './factory-sync.mjs';
 import {
   FORMAT_DOCUMENTS, FORMAT_PAGES, manualTail, noInterfacePage, pointerPage, starterCodingStandards, starterDesignSystem,
   starterGlossary, starterIndex, starterPages, starterProfile, starterTestingStrategy, starterTracker, STARTER_MARKER,
@@ -270,19 +271,22 @@ function blockedPaths(target, manifest, answers, refusals) {
   return blocked;
 }
 
-// Step 3. Returns whether the target holds a manifest at all, and the seat defaults a manifest it can read records.
+// Step 3. Returns whether the target holds a manifest at all, the bytes it judged, and the seat defaults a manifest it can
+// read records.
 function judgeManifest(target, manifest, blocked, refusals) {
   if (blocked.has(MANIFEST_PATH) || !existsSync(join(target, MANIFEST_PATH))) return { installed: false };
   let held;
+  let bytes;
   try {
-    held = readManifest(target);
+    bytes = readFileSync(join(target, MANIFEST_PATH));
+    held = parseManifest(bytes.toString('utf8'), MANIFEST_PATH);
     if (!isDeepStrictEqual([held.canonical, held.entries], [manifest.canonical, manifest.entries])) {
       refusals.push(`${MANIFEST_PATH}: the repository already holds a manifest, and it differs from the one this copy installs. It was left as it is. Updating an install is not what this command does: a repository that already carries the workflow is brought up to date with \`fabraik update\`, as docs/INSTALL.md says.`);
     }
   } catch (error) {
     refusals.push(`${MANIFEST_PATH}: the repository already holds a manifest this command cannot read (${/** @type {Error} */ (error).message}). It was left as it is. Move it aside and run again.`);
   }
-  return { installed: true, seatDefaults: held?.seatDefaults };
+  return { installed: true, bytes, seatDefaults: held?.seatDefaults };
 }
 
 // Step 4. An existing settings file is the record and is never rewritten, so it must agree with the answers that govern installation.
@@ -540,7 +544,7 @@ function judgeUntracked(target, env, linked, refusals) {
 export function preflight({ source, manifest, target, answers, env = process.env, read = diskReader(source) }) {
   const refusals = [];
   const blocked = blockedPaths(target, manifest, answers, refusals);
-  const { installed, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
+  const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(target, answers, installed, blocked, refusals);
   const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings, seatDefaults, blocked, refusals);
   const manualBytes = judgeManual(read, target, answers, sharedWrites, blocked, refusals);
@@ -562,7 +566,7 @@ export function preflight({ source, manifest, target, answers, env = process.env
   }
   const hooksPath = judgeHooksPath(target, env, refusals);
   const state = {
-    manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed,
+    manualBytes, configuredBoard, sharedWrites, hooksPath, codexConfig, manifestHeld: installed, manifestBytes,
     directDocsGateHeld: !blocked.has(DIRECT_DOCS_GATE) && holdsFile(target, DIRECT_DOCS_GATE),
     directDocsHelperHeld: !blocked.has(DIRECT_DOCS_HELPER) && holdsFile(target, DIRECT_DOCS_HELPER),
   };
@@ -692,7 +696,7 @@ export async function applyInstall({ target, manifest, writes, state, env = proc
       // A merged file keeps the mode of the file it replaces.
       writes: writes.map(({ path, data, mode, prior }) => ({ path, data, mode: mode ?? prior?.mode, prior: prior ?? null })),
       manifest: { entries: manifest.entries },
-      plannedManifestBytes: writes.find(({ path }) => path === MANIFEST_PATH)?.data ?? capture(target, MANIFEST_PATH)?.data ?? '',
+      plannedManifestBytes: writes.find(({ path }) => path === MANIFEST_PATH)?.data ?? state.manifestBytes,
       hooksPath: state.hooksPath === undefined ? recheckHooks : undefined,
       indexEntries,
       priorRows: indexRows(target, indexEntries.map(({ path }) => path), env),
@@ -940,9 +944,9 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     refusals.forEach((refusal) => log(refusal));
     return 1;
   }
-  // A copy at a release tag is proven on every run; only a target with no manifest gets one from this run, so only then
-  // is the release it records kept.
-  const fresh = !holdsFile(target, MANIFEST_PATH);
+  // A copy at a release tag is proven on every run; only a target the preflight found no manifest in gets one from this
+  // run, so only then is the release it records kept.
+  const fresh = !state.manifestHeld;
   let release;
   try {
     if (taggedError !== undefined) throw taggedError;
@@ -992,13 +996,16 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     installed.kept.forEach((notice) => log(notice));
     alreadyInstalled = installed.writes.length === 0 && state.hooksPath === HOOKS_PATH;
     if (!alreadyInstalled) problem = await applyInstall({ target, manifest, writes: installed.writes, state, env });
+    else if (!holdsFile(target, MANIFEST_PATH) || !readFileSync(join(target, MANIFEST_PATH)).equals(state.manifestBytes)) {
+      throw Object.assign(new Error(`${MANIFEST_PATH}: the installed manifest changed or disappeared since the preflight, so nothing was written and this was not reported as already installed. Run again.`), { refused: true });
+    }
   } catch (error) {
     const { incomplete, restored, refused } = /** @type {InstallError} */ (error);
     if (!created && incomplete !== true && restored === undefined && refused !== true) throw error;
     log(/** @type {Error} */ (error).message);
     // Last, so the command a stopped install may end on stays at the end of its own line.
     if (created) log(`This run created GitHub Project ${project} under ${owner}. The board exists. Run again with "project": ${project} in place of "create": true.`);
-    return restored === true && !created ? 1 : 4;
+    return (restored === true || refused === true) && !created ? 1 : 4;
   }
   const gateWritten = installed.writes.some(({ path }) => path === DIRECT_DOCS_GATE);
   log(DIRECT_DOCS_DISCLOSURE);

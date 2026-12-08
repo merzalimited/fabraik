@@ -569,6 +569,34 @@ test('install refuses a manifest that appeared after the preflight and never tak
   assert.deepEqual(treeDigest(fx.target), before);
 });
 
+test('install refuses a manifest replaced after the preflight and never takes it as its receipt', async (t) => {
+  const answers = answersFor();
+  const fx = fixture(t);
+  const OURS = `${JSON.stringify({ canonical: fx.manifest.canonical, entries: fx.manifest.entries }, null, 2)}\n`;
+  write(fx.target, MANIFEST_PATH, OURS);
+  const { refusals, state } = check(fx, answers);
+  assert.deepEqual(refusals, []);
+  assert.equal(state.manifestHeld, true);
+  const THEIRS = `${OURS}\n`;
+  write(fx.target, MANIFEST_PATH, THEIRS);
+  const before = treeDigest(fx.target);
+  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  assert.ok(writes.length > 0);
+  assert.equal(pathsOf(writes).includes(MANIFEST_PATH), false);
+
+  await assert.rejects(
+    applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
+    (err) => {
+      const thrown = /** @type {InstallError} */ (err);
+      assert.equal(thrown.restored, true);
+      assert.ok(thrown.message.includes(`${MANIFEST_PATH}: the installed manifest differs from the planned receipt`), thrown.message);
+      return true;
+    },
+  );
+  assert.equal(read(fx.target, MANIFEST_PATH), THEIRS);
+  assert.deepEqual(treeDigest(fx.target), before);
+});
+
 test('applyInstall never replaces a file that appeared or changed after the preflight: it refuses, restores the prior tree and leaves the file as it was', async (t) => {
   const answers = answersFor();
   const THEIRS = 'bytes that belong to someone else\n';
@@ -2147,6 +2175,27 @@ test('a second run after a permitted seat override was rendered is already insta
   assert.equal(again.code, 3, again.lines.join('\n'));
   assert.equal(again.lines.at(-1), 'already installed: nothing written');
   assert.deepEqual(treeDigest(fx.target), before);
+});
+
+test('a second run whose receipt changed or vanished since the preflight exits 1, names the manifest and writes nothing', async (t) => {
+  for (const { what, change } of [
+    { what: 'removed', change: (/** @type {Fixture} */ fx) => rmSync(join(fx.target, MANIFEST_PATH)) },
+    { what: 'changed', change: (/** @type {Fixture} */ fx) => appendFileSync(join(fx.target, MANIFEST_PATH), '\n') },
+  ]) {
+    const fx = fixture(t);
+    const answers = answersFor();
+    await install(fx, answers);
+    let after;
+    const again = await command(fx, answers, [() => {
+      change(fx);
+      after = treeDigest(fx.target);
+      return projectReply(BOARD.project);
+    }]);
+    assert.equal(again.code, 1, `${what}: ${again.lines.join('\n')}`);
+    assert.ok(again.lines.some((line) => line.startsWith(MANIFEST_PATH) && line.includes('since the preflight')), `${what}: ${again.lines.join('\n')}`);
+    assert.equal(again.lines.includes('already installed: nothing written'), false, what);
+    assert.deepEqual(treeDigest(fx.target), after, what);
+  }
 });
 
 test('an install ends by listing every optional feature with the state its settings file gives, after its last step', async (t) => {

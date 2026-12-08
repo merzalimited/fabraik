@@ -214,8 +214,8 @@ path is in effect, the command also sets `core.hooksPath` to `.githooks` in the 
 Init changes the target only through staged activation. It creates the folder `.fabraik-activation-<random>` at the
 target's root and writes every planned file under its `staged/` folder with the planned mode. It then checks the staged
 files. Each must hold exactly the planned bytes, and the manifest it installs must equal the planned receipt and agree
-with every file it lists. The file system must also support hard links, which activation uses to put files live and
-back. Without them init refuses before any live change with this message:
+with every file it lists. Where init writes a file, the file system must also support hard links, which activation
+uses to put files live and back. Without them init refuses before any live change with this message:
 
 `this file system does not support hard links (<code>), which activation needs to put files live and back`
 

@@ -17,9 +17,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
@@ -437,7 +437,8 @@ test('a tagged rerun on an installed target is refused when its release attestat
 });
 
 // An in-process install from a fresh tagged clone, GitHub answered from the release's replies. `onBoard` runs while the
-// board is read, after the source was proven; `commit` is the commit the stand-in attests.
+// board is read, after the source was proven; `onLog` runs on every line logged, the first of which follows the
+// preflight; `commit` is the commit the stand-in attests.
 const DOC_LINT = 'scripts/lib/doc-lint.mjs';
 function inProcessInstall(t) {
   const source = taggedClone(CANONICAL, { fresh: true });
@@ -451,7 +452,7 @@ function inProcessInstall(t) {
   };
   const trueBlob = spawnSync('git', ['-C', source, 'cat-file', 'blob', `${release.tag}:${DOC_LINT}`], { env: { ...fx.env, GIT_NO_REPLACE_OBJECTS: '1' } }).stdout;
   const changed = Buffer.concat([trueBlob, Buffer.from('\n// changed after the tag\n')]);
-  const run = async ({ commit = release.commit, onBoard = () => {} } = {}) => {
+  const run = async ({ commit = release.commit, onBoard = () => {}, onLog = () => {} } = {}) => {
     const replies = { ...legacyReplies(release), ...attestReplies(release, commit) };
     const exec = (args) => {
       if (args[0] === 'api' && args[1] === 'graphql') {
@@ -465,7 +466,7 @@ function inProcessInstall(t) {
       return verifiesAsset ? '' : replies[line];
     };
     const lines = [];
-    const code = await runInit({ source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => lines.push(text), env: fx.env });
+    const code = await runInit({ source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => { lines.push(text); onLog(); }, env: fx.env });
     return { code, output: `exit ${code}\n${lines.join('\n')}` };
   };
   return { fx, source, git, trueBlob, changed, run };
@@ -515,6 +516,41 @@ test('a tagged copy whose tagged commit lacks a file the install reads exits 1, 
   const { code, output } = await run();
   assert.equal(code, 1, output);
   assert.match(output, new RegExp(`${DOC_LINT.replace(/\./g, '\\.')} is not in release commit [0-9a-f]{40}, so nothing was installed`), output);
+  assert.deepEqual(treeDigest(fx.target), before);
+});
+
+test('a tagged install records the proven release when the preflight found no manifest, whatever the target holds afterwards', async (t) => {
+  const { fx, run } = inProcessInstall(t);
+  const manifestFile = join(fx.target, MANIFEST);
+  let planted = false;
+  const { code, output } = await run({
+    onLog: () => {
+      if (!planted) {
+        mkdirSync(dirname(manifestFile), { recursive: true });
+        writeFileSync(manifestFile, '{}\n');
+      }
+      planted = true;
+    },
+    onBoard: () => rmSync(manifestFile),
+  });
+  assert.ok(planted, 'a manifest stood in the target after the preflight');
+  assert.equal(code, 0, output);
+  assert.deepEqual(JSON.parse(readFileSync(manifestFile, 'utf8')).release, fx.release?.receipt, output);
+});
+
+test('a tagged copy whose tagged commit cannot be read for a file the install writes after the preflight exits 1, names the refusal and writes nothing', async (t) => {
+  const { fx, source, run } = inProcessInstall(t);
+  const before = treeDigest(fx.target);
+  let moved = false;
+  const { code, output } = await run({
+    onLog: () => {
+      if (!moved) renameSync(join(source, '.git'), join(source, '.git-moved'));
+      moved = true;
+    },
+  });
+  assert.ok(moved, 'the repository of the copy was taken away after the preflight');
+  assert.equal(code, 1, output);
+  assert.match(output, /is not in release commit [0-9a-f]{40}, so nothing was installed/, output);
   assert.deepEqual(treeDigest(fx.target), before);
 });
 
