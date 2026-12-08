@@ -1081,6 +1081,25 @@ test('new behaviour: a corrupt outcome.json makes wall time unavailable and a co
   });
 });
 
+test('new behaviour: a bare-JSON review ending with the delivery line scores like a fenced one, and prose with no JSON stays unavailable', () => {
+  withScratch((scratch) => {
+    const { corpus, folders } = buildScoreCorpus(scratch);
+    const fenced = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    for (const folder of Object.values(folders)) {
+      for (const seat of ['claude', 'codex']) {
+        const file = join(folder, 'attempt', seat, 'review.md');
+        const json = readFileSync(file, 'utf8').split(/\n?```(?:json)?\n/)[1];
+        writeFileSync(file, `${json}\nreview delivered in full\n`);
+      }
+    }
+    assert.deepEqual(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics, fenced);
+    assert.equal(fenced.tuning.pairRecall.caught, 2);
+    writeFileSync(join(folders['t2/1'], 'attempt', 'claude', 'review.md'), 'prose with no JSON\nreview delivered in full\n');
+    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.match(String(tuning.pairRecall), /^unavailable: .*holds no parseable review JSON/);
+  });
+});
+
 test('new behaviour: contaminated and leak-check-unavailable runs are excluded from every aggregate and named', () => {
   withScratch((scratch) => {
     const spec = scoreSpec();

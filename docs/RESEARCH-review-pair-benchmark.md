@@ -102,6 +102,8 @@ Metrics are computed per configuration, with the tuning and holdout splits apart
 
 An aggregate with an unavailable input reports `unavailable: <cause>`, never zero. A corrupt result file makes that run's metric unavailable with its cause. A case whose every run is excluded makes its split's aggregates unavailable, naming the case, instead of shrinking the denominator. A case with at least one included run counts normally, and its excluded extra passes are named.
 
+A seat's findings are read as the reviewer charters' output contract writes them: the last fenced code block when the review holds one, otherwise the whole text with its trailing `review delivered in full` line removed, parsed as JSON; a review with no parseable JSON makes that seat's metrics unavailable.
+
 Tokens and wall time are the cost metrics. They are reported and compared between configurations. They carry no threshold.
 
 ## Pre-declared target

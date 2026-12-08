@@ -599,7 +599,8 @@ function readFindings(folder, label) {
   } catch {
     return unavailable(`${label} review.md is missing or unreadable`);
   }
-  const block = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/gi)].at(-1)?.[1] ?? '';
+  // The reviewer charters' contract: a JSON object, a fence optional, then the line `review delivered in full`.
+  const block = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/gi)].at(-1)?.[1] ?? text.trim().replace(/\n?review delivered in full$/, '');
   let review;
   try {
     review = JSON.parse(block);
