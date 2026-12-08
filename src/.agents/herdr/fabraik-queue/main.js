@@ -13,7 +13,8 @@
 // kept in `fabraik-queue/reports/`, in the file its sha and a digest of its repository name, else runs `queue.mjs report` with `<repository>@<sha>`, or joins that run
 // where one is already going; the Board also reads its merges' reports that way in the background after each queue
 // read. A copy opened with the props `{ view: "decisions" }` draws the
-// saved queue as the Decisions view: a tile for each project, then each waiting item as a whole card under its project.
+// saved queue as the Decisions view: a rail of the waiting cards in two sections, Holding up work and When you can, with a
+// tile for each project at its foot, beside the selected card drawn whole; j and k move the selection.
 // The tile's runtime controls run `queue.mjs open-coordinator` with the registered project and runtime. Each card leads its title with the agent its card's claim names,
 // or "Agent unknown". A card the view
 // cannot read is a problem line in its place. One opened with `{ view: "floor" }`
@@ -74,6 +75,19 @@ const KIND_ROLES = {
   "usage-limit": "working",
   suggested: "accent",
 };
+// A kind chip takes the Inbox's role for its kind; the Floor lights its tiles from KIND_ROLES.
+const CHIP_ROLES = { ...KIND_ROLES, merge: "ansi2", question: "ansi5" };
+// The Decisions rail's sections: the cards that hold up work, those that wait until the owner can, and the receipts.
+const HOLDING = "Holding up work";
+const WHEN_YOU_CAN = "When you can";
+const HANDLED = "Handled";
+const DOCK = "Projects & Coordinators";
+const railSections = (items) => [
+  [HOLDING, items.filter((item) => TIER_1.includes(item.category) || item.category === "menu")],
+  [WHEN_YOU_CAN, items.filter((item) => TIER_2.includes(item.category))],
+];
+// The rail's waiting cards in drawn order, its sections one after the other.
+const railOrder = (items) => railSections(items).flatMap(([, group]) => group);
 const SEND_LABEL = "Send answer";
 // Waiting menus and native questions are queue.mjs `menu` items. The Claude deliver, permission and plan labels repeat
 // scripts/lib/owner-menu.mjs, which this panel cannot import.
@@ -130,6 +144,7 @@ const COORDINATOR_LINES = new Map([
 const PANEL_MOD = "fabraik-queue";
 const VIEW_CLOSE_ID = "fabraik-queue-view-close";
 const VIEW_REFRESH_ID = "fabraik-queue-view-refresh";
+const VIEW_TAB_ID = "fabraik-queue-view-tab-";
 const FLOOR_ID = "fabraik-queue-floor-";
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
@@ -234,6 +249,8 @@ const AGENT_LINES = new Map([["blocked", AGENT_WAITING], ["working", "Building n
 const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud", "claude"], ["Codex", "codex"]]);
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const SEND = "mods/workspace-chrome/chevron-right.svg";
+const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
+const X = "mods/workspace-chrome/x.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
 const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -288,6 +305,8 @@ const monoFace = () => {
   const face = settings().font_family;
   return typeof face === "string" && face !== "" ? face : "JetBrains Mono";
 };
+// Digits or a clock time set in the monospace face, inside a line of interface text.
+const monoSpan = (text) => div().font_family(monoFace()).child(text);
 // The merge of a waiting menu's own repository and card, none where its repository was not read: the hook records the card
 // as the string the job's mark holds.
 const mergeOf = (items, menu) => (isCoordinatorMenu(menu) || menu.repository === undefined ? undefined
@@ -375,6 +394,18 @@ function stamp(verb, iso) {
   return isToday(iso) ? `${verb} at ${clock(iso)}` : `${verb} ${datedClock(iso)}`;
 }
 
+// The same stamp as one line whose digits and clock time are monospace spans and whose words keep the interface font.
+function stampLine(verb, iso) {
+  return timeLine(isToday(iso) ? `${verb} at ` : `${verb} `, iso);
+}
+
+// `lead`, then the clock time of `at` as a monospace span, with its date where that was not today.
+function timeLine(lead, at) {
+  if (isToday(at)) return h_flex().child(lead).child(monoSpan(clock(at)));
+  const day = new Date(at);
+  return h_flex().child(lead).child(monoSpan(String(day.getDate()))).child(` ${MONTHS[day.getMonth()]}, `).child(monoSpan(clock(at)));
+}
+
 function problemLine(t, text) {
   return div().text_color(t.foreground).child(text);
 }
@@ -418,7 +449,7 @@ function solidButton(t, id, label, onClick, disabled) {
 // The item's kind: its label in the foreground on a tint of its role, outlined in that role; a handled item's label is
 // muted, with no tint or outline.
 function kindChip(t, item, handled) {
-  return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[KIND_ROLES[item.category]], kindLabel(item));
+  return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[CHIP_ROLES[item.category]], kindLabel(item));
 }
 
 const chipBox = () => div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5).font_semibold();
@@ -461,15 +492,25 @@ const mergeRow = (t, unseen, first) => (unseen ? h_flex().max_w_full().items_cen
 // How long a card has waited, as the clock time its agent asked it, which needs no timer to stay true. Only a waiting
 // menu records that time; one that is not a readable past time is said to be unreadable, never drawn as a clock.
 function waitedText(item) {
-  if (item.category !== "menu") return "wait time not recorded";
-  if (!Number.isFinite(item.askedAt) || item.askedAt > Date.now() || Number.isNaN(new Date(item.askedAt).getTime())) return "wait time unreadable";
+  const unread = waitUnread(item);
+  if (unread !== null) return unread;
   return `waiting since ${isToday(item.askedAt) ? clock(item.askedAt) : datedClock(item.askedAt)}`;
 }
+
+// Why a card's wait time is not drawn as a clock, or null where it is.
+function waitUnread(item) {
+  if (item.category !== "menu") return "wait time not recorded";
+  if (!Number.isFinite(item.askedAt) || item.askedAt > Date.now() || Number.isNaN(new Date(item.askedAt).getTime())) return "wait time unreadable";
+  return null;
+}
+
+// The same wait as a line whose clock time is monospace.
+const waitedLine = (item) => (waitUnread(item) === null ? timeLine("waiting since ", item.askedAt) : div().child(waitUnread(item)));
 
 // The kind chip, the item's reference and its wait time, which lead a row and an open card.
 function cardHeading(t, item) {
   return h_flex().items_center().gap(8).child(kindChip(t, item, false))
-    .child(h_flex().text_size(11).text_color(t.muted).child(div().child(cardRef(item))).child(div().child(`, ${waitedText(item)}`)));
+    .child(h_flex().text_size(11).text_color(t.muted).child(div().font_family(monoFace()).child(cardRef(item))).child(div().child(`, ${waitedText(item)}`)));
 }
 
 // The one line a closed item shows under its title.
@@ -569,16 +610,6 @@ function coordinatorChoice(board) {
     && new Set(choice.installed).size === choice.installed.length
     && choice.installed.includes("antigravity") === (choice.runtime === "antigravity")) return choice;
   return { unread: "Saved default unavailable: the queue returned invalid coordinator settings" };
-}
-
-// The project tile keeps its Coordinator line and carries the runtime controls below it.
-function projectTile(t, repository, waiting, line, controls) {
-  return v_flex().flex_grow(1).flex_shrink(1).flex_basis(200).min_w(0).gap(6).px(12).py(10).rounded(10).bg(t.raised).border_1()
-    .border_color(line.blocked ? t.blocked : t.border)
-    .child(h_flex().items_center().justify_between().gap(8)
-      .child(div().min_w(0).truncate().text_size(14).font_semibold().child(folderName(repository)))
-      .child(div().flex_none().text_size(12).text_color(t.muted).child(waiting === 0 ? "Nothing for you" : `${waiting} need you`)))
-    .child(coordinatorLine(t, line).text_size(12)).children(controls);
 }
 
 // The Floor stage a board card is drawn in, or null where it is not drawn: a proposed card is Suggested whatever its
@@ -1075,6 +1106,14 @@ export default class Queue extends View {
     // `<key>#<proposal>` of each retro proposal this panel made a card and no read has yet shown as one.
     /** @type {Set<string>} */
     this.picks = new Set();
+    // The key of the card the Decisions view selects, or null for the first waiting card; `selectedItem` resolves it.
+    /** @type {string | null} */
+    this.selected = null;
+    // Whether the Decisions dock is open, and the repositories whose dock rows show their Coordinator controls; both last
+    // only for this opening.
+    this.dockOpen = true;
+    /** @type {Set<string>} */
+    this.dockRows = new Set();
     this.focusHandle = cx.focus_handle();
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc.
     if (this.overlay !== null) this.focusHandle.focus();
@@ -1280,7 +1319,7 @@ export default class Queue extends View {
     try {
       const text = await readTextFile(`${this.home}/fabraik-queue/queue.json`);
       if (text === null) { this.state = { kind: "absent" }; return; }
-      const cache = JSON.parse(text);
+      let cache = JSON.parse(text);
       if (cache?.format !== CACHE_FORMAT || !Array.isArray(cache.problems) || !Array.isArray(cache.items)
         || !Array.isArray(cache.digestUnread) || !cache.digestUnread.every((path) => typeof path === "string")
         || Number.isNaN(Date.parse(cache.refreshedAt))
@@ -1291,7 +1330,21 @@ export default class Queue extends View {
       if (!cache.items.every((item) => !TIERS.includes(item.category) || typeof item.repository === "string")) {
         throw new Error("an entry is not one this view can read");
       }
+      // A waiting card whose key an earlier waiting card holds is not drawn; one problem line names each repeated key.
+      const firsts = new Set();
+      const repeated = new Set();
+      const items = cache.items.filter((item) => {
+        if (!WAITING.includes(item.category)) return true;
+        if (!firsts.has(item.key)) { firsts.add(item.key); return true; }
+        repeated.add(item.key);
+        return false;
+      });
+      if (repeated.size > 0) {
+        cache = { ...cache, items, problems: [...cache.problems, ...[...repeated].map((key) => `${key} appears more than once in the read; only its first copy is drawn`)] };
+      }
       const before = this.state.kind === "read" ? this.state.cache.items : [];
+      // A read that drops the selected card selects the card now in its place, else the last.
+      if (this.view === "decisions") this.selected = this.selectedItem(before, cache.items)?.key ?? null;
       if (this.view !== "panel") this.syncItems(cache.items);
       const listed = new Set((Array.isArray(cache.boards) ? cache.boards : []).filter(isProject)
         .flatMap((board) => (Array.isArray(board.merged) ? board.merged.map((merge) => `${board.repository}@${merge?.sha}`) : [])));
@@ -1788,9 +1841,10 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // Esc ends a drag, else closes the open sheet, else closes this copy's overlay. c clears the digest in the Decisions view,
-  // except while an input holds the keyboard, where it is typed text, and while the sheet is open, which
-  // keeps every key from the view beneath.
+  // Esc ends a drag, else closes the open sheet, else closes this copy's overlay. In the Decisions view c clears the digest,
+  // and j selects the next waiting card and k the one before, stopping at each end, with no modifier held; none of them
+  // acts while an input holds the keyboard, where it is typed text, or while the sheet is open, which keeps every key from
+  // the view beneath.
   keyDown({ key, modifiers }, cx) {
     if (key === "escape") {
       if (this.drag !== null) this.endDrag(cx);
@@ -1798,9 +1852,33 @@ export default class Queue extends View {
       else if (this.overlay !== null) closeOverlay(this.overlay);
       return;
     }
-    if (this.view !== "decisions") return;
-    if (this.sheetOpen || key !== "c" || modifiers.control || modifiers.alt || modifiers.platform || this.typing.size > 0) return;
-    if (this.state.kind === "read" && digestOf(this.state.cache).length > 0) this.clear(cx);
+    if (this.view !== "decisions" || this.state.kind !== "read") return;
+    if (this.sheetOpen || modifiers.control || modifiers.alt || modifiers.platform || this.typing.size > 0) return;
+    if (key === "c" && digestOf(this.state.cache).length > 0) this.clear(cx);
+    if ((key === "j" || key === "k") && !modifiers.shift) this.step(key === "j" ? 1 : -1, cx);
+  }
+
+  // Selects the waiting card `by` places along the rail from the selected one, stopping at each end.
+  step(by, cx) {
+    const { items } = this.state.cache;
+    const waiting = railOrder(items).filter((item) => this.handledMark(item) === undefined);
+    const next = waiting[Math.min(Math.max(waiting.indexOf(this.selectedItem(items)) + by, 0), waiting.length - 1)];
+    if (next === undefined) return;
+    this.selected = next.key;
+    cx.notify();
+  }
+
+  // The card the Decisions view selects among `items`: the one `this.selected` names while it is still open in `next`, a
+  // read about to replace `items`; else the open card at its rail position, counting the open cards before it, else the
+  // last; the first open card where none is named. A card is open once `next` holds it and no handled mark covers it.
+  selectedItem(items, next = items) {
+    const kept = new Set(next.map((item) => item.key));
+    const open = (item) => kept.has(item.key) && this.handledMark(item) === undefined;
+    const order = railOrder(items);
+    const at = order.findIndex((item) => item.key === this.selected);
+    const opened = railOrder(next).filter((item) => this.handledMark(item) === undefined);
+    if (at !== -1 && open(order[at])) return order[at];
+    return opened[at === -1 ? 0 : order.slice(0, at).filter(open).length] ?? opened.at(-1);
   }
 
   // Whether the Decisions view's own controls lie beneath the open sheet, which holds none of them, so that each takes no
@@ -1817,18 +1895,24 @@ export default class Queue extends View {
       running !== undefined || off);
   }
 
-  // The answer box with its square send control at the box's height: off while the box is empty or a command of the item
-  // runs, and a spinner while the answer is sent.
+  // The answer box with its send control at the box's height: off while the box is empty or a command of the item runs.
+  // The Inbox's is a square arrow, a spinner while the answer is sent; a view's is a solid "Send", led by the spinner then.
   // A waiting menu's box is its draft `key`, and its send control sends the menu's answer.
   answerBox(t, item, label, key = versioned(item)) {
     const sending = this.running.get(item.key) === SEND_LABEL;
     const off = this.running.has(item.key) || this.drafts.get(key).value().trim() === "";
     const inert = this.beneathSheet();
-    const icon = svg(sending ? SPINNER : SEND).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.foreground);
     const send = item.category === "menu" ? (cx) => this.sendMenu(item, this.menuEntries(item), SEND_LABEL, cx) : (cx) => this.send(item, cx);
-    return h_flex().w_full().items_stretch().gap(6)
-      .child(this.answerInput(t, key, label))
-      .child(pressedBy(Button.new(`fabraik-queue-answer-${item.key}`).accessibility_label(`Send answer for ${menuRecipient(item)}`).w(28).flex_none()
+    const id = `fabraik-queue-answer-${item.key}`;
+    const name = `Send answer for ${menuRecipient(item)}`;
+    const box = h_flex().w_full().items_stretch().gap(6).child(this.answerInput(t, key, label));
+    if (this.view !== "panel") {
+      const word = sending ? h_flex().items_center().gap(6).child(svg(SPINNER).size(14).flex_none().text_color(t.solid_foreground).spin(900)).child("Send") : "Send";
+      return box.child(solidButton(t, id, word, inert ? null : (_event, cx) => send(cx), off).flex_none().accessibility_label(name));
+    }
+    const icon = svg(sending ? SPINNER : SEND).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.foreground);
+    return box
+      .child(pressedBy(Button.new(id).accessibility_label(name).w(28).flex_none()
         .flex().items_center().justify_center().rounded(6).border_1().border_color(t.border)
         .focus((s) => s.border_color(t.foreground)).disabled(off), inert ? null : (_event, cx) => send(cx))
         .when(!off && !inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
@@ -2042,14 +2126,16 @@ export default class Queue extends View {
   // neither the cards beside it nor the view.
   fullCard(item, t) {
     try {
-      return v_flex().w_full().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
-        .child(v_flex().px(16).pt(14).gap(8)
-          .child(cardHeading(t, item))
-          .child(h_flex().items_center().gap(8)
-            .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
-            .child(div().text_size(16).font_semibold().line_height(1.3).child(titleOf(item)))))
-        .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
-        .children(this.footer(item, t));
+      return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
+        .child(div().flex_none().w(3).bg(t[CHIP_ROLES[item.category]]))
+        .child(v_flex().flex_1().min_w(0)
+          .child(v_flex().px(16).pt(14).gap(8)
+            .child(cardHeading(t, item))
+            .child(h_flex().items_center().gap(8)
+              .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
+              .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
+          .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
+          .children(this.footer(item, t)));
     } catch (error) {
       return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
     }
@@ -2109,7 +2195,7 @@ export default class Queue extends View {
     return this.handledMark(ask) ?? { receipt: sentReceipt(ask), local: false };
   }
 
-  // The digest box; each line is a button that opens its merge's sheet.
+  // The digest strip at the foot of the detail pane; its lines scroll, and each is a button that opens its merge's sheet.
   digestSection(digest, digestUnread, fetchedAt, t) {
     const unread = digestUnread.map(folderName).join(", ");
     const fetched = fetchedAt === null ? "last fetch unknown" : stamp("Fetched", fetchedAt);
@@ -2117,8 +2203,8 @@ export default class Queue extends View {
       .w_full().min_h(24).px(6).flex().justify_start().items_center().gap(6).rounded(6).border_1().border_color(t.surface)
       .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.popover))
       .when(isUnseen(repository, sha), (el) => el.child(newChip(t)))
-      .child(`${folderName(repository)}: ${subject}, ${clock(at)}`);
-    return [v_flex().px(12).py(10).gap(8).rounded(10).border_1().border_color(t.border)
+      .child(`${folderName(repository)}: ${subject}, `).child(monoSpan(clock(at)));
+    return [v_flex().flex_none().px(24).py(10).gap(8).border_t(1).border_color(t.border)
       .child(h_flex().justify_between().items_center()
         .child(h_flex().gap(8).items_center()
           .child(div().font_semibold().child("Merged in the last day"))
@@ -2127,7 +2213,8 @@ export default class Queue extends View {
           this.beneathSheet() ? null : (_event, cx) => this.clear(cx)))))
       .child(digest.length === 0
         ? (unread ? problemLine(t, `Merges not read for ${unread}`) : mutedLine(t, "Nothing new merged in the last day"))
-        : v_flex().border_l(3).border_color(t.done).pl(8).gap(4).children(digest.map(line)))
+        : v_flex().id("fabraik-queue-merged-lines").max_h(112).overflow_y_scrollbar().border_l(3).border_color(t.ansi2).pl(8).gap(4)
+          .children(digest.map(line)))
       .when(digest.length > 0 && Boolean(unread), (el) => el.child(problemLine(t, `Not read: ${unread}`)))];
   }
 
@@ -2195,44 +2282,119 @@ export default class Queue extends View {
     ];
   }
 
-  // The Decisions view's blocks: a tile for each project, then one group per project, the boards' projects in their
-  // order, then the other projects in item order; a project waiting on nothing has a tile and no group. A waiting menu
-  // whose project could not be read is in a last group of its own. A handled card is its receipt in its own place.
+  // The Decisions view: problem lines, then the rail beside the detail pane. The rail lists the waiting cards in its two
+  // sections, then the receipts of the handled ones under Handled, with the dock at its foot, which lists the boards'
+  // projects in their order, then the other projects in item order. The pane draws the selected card whole, or the empty
+  // block where nothing waits and no problem shows, above the digest strip.
   decisionLines(cache, t) {
     const { items, digestUnread, fetchedAt } = cache;
     const problems = problemTexts(cache);
     const tiered = items.filter((item) => WAITING.includes(item.category));
-    const unmarked = (group) => group.filter((item) => this.handledMark(item) === undefined).length;
-    const waiting = unmarked(tiered);
+    const open = (item) => this.handledMark(item) === undefined;
+    const unmarked = (group) => group.filter(open).length;
     const boards = Array.isArray(cache.boards) ? cache.boards : [];
     const boarded = boards.map((board) => board?.repository).filter((path) => typeof path === "string");
     const projects = [...new Set([...boarded, ...tiered.map((item) => item.repository).filter((path) => path !== undefined)])];
-    const unplaced = tiered.filter((item) => item.repository === undefined);
+    const selected = this.selectedItem(items);
     const handled = this.handled.size;
-    return [
-      ...problems.map((text) => problemLine(t, `Problem: ${text}`)),
-      ...seenNotice(t),
-      ...(waiting === 0 && problems.length === 0 ? [v_flex().px(18).py(16).gap(8).rounded(10).bg(t.raised)
-        .child(div().text_size(18).font_semibold().child("Nothing waiting on you"))
-        .when(handled > 0, (el) => el.child(mutedLine(t,
-          `You handled ${plural(handled, "card")} today. Cards answered in chat leave when the queue next confirms them.`)))] : []),
-      ...(projects.length === 0 ? [] : [h_flex().flex_wrap().gap(10).children(projects.map((repository) => {
-        const board = boards.find((entry) => entry?.repository === repository);
-        const line = coordinatorStatus(board);
-        return projectTile(t, repository, unmarked(tiered.filter((item) => item.repository === repository)), line, this.coordinatorControls(t, board, line));
-      }))]),
-      ...[...projects.map((repository) => [folderName(repository), tiered.filter((item) => item.repository === repository)]),
-        [PROJECT_UNREAD, unplaced]].flatMap(([heading, group]) => {
-        if (group.length === 0) return [];
-        const left = unmarked(group);
-        return [v_flex().gap(10)
-          .child(h_flex().items_center().gap(8)
-            .child(div().font_semibold().child(heading))
-            .child(mutedLine(t, left === 0 ? "all handled" : `${left} left`)))
-          .children(group.map((item) => this.decisionCard(item, t)))];
-      }),
-      ...this.digestSection(digestOf(cache), digestUnread, fetchedAt, t),
+    // A row that cannot be drawn is one problem line in its place, so it fails neither the rows beside it nor the view.
+    const isolated = (item, draw) => {
+      try {
+        return draw();
+      } catch (error) {
+        let ref;
+        try { ref = cardRef(item); } catch { ref = item.key; }
+        return problemLine(t, `${ref} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+      }
+    };
+    const sections = [
+      ...railSections(tiered).map(([name, group]) => [name, group.filter(open).map((item) => isolated(item, () => this.railRow(t, item, item === selected)))]),
+      [HANDLED, tiered.filter((item) => !open(item)).map((item) => isolated(item, () => this.receipt(item, this.handledMark(item), t)))],
     ];
+    const notes = [...problems.map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t)];
+    const empty = unmarked(tiered) === 0 && problems.length === 0 ? [v_flex().px(18).py(16).gap(8).rounded(10).bg(t.raised)
+      .child(div().text_size(18).font_semibold().child("Nothing waiting on you"))
+      .when(handled > 0, (el) => el.child(mutedLine(t,
+        `You handled ${plural(handled, "card")} today. Cards answered in chat leave when the queue next confirms them.`)))] : [];
+    const rail = v_flex().w(380).min_w(300).flex_shrink(1).min_h(0).bg(t.canvas).border_r(1).border_color(t.border)
+      .child(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().pb(10)
+        .children(sections.filter(([, rows]) => rows.length > 0).map(([name, rows]) => v_flex().px(12).pt(10).gap(8)
+          .child(h_flex().justify_between().items_center().gap(8)
+            .child(div().text_size(12.5).font_semibold().child(name))
+            .child(monoSpan(String(rows.length)).text_size(11).text_color(t.muted)))
+          .child(v_flex().gap(4).children(rows)))))
+      .when(projects.length > 0, (el) => el.child(this.dock(t, projects.map((repository) => {
+        const board = boards.find((entry) => entry?.repository === repository);
+        return { repository, board, line: coordinatorStatus(board), waiting: unmarked(tiered.filter((item) => item.repository === repository)) };
+      }))));
+    const pane = v_flex().flex_1().min_w(0).min_h(0)
+      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(v_flex().w_full().max_w(760).mx_auto().px(24).py(20)
+          .children(selected === undefined ? empty : [this.fullCard(selected, t)])))
+      .children(this.digestSection(digestOf(cache), digestUnread, fetchedAt, t));
+    return [v_flex().flex_1().min_h(0)
+      .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
+      .child(h_flex().flex_1().min_h(0).items_stretch().child(rail).child(pane))];
+  }
+
+  // The Projects & Coordinators dock: a heading that opens and closes it, then, open, a row per project, which scroll;
+  // closed, a line for each project whose Coordinator waits on the owner.
+  dock(t, projects) {
+    const inert = this.beneathSheet();
+    const heading = pressedBy(Button.new("fabraik-queue-dock").w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
+      .border_color(t.canvas).focus((s) => s.border_color(t.foreground)).accessibility_label(`${DOCK}, ${this.dockOpen ? "open" : "closed"}`),
+    inert ? null : (_event, cx) => { this.dockOpen = !this.dockOpen; cx.notify(); })
+      .when(!inert, (el) => el.cursor_pointer())
+      .child(svg(this.dockOpen ? CHEVRON_DOWN : SEND).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(DOCK))
+      .child(monoSpan(String(projects.length)).flex_none().text_size(11).text_color(t.muted));
+    const dot = (blocked) => div().w(6).h(6).flex_none().rounded(3).bg(blocked ? t.blocked : t.muted);
+    return v_flex().flex_none().max_h("45%").gap(6).px(12).py(10).border_t(1).border_color(t.border).child(heading)
+      .children(this.dockOpen ? [v_flex().id("fabraik-queue-dock-rows").flex_shrink(1).min_h(0).overflow_y_scrollbar().gap(6)
+        .children(projects.map((project) => this.dockRow(t, project, dot)))]
+        : projects.filter(({ line }) => line.blocked).map(({ repository }) => h_flex().items_center().gap(6).child(dot(true))
+          .child(div().min_w(0).text_size(12).text_color(t.foreground).child(`${folderName(repository)}: Coordinator waiting on you`))));
+  }
+
+  // A dock row: a button holding the Coordinator's dot, the folder and its count, which shows or hides the Coordinator
+  // controls; under it, on its own line that wraps and is never cut, the Coordinator line, then those controls.
+  dockRow(t, { repository, board, line, waiting }, dot) {
+    const folder = folderName(repository);
+    const open = this.dockRows.has(repository);
+    const inert = this.beneathSheet();
+    const toggle = (_event, cx) => {
+      if (!this.dockRows.delete(repository)) this.dockRows.add(repository);
+      cx.notify();
+    };
+    return v_flex().gap(6).px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(line.blocked ? t.blocked : t.border)
+      .child(pressedBy(Button.new(`fabraik-queue-dock-row:${repository}`).w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
+        .border_color(t.raised).focus((s) => s.border_color(t.foreground))
+        .accessibility_label(`${folder}, ${open ? "hide" : "show"} Coordinator controls`), inert ? null : toggle)
+        .when(!inert, (el) => el.cursor_pointer())
+        .child(dot(line.blocked))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(folder))
+        .child(div().flex_none().text_size(12).text_color(t.muted)
+          .child(waiting === 0 ? "Nothing for you" : h_flex().child(monoSpan(String(waiting))).child(" need you"))))
+      .child(div().w_full().text_size(12).child(coordinatorLine(t, line)))
+      .children(open ? this.coordinatorControls(t, board, line) : []);
+  }
+
+  // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press
+  // selects it. The selected row is on `selected` with a `muted` outline and its secondary text in `foreground`.
+  railRow(t, item, selected) {
+    const folder = item.repository === undefined ? PROJECT_UNREAD : folderName(item.repository);
+    const ref = isCoordinatorMenu(item) ? menuRecipient(item) : `${folder} card ${item.card}`;
+    const agent = itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null).name;
+    const inert = this.beneathSheet();
+    return pressedBy(Button.new(`fabraik-queue-row:${item.key}`).w_full().px(10).py(8).flex().flex_col().items_start().gap(4).rounded(8)
+      .border_1().border_color(selected ? t.muted : t.canvas).when(selected, (el) => el.bg(t.selected))
+      .focus((s) => s.border_color(t.foreground)), inert ? null : (_event, cx) => { this.selected = item.key; cx.notify(); })
+      .when(!inert, (el) => el.cursor_pointer().when(!selected, (row) => row.hover((s) => s.bg(t.popover))))
+      .child(h_flex().w_full().justify_between().items_center().gap(8)
+        .child(kindChip(t, item, false))
+        .child(waitedLine(item).flex_none().text_size(11).text_color(selected ? t.foreground : t.muted)))
+      .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
+      .child(div().w_full().font_family(monoFace()).text_size(11).text_color(selected ? t.foreground : t.muted).child(`${ref}, ${agent}`));
   }
 
   // The agents the Floor reads for its projects: the tied terminals (ties is null where the terminal list was not read,
@@ -2305,26 +2467,63 @@ export default class Queue extends View {
     ];
   }
 
-  // The Board's header: the project's folder and its Coordinator's state, then its right end.
-  boardHeader(t, cache, readAge) {
+  // The middle of the Board's header: the project's folder and its Coordinator's state.
+  boardHeader(t, cache) {
     const { board } = cache === null ? {} : this.shownBoard(cache);
     const coordinator = board === undefined ? null : coordinatorStatus(board);
-    return h_flex().flex_none().px(16).py(12).gap(12).justify_between().items_center().border_b(1).border_color(t.border)
-      .child(h_flex().min_w(0).items_center().gap(12)
-        .when(typeof this.repository === "string", (el) => el.child(div().min_w(0).truncate().text_size(16).font_semibold()
-          .child(folderName(this.repository))))
-        .when(coordinator !== null, (el) => el.child(coordinatorLine(t, coordinator).text_size(12.5))))
+    return h_flex().min_w(0).items_center().gap(12)
+      .when(typeof this.repository === "string", (el) => el.child(div().min_w(0).truncate().text_size(16).font_semibold()
+        .child(folderName(this.repository))))
+      .when(coordinator !== null, (el) => el.child(coordinatorLine(t, coordinator).text_size(12.5)));
+  }
+
+  // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close.
+  viewHeader(t, cache, readAge, middle) {
+    return h_flex().flex_none().px(20).py(12).gap(20).items_center().border_b(1).border_color(t.border)
+      .child(this.viewTabs(t, cache))
+      .child(h_flex().flex_1().min_w(0).items_center().child(middle))
       .child(this.headerEnd(t, cache, readAge));
   }
 
+  // The project the Board tab opens from Decisions or the Floor: in Decisions the selected card's, else the first the
+  // read lists, boards before items; none while no project has been read.
+  boardTarget(cache) {
+    if (cache === null) return undefined;
+    const boarded = Array.isArray(cache.boards) ? cache.boards.filter(isProject).map((board) => board.repository) : [];
+    return (this.view === "decisions" ? this.selectedItem(cache.items)?.repository : undefined)
+      ?? [...boarded, ...cache.items.map((item) => item.repository)].find((path) => typeof path === "string");
+  }
+
+  // The Decisions, Floor and Board tabs: each opens its view in the one overlay, in place of the view showing. The current
+  // one is foreground text on `selected` and, off, takes no press; the Board tab is off while it has no project to open. The
+  // Decisions tab ends with the waiting count once a read is loaded, and draws none while the read has a problem. All are
+  // beneath the sheet, so inert, while one is open.
+  viewTabs(t, cache) {
+    const repository = this.boardTarget(cache);
+    const tabs = [
+      { view: "decisions", name: "Decisions", count: cache === null || problemTexts(cache).length > 0 ? null : this.waitingCount(cache) },
+      { view: "floor", name: "Floor", count: null },
+      { view: "board", name: "Board", count: null, off: repository === undefined },
+    ];
+    return h_flex().flex_none().items_center().gap(6).children(tabs.map(({ view, name, count, off = false }) => {
+      const label = count === null ? name : h_flex().items_center().gap(6).child(name).child(monoSpan(String(count)));
+      if (view === this.view) {
+        return ghostButton(t, `${VIEW_TAB_ID}${view}`, label, null, true).text_size(13).bg(t.selected).text_color(t.foreground)
+          .accessibility_label(`${name}, current view`);
+      }
+      return ghostButton(t, `${VIEW_TAB_ID}${view}`, label,
+        this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined), off).text_size(13);
+    }));
+  }
+
   // A view header's right end: the read's time once a read is loaded, Refresh, which is off while a refresh runs, then, in
-  // an overlay, Close. Both are beneath the sheet, so inert, while one is open.
+  // an overlay, the Close icon. Both are beneath the sheet, so inert, while one is open.
   headerEnd(t, cache, readAge) {
     return h_flex().flex_none().items_center().gap(8)
       .when(cache !== null, (el) => el.child(readAge().text_size(12)))
-      .child(controlButton(t, VIEW_REFRESH_ID, "Refresh", this.sheetOpen ? null : (_event, cx) => this.refresh(cx), this.refreshing))
-      .when(this.overlay !== null, (el) => el.child(controlButton(t, VIEW_CLOSE_ID, "Close",
-        this.sheetOpen ? null : () => closeOverlay(this.overlay))));
+      .child(ghostButton(t, VIEW_REFRESH_ID, "Refresh", this.sheetOpen ? null : (_event, cx) => this.refresh(cx), this.refreshing))
+      .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
+        this.sheetOpen ? null : () => closeOverlay(this.overlay)).w(24).px(0).accessibility_label("Close")));
   }
 
   // The strip under the header while other projects have items waiting on the owner: their count, a chip for each of the
@@ -2581,18 +2780,23 @@ export default class Queue extends View {
   // it; an item arriving later adds to waiting. A problem line keeps the view from saying nothing is waiting, since it may
   // hide items.
   progress(cache, t) {
-    const counted = cache.items.filter((item) => WAITING.includes(item.category));
     const quiet = problemTexts(cache).length === 0;
-    const waiting = counted.filter((item) => this.handledMark(item) === undefined).length;
+    const waiting = this.waitingCount(cache);
     const handled = this.handled.size;
     const total = waiting + handled;
     const percent = total === 0 ? 0 : Math.round((handled / total) * 100);
     return [
-      div().child(waiting === 0 && quiet ? "Nothing left waiting on you" : `${waiting} waiting, ${handled} handled`),
+      waiting === 0 && quiet ? div().child("Nothing left waiting on you")
+        : h_flex().child(monoSpan(String(waiting))).child(" waiting, ").child(monoSpan(String(handled))).child(" handled"),
       ...(total === 0 ? [] : [Progress.new("fabraik-queue-progress").value(percent).w_full()
         .child(ProgressTrack.new().w_full().h(4).rounded(2).bg(t.selected)
-          .child(ProgressIndicator.new().h(4).rounded(2).bg(t.done).w(`${percent}%`).transition("width", 200)))]),
+          .child(ProgressIndicator.new().h(4).rounded(2).bg(t.ansi2).w(`${percent}%`).transition("width", 200)))]),
     ];
+  }
+
+  // The count of waiting items with no handled mark.
+  waitingCount(cache) {
+    return cache.items.filter((item) => WAITING.includes(item.category) && this.handledMark(item) === undefined).length;
   }
 
   // The sheet's body, drawn from the latest read each time: the opening card's detail and the Decisions card of the
@@ -2965,7 +3169,7 @@ export default class Queue extends View {
   render(cx) {
     const t = theme();
     const cache = this.state.kind === "read" ? this.state.cache : null;
-    const readAge = () => div().text_color(t.muted).child(stamp("Read", cache.refreshedAt));
+    const readAge = () => stampLine("Read", cache.refreshedAt).text_color(t.muted);
     const failures = [
       ...(this.refreshFailure ? [problemLine(t, `Refresh failed: ${this.refreshFailure}`)] : []),
       ...(this.clearFailure ? [problemLine(t, `Clear failed: ${this.clearFailure}`)] : []),
@@ -2974,19 +3178,14 @@ export default class Queue extends View {
     const page = v_flex().id("fabraik-queue").size_full().min_h(0).bg(t.surface).text_color(t.foreground).relative()
       .track_focus(this.focusHandle).on_key_down((event, cx) => this.keyDown(event, cx))
       .on_mouse_down("left", (event, cx) => this.rootPress(event, cx));
-    // An overlay view keeps its header, and so its Close, before any read loads.
-    const headed = cache !== null || this.overlay !== null;
     // The controls that open the sheet record whether the one that opened it is drawn, for focus to go back to.
     this.returnDrawn = false;
-    // The Floor's controls are its card and merged tiles, which open the side sheet, its Open board controls, an overlay's
-    // Close and the sheet's own; its keys are Esc and Tab and Shift+Tab, which the sheet keeps inside itself. c clears
+    // The Floor's controls are its card and merged tiles, which open the side sheet, its Open board controls, the header's
+    // tabs, Refresh and, in an overlay, Close, and the sheet's own; its keys are Esc and Tab and Shift+Tab, which the sheet keeps inside itself. c clears
     // the digest, which the Floor does not draw.
     if (this.view === "floor") {
       return page
-        .when(headed, (el) => el.child(h_flex().flex_none().px(20).py(12).gap(20).justify_between().items_center()
-          .border_b(1).border_color(t.border)
-          .child(div().min_w(0).text_size(13).text_color(t.muted).child("Coloured cards need you."))
-          .child(this.headerEnd(t, cache, readAge))))
+        .child(this.viewHeader(t, cache, readAge, div().min_w(0).text_size(13).text_color(t.muted).child("Coloured cards need you.")))
         .child(v_flex().flex_1().min_h(0).px(20).pt(12).gap(8).text_size(13).line_height(1.35)
           .children(failures).children(this.body(t)))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
@@ -2996,7 +3195,7 @@ export default class Queue extends View {
     if (this.view === "board") {
       const lines = cache ? [] : this.body(t);
       return page
-        .when(headed, (el) => el.child(this.boardHeader(t, cache, readAge)))
+        .child(this.viewHeader(t, cache, readAge, this.boardHeader(t, cache)))
         .when(Boolean(cache), (el) => el.children(this.boardStrip(t, cache)))
         // The Board follows the pointer through a drag. A release over Backlog or Ready to build reaches that column first,
         // which ends the drag; any other release, Esc, a press other than the one that began it, as after a release the
@@ -3009,17 +3208,17 @@ export default class Queue extends View {
           .children(cache ? this.body(t) : []))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
     }
-    // The Decisions view draws the sheet of a merge over its own controls, which it leaves inert.
+    // The Decisions view draws the sheet of a merge over its own controls, which it leaves inert. Before a read is drawn,
+    // its state line stands where the detail pane will.
     if (this.view === "decisions") {
       const progress = cache ? this.progress(cache, t) : [];
+      const lines = this.body(t);
+      const notes = [...failures, ...(cache ? [] : lines)];
       return page
-        .when(headed, (el) => el.child(h_flex().flex_none().px(20).py(12).gap(20).justify_between().items_start()
-          .border_b(1).border_color(t.border)
-          .child(v_flex().flex_1().min_w(0).max_w(420).gap(6).text_size(13).children(progress))
-          .child(this.headerEnd(t, cache, readAge))))
-        .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar()
-          .child(v_flex().w_full().max_w(760).mx_auto().pt(16).px(20).pb(32).gap(24).text_size(13).line_height(1.45)
-            .children(failures).children(this.body(t))))
+        .child(this.viewHeader(t, cache, readAge, v_flex().w_full().min_w(0).max_w(420).mx_auto().gap(6).text_size(13).children(progress)))
+        .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
+          .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
+          .children(cache ? lines : []))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
     }
     const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));

@@ -31,8 +31,10 @@ A deliver menu offers its Yes only where the saved queue holds the decision card
 Where it holds none or an older one, the menu offers "No, put aside" and the control "Read it in Decisions". That
 control opens Decisions to make the read.
 
-Decisions, Floor and Board open over the window and close with Esc or Close. Each view's header shows when it read, as
-"Read at 14:02", with Refresh and Close. A view reads the tracker as it opens and at each press of Refresh. It
+Decisions, Floor and Board open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor and Board, which switch between the views, and shows when it read,
+as "Read at 14:02", with Refresh and Close. Decisions lists the waiting cards in a rail, split into "Holding up work"
+and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
+beside the rail; `j` and `k` move the selection. A view reads the tracker as it opens and at each press of Refresh. It
 reads it again when a card's sheet opens, and after an answer or a move made in it.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "card 12, waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "wait time not recorded". A menu whose ask time cannot be read says "wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.

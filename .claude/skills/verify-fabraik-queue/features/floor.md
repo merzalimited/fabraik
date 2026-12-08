@@ -6,7 +6,7 @@ build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens 
 
 ## Sub-features
 
-- `floor.read`: the header's "Read at" time, with Refresh and Close.
+- `floor.read`: the header's "Read at" time, with Refresh and the Close icon.
 - `floor.row`: one row per project, named by its folder, with Open board.
 - `floor.tile`: a card's tile under its stage; an In progress card sits under "Building".
 - `floor.sheet`: a tile opens the card's side sheet, and Esc closes it.

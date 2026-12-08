@@ -1,8 +1,8 @@
 # Board
 
 The Board is an overlay that shows one project's board in five columns: "Needs you", "Backlog", "Ready to build", "In
-progress" and "Merged". Its header names the project and its Coordinator line, with the "Read at" time, Refresh and
-Close.
+progress" and "Merged". Its header holds the view tabs, the project and its Coordinator line, the "Read at" time, Refresh and the
+Close icon.
 
 ## Sub-features
 
@@ -28,7 +28,7 @@ progress on the board.
   Refresh drawn at full strength.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
   unreadable. That fails the proof even with the columns drawn.
-- Return: press Close in the header. The overlay closes and the Inbox shows.
+- Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.
 
 ## Gotchas
 

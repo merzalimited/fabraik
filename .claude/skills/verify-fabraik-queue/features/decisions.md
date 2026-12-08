@@ -1,13 +1,15 @@
 # Decisions
 
-Decisions is an overlay that lists, project by project, the cards that wait on the owner. Each project's tile carries
-its Coordinator line, which says what the project's Coordinator is doing or why there is none.
+Decisions is an overlay with a rail of the cards that wait on the owner, split into "Holding up work" and "When you
+can", the selected card beside it, and a Projects & Coordinators dock at the rail's foot whose rows carry each
+project's Coordinator line.
 
 ## Sub-features
 
-- `decisions.project`: a tile per project the panel reads, named by its folder.
+- `decisions.project`: a dock row per project the panel reads, named by its folder.
 - `decisions.coordinator`: the Coordinator line, such as "Coordinator working" or "No Herdr space for this project".
 - `decisions.waiting`: each waiting card, how long it has waited and the agent that holds it.
+- `decisions.tabs`: the header's Decisions, Floor and Board tabs.
 
 ## How to get to it (user POV)
 
@@ -26,11 +28,14 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   with `swaymsg -s $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-decisions -- herdr-app shot
   $R/decisions/view.png`.
-- Frozen observation: a tile for `<folder>`, the worktree's folder name, with the Coordinator line "No Herdr space for this project", since the
-  private window has no space for the worktree, and no problem line, with Refresh drawn at full strength.
-- Failed read: a fresh "Read at" with a `Problem:` line, or "Coordinator state unread: ...". That fails the proof even
-  with the tile drawn.
-- Return: press Close in the header. The overlay closes and the Inbox shows.
+- Frozen observation: a dock row for `<folder>`, the worktree's folder name, with the whole Coordinator line "No
+  Herdr space for this project", not cut, since the private window has no space for the worktree, and no problem
+  line but the expected "files differ from release <tag>", with Refresh drawn at full strength.
+- Failed read: a fresh "Read at" with any other `Problem:` line, or "Coordinator state unread: ...". That fails the
+  proof even with the dock row drawn.
+- Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
+- Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
+- Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.
 
 ## Gotchas
 
