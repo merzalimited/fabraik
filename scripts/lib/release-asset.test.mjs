@@ -748,3 +748,21 @@ test('ANTI-REGRESSION: release asset: an object of exactly 64 MiB builds and one
   assert.deepEqual(buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withAgentsOfSize(LIMIT) }).bytes, Buffer.from(expectedMinimalAsset(MANIFEST)));
   assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision: withAgentsOfSize(LIMIT + 1) }));
 });
+
+test('release asset: a manifest entry whose blob is missing from the object store is refused by path', () => {
+  // existing behaviour: a missing object was refused naming its path before the batched reads.
+  const missing = 'a blob no other fixture commit writes\n';
+  const manifest = { canonical: 'zaingulel/fabraik', entries: [
+    { path: 'AGENTS.md', region: 'factory-shared', sha256: hash(REGION) },
+    { path: 'assets/missing.bin', sha256: hash(missing) },
+  ] };
+  const revision = commitEntries(synthetic, [
+    { path: '.agents/factory-manifest.json', mode: '100644', bytes: `${JSON.stringify(manifest, null, 2)}\n` },
+    { path: 'AGENTS.md', mode: '100644', bytes: `<!-- factory-shared:start -->\n${REGION}<!-- factory-shared:end -->\n` },
+    { path: 'assets/missing.bin', mode: '100644', bytes: missing },
+    { path: 'docs/releases/v1.0.0.md', mode: '100644', bytes: NOTES },
+  ]);
+  const object = git(synthetic, ['rev-parse', `${revision}:assets/missing.bin`]);
+  rmSync(join(synthetic, '.git', 'objects', object.slice(0, 2), object.slice(2)));
+  assert.throws(() => buildReleaseAsset({ root: synthetic, tag: 'v1.0.0', revision }), { message: new RegExp(`^assets/missing\\.bin at ${revision} is not a readable blob`) });
+});
