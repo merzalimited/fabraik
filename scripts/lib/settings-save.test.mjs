@@ -901,6 +901,27 @@ test('a file under a seat folder whose bytes are not UTF-8 reaches main unchange
 });
 
 // new behaviour
+test('a manifest-listed seat whose committed bytes are not UTF-8 is restored byte for byte', () => {
+  withSaveRemote({ gate: 'adopter' }, ({ repo, remote, ok, remoteMain, advanceMain, save, assertNothingLeft }) => {
+    // A Latin-1 byte in the charter, outside every setting line, with the manifest recording those exact bytes.
+    const [head, tail] = text(CODEX).split('judge nothing.');
+    const seat = Buffer.concat([Buffer.from(`${head}judge nothing `), Buffer.from([0xe9]), Buffer.from(`.${tail}`)]);
+    const before = advanceMain(() => {
+      write(join(repo, CODEX_SEAT), seat);
+      write(join(repo, MANIFEST_PATH), manifestText({ codex: seat }));
+    });
+    const pinnedBlob = ok(remote, ['rev-parse', `${before}:${CODEX_SEAT}`]);
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH]);
+    assert.equal(ok(remote, ['rev-parse', `${after}:${CODEX_SEAT}`]), pinnedBlob, 'main\'s blob for the seat changed');
+    assertNothingLeft('a non-UTF-8 seat');
+  });
+});
+
+// new behaviour
 test('a relative local origin is resolved against the checkout, never the throwaway worktree', () => {
   // The checkout sits three folders down, so origin's path climbs to the remote from it, and to a decoy from the worktree.
   withSaveRemote({ repoName: 'a/b/c/repo' }, ({ root, repo, commonDir, remote, ok, remoteMain, save, assertNothingLeft }) => {
