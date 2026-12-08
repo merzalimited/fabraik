@@ -87,44 +87,64 @@ export function localReadEnv(env) {
 // A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so a read of a missing object would
 // fetch it where the configuration can fetch: `extensions.partialclone` or a remote's `partialclonefilter` is set, or a
 // remote's `promisor` is true as Git reads a boolean. Git lowercases section and key names before matching, so the
-// patterns ignore their case. A config Git cannot read lets the caller proceed: its next Git read fails on that config
-// before anything is fetched.
+// patterns ignore their case. A remote whose name begins with `/` is read as a path, so its settings fetch nothing. A
+// config Git cannot read, or a read that fails to run, throws: nothing then rules out a fetch.
 /** @param {string} root @param {Record<string, string | undefined>} env */
 export function requireNoFetch(root, env) {
   const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { env });
   if (probe.status === 0) return;
+  // `<key> LF <value> NUL` per setting, or `<key> NUL` for a setting with no value; exit 1 where none matches.
   /** @param {string[]} args */
-  const config = (args) => spawnSync('git', ['-C', root, 'config', ...args], { encoding: 'utf8', env });
+  const config = (args) => {
+    const run = spawnSync('git', ['-C', root, 'config', '-z', ...args], { encoding: 'utf8', env });
+    if (run.error !== undefined || (run.status !== 0 && run.status !== 1)) {
+      throw new Error('the Git configuration could not be read to rule out a partial clone');
+    }
+    return run.stdout.split('\0').slice(0, -1).map((record) => {
+      const end = record.indexOf('\n');
+      return end === -1 ? { key: record, value: null } : { key: record.slice(0, end), value: record.slice(end + 1) };
+    }).filter(({ key }) => !key.startsWith('remote.') || !key.slice('remote.'.length).startsWith('/'));
+  };
   const partial = config(['--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$']);
-  // `<key> SP <value>` per line, the value printed as `true` or `false`.
   const promisor = config(['--type=bool', '--get-regexp', '^remote\\..*\\.promisor$']);
-  if (partial.status === 0 || (promisor.status === 0 && / true$/m.test(promisor.stdout))) {
+  if (partial.length > 0 || promisor.some(({ value }) => value === 'true')) {
     throw new Error('Git 2.45 or later is needed to read a partial clone without fetching');
   }
 }
 
 // Git's output naming a ref or a path, without the line ending Git adds; any other trailing character is the name's.
-const named = (run) => run.stdout.toString().replace(/\n$/, '');
+// Bytes that do not survive a UTF-8 round trip name nothing this code can pass back to Git, so they yield null.
+/** @param {import('node:child_process').SpawnSyncReturns<Buffer>} run */
+const named = (run) => {
+  const bytes = run.stdout.subarray(0, run.stdout.at(-1) === 0x0a ? -1 : run.stdout.length);
+  const name = bytes.toString();
+  return Buffer.from(name).equals(bytes) ? name : null;
+};
 
-// HEAD is unborn where it is a symbolic ref to a branch the ref store does not list. Under the `files` format the
-// listing skips a malformed loose ref, so the branch's file under the Git folder must be absent too.
+// HEAD is unborn where it is a symbolic ref, named in UTF-8, to a branch the ref store does not list. Under `reftable`
+// the listing can omit a branch whose object is missing, so `show-ref --exists` must also find no branch; under the
+// `files` format the listing skips a malformed loose ref, so the branch's file under the Git folder must be absent too.
 /** @param {string} root @param {(args: string[]) => import('node:child_process').SpawnSyncReturns<Buffer>} git */
 export function unbornHead(root, git) {
   const target = git(['symbolic-ref', '-q', 'HEAD']);
   if (target.status !== 0) return false;
   const ref = named(target);
+  if (ref === null) return false;
   const listed = git(['for-each-ref', '--format=%(refname)', ref]);
   if (listed.status !== 0 || listed.stdout.length > 0) return false;
   const format = git(['rev-parse', '--show-ref-format']);
   if (format.status !== 0) return false;
   const kind = named(format);
-  if (kind === 'reftable') return true;
+  // `show-ref --exists` exits 2 only where the branch is absent; reftable needs a Git that has it.
+  if (kind === 'reftable') return git(['show-ref', '--exists', ref]).status === 2;
   // A Git older than 2.45 echoes the unknown flag back, and such a Git can only store refs as files.
   if (kind !== 'files' && kind !== '--show-ref-format') return false;
   const file = git(['rev-parse', '--git-path', ref]);
   if (file.status !== 0) return false;
+  const path = named(file);
+  if (path === null) return false;
   try {
-    return lstatSync(resolve(root, named(file)), { throwIfNoEntry: false }) === undefined;
+    return lstatSync(resolve(root, path), { throwIfNoEntry: false }) === undefined;
   } catch {
     return false;
   }
