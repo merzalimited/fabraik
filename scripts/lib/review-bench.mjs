@@ -10,7 +10,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
 
@@ -234,7 +234,7 @@ function commitTree(folder, message) {
  * Seals one case into a fresh two-commit repository under ~/.cache and returns its path. Refuses a card, diff or tree
  * that could leak the case's later history or the corpus, naming the cause.
  */
-export function sealCase({ source, base, head, configurationSource, configurationCommit, configurationPaths, card, leakMarkers, corpus, position }) {
+export function sealCase({ source, base, head, configurationSource, configurationCommit, configurationPaths, patch = undefined, card, leakMarkers, corpus, position }) {
   for (const [name, commit] of [['base', base], ['head', head], ['configurationCommit', configurationCommit]]) requireCommit(commit, name);
   configurationPaths.forEach((path, index) => requireRelativePath(path, `configurationPaths[${index}]`));
   if (!Number.isInteger(position) || position < 1) throw new Error(`sealing refused: position ${position} must be a positive integer`);
@@ -248,14 +248,14 @@ export function sealCase({ source, base, head, configurationSource, configuratio
   refuseLeak(readFileSync(card, 'utf8'), 'the card', leakMarkers, corpus);
   const trees = { base: listTree(source, base), head: listTree(source, head) };
   refuseTouchedPaths(source, base, head, configurationPaths);
-  const configurationTree = listTree(configurationSource, configurationCommit, configurationPaths);
+  const configurationTree = patch ? patchedConfigurationEntries({ configurationSource, configurationCommit, configurationPaths, patch }) : listTree(configurationSource, configurationCommit, configurationPaths);
 
   const blobs = new Map();
   const sealedTrees = Object.fromEntries(Object.entries(trees).map(([side, tree]) => [side, overlay(tree, configurationTree, configurationPaths)]));
   for (const [side, entries] of Object.entries(sealedTrees)) {
-    for (const { sha, path, source: repository } of entries) {
+    for (const { sha, path, source: repository, content: patched } of entries) {
       if (!blobs.has(sha)) {
-        const content = git(repository, ['cat-file', 'blob', sha]);
+        const content = patched ?? git(repository, ['cat-file', 'blob', sha]);
         refuseLeak(content.toString('utf8'), `${side} file ${path}`, leakMarkers, corpus);
         blobs.set(sha, content);
       }
@@ -292,6 +292,7 @@ function sealingOptions(manifest, configuration, entry, corpus) {
     configurationSource: manifest.configurationSource,
     configurationCommit: configuration.commit,
     configurationPaths: manifest.configurationPaths,
+    patch: configuration.patch && join(corpus, configuration.patch),
     card: join(corpus, entry.card),
     leakMarkers: entry.leakMarkers,
     corpus,
@@ -340,8 +341,10 @@ export function scanTranscripts({ files, leakMarkers, corpus, source }) {
 }
 
 // The configuration tree: the configuration's review files and `scripts/`, read from the configuration source, with the
-// candidate patch applied to this copy only.
-function extractConfiguration({ configurationSource, configurationCommit, configurationPaths }, patch, folder) {
+// candidate patch applied to this copy only. A patch is refused, naming the patch file, unless it touches only those
+// paths and applies cleanly. It is applied in a repository of its own, since git skips paths outside an enclosing
+// repository's index, and checked before it is applied.
+function extractConfiguration({ configurationSource, configurationCommit, configurationPaths, patch }, folder) {
   for (const { mode, sha, path } of listTree(configurationSource, configurationCommit, [...configurationPaths, 'scripts'])) {
     const full = join(folder, path);
     mkdirSync(dirname(full), { recursive: true });
@@ -353,7 +356,62 @@ function extractConfiguration({ configurationSource, configurationCommit, config
       if (mode === '100755') chmodSync(full, 0o755);
     }
   }
-  if (patch) git(folder, ['apply', patch]);
+  if (patch) applyPatch(patch, folder, [...configurationPaths, 'scripts']);
+}
+
+// The paths a patch names, from its own file list: a rename or copy lists both ends.
+function patchPaths(patch, folder) {
+  const tokens = git(folder, ['apply', '--numstat', '-z', patch]).toString('utf8').split('\0');
+  const paths = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const match = /^[^\t]+\t[^\t]+\t([\s\S]*)$/.exec(tokens[index]);
+    if (!match) continue;
+    if (match[1] === '') {
+      paths.push(tokens[index + 1], tokens[index + 2]);
+      index += 2;
+    } else {
+      paths.push(match[1]);
+    }
+  }
+  return paths;
+}
+
+function applyPatch(patch, folder, allowed) {
+  const refuseWith = (cause) => new Error(`sealing refused: candidate patch ${patch} ${cause}`);
+  git(folder, ['init', '-q']);
+  try {
+    for (const path of patchPaths(patch, folder)) {
+      if (!allowed.some((root) => covers(path, root))) throw refuseWith(`touches ${path}, outside the configuration paths and scripts`);
+    }
+    git(folder, ['apply', '--check', patch]);
+    git(folder, ['apply', patch]);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('sealing refused:')) throw error;
+    throw refuseWith(`does not apply: ${/** @type {{ stderr?: Buffer }} */ (error).stderr?.toString('utf8').trim() || error}`);
+  }
+  rmSync(join(folder, '.git'), { recursive: true, force: true });
+}
+
+// The configuration paths as the patched tree holds them, shaped as tree entries that carry their own content.
+function patchedConfigurationEntries(options) {
+  const cache = join(homedir(), '.cache');
+  mkdirSync(cache, { recursive: true });
+  const folder = mkdtempSync(join(cache, 'review-bench-patch-'));
+  try {
+    extractConfiguration(options, folder);
+    const entries = [];
+    for (const path of readdirSync(folder, { recursive: true }).map(String)) {
+      const stat = lstatSync(join(folder, path));
+      if (stat.isDirectory() || !options.configurationPaths.some((root) => covers(path, root))) continue;
+      const link = stat.isSymbolicLink();
+      const content = link ? Buffer.from(readlinkSync(join(folder, path))) : readFileSync(join(folder, path));
+      const sha = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
+      entries.push({ mode: link ? '120000' : (stat.mode & 0o111 ? '100755' : '100644'), sha, path, content });
+    }
+    return entries;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 const isHerdrVariable = (name) => name === 'HC_TERMINAL_ID' || name === 'CODEX_THREAD_ID' || name.startsWith('HERDR_');
@@ -432,9 +490,9 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
   let sealed;
   try {
     const options = sealingOptions(manifest, configuration, entry, corpus);
-    sealed = sealCase(options);
     const configurationTree = join(work, 'configuration');
-    extractConfiguration(options, configuration.patch && join(corpus, configuration.patch), configurationTree);
+    extractConfiguration(options, configurationTree);
+    sealed = sealCase(options);
     const card = join(work, 'card.md');
     const plan = join(work, 'plan.md');
     cpSync(options.card, card);
