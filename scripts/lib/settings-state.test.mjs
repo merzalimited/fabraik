@@ -8,7 +8,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as checkAgents from './check-agents.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { SETTING_NAMES } from './seat-settings.mjs';
 import { readSettingsState, SETTINGS_SCHEMA } from './settings-state.mjs';
 
 const OID = '0123456789abcdef0123456789abcdef01234567';
@@ -23,6 +25,23 @@ const CODEX_BUILDER = '.codex/agents/builder.toml';
 const sandbox = mkdtempSync(join(tmpdir(), 'settings-state-'));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
 const folder = () => mkdtempSync(join(sandbox, 'dir-'));
+
+// Whether this machine lets an unprivileged process create a file symlink. Only Windows without Developer Mode or
+// administrator rights refuses, with EPERM; any other failure, and any failure elsewhere, is thrown.
+// A second copy of the probe in scripts/lib/factory-sync.test.mjs, which exports none.
+function fileSymlinksAvailable() {
+  const dir = mkdtempSync(join(sandbox, 'probe-'));
+  try {
+    writeFileSync(join(dir, 'target'), '');
+    symlinkSync('target', join(dir, 'link'), 'file');
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && /** @type {NodeJS.ErrnoException} */ (error).code === 'EPERM') return false;
+    throw error;
+  }
+}
+
+const NEEDS_FILE_SYMLINK = { skip: !fileSymlinksAvailable() && 'creating a file symlink on Windows needs Developer Mode or administrator rights' };
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
@@ -124,6 +143,27 @@ test('settings state: the schema names each runtime\'s models, efforts and setti
   });
 });
 
+test('settings state: the shared setting names, the schema arrays and the turn caps cannot be changed by a caller', () => {
+  assert.ok(Object.isFrozen(SETTING_NAMES), 'SETTING_NAMES');
+  assert.ok(Object.isFrozen(SETTING_NAMES.claude), 'SETTING_NAMES.claude');
+  assert.ok(Object.isFrozen(SETTING_NAMES.codex), 'SETTING_NAMES.codex');
+  const { seats } = SETTINGS_SCHEMA;
+  const arrays = {
+    efforts: SETTINGS_SCHEMA.efforts,
+    waitLevels: SETTINGS_SCHEMA.waitLevels,
+    claudeFallbackModels: SETTINGS_SCHEMA.claudeFallbackModels,
+    'claude.models': seats.claude.models,
+    'claude.settings': seats.claude.settings,
+    'codex.models': seats.codex.models,
+    'codex.settings': seats.codex.settings,
+  };
+  for (const [name, array] of Object.entries(arrays)) assert.ok(Object.isFrozen(array), `schema ${name}`);
+  assert.ok(Object.isFrozen(seats.claude.turnCaps), 'schema claude.turnCaps');
+  // The turn caps are exported as a frozen plain object, or not exported (a lookup is exported instead); never a mutable Map.
+  const { TURN_LIMITS } = /** @type {Record<string, unknown>} */ (checkAgents);
+  assert.ok(TURN_LIMITS === undefined || (!(TURN_LIMITS instanceof Map) && Object.isFrozen(TURN_LIMITS)), 'the exported turn caps are mutable');
+});
+
 test('settings state: the project snapshot reads fetched main\'s shipped seat values, saved overrides, changed settings, turn caps, runtimes, settings and read time', async () => {
   const seats = [
     { path: CLAUDE_BUILDER, canonical: claudeSeat('builder', 'sonnet', 'high', 150), rendered: claudeSeat('builder', 'opus', 'high', 150) },
@@ -186,6 +226,23 @@ test('settings state: a seat the manifest records defaults for reports those def
     claudeEntry('oracle', { model: 'opus', effort: 'high', maxTurns: 90 }, { maxTurns: 80 }, ['maxTurns'], 90),
     claudeEntry('security-reviewer', { model: 'opus', effort: 'high', maxTurns: 120 }, { maxTurns: 100 }, ['maxTurns'], 120),
   ]);
+});
+
+test('settings state: a capped seat whose shipped charter has no maxTurns line fails the snapshot with its cause', async () => {
+  const noTurns = `---
+name: oracle
+description: A seat.
+model: opus
+effort: high
+---
+The charter body.
+`;
+  // The manifest fingerprints these very bytes, so only the missing turn limit can refuse them.
+  const files = tree({ settings: { version: 1, runtimes: ['claude'], seats: {} }, seats: [{ path: CLAUDE_ORACLE, canonical: noTurns }] });
+  await assert.rejects(
+    snapshotOf(fakeGit(files).git),
+    { message: `${CLAUDE_ORACLE} at fetched main ${OID}: maxTurns is missing, so its turn cap cannot be read` },
+  );
 });
 
 test('settings state: a single-runtime repository\'s snapshot holds only that runtime\'s seats', async () => {
@@ -383,16 +440,23 @@ test('settings state: a corrupt lead file fails the snapshot with its cause', as
   await assert.rejects(machineOf(tooMany.configHome), { message: `${tooMany.path} must set cap to a whole number from 1 to 16, not 17` });
 });
 
-test('settings state: a lead file that is not a regular file fails the snapshot with its cause', async () => {
+test('settings state: a lead file that is a directory fails the snapshot with its cause', async () => {
+  const directory = leadFile();
+  mkdirSync(directory.path);
+  await assert.rejects(machineOf(directory.configHome), { message: `${directory.path} is not a regular file (a directory)` });
+});
+
+test('settings state: a dangling or looping symlink as the lead file fails the snapshot with its cause', NEEDS_FILE_SYMLINK, async () => {
   const dangling = leadFile();
   symlinkSync('no-such-file.json', dangling.path);
   await assert.rejects(machineOf(dangling.configHome), { message: `${dangling.path} is not a regular file (a symlink)` });
 
-  const directory = leadFile();
-  mkdirSync(directory.path);
-  await assert.rejects(machineOf(directory.configHome), { message: `${directory.path} is not a regular file (a directory)` });
+  const looping = leadFile();
+  symlinkSync('lead.json', looping.path);
+  await assert.rejects(machineOf(looping.configHome), { message: `${looping.path} cannot be read: ELOOP` });
+});
 
-  // The nearest allowed case: a symlink to a valid lead file reads its cap.
+test('settings state: a symlink to a valid lead file reads its cap', NEEDS_FILE_SYMLINK, async () => {
   const linked = leadFile();
   writeFileSync(join(linked.configHome, 'fabraik', 'real.json'), '{ "cap": 7 }');
   symlinkSync('real.json', linked.path);
@@ -467,6 +531,11 @@ test('settings state: a machine setting change is tier 1', async () => {
   await refusedChange({}, { scope: 'machine', key: 'cap', value: 0 }, 'cap must be a whole number from 1 to 16, not 0');
   await refusedChange({}, { scope: 'machine', key: 'cap', value: 17 }, 'cap must be a whole number from 1 to 16, not 17');
   await refusedChange({}, { scope: 'machine', key: 'enrolledProjects', value: ['alpha', 'alpha'] }, 'enrolledProjects must be a list of distinct project names');
+});
+
+test('settings state: an unknown machine setting is refused whatever its value', async () => {
+  await refusedChange({}, { scope: 'machine', key: 'notifications', value: ['alpha'] }, 'unknown machine setting "notifications"');
+  await refusedChange({}, { scope: 'machine', key: 'notifications', value: true }, 'unknown machine setting "notifications"');
 });
 
 test('settings state: seat overrides and the supplemental reviewer are tier 2', async () => {
@@ -593,4 +662,93 @@ test('settings state: a seat change under a runtime the repository leaves out is
   );
   // The nearest allowed case: the runtime the repository keeps.
   assert.deepEqual(await classified(claudeOnly, seatChange('claude', 'builder', 'model', 'opus')), changed(2));
+});
+
+// The messages of an address the readers do not judge are the implementation's: these assert the refusal and the name it
+// gives the address, never an internal error.
+const refusedNaming = (settings, proposed, name, options) => assert.rejects(async () => classified(settings, proposed, options), (error) => {
+  const { message } = /** @type {Error} */ (error);
+  assert.ok(!(error instanceof TypeError), `an internal error, not a refusal: ${message}`);
+  assert.match(message, name);
+  return true;
+});
+
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, workflowGuides, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`;
+
+/** @type {[string, object, object, string][]} */
+const REMOVALS = [
+  ['an unknown project key', {}, projectChange('foo', undefined), UNKNOWN_KEY],
+  ['a retired project key', {}, projectChange('preApprovedRun', undefined), `${SETTINGS}: preApprovedRun is retired: remove it; waitForOwner sets when finished work waits for you`],
+  [
+    'a Codex maxTurns setting',
+    {},
+    seatChange('codex', 'builder', 'maxTurns', undefined),
+    `${SETTINGS}: seats.codex.builder: is not a setting of the codex runtime (known: model, model_reasoning_effort); found "maxTurns"; ${RECOVERY}`,
+  ],
+  [
+    'a setting of a seat under a runtime the repository leaves out',
+    { runtimes: ['claude'] },
+    seatChange('codex', 'builder', 'model_reasoning_effort', undefined),
+    `${SETTINGS}: seats.codex: names a seat although runtimes leaves codex out; found "builder"`,
+  ],
+];
+for (const [title, settings, proposed, message] of REMOVALS) {
+  test(`settings state: removing ${title} is refused with the readers' own cause, never unchanged`, () => refusedChange(settings, proposed, message));
+}
+
+test('settings state: a setting of a seat the manifest does not list is refused with a cause, never an internal error', async () => {
+  await refusedNaming({}, seatChange('claude', 'nonexistent', 'model', undefined), /nonexistent/);
+  await refusedNaming({}, seatChange('claude', 'nonexistent', 'model', 'opus'), /nonexistent/);
+});
+
+// `__proto__` is an ordinary unknown name: it is refused, and nothing is written to a prototype. Whatever a proposal leaks
+// into Object.prototype is removed again so that later tests are unaffected.
+async function withoutPrototypeWrites(run) {
+  const before = new Set(Object.getOwnPropertyNames(Object.prototype));
+  const leaked = [];
+  try {
+    await run();
+  } finally {
+    for (const name of Object.getOwnPropertyNames(Object.prototype)) {
+      if (before.has(name)) continue;
+      leaked.push(name);
+      delete Object.prototype[name];
+    }
+  }
+  assert.deepEqual(leaked, [], 'the proposal wrote to Object.prototype');
+}
+
+for (const [title, proposed] of [
+  ['a seat', seatChange('claude', '__proto__', 'revPolluted', 'pwned')],
+  ['a runtime', seatChange('__proto__', 'revPolluted', 'model', 'opus')],
+  ['a project key', projectChange('__proto__', { revPolluted: 'pwned' })],
+]) {
+  test(`settings state: __proto__ as ${title} is refused and writes to no prototype`, () =>
+    withoutPrototypeWrites(() => refusedNaming({}, proposed, /__proto__/)));
+}
+
+test('settings state: editing a returned snapshot does not change what the classifier compares against', async () => {
+  const { snapshot, classify } = await stateOf({});
+  const builder = snapshot.project.seats.find(({ runtime, seat }) => runtime === 'claude' && seat === 'builder');
+  /** @type {NonNullable<typeof builder>} */ (builder).override.model = 'opus';
+  // The saved override is still none, so naming opus is a real change.
+  assert.deepEqual(classify(seatChange('claude', 'builder', 'model', 'opus')), changed(2));
+});
+
+test('settings state: the snapshot never fetches an object the clone does not hold', async () => {
+  const source = repositoryWithMain('when-needed');
+  const bare = folder();
+  git(source, 'clone', '-q', '--bare', source, bare);
+  git(bare, 'config', 'uploadpack.allowFilter', 'true');
+  const clone = folder();
+  git(clone, 'clone', '-q', '--filter=blob:none', '--no-checkout', `file://${bare}`, clone);
+  git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const objects = () => git(clone, 'count-objects', '-v');
+  const before = objects();
+
+  await assert.rejects(
+    readSettingsState({ root: clone, configHome: folder(), now: () => 0 }),
+    { message: `settings state unavailable: ${SETTINGS} cannot be read at fetched main ${git(clone, 'rev-parse', 'refs/remotes/origin/main').trim()}` },
+  );
+  assert.equal(objects(), before, 'taking the snapshot fetched an object');
 });
