@@ -405,8 +405,8 @@ const CHECKS_PASSED = checks({ test: 'pass', 'sweep-scope': 'skipping' });
 // by a step's `identityTakes` ms after its identity reply, and by `rulesTakes` ms after every rules reply but the first.
 // `ready` and `deadline` are minutes from START_CLOCK. One synchronous `ghExec(args, env)` serves every read and records the
 // environment each was given. A sleep past the two-hundredth, or a clock past 50 minutes, means the wait never stopped.
-/** @param {object[]} steps @param {ScenarioOptions & { ready?: number, deadline?: number, env?: object, rulesTakes?: number }} [options] */
-async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_HOST: 'ghe.example.com' }, rulesTakes = 0, ...scenarioOptions } = {}) {
+/** @param {object[]} steps @param {ScenarioOptions & { ready?: number, deadline?: number, env?: object, rulesTakes?: number, gitEnv?: (clock: { advance: (ms: number) => void }) => object }} [options] */
+async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_HOST: 'ghe.example.com' }, rulesTakes = 0, gitEnv, ...scenarioOptions } = {}) {
   const scenario = createScenario(steps, { origin: ORIGIN, ...scenarioOptions });
   const calls = [];
   const envs = [];
@@ -424,7 +424,13 @@ async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_
     if (code === 0) return body + '\n';
     throw Object.assign(new Error(body), { status: code, stdout: '', stderr: body + '\n' });
   };
-  const gitExec = () => (scenarioOptions.origin ?? ORIGIN).url + '\n';
+  const gitCalls = [];
+  const gitExec = (gitArgs) => {
+    gitCalls.push(gitArgs);
+    return (scenarioOptions.origin ?? ORIGIN).url + '\n';
+  };
+  let gitEnvCalls = 0;
+  const gitEnvOption = gitEnv ? { gitEnv: () => { gitEnvCalls += 1; return gitEnv({ advance: (ms) => { clock += ms; } }); } } : {};
   const lines = [];
   const output = { log: (line) => lines.push(line), error: (line) => lines.push(line) };
   const sleepTimes = [];
@@ -433,9 +439,9 @@ async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_
     clock += ms;
     if (sleepTimes.length > 200 || clock - START_CLOCK > 50 * MIN) throw new Error('the watch did not stop');
   };
-  const status = await main(['--checks', '7', HEAD, at(ready), at(deadline)], { ghExec, gitExec, output, now: () => clock, sleep, env });
+  const status = await main(['--checks', '7', HEAD, at(ready), at(deadline)], { ghExec, gitExec, output, now: () => clock, sleep, env, ...gitEnvOption });
   assertReadOnly(calls);
-  return { status, lines, last: lines.at(-1), calls, envs, callTimes, sleepTimes, stoppedAt: clock - START_CLOCK };
+  return { status, lines, last: lines.at(-1), calls, gitCalls, gitEnvCalls, envs, callTimes, sleepTimes, stoppedAt: clock - START_CLOCK };
 }
 
 test('merge-watch exits 2 with its usage before any gh call for a missing, non-numeric or extra argument, or any flag outside the draft form', () => {
@@ -3545,4 +3551,41 @@ test('checks wait: a pass that ends at or after the deadline never asks to sleep
   assert.equal(run.status, 75, run.lines.join('\n'));
   assert.ok(run.sleepTimes.length > 0, 'the pass asked to sleep');
   assert.ok(run.sleepTimes.every((ms) => ms >= 0), `a negative sleep was asked for: ${run.sleepTimes}`);
+});
+
+test('checks wait: as a process, a deadline already passed exits 75 having started no git or gh process', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'merge-watch-fake-git-'));
+  try {
+    const record = join(bin, 'git-calls');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$@" >> '${record}'\nexit 0\n`, { mode: 0o755 });
+    const stamp = (offset) => new Date(Date.now() + offset).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const run = runCli(['--checks', '7', HEAD, stamp(-5 * MIN), stamp(-MIN)], [{ view: OPEN_BLOCKED, checks: CHECKS_PASSED }], {
+      origin: ORIGIN,
+      childEnv: { PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(run.status, 75, `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`);
+    assert.match(String(run.lastOut), /^the deadline /);
+    const started = existsSync(record) ? readFileSync(record, 'utf8') : '';
+    assert.equal(started, '', `a git process started at or after the deadline: ${started}`);
+    assert.deepEqual(run.calls, []);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test('checks wait: a deadline that passes during Git environment discovery gives 75 with no Git read after it', async () => {
+  const run = await checksWait([{ checks: CHECKS_PASSED }], { gitEnv: (clock) => { clock.advance(46 * MIN); return {}; } });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.equal(run.gitEnvCalls, 1);
+  assert.deepEqual(run.gitCalls, [], 'no Git read starts after discovery passed the deadline');
+  assert.deepEqual(run.calls, []);
+});
+
+test('checks wait: a Git environment discovery failure before the deadline ends 1 with its reason', async () => {
+  const reason = "cannot list git's repository-scoped variables (spawn failed)";
+  const run = await checksWait([{ checks: CHECKS_PASSED }], { gitEnv: () => { throw new Error(reason); } });
+  assert.equal(run.status, 1, run.lines.join('\n'));
+  assert.equal(run.last, reason);
+  assert.deepEqual(run.gitCalls, []);
+  assert.deepEqual(run.calls, []);
 });
