@@ -36,14 +36,15 @@ document is the one authority for the fail-loud invocation rule.
    failure fails loudly and is diagnosed first as a possible test-oracle defect (wording, timing,
    stale fixture) before it is treated as an implementation defect; an unavailable observation is unavailable
    evidence, never a pass. Before fresh review, log each new or strengthened test's focused evidence through
-   `node scripts/run-log.mjs`. Use the runner's native exact selection for one or several explicitly named tests
-   that support one coherent claim; grouping is optional. Record the intended full test identities, including
-   their files, in the handoff before the run. Report each intended test’s actual result and the executed count
-   against that list; for a receipt the coordinator checks, its `tests=` counts report the executed set. For name patterns, anchor each whole title at both ends, `^<full title>$`, escaping
-   regular-expression characters and combining exact alternatives where needed. Inspect actual execution and each
-   result against the intended selection: zero, missing, skipped, or unintended tests make the evidence incomplete
-   and fail verification. Whether a `strict-tdd` red run that selected unintended tests still shows its red came
-   first is a question for the chronology audit in `resume`, never a discrimination proof. Keep individual
+   `node scripts/run-log.mjs`. Record the intended full test identities, including their files, in the handoff
+   before the run. Select `node --test` tests with
+   `node scripts/run-log.mjs --exact-test "<title>" <label> -- node --test <files>`, one `--exact-test` for each named
+   test that supports one coherent claim, where `<title>` is the test's own name or its suite names and its name joined
+   by spaces. Run-log escapes each title and exits non-zero when a named test matched nothing, matched more than once,
+   or was skipped or marked todo, or when an unnamed test ran. Select another runner's tests with its native exact
+   selector and check the selection yourself: zero, missing, skipped, or unintended tests make the evidence incomplete
+   and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that selected
+   unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a discrimination proof. Keep individual
    diagnostic runs where needed. Grouped evidence follows the per-claim red-then-green cycle in `strict-tdd`: use
    the smallest focused set of cases needed to expose one coherent claim, which may contain related material
    behaviours or cases, as the `tdd` skill defines. Invoke fail-loud scripts directly: their own exit status is
@@ -268,12 +269,11 @@ Node version after the receipt was written is a known invalidation and runs it a
 
 Inside a Claude Code job worktree, a focused run names its test file through a quoted pattern when the file's path
 contains the letters `git`:
-`node scripts/run-log.mjs <label> -- node --test --test-name-pattern="^<full title>$" "scripts/lib/unsafe-g*.test.mjs"`,
-where `node --test` expands the pattern itself and the title is written with its regular-expression characters, such as
-parentheses, escaped. Claude Code's worktree check can read those letters in the plain path
-`scripts/lib/unsafe-git.test.mjs` and refuse the command as git it cannot verify; `CLAUDE.md` owns that rule. The pattern matches the intended file and no other, and the reported test count is checked as
-for any focused run. The test-output hook runs that command as one plain command, so a focused run adds no pipe or
-redirect of its own.
+`node scripts/run-log.mjs --exact-test "<title>" <label> -- node --test "scripts/lib/unsafe-g*.test.mjs"`,
+where `node --test` expands the pattern itself. Claude Code's worktree check can read those letters in the plain path
+`scripts/lib/unsafe-git.test.mjs` and refuse the command as git it cannot verify; `CLAUDE.md` owns that rule. The
+pattern matches the intended file and no other, and run-log checks the tests it selects as for any exact run. The
+test-output hook runs that command as one plain command, so a focused run adds no pipe or redirect of its own.
 
 On the selected native Windows runner, continuous integration runs the five installed samples and real Git-hook observer
 through `installed_windows`, unless the base is `main` and every changed path is on the skip list, plus, in the same job, the test files

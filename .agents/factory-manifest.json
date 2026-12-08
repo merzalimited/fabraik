@@ -419,7 +419,7 @@
     },
     {
       "path": ".agents/templates/builder-handoff.md",
-      "sha256": "1e69f69fac8e4452788fcd445cef5fb02e0f9089e215913528b6f5682ee4c178"
+      "sha256": "6b41865f63d91233054085c419e73e967556a7bdeee5e0db465046afc6ec7612"
     },
     {
       "path": ".agents/templates/planner-handoff.md",

@@ -29,8 +29,8 @@ Each labelled value sits on its label's line. `Construction mode:` holds exactly
 two modes is two handoffs.
 
 Use the evidence block for each affected existing test's file, full title and protected behaviour. Include their
-exact selections in the implementation handoff's `Focused verification command:` line. Combine selections with
-the runner's native selector where possible. Use a fail-loud sequence of focused commands otherwise. Include
+exact selections in the implementation handoff's `Focused verification command:` line. Combine selections in one command where possible: repeated `--exact-test` titles for `node --test`, or the runner's
+native selector otherwise. Use a fail-loud sequence of focused commands otherwise. Include
 each test once. For strict work, include these selections in the implementation handoff only.
 
 `docs/TESTING-STRATEGY.md` owns evidence admissions, focused selection and reporting; `resume` under "5. Build"
