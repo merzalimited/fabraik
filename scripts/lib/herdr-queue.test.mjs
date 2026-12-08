@@ -3270,10 +3270,23 @@ test("the anchors use Herdr's mono setting and fall back when it is not a name",
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
   // The face `text` is drawn in: the innermost set on the path from `node`, none where `text` is not drawn.
   const faceOf = (node, text) => (strings(node).includes(text) ? pathTo(node, text).flatMap((found) => called(found, 'font_family')).at(-1)?.[0] : undefined);
-  for (const [setting, face] of [['Geist Mono', 'Geist Mono'], [42, 'JetBrains Mono']]) {
+  for (const [setting, face] of [['Geist Mono', 'Geist Mono'], [42, 'JetBrains Mono'], ['', 'JetBrains Mono']]) {
     host.settingsValue = { font_family: setting };
     assert.equal(faceOf(needsCardAt(host.render(), 't1'), 'card 7'), face, `with the setting ${JSON.stringify(setting)}, the card reference is in ${face}`);
   }
+});
+
+// new behaviour: only the Inbox pill gained a dot; a Decisions kind chip is drawn without one, as before.
+test('a Decisions kind chip carries no dot, as before the Inbox pill gained one', async () => {
+  const tree = (await itemScene([retroItem()])).render();
+  const nodes = [...walk(tree)].map(([node]) => node);
+  const chip = nodes.find((node) => called(node, 'h').some(([height]) => height === 20) && called(node, 'px').some(([side]) => side === 7)
+    && strings(node).includes('Weekly retro'));
+  assert.ok(chip, `a chip reads Weekly retro: ${strings(tree).join(' | ')}`);
+  const dot = [...walk(chip)].map(([node]) => node)
+    .find((node) => node !== chip && (called(node, 'size').some(([size]) => size === 6) || called(node, 'w').some(([width]) => width === 6)));
+  assert.equal(dot, undefined, 'the chip holds no 6 wide dot');
+  assert.equal(called(chip, 'gap').some(([gap]) => gap === 5), false, 'the chip has no gap(5)');
 });
 
 test("Open selects the session's space, tab and pane, from a Needs you card and from a Running line", async () => {
