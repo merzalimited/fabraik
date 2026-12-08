@@ -247,6 +247,7 @@ const HELD_APPS = Object.values(HELD_QUESTIONS);
 const HELD_RECEIPTS = new Map([["sent-to-codex", "Sent to Codex"], ["sent-to-antigravity", "Sent to Antigravity"]]);
 const isHeldMenu = (item) => item?.category === "menu" && Object.hasOwn(HELD_QUESTIONS, item.toolName);
 const menuSession = (item) => (isCoordinatorMenu(item) ? "Coordinator" : "job");
+const sentReceipt = (item) => (isHeldMenu(item) ? "Answer queued" : `Sent; waiting for the ${menuSession(item)} to take it`);
 const menuRecipient = (item) => (isCoordinatorMenu(item) ? `${folderName(item.repository)} Coordinator` : `card ${item.card}`);
 const cardRef = (item) => (item.category === "menu" ? menuRecipient(item) : `${folderName(item.repository)} card ${item.card}`);
 const firstLine = (text) => text.split("\n").map(oneLine).find(Boolean) ?? "";
@@ -1870,7 +1871,7 @@ export default class Queue extends View {
     }
     if (HELD_RECEIPTS.has(item.delivery)) return { lines: [mutedLine(t, HELD_RECEIPTS.get(item.delivery))], buttons: [] };
     if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.askId)) {
-      return { lines: [mutedLine(t, isHeldMenu(item) ? "Answer queued" : `Sent; waiting for the ${session} to take it`)], buttons: [] };
+      return { lines: [mutedLine(t, sentReceipt(item))], buttons: [] };
     }
     if (!item.answerable) return { lines: [], buttons: [] };
     const form = menuForm(item);
@@ -2035,6 +2036,17 @@ export default class Queue extends View {
     const receipt = HELD_RECEIPTS.has(item.delivery) ? HELD_RECEIPTS.get(item.delivery)
       : item.delivery === "delivered" ? `Delivered to the ${menuSession(item)}` : undefined;
     return this.marks.get(versioned(item)) ?? (receipt === undefined ? undefined : { receipt, local: false });
+  }
+
+  // An ask the owner has answered: handled, sent or queued, and not an undelivered handoff the owner has not put aside.
+  answeredAsk(ask) {
+    return this.handledMark(ask) !== undefined || ask.delivery === "queued" || ask.delivery === "sent"
+      || (this.sent.has(ask.askId) && ask.delivery !== "undelivered");
+  }
+
+  // The receipt of an answered ask: its mark, else the line saying its answer was sent.
+  answerReceipt(ask) {
+    return this.handledMark(ask) ?? { receipt: sentReceipt(ask), local: false };
   }
 
   // The digest box; each line is a button that opens its merge's sheet.
@@ -2775,7 +2787,7 @@ export default class Queue extends View {
       .child(div().flex_none().size(6).rounded(3).bg(t.working))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${agent.program.name}, ${agent.space_name}, ${agent.tab_name}`))
       .child(this.goControl(t, agent));
-    if (ask === undefined || this.marks.has(versioned(ask))) return row;
+    if (ask === undefined) return row;
     const { lines, buttons } = this.responses(ask, t);
     return v_flex().w_full().gap(6).child(row).children(lines)
       .when(buttons.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(buttons)));
@@ -2787,10 +2799,13 @@ export default class Queue extends View {
     const reports = inbox.running.some(workingHeldAgent) ? menuTerminalReports() : undefined;
     const local = Array.isArray(reports) ? reports : [];
     if (this.menusReadKey !== null && menuReadKey(inbox, local) !== this.menusReadKey) this.readAsks(cx, inbox, reports);
-    const needs = inbox.blocked.map((agent) => {
+    const needs = [];
+    const handled = [];
+    for (const agent of inbox.blocked) {
       const ask = this.askOf(agent.address);
-      return { agent, ask: isHeldMenu(ask) ? undefined : ask };
-    });
+      const entry = { agent, ask: isHeldMenu(ask) ? undefined : ask };
+      (entry.ask !== undefined && this.answeredAsk(entry.ask) ? handled : needs).push(entry);
+    }
     const running = [];
     for (const agent of inbox.running) {
       const latest = workingHeldAgent(agent) ? this.askOf(agent.address) : undefined;
@@ -2799,13 +2814,16 @@ export default class Queue extends View {
       const ask = terminal !== undefined && terminal.report?.app === HELD_QUESTIONS[latest.toolName] && terminal.report.state === "working"
         && pid === latest.terminalPid && terminal.created_ms === latest.terminalCreatedMs
         && (terminal.state === undefined || terminal.state === "live") ? latest : undefined;
-      (ask?.answerable && !this.sent.has(ask.askId) ? needs : running).push({ agent, ask });
+      if (ask !== undefined && this.answeredAsk(ask)) {
+        handled.push({ agent, ask });
+        running.push({ agent, ask: undefined });
+      } else (ask?.answerable ? needs : running).push({ agent, ask });
     }
-    return { needs, running, unreadable: inbox.unreadable };
+    return { needs, handled, running, unreadable: inbox.unreadable };
   }
 
   // A session the app could not read may still need the owner, so the empty state requires a complete read.
-  inboxLines(t, { needs, running, unreadable }) {
+  inboxLines(t, { needs, handled, running, unreadable }) {
     setAgentOrder([...needs, ...running].map(({ agent }) => agent.address));
     const heading = (text) => div().font_semibold().child(text);
     return [
@@ -2816,6 +2834,9 @@ export default class Queue extends View {
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
       ...(needs.length === 0 && unreadable > 0 ? [] : [v_flex().gap(8).child(heading("Needs you"))
         .children(needs.length === 0 ? [mutedLine(t, `Nobody needs you. ${running.length} running.`)] : needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)))]),
+      ...(handled.length === 0 ? [] : [v_flex().gap(8)
+        .child(h_flex().w_full().justify_between().child(heading("Handled")).child(div().text_color(t.muted).child(String(handled.length))))
+        .children(handled.map(({ ask }) => this.receipt(ask, this.answerReceipt(ask), t)))]),
       ...(running.length === 0 ? [] : [v_flex().gap(8).child(heading("Running")).children(running.map(({ agent, ask }) => this.runningLine(t, agent, ask)))]),
     ];
   }
