@@ -24,30 +24,27 @@ Use GitHub on `github.com`, which the board, checks and release commands depend 
 - Node.js 26.13.1 or later is the declared minimum for the command and installed checks. The
   [installation matrix](INSTALL-EVIDENCE.md#installation-matrix-and-evidence) distinguishes that floor from exercised
   versions.
-- Git and a Portable Operating System Interface (POSIX) shell, `sh`, are available. On native Windows, use Git for
-  Windows, which supplies the shell for the installed Git hooks and shell-based runtime hooks. The
-  [shell locator](../src/scripts/lib/posix-shell.mjs) also finds Git for Windows' shell beside Git when it is absent
-  from `PATH`. Keep system Windows PowerShell available for the
-  [directory-identity fallback](INSTALL-INIT-REFERENCE.md#the-command). PowerShell 7 alone does not supply that
-  executable.
-- The GitHub command line, `gh`, is installed and signed in, with the scopes
-  [step 1](#1-prepare-your-tools-and-board) gives. Init uses it to verify the attestation of the release the copy is
-  at.
-- A GitHub Project to use as the board, owned by a personal account or by an organisation. By default it must hold two
-  single-select fields. `Status` has the options Backlog, Ready, In progress, Awaiting push, In review and Done.
-  `Workstream` has the options Go-to-market, Product and Platform. An existing board may instead use a supported
-  generated-format `scripts/lib/board-config.mjs`, present before init starts.
+- Git and a Portable Operating System Interface (POSIX) shell, `sh`, are available. On native Windows, Git for Windows
+  supplies that shell, and [Native Windows](#native-windows) covers its fallbacks.
+- The GitHub command line, `gh`, is installed and signed in. Where you choose GitHub Projects as the board, it also
+  holds the scopes [step 1](#1-prepare-your-tools-and-board) gives. Init uses it to verify the attestation of the
+  release the copy is at.
+- Where you choose GitHub Projects as the board, a GitHub Project to use as the board, owned by a personal account or
+  by an organisation. By default it must hold two single-select fields. `Status` has the options Backlog, Ready,
+  In progress, Awaiting push, In review and Done. `Workstream` has the options Go-to-market, Product and Platform. An
+  existing board may instead use a supported generated-format `scripts/lib/board-config.mjs`, present before init
+  starts.
   [Board configuration format](INSTALL-INIT-REFERENCE.md#board-configuration-format) gives its exact rules.
 - A copy of Fabraik to run the command from. It need not be a git repository. It must not be the target. The command
   fetches only the board and, for a copy at a release tag, that published release. Downloading the public release needs
   no sign-in, but verifying its attestation needs `gh` signed in. Board access is separate and depends on your tracker
   and board permissions.
 
-The GitHub board is for teams. Each answer to the cards question needs its own tracker:
+The GitHub board suits one person or a team. Each answer to the cards question needs its own tracker:
 
 | Cards answer | Suits | What it needs |
 |---|---|---|
-| `github` | A team | The GitHub Project this list names |
+| `github` | One person or a team | The GitHub Project this list names |
 | `markdown` | One person working alone | No project. Markdown cards are for one person: nothing coordinates two people or machines on one markdown install until push, which refuses the second claim |
 | `linear` | A team that plans in Linear | No project. A Linear team and a personal Linear application programming interface (API) key, set up after the install as [the Linear manual](LINEAR-CARDS.md#team-setup) says |
 | `jira` | A team using Jira Cloud | An existing project and nonsecret mappings. [The Jira manual](JIRA-CARDS.md#setup) owns metadata setup and the private classic personal API-token file. Init makes no Jira request and creates no Jira configuration in the service |
@@ -59,9 +56,8 @@ Pull requests, checks and merges still run on GitHub in every case.
 
 Install Node.js, Git and the GitHub command-line tool, `gh`, using the requirements under
 [Before you start](#before-you-start). Use a normal terminal on Linux or macOS, or native PowerShell on Windows.
-Windows Subsystem for Linux is a separate environment. Install and sign in to each runtime you intend to select,
-Claude Code, Codex or both, using its provider's setup instructions. You need access to the configured seats' models
-too.
+Install and sign in to each runtime you intend to select, Claude Code, Codex or both, using its provider's setup
+instructions. You need access to the configured seats' models too.
 
 Confirm the tools are available and check your GitHub sign-in:
 
@@ -75,8 +71,9 @@ gh auth status --hostname github.com
 Each tool prints its version, and the last command reports whether you are signed in to `github.com`.
 
 If you are not signed in, run `gh auth login --hostname github.com` and complete the prompts. Your account needs
-access to your target repository and the board you choose. The status command prints a
-`Token scopes:` line. For an existing board that line needs `'read:project'` or `'project'`, and for a personal board
+access to your target repository. Only where you choose GitHub Projects as the board does it need the project access
+and scopes the rest of this section gives. The status command prints a `Token scopes:` line. For an existing GitHub
+Project that line needs `'read:project'` or `'project'`, and for a personal board
 init creates it needs `'project'`. Where the line already lists the scope, skip the refresh. Otherwise, for an existing
 board, run `gh auth refresh --hostname github.com --scopes read:project`. If you want init to create a personal board,
 run `gh auth refresh --hostname github.com --scopes project` instead. The refresh starts a sign-in in your browser. It
@@ -85,11 +82,19 @@ prints a one-time code, copies it to your clipboard and finishes once you enter 
 Externally supplied tokens need equivalent permissions from their issuer. Never paste a credential into a repository,
 command example or issue.
 
-For an existing board, use the default fields or prepare the supported generated-format configuration in
+For an existing GitHub Project, use the default fields or prepare the supported generated-format configuration in
 [Board configuration format](INSTALL-INIT-REFERENCE.md#board-configuration-format). Keep its owner, owner kind and
 project number for the installer. An organisation board must already exist, as
 [the init questions](INSTALL-INIT-REFERENCE.md#the-questions) say. For a personal account, you can instead answer
 `create` and confirm creation when init asks. Creation uses the default Status and Workstream fields.
+
+### Native Windows
+
+Use Git for Windows, which supplies the shell for the installed Git hooks and shell-based runtime hooks. The
+[shell locator](../src/scripts/lib/posix-shell.mjs) also finds Git for Windows' shell beside Git when it is absent
+from `PATH`. Keep system Windows PowerShell available for the
+[directory-identity fallback](INSTALL-INIT-REFERENCE.md#the-command). PowerShell 7 alone does not supply that
+executable. Windows Subsystem for Linux is a separate environment.
 
 ## 2. Obtain the fixed distribution
 
@@ -162,7 +167,7 @@ govern the workflow.
 
 On success, init reports how many files it wrote, lists each kept file and prints the remaining setup steps. A refusal
 needs the remedy under [exit codes](INSTALL-INIT-REFERENCE.md#exit-codes). An incomplete result needs
-[recovery after exit 4](#after-exit-4).
+[recovery after exit 4](#after-exit-4). A run killed outright needs [recovery after a killed run](#after-a-killed-run).
 
 Then follow [After it runs](#after-it-runs) in full; init does not perform those steps for you. Each one matters:
 dependencies, the committed lockfile, installed checks, the installation pull request, the verified `test` check,

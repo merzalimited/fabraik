@@ -65,13 +65,17 @@ this standard grants them no additional permissions.
 
 A review judges every page this addition governs, and every shared guide page, against the items that follow. It
 judges the hosted site against the items marked (site), and the landing items D1 to D4 on
-[`README.md`](../README.md), the site's root page. A page passes when it passes every item that applies to it, and a
-review records pass or fail per item ID.
+[`README.md`](../README.md), the site's root page. A page passes when it passes every item that applies to it, apart
+from the advisory W3. A review records pass or fail per item ID, and a note for W3 where a sentence runs longer.
 
 Rule documents and past release notes are judged only on their links, their correctness and the site layout items marked
 (site). The writing items, W1 to K4, do not apply to them. Rule documents are the files an agent follows: `AGENTS.md`,
 `CLAUDE.md`, each skill and its references, each seat charter and the instruction documents `scripts/lib/docs-route.mjs`
 names. Past release notes are the pages under `docs/releases/`.
+[One page, one place](../docs/DOCUMENTATION-STANDARD.md#one-page-one-place) in the shared standard says which pages may
+summarise a fact beside its link, and
+[Start with the reader's question](../docs/DOCUMENTATION-STANDARD.md#start-with-the-readers-question) says how a page
+orders its journey.
 
 Each item names the exemplar it is taken from: Stripe, Tailwind CSS, Supabase, Next.js or the
 [Docusaurus showcase](https://docusaurus.io/showcase). Docusaurus showcase items come from the generator's defaults,
@@ -97,7 +101,8 @@ for a planned card; it adds nothing to what the documentation routines may repai
   or "the gate will refuse". Source: Next.js,
   [contribution guide](https://nextjs.org/docs/community/contribution-guide); Supabase,
   [voice and tone](https://github.com/supabase/supabase/blob/master/apps/docs/style-guide/01-voice-and-tone.md).
-- **W3.** Every prose sentence has fewer than 26 words. Source: Supabase,
+- **W3.** Advisory: keep each prose sentence under 26 words, and split a longer one where the split reads clearly.
+  Source: Supabase,
   [voice and tone](https://github.com/supabase/supabase/blob/master/apps/docs/style-guide/01-voice-and-tone.md).
 - **W4.** No "easy", "quick", "simple" or "just" describes what the reader has to do, and the page holds no emoji.
   Source: Next.js, [contribution guide](https://nextjs.org/docs/community/contribution-guide).

@@ -7,9 +7,31 @@ description: This page is the front page of the workflow guide. It shows how AI 
 This workflow lets AI agents build and maintain software in a git repository while the owner makes the decisions that
 matter. Use this page to see the whole workflow at once, and to find the page that answers your question.
 
-The owner decides what to build and whether a finished change may ship. A repository may also ask the owner to approve
-each completed plan before the agents build it. Agents do the rest of the work, and tests and reviews the agents cannot
-skip check it. Each step leaves a record the owner can read without reading code.
+The owner decides what to build and whether a finished change may ship. How a finished change reaches `main` depends on
+the route its job runs on and on the `waitForOwner` key in the settings file.
+[Merging on evidence](../.agents/skills/resume/references/merge-on-evidence.md) owns that key and every wait reason, and
+[the Herdr merge route](../.agents/skills/resume/references/herdr-job.md#the-merge-route) owns a coordinator's job.
+
+| | Merge on its evidence | A Herdr coordinator's job | Wait for the owner |
+|---|---|---|---|
+| Setting | `waitForOwner` set to `when-needed` or `on-screen` | Any `waitForOwner` value, which this route ignores | `waitForOwner` set to `always`, or left out |
+| What starts each card | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names. On a GitHub board, a pre-approved run can take startable `Ready` cards one after another | The coordinator, which takes startable `Ready` cards in board order | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names |
+| What waits for the owner | A card marked `show-me-first`; under `on-screen`, any change visible on screen; a card another wait reason holds | Only a card marked `show-me-first`. A failed or missing required check, or a missing screenshot, holds the job until the job repairs it | Every card |
+| How a held card ships | The owner reads its decision card and screenshot, and says yes | The owner removes the marker, which is the yes | The owner reads its decision card and screenshot, and says yes |
+| When the owner reads the decision card | Before the merge for a held card, after it for the rest | Before the merge for a marked card, after it for the rest | Before the merge |
+
+Outside a Herdr coordinator's job, a missing setting means waiting for the owner. On any route, mark a card `show-me-first` to see
+it, with its screenshot where it changes the screen, before it merges. A repository can also turn on plan approval, so
+the owner approves each completed plan before the agents build it. Each step leaves a record the owner can read without
+reading code.
+
+Agents do the rest of the work, and three kinds of control check it, as
+[Enforcement and instruction](AI-WORKFLOW-enforcement.md) sets out. On GitHub, branch rulesets refuse a merge before the
+required checks pass, though an identity with the administrator bypass can skip them. Runtime hooks check the shell
+commands agents run, helper handoffs and each turn's end, but only once the runtime has loaded and trusted them. Git
+hooks check commits and pushes, but only where git hooks are switched on. Everything else is a workflow instruction the
+agents follow. Before work [merges on its evidence](../.agents/skills/resume/references/merge-on-evidence.md), a board
+command checks the saved write-up's Failed, Untested and review lines. That shows the record is complete, not that each review took place.
 
 What the agents build is ordinary source code in a git repository, with its own architecture, tests, history and review.
 Any developer with access can read, run and extend it. Every decision reaches the owner in plain language, so steering
