@@ -454,8 +454,9 @@ function indexGitBatches(root, args, units) {
 }
 
 // Records each file entry's executable bit in root's index, where the checkout does not honour file modes and so
-// keeps that bit only there; returns at once where it does. Region entries are not recorded. Before staging anything it
-// calls `attempting`, where given, with each path's row as `ls-files --stage` gives it ("mode object 0").
+// keeps that bit only there; returns at once where it does. Region entries are not recorded. Just before each
+// `update-index` batch runs it calls `attempting`, where given, with that batch's rows by path, each as
+// `ls-files --stage` gives it ("mode object 0"), so a batch never reached reports none.
 export function recordIndexModes(root, entries, attempting) {
   if (honoursFileModes(root)) return;
   const files = entries.filter((entry) => !('region' in entry));
@@ -491,10 +492,14 @@ export function recordIndexModes(root, entries, attempting) {
       throw refusal(paths, executable, cause);
     }
   }
-  attempting?.(new Map(groups.flatMap(({ rows }) => rows)));
   // Hash every group and validate every batch before staging anything; native cacheinfo retains conflict refusal.
-  for (const { executable, paths, batches } of groups) {
+  for (const { executable, paths, rows, batches } of groups) {
+    let next = 0;
     for (const batch of batches) {
+      // A batch is `update-index --add` and then one `--cacheinfo` pair a row, in the group's order.
+      const count = (batch.length - 2) / 2;
+      attempting?.(new Map(rows.slice(next, next + count)));
+      next += count;
       if (git(root, ...batch) === null) throw refusal(paths, executable);
     }
   }

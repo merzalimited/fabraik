@@ -2352,12 +2352,15 @@ test('refuses a staged copy whose folder became a symlink after it was written',
   t.after(() => rmSync(aside, { recursive: true, force: true }));
   const before = liveState(target);
   let fired = false;
+  // The fixture's own move, which the wrapped rename records among the update's moves.
+  let fixtureMove = ['', ''];
   // The link probe follows every staged write and its first stat, so the folder moves before verification.
   const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, link) => {
     const result = call(existing, link);
     if (!fired && slashed(link).endsWith('/link-probe')) {
       fired = true;
       const staged = join(dirname(link), 'staged', '.githooks');
+      fixtureMove = [staged, join(aside, '.githooks')];
       fs.renameSync(staged, join(aside, '.githooks'));
       symlinkSync(join(aside, '.githooks'), staged, process.platform === 'win32' ? 'junction' : 'dir');
     }
@@ -2366,7 +2369,7 @@ test('refuses a staged copy whose folder became a symlink after it was written',
   assert.ok(fired, 'the wrapper must move the staged hook folder outside the target behind a link');
   assert.equal(run.status, 1, run.output);
   assert.match(run.output, /staged\/\.githooks\/fixture: its parent [^\n]* is a symlink/);
-  assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+  assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder) && !(paths[0] === fixtureMove[0] && paths[1] === fixtureMove[1])), []);
   assert.deepEqual(liveState(target), before);
 });
 
