@@ -81,6 +81,7 @@ const CHIP_ROLES = { ...KIND_ROLES, merge: "ansi2", question: "ansi5" };
 const HOLDING = "Holding up work";
 const WHEN_YOU_CAN = "When you can";
 const HANDLED = "Handled";
+const DOCK = "Projects & Coordinators";
 const railSections = (items) => [
   [HOLDING, items.filter((item) => TIER_1.includes(item.category) || item.category === "menu")],
   [WHEN_YOU_CAN, items.filter((item) => TIER_2.includes(item.category))],
@@ -248,6 +249,7 @@ const AGENT_LINES = new Map([["blocked", AGENT_WAITING], ["working", "Building n
 const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud", "claude"], ["Codex", "codex"]]);
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const SEND = "mods/workspace-chrome/chevron-right.svg";
+const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
 const X = "mods/workspace-chrome/x.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
@@ -608,16 +610,6 @@ function coordinatorChoice(board) {
     && new Set(choice.installed).size === choice.installed.length
     && choice.installed.includes("antigravity") === (choice.runtime === "antigravity")) return choice;
   return { unread: "Saved default unavailable: the queue returned invalid coordinator settings" };
-}
-
-// The project tile keeps its Coordinator line and carries the runtime controls below it.
-function projectTile(t, repository, waiting, line, controls) {
-  return v_flex().flex_grow(1).flex_shrink(1).flex_basis(200).min_w(0).gap(6).px(12).py(10).rounded(10).bg(t.raised).border_1()
-    .border_color(line.blocked ? t.blocked : t.border)
-    .child(h_flex().items_center().justify_between().gap(8)
-      .child(div().min_w(0).truncate().text_size(14).font_semibold().child(folderName(repository)))
-      .child(div().flex_none().text_size(12).text_color(t.muted).child(waiting === 0 ? "Nothing for you" : `${waiting} need you`)))
-    .child(coordinatorLine(t, line).text_size(12)).children(controls);
 }
 
 // The Floor stage a board card is drawn in, or null where it is not drawn: a proposed card is Suggested whatever its
@@ -1117,6 +1109,11 @@ export default class Queue extends View {
     // The key of the card the Decisions view selects, or null for the first waiting card; `selectedItem` resolves it.
     /** @type {string | null} */
     this.selected = null;
+    // Whether the Decisions dock is open, and the repositories whose dock rows show their Coordinator controls; both last
+    // only for this opening.
+    this.dockOpen = true;
+    /** @type {Set<string>} */
+    this.dockRows = new Set();
     this.focusHandle = cx.focus_handle();
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc.
     if (this.overlay !== null) this.focusHandle.focus();
@@ -2270,7 +2267,7 @@ export default class Queue extends View {
   }
 
   // The Decisions view: problem lines, then the rail beside the detail pane. The rail lists the waiting cards in its two
-  // sections, then the receipts of the handled ones under Handled, with a tile for each project at its foot, the boards'
+  // sections, then the receipts of the handled ones under Handled, with the dock at its foot, which lists the boards'
   // projects in their order, then the other projects in item order. The pane draws the selected card whole, or the empty
   // block where nothing waits and no problem shows, above the digest strip.
   decisionLines(cache, t) {
@@ -2300,12 +2297,10 @@ export default class Queue extends View {
             .child(div().text_size(12.5).font_semibold().child(name))
             .child(monoSpan(String(rows.length)).text_size(11).text_color(t.muted)))
           .child(v_flex().gap(4).children(rows)))))
-      .when(projects.length > 0, (el) => el.child(h_flex().flex_none().flex_wrap().gap(6).px(12).py(10).border_t(1).border_color(t.border)
-        .children(projects.map((repository) => {
-          const board = boards.find((entry) => entry?.repository === repository);
-          const line = coordinatorStatus(board);
-          return projectTile(t, repository, unmarked(tiered.filter((item) => item.repository === repository)), line, this.coordinatorControls(t, board, line));
-        }))));
+      .when(projects.length > 0, (el) => el.child(this.dock(t, projects.map((repository) => {
+        const board = boards.find((entry) => entry?.repository === repository);
+        return { repository, board, line: coordinatorStatus(board), waiting: unmarked(tiered.filter((item) => item.repository === repository)) };
+      }))));
     const pane = v_flex().flex_1().min_w(0).min_h(0)
       .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex().w_full().max_w(760).mx_auto().px(24).py(20)
@@ -2314,6 +2309,48 @@ export default class Queue extends View {
     return [v_flex().flex_1().min_h(0)
       .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
       .child(h_flex().flex_1().min_h(0).items_stretch().child(rail).child(pane))];
+  }
+
+  // The Projects & Coordinators dock: a heading that opens and closes it, then, open, a row per project, which scroll;
+  // closed, a line for each project whose Coordinator waits on the owner.
+  dock(t, projects) {
+    const inert = this.beneathSheet();
+    const heading = pressedBy(Button.new("fabraik-queue-dock").w_full().flex().items_center().gap(6).rounded(6).border_1()
+      .border_color(t.canvas).focus((s) => s.border_color(t.foreground)).accessibility_label(`${DOCK}, ${this.dockOpen ? "open" : "closed"}`),
+    inert ? null : (_event, cx) => { this.dockOpen = !this.dockOpen; cx.notify(); })
+      .when(!inert, (el) => el.cursor_pointer())
+      .child(svg(this.dockOpen ? CHEVRON_DOWN : SEND).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(DOCK))
+      .child(monoSpan(String(projects.length)).flex_none().text_size(11).text_color(t.muted));
+    const dot = (blocked) => div().w(6).h(6).flex_none().rounded(3).bg(blocked ? t.blocked : t.muted);
+    return v_flex().flex_none().max_h("45%").gap(6).px(12).py(10).border_t(1).border_color(t.border).child(heading)
+      .children(this.dockOpen ? [v_flex().id("fabraik-queue-dock-rows").flex_shrink(1).min_h(0).overflow_y_scrollbar().gap(6)
+        .children(projects.map((project) => this.dockRow(t, project, dot)))]
+        : projects.filter(({ line }) => line.blocked).map(({ repository }) => h_flex().items_center().gap(6).child(dot(true))
+          .child(div().min_w(0).text_size(12).text_color(t.foreground).child(`${folderName(repository)}: Coordinator waiting on you`))));
+  }
+
+  // A dock row: a button holding the Coordinator's dot, the folder and its count, which shows or hides the Coordinator
+  // controls; under it, on its own line that wraps and is never cut, the Coordinator line, then those controls.
+  dockRow(t, { repository, board, line, waiting }, dot) {
+    const folder = folderName(repository);
+    const open = this.dockRows.has(repository);
+    const inert = this.beneathSheet();
+    const toggle = (_event, cx) => {
+      if (!this.dockRows.delete(repository)) this.dockRows.add(repository);
+      cx.notify();
+    };
+    return v_flex().gap(6).px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(line.blocked ? t.blocked : t.border)
+      .child(pressedBy(Button.new(`fabraik-queue-dock-row:${repository}`).w_full().flex().items_center().gap(6).rounded(6).border_1()
+        .border_color(t.raised).focus((s) => s.border_color(t.foreground))
+        .accessibility_label(`${folder}, ${open ? "hide" : "show"} Coordinator controls`), inert ? null : toggle)
+        .when(!inert, (el) => el.cursor_pointer())
+        .child(dot(line.blocked))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(folder))
+        .child(div().flex_none().text_size(12).text_color(t.muted)
+          .child(waiting === 0 ? "Nothing for you" : h_flex().child(monoSpan(String(waiting))).child(" need you"))))
+      .child(div().w_full().text_size(12).child(coordinatorLine(t, line)))
+      .children(open ? this.coordinatorControls(t, board, line) : []);
   }
 
   // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press

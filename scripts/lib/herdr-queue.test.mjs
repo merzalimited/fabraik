@@ -3135,8 +3135,7 @@ test('the Decisions view counts and lists waiting menus', async () => {
   const lines = strings(decisions);
   assert.equal(progressText(decisions), '2 waiting, 0 handled', `the Decisions header counts the menu: ${lines.join(' | ')}`);
   assert.ok(!lines.some((line) => line.startsWith('Nothing') && line.includes('waiting on you')), 'the Decisions view does not say nothing waits');
-  const tile = lines.indexOf('a');
-  assert.equal(lines[tile + 1], '2 need you', `the project's tile counts the menu: ${lines.join(' | ')}`);
+  assert.equal(flatText(dockRowOf(decisions, 'a').kids.at(-1)), '2 need you', `the project's tile counts the menu: ${lines.join(' | ')}`);
   assert.ok(itemButtons(decisions, menu.key).some((button) => labelOf(button) === 'No, put aside for card 9'), 'the Decisions view lists the menu, answerable');
 });
 
@@ -4062,9 +4061,8 @@ test('a card the view cannot read is a problem line in its place, beside the car
 });
 
 test('a project tile shows its waiting count and Coordinator line, and a board entry the view cannot read fails nothing', async () => {
-  // A tile is the one element the Decisions view gives a 200 basis: its folder, its count, its Coordinator line, its outline.
-  const tiles = (tree) => nodesOf(tree, 'v_flex').filter((node) => called(node, 'flex_basis').length > 0)
-    .map((tile) => [...strings(tile), called(tile, 'border_color').at(-1)[0]]);
+  // A tile is a dock row: its folder, its count, its Coordinator line, its outline.
+  const tiles = (tree) => dockTexts(tree).map(({ texts, entry }) => [...texts, called(entry, 'border_color').at(-1)[0]]);
   const board = (folder) => ({ repository: `/repos/${folder}`, cards: [] });
   const noSpace = 'No Herdr space for this project';
   const boards = [board('empty'), board('one'), board('waits'), null, 'not an entry', board('neither')];
@@ -4112,8 +4110,8 @@ test('a project tile shows its waiting count and Coordinator line, and a board e
 
 // new behaviour: the panel knows no lead, so a project tile whose board is not in the read names its Coordinator.
 test('a project tile whose board is not in the read says the Coordinator state is not in this read', async () => {
-  // The tile is the one element the Decisions view gives a 200 basis; the test above keeps its own selector, which adds the outline.
-  const tiles = (tree) => nodesOf(tree, 'v_flex').filter((node) => called(node, 'flex_basis').length > 0).map(strings);
+  // A tile is a dock row; the test above keeps its own selector, which adds the outline.
+  const tiles = (tree) => dockTexts(tree).map(({ texts }) => texts);
   const host = await decisionsScene({ ...panelCache([inRepository('one', 'merge', 5)]), boards: [] });
   const tree = host.render();
   assert.deepEqual(tiles(tree).map((tile) => [tile[0], tile.at(-1)]), [['one', 'Coordinator state not in this read']]);
@@ -4144,6 +4142,20 @@ function dockEntryOf(tree, folder) {
   for (let up = parents.get(entry); up && dockRowsOf(up).length === 1; up = parents.get(up)) entry = up;
   return entry;
 }
+// A host whose dock row for `folder` has been pressed open.
+async function expandDockRow(host, folder) {
+  await host.click(buttonsIn(host.render()).find((button) => labelOf(button) === `${folder}, show Coordinator controls`));
+  return host;
+}
+// Each closed dock row's texts, its folder, its count, then its Coordinator line, and the element holding the row, which
+// carries its outline.
+const dockTexts = (tree) => {
+  const parents = new Map(walk(tree));
+  return dockRowsOf(tree).map((row) => {
+    const entry = parents.get(row);
+    return { texts: [...row.kids, ...entry.kids.slice(1)].map(flatText).filter(Boolean), entry };
+  });
+};
 const dockOpeners = (tree, folder) => buttonsIn(dockEntryOf(tree, folder)).map(controlName).filter((name) => name?.startsWith('Open '));
 
 // new behaviour: the dock is one control at its heading, whose label reports its state; closed, it keeps a waiting Coordinator's line.
@@ -5579,7 +5591,8 @@ test('1211 the Decisions tile saves Antigravity and offers Open Antigravity once
   const missing = [...KNOWN_AGENTS, { ...ANTIGRAVITY, installed: false }];
   const optedIn = { runtime: 'antigravity', installed: ['claude', 'codex', 'antigravity'] };
   const button = 'Open Antigravity once';
-  const sceneOf = async (coordinator, programs) => decisionsAgentScene([], [{ repository, folder: repository, cards: [], moves: true, places: true, coordinator }], programs);
+  // The row is expanded first, so its Coordinator controls are drawn.
+  const sceneOf = async (coordinator, programs) => expandDockRow(await decisionsAgentScene([], [{ repository, folder: repository, cards: [], moves: true, places: true, coordinator }], programs), 'a');
   const openers = (tree) => buttonsIn(tree).filter((found) => controlName(found) === button);
   const opens = (tree) => buttonsIn(tree).map(controlName).filter((name) => name?.startsWith('Open ')).sort();
 
@@ -5619,7 +5632,8 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   const repository = '/repos/a';
   const ANTIGRAVITY = { key: 'antigravity', name: 'Antigravity', icon: 'icons/antigravity.svg', tint: false, agent: true, run: ['agy'], installed: true };
   const button = 'Open Antigravity once';
-  const sceneOf = async (coordinator, programs) => decisionsAgentScene([], [{ repository, folder: repository, cards: [], moves: true, places: true, coordinator }], programs);
+  // The row is expanded first, so its Coordinator controls are drawn.
+  const sceneOf = async (coordinator, programs) => expandDockRow(await decisionsAgentScene([], [{ repository, folder: repository, cards: [], moves: true, places: true, coordinator }], programs), 'a');
   const opens = (tree) => buttonsIn(tree).map(controlName).filter((name) => name?.startsWith('Open '));
   const inconsistentChoices = [{ runtime: 'claude', installed: ['claude', 'antigravity'] }, { runtime: 'antigravity', installed: ['claude'] }];
 
@@ -5648,14 +5662,14 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   }
 });
 
-test('a coordinator line draws its label muted and its state word in the foreground, on the Board header, the Floor row and the Decisions tile', async () => {
+test('a coordinator line draws its label muted and its state word in the foreground, on the Board header, the Floor row and the Decisions dock row', async () => {
   const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
   // A blocked Coordinator, since the Floor row draws a coordinator line only when it waits on the owner.
   const scene = (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'blocked')], machineList: [{ name: null, layout: 'ready' }] });
   const board = scene(await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [])] })).render();
   const floor = scene(await floorScene({ ...panelCache([]), boards: [floorBoard('a')] })).render();
   const decisions = scene(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] })).render();
-  for (const [why, tree] of [['the Board header', board], ['the Floor row', floorRows(floor)[0][0]], ['the Decisions tile', decisions]]) {
+  for (const [why, tree] of [['the Board header', board], ['the Floor row', floorRows(floor)[0][0]], ['the Decisions dock row', decisions]]) {
     assert.equal(colourOf(tree, 'Coordinator '), 'muted', `${why}: the label is muted`);
     assert.equal(colourOf(tree, 'waiting on you'), 'foreground', `${why}: the state word is in the foreground`);
   }
@@ -5711,6 +5725,8 @@ if (process.argv.at(-1) === 'claude') {
   ], 'each allowed press starts one opener with fixed arguments, and refusals start none');
 
   const { home: panelHome, cache: panelCacheRead } = releasedHome(t, [repository]);
+  // The project's dock row is expanded first, so its Coordinator controls are drawn.
+  const expandedScene = async (/** @type {Parameters<typeof decisionsScene>} */ ...args) => expandDockRow(await decisionsScene(...args), 'Project With Spaces');
   const claude = 'Open Claude Code once';
   const codex = 'Open Codex once';
   const saved = { runtime: 'claude', installed: ['claude', 'codex'] };
@@ -5719,7 +5735,7 @@ if (process.argv.at(-1) === 'claude') {
     await refresh({ home: panelHome, runCollector, terminals: NO_TERMINALS });
     return panelCacheRead();
   };
-  const scene = (/** @type {{ runtime?: string, installed?: string[], unread?: string }} */ coordinator = saved, /** @type {Exec} */ execResult = OK) => decisionsScene({ ...panelCache([]), boards: [
+  const scene = (/** @type {{ runtime?: string, installed?: string[], unread?: string }} */ coordinator = saved, /** @type {Exec} */ execResult = OK) => expandedScene({ ...panelCache([]), boards: [
     { ...github, repository, folder: repository, coordinator },
   ] }, execResult);
   const controls = (tree) => buttonsIn(tree).filter((button) => [claude, codex].includes(controlName(button)));
@@ -5736,7 +5752,7 @@ if (process.argv.at(-1) === 'claude') {
   const cacheWithBoth = await refreshWith(() => collectorDocument({ board: github }));
   assert.deepEqual(cacheWithBoth.boards[0].coordinator, saved, 'refresh keeps the valid optional field');
   const replies = [];
-  const host = await decisionsScene(cacheWithBoth, () => new Promise((resolve) => replies.push(resolve)));
+  const host = await expandedScene(cacheWithBoth, () => new Promise((resolve) => replies.push(resolve)));
   const tree = host.render();
   for (const line of ['Nothing for you', 'Saved default: Claude Code', 'Choose for this session']) {
     assert.ok(strings(tree).includes(line), line);
@@ -5766,11 +5782,11 @@ if (process.argv.at(-1) === 'claude') {
   const single = await scene({ runtime: 'codex', installed: ['codex'] });
   assert.ok(strings(single.render()).includes('Saved default: Codex'));
   assert.deepEqual(enabled(single.render()), [codex]);
-  const nonGitHub = await decisionsScene({ ...panelCache([]), boards: [{ repository, folder: repository, cards: [], moves: false, places: false }] });
+  const nonGitHub = await expandedScene({ ...panelCache([]), boards: [{ repository, folder: repository, cards: [], moves: false, places: false }] });
   await refuses(nonGitHub);
   assert.doesNotMatch(strings(nonGitHub.render()).join('\n'), /Saved default|Choose for this session/);
 
-  const legacy = await decisionsScene(await refreshWith(() => collectorDocument({ board: { ...github, coordinator: undefined } })));
+  const legacy = await expandedScene(await refreshWith(() => collectorDocument({ board: { ...github, coordinator: undefined } })));
   await refuses(legacy, /Saved default unavailable\. Refresh after updating this project's Fabraik release\./);
   await refuses(await scene({ unread: 'settings could not be read' }), /settings could not be read/);
   for (const [runtime, savedLabel, installed, installedLabel, button] of [
@@ -5780,7 +5796,7 @@ if (process.argv.at(-1) === 'claude') {
     const unavailable = { runtime, installed: [installed] };
     const cache = await refreshWith(() => collectorDocument({ board: { ...github, coordinator: unavailable } }));
     assert.deepEqual(cache.boards[0].coordinator, unavailable, 'refresh keeps the unavailable saved default');
-    for (const fallback of [await decisionsScene(cache), await scene(unavailable)]) {
+    for (const fallback of [await expandedScene(cache), await scene(unavailable)]) {
       const view = fallback.render();
       assert.ok(strings(view).includes(`Saved default: ${savedLabel}`));
       assert.ok(strings(view).includes('The saved default is unavailable because it is not installed.'));
@@ -5794,13 +5810,13 @@ if (process.argv.at(-1) === 'claude') {
   const unknown = { runtime: 'other', installed: ['claude'] };
   const corrupt = await refreshWith(() => collectorDocument({ board: { ...github, coordinator: unknown } }));
   assert.deepEqual(corrupt.boards[0].coordinator, { unread: 'the queue reader returned invalid coordinator settings' });
-  await refuses(await decisionsScene(corrupt), /invalid coordinator settings/);
+  await refuses(await expandedScene(corrupt), /invalid coordinator settings/);
   await refuses(await scene(unknown), /invalid coordinator settings/);
   const boardOutage = await refreshWith(() => collectorDocument({ board: null,
     sources: [{ name: 'board', ok: false, error: 'board access denied' }] }));
-  await refuses(await decisionsScene(boardOutage), /board access denied/);
+  await refuses(await expandedScene(boardOutage), /board access denied/);
   const collectorOutage = await refreshWith(() => { throw new Error('collector stopped'); });
-  await refuses(await decisionsScene(collectorOutage), /the queue reader failed: collector stopped/);
+  await refuses(await expandedScene(collectorOutage), /the queue reader failed: collector stopped/);
 
   const project = (tabs) => herdrSpace('s1', repository, tabs);
   const tab = herdrTab('s1-coordinator', 'Coordinator');

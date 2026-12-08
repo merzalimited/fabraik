@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "a2b1523f041ac12eaafe93668df7a61521d00c850ca6dc18db5c4f4036950a4c"
+      "sha256": "9df5b6b8ce1c821fbcb49d2d148006ee4494e6be787fa1a063b2fcb9ba90ce67"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -251,7 +251,7 @@
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
-      "sha256": "1ae652c97a7c990361eb9caebbcecaeb06d39461198320b389ddc010d776e9dd"
+      "sha256": "8418d1882ac36032ade7b0d785feab8fe284ef7cd08dacf8bb59e9dfc93cdebf"
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
@@ -887,7 +887,7 @@
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
-      "sha256": "1ae652c97a7c990361eb9caebbcecaeb06d39461198320b389ddc010d776e9dd"
+      "sha256": "8418d1882ac36032ade7b0d785feab8fe284ef7cd08dacf8bb59e9dfc93cdebf"
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
@@ -1605,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "18a6b4d896bcb132cd46c2b91939c550b17fe68a60542519b1ad263fc82725ee"
+      "sha256": "c52ed5e1188e67fae2fbeacf35de553d144631da3c17c951cf5026e4b30f7e01"
     },
     {
       "path": "scripts/lib/home-project.mjs",
