@@ -1735,13 +1735,33 @@ function unservedRelativeLinks(file, markdown, renderedSet) {
   });
 }
 
-test('included pages link only pages the site renders or files it serves', async () => {
-  const { rendered } = await siteRenderedSet();
+test('included pages link no file the site does not render', async () => {
+  const { config, rendered } = await siteRenderedSet();
   const renderedSet = new Set(rendered);
-  const offenders = rendered.flatMap((file) => unservedRelativeLinks(file, readFileSync(path.join(root, file), 'utf8'), renderedSet).map((url) => `${file} -> ${url}`));
+  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
+  const offenders = rendered.flatMap((file) => unservedRelativeLinks(file, readFileSync(path.join(root, file), 'utf8'), renderedSet, preprocess).map((url) => `${file} -> ${url}`));
 
   assert.ok(rendered.length > 0, 'the rendered set is found');
-  assert.deepEqual(offenders, [], `pages link a file the site neither renders nor serves:\n${offenders.join('\n')}`);
+  assert.deepEqual(offenders, [], `pages link a file the site does not render:\n${offenders.join('\n')}`);
+});
+
+test('the unserved-link check flags an extensionless file the site does not render in links, definitions, anchors and template guidance', async () => {
+  const { config, rendered } = await siteRenderedSet();
+  const renderedSet = new Set(rendered);
+  const preprocess = (filePath, fileContent) => config.markdown.preprocessor({ filePath, fileContent });
+  const page = '.agents/skills/create-verification-skill/SKILL.md';
+  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE)', renderedSet, preprocess), ['LICENSE'], 'inline link to an extensionless file');
+  assert.deepEqual(unservedRelativeLinks(page, '[licence][l]\n\n[l]: LICENSE', renderedSet, preprocess), ['LICENSE'], 'definition of an extensionless file');
+  assert.deepEqual(unservedRelativeLinks(page, '<a href="LICENSE">licence</a>', renderedSet, preprocess), ['LICENSE'], 'raw anchor to an extensionless file');
+  assert.deepEqual(unservedRelativeLinks(page, '[licence](LICENSE#top)', renderedSet, preprocess), ['LICENSE#top'], 'extensionless file with a fragment');
+  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL)', renderedSet, preprocess), [], 'extensionless route of a rendered page');
+  assert.deepEqual(unservedRelativeLinks(page, '[resume](../resume/SKILL.md)', renderedSet, preprocess), [], 'rendered page with its extension');
+  assert.deepEqual(unservedRelativeLinks(page, '[build](../../../docs-site/build.mjs)', renderedSet, preprocess), [], 'served file with an extension');
+  assert.deepEqual(
+    unservedRelativeLinks('.github/pull_request_template.md', '<!-- See [the licence](../.agents/skills/create-verification-skill/LICENSE). -->\n', renderedSet, preprocess),
+    ['../.agents/skills/create-verification-skill/LICENSE'],
+    'extensionless file linked in template guidance',
+  );
 });
 
 test('the GitHub-copy link check reads raw HTML anchors, dot-segment paths and canonical src/ sources', () => {
