@@ -24,7 +24,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -715,12 +715,15 @@ test('a push rewrite only the throwaway worktree\'s configuration loads is refus
     ok(root, ['clone', '-q', '--bare', remote, other]);
     const otherRefs = ok(other, ['for-each-ref']);
     // The checkout's own configuration loads the rewrite only in a linked worktree, whose git directory is under worktrees/.
+    // git writes the include file, so a Windows path is quoted as git reads it; the condition takes forward slashes.
     const rewrite = join(root, 'worktree-only.gitconfig');
-    writeFileSync(rewrite, `[url "${other}"]\n\tpushInsteadOf = ${remote}\n`);
-    ok(repo, ['config', `includeIf.gitdir:${commonDir}/worktrees/.path`, rewrite]);
+    ok(root, ['config', '-f', rewrite, `url.${other}.pushInsteadOf`, remote]);
+    ok(repo, ['config', `includeIf.gitdir:${commonDir.replaceAll('\\', '/')}/worktrees/.path`, rewrite]);
     const before = remoteMain();
     const result = save('planApproval=true');
     assert.equal(result.status, 1, output(result));
+    // Only the worktree's recheck loads the include, so only it can raise this.
+    assert.ok(output(result).includes('origin does not have exactly one push destination matching the repository it fetches from'), output(result));
     assert.ok(output(result).includes(NOTHING_SAVED), output(result));
     assert.ok(!output(result).includes(other), `the other repository's path was printed: ${output(result)}`);
     assert.equal(ok(other, ['for-each-ref']), otherRefs, 'the push reached another repository');
@@ -855,4 +858,81 @@ test('an origin URL carrying credentials is refused before any fetch and never p
       assertNothingLeft(label);
     });
   }
+});
+
+// new behaviour
+test('a symlink in a seat folder, committed on main or made by a checkout hook, is never written through', { skip: process.platform === 'win32' && 'a Windows checkout writes a symlink as a plain file without the symlink privilege' }, () => {
+  withSaveRemote({ gate: 'adopter' }, ({ root, repo, remote, ok, remoteMain, advanceMain, save, assertNothingLeft }) => {
+    const outside = join(root, 'outside.txt');
+    writeFileSync(outside, 'outside bytes\n');
+    const before = advanceMain(() => symlinkSync(outside, join(repo, '.claude/agents/custom.md')));
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.equal(readFileSync(outside, 'utf8'), 'outside bytes\n', 'the save wrote through a committed symlink');
+    assertNothingLeft('a committed symlink');
+  });
+  withSaveRemote({ gate: 'adopter' }, ({ root, hook, save, assertNothingLeft }) => {
+    const outside = join(root, 'outside.txt');
+    writeFileSync(outside, 'outside bytes\n');
+    // In the throwaway worktree only, the hook swaps a manifest-listed seat for a symlink out of the repository.
+    hook('repo', 'post-checkout', `rm -f ${CLAUDE_SEAT} && ln -s '${outside}' ${CLAUDE_SEAT}`);
+    const result = save('planApproval=true');
+    assert.equal(readFileSync(outside, 'utf8'), 'outside bytes\n', `the save wrote through a hook's symlink: ${output(result)}`);
+    assertNothingLeft('a hook\'s symlink');
+  });
+});
+
+// new behaviour
+test('a file under a seat folder whose bytes are not UTF-8 reaches main unchanged', () => {
+  withSaveRemote({ gate: 'adopter' }, ({ repo, remote, ok, remoteMain, advanceMain, save, assertNothingLeft }) => {
+    const binary = '.claude/agents/reference.bin';
+    const before = advanceMain(() => write(join(repo, binary), Buffer.from([0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28, 0x0a])));
+    const pinnedBlob = ok(remote, ['rev-parse', `${before}:${binary}`]);
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}:${binary}`]), pinnedBlob, 'main\'s blob for the binary file changed');
+    assertNothingLeft('a non-UTF-8 file');
+  });
+});
+
+// new behaviour
+test('a relative local origin is resolved against the checkout, never the throwaway worktree', () => {
+  // The checkout sits three folders down, so origin's path climbs to the remote from it, and to a decoy from the worktree.
+  withSaveRemote({ repoName: 'a/b/c/repo' }, ({ root, repo, commonDir, remote, ok, remoteMain, save, assertNothingLeft }) => {
+    ok(repo, ['remote', 'set-url', 'origin', '../../../../owner/canonical']);
+    const decoy = resolve(commonDir, 'fabraik-settings', 'reserved', '../../../../owner/canonical');
+    assert.ok(decoy.startsWith(join(root, 'a')), `the decoy is not the path origin names from the worktree: ${decoy}`);
+    ok(root, ['clone', '-q', '--bare', remote, decoy]);
+    const decoyRefs = ok(decoy, ['for-each-ref']);
+    const before = remoteMain();
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${after}^`]), before);
+    assert.equal(ok(decoy, ['for-each-ref']), decoyRefs, 'the push reached the repository the path names from the worktree');
+    assertNothingLeft('a relative origin');
+  });
+});
+
+// new behaviour
+test('a local origin whose folder name holds # saves like any other', () => {
+  withSaveRemote({}, ({ root, repo, remote, ok, save, assertNothingLeft }) => {
+    const hashed = join(root, 'hash#remote.git');
+    ok(root, ['clone', '-q', '--bare', remote, hashed]);
+    ok(repo, ['remote', 'set-url', 'origin', hashed]);
+    const before = ok(hashed, ['rev-parse', 'main']);
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = ok(hashed, ['rev-parse', 'main']);
+    assert.notEqual(after, before, 'main did not move on the remote');
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(hashed, ['rev-parse', `${after}^`]), before);
+    assertNothingLeft('a # in the path');
+  });
 });
