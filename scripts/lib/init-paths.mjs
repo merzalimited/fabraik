@@ -95,3 +95,22 @@ export function onPath(env, name) {
   }
   return null;
 }
+
+// What this machine's PATH can run, for the terminal to suggest. It runs nothing. A PATH entry may be wrapped in one pair
+// of double quotes on any platform, as the review runner reads it. The Gemini routes run `agy`, so `antigravity` alone is
+// reported apart.
+export function installedTools(env) {
+  const path = (env.PATH ?? '').split(delimiter).map((entry) => entry.replace(/^"(.*)"$/, '$1')).join(delimiter);
+  const clean = { ...env, PATH: path };
+  const windows = process.platform === 'win32';
+  const found = (...names) => names.some((name) => (windows ? [`${name}.exe`, `${name}.cmd`] : [name]).some((file) => onPath(clean, file) !== null));
+  const foundExe = (...names) => names.some((name) => onPath(clean, windows ? `${name}.exe` : name) !== null);
+  const gemini = foundExe('agy');
+  return {
+    claude: found('claude'),
+    codex: found('codex'),
+    gemini,
+    antigravityOnly: !gemini && foundExe('antigravity'),
+    herdr: foundExe('herdr', 'herdr-app'),
+  };
+}

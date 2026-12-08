@@ -29,6 +29,7 @@ import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettin
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validateJiraConfig } from './jira-config.mjs';
 import { validateAzureConfig } from './azure-config.mjs';
+import { installedTools } from './init-paths.mjs';
 
 const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'gemini', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem'];
 const SETTINGS_KEYS = ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'];
@@ -350,7 +351,7 @@ async function withTerminal({ input, output }, use) {
 }
 
 // The questions asked at a terminal.
-export const askAtTerminal = (streams) => withTerminal(streams, askAnswers);
+export const askAtTerminal = (streams, env = process.env) => withTerminal(streams, (ask) => askAnswers(ask, installedTools(env)));
 
 // A question `ask` that puts one question to the terminal each time it is called, for the confirmation of the settings.
 export const confirmAtTerminal = (streams) => (question) => withTerminal(streams, (ask) => ask(question));
