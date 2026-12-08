@@ -1,0 +1,249 @@
+// home-release.test.mjs — Home `check`: runCheck on a Home re-verifies its lock against the attested release and its
+// cache against that release. A Home is written here by hand from a synthetic release of three files, one executable:
+// lock bytes, and a cache folder whose files and modes the test sets itself. The release is served in process by an
+// `exec` double (the attestation calls) and a mocked `fetch` (the public release route). No expected value is computed
+// by the production code under test.
+// Run: node --test scripts/lib/home-release.test.mjs
+//
+// Price tag: a handful of scratch git repositories and small cache folders; no test reaches GitHub.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { runCheck } from './fabraik-check.mjs';
+import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
+
+const TAG = 'v1.4.0';
+const CANONICAL = 'merzalimited/fabraik';
+const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+const ID = 41;
+const ASSET_ID = 410;
+const LOCK = '.agents/fabraik-lock.json';
+const FILES = [
+  { path: '.githooks/home-fixture', bytes: '#!/bin/sh\nexit 0\n', executable: true },
+  { path: 'docs/home-fixture.md', bytes: '# Home fixture\n' },
+  { path: 'scripts/lib/home-fixture.mjs', bytes: 'export const fixture = 1;\n' },
+];
+const FOLDERS = ['.githooks', 'docs', 'scripts/lib', 'scripts'];
+
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const entries = FILES.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
+const payload = JSON.stringify({
+  format: 1, tag: TAG, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [],
+  manifest: { canonical: CANONICAL, entries },
+  files: FILES.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') })),
+});
+const DIGEST = `sha256:${hash(payload)}`;
+const RELEASES = `https://api.github.com/repos/${CANONICAL}/releases`;
+const METADATA = JSON.stringify({
+  id: ID, url: `${RELEASES}/${ID}`, tag_name: TAG, draft: false, prerelease: false, immutable: true, published_at: '2026-01-01T00:00:00Z',
+  assets: [{ id: ASSET_ID, url: `${RELEASES}/assets/${ASSET_ID}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(payload), digest: DIGEST }],
+});
+const OTHER_DIGEST = `sha256:${'1'.repeat(64)}`;
+const FOLDER_NAME = DIGEST.replace(':', '-');
+
+// The lock bytes a Home locked to the release holds, written out by hand; `fields` replace or add raw JSON values.
+function lockText(fields = {}) {
+  const record = { version: '1', canonical: `"${CANONICAL}"`, tag: `"${TAG}"`, commit: `"${COMMIT}"`, id: String(ID), assetId: String(ASSET_ID), digest: `"${DIGEST}"`, ...fields };
+  return `{\n${Object.entries(record).map(([key, value]) => `  "${key}": ${value}`).join(',\n')}\n}\n`;
+}
+
+// The release served the way GitHub serves it: attestation through `exec`, metadata and asset through fetch.
+function serve(t) {
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input);
+    if (url === `${RELEASES}/tags/${TAG}`) return new Response(METADATA);
+    if (url === `${RELEASES}/assets/${ASSET_ID}`) return new Response(payload);
+    throw new Error(`unexpected fetch ${url}`);
+  });
+  return (args) => {
+    if (args[0] === 'release' && args[1] === 'verify') {
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: `pkg:github/${CANONICAL}@${TAG}`, digest: { sha1: COMMIT } }] } } });
+    }
+    if (args[0] === 'release' && args[1] === 'verify-asset') return '';
+    throw new Error(`unexpected gh invocation: ${args.join(' ')}`);
+  };
+}
+
+function makeWritable(root) {
+  const stat = lstatSync(root, { throwIfNoEntry: false });
+  if (stat === undefined || stat.isSymbolicLink()) return;
+  if (!stat.isDirectory()) {
+    chmodSync(root, 0o644);
+    return;
+  }
+  chmodSync(root, 0o755);
+  for (const name of readdirSync(root)) makeWritable(join(root, name));
+}
+
+// A Home: a git work tree holding `lock` (unless null), and the cache the release's files make, read-only, unless
+// `cache` is false. The cache sits where the platform keeps it, under the scratch folder.
+/** @param {import('node:test').TestContext} t @param {{ lock?: string | null, cache?: boolean }} [options] */
+function home(t, { lock = lockText(), cache = true } = {}) {
+  const base = mkdtempSync(join(tmpdir(), 'fabraik-home-check-'));
+  t.after(() => {
+    makeWritable(join(base, 'cache'));
+    makeWritable(join(base, 'home'));
+    rmSync(base, { recursive: true, force: true });
+  });
+  const target = join(base, 'target');
+  const user = join(base, 'home');
+  mkdirSync(user);
+  const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(init.status, 0, init.stderr);
+  if (lock !== null) {
+    mkdirSync(join(target, '.agents'));
+    writeFileSync(join(target, LOCK), lock);
+  }
+  const posix = process.platform !== 'win32';
+  const cacheBase = process.platform === 'darwin' ? join(user, 'Library', 'Caches') : join(base, 'cache');
+  const folder = join(cacheBase, 'fabraik', 'releases', FOLDER_NAME);
+  if (cache) {
+    for (const { path, bytes, executable } of FILES) {
+      mkdirSync(dirname(join(folder, path)), { recursive: true });
+      writeFileSync(join(folder, path), bytes);
+      chmodSync(join(folder, path), executable ? 0o555 : 0o444);
+    }
+    if (posix) {
+      for (const path of FOLDERS) chmodSync(join(folder, path), 0o555);
+      chmodSync(folder, 0o555);
+    }
+  }
+  const env = { XDG_CACHE_HOME: join(base, 'cache'), LOCALAPPDATA: join(base, 'cache') };
+  const check = async (exec) => {
+    const lines = [];
+    // Not a literal at the call: the cache location inputs are the ones the Home check takes beside runCheck's own.
+    const options = { target, exec, log: (line) => lines.push(line), env, platform: process.platform, home: user };
+    const status = await runCheck(options);
+    return { status, lines, text: lines.join('\n') };
+  };
+  // Run `change` with the cache writable, then restore the read-only state of every folder.
+  const edit = (change) => {
+    makeWritable(folder);
+    change();
+    if (posix) {
+      for (const path of FOLDERS) chmodSync(join(folder, path), 0o555);
+      chmodSync(folder, 0o555);
+    }
+  };
+  return { base, target, folder, check, edit };
+}
+
+const reply = (result) => `exit ${result.status}\n${result.text}`;
+const lineWith = (result, prefix) => result.lines.find((line) => line.startsWith(prefix));
+
+test('home check: a healthy Home reports the lock and the cache and exits 0', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  const result = await fx.check(exec);
+  assert.equal(result.status, 0, reply(result));
+  assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
+  const cache = lineWith(result, 'cache: ');
+  assert.match(cache, /^cache: healthy; /, reply(result));
+  assert.ok(cache.includes(FOLDER_NAME), cache);
+  assert.ok(cache.endsWith(' verified, 3 files read-only'), cache);
+});
+
+test('home check: a corrupt or edited lock is refused with its cause and exits 1', async (t) => {
+  const exec = serve(t);
+  const link = (st) => {
+    const fx = home(st, { lock: null });
+    const outside = join(fx.base, 'outside-lock.json');
+    writeFileSync(outside, lockText());
+    mkdirSync(join(fx.target, '.agents'));
+    try {
+      symlinkSync(outside, join(fx.target, LOCK), 'file');
+    } catch (error) {
+      if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+      st.diagnostic('Skipped the linked lock because Windows denied symbolic link creation');
+      return undefined;
+    }
+    return fx;
+  };
+  const cases = [
+    { what: 'not JSON', make: (st) => home(st, { lock: 'this is not json\n' }), says: /lock/ },
+    { what: 'an unknown key', make: (st) => home(st, { lock: lockText({ x: '1' }) }), says: /unknown key "x"/ },
+    { what: '4097 bytes', make: (st) => home(st, { lock: `${lockText()}${' '.repeat(4097 - Buffer.byteLength(lockText()))}` }), says: /4096/ },
+    { what: 'a lock that is a link', make: link, says: /link|regular file/i },
+    { what: 'a valid digest edited to another', make: (st) => home(st, { lock: lockText({ digest: `"${OTHER_DIGEST}"` }) }), says: new RegExp(`lock digest differs from the canonical release \\(${OTHER_DIGEST}, release ${DIGEST}\\)`) },
+  ];
+  for (const { what, make, says } of cases) {
+    await t.test(what, async (st) => {
+      const fx = make(st);
+      if (fx === undefined) return;
+      const result = await fx.check(exec);
+      assert.equal(result.status, 1, reply(result));
+      const refusal = lineWith(result, 'lock: ');
+      assert.match(refusal, /^lock: refused \(lock .*\); restore \.agents\/fabraik-lock\.json from Git history$/, reply(result));
+      assert.match(refusal, says, reply(result));
+      assert.ok(result.lines.includes('cache: not judged, because the lock was refused'), reply(result));
+      assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+    });
+  }
+});
+
+test('home check: a corrupt or edited cache file is refused with its cause and exits 1', async (t) => {
+  const exec = serve(t);
+  const docs = 'docs/home-fixture.md';
+  const cases = [
+    {
+      what: 'bytes edited', says: /^cache: .*docs\/home-fixture\.md bytes differ from the release; /,
+      change: (fx) => fx.edit(() => { chmodSync(join(fx.folder, docs), 0o644); writeFileSync(join(fx.folder, docs), '# Home fixture, edited\n'); chmodSync(join(fx.folder, docs), 0o444); }),
+    },
+    { what: 'a file missing', says: /^cache: .*docs\/home-fixture\.md missing; /, change: (fx) => fx.edit(() => rmSync(join(fx.folder, docs))) },
+    {
+      what: 'an extra file', says: /^cache: .*extra\.txt not in the release; /,
+      change: (fx) => fx.edit(() => { writeFileSync(join(fx.folder, 'extra.txt'), 'not in the release\n'); chmodSync(join(fx.folder, 'extra.txt'), 0o444); }),
+    },
+    { what: 'the write bit restored', says: /^cache: .*docs\/home-fixture\.md writable; /, change: (fx) => chmodSync(join(fx.folder, docs), 0o666) },
+  ];
+  if (process.platform !== 'win32') {
+    cases.push({ what: 'the executable bit flipped', says: /^cache: .*\.githooks\/home-fixture executable bit differs; /, change: (fx) => chmodSync(join(fx.folder, '.githooks/home-fixture'), 0o444) });
+  }
+  for (const { what, says, change } of cases) {
+    await t.test(what, async (st) => {
+      const fx = home(st);
+      change(fx);
+      const result = await fx.check(exec);
+      assert.equal(result.status, 1, reply(result));
+      assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
+      assert.match(lineWith(result, 'cache: '), says, reply(result));
+      assert.ok(!result.lines.some((line) => line.startsWith('cache: healthy')), reply(result));
+    });
+  }
+});
+
+test('home check: a missing cache is reported with the command that rebuilds it and exits 1', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { cache: false });
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
+  const cache = lineWith(result, 'cache: ');
+  assert.match(cache, /^cache: absent at /, reply(result));
+  assert.ok(cache.includes(FOLDER_NAME), cache);
+  assert.ok(cache.endsWith(`; run fabraik init --home ${TAG} to rebuild it`), cache);
+});
+
+test('home check: an unverifiable release is reported unavailable, never healthy, and exits 4', async (t) => {
+  serve(t);
+  const fx = home(t);
+  const result = await fx.check(() => { throw new Error('gh is not signed in'); });
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.+\); sign in to gh and restore read access, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+});
+
+test('home check: a target holding both a lock and an installed manifest is refused', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  writeFileSync(join(fx.target, MANIFEST_PATH), '{}\n');
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.ok(result.text.includes('target holds both a Home lock and an installed manifest'), reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+});

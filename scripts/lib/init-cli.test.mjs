@@ -1002,3 +1002,21 @@ test('fabraik init --home exits 2 with an answers file, a --from tag or a malfor
     assert.match(refused.stderr, /\| init --home <tag> \[--target <dir>\] \|/, `${what}: ${report(refused)}`);
   }
 });
+
+test('fabraik check on a Home reports the lock and cache healthy and refuses a corrupt lock with its cause', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+
+  const healthy = fx.run('check', '--target', fx.target);
+  assert.equal(healthy.status, 0, report(healthy));
+  assert.ok(healthy.stdout.split('\n').includes(`lock: healthy; ${release.tag} ${release.receipt.digest}, attested commit ${release.commit}`), report(healthy));
+  assert.match(healthy.stdout, new RegExp(`^cache: healthy; .*${release.receipt.digest.replace(':', '-')} verified, 3 files read-only$`, 'm'), report(healthy));
+
+  writeFileSync(join(fx.target, LOCK), lockBytes(release, { x: '1' }));
+  const refused = fx.run('check', '--target', fx.target);
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, /^lock: refused \(lock has an unknown key "x"\); restore \.agents\/fabraik-lock\.json from Git history$/m, report(refused));
+  assert.ok(refused.stdout.split('\n').includes('cache: not judged, because the lock was refused'), report(refused));
+});
