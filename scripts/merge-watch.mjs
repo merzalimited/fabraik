@@ -200,9 +200,10 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
       output.error(`the deadline must be at most 45 minutes after Ready: ${args[4]}`);
       return 2;
     }
+    const gitEnv = dependencies.gitExec ? undefined : gitEnvironment();
     const { exitCode, reason } = await watchChecks({
       ...form,
-      gitExec: dependencies.gitExec ?? ((gitArgs) => execFileSync('git', gitArgs, { env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe', timeout: 15_000 })),
+      gitExec: dependencies.gitExec ?? ((gitArgs) => execFileSync('git', gitArgs, { env: gitEnv, encoding: 'utf8', stdio: 'pipe', timeout: 15_000 })),
       ghExec,
       ghRead,
       env: dependencies.env ?? process.env,

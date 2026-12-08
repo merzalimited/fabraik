@@ -146,8 +146,8 @@ Deliver through the job's reviewed pull request without a local reservation or h
 2. Confirm the open draft belongs to the job's branch in the verified origin, targets `main` and has no queue
    entry or auto-merge request. Require the same full lowercase 40-character commit ID on local `HEAD`, the pull
    request and the one `Reviewed commit:` line under `## Evidence` in both the saved write-up and published body.
-   Take the repository's `before ready` step and revalidate any recorded skip. Recheck the card verdict and run
-   `gh pr ready <number>`. Follow [Run before merge](merge-on-evidence.md#run-before-merge) where a declared
+   Take the repository's `before ready` step and revalidate any recorded skip. Recheck the card verdict, run
+   `gh pr ready <number>` and record its UTC time in the worklog. Follow [Run before merge](merge-on-evidence.md#run-before-merge) where a declared
    check applies.
 3. Use the repository's runner instructions where they apply, then wait for the required checks as
    [Deliver a pull request](#deliver-a-pull-request) steps 2 and 3 say. If the ready attempt needs a repair before enqueue,
@@ -156,20 +156,20 @@ Deliver through the job's reviewed pull request without a local reservation or h
    the [merge verdict](merge-on-evidence.md#merge-or-return-to-draft). Submit once from the live job's worktree,
    passing the literal reviewed commit. In Codex, run `node scripts/merge-watch.mjs --queue-submit <number> <head>`.
    An already pinned Claude Code job uses `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs"` from its
-   verified workflow version with the same arguments. Keep that runtime-specific spelling for all three forms.
-   The command checks the effective queue rule and required reports and sends the exact head as GitHub's enqueue condition.
-   Exit 0 confirms enqueue or exact queue readback with one identifiable GitHub queue addition event. Record the
-   repository, pull request number, full pinned head, GitHub entry ID, issued admission receipt and submission time in the job worklog, on exit 74 too.
+   verified workflow version with the same arguments. Keep that spelling for all three forms.
+   The command checks the effective queue rule and required reports and sends the exact head as the enqueue condition.
+   Exit 0 confirms enqueue or exact queue readback with one identifiable queue addition event. Record the
+   repository, pull request number, full pinned head, GitHub entry ID, issued admission receipt and submission time in the job worklog, on exit 74 too with the line naming the entry.
    The receipt pairs the entry with its verified addition event and carries no authorization.
    Keep the reviewed head fixed while the entry is live.
    [GitHub enqueue input](https://docs.github.com/en/graphql/reference/pulls#enqueuepullrequestinput)
 5. Run `node scripts/merge-watch.mjs --queue-status <number> <head> <entry-id> <admission-receipt>` every
-   30 seconds until 30 minutes after submission. Continue on exit 75. Stop polling on any other exit. At the deadline, report
-   the unresolved live entry and hold closeout. Resume on that entry with its receipt, once if past that deadline or unrecorded;
+   30 seconds until 30 minutes after submission. Continue on exit 75. Stop on any other exit. At the deadline, report
+   the live entry and hold closeout. Resume on that entry with its receipt, once if past that deadline or unrecorded;
    lacking either, as **74 means uncertain** says. Automatic closeout requires a confirmed merge of the exact repository and pull request on the literal
    reviewed head, with GitHub's merge time and full squash commit ID. It also requires readable GitHub history
-   starting at the addition identified by the receipt and showing one uninterrupted attempt ending in that merge.
-   Record the status output and apply the repository's runner stop and closeout instructions. If history shows
+   starting at the receipt's addition and showing one uninterrupted attempt ending in that merge.
+   Record the status output and apply the repository's runner stop and closeout steps. If history shows
    eviction or a later attempt, hold closeout and report the exact merge if known. If a late hold, head change or
    race was detected, hold closeout and report the exception.
 
@@ -184,7 +184,7 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
   use the read-only `--queue-status <number> <head>` form to discover an occupied entry on the pinned head. Record the
   returned entry ID on exit 0. Discovery issues no admission receipt. Use `--queue-status <number> <head> <entry-id>`
   for live observation. Status can confirm a merge for closeout only with the issued admission receipt and its
-  matching history. Resolve an uncertain withdrawal against the same recorded entry and check for a merge before
+  matching history. Resolve an uncertain withdrawal against the recorded entry and check for a merge before
   acting further.
 - **1 means refusal or a stopped outcome.** Read the reason. For an evicted, failed or closed entry, confirm the
   outcome against GitHub's queue and pull request timeline. For a replacement, hold and report the mismatch.
@@ -223,9 +223,8 @@ ordinary verdict.
    `## Evidence`, the line `Review carried from: <head the review covered>`. Where the final rebase leaves the head
    unchanged, the review folder and any `Review carried from:` line stay as they are. Any other final rebase is a
    setback: the job releases as [Deliver](deliver.md#delivery) says under **Release while waiting**, at a conflict stop
-   before settling the conflict, and then, without the reservation, settles the rebase and its convergence checks,
-   reviews the rebased head and reserves again under this step. Where the add-on needs an attempt on a head the job
-   has not settled, after this setback or a repair after any other, the job gets it before it reserves: a job
+   before settling it, then, without the reservation, settles the rebase and its convergence checks,
+   reviews the rebased head and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
    that has not armed since it last held pushes the head, updates
    its draft's body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says and takes step 2 there,
    all outside the reservation; a Claude Code job that armed since it last held takes the **Push-only turn** there
@@ -235,7 +234,7 @@ ordinary verdict.
    lacks the line, repeats it or names another commit.
 3. **Mark ready.** Holding the reservation step 1 took, confirm any recorded skip still covers the checked head.
    For a declared check, confirm matching draft evidence and recheck the
-   [Ready verdict](merge-on-evidence.md#before-ready). Then run `gh pr ready <number>`.
+   [Ready verdict](merge-on-evidence.md#before-ready). Then run `gh pr ready <number>` and record its UTC time.
 4. **Wait for the checks.** A Claude Code job arms the pull request and starts its held watch as [Deliver step
    4](deliver.md#delivery) says. A Codex job reads the checks as [Deliver a pull request](#deliver-a-pull-request) says.
    A Claude Code job with a declared check follows [Run before merge](merge-on-evidence.md#run-before-merge)
@@ -284,7 +283,7 @@ provider error holds.
    says. Confirm any recorded skip still covers the checked head. For a declared check, confirm matching draft
    evidence as [Before Ready](merge-on-evidence.md#before-ready) says.
 
-   Run `gh pr ready <number>`. Start the repository's local runners where required. For a declared check follow
+   Run `gh pr ready <number>` and record its UTC time. Start the repository's local runners where required. For a declared check follow
    [Run before merge](merge-on-evidence.md#run-before-merge) alongside steps 2 and 3. From then until the merge, whenever
    the job knows a required runner only the owner can start is offline, at runner start, while checks report or on any
    watch result, it releases as [Deliver](deliver.md#delivery) says under **Release while waiting**

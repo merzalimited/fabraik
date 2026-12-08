@@ -176,11 +176,13 @@ async function readJobs(runId, ghExec) {
 // head commit. The no-run clock runs only while a required check is unreported and no counted run on the head commit
 // is unfinished. A new head commit starts both clocks over, and so does `clear`, which a draft pass and a settling pass call.
 // `nextDeadline` is the clock time at which the earlier limit runs out, or undefined while neither clock runs.
+// `hasUnfinishedRun` tells whether the last `check` counted an unfinished run on the head commit.
 function createStallWatch(pr, ghExec, now) {
   let head;
   let readyAt;
   let noRunSince;
   let queuedSince;
+  let unfinishedRun = false;
   const start = (nextHead) => {
     head = nextHead;
     readyAt = undefined;
@@ -197,6 +199,7 @@ function createStallWatch(pr, ghExec, now) {
       const unfinished = (await readRuns(head, ghExec))
         .filter((run) => readyAt === null || timeOf(run.created_at) >= readyAt)
         .filter((run) => UNFINISHED_RUN_STATUSES.has(run.status));
+      unfinishedRun = unfinished.length > 0;
       if (buckets.includes('unreported') && unfinished.length === 0) {
         noRunSince ??= time;
         if (time - noRunSince >= NO_RUN_LIMIT_MS) {
@@ -218,6 +221,7 @@ function createStallWatch(pr, ghExec, now) {
       }
       return undefined;
     },
+    hasUnfinishedRun: () => unfinishedRun,
     nextDeadline() {
       const limits = [...queuedSince.values()].map((since) => since + QUEUED_JOB_LIMIT_MS);
       if (noRunSince !== undefined) limits.push(noRunSince + NO_RUN_LIMIT_MS);
@@ -370,8 +374,8 @@ async function waitForChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRea
     return { exitCode: 1, reason: failureText(err) };
   }
   if (!FULL_NAME.test(slug)) return { exitCode: 1, reason: `the origin names no plain repository: ${slug}` };
-  const named = env.GH_REPO?.replace(/^github\.com\//, '');
-  if (named && named.toLowerCase() !== slug.toLowerCase()) {
+  const named = env.GH_REPO ? env.GH_REPO.replace(/^github\.com\//, '') : undefined;
+  if (named !== undefined && named.toLowerCase() !== slug.toLowerCase()) {
     return { exitCode: 1, reason: `GH_REPO does not name the origin's repository ${slug}` };
   }
   const bound = (name) => ({ ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${name}` });
@@ -395,7 +399,7 @@ async function waitForChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRea
     // The reason the pull request can no longer be delivered, or undefined while it is open, ready and based on the default branch.
     const refusedIdentity = async () => {
       const { state, isDraft, headRefOid, baseRefName } = JSON.parse(await read(['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,baseRefName']));
-      if (!PR_STATES.has(state) || typeof isDraft !== 'boolean' || !/^[0-9a-f]{40}$/.test(headRefOid) || typeof baseRefName !== 'string' || baseRefName === '') {
+      if (!PR_STATES.has(state) || typeof isDraft !== 'boolean' || typeof headRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(headRefOid) || typeof baseRefName !== 'string' || baseRefName === '') {
         throw new Error(`unreadable pull request identity: ${JSON.stringify({ state, isDraft, headRefOid, baseRefName })}`);
       }
       if (state !== 'OPEN' || headRefOid !== head) return `the pull request is no longer open at ${head}: ${state} at ${headRefOid}`;
@@ -404,11 +408,13 @@ async function waitForChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRea
       return undefined;
     };
     const stall = createStallWatch(pr, read, now);
+    let anyReported = false;
     for (;;) {
       const refused = await refusedIdentity();
       if (refused !== undefined) return { exitCode: 1, reason: refused };
       const { buckets, reported } = await readRequiredBuckets(pr, required, read, FAILED_OR_CANCELLED);
       progress.buckets = buckets.join(' ');
+      if (reported.size > 0) anyReported = true;
       if (buckets.includes('fail') || buckets.includes('cancel')) return { exitCode: 1, reason: `a required check failed: ${buckets.join(' ')}` };
       if (buckets.every((bucket) => bucket === 'pass' || bucket === 'skipping')) {
         const refusedFinal = await refusedIdentity();
@@ -417,7 +423,7 @@ async function waitForChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRea
         if (fresh.refusal !== undefined) return { exitCode: 1, reason: fresh.refusal };
         if (![...fresh.required].some((name) => !reported.has(name))) return { exitCode: 0, reason: `required checks passed on ${head}` };
         required = fresh.required;
-        await sleep(Math.min(WATCH_INTERVAL_MS, deadline - now()));
+        await sleep(Math.max(0, Math.min(WATCH_INTERVAL_MS, deadline - now())));
         continue;
       }
       const stalled = await stall.check(head, buckets);
@@ -432,10 +438,10 @@ async function waitForChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRea
         }
       }
       if (stalled !== undefined) return { exitCode: 1, reason: stalled };
-      if (reported.size === 0 && now() >= ready + REPORT_LIMIT_MS) {
+      if (!anyReported && stall.hasUnfinishedRun() && now() >= ready + REPORT_LIMIT_MS) {
         return { exitCode: 1, reason: `no required check has reported for ${head} within 10 minutes of Ready` };
       }
-      await sleep(Math.min(WATCH_INTERVAL_MS, deadline - now()));
+      await sleep(Math.max(0, Math.min(WATCH_INTERVAL_MS, deadline - now())));
     }
   } catch (err) {
     return { exitCode: 74, reason: failureText(err) };
