@@ -1108,6 +1108,48 @@ test('fabraik init --home TAG commits on the real HEAD under a replacement view'
   assert.equal(atReal('show', 'HEAD:unrelated.txt'), 'committed before the run\n');
 });
 
+test('fabraik init --home TAG sets up a fresh Home whose refs are kept in the reftable format', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  rmSync(join(fx.target, '.git'), { recursive: true });
+  fx.git('init', '--quiet', '--ref-format=reftable');
+  fx.git('config', 'maintenance.auto', 'false');
+  fx.git('config', 'user.name', 'Home Owner');
+  fx.git('config', 'user.email', 'owner@example.invalid');
+  assert.equal(fx.git('rev-parse', '--show-ref-format'), 'reftable\n');
+  assert.equal(headOf(fx.target, fx.env), '', 'the Home already has a commit');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockBytes(release));
+  assertCache(fx, release);
+});
+
+test('fabraik init --home TAG sets up a fresh Home on an unborn branch whose name ends in a non-breaking space', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'README.md'), 'a commit on main\n');
+  fx.commit();
+  // A real `main` holds a commit; HEAD moves to an unborn branch whose name differs only by a trailing U+00A0.
+  fx.git('branch', '-m', 'main');
+  const main = fx.git('rev-parse', 'refs/heads/main');
+  fx.git('symbolic-ref', 'HEAD', 'refs/heads/main\u00a0');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/heads/main\u00a0\n');
+  assert.equal(fx.git('for-each-ref', '--format=%(refname)', 'refs/heads/main'), 'refs/heads/main\n');
+  const head = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: fx.env });
+  assert.equal(head.status, 1, `rev-parse exited ${head.status}`);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/heads/main\u00a0\n');
+  assert.equal(fx.git('rev-list', '--count', 'refs/heads/main\u00a0').trim(), '1');
+  assert.deepEqual(fx.git('ls-tree', '-r', '--name-only', 'refs/heads/main\u00a0').split('\n').filter(Boolean), HOME_PATHS);
+  assert.equal(fx.git('rev-parse', 'refs/heads/main'), main, 'main moved');
+  assertCache(fx, release);
+});
+
 // The PATH that puts a stand-in for a Git older than 2.45 before `path`: it rejects --no-lazy-fetch as such a Git does,
 // drops GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git found on `path`. POSIX only.
 // home-release.test.mjs keeps its own copy, because the two test files share no helper module.
@@ -1154,6 +1196,42 @@ test('fabraik init --home TAG fetches nothing into a clone missing objects', asy
     assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
     assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
   });
+});
+
+test('fabraik init --home TAG under an older Git is refused only where the Home can fetch', async (t) => {
+  const release = homeRelease();
+  const remote = ['remote.origin.url', 'https://example.invalid/home.git'];
+  const cases = [
+    { what: 'an ordinary Home is set up', settings: [] },
+    { what: 'a remote marked promisor=false is set up', settings: [remote, ['remote.origin.promisor', 'false']] },
+    { what: 'a remote with only a partial clone filter is refused and nothing is written', settings: [remote, ['remote.origin.partialclonefilter', 'blob:none']], refused: true },
+  ];
+  for (const { what, settings, refused } of cases) {
+    await t.test(what, (st) => {
+      if (process.platform === 'win32') {
+        st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+        return;
+      }
+      const fx = homeScratch(st, release);
+      for (const [key, value] of settings) fx.git('config', key, value);
+      const fetching = spawnSync('git', ['-C', fx.target, 'config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$'], { encoding: 'utf8', env: fx.env });
+      assert.equal(fetching.stdout, settings.filter(([key]) => key !== remote[0]).map(([key, value]) => `${key} ${value}\n`).join(''));
+      const PATH = olderGitPath(fx.base, String(fx.env.PATH));
+      const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+      assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+      const before = homeImage(fx);
+      const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+      if (refused) {
+        assert.equal(result.status, 1, report(result));
+        assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); nothing was written to the Home\.$/m, report(result));
+        assert.deepEqual(homeImage(fx), before);
+      } else {
+        assert.equal(result.status, 0, report(result));
+        assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+        assertCache(fx, release);
+      }
+    });
+  }
 });
 
 // A tree-filtered clone of a committed Home that holds none of the trees its HEAD names, with its content taken now.

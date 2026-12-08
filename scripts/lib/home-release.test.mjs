@@ -3,7 +3,7 @@
 // lock bytes, and a cache folder whose files and modes the test sets itself. The release is served in process by an
 // `exec` double (the attestation calls) and a mocked `fetch` (the public release route). No expected value is computed
 // by the production code under test.
-// One in-process runHomeInit test publishes a competing lock mid-run.
+// One in-process runHomeInit test publishes a competing lock mid-run, and one unit test calls localReadEnv directly.
 // Run: node --test scripts/lib/home-release.test.mjs
 //
 // Price tag: a handful of scratch git repositories and small cache folders; no test reaches GitHub.
@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { runCheck } from './fabraik-check.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
+import { localReadEnv } from './home-release.mjs';
 
 const TAG = 'v1.4.0';
 const CANONICAL = 'merzalimited/fabraik';
@@ -603,4 +604,115 @@ test('home check: a linked cache parent is refused with the link to replace and 
   assert.ok(result.lines.includes(`cache: ${JSON.stringify(parent)} is a symlink, not a folder; replace it with a real folder, removing nothing through it, then run fabraik init --home ${TAG}`), reply(result));
   assert.ok(!result.text.includes('remove the folder'), reply(result));
   assert.deepEqual(readdirSync(outside), []);
+});
+
+test('home check: an unborn Home whose refs are kept in the reftable format reads its lock as uncommitted and exits 1', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { committed: null, refFormat: 'reftable' });
+  const format = spawnSync('git', ['-C', fx.target, 'rev-parse', '--show-ref-format'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(format.stdout, 'reftable\n', format.stderr);
+  const head = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(head.status, 1, `rev-parse exited ${head.status}`);
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.ok(result.lines.includes(`lock: refused (lock is not committed at HEAD); run fabraik init --home ${TAG} to commit it`), reply(result));
+  assert.ok(result.lines.includes('cache: not judged, because the lock was refused'), reply(result));
+});
+
+test('home check: an unborn branch whose name ends in a non-breaking space, beside a real main, reads its lock as uncommitted and exits 1', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  const git = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout;
+  };
+  // The commit holding the lock is on a real `main`; HEAD moves to a branch whose name differs only by a trailing U+00A0.
+  git('branch', '-m', 'main');
+  git('symbolic-ref', 'HEAD', 'refs/heads/main\u00a0');
+  assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main\u00a0\n');
+  assert.equal(git('for-each-ref', '--format=%(refname)', 'refs/heads/main'), 'refs/heads/main\n');
+  const head = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(head.status, 1, `rev-parse exited ${head.status}`);
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.ok(result.lines.includes(`lock: refused (lock is not committed at HEAD); run fabraik init --home ${TAG} to commit it`), reply(result));
+  assert.ok(result.lines.includes('cache: not judged, because the lock was refused'), reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+});
+
+test('home check: a branch ref naming a tree is reported unavailable as HEAD not resolving to a commit, exit 4', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { refFormat: 'files' });
+  const git = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  writeFileSync(join(fx.target, '.git', git('symbolic-ref', 'HEAD')), `${tree}\n`);
+  assert.equal(git('rev-parse', 'HEAD'), tree);
+  assert.equal(git('cat-file', '-t', 'HEAD'), 'tree');
+  assert.equal(git('show', `HEAD:${LOCK}`), lockText().trim(), 'the tree HEAD names does not hold the working lock');
+  const result = await fx.check(exec);
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*HEAD does not resolve to a commit.*\); make the Home repository readable to Git, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy|refused/.test(line)), reply(result));
+});
+
+test('home check: an older Git is refused only where the Home can fetch', async (t) => {
+  const exec = serve(t);
+  const healthy = `lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`;
+  const remote = ['remote.origin.url', 'https://example.invalid/home.git'];
+  const cases = [
+    { what: 'an ordinary Home passes', settings: [] },
+    { what: 'a remote marked promisor=false passes', settings: [remote, ['remote.origin.promisor', 'false']] },
+    { what: 'a remote with only a partial clone filter is refused', settings: [remote, ['remote.origin.partialclonefilter', 'blob:none']], refused: true },
+  ];
+  for (const { what, settings, refused } of cases) {
+    await t.test(what, async (st) => {
+      if (process.platform === 'win32') {
+        st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+        return;
+      }
+      const fx = home(st);
+      for (const [key, value] of settings) {
+        const set = spawnSync('git', ['-C', fx.target, 'config', key, value], { encoding: 'utf8', env: gitEnvironment() });
+        assert.equal(set.status, 0, set.stderr);
+      }
+      const fetching = spawnSync('git', ['-C', fx.target, 'config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.(promisor|partialclonefilter))$'], { encoding: 'utf8', env: gitEnvironment() });
+      assert.equal(fetching.stdout, settings.filter(([key]) => key !== remote[0]).map(([key, value]) => `${key} ${value}\n`).join(''));
+      const path = String(process.env.PATH);
+      process.env.PATH = olderGitPath(fx.base, path);
+      let result;
+      try {
+        const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8' });
+        assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+        result = await fx.check(exec);
+      } finally {
+        process.env.PATH = path;
+      }
+      if (refused) {
+        assert.equal(result.status, 4, reply(result));
+        assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git 2\.45 or later is needed to read a partial clone without fetching.*\); make the Home repository readable to Git, then check again$/, reply(result));
+        assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+      } else {
+        assert.equal(result.status, 0, reply(result));
+        assert.ok(result.lines.includes(healthy), reply(result));
+      }
+    });
+  }
+});
+
+test('localReadEnv removes every spelling of the six Git read variables and sets the three it needs', () => {
+  const env = {
+    PATH: '/usr/bin', Other: 'kept',
+    git_no_replace_objects: '0', Git_No_Replace_Objects: '0',
+    git_no_lazy_fetch: '0', Git_No_Lazy_Fetch: '0',
+    git_literal_pathspecs: '0', Git_Literal_Pathspecs: '0',
+    git_glob_pathspecs: '1', Git_Glob_Pathspecs: '1',
+    git_noglob_pathspecs: '1', Git_NoGlob_Pathspecs: '1',
+    git_icase_pathspecs: '1', Git_Icase_Pathspecs: '1',
+  };
+  assert.deepEqual(localReadEnv(env), { PATH: '/usr/bin', Other: 'kept', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' });
 });
