@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs';
@@ -21,8 +20,10 @@ const run = (cwd, args, options) => {
   return done.stdout;
 };
 const git = (cwd, ...args) => run(cwd, args, { encoding: 'utf8' }).trim();
+// Git's output as a Buffer, never decoded; without an encoding spawnSync returns a Buffer, which its typings cannot see here.
+const runBytes = (cwd, args) => /** @type {Buffer} */ (/** @type {unknown} */ (run(cwd, args, {})));
 // A blob's literal bytes as a Buffer, never decoded.
-const blob = (cwd, id) => run(cwd, ['cat-file', 'blob', id], {});
+const blob = (cwd, id) => runBytes(cwd, ['cat-file', 'blob', id]);
 
 // Stages one index entry with exactly these bytes and mode, so no filter, checkout or file system shapes the object.
 const stage = (cwd, path, mode, content) => {
@@ -77,6 +78,13 @@ const literalTree = (cwd, id) => git(cwd, 'ls-tree', '-r', '-z', id).split('\0')
   const [mode, , object] = meta.split(' ');
   return { mode, object, path };
 });
+
+// One entry of the literal tree, which the fixture always holds.
+const entryOf = (cwd, id, path) => {
+  const entry = literalTree(cwd, id).find((candidate) => candidate.path === path);
+  assert.ok(entry, `${path} is in the literal tree`);
+  return entry;
+};
 
 const writtenPaths = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true })
   .filter((entry) => !entry.isDirectory())
@@ -192,11 +200,10 @@ test('workflow pin: refuses a changed mode', { skip: OFF_LINUX }, (t) => {
 test('workflow pin: refuses changed content', { skip: OFF_LINUX }, (t) => {
   const cwd = repository(t);
   const commitId = literalCommit(cwd);
-  const tree = new Map(literalTree(cwd, commitId).map((entry) => [entry.path, entry]));
 
   const edited = intact(cwd, commitId);
   const file = join(edited, 'crlf.txt');
-  assert.equal(tree.get('crlf.txt').mode, '100644');
+  assert.equal(entryOf(cwd, commitId, 'crlf.txt').mode, '100644');
   const before = lstatSync(file);
   const bytes = readFileSync(file);
   bytes[0] ^= 0x01;
@@ -204,16 +211,16 @@ test('workflow pin: refuses changed content', { skip: OFF_LINUX }, (t) => {
   const after = lstatSync(file);
   assert.equal(after.size, before.size);
   assert.equal(after.mode, before.mode);
-  assert.notEqual(blobId(cwd, readFileSync(file)), tree.get('crlf.txt').object);
+  assert.notEqual(blobId(cwd, readFileSync(file)), entryOf(cwd, commitId, 'crlf.txt').object);
   refuses(cwd, commitId, edited, 'crlf.txt');
 
   const repointed = intact(cwd, commitId);
   const link = join(repointed, 'link');
-  assert.equal(tree.get('link').mode, '120000');
+  assert.equal(entryOf(cwd, commitId, 'link').mode, '120000');
   rmSync(link);
   symlinkSync('crlf.txt', link);
   assert.ok(lstatSync(link).isSymbolicLink());
-  assert.notEqual(blobId(cwd, readlinkSync(link, { encoding: 'buffer' })), tree.get('link').object);
+  assert.notEqual(blobId(cwd, readlinkSync(link, { encoding: 'buffer' })), entryOf(cwd, commitId, 'link').object);
   refuses(cwd, commitId, repointed, 'link');
 });
 
@@ -226,7 +233,7 @@ test('ANTI-REGRESSION: on Windows the workflow snapshot accepts a regular file f
     assert.match(error.message, message);
     return true;
   });
-  assert.equal(literalTree(cwd, commitId).find((entry) => entry.path === 'run.sh').mode, '100755');
+  assert.equal(entryOf(cwd, commitId, 'run.sh').mode, '100755');
 
   const plain = intact(cwd, commitId);
   chmodSync(join(plain, 'run.sh'), 0o644);
@@ -277,7 +284,7 @@ test('workflow pin: repairs a snapshot of the same commit', { skip: OFF_LINUX },
   const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
   const canonical = join(store, commitId);
   const damaged = (n) => join(store, `${commitId}.damaged-${n}`);
-  const original = blob(cwd, literalTree(cwd, commitId).find((entry) => entry.path === 'crlf.txt').object);
+  const original = blob(cwd, entryOf(cwd, commitId, 'crlf.txt').object);
   // Only canonical copies and kept damaged copies remain once a repair returns; a staging directory left behind fails.
   const holds = (...names) => assert.deepEqual(readdirSync(store).sort(), names.sort());
   try {
@@ -344,7 +351,6 @@ const substitute = (cwd, id, other) => {
 test('workflow pin: keeps the canonical copy when the staged copy fails verification', { skip: OFF_LINUX }, (t) => {
   const cwd = repository(t);
   const commitId = literalCommit(cwd);
-  const tree = new Map(literalTree(cwd, commitId).map((entry) => [entry.path, entry]));
   const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
   const canonical = join(store, commitId);
   try {
@@ -352,8 +358,8 @@ test('workflow pin: keeps the canonical copy when the staged copy fails verifica
     const copy = lstatSync(canonical).ino;
     const bytes = fileBytes(canonical);
 
-    const crlf = tree.get('crlf.txt').object;
-    substitute(cwd, crlf, tree.get('run.sh').object);
+    const crlf = entryOf(cwd, commitId, 'crlf.txt').object;
+    substitute(cwd, crlf, entryOf(cwd, commitId, 'run.sh').object);
     assert.notEqual(blobId(cwd, blob(cwd, crlf)), crlf, 'git now reads bytes that do not hash to the listed ID');
     assert.throws(() => pin.repairWorkflowSnapshot({ cwd, commit: commitId }), (error) => {
       assert.ok(error instanceof Error);
@@ -406,7 +412,7 @@ test('ANTI-REGRESSION: a failed snapshot install puts the moved copy back at the
       try {
         pin.repairWorkflowSnapshot({ cwd, commit: commitId });
       } catch (error) {
-        message = error.message;
+        message = /** @type {Error} */ (error).message;
       } finally {
         mocked.mock.restore();
         cleanup.mock.restore();
@@ -505,7 +511,7 @@ test('workflow pin: refuses a path it cannot write byte-exactly',{ skip: OFF_LIN
   run(cwd, ['update-index', '--add', '-z', '--index-info'], { input: Buffer.concat([Buffer.from(`100644 ${id}\t`), name, Buffer.from([0])]) });
   git(cwd, 'commit', '-m', 'bad name');
   const commitId = git(cwd, 'rev-parse', 'HEAD');
-  assert.ok(run(cwd, ['ls-tree', '-r', '-z', '--name-only', commitId], {}).includes(name), 'the tree holds the raw byte');
+  assert.ok(runBytes(cwd, ['ls-tree', '-r', '-z', '--name-only', commitId]).includes(name), 'the tree holds the raw byte');
   const lossy = name.toString('utf8');
   assert.notDeepEqual(Buffer.from(lossy), name, 'a UTF-8 decode cannot keep the name');
   const namesProblem = (error) => {
