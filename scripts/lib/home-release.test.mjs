@@ -175,7 +175,7 @@ test('home check: a corrupt or edited lock is refused with its cause and exits 1
     return fx;
   };
   const cases = [
-    { what: 'not JSON', make: (st) => home(st, { lock: 'this is not json\n' }), says: /lock/ },
+    { what: 'not JSON', make: (st) => home(st, { lock: 'this is not json\n' }), says: /\(lock is not UTF-8 JSON\)/ },
     { what: 'an unknown key', make: (st) => home(st, { lock: lockText({ x: '1' }) }), says: /unknown key "x"/ },
     { what: '4097 bytes', make: (st) => home(st, { lock: `${lockText()}${' '.repeat(4097 - Buffer.byteLength(lockText()))}` }), says: /4096/ },
     { what: 'a lock that is a link', make: link, says: /link|regular file/i },
