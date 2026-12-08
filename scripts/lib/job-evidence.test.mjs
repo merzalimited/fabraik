@@ -1870,6 +1870,7 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
 const PRE_TITLE = 'foo works when set';
 const PRE_COMMAND = ['node', '--test', '--test-name-pattern=foo works', 'scripts/lib/x.test.mjs'];
+const pickedBy = (pattern) => ({ command: ['node', '--test', `--test-name-pattern=${pattern}`, 'scripts/lib/x.test.mjs'] });
 const PRE_RED_DIFF = 'aaaa1111bbbb2222';
 const encodeTests = (summary) => `\`${encodeURIComponent(JSON.stringify(summary))}\``;
 const FAILING_TESTS = encodeTests({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [['x.test.mjs', PRE_TITLE, 0, 'fail']] });
@@ -1909,7 +1910,9 @@ const fieldLines = (result) => result.lines.filter((line) => /^(?:tests|mutation
 
 // new behaviour
 test('pre-review: a declaration whose mutation triplets and test labels hold passes', () => {
-  const fixture = preReviewFixture('pre-review-holds', { red: { diff: `${PRE_RED_DIFF}->cccc3333dddd4444` } });
+  const fixture = preReviewFixture('pre-review-holds', {
+    pass: pickedBy('(?:foo|bar) works'), red: { ...pickedBy('(?:foo|bar) works'), diff: `${PRE_RED_DIFF}->cccc3333dddd4444` }, restored: pickedBy('(?:foo|bar) works'),
+  });
   const result = runPreReview(fixture, {
     tests: [newTest(), { title: 'bar works', label: 'existing behaviour' }, newTest('baz works')],
     mutations: [triplet(), triplet({ test: 'bar works' })],
@@ -1940,6 +1943,8 @@ test('pre-review: each broken mutation triplet field is refused by name', () => 
     ['red.command', { red: { command: other } }],
     ['restored.command', { restored: { command: other } }],
     ['selection', { pass: { command: unrelated }, red: { command: unrelated }, restored: { command: unrelated } }],
+    // The pattern selects another declared test, not the mutation's own.
+    ['selection', {}, triplet({ test: 'bar works' })],
     ['red.tests', { red: { tests: 'unread' } }],
     ['red.tests', { red: { tests: PASSING_TESTS } }],
     ['head', { red: { head: HEAD_B } }],
@@ -1977,7 +1982,8 @@ test('pre-review: each broken mutation triplet field is refused by name', () => 
 
 // new behaviour
 test('pre-review: a missing, unknown or unproven test label is refused by name', () => {
-  const fixture = preReviewFixture('pre-review-labels');
+  const picked = pickedBy('foo works|existing proven');
+  const fixture = preReviewFixture('pre-review-labels', { pass: picked, red: picked, restored: picked });
   const result = runPreReview(fixture, {
     tests: [
       { title: 'no label' },

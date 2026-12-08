@@ -5,6 +5,9 @@
 // Exit 0: all required evidence is present and valid.
 // Exit 3: valid inputs, but one or more required checks, unresolved failures, or review artifacts are owed.
 // Exit 2: invalid arguments, unreadable/corrupt input, inconsistent counts, or mid-read state change.
+//
+// `--pre-review --evidence <file|none>` instead checks a job's declared test labels and mutation triplets
+// (pass, red and restored run-log lines) against the worklog before any reviewer starts, one line per owed field.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -36,7 +39,8 @@ export const CODEX_NATIVE_CAVEAT =
   'is still the coordinator\'s step.';
 
 export const JOB_EVIDENCE_USAGE =
-  'usage: node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
+  'usage: node scripts/job-evidence.mjs --pre-review --evidence <file|none> [--worklog <file>]\n' +
+  '       node scripts/job-evidence.mjs [--checks-only | --render | --render-evidence] [--allow-dirty] [--tier document|code|sign-off]\n' +
   "                                     (--check '<JSON>' ... | --no-checks) [--no-visual-change] [--worklog <file>]\n" +
   "                                     [--publish-receipt <line> ...] [--release-check '<JSON>']\n" +
   '                                     [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]\n' +
@@ -1274,6 +1278,197 @@ function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair
   };
 }
 
+/**
+ * Reads and parses the job's worklog; a missing default worklog is `worklogAbsent`, a missing named one is invalid input.
+ * @param {string} root @param {string} branch @param {string | null} named @param {string} cwd
+ */
+function loadWorklog(root, branch, named, cwd) {
+  const worklogPath = named ? resolve(cwd, named) : join(root, '.claude', 'worklog', worklogFileName(branch));
+  let worklogText = '';
+  let worklogAbsent = false;
+  try {
+    let worklogStat;
+    try {
+      worklogStat = statSync(worklogPath);
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error;
+      worklogAbsent = true;
+    }
+    if (worklogStat) {
+      if (!worklogStat.isFile()) throw new Error('not a regular file');
+      worklogText = readFileSync(worklogPath, 'utf8');
+    }
+  } catch (error) {
+    throw new InputError(`worklog ${worklogPath} is unreadable (${messageOf(error)})`);
+  }
+  if (worklogAbsent && named) throw new InputError(`worklog file ${named} does not exist`);
+
+  const parsedLog = parseWorklog(worklogText);
+  if (parsedLog.error) {
+    throw new InputError(`invalid worklog ${relative(root, worklogPath) || worklogPath}: ${parsedLog.error}`);
+  }
+  return { worklogPath, worklogAbsent, parsedLog };
+}
+
+const TEST_LABELS = ['new behaviour', 'existing behaviour'];
+const MUTATION_RECEIPTS = /** @type {const} */ (['pass', 'red', 'restored']);
+
+/**
+ * Reads a `--pre-review` declaration: its shape only, so every refusal here is invalid input.
+ * @param {string} evidence a file path, or `none` for a job that declares neither tests nor mutations
+ * @param {string} cwd
+ * @returns {{ tests: { title: string, label: string | undefined }[], mutations: { test: string, pass: number, red: number, restored: number }[] }}
+ */
+function readDeclaration(evidence, cwd) {
+  if (evidence === 'none') return { tests: [], mutations: [] };
+  const path = resolve(cwd, evidence);
+  /** @type {unknown} */
+  let declaration;
+  try {
+    declaration = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new InputError(error instanceof SyntaxError
+      ? `evidence file ${path} is not valid JSON (${error.message})`
+      : `evidence file ${path} is unreadable (${messageOf(error)})`);
+  }
+  if (!isRecord(declaration)) throw new InputError('evidence declaration must be an object');
+  for (const key of Object.keys(declaration)) {
+    if (key !== 'tests' && key !== 'mutations') throw new InputError(`evidence declaration has unknown key "${key}"`);
+  }
+  const { tests, mutations } = declaration;
+  if (!Array.isArray(tests)) throw new InputError('evidence declaration "tests" must be an array');
+  if (!Array.isArray(mutations)) throw new InputError('evidence declaration "mutations" must be an array');
+  const titles = new Set();
+  const declaredTests = tests.map((entry, index) => {
+    const field = `tests[${index}]`;
+    if (!isRecord(entry) || Object.keys(entry).some((key) => key !== 'title' && key !== 'label')) {
+      throw new InputError(`${field} must be an object with only title and label`);
+    }
+    if (typeof entry.title !== 'string' || entry.title.trim() === '') throw new InputError(`${field}.title must be a non-blank string`);
+    if (entry.label !== undefined && typeof entry.label !== 'string') throw new InputError(`${field}.label must be a string`);
+    if (titles.has(entry.title)) throw new InputError(`${field}.title is a duplicate of an earlier test title`);
+    titles.add(entry.title);
+    return { title: entry.title, label: entry.label };
+  });
+  const declaredMutations = mutations.map((entry, index) => {
+    const field = `mutations[${index}]`;
+    if (!isRecord(entry) || Object.keys(entry).some((key) => key !== 'test' && !MUTATION_RECEIPTS.some((name) => name === key))) {
+      throw new InputError(`${field} must be an object with only test, pass, red and restored`);
+    }
+    const { test, pass, red, restored } = entry;
+    if (typeof test !== 'string' || test.trim() === '') throw new InputError(`${field}.test must be a non-blank string`);
+    if (!isLineNumber(pass)) throw new InputError(`${field}.pass must be a positive integer worklog line number`);
+    if (!isLineNumber(red)) throw new InputError(`${field}.red must be a positive integer worklog line number`);
+    if (!isLineNumber(restored)) throw new InputError(`${field}.restored must be a positive integer worklog line number`);
+    return { test, pass, red, restored };
+  });
+  return { tests: declaredTests, mutations: declaredMutations };
+}
+
+// The fingerprint a receipt started from; text after `->` records only how the run changed the tree.
+/** @param {ReceiptEntry} receipt */
+const startingDiff = (receipt) => receipt.diff.split('->')[0];
+
+/**
+ * The owed fields of one mutation triplet, as [field, reason] pairs, and whether its test selection went unchecked.
+ * An out-of-order triplet reports only its order, since the other fields compare the wrong receipts.
+ * @param {string} test @param {ReceiptEntry} pass @param {ReceiptEntry} red @param {ReceiptEntry} restored
+ * @returns {{ problems: [string, string][], unchecked: boolean }}
+ */
+function mutationProblems(test, pass, red, restored) {
+  if (!(pass.line < red.line && red.line < restored.line)) {
+    return { problems: [['order', `the receipts are lines ${pass.line}, ${red.line} and ${restored.line}, not pass then red then restored`]], unchecked: false };
+  }
+  /** @type {[string, string][]} */
+  const problems = [];
+  for (const [name, receipt] of /** @type {const} */ ([['pass', pass], ['red', red], ['restored', restored]])) {
+    if (receipt.scope !== 'root') problems.push([`${name}.scope`, `the receipt ran outside the repository root (scope=${receipt.scope})`]);
+  }
+  const passCommand = JSON.stringify(pass.command);
+  for (const [name, receipt] of /** @type {const} */ ([['red', red], ['restored', restored]])) {
+    if (JSON.stringify(receipt.command) !== passCommand) problems.push([`${name}.command`, `the command is not the pass run's (${formatCommand(receipt.command)})`]);
+  }
+  const patterns = pass.command.filter((arg) => arg.startsWith('--test-name-pattern=')).map((arg) => arg.slice('--test-name-pattern='.length));
+  const selected = patterns.some((pattern) => {
+    try {
+      return new RegExp(pattern).test(test);
+    } catch {
+      return false;
+    }
+  });
+  if (patterns.length > 0 && !selected) problems.push(['selection', `no --test-name-pattern in the pass run's command matches the test "${test}"`]);
+  if (red.tests === 'unread') problems.push(['red.tests', 'the red run did not record its test outcomes (unread)']);
+  else if (red.tests !== null && /** @type {{ fail: number }} */ (/** @type {unknown} */ (red.tests)).fail === 0) {
+    problems.push(['red.tests', 'the red run recorded no failing test']);
+  }
+  if (![pass, red, restored].every(({ head }) => isCommitId(head) && head === pass.head)) {
+    problems.push(['head', `the receipts ran on ${[pass, red, restored].map(({ head }) => shortHead(head)).join(', ')}, not on one commit`]);
+  }
+  for (const [name, receipt] of /** @type {const} */ ([['pass', pass], ['restored', restored]])) {
+    if (receipt.outcome !== 'exit 0') problems.push([`${name}.outcome`, `expected exit 0, got ${receipt.outcome}`]);
+  }
+  if (!/^exit -?\d+$/.test(red.outcome) || red.outcome === 'exit 0') problems.push(['red.outcome', `expected a non-zero exit, got ${red.outcome}`]);
+  const redStart = startingFingerprint(red);
+  if (redStart === null || !/^[0-9a-f]{16}$/.test(redStart)) {
+    problems.push(['red.diff', `the red run did not start from a 16-hex dirty-tree fingerprint (tree=${red.tree} diff=${red.diff})`]);
+  } else if (redStart === startingDiff(pass)) {
+    problems.push(['red.diff', "the red run started from the pass run's tree, so the mutation changed nothing"]);
+  }
+  if (startingDiff(restored) === 'unknown' || startingDiff(restored) !== startingDiff(pass)) {
+    problems.push(['restored.diff', `the restored run did not start from the pass run's tree (diff=${restored.diff})`]);
+  }
+  return { problems, unchecked: patterns.length === 0 };
+}
+
+/**
+ * `--pre-review`: checks the declared test labels and mutation triplets against the worklog and reports each owed field.
+ * @param {{ evidence: string, worklog: string | null }} request
+ * @param {ReturnType<typeof readGitSnapshot>} before
+ * @param {{ cwd: string, env: NodeJS.ProcessEnv, output: Pick<Console, 'log' | 'error'> }} context
+ */
+function runPreReview({ evidence, worklog }, before, { cwd, env, output }) {
+  const declaration = readDeclaration(evidence, cwd);
+  const base = gitRun(cwd, env, ['merge-base', 'origin/main', 'HEAD'])?.trim() ?? '';
+  if (!COMMIT_RE.test(base)) throw new InputError('unreadable git repository state (no merge base with origin/main)');
+  const { parsedLog } = loadWorklog(before.root, before.branch, worklog, cwd);
+  const receiptAt = new Map(parsedLog.receipts.map((receipt) => [receipt.line, receipt]));
+  const triplets = declaration.mutations.map((mutation, index) => {
+    const [pass, red, restored] = MUTATION_RECEIPTS.map((name) => {
+      const receipt = receiptAt.get(mutation[name]);
+      if (!receipt) throw new InputError(`mutations[${index}].${name}: line ${mutation[name]} is no receipt line`);
+      return receipt;
+    });
+    return { mutation, index, pass, red, restored };
+  });
+
+  let owed = 0;
+  const lines = [`pre-review: head ${before.head} base ${base}`];
+  /** @param {string} field @param {string} reason */
+  const refuse = (field, reason) => {
+    owed += 1;
+    lines.push(`${field}: ${reason}`);
+  };
+  declaration.tests.forEach(({ title, label }, index) => {
+    if (label === undefined) refuse(`tests[${index}].label`, 'missing');
+    else if (!TEST_LABELS.includes(label)) refuse(`tests[${index}].label`, `"${label}" is not new behaviour or existing behaviour`);
+    else lines.push(`test "${title}": ${label}`);
+    if (label === 'existing behaviour' && !declaration.mutations.some(({ test }) => test === title)) {
+      refuse(`tests[${index}].mutation`, 'existing behaviour needs a declared mutation');
+    }
+  });
+  for (const { mutation, index, pass, red, restored } of triplets) {
+    const { problems, unchecked } = mutationProblems(mutation.test, pass, red, restored);
+    for (const [field, reason] of problems) refuse(`mutations[${index}].${field}`, reason);
+    if (unchecked) lines.push(`mutations[${index}].selection: not machine-checked`);
+    if (problems.length === 0) {
+      lines.push(`mutation "${mutation.test}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`);
+    }
+  }
+  lines.push(owed === 0 ? 'pre-review: ready' : `pre-review: owed (${owed})`);
+  output.log(lines.join('\n'));
+  return owed === 0 ? EXIT_OK : EXIT_OWED;
+}
+
 function parseCliArgs(args) {
   let values;
   try {
@@ -1282,6 +1477,8 @@ function parseCliArgs(args) {
       strict: true,
       allowPositionals: false,
       options: {
+        'pre-review': { type: 'boolean', default: false },
+        evidence: { type: 'string' },
         'checks-only': { type: 'boolean', default: false },
         render: { type: 'boolean', default: false },
         'render-evidence': { type: 'boolean', default: false },
@@ -1309,6 +1506,19 @@ function parseCliArgs(args) {
   } catch (error) {
     throw new InputError(`${messageOf(error)}\n${JOB_EVIDENCE_USAGE}`);
   }
+
+  if (values['pre-review']) {
+    const conflicts = ['checks-only', 'render', 'render-evidence', 'check', 'no-checks', 'publish-receipt', 'release-check',
+      'allow-dirty', 'no-visual-change', 'review-attempt', 'codex-native-verified', 'fixed', 'dismissed', 'deferred', 'raised',
+      'greptile-rounds', 'greptile-raised', 'greptile-true'].filter((name) => {
+      const value = values[name];
+      return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== false;
+    });
+    if (conflicts.length > 0) throw new InputError(`--pre-review cannot be combined with ${conflicts.map((name) => `--${name}`).join(', ')}`);
+    if (values.evidence === undefined) throw new InputError('--pre-review requires --evidence <file|none>');
+    return { preReview: { evidence: values.evidence, worklog: values.worklog ?? null } };
+  }
+  if (values.evidence !== undefined) throw new InputError(`--evidence requires --pre-review\n${JOB_EVIDENCE_USAGE}`);
 
   const modes = [values['checks-only'], values.render, values['render-evidence']];
   if (modes.filter(Boolean).length > 1) {
@@ -1341,6 +1551,7 @@ function parseCliArgs(args) {
   }
 
   return {
+    preReview: null,
     checksOnly: values['checks-only'],
     render: values.render,
     renderEvidence: values['render-evidence'],
@@ -1375,6 +1586,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
   try {
     const opts = parseCliArgs(args);
     const before = readGitSnapshot(cwd, env);
+    if (opts.preReview) return runPreReview(opts.preReview, before, { cwd, env, output });
     const root = before.root;
     const isClean = before.status === '';
 
@@ -1399,32 +1611,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       }
     }
 
-    const worklogPath = opts.worklog
-      ? resolve(cwd, opts.worklog)
-      : join(root, '.claude', 'worklog', worklogFileName(before.branch));
-    let worklogText = '';
-    let worklogAbsent = false;
-    try {
-      let worklogStat;
-      try {
-        worklogStat = statSync(worklogPath);
-      } catch (error) {
-        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error;
-        worklogAbsent = true;
-      }
-      if (worklogStat) {
-        if (!worklogStat.isFile()) throw new Error('not a regular file');
-        worklogText = readFileSync(worklogPath, 'utf8');
-      }
-    } catch (error) {
-      throw new InputError(`worklog ${worklogPath} is unreadable (${messageOf(error)})`);
-    }
-    if (worklogAbsent && opts.worklog) throw new InputError(`worklog file ${opts.worklog} does not exist`);
-
-    const parsedLog = parseWorklog(worklogText);
-    if (parsedLog.error) {
-      throw new InputError(`invalid worklog ${relative(root, worklogPath) || worklogPath}: ${parsedLog.error}`);
-    }
+    const { worklogPath, worklogAbsent, parsedLog } = loadWorklog(root, before.branch, opts.worklog, cwd);
 
     const publishedReceipts = selectPublishedReceipts(parsedLog.receipts, opts.publishLines);
     const evaluation = evaluateChecks({
