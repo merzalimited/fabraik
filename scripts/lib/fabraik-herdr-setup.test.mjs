@@ -1919,6 +1919,27 @@ test('herdr-setup on Windows in a Home deletes each coordinated project\'s Run v
   assert.equal(win.value, runCommand(f.repository), 'the Home\'s own Run value was deleted');
 });
 
+test('herdr-setup on Windows in a Home refuses before any change where home-projects.json is corrupt', async (t) => {
+  const { f, win } = windowsSetup(t);
+  mkdirSync(join(f.repository, '.agents'), { recursive: true });
+  writeFileSync(join(f.repository, '.agents', 'home-projects.json'), '{not json');
+  const inner = f.machine.run;
+  const deletes = [];
+  f.machine.run = (command, args, options = {}) => {
+    if (command === REG_EXE && args[0] === 'delete') deletes.push(args);
+    return inner(command, args, options);
+  };
+  const before = snapshot(f.record);
+  const result = await setup(f, { env: win.env });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /nothing was changed/);
+  assert.match(result.output, /home-projects\.json/);
+  assert.deepEqual(win.adds, [], 'a Run value was written');
+  assert.deepEqual(deletes, [], 'a Run value was deleted');
+  assert.deepEqual(opensOf(f), [], 'the coordinator was opened');
+  assert.deepEqual(snapshot(f.record), before, 'the panel record changed');
+});
+
 test('herdr-check on Windows in a Home reports restart not done while a coordinated project\'s Run value remains', async (t) => {
   const SETUP = 'run herdr-setup for this repository';
   const cases = [
