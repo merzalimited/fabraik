@@ -1,13 +1,17 @@
 # Inbox
 
 The Inbox is the Fabraik Queue panel's home view. It opens in the panel area of the `fabraik` layout and lists the
-sessions that need the owner, then the ones running. Its header holds the Decisions and Floor controls that open the
-other views.
+sessions that need the owner as cards on a recessed list, then the answered ones under Handled and the ones running as
+flat rows. Its header holds the Decisions and Floor controls that open the other views.
 
 ## Sub-features
 
-- `inbox.header`: the heading "Inbox", the count of sessions that need you, and the Decisions and Floor controls.
-- `inbox.needs`: the "Needs you" list, or "Nobody needs you. N running." when no session waits.
+- `inbox.header`: the hero, "<n> need you" while a session waits and "Inbox" when none does, and the Decisions and
+  Floor controls.
+- `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
+  when no session waits.
+- `inbox.handled`: the Handled section. Answer a card, see it leave Needs you and appear under Handled with its
+  receipt, and press its Undo where one is offered.
 - `inbox.problems`: a problem line for each read that failed, such as "Queue cache unreadable: ..." or "Waiting menus
   unread: ...".
 
@@ -26,15 +30,22 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`.
 - Read the view: run the identity read-back, then `herdr-app shot $R/inbox/view.png`, logged as `node scripts/run-log.mjs
   <slice>-inbox -- herdr-app shot $R/inbox/view.png`, and look at the picture.
-- Frozen observation: the heading "Inbox", the "Decisions" and "Floor" controls, "Needs you" with "Nobody needs you.
-  0 running.", since the private core runs no agent, and no problem line. This proves the entry point and the empty
+- Frozen observation: the hero "Inbox", the "Decisions" and "Floor" ghost controls, "Nobody needs you. 0 running." at
+  the top of the recessed list, since the private core runs no agent, and no problem line. A Handled or Running
+  heading is drawn only when it has a row. This proves the entry point and the empty
   display only: the Inbox draws the same text before its waiting-menu read returns, so that read is unverified here.
 - Failed read: a problem line such as "Queue cache unreadable: ..." or "Waiting menus unread: ..." in place of or above
-  "Needs you". That fails the proof even with the header drawn.
+  the list. That fails the proof even with the header drawn.
+- Look of a card, where a session waits: a bar and pill in one role per kind, anchors in monospace, a footer band
+  under the card's body, and quiet ghost controls. Check the kind against the mapping in the design system's Queue
+  panel. A drive that cannot meet a waiting agent leaves this unverified.
+- Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
+  longer counts it, and a Handled row shows the receipt with a ghost Undo where one is offered. Press Undo and the
+  card returns to Needs you.
 
 ## Gotchas
 
-- The private core runs no agent, so "Needs you" is empty by construction. An answer through a waiting menu writes to
+- The private core runs no agent, so Needs you and Handled are empty by construction. An answer through a waiting menu writes to
   a live session and is unverified here: the run cannot safely meet a waiting agent without starting one against the
   live board.
 - "0 running." counts the private core's agents. A higher count means the window is reading another core, so stop.

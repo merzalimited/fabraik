@@ -17,6 +17,10 @@ Running. Every entry has an Open button that takes you to its space, tab and pan
 reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
 `queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It never reads the tracker and never runs on a timer.
 
+An ask you have answered leaves Needs you, and with it the header count and Herdr's next and previous agent order. It
+shows under Handled with its receipt and, where the answer can be taken back, an Undo. A session whose Codex question
+you answered also stays under Running. Undo on a dismissed handoff that was never delivered returns it to Needs you.
+
 For a coordinated delivery, the job's Agents row shows **Open** in green or confirmed **Merged** in purple. Activate
 either label to open that pull request on GitHub. A waiting or stopped delivery shows the reason on the row or in
 the compact rail's tooltip. Activate the reason to see it in a Herdr notification. From the terminal pane, use Herdr's
