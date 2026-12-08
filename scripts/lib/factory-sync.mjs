@@ -228,20 +228,21 @@ export function honoursFileModes(root) {
 }
 
 // null where the disk holds the executable bit; otherwise each indexed path's git mode, keyed by path, since a
-// checkout that does not honour file modes, as on Windows, keeps that bit only in the index.
+// checkout that does not honour file modes, as on Windows, keeps that bit only in the index. Of a path's several
+// merge-stage rows, a mode that is not a regular file mode wins.
 export function indexModes(root) {
   if (honoursFileModes(root)) return null;
   const listing = git(root, 'ls-files', '-s', '-z');
   if (listing === null) throw new Error(`cannot read the index modes of ${root}, whose checkout does not honour file modes`);
-  return new Map(
-    listing
-      .split('\0')
-      .filter(Boolean)
-      .map((line) => {
-        const tab = line.indexOf('\t');
-        return [line.slice(tab + 1), line.slice(0, line.indexOf(' '))];
-      }),
-  );
+  const modes = new Map();
+  for (const line of listing.split('\0').filter(Boolean)) {
+    const tab = line.indexOf('\t');
+    const path = line.slice(tab + 1);
+    const mode = line.slice(0, line.indexOf(' '));
+    const held = modes.get(path);
+    if (held === undefined || held === '100644' || held === '100755') modes.set(path, mode);
+  }
+  return modes;
 }
 
 // The entry's state on disk: { value } holding the file or region hash, plus, for a file entry,
@@ -258,9 +259,11 @@ export function entryState(root, entry, modes = indexModes(root)) {
     throw error;
   }
   if (!stat.isFile()) return { problem: `not a regular file (${kindOf(stat)})` };
+  const indexed = modes?.get(entry.path);
+  if (indexed !== undefined && indexed !== '100644' && indexed !== '100755') return { problem: `index mode ${indexed}` };
   const value = valueOf(entry, readFileSync(full));
   if ('region' in entry) return { value };
-  return { value, executable: modes ? modes.get(entry.path) === '100755' : (stat.mode & 0o100) !== 0 };
+  return { value, executable: modes ? indexed === '100755' : (stat.mode & 0o100) !== 0 };
 }
 
 const modeName = (executable) => (executable ? 'executable' : 'not executable');
@@ -451,8 +454,10 @@ function indexGitBatches(root, args, units) {
 }
 
 // Records each file entry's executable bit in root's index, where the checkout does not honour file modes and so
-// keeps that bit only there; returns at once where it does. Region entries are not recorded.
-export function recordIndexModes(root, entries) {
+// keeps that bit only there; returns at once where it does. Region entries are not recorded. Just before each
+// `update-index` batch runs it calls `attempting`, where given, with that batch's rows by path, each as
+// `ls-files --stage` gives it ("mode object 0"), so a batch never reached reports none.
+export function recordIndexModes(root, entries, attempting) {
   if (honoursFileModes(root)) return;
   const files = entries.filter((entry) => !('region' in entry));
   const refusal = (paths, executable, cause) => new Error(
@@ -482,14 +487,19 @@ export function recordIndexModes(root, entries) {
       }
       const mode = executable ? '100755' : '100644';
       const units = paths.map((path, i) => ['--cacheinfo', `${mode},${hashes[i]},${path}`]);
-      groups.push({ executable, paths, batches: indexGitBatches(root, ['update-index', '--add'], units) });
+      groups.push({ executable, paths, rows: paths.map((path, i) => [path, `${mode} ${hashes[i]} 0`]), batches: indexGitBatches(root, ['update-index', '--add'], units) });
     } catch (cause) {
       throw refusal(paths, executable, cause);
     }
   }
   // Hash every group and validate every batch before staging anything; native cacheinfo retains conflict refusal.
-  for (const { executable, paths, batches } of groups) {
+  for (const { executable, paths, rows, batches } of groups) {
+    let next = 0;
     for (const batch of batches) {
+      // A batch is `update-index --add` and then one `--cacheinfo` pair a row, in the group's order.
+      const count = (batch.length - 2) / 2;
+      attempting?.(new Map(rows.slice(next, next + count)));
+      next += count;
       if (git(root, ...batch) === null) throw refusal(paths, executable);
     }
   }

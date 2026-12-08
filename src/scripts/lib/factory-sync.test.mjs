@@ -196,6 +196,44 @@ test('a failed core.fileMode lookup is refused, naming the lookup, never read as
   assert.throws(() => verifyManifest(root, { entries: [{ path: 'run.sh', sha256: HELLO_SHA256 }] }), /core\.fileMode/);
 });
 
+test('check reports an indexed mode that is not a regular file mode', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'factory-sync-modes-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'repo');
+  repository(root, CANONICAL_URL);
+  put(root, 'run.sh', 'hello\n');
+  put(root, 'docs/a.txt', 'hello\n');
+  commitAll(root);
+  git(root, 'config', 'core.fileMode', 'false');
+  const blob = git(root, 'rev-parse', ':run.sh');
+  git(root, 'update-index', '--cacheinfo', `120000,${blob},run.sh`);
+  assert.equal(indexMode(root, 'run.sh'), '120000');
+
+  assert.deepEqual(
+    verifyManifest(root, { entries: [{ path: 'run.sh', sha256: HELLO_SHA256 }, { path: 'docs/a.txt', sha256: HELLO_SHA256 }] }),
+    [{ path: 'run.sh', expected: HELLO_SHA256, actual: 'index mode 120000' }],
+  );
+});
+
+test('check reports a non-regular indexed mode held at one merge stage of a path beside a regular one at another', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'factory-sync-modes-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'repo');
+  repository(root, CANONICAL_URL);
+  put(root, 'run.sh', 'hello\n');
+  commitAll(root);
+  git(root, 'config', 'core.fileMode', 'false');
+  const blob = git(root, 'rev-parse', ':run.sh');
+  const rows = [`0 ${'0'.repeat(40)}\trun.sh`, `120000 ${blob} 2\trun.sh`, `100644 ${blob} 3\trun.sh`].join('\n');
+  const run = spawnSync('git', ['-C', root, ...GIT_ISOLATION, 'update-index', '--index-info'], { encoding: 'utf8', input: `${rows}\n` });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(git(root, 'ls-files', '-s').split('\n').map((line) => line.split(' ')[0]), ['120000', '100644']);
+
+  assert.deepEqual(verifyManifest(root, { entries: [{ path: 'run.sh', sha256: HELLO_SHA256 }] }), [
+    { path: 'run.sh', expected: HELLO_SHA256, actual: 'index mode 120000' },
+  ]);
+});
+
 // Node's spawnSync can report ETIMEDOUT alongside status 0 when a descendant keeps the output pipes open.
 // Each case starts a fresh Node process for an empty module cache. Recurring cost: two observers, up to four stand-in Git
 // starts, two 300 ms lookup timeouts, and one pipe holder that exits after one second.
@@ -1429,6 +1467,94 @@ test('recordIndexModes bounds Git arguments and preserves conflicting index entr
     syncBuiltinESMExports();
   }
 
+});
+
+// new behaviour: the oracle is the row Git itself gives the executable file's bytes, the only row of the one batch that ran.
+test('recordIndexModes reports the rows of a batch only as that batch is about to run', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'factory-index-attempt-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'repository');
+  repository(root, ADOPTER_URL);
+  git(root, 'config', 'core.fileMode', 'false');
+  put(root, 'a.sh', '#!/bin/sh\n');
+  put(root, 'b.txt', 'text\n');
+  const blob = git(root, 'hash-object', '--', 'a.sh');
+  const nativeSpawn = childProcess.spawnSync;
+  let batches = 0;
+  const spawnMock = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    if (command === 'git' && args.includes('update-index')) {
+      batches += 1;
+      return { status: 1, stdout: '', stderr: 'fixture update-index failure' };
+    }
+    return nativeSpawn(command, args, options);
+  });
+  syncBuiltinESMExports();
+  const attempted = new Map();
+  try {
+    assert.throws(() => recordIndexModes(root, [{ path: 'a.sh', executable: true }, { path: 'b.txt' }], (rows) => {
+      for (const [path, row] of rows) attempted.set(path, row);
+    }), /cannot record a\.sh as executable/);
+  } finally {
+    spawnMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(batches, 1, 'the first update-index batch fails, so no later batch runs');
+  assert.deepEqual(attempted, new Map([['a.sh', `100755 ${blob} 0`]]));
+});
+
+// new behaviour: the oracle is the batch arguments the wrapper sees; at each update-index call the rows reported so far
+// are exactly the rows of the batches up to and including that call, so a group reported whole before its first batch fails.
+test('recordIndexModes reports the rows of a split group as each batch is about to run', (t) => {
+  const syntheticRoot = join(tmpdir(), 'factory index split synthetic');
+  const entries = Array.from({ length: 100 }, (_, i) => ({
+    path: `${Array.from({ length: 5 }, (_, n) => `section ${n} ${'x'.repeat(120)}`).join('/')}/file ${i} ${'é'.repeat(160)}.txt`,
+    executable: true,
+  }));
+  const leaves = new Set(entries.map(({ path }) => join(syntheticRoot, path)));
+  const nativeLstat = fileSystem.lstatSync;
+  const nativeSpawn = childProcess.spawnSync;
+  const reported = new Map();
+  const observed = [];
+  const statMock = t.mock.method(fileSystem, 'lstatSync', (full, ...args) => {
+    if (leaves.has(full)) return { isFile: () => true };
+    if (typeof full === 'string' && full.startsWith(syntheticRoot)) {
+      return { isDirectory: () => true, isSymbolicLink: () => false };
+    }
+    return nativeLstat(full, ...args);
+  });
+  const spawnMock = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    if (command !== 'git') return nativeSpawn(command, args, options);
+    if (args.includes('--local-env-vars')) return { status: 0, stdout: 'GIT_DIR\nGIT_WORK_TREE\nGIT_INDEX_FILE\n', stderr: '' };
+    if (args.includes('config')) return { status: 0, stdout: 'false\n', stderr: '' };
+    if (args.includes('hash-object')) {
+      const paths = args.slice(args.indexOf('--') + 1);
+      return { status: 0, stdout: paths.map(() => 'a'.repeat(40)).join('\n') + '\n', stderr: '' };
+    }
+    assert.ok(args.includes('update-index'), 'only index-recording commands are expected');
+    const rows = args.slice(args.indexOf('update-index') + 2).filter((_, i) => i % 2 === 1)
+      .map((unit) => unit.match(/^(100755),([a-f0-9]{40}),(.+)$/).slice(1));
+    observed.push({ rows, reported: new Map(reported) });
+    return { status: 0, stdout: '', stderr: '' };
+  });
+  syncBuiltinESMExports();
+  try {
+    recordIndexModes(syntheticRoot, entries, (rows) => {
+      for (const [path, row] of rows) reported.set(path, row);
+    });
+  } finally {
+    statMock.mock.restore();
+    spawnMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(observed.length > 1, 'the one mode group must split into several update-index batches');
+  let seen = 0;
+  const written = new Map();
+  for (const { rows, reported: before } of observed) {
+    seen += rows.length;
+    for (const [mode, object, path] of rows) written.set(path, `${mode} ${object} 0`);
+    assert.deepEqual(before, written, 'the rows reported before a batch must be those of the batches up to and including it');
+  }
+  assert.equal(seen, entries.length, 'each handwritten path must be indexed exactly once');
 });
 
 test('--from, --check or an unknown flag prints the usage for --write and --render and exits 2', (t) => {

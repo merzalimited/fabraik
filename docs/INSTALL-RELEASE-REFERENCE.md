@@ -44,8 +44,23 @@ that digest and the declared size. The asset is between 1 byte and 64 mebibytes;
 decoded file bytes at 64 mebibytes.
 
 Release proofs are bound to the requested canonical repository, either public `merzalimited/fabraik` or private
-`zaingulel/fabraik`. Public reads use anonymous HTTPS requests; private reads use authenticated `gh`. Metadata and
-asset self-addresses must match that repository and their identifiers. Downloads use the fixed asset-identifier endpoint
+`zaingulel/fabraik`. Public downloads use anonymous HTTPS requests; private reads use authenticated `gh`. Every load
+also needs `gh` installed and signed in, because it verifies two attestations:
+
+- `gh release verify <tag> --repo github.com/<canonical repository> --format json` must attest the release and name its
+  commit. Init requires that commit to equal the one the tag names.
+- `gh release verify-asset <tag> <file> --repo github.com/<canonical repository>` must attest the downloaded bytes of
+  `fabraik-release.json`. The loader writes them to a private temporary file and removes it afterwards.
+
+A failure prints one of these lines. The cause says to install `gh` or run `gh auth login` where that is the reason.
+
+```text title="Output"
+release <tag> attestation could not be verified (<cause>)
+release asset fabraik-release.json of <tag> attestation could not be verified (<cause>)
+```
+
+Metadata and asset self-addresses must match that repository and their
+identifiers. Downloads use the fixed asset-identifier endpoint
 and application programming interface (API) version `2026-03-10`. The loader accepts only its allowed asset redirect
 domains and never follows a payload-supplied download address. Catalog reads must complete before check reports lag.
 
@@ -226,7 +241,8 @@ request; never edit the asset or the release by hand to make a comparison pass.
    Require the selected tag, its release page and publication timestamp, an immutable non-draft release and the same
    asset digest.
    `gh release verify <tag> --repo zaingulel/fabraik` must resolve the tag to `<release commit>`.
-   `gh release verify-asset <tag> <file> --repo zaingulel/fabraik` must succeed. A mismatch in locked content needs a
+   `gh release verify-asset <tag> <file> --repo zaingulel/fabraik` must succeed. These are the two checks every
+   load of the release makes, as [The release](#the-release) says. A mismatch in locked content needs a
    new release, as [Immutable release records](#immutable-release-records) says.
 3. For private publication, open the live versioned documentation address as
    [Release addresses](HTML-RENDERING.md#release-addresses) says. Publication is complete once its identity line names

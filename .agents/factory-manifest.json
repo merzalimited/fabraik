@@ -1541,7 +1541,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "ccfd88bc729097c89b09d11f77da57533330bffdfefa205a474fd2637fc8ca70"
+      "sha256": "a6add7a1a4910d8f934e3bc9bb209da586f4175b8442e169e8ca03c1b8cb089e"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1573,11 +1573,11 @@
     },
     {
       "path": "scripts/lib/factory-sync.mjs",
-      "sha256": "9e4f29655ca58946159e90becc5673210bf13750e4c82d0158f152aee1761153"
+      "sha256": "c7764070be97163fb73794cf213f8ab9d5132c873e56e6c98f05e74037a52a19"
     },
     {
       "path": "scripts/lib/factory-sync.test.mjs",
-      "sha256": "9e52930673a6c77f4656b38f9fd9988ede15247ef35f752907525c17ce30edb9"
+      "sha256": "726f94e829d2de640e08011b47d6fddfa7d89088af0ab5c1719e8333932d2992"
     },
     {
       "path": "scripts/lib/fake-gh.mjs",

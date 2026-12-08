@@ -4410,7 +4410,7 @@ function deliveryLaneRecords({ git, gh, state }) {
 
 /**
  * @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, log: (line: string) => void, state?: DeliveryState }} options
- * @param {() => number} apply
+ * @param {() => number | Promise<number>} apply
  */
 export async function withDeliveryReceiptForUpdate({ git, gh, log, state }, apply) {
   const { storage, repo, context: records, readiness, watcher, receipt } = deliveryLaneRecords({ git, gh, state });

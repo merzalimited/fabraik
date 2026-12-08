@@ -6,7 +6,7 @@ import childProcess, { spawnSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import fs, { cpSync, readlinkSync, realpathSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, lstatSync, linkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gitEnvironment, readManifest, recordIndexModes, renderSettings, REGION_START, REGION_END } from './factory-sync.mjs';
@@ -28,6 +28,50 @@ const CANONICAL = 'zaingulel/fabraik';
 const TAG = '0.1.0-fixture.1';
 const REGION = 'Shared rules.\n';
 const HOOK = 'console.log("fixture");\n';
+
+/**
+ * Answers exactly the two attestation forms for a tag in `attested` (tag to the SHA-256 of its release bytes) and refuses every
+ * other call. The commit it attests is `attested['@commits'][tag]`, the real commit of a tag a git copy carries, and a placeholder
+ * where no copy is behind the release. It names only `readFileSync`, `createHash` and `isAbsolute`, so a child-process stand-in can embed its source.
+ * @param {string[]} args @param {Record<string, any>} attested any because it also holds the reserved `@commits` map of tag to commit @param {string} canonical
+ */
+function attestationReply(args, attested, canonical) {
+  const [command, form, tag] = args;
+  const repo = ['--repo', 'github.com/' + canonical];
+  const is = (expected) => args.length === expected.length && expected.every((part, index) => part === args[index]);
+  if (command === 'release' && Object.hasOwn(attested, tag)) {
+    if (form === 'verify' && is(['release', 'verify', tag, ...repo, '--format', 'json'])) {
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: 'pkg:github/' + canonical + '@' + tag, digest: { sha1: attested['@commits']?.[tag] ?? 'a'.repeat(40) } }] } } });
+    }
+    if (form === 'verify-asset' && is(['release', 'verify-asset', tag, args[3], ...repo]) && isAbsolute(args[3]) && /[\\/]fabraik-release\.json$/.test(args[3])) {
+      if (createHash('sha256').update(readFileSync(args[3])).digest('hex') !== attested[tag]) throw new Error('asset digest differs from the attested digest');
+      return '';
+    }
+  }
+  throw new Error('unexpected release attestation call: ' + args.join(' '));
+}
+// The embedded form of attestationReply for a fake gh script.
+const ATTESTATION_SOURCE = `(() => {
+  const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
+  return ${attestationReply};
+})()`;
+// The attestation answer of a fake gh script: stdout for a verified call, a refusal with exit status 2 otherwise.
+const wireAttestation = `const attest = ${ATTESTATION_SOURCE};
+const attestRelease = (args) => {
+  try { process.stdout.write(attest(args, JSON.parse(process.env.FAKE_ATTESTED), process.env.FAKE_CANONICAL || ${JSON.stringify(CANONICAL)})); } catch (error) { process.stderr.write(error.message); process.exitCode = 2; }
+};`;
+/** The recorded form of a call, its asset file replaced by <asset>. @param {string[]} args */
+const normalizedCall = (args) => args[0] === 'release' && args[1] === 'verify-asset' ? args.map((arg, index) => index === 3 ? '<asset>' : arg) : args;
+/** Each release tag a reply set serves, with the SHA-256 of the asset bytes it serves for it. @param {Record<string, string | Buffer>} replies */
+function attestedDigests(replies) {
+  const prefix = `repos/${CANONICAL}/releases/`;
+  const digests = {};
+  for (const [endpoint, reply] of Object.entries(replies)) {
+    if (!endpoint.startsWith(prefix + 'tags/')) continue;
+    try { digests[endpoint.slice(prefix.length + 5)] = hash(replies[`${prefix}assets/${JSON.parse(String(reply)).assets[0].id}`]); } catch { /* an unreadable release is refused by the read itself */ }
+  }
+  return digests;
+}
 const DEFAULT_CODEX_CONFIG_MODE = process.platform === 'win32' ? 0o100666 : 0o100644;
 
 /**
@@ -50,10 +94,11 @@ function releaseFixture(change = () => {}) {
     assets: [{ id: 100, url: `https://api.github.com/repos/${CANONICAL}/releases/assets/100`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(bytes), digest: `sha256:${hash(bytes)}` }] };
   return { payload, bytes, metadata };
 }
-function transport(fixture) {
+function transport(fixture, commit) {
   const calls = [];
   const exec = (args) => {
     calls.push(args);
+    if (args[0] === 'release') return attestationReply(args, { [fixture.metadata.tag_name]: hash(fixture.bytes), '@commits': { [fixture.metadata.tag_name]: commit } }, CANONICAL);
     assert.equal(args[0], 'api');
     assert.ok(args.includes('github.com'));
     assert.ok(args.includes('GET'));
@@ -75,7 +120,7 @@ test('release input is verified before release-derived target-entry access', asy
   assert.equal(loaded.metadata.digest, valid.metadata.assets[0].digest);
   assert.deepEqual([...loaded.files.keys()], ['AGENTS.md', '.githooks/fixture']);
   assert.equal(loaded.files.get('AGENTS.md').toString(), REGION);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 4);
   // Matching entry/file paths and the original valid hash isolate the customer-ownership refusal.
   const customerConfig = releaseFixture((payload) => {
     payload.manifest.entries[1].path = '.codex/config.toml';
@@ -205,7 +250,9 @@ test('check reports all four categories with actionable evidence', async (t) => 
   assert.match(output, /near.*32768.*default combined allowance.*shorten/i);
   assert.deepEqual(snapshot(target), before);
   // Real CLI wiring consumes these same immutable fixtures through the existing process seam.
-  const fake = installFakeGh('fabraik-check-wire-', `const args = process.argv.slice(2); const replies = JSON.parse(process.env.REPLIES); if (!Object.hasOwn(replies, args[1])) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[args[1]]);`);
+  const fake = installFakeGh('fabraik-check-wire-', `const args = process.argv.slice(2); const replies = JSON.parse(process.env.REPLIES);
+${wireAttestation}
+if (args[0] === 'release') attestRelease(args); else if (!Object.hasOwn(replies, args[1])) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[args[1]]);`);
   t.after(() => fake.cleanup());
   const { canonical } = fixture.payload.manifest;
   const releases = `repos/${canonical}/releases`;
@@ -215,7 +262,7 @@ test('check reports all four categories with actionable evidence', async (t) => 
   const wireFetchCalls = fake.newCallsFile();
   writeFileSync(publicReplies, '{}');
   writeFileSync(wireFetchCalls, '');
-  const env = fake.env({ ...gitEnvironment(), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: wireFetchCalls, REPLIES: JSON.stringify(replies) });
+  const env = fake.env({ ...gitEnvironment(), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: wireFetchCalls, REPLIES: JSON.stringify(replies), FAKE_ATTESTED: JSON.stringify(attestedDigests(replies)) });
   const run = (...args) => spawnSync(process.execPath, [releaseFetchPreload, cli, 'check', ...args], { encoding: 'utf8', env });
   const wire = run('--target', target);
   assert.equal(wire.status, 1, wire.stdout + wire.stderr); assert.match(wire.stdout, /^lag: 2 published releases/m);
@@ -439,6 +486,7 @@ function updateReplies(previous, next) {
 }
 function fixtureExec(replies) {
   return (args) => {
+    if (args[0] === 'release') return attestationReply(args, attestedDigests(replies), CANONICAL);
     assert.equal(args[0], 'api'); assert.ok(args.includes('github.com')); assert.ok(args.includes('GET'));
     assert.ok(args.includes('X-GitHub-Api-Version: 2026-03-10'));
     assert.ok(Object.hasOwn(replies, args[1]), `unexpected gh call ${args[1]}`); return replies[args[1]];
@@ -707,16 +755,19 @@ function docsProduct(t) {
 function docsWire(t, target, tag, replies) {
   const distribution = legacyReleaseDistribution(t);
   const fake = installFakeGh('fabraik-docs-wire-', [
-    'const endpoint = process.argv[3];',
+    'const args = process.argv.slice(2);',
+    wireAttestation,
+    'const endpoint = args[0] === "release" ? "release " + args[1] : args[1];',
     'require("node:fs").appendFileSync(process.env.DOCS_CALLS, endpoint + "\\n");',
     'const replies = JSON.parse(process.env.DOCS_REPLIES);',
-    'if (!Object.hasOwn(replies, endpoint)) { process.stderr.write("unexpected call"); process.exitCode = 2; }',
+    'if (args[0] === "release") attestRelease(args);',
+    'else if (!Object.hasOwn(replies, endpoint)) { process.stderr.write("unexpected call"); process.exitCode = 2; }',
     'else process.stdout.write(replies[endpoint]);',
   ].join('\n'));
   t.after(() => fake.cleanup());
   const callsFile = fake.newCallsFile();
   const result = spawnSync(process.execPath, [join(distribution, 'scripts/fabraik.mjs'), 'docs', tag, '--target', target], {
-    encoding: 'utf8', env: fake.env({ DOCS_REPLIES: JSON.stringify(replies), DOCS_CALLS: callsFile }),
+    encoding: 'utf8', env: fake.env({ DOCS_REPLIES: JSON.stringify(replies), DOCS_CALLS: callsFile, FAKE_ATTESTED: JSON.stringify(attestedDigests(replies)) }),
   });
   assert.ifError(result.error);
   const calls = lstatSync(callsFile, { throwIfNoEntry: false }) ? readFileSync(callsFile, 'utf8').trimEnd().split('\n') : [];
@@ -753,7 +804,7 @@ test('docs extracts only the verified standalone builder into its named version 
   assert.equal(installed.status, 0, installed.output);
   assert.match(installed.stdout, /\binstalled\b/i);
   assert.match(installed.stdout, /fabraik-docs-0\.1\.0-fixture\.1/);
-  assert.deepEqual(installed.calls, ['repos/' + CANONICAL + '/releases/tags/' + TAG, 'repos/' + CANONICAL + '/releases/assets/100']);
+  assert.deepEqual(installed.calls, ['release verify', 'repos/' + CANONICAL + '/releases/tags/' + TAG, 'repos/' + CANONICAL + '/releases/assets/100', 'release verify-asset']);
   const candidate = 'fabraik-docs-0.1.0-fixture.1';
   assertDocsPackage(target, candidate, first, before);
 
@@ -768,7 +819,7 @@ test('docs extracts only the verified standalone builder into its named version 
   const noop = [];
   assert.equal(await runDocs({ target, tag: TAG, exec: (args) => { releaseCalls += 1; return exec(args); }, log: (line) => noop.push(line) }), 3, noop.join('\n'));
   assert.match(noop.join('\n'), /verified no-op/i);
-  assert.equal(releaseCalls, 2);
+  assert.equal(releaseCalls, 4);
   assert.deepEqual(docsTree(target), pinned);
 
   const next = [];
@@ -824,7 +875,7 @@ test('ANTI-REGRESSION: docs version 2 requires and verifies the exact notice inv
   const noop = await invoke(NEXT_TAG, (args) => { releaseCalls += 1; return exec(args); });
   assert.equal(noop.status, 3, noop.output);
   assert.match(noop.output, /verified no-op/i);
-  assert.equal(releaseCalls, 2);
+  assert.equal(releaseCalls, 4);
   assert.deepEqual(docsTree(target), installed);
 
   for (const [path, bytes] of Object.entries(notices)) {
@@ -1467,7 +1518,7 @@ function legacyReleaseDistribution(t) {
   return distribution;
 }
 
-function updateWire(t, distribution, replies, { cwd = distribution, env = {}, publicReplies = {} } = {}) {
+function updateWire(t, distribution, replies, { cwd = distribution, env = {}, publicReplies = {}, attested = attestedDigests(replies), canonical = CANONICAL, preload = '' } = {}) {
   const cli = join(distribution, 'scripts/fabraik.mjs');
   const releaseFile = join(distribution, 'release-replies.json');
   const publicFile = join(distribution, 'public-replies.json');
@@ -1478,11 +1529,13 @@ const { appendFileSync, readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_RELEASE_CALLS, JSON.stringify({ gh: args }) + '\\n');
 const replies = JSON.parse(readFileSync(process.env.FAKE_RELEASE, 'utf8'));
+${wireAttestation}
 const endpoint = args[1];
 const headers = endpoint?.includes('/assets/') ? ['-H', 'Accept: application/octet-stream']
   : endpoint?.endsWith('?per_page=100') ? ['--paginate', '--slurp'] : [];
 const expected = ['api', endpoint, '--hostname', 'github.com', '--method', 'GET', '-H', 'X-GitHub-Api-Version: 2026-03-10', ...headers];
-if (!Object.hasOwn(replies, endpoint) || JSON.stringify(args) !== JSON.stringify(expected)) {
+if (args[0] === 'release') attestRelease(args);
+else if (!Object.hasOwn(replies, endpoint) || JSON.stringify(args) !== JSON.stringify(expected)) {
   process.stderr.write('unexpected gh invocation: ' + args.join(' '));
   process.exitCode = 2;
 } else process.stdout.write(replies[endpoint]);
@@ -1491,11 +1544,12 @@ if (!Object.hasOwn(replies, endpoint) || JSON.stringify(args) !== JSON.stringify
   return (...args) => {
     const callsFile = fake.newCallsFile();
     writeFileSync(callsFile, '');
-    const result = spawnSync(process.execPath, [releaseFetchPreload, cli, ...args], {
-      encoding: 'utf8', cwd,
-      env: fake.env({ ...env, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, FAKE_RELEASE_CALLS: callsFile }),
+    // A run with its own preload, which may signal the child, is bounded so a child that outlives it is killed and reaped.
+    const result = spawnSync(process.execPath, [releaseFetchPreload, ...(preload ? [preload] : []), cli, ...args], {
+      encoding: 'utf8', cwd, ...(preload ? { timeout: 60000, killSignal: 'SIGKILL' } : {}),
+      env: fake.env({ ...env, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, FAKE_RELEASE_CALLS: callsFile, FAKE_ATTESTED: JSON.stringify(attested), FAKE_CANONICAL: canonical }),
     });
-    const calls = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const calls = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((entry) => entry.gh ? { gh: normalizedCall(entry.gh) } : entry);
     return { ...result, calls };
   };
 }
@@ -1523,7 +1577,7 @@ test('ANTI-REGRESSION: update refuses a concurrently replaced installed receipt'
   let held;
   const status = await runUpdate({ target, tag: NEXT_TAG, exec: (args) => {
     const endpoint = args[1];
-    calls.push(endpoint);
+    calls.push(args[0] === 'release' ? `release ${endpoint}` : endpoint);
     if (endpoint === 'repos/zaingulel/fabraik/releases/assets/200') {
       const manifest = JSON.parse(readFileSync(join(target, MANIFEST_PATH), 'utf8'));
       put(MANIFEST_PATH, JSON.stringify({ ...manifest, release: replacement }));
@@ -1534,10 +1588,14 @@ test('ANTI-REGRESSION: update refuses a concurrently replaced installed receipt'
   }, log: (line) => lines.push(line) });
   assert.ok(held, 'the valid candidate request must reach the concurrent commit');
   assert.deepEqual(calls, [
+    'release verify',
     'repos/zaingulel/fabraik/releases/tags/0.1.0-fixture.1',
     'repos/zaingulel/fabraik/releases/assets/100',
+    'release verify-asset',
+    'release verify',
     'repos/zaingulel/fabraik/releases/tags/0.1.0-fixture.2',
     'repos/zaingulel/fabraik/releases/assets/200',
+    'release verify-asset',
   ]);
   assert.deepEqual(fetchCalls, []);
   assert.equal(status, 1, lines.join('\n'));
@@ -1697,10 +1755,9 @@ test('update preserves non-executable permission bits on a verified no-op', { sk
   assert.equal(lstatSync(join(target, SEAT_PATH)).mode & 0o777, 0o600);
 });
 
-test('update applies mode-only releases through the Git index', async (t) => {
-  const config = '.codex/config.toml';
-  const defaults = 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n';
-  const { runUpdate } = await import('./fabraik-update.mjs');
+// An installation whose checkout takes modes from the index and whose next release only swaps the executable
+// classification of `.githooks/fixture` (to 100644) and `shared/gain.txt` (to 100755).
+function modeOnlyInstallation(t) {
   const { target, put } = installation(t);
   const hook = '.githooks/fixture'; const gain = 'shared/gain.txt';
   const gainText = 'Gain executable classification only.\n';
@@ -1720,6 +1777,15 @@ test('update applies mode-only releases through the Git index', async (t) => {
   gitAt(target, 'update-index', '--chmod=-x', '--', gain);
   commitFixture(target);
   assert.equal(gitAt(target, 'config', '--get', 'core.fileMode').trim(), 'false');
+  const replies = updateReplies(previous, next);
+  return { target, hook, gain, next, replies, exec: fixtureExec(replies) };
+}
+
+test('update applies mode-only releases through the Git index', async (t) => {
+  const config = '.codex/config.toml';
+  const defaults = 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n';
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const { target, hook, gain, next, exec } = modeOnlyInstallation(t);
   const indexEntry = (path) => {
     const row = gitAt(target, 'ls-files', '--stage', '--', path).trim();
     const match = /^(100644|100755) ([0-9a-f]+) 0\t(.+)$/.exec(row);
@@ -1730,7 +1796,7 @@ test('update applies mode-only releases through the Git index', async (t) => {
   assert.equal(oldHook.mode, '100755'); assert.equal(oldGain.mode, '100644');
   const hookBytes = readFileSync(join(target, hook)); const gainBytes = readFileSync(join(target, gain));
   const manual = readFileSync(join(target, 'AGENTS.md')); const customers = customerSnapshot(target);
-  const exec = fixtureExec(updateReplies(previous, next)); const lines = [];
+  const lines = [];
   assert.equal(await runUpdate({ target, tag: NEXT_TAG, exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.match(lines.join('\n'), /update: updated/);
   assert.match(lines.join('\n'), /affected paths.*\.githooks\/fixture.*shared\/gain\.txt/);
@@ -1745,6 +1811,950 @@ test('update applies mode-only releases through the Git index', async (t) => {
   commitFixture(target); const before = snapshot(target); const noop = [];
   assert.equal(await runUpdate({ target, tag: NEXT_TAG, exec, log: (line) => noop.push(line) }), 3, noop.join('\n'));
   assert.match(noop.join('\n'), /verified no-op/); assert.deepEqual(snapshot(target), before);
+});
+
+// The worktree outside `.git`, with the index rows, so a restored tree compares equal whatever Git rewrote inside `.git`.
+const liveState = (target) => ({ tree: Object.fromEntries(Object.entries(snapshot(target)).filter(([path]) => !path.startsWith('.git/'))), index: trackedIndex(target) });
+const slashed = (path) => String(path).replaceAll('\\', '/');
+const inActivationFolder = (path) => /\/\.fabraik-activation-[^/]+\//.test(slashed(path));
+// The manifest bytes with the `.githooks/fixture` entry left out, in the serialization the update writes.
+const withoutHookEntry = (data) => {
+  const manifest = JSON.parse(String(data));
+  return Buffer.from(`${JSON.stringify({ ...manifest, entries: manifest.entries.filter(({ path }) => path !== '.githooks/fixture') }, null, 2)}\n`);
+};
+/**
+ * Runs an update with each named `fs` function, and `child_process.spawnSync`, wrapped for the run; a wrapper takes the
+ * native function first. Every rename and link the run makes is recorded as its two paths.
+ * @param {import('node:test').TestContext} context @param {string} target @param {(args: string[]) => string} exec
+ * @param {{ fs?: Partial<Record<WrappedFs, (native: Function, ...args: any[]) => unknown>>, spawnSync?: (native: Function, ...args: any[]) => unknown }} wrappers any because each wraps a differently typed native
+ * @typedef {'chmodSync' | 'linkSync' | 'lstatSync' | 'mkdirSync' | 'renameSync' | 'rmdirSync' | 'unlinkSync' | 'writeFileSync'} WrappedFs
+ */
+async function wrappedUpdate(context, target, exec, wrappers) {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const moves = [];
+  const mocks = [];
+  for (const name of new Set(/** @type {WrappedFs[]} */ (['renameSync', 'linkSync', ...Object.keys(wrappers.fs ?? {})]))) {
+    const native = fs[name];
+    const wrapper = wrappers.fs?.[name] ?? ((call, ...args) => call(...args));
+    mocks.push(context.mock.method(fs, name, (...args) => {
+      if (name === 'renameSync' || name === 'linkSync') moves.push(args.slice(0, 2).map(String));
+      return wrapper((...callArgs) => Reflect.apply(native, fs, callArgs), ...args);
+    }));
+  }
+  if (wrappers.spawnSync) {
+    const native = childProcess.spawnSync; const wrapper = wrappers.spawnSync;
+    mocks.push(context.mock.method(childProcess, 'spawnSync', (...args) => wrapper((...callArgs) => Reflect.apply(native, childProcess, callArgs), ...args)));
+  }
+  syncBuiltinESMExports();
+  const lines = [];
+  let status;
+  try {
+    status = await runUpdate({ target, tag: NEXT_TAG, exec, log: (line) => lines.push(line) });
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  return { status, output: lines.join('\n'), moves };
+}
+
+// new behaviour: the oracle is the manifest's executable classification and the tree as it stood before the run.
+test('refuses a file mode that differs from the manifest', async (t) => {
+  await t.test('on disk', { skip: process.platform === 'win32' ? 'Windows does not expose the disk executable bit this case changes.' : false }, async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    // The link probe follows every staged write and its first stat, so the mode changes only before verification.
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, link) => {
+      if (!fired && slashed(link).endsWith('/link-probe')) {
+        fired = true;
+        fs.chmodSync(join(dirname(link), 'staged', '.githooks/fixture'), 0o644);
+      }
+      return call(existing, link);
+    } } });
+    assert.ok(fired, 'the wrapper must set the staged hook file to a non-executable mode after its first stat');
+    assert.equal(run.status, 1, run.output);
+    assert.ok(run.output.includes('.githooks/fixture: the staged file\'s mode differs from the planned mode'), run.output);
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  await t.test('in the index', async (child) => {
+    const { target, gain, exec } = modeOnlyInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+      const at = !fired && file === 'git' && Array.isArray(args) && args.includes('update-index') ? args.findIndex((arg) => arg.startsWith('100755,') && arg.endsWith(`,${gain}`)) : -1;
+      if (at === -1) return call(file, args, options);
+      fired = true;
+      return call(file, args.with(at, args[at].replace('100755,', '100644,')), options);
+    } });
+    assert.ok(fired, `the wrapper must record ${gain} as 100644`);
+    assert.equal(run.status, 1, run.output);
+    // The read-back after recording refuses it, before the final manifest check could.
+    assert.ok(run.output.includes(`${gain}: the index records mode 100644 for it, and the plan gives it 100755`), run.output);
+    assert.deepEqual(liveState(target), before);
+  });
+});
+
+// new behaviour: the oracle is the verified release's bytes and the tree as it stood before the run.
+test('refuses a candidate file whose bytes differ from the verified manifest', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const before = liveState(target);
+  let fired = false;
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { writeFileSync: (call, path, data, ...rest) => {
+    if (!slashed(path).endsWith('/.githooks/fixture')) return call(path, data, ...rest);
+    fired = true;
+    return call(path, Buffer.concat([Buffer.from(data), Buffer.from('// altered\n')]), ...rest);
+  } } });
+  assert.ok(fired, 'the wrapper must alter the hook file bytes');
+  assert.equal(run.status, 1, run.output);
+  assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+  assert.deepEqual(liveState(target), before);
+});
+
+// new behaviour: the oracle is the tree as it stood before the run; the replacement keeps the staged bytes and
+// mode, so only the staged file's identity tells it apart.
+test('refuses a staged file replaced after it was written', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const before = liveState(target);
+  let fired = false;
+  // The link probe follows every staged write and its first stat, so the replacement lands before verification.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, link) => {
+    if (!fired && slashed(link).endsWith('/link-probe')) {
+      fired = true;
+      const staged = join(dirname(link), 'staged', '.githooks/fixture');
+      const swap = `${staged}.other`;
+      fs.writeFileSync(swap, readFileSync(staged));
+      fs.chmodSync(swap, lstatSync(staged).mode & 0o777);
+      fs.renameSync(swap, staged);
+    }
+    return call(existing, link);
+  } } });
+  assert.ok(fired, 'the wrapper must replace the staged hook file with the same bytes and mode');
+  assert.equal(run.status, 1, run.output);
+  assert.ok(run.output.includes('.githooks/fixture: the staged file was replaced after it was written'), run.output);
+  assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+  assert.deepEqual(liveState(target), before);
+});
+
+// new behaviour: the oracle is the target's own folder, which no publication may write through, and the tree before
+// the run.
+test('refuses a planned path whose parent became a symlink after its preflight', async (t) => {
+  const fresh = 'fresh'; const path = `${fresh}/new.txt`;
+  const { target, replies } = updateInstallation(t, { added: { [path]: 'New shared bytes in a new folder.\n' } });
+  const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const before = liveState(target);
+  let fired = false;
+  // The folder this run creates for the path is a link to the outside folder by the time the path is published.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { mkdirSync: (call, folder, ...rest) => {
+    if (fired || inActivationFolder(folder) || !slashed(folder).endsWith(`/${fresh}`)) return call(folder, ...rest);
+    fired = true;
+    symlinkSync(outside, folder, process.platform === 'win32' ? 'junction' : 'dir');
+  } } });
+  assert.ok(fired, `the wrapper must put a link at ${fresh} in place of the folder the run creates`);
+  assert.equal(run.status, 4, run.output);
+  assert.match(run.output, new RegExp(`${path}: its parent [^\\n]*${fresh} is a symlink`));
+  assert.ok(run.output.includes(`${fresh} (a folder this run created, now a symlink, so it was left as it stands)`), run.output);
+  assert.deepEqual(readdirSync(outside), []);
+  assert.ok(lstatSync(join(target, fresh)).isSymbolicLink());
+  // The link is the one this test planted, which a restore leaves to its owner and names, with the activation folder.
+  const others = ({ tree, index }) => ({ tree: Object.fromEntries(Object.entries(tree).filter(([entry]) => entry !== fresh && !entry.startsWith('.fabraik-activation-'))), index });
+  assert.deepEqual(others(liveState(target)), others(before));
+});
+
+// new behaviour: the oracle is the planned receipt, which lists `.githooks/fixture`, and the tree before the run.
+test('refuses an installed manifest that differs from the planned receipt', async (t) => {
+  await t.test('staged', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { writeFileSync: (call, path, data, ...rest) => {
+      if (!slashed(path).endsWith(`/${MANIFEST_PATH}`)) return call(path, data, ...rest);
+      fired = true;
+      return call(path, withoutHookEntry(data), ...rest);
+    } } });
+    assert.ok(fired, 'the wrapper must drop the hook entry from the written manifest');
+    assert.equal(run.status, 1, run.output);
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('live', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let rewritten;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      const result = call(existing, live);
+      if (rewritten === undefined && slashed(live).endsWith(`/${MANIFEST_PATH}`) && !inActivationFolder(live)) {
+        rewritten = withoutHookEntry(readFileSync(live));
+        fs.writeFileSync(live, rewritten);
+      }
+      return result;
+    } } });
+    assert.ok(rewritten, 'the wrapper must rewrite the live manifest in place after linking it');
+    assert.equal(run.status, 4, run.output);
+    assert.ok(run.output.includes(MANIFEST_PATH), run.output);
+    assert.deepEqual(readFileSync(join(target, MANIFEST_PATH)), rewritten);
+    const after = liveState(target);
+    const others = (tree) => Object.fromEntries(Object.entries(tree).filter(([path]) => path !== MANIFEST_PATH && !path.startsWith('.fabraik-activation-')));
+    assert.deepEqual({ tree: others(after.tree), index: after.index }, { tree: others(before.tree), index: before.index });
+  });
+});
+
+// new behaviour: the oracle is the tree, modes and index rows as they stood before the run.
+test('a failed activation leaves the prior tree', async (t) => {
+  await t.test('an index write fails', async (child) => {
+    const { target, exec } = modeOnlyInstallation(child);
+    const before = liveState(target);
+    let batches = 0;
+    const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+      if (file !== 'git' || !Array.isArray(args) || !args.includes('update-index')) return call(file, args, options);
+      batches += 1;
+      if (batches !== 2) return call(file, args, options);
+      return { pid: 0, output: [null, '', 'fixture update-index failure'], stdout: '', stderr: 'fixture update-index failure', status: 1, signal: null };
+    } });
+    assert.ok(batches >= 2, 'the wrapper must fail the second update-index batch');
+    assert.equal(run.status, 1, run.output);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  // Declared absence: the baseline records no index row, so the wrapper never fires there.
+  await t.test('the read-back after recording fails', async (child) => {
+    const { target, exec } = modeOnlyInstallation(child);
+    const before = liveState(target);
+    let recorded = false;
+    let fired = false;
+    const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+      if (file === 'git' && Array.isArray(args) && args.includes('update-index')) recorded = true;
+      else if (recorded && !fired && file === 'git' && Array.isArray(args) && args.includes('ls-files')) {
+        fired = true;
+        return { pid: 0, output: [null, '', 'fixture ls-files failure'], stdout: '', stderr: 'fixture ls-files failure', status: 1, signal: null };
+      }
+      return call(file, args, options);
+    } });
+    assert.ok(fired, 'the wrapper must fail the first index read after recording');
+    assert.equal(run.status, 1, run.output);
+    assert.ok(run.output.includes('fixture ls-files failure'), run.output);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  // Declared absence: the baseline records no index row, so the wrapper never fires there.
+  await t.test('the read-back after recording fails and another command then stages one of its paths', async (child) => {
+    const { target, gain, exec } = modeOnlyInstallation(child);
+    const before = liveState(target);
+    // A blob already in the repository, unlike the row this run records for the path, at the mode the run attempted for
+    // it, so a comparison of the mode alone would still accept the row.
+    const blob = gitAt(target, 'rev-parse', 'HEAD:AGENTS.md').trim();
+    let recorded = false;
+    let changed;
+    const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+      if (file === 'git' && Array.isArray(args) && args.includes('update-index')) recorded = true;
+      else if (recorded && changed === undefined && file === 'git' && Array.isArray(args) && args.includes('ls-files')) {
+        const update = call('git', ['-C', target, 'update-index', '--cacheinfo', `100755,${blob},${gain}`], options);
+        assert.equal(update.status, 0, update.stderr);
+        changed = `100755 ${blob} 0\t${gain}`;
+        return { pid: 0, output: [null, '', 'fixture ls-files failure'], stdout: '', stderr: 'fixture ls-files failure', status: 1, signal: null };
+      }
+      return call(file, args, options);
+    } });
+    assert.ok(changed, `the wrapper must stage other bytes at ${gain} and fail the first index read after recording`);
+    assert.equal(run.status, 4, run.output);
+    assert.ok(run.output.includes(`the index row of ${gain} (changed after this run recorded it`), run.output);
+    const expected = before.index.split('\0').map((row) => (row.endsWith(`\t${gain}`) ? changed : row)).join('\0');
+    assert.equal(trackedIndex(target), expected);
+    const others = (tree) => Object.fromEntries(Object.entries(tree).filter(([path]) => !path.startsWith('.fabraik-activation-')));
+    assert.deepEqual(others(liveState(target).tree), others(before.tree));
+  });
+});
+
+// new behaviour: the oracle is the folder the run created for a new path, which the injected fault keeps in place.
+test('a rollback names a folder it created and could not remove', async (t) => {
+  const fresh = 'fresh'; const path = `${fresh}/new.txt`;
+  const { target, replies } = updateInstallation(t, { added: { [path]: 'New shared bytes in a new folder.\n' } });
+  let removals = 0;
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: {
+    linkSync: (call, existing, live) => {
+      if (!slashed(live).endsWith(`/${path}`) || inActivationFolder(live)) return call(existing, live);
+      throw fixtureFault('fixture publication failure');
+    },
+    rmdirSync: (call, folder, ...rest) => {
+      if (!slashed(folder).endsWith(`/${fresh}`)) return call(folder, ...rest);
+      removals += 1;
+      throw fixtureFault('fixture rmdir failure');
+    },
+  } });
+  assert.equal(removals, 1, `the wrapper must fail the restore's removal of ${fresh}`);
+  assert.equal(run.status, 4, run.output);
+  assert.ok(run.output.includes(`${fresh} (a folder this run created, and it could not be removed: fixture rmdir failure)`), run.output);
+  assert.ok(lstatSync(join(target, fresh)).isDirectory());
+});
+
+// new behaviour: the oracle is the tree as it stood before the run, which never held the folder another process removed.
+test('a rollback counts a folder it created and another process removed as removed', async (t) => {
+  const fresh = 'fresh'; const path = `${fresh}/new.txt`;
+  const { target, replies } = updateInstallation(t, { added: { [path]: 'New shared bytes in a new folder.\n' } });
+  const before = liveState(target);
+  let fired = false;
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+    if (!slashed(live).endsWith(`/${path}`) || inActivationFolder(live)) return call(existing, live);
+    fired = true;
+    fs.rmdirSync(join(target, fresh));
+    throw fixtureFault('fixture publication failure');
+  } } });
+  assert.ok(fired, `the wrapper must remove ${fresh} and fail the publication of ${path}`);
+  assert.equal(run.status, 1, run.output);
+  assert.ok(!run.output.includes(`${fresh} (`), run.output);
+  assert.deepEqual(liveState(target), before);
+});
+
+// new behaviour: the oracle is the empty folder with a distinct inode that the wrapper put in place of the one the run
+// created. It is empty because an ordinary folder removal would already refuse a non-empty folder.
+test('a rollback leaves a folder it created that another folder replaced', async (t) => {
+  const fresh = 'fresh'; const path = `${fresh}/new.txt`;
+  const { target, replies } = updateInstallation(t, { added: { [path]: 'New shared bytes in a new folder.\n' } });
+  let fired = false;
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+    if (!slashed(live).endsWith(`/${path}`) || inActivationFolder(live)) return call(existing, live);
+    fired = true;
+    // Made while the run's folder still stands, so it cannot take that folder's inode.
+    fs.mkdirSync(join(target, `${fresh}.other`));
+    fs.rmdirSync(join(target, fresh));
+    fs.renameSync(join(target, `${fresh}.other`), join(target, fresh));
+    throw fixtureFault('fixture publication failure');
+  } } });
+  assert.ok(fired, `the wrapper must replace ${fresh} with another folder and fail the publication of ${path}`);
+  assert.equal(run.status, 4, run.output);
+  assert.ok(run.output.includes(`${fresh} (a folder this run created, now replaced by another folder, so it was left as it stands)`), run.output);
+  assert.deepEqual(readdirSync(join(target, fresh)), []);
+});
+
+// new behaviour: the oracle is the published file the link now points at, outside the target, which no restore
+// may remove.
+test('a rollback removes no published file through a parent that became a symlink', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => rmSync(aside, { recursive: true, force: true }));
+  const path = '.githooks/fixture';
+  let published = false;
+  let fired = false;
+  // Once the hook file is published, its folder moves outside the target behind a link, and the next publication fails.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+    if (inActivationFolder(live)) return call(existing, live);
+    if (!published) {
+      published = slashed(live).endsWith(`/${path}`);
+      return call(existing, live);
+    }
+    fired = true;
+    fs.renameSync(join(target, '.githooks'), join(aside, '.githooks'));
+    symlinkSync(join(aside, '.githooks'), join(target, '.githooks'), process.platform === 'win32' ? 'junction' : 'dir');
+    throw fixtureFault('fixture publication failure');
+  } } });
+  assert.ok(fired, `the wrapper must link the folder of ${path} outside the target after its publication`);
+  assert.equal(run.status, 4, run.output);
+  assert.ok(lstatSync(join(aside, path), { throwIfNoEntry: false }), 'the file behind the link must not be removed');
+  assert.equal(readFileSync(join(aside, path), 'utf8'), NEW_HOOK);
+  assert.ok(run.output.includes(`${path} (this run's file could not be removed`), run.output);
+});
+
+// new behaviour: the oracle is a folder outside the target, which no restore may write into, and the backup the
+// activation folder keeps.
+test('a rollback puts no backup back through a parent that became a symlink', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
+  const path = '.githooks/fixture';
+  let fired = false;
+  // Once the hook file is backed up, its folder becomes a link outside the target, so its publication then fails.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { renameSync: (call, from, to) => {
+    const result = call(from, to);
+    if (!fired && slashed(from).endsWith(`/${path}`) && !inActivationFolder(from) && inActivationFolder(to)) {
+      fired = true;
+      const folder = dirname(String(from));
+      fs.renameSync(folder, join(aside, '.githooks'));
+      symlinkSync(outside, folder, process.platform === 'win32' ? 'junction' : 'dir');
+    }
+    return result;
+  } } });
+  assert.ok(fired, `the wrapper must link the folder of ${path} outside the target after its backup`);
+  assert.equal(run.status, 4, run.output);
+  assert.deepEqual(readdirSync(outside), []);
+  const [folder] = readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'));
+  assert.ok(lstatSync(join(target, folder, 'backup', path)).isFile());
+  assert.ok(run.output.includes(`${path} (its previous file could not be put back, and it is ${folder}/backup/${path}`), run.output);
+});
+
+const gitRefusal = (message) => ({ pid: 0, output: [null, '', message], stdout: '', stderr: message, status: 1, signal: null });
+
+// new behaviour: the oracle is the index as it stood before the run, with the row another command staged at a path of
+// the batch this run never reached; that row is the planned one, so only the batches that ran tell it apart.
+test('a rollback undoes no index row of a batch that never ran', async (t) => {
+  for (const readBack of ['fails', 'succeeds']) {
+    await t.test(`the first batch fails, another command stages a later batch's path with its planned row, and the read-back ${readBack}`, async (child) => {
+      const { target, hook, gain, exec } = modeOnlyInstallation(child);
+      const before = liveState(target);
+      const blob = gitAt(target, 'rev-parse', `HEAD:${hook}`).trim();
+      let firstBatch;
+      let staged;
+      const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+        const git = file === 'git' && Array.isArray(args);
+        if (git && firstBatch === undefined && args.includes('update-index')) {
+          firstBatch = args.filter((arg) => arg.includes(','));
+          return gitRefusal('fixture update-index failure');
+        }
+        if (git && firstBatch !== undefined && staged === undefined && args.includes('ls-files')) {
+          const update = call('git', ['-C', target, 'update-index', '--cacheinfo', `100644,${blob},${hook}`], options);
+          assert.equal(update.status, 0, update.stderr);
+          staged = `100644 ${blob} 0\t${hook}`;
+          if (readBack === 'fails') return gitRefusal('fixture ls-files failure');
+        }
+        return call(file, args, options);
+      } });
+      assert.deepEqual(firstBatch?.map((arg) => arg.replace(/,[0-9a-f]+,/, ',<blob>,')), [`100755,<blob>,${gain}`], 'the first batch records only the gained executable');
+      assert.ok(staged, `the wrapper must stage ${hook} with its planned row at the read-back after the failed batch`);
+      assert.equal(run.status, 1, run.output);
+      const expected = before.index.split('\0').map((row) => (row.endsWith(`\t${hook}`) ? staged : row)).join('\0');
+      assert.equal(trackedIndex(target), expected);
+      assert.deepEqual(liveState(target).tree, before.tree);
+    });
+  }
+});
+
+/**
+ * Runs `activate` with each named `fs` function wrapped for the run; a wrapper takes the native function first.
+ * @param {import('node:test').TestContext} context @param {Parameters<typeof import('./activation.mjs').activate>[0]} activation
+ * @param {Partial<Record<'lstatSync' | 'mkdirSync', (native: Function, ...args: any[]) => unknown>>} wrappers any because each wraps a differently typed native
+ */
+async function wrappedActivate(context, activation, wrappers) {
+  const { activate } = await import('./activation.mjs');
+  const mocks = Object.entries(wrappers).map(([name, wrapper]) => {
+    const native = fs[/** @type {'lstatSync' | 'mkdirSync'} */ (name)];
+    return context.mock.method(fs, /** @type {'lstatSync' | 'mkdirSync'} */ (name), (...args) => wrapper((...callArgs) => Reflect.apply(native, fs, callArgs), ...args));
+  });
+  syncBuiltinESMExports();
+  try {
+    return await activate(activation);
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+// new behaviour: the oracle is the folder the run created, which the fault in its first identity read leaves on disk.
+test('a rollback names and leaves a folder it created whose identity could not be read', async (t) => {
+  const { target, fixture } = installation(t);
+  const fresh = join(target, 'fresh');
+  let fired = false;
+  // The identity read just after the folder is made, not the look for a missing folder, which takes no bigint.
+  const result = await wrappedActivate(t, {
+    root: target, writes: [{ path: 'fresh/new.txt', data: 'New bytes in a new folder.\n', prior: null }],
+    manifest: { entries: fixture.payload.manifest.entries }, plannedManifestBytes: readFileSync(join(target, MANIFEST_PATH)),
+  }, { lstatSync: (call, path, options) => {
+    if (!fired && path === fresh && options?.bigint === true && options.throwIfNoEntry === undefined) {
+      fired = true;
+      throw fixtureFault('fixture lstat failure');
+    }
+    return call(path, options);
+  } });
+  assert.ok(fired, 'the wrapper must fail the first identity read of the created folder');
+  assert.ok('restored' in result && result.restored === false, JSON.stringify(result));
+  assert.match(result.cause, /fixture lstat failure/);
+  assert.ok(result.kept.some((line) => line.startsWith('fresh (a folder this run created')), JSON.stringify(result.kept));
+  assert.ok(lstatSync(fresh).isDirectory());
+});
+
+// new behaviour: the oracle is a folder outside the target, which no folder this run creates may land in.
+test('activation creates no folder through a parent that became a symlink after it was created', async (t) => {
+  const { target, fixture } = installation(t);
+  const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
+  const fresh = join(target, 'fresh');
+  let fired = false;
+  // Once the first level is made, it moves aside and a link to the outside folder takes its place.
+  const result = await wrappedActivate(t, {
+    root: target, writes: [{ path: 'fresh/deep/new.txt', data: 'New bytes two folders down.\n', prior: null }],
+    manifest: { entries: fixture.payload.manifest.entries }, plannedManifestBytes: readFileSync(join(target, MANIFEST_PATH)),
+  }, { mkdirSync: (call, path, ...rest) => {
+    const made = call(path, ...rest);
+    if (!fired && path === fresh) {
+      fired = true;
+      fs.renameSync(fresh, join(aside, 'fresh'));
+      symlinkSync(outside, fresh, process.platform === 'win32' ? 'junction' : 'dir');
+    }
+    return made;
+  } });
+  assert.ok(fired, 'the wrapper must link the first created level outside the target');
+  assert.ok('restored' in result, JSON.stringify(result));
+  assert.deepEqual(readdirSync(outside), []);
+});
+
+// The activation folder an update left in the target.
+const activationFolder = (target) => readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'))[0];
+
+// new behaviour: the oracle is a file outside the target that is a hard link to the backup this run moved aside, so it
+// passes the backup identity check; only the backup containment check refuses to restore through the link, leaving the
+// outside file untouched, and no restore may link it into the target or remove it.
+test('a rollback puts back no backup whose folder became a symlink', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
+  const path = '.githooks/fixture';
+  const victim = readFileSync(join(target, path));
+  const outsideFile = join(outside, 'fixture');
+  let fired = false;
+  // At the hook file's publication, after its backup, the backup's folder moves aside and a link outside takes its place, and the publication fails.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+    if (fired || inActivationFolder(live) || !slashed(live).endsWith(`/${path}`)) return call(existing, live);
+    fired = true;
+    const backups = join(target, activationFolder(target), 'backup', '.githooks');
+    fs.renameSync(backups, join(aside, '.githooks'));
+    fs.linkSync(join(aside, '.githooks', 'fixture'), outsideFile);
+    symlinkSync(outside, backups, process.platform === 'win32' ? 'junction' : 'dir');
+    throw fixtureFault('fixture publication failure');
+  } } });
+  assert.ok(fired, `the wrapper must link the backup folder of ${path} outside the target at its publication`);
+  assert.deepEqual(readdirSync(outside), ['fixture']);
+  assert.equal(lstatSync(outsideFile).ino, lstatSync(join(aside, '.githooks', 'fixture')).ino, 'the outside file must be the backup this run moved aside');
+  assert.deepEqual(readFileSync(outsideFile), victim);
+  // The backup and the outside link name the file; the rollback added no third link.
+  assert.equal(lstatSync(outsideFile).nlink, 2);
+  assert.equal(run.status, 4, run.output);
+  assert.ok(run.output.includes(`${path} (its previous file could not be put back, and it is ${activationFolder(target)}/backup/${path}`), run.output);
+});
+
+// new behaviour: the oracle is the file the wrapper put at the backup path, with the backup's bytes and mode, which
+// is not the file this run moved aside.
+test('a rollback keeps a backup replaced by another file with the same bytes', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const path = '.githooks/fixture';
+  let replacement;
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+    if (replacement !== undefined || inActivationFolder(live) || !slashed(live).endsWith(`/${path}`)) return call(existing, live);
+    const backup = join(target, activationFolder(target), 'backup', path);
+    // Written beside the backup while it stands, so it is another file.
+    fs.writeFileSync(`${backup}.other`, readFileSync(backup));
+    fs.chmodSync(`${backup}.other`, lstatSync(backup).mode & 0o777);
+    fs.renameSync(`${backup}.other`, backup);
+    replacement = lstatSync(backup).ino;
+    throw fixtureFault('fixture publication failure');
+  } } });
+  assert.ok(replacement !== undefined, `the wrapper must replace the backup of ${path} at its publication`);
+  assert.equal(run.status, 4, run.output);
+  const folder = activationFolder(target);
+  assert.ok(run.output.includes(`${folder}/backup/${path}`), run.output);
+  assert.equal(lstatSync(join(target, folder, 'backup', path)).ino, replacement);
+  assert.equal(lstatSync(join(target, path), { throwIfNoEntry: false }), undefined);
+});
+
+// new behaviour: the oracle is the saved file the wrapper put at the live path, its bytes and inode, and the tree as it
+// stood once the save was made, outside the activation folder.
+test('a rollback puts back a file saved over its path between its check and its backup', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  // The first entry the next release lists, and so the first planned replacement and the first backup.
+  const first = 'AGENTS.md';
+  const live = join(target, first);
+  const saved = Buffer.from('Saved by the customer between the check and the backup.\n');
+  let savedIno;
+  let afterSave;
+  // The backup folder is made after the live file passed its check and before the rename moves it aside.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { mkdirSync: (call, folder, ...rest) => {
+    if (savedIno === undefined && inActivationFolder(folder) && slashed(folder).endsWith('/backup')) {
+      // An editor's atomic save: a sibling file renamed over the path, so the saved file has its own inode.
+      fs.writeFileSync(`${live}.save`, saved);
+      fs.renameSync(`${live}.save`, live);
+      savedIno = lstatSync(live).ino;
+      const { tree, index } = liveState(target);
+      afterSave = { tree: Object.fromEntries(Object.entries(tree).filter(([path]) => !path.startsWith('.fabraik-activation-'))), index };
+    }
+    return call(folder, ...rest);
+  } } });
+  assert.ok(savedIno !== undefined, `the wrapper must save over ${first} as its backup folder is made`);
+  assert.equal(run.status, 1, run.output);
+  assert.ok(run.output.includes(`${first} changed since it was read, so it was not overwritten`), run.output);
+  assert.deepEqual(readFileSync(live), saved);
+  assert.equal(lstatSync(live).ino, savedIno);
+  assert.equal(activationFolder(target), undefined);
+  assert.deepEqual(liveState(target), afterSave);
+});
+
+// existing behaviour: the identity read of a backup just after its rename landed in c3a2753, before this test; the
+// oracle is the backup this run moved aside, still in the activation folder with the live bytes read before the run.
+test('a rollback keeps and names a backup whose identity could not be read once moved aside', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const path = '.githooks/fixture';
+  const victim = readFileSync(join(target, path));
+  let fired = false;
+  // The first lstat of the backup file's own path is its identity read, since containment reads only the folders above it.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { lstatSync: (call, file, ...rest) => {
+    if (!fired && inActivationFolder(file) && slashed(file).endsWith(`/backup/${path}`)) {
+      fired = true;
+      throw fixtureFault('fixture identity read failure');
+    }
+    return call(file, ...rest);
+  } } });
+  assert.ok(fired, `the wrapper must fail the identity read of the backup of ${path}`);
+  assert.equal(run.status, 4, run.output);
+  const folder = activationFolder(target);
+  assert.ok(run.output.includes(`${path} (its previous file was not put back: ${folder}/backup/${path} could not be identified once moved aside`), run.output);
+  assert.deepEqual(readFileSync(join(target, folder, 'backup', path)), victim);
+  assert.equal(lstatSync(join(target, path), { throwIfNoEntry: false }), undefined);
+});
+
+// new behaviour: the oracle is the tree as it stood before the run; the linked folder holds the staged file itself, so
+// only its place, outside the target, tells it apart.
+test('refuses a staged copy whose folder became a symlink after it was written', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => rmSync(aside, { recursive: true, force: true }));
+  const before = liveState(target);
+  let fired = false;
+  // The fixture's own move, which the wrapped rename records among the update's moves.
+  let fixtureMove = ['', ''];
+  // The link probe follows every staged write and its first stat, so the folder moves before verification.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, link) => {
+    const result = call(existing, link);
+    if (!fired && slashed(link).endsWith('/link-probe')) {
+      fired = true;
+      const staged = join(dirname(link), 'staged', '.githooks');
+      fixtureMove = [staged, join(aside, '.githooks')];
+      fs.renameSync(staged, join(aside, '.githooks'));
+      symlinkSync(join(aside, '.githooks'), staged, process.platform === 'win32' ? 'junction' : 'dir');
+    }
+    return result;
+  } } });
+  assert.ok(fired, 'the wrapper must move the staged hook folder outside the target behind a link');
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /staged\/\.githooks\/fixture: its parent [^\n]* is a symlink/);
+  assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder) && !(paths[0] === fixtureMove[0] && paths[1] === fixtureMove[1])), []);
+  assert.deepEqual(liveState(target), before);
+});
+
+// Signals the update's own process at its first `hash-object`, which both the in-place writes and a staged activation
+// reach only after changing the live tree; the marker file the environment names records that it fired.
+const INTERRUPT_PRELOAD = `--import=data:text/javascript;base64,${Buffer.from(`
+import childProcess from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const native = childProcess.spawnSync;
+let fired = false;
+childProcess.spawnSync = (file, args, options) => {
+  if (!fired && file === 'git' && Array.isArray(args) && args.includes('hash-object')) {
+    fired = true;
+    writeFileSync(process.env.FIXTURE_INTERRUPTED, '');
+    process.kill(process.pid, 'SIGTERM');
+  }
+  return native(file, args, options);
+};
+syncBuiltinESMExports();
+`).toString('base64')}`;
+
+// new behaviour: the oracle is the tree, modes and index rows as they stood before the run, and the plan's message.
+test('a caught interruption during activation restores the prior tree', { skip: process.platform === 'win32' ? 'Windows has no SIGTERM a process can send itself and catch.' : false }, (t) => {
+  const { target, replies } = modeOnlyInstallation(t);
+  const distribution = runtimeDistribution(t);
+  const marker = join(distribution, 'interrupted');
+  const before = liveState(target);
+  const result = updateWire(t, distribution, replies, { preload: INTERRUPT_PRELOAD, env: { FIXTURE_INTERRUPTED: marker } })('update', NEXT_TAG, '--target', target);
+  const output = result.stdout + result.stderr;
+  assert.ok(lstatSync(marker, { throwIfNoEntry: false }), 'the preload must signal the update at its first hash-object');
+  assert.equal(result.signal, null, output);
+  assert.equal(result.status, 1, output);
+  assert.match(output, /interrupted by SIGTERM/);
+  assert.deepEqual(liveState(target), before);
+});
+
+const fixtureFault = (message) => Object.assign(new Error(message), { code: 'EIO' });
+// The target-relative path of a live path the run names under its resolved root.
+const underRoot = (target, path) => slashed(path).slice(slashed(realpathSync(target)).length + 1);
+// A run that kept a save at `first`: exit 4, the save in place, the prior bytes as one backup in the activation folder the
+// output names, and every other path and index row as it stood before.
+function assertKeptSave(target, before, run, first, saved) {
+  assert.equal(run.status, 4, run.output);
+  assert.deepEqual(readFileSync(join(target, first)), saved);
+  const after = liveState(target);
+  const backups = Object.keys(after.tree).filter((path) => path.startsWith('.fabraik-activation-') && path.endsWith(`/${first}`) && after.tree[path] === before.tree[first]);
+  assert.equal(backups.length, 1, `one backup of ${first} with its prior bytes: ${JSON.stringify(Object.keys(after.tree))}`);
+  assert.ok(run.output.includes(backups[0].split('/')[0]), run.output);
+  const others = (tree) => Object.fromEntries(Object.entries(tree).filter(([path]) => path !== first && !path.startsWith('.fabraik-activation-')));
+  assert.deepEqual({ tree: others(after.tree), index: after.index }, { tree: others(before.tree), index: before.index });
+}
+
+// new behaviour: the oracle is the bytes the fault wrapper saved and the tree as it stood before the run.
+test('a rollback keeps a file saved over a written path', async (t) => {
+  const saved = Buffer.from('Saved by the customer over a written path.\n');
+
+  await t.test('saved before its backup', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    // The first entry the next release lists, and so the first planned replacement.
+    const first = 'AGENTS.md';
+    const before = liveState(target);
+    // The two verified release assets are written first, so the third write is the first under the target.
+    let writes = 0;
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { writeFileSync: (call, path, data, ...rest) => {
+      writes += 1;
+      if (writes === 3) {
+        fired = true;
+        call(join(target, first), saved);
+      }
+      return call(path, data, ...rest);
+    } } });
+    assert.ok(fired, 'the wrapper must save over the first planned replacement at the third write');
+    // Refused before its backup rename: the saved file never left its path.
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+    assert.deepEqual(readFileSync(join(target, first)), saved);
+    const [mode] = before.tree[first].split(':');
+    assert.deepEqual(liveState(target), { tree: { ...before.tree, [first]: `${mode}:${hash(saved)}` }, index: before.index });
+    assert.equal(run.status, 1, run.output);
+    assert.ok(run.output.includes(first), run.output);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('in place after publication', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const published = [];
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (inActivationFolder(live)) return call(existing, live);
+      published.push(live);
+      if (published.length !== 3) return call(existing, live);
+      fired = true;
+      // An editor's save through the path, which keeps the published file's device and inode.
+      fs.writeFileSync(published[0], saved);
+      throw fixtureFault('fixture publication failure');
+    } } });
+    assert.ok(fired, 'the wrapper must save over the first published file in place at the third publication');
+    const first = underRoot(target, published[0]);
+    assertKeptSave(target, before, run, first, saved);
+    // The kept file has no second link in the activation folder, which a retry would refuse as hard-linked.
+    assert.equal(lstatSync(join(target, first)).nlink, 1);
+    const [folder] = readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'));
+    assert.equal(lstatSync(join(target, folder, 'staged', first), { throwIfNoEntry: false }), undefined);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('in place after publication, with its staged copy since replaced', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const replacement = Buffer.from('Another file now at the staged path.\n');
+    const published = [];
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (inActivationFolder(live)) return call(existing, live);
+      published.push({ live, existing });
+      if (published.length !== 3) return call(existing, live);
+      fired = true;
+      fs.writeFileSync(published[0].live, saved);
+      // Written beside the staged copy while it stands, so it is another file.
+      const swap = `${published[0].existing}.other`;
+      fs.writeFileSync(swap, replacement);
+      fs.renameSync(swap, published[0].existing);
+      throw fixtureFault('fixture publication failure');
+    } } });
+    assert.ok(fired, 'the wrapper must save over the first published file and replace its staged copy at the third publication');
+    const first = underRoot(target, published[0].live);
+    assertKeptSave(target, before, run, first, saved);
+    const [folder] = readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'));
+    assert.ok(lstatSync(join(target, folder, 'staged', first), { throwIfNoEntry: false }), 'the replaced staged copy must be left');
+    assert.deepEqual(readFileSync(join(target, folder, 'staged', first)), replacement);
+    assert.ok(run.output.includes(`its staged copy ${folder}/staged/${first} was left as it stands`), run.output);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('in place after publication, with its staged folder since linked outside the target', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+    const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+    child.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
+    const published = [];
+    let fired = false;
+    let outsideFile;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (inActivationFolder(live)) return call(existing, live);
+      published.push({ live, existing });
+      if (published.length !== 3) return call(existing, live);
+      fired = true;
+      fs.writeFileSync(published[0].live, saved);
+      // The staged copy's folder moves aside, and a link to an outside folder takes its place. The outside folder holds
+      // a hard link to the staged copy itself, so its dev and ino match what this run staged and hold the saved bytes the
+      // published path shares with it; only the containment check can keep it.
+      const folder = dirname(published[0].existing);
+      outsideFile = join(outside, basename(published[0].existing));
+      fs.linkSync(published[0].existing, outsideFile);
+      fs.renameSync(folder, join(aside, basename(folder)));
+      symlinkSync(outside, folder, process.platform === 'win32' ? 'junction' : 'dir');
+      throw fixtureFault('fixture publication failure');
+    } } });
+    assert.ok(fired, 'the wrapper must save over the first published file and link its staged folder outside the target at the third publication');
+    assert.equal(run.status, 4, run.output);
+    assert.ok(lstatSync(outsideFile, { throwIfNoEntry: false }), 'nothing outside the target may be removed');
+    assert.deepEqual(readFileSync(outsideFile), saved);
+    assert.deepEqual(readdirSync(outside), [basename(outsideFile)]);
+    const copy = `.fabraik-activation-${slashed(published[0].existing).split('/.fabraik-activation-')[1]}`;
+    assert.ok(run.output.includes(`its staged copy ${copy} was left as it stands`), run.output);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('by replacement after publication', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const published = [];
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (inActivationFolder(live)) return call(existing, live);
+      published.push(live);
+      if (published.length !== 3) return call(existing, live);
+      fired = true;
+      const replacement = `${published[0]}.saved`;
+      fs.writeFileSync(replacement, saved);
+      fs.renameSync(replacement, published[0]);
+      throw fixtureFault('fixture publication failure');
+    } } });
+    assert.ok(fired, 'the wrapper must rename a new file over the first published path at the third publication');
+    const first = underRoot(target, published[0]);
+    assertKeptSave(target, before, run, first, saved);
+    // The kept line is the only report of the path, and it names both why the file was kept and the backup it replaced.
+    assert.equal(run.output.split(`${first} (`).length - 1, 1, run.output);
+    const keptLine = run.output.split('\n').find((line) => line.includes(`${first} (`));
+    assert.ok(keptLine, run.output);
+    assert.ok(keptLine.includes('changed after this run wrote it, so it was left as it is'), run.output);
+    assert.ok(keptLine.includes('the file it replaced is'), run.output);
+  });
+
+  // A file saved at the path between the restore's removal of this run's file and the relink of its backup.
+  await t.test('saved during the restore', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const published = [];
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: {
+      linkSync: (call, existing, live) => {
+        if (inActivationFolder(live)) return call(existing, live);
+        published.push(slashed(live));
+        if (published.length !== 3) return call(existing, live);
+        throw fixtureFault('fixture publication failure');
+      },
+      unlinkSync: (call, path) => {
+        const result = call(path);
+        if (!fired && slashed(path) === published[0]) {
+          fired = true;
+          fs.writeFileSync(path, saved);
+        }
+        return result;
+      },
+    } });
+    assert.ok(fired, 'the wrapper must save at the first published path once the restore removes this run\'s file');
+    const first = underRoot(target, published[0]);
+    assertKeptSave(target, before, run, first, saved);
+    assert.ok(run.output.includes(`${first} (its previous file could not be put back`), run.output);
+  });
+
+  // Declared absence: the baseline backs up nothing, so the wrapper never fires there.
+  await t.test('a replacement whose publication failed', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    const backedUp = new Set();
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: {
+      renameSync: (call, from, to) => {
+        const result = call(from, to);
+        if (!inActivationFolder(from) && inActivationFolder(to)) backedUp.add(slashed(from));
+        return result;
+      },
+      linkSync: (call, existing, live) => {
+        if (fired || !backedUp.has(slashed(live))) return call(existing, live);
+        fired = true;
+        throw fixtureFault('fixture publication failure');
+      },
+    } });
+    assert.ok(fired, 'the wrapper must fail the first replacement\'s publication after its backup');
+    assert.equal(run.status, 1, run.output);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  // Declared absence: the baseline makes no link probe, so the wrapper never fires there.
+  await t.test('no hard links', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      if (fired || !inActivationFolder(live)) return call(existing, live);
+      fired = true;
+      throw Object.assign(new Error('fixture: operation not permitted'), { code: 'EPERM' });
+    } } });
+    assert.ok(fired, 'the wrapper must refuse the link probe');
+    assert.equal(run.status, 1, run.output);
+    assert.match(run.output, /hard links/);
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+    assert.deepEqual(liveState(target), before);
+  });
+});
+
+// new behaviour: the oracle is the hooks path Git reads back and the callback's recorded call.
+test('a run that only sets the hooks path makes no hard-link probe and sets the hooks path', async (t) => {
+  const { activate } = await import('./activation.mjs');
+  const { target, fixture } = installation(t);
+  assert.equal(spawnSync('git', ['-C', target, 'config', '--local', '--get', 'core.hooksPath'], { encoding: 'utf8', env: gitEnvironment() }).status, 1);
+  let probed = 0; let hooksCalls = 0;
+  const mock = t.mock.method(fs, 'linkSync', (existing, live) => {
+    if (inActivationFolder(live)) { probed += 1; throw Object.assign(new Error('fixture: operation not permitted'), { code: 'EPERM' }); }
+    return Reflect.apply(linkSync, fs, [existing, live]);
+  });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await activate({ root: target, writes: [], manifest: fixture.payload.manifest, plannedManifestBytes: readFileSync(join(target, MANIFEST_PATH)), hooksPath: () => { hooksCalls += 1; } });
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(result, { done: true });
+  assert.equal(probed, 0);
+  assert.equal(hooksCalls, 1);
+  assert.equal(gitAt(target, 'config', '--local', '--get', 'core.hooksPath').trim(), '.githooks');
+});
+
+// new behaviour: the oracle is the row the wrapper changed and the index rows as they stood before the run.
+test('a rollback keeps an index row or hooks path changed after this run wrote it', async (t) => {
+  // Declared absence: the baseline reads no rows back after the failed batch, so the wrapper never changes one there.
+  await t.test('index row', async (child) => {
+    const { target, exec } = modeOnlyInstallation(child);
+    const before = liveState(target);
+    // A blob already in the repository, unlike any row's own.
+    const blob = gitAt(target, 'rev-parse', 'HEAD:AGENTS.md').trim();
+    let batches = 0;
+    let written;
+    let changed;
+    const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+      const git = file === 'git' && Array.isArray(args);
+      if (git && batches < 2 && args.includes('update-index')) {
+        batches += 1;
+        if (batches === 1) {
+          written = args[args.indexOf('--cacheinfo') + 1].split(',');
+          return call(file, args, options);
+        }
+        return { pid: 0, output: [null, '', 'fixture update-index failure'], stdout: '', stderr: 'fixture update-index failure', status: 1, signal: null };
+      }
+      const result = call(file, args, options);
+      if (git && batches === 2 && changed === undefined) {
+        const [mode, , path] = written;
+        const update = call('git', ['-C', target, 'update-index', '--cacheinfo', `${mode},${blob},${path}`], options);
+        assert.equal(update.status, 0, update.stderr);
+        changed = { path, row: `${mode} ${blob} 0\t${path}` };
+      }
+      return result;
+    } });
+    assert.ok(changed, 'the wrapper must change a row of the first batch after the read-back following the failed second batch');
+    assert.equal(run.status, 4, run.output);
+    assert.ok(run.output.includes(changed.path), run.output);
+    const expected = before.index.split('\0').map((row) => (row.endsWith(`\t${changed.path}`) ? changed.row : row)).join('\0');
+    assert.equal(trackedIndex(target), expected);
+  });
 });
 
 test('update refuses an edited rendered seat with its diff and zero writes', async (t) => {
@@ -1838,7 +2848,8 @@ function taggedSource(t, tags, release = initRelease()) {
   }
   commitFixture(source);
   for (const tag of tags) gitAt(source, 'tag', tag);
-  return { source, target, env };
+  // The commit the release must attest: the one `source` is at now.
+  return { source, target, env, get commit() { return gitAt(source, 'rev-parse', 'HEAD').trim(); } };
 }
 async function initFrom(fx, exec, answers = INIT_ANSWERS) {
   const { runInit } = await import('./init.mjs');
@@ -1846,7 +2857,7 @@ async function initFrom(fx, exec, answers = INIT_ANSWERS) {
   const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return exec(args); }, log: (line) => lines.push(line), env: fx.env });
   return { code, output: lines.join('\n'), calls };
 }
-const releaseCall = (args) => args[1].startsWith(`repos/${CANONICAL}/releases`);
+const releaseCall = (args) => args[0] === 'release' || args[1].startsWith(`repos/${CANONICAL}/releases`);
 
 test('a fresh install from a release tag records that release, and check and update then need no --from', async (t) => {
   const { runCheck } = await import('./fabraik-check.mjs');
@@ -1854,15 +2865,17 @@ test('a fresh install from a release tag records that release, and check and upd
   const fx = taggedSource(t, [TAG]);
   const fetchCalls = refuseFetch(t);
   const release = initRelease();
-  const installed = await initFrom(fx, transport(release).exec);
+  const installed = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(installed.code, 0, installed.output);
   // The record is the canonical metadata of the release the copy was proven equal to: id 10, asset 100 and its digest.
   assert.deepEqual(JSON.parse(readFileSync(join(fx.target, MANIFEST_PATH), 'utf8')).release, { tag: TAG, id: 10, assetId: 100, digest: release.metadata.assets[0].digest });
   commitFixture(fx.target);
-  // A second run over a target that already holds a manifest looks up no release.
-  const rerun = await initFrom(fx, (args) => { throw new Error(`a rerun called gh: ${args.join(' ')}`); });
+  // A second run over a target that already holds a manifest proves its release again, with the same four calls.
+  const rerun = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(rerun.code, 3, rerun.output);
-  assert.deepEqual(rerun.calls.filter(releaseCall), []);
+  const proof = installed.calls.filter(releaseCall).map(normalizedCall);
+  assert.equal(proof.length, 4);
+  assert.deepEqual(rerun.calls.filter(releaseCall).map(normalizedCall), proof);
   const checked = [];
   await runCheck({ target: fx.target, exec: checkTransport(release, [[release.metadata]]), log: (line) => checked.push(line) });
   const output = checked.join('\n');
@@ -1906,13 +2919,13 @@ test('ANTI-REGRESSION: a tagged fresh install preserves the customer licence and
   mkdirSync(dirname(occupied), { recursive: true });
   writeFileSync(occupied, 'Customer bytes at the new notice path.\n');
   const before = snapshot(fx.target);
-  const refused = await initFrom(fx, transport(release).exec);
+  const refused = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, /\.agents\/licenses\/fabraik\/LICENSE: a shared file of this install belongs at this path/);
   assert.deepEqual(snapshot(fx.target), before);
   rmSync(occupied);
 
-  const installed = await initFrom(fx, transport(release).exec);
+  const installed = await initFrom(fx, transport(release, fx.commit).exec);
   assert.equal(installed.code, 0, installed.output);
   const installedManifest = readManifest(fx.target);
   for (const { entry, bytes } of notices) {
@@ -1931,7 +2944,7 @@ test('a fresh install refuses a tagged copy that differs from its published rele
   await loadRelease({ tag: TAG, exec: transport(differing).exec });
   for (const [exec, cause] of /** @type {[(args: string[]) => string, RegExp][]} */ ([
     [transport(differing).exec, MANIFEST_MISMATCH_REFUSAL],
-    [() => { throw new Error('GitHub unavailable'); }, /cannot be proven to be that release \(GitHub unavailable\)/],
+    [() => { throw new Error('GitHub unavailable'); }, /cannot be proven to be that release \(release \S+ attestation could not be verified \(GitHub unavailable\)\)/],
   ])) {
     const fx = taggedSource(t, [TAG]);
     const before = snapshot(fx.target);
@@ -1950,7 +2963,7 @@ test('a fresh install proves its release before it creates a board: a tagged cop
   const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
   const fx = taggedSource(t, [TAG]);
   const before = snapshot(fx.target);
-  const refused = await initFrom(fx, transport(differing).exec, creating);
+  const refused = await initFrom(fx, transport(differing, fx.commit).exec, creating);
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, MANIFEST_MISMATCH_REFUSAL);
   assert.deepEqual(snapshot(fx.target), before);
@@ -1965,7 +2978,7 @@ test('a fresh install refuses a tagged copy whose manifest names another canonic
   writeFileSync(join(fx.source, MANIFEST_PATH), `${JSON.stringify({ ...manifest, canonical: 'someone/else' }, null, 2)}\n`);
   commitFixture(fx.source); gitAt(fx.source, 'tag', '--force', TAG);
   const before = snapshot(fx.target);
-  const refused = await initFrom(fx, transport(initRelease()).exec);
+  const refused = await initFrom(fx, transport(initRelease(), fx.commit).exec);
   assert.equal(refused.code, 1, refused.output);
   assert.match(refused.output, /cannot be proven.*its manifest names "someone\/else"/);
   assert.deepEqual(snapshot(fx.target), before);
@@ -2391,7 +3404,9 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       assert.deepEqual(readFileSync(join(target, indexPath)), Buffer.from(prefix + suffix + localNotes), 'preserve all raw bytes surrounding the stock row');
       const updatedIndex = lstatSync(join(target, indexPath), { bigint: true });
       assert.ok(updatedIndex.isFile());
-      assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
+      // A removed row is published as a new file; an index left untouched stays the same file.
+      if (noRow) assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
+      else assert.notEqual(updatedIndex.ino, originalIndex.ino);
       assert.equal(updatedIndex.mode, originalIndex.mode);
       assert.equal(gitAt(target, 'ls-files', '--stage', '--', indexPath, 'unrelated.txt'), stage);
       assert.deepEqual(keepCustomerFiles(), customers);
@@ -2437,7 +3452,8 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       assert.equal(await runUpdate({ target, tag: NEXT_TAG, exec: fixtureExec(replies), log: (line) => output.push(line) }), 0, output.join('\n'));
       assert.ok(readFileSync(full).equals(retainedIndex), 'preserve the comment and surrounding raw bytes');
       const updatedIndex = lstatSync(full, { bigint: true });
-      assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
+      if (liveRow) assert.notEqual(updatedIndex.ino, originalIndex.ino);
+      else assert.deepEqual([updatedIndex.dev, updatedIndex.ino], [originalIndex.dev, originalIndex.ino], 'preserve the existing index file');
       assert.equal(gitAt(target, 'ls-files', '--stage', '--', indexPath, 'unrelated.txt'), stage);
       assert.equal(lstatSync(join(target, guide), { throwIfNoEntry: false }), undefined);
     });
@@ -2509,20 +3525,31 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
     const mode = lstatSync(full).mode;
     const savedBytes = Buffer.from(exact + '\nEditor saved local project notes.\n');
     const nativeSpawn = childProcess.spawnSync;
+    const nativeTemp = fs.mkdtempSync;
+    const nativeLstat = fs.lstatSync;
     let indexStatuses = 0;
+    let activating = false;
     let saved = false;
     const processes = child.mock.method(childProcess, 'spawnSync', (file, args, spawnOptions) => {
       const result = nativeSpawn(file, args, spawnOptions);
       if (file === 'git' && args[0] === '-C' && args[1] === root && args[2] === '--literal-pathspecs'
         && args[3] === 'status' && args.at(-2) === '--' && args.at(-1) === indexPath) {
         indexStatuses += 1;
-        // Plan and general preflight have already checked the index before this final Git observation.
-        if (indexStatuses === 3 && result.status === 0 && result.stdout?.length === 0) {
-          fx.put(indexPath, savedBytes);
-          saved = true;
-        }
       }
       return result;
+    });
+    // The plan's Git proof and the final recheck's have both checked the index before activation starts.
+    const staging = child.mock.method(fs, 'mkdtempSync', (prefix, ...rest) => {
+      if (indexStatuses === 2 && String(prefix).endsWith('.fabraik-activation-')) activating = true;
+      return nativeTemp(prefix, ...rest);
+    });
+    // The save lands at the look activation takes at the index just before moving it aside.
+    const looking = child.mock.method(fs, 'lstatSync', (path, ...rest) => {
+      if (activating && !saved && path === full) {
+        fx.put(indexPath, savedBytes);
+        saved = true;
+      }
+      return nativeLstat(path, ...rest);
     });
     syncBuiltinESMExports();
     const lines = [];
@@ -2531,10 +3558,12 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       status = await runUpdate({ target: fx.target, tag: NEXT_TAG, exec: fixtureExec(fx.replies), log: (line) => lines.push(line) });
     } finally {
       processes.mock.restore();
+      staging.mock.restore();
+      looking.mock.restore();
       syncBuiltinESMExports();
     }
     const output = lines.join('\n');
-    assert.ok(saved, 'the final clean, index-scoped Git status must precede the editor save');
+    assert.ok(saved, 'the editor save must land before the guide index is moved aside');
     assert.equal(status, 1, output);
     assert.match(output, /docs\/README\.md[^\n]*changed/i);
     assert.match(output, /nothing was written/i);
@@ -2542,20 +3571,14 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
     assert.deepEqual(snapshot(fx.target), { ...before, [indexPath]: `${mode}:${hash(savedBytes)}` });
   });
 
-  await t.test('reports an interrupted write to the existing index before any managed changes', async (child) => {
+  await t.test('refuses an interrupted staging write to the existing index before any managed changes', async (child) => {
     const fx = retirement(child);
-    const full = join(fx.target, indexPath);
-    const identity = lstatSync(full, { bigint: true });
     const before = snapshot(fx.target);
-    const nativeWrite = fs.writeSync;
+    const nativeWrite = fs.writeFileSync;
+    const stagedIndex = join('staged', indexPath);
     let interrupted = false;
-    const writing = child.mock.method(fs, 'writeSync', (...args) => {
-      const [fd] = args;
-      const opened = fs.fstatSync(fd, { bigint: true });
-      if (!interrupted && opened.dev === identity.dev && opened.ino === identity.ino) {
-        // Write part of the retained suffix before simulating a reported I/O interruption.
-        const partial = Buffer.from(suffix).subarray(0, 8);
-        nativeWrite(fd, partial, 0, partial.length, Buffer.byteLength(prefix));
+    const writing = child.mock.method(fs, 'writeFileSync', (...args) => {
+      if (!interrupted && typeof args[0] === 'string' && args[0].endsWith(stagedIndex)) {
         interrupted = true;
         throw Object.assign(new Error('fixture index write interrupted'), { code: 'EIO' });
       }
@@ -2571,10 +3594,9 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
       syncBuiltinESMExports();
     }
     const output = lines.join('\n');
-    assert.equal(status, 4, output);
-    assert.ok(interrupted, 'the write failure must be on the original index inode');
-    assert.match(output, /update: incomplete[^\n]*docs\/README\.md/i);
-    assert.deepEqual({ ...snapshot(fx.target), [indexPath]: before[indexPath] }, before);
+    assert.equal(status, 1, output);
+    assert.ok(interrupted, 'the write failure must be on the staged index');
+    assert.deepEqual(snapshot(fx.target), before);
   });
 
   await t.test('preserves edited shared copies and gives the recovery steps before writing', async (child) => {
@@ -2958,7 +3980,7 @@ test('1108 lane-changing update archives only finished receipts without a runnin
     };
     const release = fixtureExec(replies);
     const exec = (args) => {
-      if (args[0] === 'api') return release(args);
+      if (args[0] === 'api' || args[0] === 'release') return release(args);
       if (args[0] === 'repo') {
         assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin]);
         return '{"id":"R_kgDO/fabraik-947","nameWithOwner":"example/one","defaultBranchRef":{"name":"main"}}';
@@ -3057,8 +4079,6 @@ test('update recovers from a retired seat override through render and commit', a
 });
 
 test('update reports partial I/O failure honestly', async (t) => {
-  const config = '.codex/config.toml';
-  const defaults = 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n';
   const { runUpdate } = await import('./fabraik-update.mjs');
   const failModeRecording = (target) => {
     gitAt(target, 'config', 'core.fileMode', 'false');
@@ -3069,18 +4089,15 @@ test('update reports partial I/O failure honestly', async (t) => {
   const f = updateInstallation(t);
   f.put('.gitattributes', attrs); commitFixture(f.target);
   failModeRecording(f.target);
-  const customers = customerSnapshot(f.target); const oldManifest = readFileSync(join(f.target, MANIFEST_PATH)); const lines = [];
-  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 4, lines.join('\n'));
-  const output = lines.join('\n');
-  assert.match(output, /incomplete.*cannot record/); assert.doesNotMatch(output, /nothing was written|zero writes|rolled back/);
-  for (const path of ['shared/retired.txt', 'AGENTS.md', '.githooks/fixture', SEAT_PATH, 'shared/new.txt', config]) assert.ok(output.includes(JSON.stringify(path)), `missing affected path ${path}: ${output}`);
-  assert.match(output, /review.*affected.*restore.*retry/i);
-  assert.equal(readFileSync(join(f.target, '.githooks/fixture'), 'utf8'), NEW_HOOK);
-  assert.equal(readFileSync(join(f.target, SEAT_PATH), 'utf8'), NEW_RENDERED);
-  assert.equal(lstatSync(join(f.target, 'shared/retired.txt'), { throwIfNoEntry: false }), undefined);
-  assert.equal(readFileSync(join(f.target, 'shared/new.txt'), 'utf8'), 'New shared bytes.\n');
-  assert.ok(readFileSync(join(f.target, MANIFEST_PATH)).equals(oldManifest));
-  assert.deepEqual(customerSnapshot(f.target), { ...customers, [config]: `${DEFAULT_CODEX_CONFIG_MODE}:${hash(defaults)}` });
+  // A rollback leaves the loose objects activation wrote unreferenced, for git gc; the index rows are compared below.
+  const withoutObjects = (files) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.startsWith('.git/objects/')));
+  const customers = customerSnapshot(f.target); const before = withoutObjects(snapshot(f.target)); const rows = gitAt(f.target, 'ls-files', '--stage'); const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 1, lines.join('\n'));
+  const restored = /refused and the previous files were restored: cannot record [^"\r\n]*shared\/new\.txt as /;
+  assert.match(lines.join('\n'), restored);
+  assert.deepEqual(withoutObjects(snapshot(f.target)), before);
+  assert.deepEqual(customerSnapshot(f.target), customers);
+  assert.equal(gitAt(f.target, 'ls-files', '--stage'), rows);
 
   const guide = 'docs/AI-WORKFLOW.md';
   const index = 'docs/README.md';
@@ -3093,13 +4110,14 @@ test('update reports partial I/O failure honestly', async (t) => {
   retiring.put('.gitattributes', attrs); commitFixture(retiring.target);
   failModeRecording(retiring.target);
   const next = withoutPaths(retiring.next, [guide]);
+  const retiringRows = gitAt(retiring.target, 'ls-files', '--stage');
   const retiringLines = [];
   const exec = fixtureExec(updateReplies(retiring.previous, next));
-  assert.equal(await runUpdate({ target: retiring.target, tag: NEXT_TAG, exec, log: (line) => retiringLines.push(line) }), 4, retiringLines.join('\n'));
-  const retiringOutput = retiringLines.join('\n');
-  assert.match(retiringOutput, /incomplete.*cannot record [^"\r\n]*shared\/new\.txt as /);
-  assert.match(retiringOutput, /affected paths [^;\n]*"docs\/README\.md"/);
-  assert.equal(readFileSync(join(retiring.target, index), 'utf8'), indexHeader + retained);
+  assert.equal(await runUpdate({ target: retiring.target, tag: NEXT_TAG, exec, log: (line) => retiringLines.push(line) }), 1, retiringLines.join('\n'));
+  assert.match(retiringLines.join('\n'), restored);
+  assert.equal(readFileSync(join(retiring.target, index), 'utf8'), indexHeader + stockRow + '\n' + retained);
+  assert.equal(readFileSync(join(retiring.target, guide), 'utf8'), '# Verified old guide\n');
+  assert.equal(gitAt(retiring.target, 'ls-files', '--stage'), retiringRows);
 });
 
 
@@ -3429,27 +4447,31 @@ test('ANTI-REGRESSION: explicit extraction proves the running distribution relea
   };
   const corrupt = { ...proof, [assetUrl]: { body: bytes.replace('Keep customer files.', 'Fake customer files.') } };
   const replies = updateReplies(decoy, docsRelease(NEXT_TAG, docsPackage(NEXT_TAG)));
+  const verify = { gh: ['release', 'verify', TAG, '--repo', `github.com/${canonical}`, '--format', 'json'] };
+  const verifyAsset = { gh: ['release', 'verify-asset', TAG, '<asset>', '--repo', `github.com/${canonical}`] };
   const publicCalls = [
     { fetch: { url: tagUrl, method: 'GET', credentials: 'omit', redirect: 'error',
       headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2026-03-10' } } },
     { fetch: { url: assetUrl, method: 'GET', credentials: 'omit', redirect: 'manual',
       headers: { accept: 'application/octet-stream', 'x-github-api-version': '2026-03-10' } } },
   ];
+  // The decoy's own bytes stay unattested: gh attests only the public release, and only a digest-true asset reaches verify-asset.
+  const attestation = { canonical, attested: { [TAG]: hash(bytes) } };
 
   const target = docsProduct(t);
   const untouched = docsProduct(t);
   const before = docsTree(target);
   const untouchedBefore = docsTree(untouched);
   const candidate = 'fabraik-docs-0.1.0-fixture.1';
-  const docs = updateWire(t, distribution, replies, { cwd: target, publicReplies: proof })('docs', TAG, '--target', target);
-  const docsRefused = updateWire(t, distribution, replies, { cwd: untouched, publicReplies: corrupt })('docs', TAG, '--target', untouched);
+  const docs = updateWire(t, distribution, replies, { cwd: target, publicReplies: proof, ...attestation })('docs', TAG, '--target', target);
+  const docsRefused = updateWire(t, distribution, replies, { cwd: untouched, publicReplies: corrupt, ...attestation })('docs', TAG, '--target', untouched);
   const machine = herdrMachine(t);
   const refusedMachine = herdrMachine(t);
   herdrShipped(machine.home);
   herdrShipped(refusedMachine.home);
   const shipped = herdrTree(refusedMachine.home);
   const installPanel = (m, publicReplies) => updateWire(t, distribution, replies, {
-    cwd: m.outside, publicReplies, env: { HERDR_APP_HOME: m.home, PATH: m.outside, Path: m.outside },
+    cwd: m.outside, publicReplies, env: { HERDR_APP_HOME: m.home, PATH: m.outside, Path: m.outside }, ...attestation,
   })('herdr', TAG, '--repository', m.a);
   const panel = installPanel(machine, proof);
   const panelRefused = installPanel(refusedMachine, corrupt);
@@ -3465,7 +4487,8 @@ test('ANTI-REGRESSION: explicit extraction proves the running distribution relea
   }, { statuses: [0, 0, 1, 1], document: publicDocs['build.mjs'], release: receipt },
   runs.map(({ stdout, stderr }) => stdout + stderr).join('\n'));
 
-  for (const { calls } of runs) assert.deepEqual(calls, publicCalls);
+  for (const { calls } of [docs, panel]) assert.deepEqual(calls, [verify, ...publicCalls, verifyAsset]);
+  for (const { calls } of [docsRefused, panelRefused]) assert.deepEqual(calls, [verify, ...publicCalls]);
   assertDocsPackage(target, candidate, publicDocs, before);
   assert.deepEqual(readdirSync(machine.panel).sort(), Object.keys(publicPanel).sort());
   for (const [name, data] of Object.entries(publicPanel)) assert.equal(readFileSync(join(machine.panel, name), 'utf8'), data, name);
@@ -3481,11 +4504,13 @@ test('the queue panel installs from one verified release and records it', async 
   const { runHerdr } = await import('./fabraik-herdr.mjs');
   const first = panelRelease(TAG); const replies = updateReplies(first, panelRelease(NEXT_TAG));
   const machine = herdrMachine(t); herdrShipped(machine.home);
-  const fake = installFakeGh('fabraik-herdr-wire-', `const replies = JSON.parse(process.env.REPLIES); const endpoint = process.argv[3]; if (!Object.hasOwn(replies, endpoint)) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[endpoint]);`);
+  const fake = installFakeGh('fabraik-herdr-wire-', `const replies = JSON.parse(process.env.REPLIES); const args = process.argv.slice(2); const endpoint = args[1];
+${wireAttestation}
+if (args[0] === 'release') attestRelease(args); else if (!Object.hasOwn(replies, endpoint)) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[endpoint]);`);
   t.after(() => fake.cleanup());
   // A search path holding no herdr-app, so the CLI's install cannot reach a real Herdr window and logs the switch for the
   // owner instead.
-  const env = fake.env({ REPLIES: JSON.stringify(replies), HERDR_APP_HOME: machine.home, PATH: machine.outside }, ['Path']);
+  const env = fake.env({ REPLIES: JSON.stringify(replies), FAKE_ATTESTED: JSON.stringify(attestedDigests(replies)), HERDR_APP_HOME: machine.home, PATH: machine.outside }, ['Path']);
   const distribution = legacyReleaseDistribution(t);
   const run = (...args) => spawnSync(process.execPath, [join(distribution, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', env, cwd: machine.outside });
   const outside = snapshot(machine.outside); const shipped = herdrTree(machine.home);
@@ -5001,7 +6026,7 @@ const sheetTree = (home) => ({
     .filter((entry) => entry.isDirectory()).map((entry) => join(entry.parentPath, entry.name)).sort(),
 });
 const sheetReleaseCalls = (tag, asset) => [
-  'repos/' + CANONICAL + '/releases/tags/' + tag, 'repos/' + CANONICAL + '/releases/assets/' + asset,
+  'verify', 'repos/' + CANONICAL + '/releases/tags/' + tag,'repos/' + CANONICAL + '/releases/assets/' + asset, 'verify-asset',
 ];
 
 test('ANTI-REGRESSION: Herdr 0.1.20 installs only owned sheet outputs', async (t) => {

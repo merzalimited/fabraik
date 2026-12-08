@@ -73,12 +73,13 @@ its context limit. Start the card in a fresh session.
    [Results and recovery](#results-and-recovery) says.
 
 Update verifies the installed release from its recorded canonical repository and the new release from the distribution.
-A private-to-public update needs access to the original private release, including **Contents: read** for a fine-grained
-token. Restore that access and the original baseline proof if unavailable; do not substitute a public asset.
+A private-to-public update needs access to the original private release, including **Contents: read** and **Attestations: read**
+for a fine-grained token. Restore that access and the original baseline proof if unavailable; do not substitute a public asset.
 Public-to-private migration is refused. Use the public distribution for subsequent updates.
 
-Update verifies two release assets, the one asset of the installed release and the one asset of the new release. It
-then prints the requested release's decisions and asks for any newly required settings. It checks every affected path before writing. It replaces and re-renders proven shared files, and removes
+Update verifies two release assets, the one asset of the installed release and the one asset of the new release. Each
+release load also verifies the attestation of the release and of its asset with `gh`. It must be installed and
+signed in. The downloads of a public release stay anonymous. It then prints the requested release's decisions and asks for any newly required settings. It checks every affected path before writing. It replaces and re-renders proven shared files, and removes
 only proven shared files the release retires or your changed settings leave out. It writes the manifest last.
 
 Update preserves every byte outside `AGENTS.md`'s shared region within that file.
@@ -174,10 +175,10 @@ cannot create or remove runtime or add-on files.
 | Update exit | Meaning and next action |
 |---|---|
 | 0 | Updated and verified. Review affected paths and the Git index, run check, then commit the update with your settings |
-| 1 | Refused with no target writes. Follow the named cause and retry, including recording any newly required settings yourself |
+| 1 | Refused, with the target as it stood: nothing written, or every changed path put back, as `update: refused and the previous files were restored: <cause>; correct the cause and retry`. Follow the named cause and retry, including recording any newly required settings yourself |
 | 2 | Usage or invalid/unreadable answers. Correct the arguments or supplied answers and retry; update writes nothing |
 | 3 | Verified no-op at the requested release. Update changes nothing; take no action |
-| 4 | Incomplete after writes began. Inspect the reported affected paths and Git index, save any newer edits, restore the affected paths to their pre-update state, then retry. The committed `docs/README.md` supplies its pre-update baseline. Update claims no rollback |
+| 4 | Incomplete: activation left paths as they stand, or the update is complete with a problem. For `update: incomplete ("<cause>"); every other path was restored; left as they now stand: <list>. Review each, save any edits you want to keep, then retry.`, review each item, keep any edit made after the run began, restore a path only from a version you recognise, and retry. The activation folder `.fabraik-activation-<random>` stays at the target's root and holds the previous file of each item; delete it once each item is settled. For `update: installed and verified, but the folder <folder> with the remaining activation files could not be removed (<cause>); check its contents and delete it`, the update is in place; delete the folder |
 
 Update prints its decisions, questions, results, refusals and answer errors on standard output; only a usage error goes
 to standard error. After exit 0, deliver the committed update with push authorisation and the
@@ -203,8 +204,15 @@ Update also refuses, with its next action, on any of these:
 - corrupt metadata or settings
 - an incompatible release
 
-A change detected during application may instead produce exit 4. Use the reported paths to recover rather than
-assuming nothing changed.
+Update stages every planned file in a `.fabraik-activation-<random>` folder at the target's root. It checks them
+before it changes any path. It then publishes each file by hard link over a backup of the file it replaces. The file
+system must therefore support hard links, or update refuses before any live change.
+
+Where any step fails, or a SIGINT, SIGTERM or SIGHUP (SIGBREAK on Windows) arrives, update puts back what it changed and
+exits 1. A file, index row or setting changed after update wrote it is left as it stands. Update then exits 4 and names
+that path. Staging works as [init's](INSTALL-INIT-REFERENCE.md#staged-activation) does. That page gives the limits. Do
+not stage the paths an update writes with Git while it runs. Recover a run killed outright as
+[After a killed run](INSTALL-WORKFLOW.md#after-a-killed-run) says.
 
 - Update refuses a proposed write to a file with multiple hard links, so that its customer aliases keep their bytes.
   Replace the named path with an independent regular file before retrying.
@@ -303,10 +311,9 @@ The updater may remove one exact stock guide row from `docs/README.md` when the 
 guide and the destination retires it. It checks committed, staged and working views before writing. If the row was
 edited, duplicated or cannot be safely identified, it stops before writes. Save and remove the edited row, or change
 both its displayed guide filename and link destination to a retained product document. Commit the repair and retry. If
-the row is absent from all three views, no index write is needed. Run the update with editing paused. If a write is
-interrupted, inspect `docs/README.md` and the affected paths. Preserve later changes, then restore a saved working copy
-or the committed baseline before retrying. The committed copy can have Git-normalized line endings. Review the affected
-paths and Git index after the update and run `check`.
+the row is absent from all three views, no index write is needed. Run the update with editing paused. The row is
+removed with the rest of the update or put back with it. A later change to `docs/README.md` is left as it stands and
+named under exit 4. Review the affected paths and Git index after the update and run `check`.
 
 ## Next steps
 
