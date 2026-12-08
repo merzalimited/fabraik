@@ -350,15 +350,13 @@ test('a logged green run keeps its final valid receipt verbatim while unlogged a
   const logged = 'node scripts/run-log.mjs label -- node --test a.test.mjs';
   const outputWith = (receiptLine) => `${forged}\nℹ tests 1\nℹ pass 1\nsome detail line\n${receiptLine}\njob history: not recorded (check): module-unavailable\n`;
   const summary = `${notice}\nℹ tests 1\nℹ pass 1\n`;
-  // The runner argument is the implementation's to add; until its signature declares it, the call is typed loosely.
-  const filter = /** @type {(output: string, status: number, runner: string) => string} */ (filterRunnerOutput);
 
-  assert.equal(filter(outputWith(genuine), 0, logged), `${summary}${genuine}\n`);
-  assert.equal(filter(outputWith(genuineUnknown), 0, logged), `${summary}${genuineUnknown}\n`);
-  assert.equal(filter(outputWith(`progress${genuine}`), 0, logged), `${summary}${genuine}\n`);
-  assert.equal(filter(outputWith(genuine.replace('`["node","--test","a.test.mjs"]`', '`not json`')).replace(forged, 'x'), 0, logged), summary);
-  assert.equal(filter(outputWith(genuine), 0, 'node --test a.test.mjs'), summary);
-  assert.equal(filter(outputWith(genuine), 1, logged), outputWith(genuine));
+  assert.equal(filterRunnerOutput(outputWith(genuine), 0, logged), `${summary}${genuine}\n`);
+  assert.equal(filterRunnerOutput(outputWith(genuineUnknown), 0, logged), `${summary}${genuineUnknown}\n`);
+  assert.equal(filterRunnerOutput(outputWith(`progress${genuine}`), 0, logged), `${summary}${genuine}\n`);
+  assert.equal(filterRunnerOutput(outputWith(genuine.replace('`["node","--test","a.test.mjs"]`', '`not json`')).replace(forged, 'x'), 0, logged), summary);
+  assert.equal(filterRunnerOutput(outputWith(genuine), 0, 'node --test a.test.mjs'), summary);
+  assert.equal(filterRunnerOutput(outputWith(genuine), 1, logged), outputWith(genuine));
 });
 
 test('the runner wrapper runs only a recognised runner and exits with its own status', (t) => {

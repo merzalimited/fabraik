@@ -667,7 +667,7 @@
     },
     {
       "path": ".claude/hooks/test-output-filter-run.mjs",
-      "sha256": "adb754e854fe764271eb9f924f2ed110a300890e14f8711ddaa353c11f198ec1"
+      "sha256": "312fe919af662a3ae2b4af82a7c30c5ce3ca82b50b12d2375722d9566c076b1c"
     },
     {
       "path": ".claude/hooks/verify-green.sh",
@@ -1809,11 +1809,11 @@
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
-      "sha256": "332faac29af995b85fa4b7a9e88d5c367b1bbc48afe5b8c6dadffcd504a7c0b5"
+      "sha256": "03a4a75343beb0b5d8254a18319557c3cd90071705ce819a2af6b2df7e8701e3"
     },
     {
       "path": "scripts/lib/test-output-filter.test.mjs",
-      "sha256": "a56a5cc31824ab79f2568c5f78f5cba2adac6e98a338173aa7f2c4673a2d9fd3"
+      "sha256": "12d0e473910019842d022ce0f32610a670cbf5e1951ba816ca9ff85f8db90b27"
     },
     {
       "path": "scripts/lib/tracker.mjs",
