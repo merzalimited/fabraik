@@ -1,16 +1,20 @@
-// settings-state.mjs — the settings schema and the project snapshot, read from the repository's fetched main.
+// settings-state.mjs — the settings schema, the cap reader, and the machine and project snapshot. The project half is read
+// from the repository's fetched main; the machine half is the lead file's cap and a home's enrolled projects.
 //
 // Taking a snapshot writes nothing. Every refusal is a thrown Error naming its cause, and git's own output is never
 // echoed because it can hold credentials.
 
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
+import { coordinatedHomeProjects } from './home-project.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { MAX_CAP } from './pre-approved-run.mjs';
-import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
+import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -19,13 +23,21 @@ const DEFAULT_CAP = 4;
 
 // The shared cap from the file at `path`: DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
 export function readCap(path) {
-  let text;
+  let entry;
   try {
-    text = readFileSync(path, 'utf8');
+    entry = lstatSync(path);
   } catch (error) {
     const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
     if (code === 'ENOENT') return DEFAULT_CAP;
     throw new Error(`${path} cannot be read: ${code ?? message}`);
+  }
+  // A symlink to a regular file reads; a dangling one, a directory or any other entry does not.
+  if (!(entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false })?.isFile() : entry.isFile())) throw new Error(`${path} is not a regular file (${kindOf(entry)})`);
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    throw new Error(`${path} cannot be read: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}`);
   }
   let settings;
   try {
@@ -109,11 +121,13 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
 
 /**
  * Fetched main's project settings and seat values, with the time they were read.
- * @param {{ root: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, now?: () => number }} options
+ * @param {{ root: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
  */
 export async function readSettingsState({
   root,
   git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: gitEnvironment() }),
+  configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+  home,
   now = Date.now,
 }) {
   const oid = fetchedMain(git, root);
@@ -134,9 +148,16 @@ export async function readSettingsState({
       .map(({ entry, seat }) => readSeat(git, oid, runtime, seat, entry, overrides.get(entry.path) ?? {}, manifest.seatDefaults.get(entry.path) ?? {}));
   });
 
+  const capPath = join(configHome, 'fabraik', 'lead.json');
   return {
     snapshot: {
       readAt: new Date(now()).toISOString(),
+      machine: {
+        cap: { value: readCap(capPath), path: capPath },
+        enrolledProjects: home === undefined
+          ? { state: 'not-applicable', cause: 'no home given' }
+          : { state: 'read', names: coordinatedHomeProjects(home).map(({ name }) => name) },
+      },
       project: {
         oid,
         runtimes: header.runtimes,
