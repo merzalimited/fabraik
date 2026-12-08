@@ -370,6 +370,7 @@ test("fabraik init from an answers file that leaves runtimes out judges cross-fa
   for (const { what, stubs, held, answers } of [
     { what: 'cross-family review, with only codex on PATH', stubs: ['codex'], held: { crossFamilyReview: true }, answers: { ...BARE, crossFamilyReview: true } },
     { what: 'a codex coordinator, with only claude on PATH', stubs: ['claude'], held: { herdr: true, coordinator: { runtime: 'codex' } }, answers: { ...BARE, coordinator: 'codex' } },
+    { what: 'an antigravity coordinator, with no agy on PATH', stubs: ['claude'], held: { herdr: true, coordinator: { runtime: 'antigravity' } }, answers: { ...BARE, coordinator: 'antigravity' } },
   ]) {
     const sample = pathScratch(t, stubs);
     const settings = `${JSON.stringify({ version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, ...held })}\n`;

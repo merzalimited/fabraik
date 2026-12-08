@@ -1352,7 +1352,7 @@ test("init plans with a held settings file's own values where the answers leave 
   assert.equal(writes.find(({ path }) => path === 'package.json').data, baseline.find(({ path }) => path === 'package.json').data);
 });
 
-// new behaviour: the oracle is the refusal the base gave this combination, written by hand.
+// existing behaviour, restored: the oracle is the refusal the base gave this combination, written by hand.
 test('init refuses a held documentation sweep that is on, set or by omission, where the answers put the cards off GitHub and leave the sweep out, and accepts one the file turns off', (t) => {
   const answers = answersFor({ board: MARKDOWN, docSweep: undefined });
   assert.equal(answers.docSweep, false);
@@ -2981,7 +2981,7 @@ const SETTINGS_HEADING = 'Settings this install writes to .agents/factory-settin
 const HELD_SETTINGS_HEADING = 'Settings in .agents/factory-settings.json, which this install keeps as it is and the answers agree with:';
 // The disclosures the terminal questions give, which the summary repeats under each value it will write.
 const CROSS_FAMILY_DISCLOSURE = "With both runtimes, a review the workflow's tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime's provider, so your Claude Code and your Codex subscriptions each receive them.";
-const GEMINI_REVIEW_DISCLOSURE = "A review Gemini runs sends the same materials to Google's Antigravity.";
+const GEMINI_REVIEW_DISCLOSURE = "A review Gemini runs sends the code it reads, the diff, the plan and the card with its comments to Google's Antigravity.";
 const COORDINATOR_DISCLOSURE = "antigravity runs it in Google's Antigravity, which then receives the coordinator's conversation.";
 const SETTINGS_LINES = [
   '- runtimes: claude and codex',
@@ -3031,10 +3031,11 @@ test('runInit shows the settings it will record before it creates a board or wri
 });
 
 // new behaviour: the oracle is the coordinator readSettingsHeader resolves, its defaults written by hand.
-test('runInit shows the coordinator a held settings file resolves to, with its runtime, model and effort, where the file leaves any of them out', async (t) => {
+test("runInit shows the coordinator a held settings file resolves to, with the runtime and the model and effort its launcher passes, where the file leaves any of them out", async (t) => {
   for (const [coordinator, line] of /** @type {[object, string][]} */ ([
     [{}, '- coordinator: runtime claude, model opus, effort medium'],
     [{ model: 'sonnet' }, '- coordinator: runtime claude, model sonnet, effort medium'],
+    [{ runtime: 'codex' }, "- coordinator: runtime codex, with Codex's own model and effort"],
   ])) {
     const what = JSON.stringify(coordinator);
     const fx = fixture(t);
@@ -3047,7 +3048,7 @@ test('runInit shows the coordinator a held settings file resolves to, with its r
 });
 
 // new behaviour: the oracle is the disclosure each terminal question gives, copied by hand from the question text.
-test('runInit shows, under a cross-family review or an Antigravity coordinator it will write, the disclosure the terminal questions give for it, and no cross-family disclosure where none is written', async (t) => {
+test('runInit shows, under a cross-family review, an Antigravity reviewer or an Antigravity coordinator it will write or hold, the disclosure the terminal questions give for it, and no cross-family disclosure where none is written', async (t) => {
   const both = ['claude', 'codex'];
   const next = (lines, line) => {
     assert.ok(lines.includes(line), `${line}: ${lines.join('\n')}`);
@@ -3065,6 +3066,15 @@ test('runInit shows, under a cross-family review or an Antigravity coordinator i
   assert.ok(coordinatorLine, antigravity.lines.join('\n'));
   assert.equal(next(antigravity.lines, coordinatorLine), `  ${COORDINATOR_DISCLOSURE}`);
   assert.equal(antigravity.lines.some((line) => line.includes(CROSS_FAMILY_DISCLOSURE)), false, 'no cross-family review is written');
+
+  // A held Antigravity reviewer under crossFamilyReview off: the Gemini disclosure stands on its own.
+  const reviewer = fixture(t);
+  write(reviewer.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: both, seats: {}, greptile: false, herdr: false, docSweep: false, supplementalReviewer: { runtime: 'antigravity' } })}\n`);
+  const held = await confirming(reviewer, answersFor({ runtimes: both }), [], {});
+  assert.equal(held.lines.at(-1), NO_TERMINAL, held.lines.join('\n'));
+  assert.ok(held.lines.includes('- crossFamilyReview: off'), held.lines.join('\n'));
+  assert.equal(next(held.lines, '- supplementalReviewer: runtime antigravity'), `  ${GEMINI_REVIEW_DISCLOSURE}`);
+  assert.equal(held.lines.some((line) => line.includes(CROSS_FAMILY_DISCLOSURE)), false, 'no cross-family review is held');
 });
 
 test('runInit asks for confirmation only where it has a terminal to ask and --yes is not given, and records --yes as the confirmation', async (t) => {
@@ -4333,5 +4343,46 @@ test('init refuses, before any board call and without throwing, a settings path 
     assert.equal(run.code, 1, `${what}: ${run.lines.join('\n')}`);
     assert.equal(run.lines.at(-1), MOVED_SENTENCE, what);
     assert.deepEqual(run.calls, [], `${what}: no board is created`);
+  }
+
+  // A byte-distinct twin of the held file that decodes to the same text: an earlier duplicate key holds an invalid UTF-8
+  // byte that the later valid member overrides, which both settings parsers accept.
+  const twin = (byte) => Buffer.concat([Buffer.from('{"version": 1, "waitForOwner": "'), Buffer.from([byte]), Buffer.from('", "version": 1, "runtimes": ["claude"], "seats": {}, "greptile": false, "herdr": false, "docSweep": false, "docsSite": "off", "waitForOwner": "on-screen"}\n')]);
+  const held = twin(0xc3);
+  const replaced = twin(0xc2);
+  assert.notDeepEqual(held, replaced);
+  assert.equal(held.toString('utf8'), replaced.toString('utf8'));
+  const fx = fixture(t);
+  write(fx.target, SETTINGS, held);
+  const run = await confirming(fx, creating, creationReplies(BOARD.project), { ask: async () => { write(fx.target, SETTINGS, replaced); return 'yes'; } });
+  assert.equal(run.code, 1, run.lines.join('\n'));
+  assert.equal(run.lines.at(-1), MOVED_SENTENCE);
+  assert.deepEqual(run.calls, [], 'no board is created');
+});
+
+// new behaviour: the oracle is the brief's single snapshot, the held bytes handed to readAnswers, and the plan's
+// moved-settings sentence, exit 1, no board call and no write where the file moves before the preflight.
+test('init refuses, before any board call and write, a settings file that was removed, or that appeared, between the answers read and the preflight', async (t) => {
+  const creating = answersFor({ board: CREATING_BOARD });
+  for (const { what, held, move } of /** @type {{ what: string, held: string | undefined, move: (fx: Fixture) => void }[]} */ ([
+    { what: 'removed', held: heldSettings(), move: (fx) => rmSync(join(fx.target, SETTINGS)) },
+    { what: 'appeared', held: undefined, move: (fx) => write(fx.target, SETTINGS, replacementSettings()) },
+  ])) {
+    const fx = fixture(t);
+    if (held !== undefined) write(fx.target, SETTINGS, held);
+    const calls = [];
+    const lines = [];
+    let after;
+    const readAnswers = async (...received) => {
+      assert.deepEqual(received, [held === undefined ? undefined : Buffer.from(held)], `${what}: the settings bytes the answers read is handed`);
+      move(fx);
+      after = treeDigest(fx.target);
+      return creating;
+    };
+    const code = await runInit({ source: fx.source, target: fx.target, readAnswers, exec: (args) => { calls.push(args); throw new Error('no call is expected'); }, log: (line) => lines.push(line), env: fx.env, yes: true });
+    assert.equal(code, 1, `${what}: ${lines.join('\n')}`);
+    assert.equal(lines.at(-1), MOVED_SENTENCE, what);
+    assert.deepEqual(calls, [], `${what}: no board call`);
+    assert.deepEqual(treeDigest(fx.target), after, `${what}: nothing is written`);
   }
 });

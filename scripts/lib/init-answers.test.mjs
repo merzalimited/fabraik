@@ -532,7 +532,7 @@ const DETECTED = { claude: true, codex: true, gemini: true, antigravityOnly: fal
 const WINDOWS_NOTE = process.platform === 'win32' ? " On Windows, Gemini does no reviews, because Antigravity's terminal sandboxing cannot be verified there." : '';
 const found = (names) => `Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity): type the ones you use from claude, codex and gemini, separated by commas. Gemini runs through the agy command. On this machine's PATH: ${names}; that only suggests.${WINDOWS_NOTE} (Enter for ${names})`;
 const CROSS_FAMILY_BODY = `With both runtimes, a review the workflow's tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime's provider, so your Claude Code and your Codex subscriptions each receive them. Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows.`;
-const ANTIGRAVITY_NOTE = " A review Gemini runs sends the same materials to Google's Antigravity.";
+const ANTIGRAVITY_NOTE = " A review Gemini runs sends the code it reads, the diff, the plan and the card with its comments to Google's Antigravity.";
 const CROSS_Q = (gemini) => `${CROSS_FAMILY_BODY}${gemini ? ANTIGRAVITY_NOTE : ''} Authorize cross-family review? (yes/no, Enter for yes)`;
 const GEMINI_LINE = "Gemini reviews only where Claude and Codex check each other's work, so this install records no Gemini review; Gemini stays available to run the Herdr coordinator.";
 const WHO_LINE = 'Who does each job: the recommended setup gives each job its own seat, a role whose model and effort the workflow ships and retunes with each release. Planning and reviewing run on the strongest models, building on a model sized to the work, and exploring and testing on a fast one. Where Claude and Codex are both present, reviews go to the other family. You can change who does each job later in Settings.';
@@ -660,7 +660,7 @@ test('askAnswers, where only agy is on PATH, names gemini as found and offers no
 });
 
 // new behaviour: the oracle is the brief's disclosure, written by hand: a review Gemini runs sends its materials to Google.
-test('askAnswers, where Gemini is chosen with both runtimes, says in the cross-family question that a review Gemini runs sends the same materials to Google', async () => {
+test('askAnswers, where Gemini is chosen with both runtimes, says in the cross-family question what a review Gemini runs sends to Google', async () => {
   const asked = [];
   const replies = ['claude, codex, gemini'];
   const ended = new Error('the questions this test reads were asked');
@@ -669,7 +669,7 @@ test('askAnswers, where Gemini is chosen with both runtimes, says in the cross-f
     if (replies.length === 0) throw ended;
     return /** @type {string} */ (replies.shift());
   }, DETECTED), ended);
-  assert.equal(asked[1], `${CROSS_FAMILY_BODY} A review Gemini runs sends the same materials to Google's Antigravity. Authorize cross-family review? (yes/no, Enter for yes)`);
+  assert.equal(asked[1], `${CROSS_FAMILY_BODY} A review Gemini runs sends the code it reads, the diff, the plan and the card with its comments to Google's Antigravity. Authorize cross-family review? (yes/no, Enter for yes)`);
 });
 
 // One row per value that differs from the recommended setup. `typed` holds the reply to each settings question the row
