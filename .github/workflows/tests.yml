@@ -1,6 +1,7 @@
 # The required `test` check covers ready pull requests and synthetic merge groups. Both check the
 # proposed merge result so the required check catches failures introduced by combining changes.
-# Windows is skipped when the base is main and every changed path is on the `reach` skip list.
+# Windows is skipped only on a pull request whose base is main and whose every changed path is on
+# the `reach` skip list; a merge group always runs Windows.
 #
 # A draft runs only the two-second gate job under its control name (see `test` below), so
 # marking the pull request ready (or pushing to a ready pull request) is what starts the suite;
@@ -113,8 +114,9 @@ jobs:
           grep -qvE '^(README\.md$|GLOSSARY\.md$|docs/(CODING-STANDARDS|DESIGN-SYSTEM|EXTRACTION-RECORD|HTML-RENDERING|INSTALL|ISSUE-TRACKER|LOCAL-CI|README|RELEASE-NOTES-TEMPLATE|TESTING-STRATEGY)\.md$|\.agents/REPOSITORY\.md$|\.github/ci-runner/macos/(lifecycle\.sh|provision\.sh|run-macos\.sh|com\.fabraik\.ci-macos\.plist)$|\.github/ci-runner/run-linux\.sh$|\.github/ci-runner/fabraik-ci-linux\.service$)' <<<"$changed" || status=$?
           # 1 means every path matched; 0, or a grep error, keeps Windows on. A base other than main also
           # keeps it on, because changing a pull request's base starts no new run: a skip decided against
-          # another base would otherwise carry over to main.
-          if [ "$status" -eq 1 ] && [ "$BASE_REF" = "main" ]; then windows=false; fi
+          # another base would otherwise carry over to main. A merge group always runs Windows, so only a
+          # pull request may skip it.
+          if [ "$status" -eq 1 ] && [ "$BASE_REF" = "main" ] && [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then windows=false; fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "windows=$windows"
           # Against the merge result quality checks, through pathspecs so no quoted path display can hide a site file.
@@ -166,12 +168,15 @@ jobs:
           esac
           echo "macos_runner=$runner" >> "$GITHUB_OUTPUT"
 
-  quality:
+  # The script suite runs in two native shards; lint and the site type check run once, on shard 1/2.
+  quality_shard_1:
     needs: reach
     if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
     runs-on: *linux_test_runner
     timeout-minutes: 10
-    steps:
+    env:
+      TEST_SHARD: '1/2'
+    steps: &quality_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-tags: true
@@ -180,7 +185,8 @@ jobs:
         with:
           node-version: '26.13.1'
       - run: npm ci
-      - run: npm run lint
+      - if: env.TEST_SHARD == '1/2'
+        run: npm run lint
       - name: Install verified jq for local quality
         if: runner.environment == 'self-hosted'
         shell: bash --noprofile --norc -e -o pipefail {0}
@@ -191,34 +197,37 @@ jobs:
           printf '%s  %s\n' 'b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f' "$jq_dir/jq" | sha256sum --check --status
           chmod 700 "$jq_dir/jq"
           printf '%s\n' "$jq_dir" >> "$GITHUB_PATH"
-      - run: node scripts/run-log.mjs suite scripts -- npm run test:scripts
+      - run: node scripts/run-log.mjs suite scripts -- node --test --test-concurrency=2 --test-shard=${{ env.TEST_SHARD }} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout "scripts/lib/*.test.mjs"
         env:
           RUN_LOG_TEMP: strict
       - name: Report the skipped site type check
-        if: needs.reach.outputs.site == 'false'
+        if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site == 'false'
         run: 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."'
       # After the script suite: site packages would start its site-build tests, which skip without them.
-      - if: needs.reach.outputs.site != 'false'
+      - if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'
         run: npm ci --ignore-scripts --prefix docs-site
-      - if: needs.reach.outputs.site != 'false'
+      - if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'
         run: npm run lint:site
 
-  installed_factory:
+  quality_shard_2:
     needs: reach
     if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.platform == 'macos' && contains(matrix.runner, 'macos-latest') && 35 || 20 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux
-            runner: *linux_test_runner
-          - platform: macos
-            runner: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
+    runs-on: *linux_test_runner
+    timeout-minutes: 10
+    env:
+      TEST_SHARD: '2/2'
+    steps: *quality_steps
+
+  # Each installed lane runs in two native shards, one job per shard, so the gate reads every shard's own result.
+  installed_linux_shard_1:
+    needs: reach
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    runs-on: *linux_test_runner
+    timeout-minutes: 20
     env:
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-    steps:
+      TEST_SHARD: '1/2'
+    steps: &installed_linux_steps
       - &installed_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -229,16 +238,50 @@ jobs:
         with:
           node-version: '26.13.1'
       - &installed_suite
-        run: node scripts/run-log.mjs suite installed -- npm run test:installed
+        run: node scripts/run-log.mjs suite installed -- node --test --test-concurrency=2 --test-shard=${{ env.TEST_SHARD }} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout "scripts/integration/*.test.mjs"
         env:
           RUN_LOG_TEMP: strict
+
+  installed_linux_shard_2:
+    needs: reach
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    runs-on: *linux_test_runner
+    timeout-minutes: 20
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      TEST_SHARD: '2/2'
+    steps: *installed_linux_steps
+
+  # The static checks run once, on shard 1/2.
+  installed_macos_shard_1:
+    needs: reach
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    runs-on: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
+    timeout-minutes: ${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      TEST_SHARD: '1/2'
+    steps: &installed_macos_steps
+      - *installed_checkout
+      - *installed_node
+      - *installed_suite
       - name: Run the static checks
-        if: ${{ !cancelled() && matrix.platform == 'macos' }}
+        if: ${{ !cancelled() && env.TEST_SHARD == '1/2' }}
         run: node scripts/static-checks.mjs
 
-  # Its own job, not a matrix leg, because a job `if` cannot read `matrix` and the gate cannot see one
-  # leg's result. A skipped job starts no runner and reports `skipped` to the gate.
-  installed_windows:
+  installed_macos_shard_2:
+    needs: reach
+    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    runs-on: ${{ fromJSON(needs.reach.outputs.macos_runner) }}
+    timeout-minutes: ${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      TEST_SHARD: '2/2'
+    steps: *installed_macos_steps
+
+  # A skipped job starts no runner and reports `skipped` to the gate. Both shards route the temporary
+  # folder; the native follow-up checks after the suite run once, on shard 2/2.
+  installed_windows_shard_1:
     needs: reach
     if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false'
     runs-on: ${{ fromJSON(needs.reach.outputs.windows_runner) }}
@@ -246,7 +289,8 @@ jobs:
     env:
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       FABRAIK_REQUIRE_8DOT3: '1'
-    steps:
+      TEST_SHARD: '1/2'
+    steps: &installed_windows_steps
       - *installed_checkout
       - *installed_node
       # Hosted Windows reaches its temporary folder through an 8.3 short name and the laptop guest's `ci` account
@@ -270,15 +314,15 @@ jobs:
       # macOS or Linux job observes, so this runs when the change can reach the hooks. A hook test that
       # reads a repository path outside the hooks pattern extends the pattern.
       # Hook test files the existing-manual profile receives are not listed here: they run in its
-      # installed child suite above, with the same capability skips, when that suite runs.
+      # installed child suite, in whichever shard runs that sample, with the same capability skips.
       # scripts/lib/ci-gate.test.mjs holds each Windows hook test file to one of the two.
       # The child dispatch hook test rides here: the other jobs can only imitate a platform without the
       # owner and mode checks the archive needs. Here those checks are really absent, so this run shows
       # the handoff guard keeps its answer and stores nothing on native Windows.
-      # `!cancelled()` keeps the hook result visible when the installed suite fails. The
+      # `!cancelled()` keeps the hook result visible when the shard's installed suite fails. The
       # short-path step's success keeps every test on the short temporary path.
       - name: Run the hook tests
-        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' }}
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' && env.TEST_SHARD == '2/2' }}
         env:
           RUN_LOG_TEMP: strict
         run: >-
@@ -287,43 +331,56 @@ jobs:
           scripts/lib/docs-route.test.mjs
       # PSScriptAnalyzer runs only here; two steps because the step wrapper reports only the last command's exit.
       - name: Run the static checks
-        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}
         run: node scripts/static-checks.mjs
       - name: Run the static-check tests
-        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}
         run: node --test scripts/lib/static-checks.test.mjs
       - name: Run the cap lock tests
-        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}
         env:
           RUN_LOG_TEMP: strict
         run: >-
           node scripts/run-log.mjs cap lock -- node --test --test-name-pattern="^cap lock: "
           scripts/lib/coordinator.test.mjs
       - name: Run the short-name tests
-        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}
         env:
           RUN_LOG_TEMP: strict
         run: >-
           node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: "
           scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs scripts/lib/coordinator.test.mjs
       - name: Run the activation rollback test
-        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}
         env:
           RUN_LOG_TEMP: strict
         run: >-
           node scripts/run-log.mjs activation rollback -- node --test --test-name-pattern="^a failed activation leaves the prior tree$"
           scripts/lib/fabraik-installation.test.mjs
 
-  # Branch protection requires the stable `test` check. It passes only when reach, quality and
-  # every installed_factory leg succeeded and installed_windows either succeeded or, with `reach`
-  # saying Windows was not reached, was skipped; that job's hook step runs exactly when `reach`
-  # says the change can touch the hooks, so a failing hook suite fails that job. GitHub reports
+  installed_windows_shard_2:
+    needs: reach
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.windows != 'false'
+    runs-on: ${{ fromJSON(needs.reach.outputs.windows_runner) }}
+    timeout-minutes: 30
+    env:
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      FABRAIK_REQUIRE_8DOT3: '1'
+      TEST_SHARD: '2/2'
+    steps: *installed_windows_steps
+
+  # Branch protection requires the stable `test` check. It passes only when reach, both quality
+  # shards and both Linux and both macOS installed shards succeeded, and the two Windows shards
+  # either both succeeded with `reach` saying Windows was reached or, on a pull request only, were
+  # both skipped with `reach` saying it was not; a merge group always requires Windows. Windows
+  # shard 2/2's hook step runs exactly when `reach` says the change can touch the hooks, so a
+  # failing hook suite fails that shard. GitHub reports
   # a SKIPPED required job as success, so this job never skips: on a draft it runs under the name
   # `ci-control-no-test`, emitting no check named `test` at all, and `always()` keeps a
   # cancelled or failed dependency from turning into a skip.
   test:
     name: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && 'test' || 'ci-control-no-test' }}
-    needs: [reach, quality, installed_factory, installed_windows]
+    needs: [reach, quality_shard_1, quality_shard_2, installed_linux_shard_1, installed_linux_shard_2, installed_macos_shard_1, installed_macos_shard_2, installed_windows_shard_1, installed_windows_shard_2]
     if: ${{ always() }}
     runs-on: *linux_test_runner
     timeout-minutes: 2
@@ -335,11 +392,17 @@ jobs:
         if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
         env:
           REACH: ${{ needs.reach.result }}
-          QUALITY: ${{ needs.quality.result }}
-          INSTALLED_FACTORY: ${{ needs.installed_factory.result }}
-          INSTALLED_WINDOWS: ${{ needs.installed_windows.result }}
+          QUALITY_SHARD_1: ${{ needs.quality_shard_1.result }}
+          QUALITY_SHARD_2: ${{ needs.quality_shard_2.result }}
+          INSTALLED_LINUX_SHARD_1: ${{ needs.installed_linux_shard_1.result }}
+          INSTALLED_LINUX_SHARD_2: ${{ needs.installed_linux_shard_2.result }}
+          INSTALLED_MACOS_SHARD_1: ${{ needs.installed_macos_shard_1.result }}
+          INSTALLED_MACOS_SHARD_2: ${{ needs.installed_macos_shard_2.result }}
+          INSTALLED_WINDOWS_SHARD_1: ${{ needs.installed_windows_shard_1.result }}
+          INSTALLED_WINDOWS_SHARD_2: ${{ needs.installed_windows_shard_2.result }}
           WINDOWS_REACHED: ${{ needs.reach.outputs.windows }}
+          EVENT: ${{ github.event_name }}
         run: |
-          echo "reach=$REACH quality=$QUALITY installed_factory=$INSTALLED_FACTORY installed_windows=$INSTALLED_WINDOWS windows_reached=$WINDOWS_REACHED"
-          if [[ "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
-          [[ "$REACH" == "success" && "$QUALITY" == "success" && "$INSTALLED_FACTORY" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS" == "success" ) || ( "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS" == "skipped" ) ) ]]
+          echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED"
+          if [[ "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
+          [[ "$REACH" == "success" && "$QUALITY_SHARD_1" == "success" && "$QUALITY_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_1" == "success" && "$INSTALLED_LINUX_SHARD_2" == "success" && "$INSTALLED_MACOS_SHARD_1" == "success" && "$INSTALLED_MACOS_SHARD_2" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS_SHARD_1" == "success" && "$INSTALLED_WINDOWS_SHARD_2" == "success" ) || ( "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ) ) ]]

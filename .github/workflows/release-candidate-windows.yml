@@ -1,5 +1,5 @@
 # Started by hand, this certifies one full release commit on hosted Windows, as docs/INSTALL-RELEASE-REFERENCE.md says.
-# It copies the steps of `installed_windows` in tests.yml because YAML anchors cannot cross files; the contract test
+# It copies the steps of `installed_windows_shard_2` in tests.yml because YAML anchors cannot cross files; the contract test
 # in scripts/lib/release-candidate-workflow.test.mjs pins that copy.
 name: release-candidate-windows
 run-name: Hosted Windows check of ${{ inputs.candidate }}

@@ -13,9 +13,10 @@ behind them reaches.
 ## Installation matrix and evidence
 
 The canonical [`tests` workflow](../.github/workflows/tests.yml) requires `npm run test:installed` on each native host
-in the following table for every ready pull request, with one exception. The workflow skips the Windows job when the
-base is `main` and every changed path is on the skip list of its `reach` job. Each job runs all five samples with
-Node.js 26.13.1. The workflow requires all fifteen combinations for any other pull request.
+in the following table for every ready pull request, with one exception. The workflow skips the Windows jobs on a pull request
+whose base is `main` and whose every changed path is on the skip list of its `reach` job; a merge group always
+requires Windows. Each platform runs in two shard jobs that together run all five samples with Node.js 26.13.1. The
+workflow requires all fifteen combinations for any other pull request and for every merge group.
 
 The table describes configured coverage, not results from a particular run. The declared Node.js 26.13.1 minimum and the
 configured Node.js 26.13.1 version do not themselves establish successful execution. Observed results come from the
@@ -35,8 +36,8 @@ The `codex-only` sample selects Azure Boards with complete nonsecret project, ty
 generated Azure configuration, Azure command and manual copies, absent direct-route files and repeated-init refusal.
 The provider responses in its command tests are synthetic; it uses no Azure credential or live service.
 
-Linux jobs use `LINUX_TEST_RUNNER`. The Windows installed job uses the validated `WINDOWS_TEST_RUNNER` repository
-variable, and the macOS installed job the validated `MACOS_TEST_RUNNER` repository variable. The
+Linux jobs use `LINUX_TEST_RUNNER`. The Windows installed shards use the validated `WINDOWS_TEST_RUNNER` repository
+variable, and the macOS installed shards the validated `MACOS_TEST_RUNNER` repository variable. The
 [route selection contract](LOCAL-CI.md#select-a-route) owns their accepted values and exact runner labels; invalid
 selections fail route selection. The Windows laptop selection deliberately changes the Windows coverage from hosted
 Windows Server to Windows 11. It does not add a second Windows platform. The [local CI manual](LOCAL-CI.md) describes
@@ -105,8 +106,8 @@ There, a focused run covers the profile-dependent tests and `sweep-scope.test.mj
 Windows does not execute full child suites with a runtime absent, in the empty-repository sample, or with Greptile
 enabled without dependencies. Linux retains those contexts. The retained `existing-manual` suite includes the
 runtime-owned `test-output-filter.test.mjs`, `codex-hook-adapters.test.mjs` and
-`codex-hooks-windows.test.mjs`, with their capability skips. The conditional canonical Windows hook-test step, in the
-same Windows job, selects none of them, as [the testing strategy](TESTING-STRATEGY.md#6-which-suites-run-where) says.
+`codex-hooks-windows.test.mjs`, with their capability skips. The conditional canonical Windows hook-test step, on the
+second Windows shard, selects none of them, as [the testing strategy](TESTING-STRATEGY.md#6-which-suites-run-where) says.
 
 The samples compare the installed `resume` and `cross-review` skills with their authored bytes. Their configured routes use
 same-family review for a single runtime, and cross-family review where the two-runtime policy calls for it. They use

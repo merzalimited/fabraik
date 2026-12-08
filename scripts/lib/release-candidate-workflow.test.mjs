@@ -2,7 +2,8 @@
 //
 // The workflow is started by hand and runs the Windows verification suite on hosted Windows against one full release
 // commit. It runs candidate code, so it stays read-only, pinned and credential-free, and it carries the same steps as
-// the required pull-request Windows job (`installed_windows` in tests.yml), because YAML anchors cannot cross files.
+// the required pull-request Windows shard 2/2 job (`installed_windows_shard_2` in tests.yml) with the installed suite
+// unsharded, because YAML anchors cannot cross files.
 // Each test reads the committed bytes inside its own body, so each fails on its own.
 
 import { test } from 'node:test';
@@ -87,13 +88,19 @@ test('the release candidate Windows workflow accepts only a full lowercase commi
 test('the release candidate Windows job runs every step of the pull-request Windows job, its hook tests always', () => {
   const { job } = readReleaseCandidate();
   const tests = /** @type {Yaml} */ (load(readRepositoryFile('.github/workflows/tests.yml')));
-  const installed = tests.jobs.installed_windows;
+  // Shard 2/2 runs every Windows step; the release job runs the whole installed suite unsharded.
+  const installed = tests.jobs.installed_windows_shard_2;
   const expected = structuredClone(installed.steps);
   expected[0].with.ref = CANDIDATE_REF;
+  for (const step of expected) {
+    if (step.if !== undefined) step.if = step.if.replace(' && env.TEST_SHARD == \'2/2\'', '');
+  }
+  const suite = expected.find((/** @type {Yaml} */ step) => step.run?.startsWith('node scripts/run-log.mjs suite installed -- '));
+  suite.run = 'node scripts/run-log.mjs suite installed -- npm run test:installed';
   const hooks = expected.find((/** @type {Yaml} */ step) => step.name === 'Run the hook tests');
   hooks.if = '${{ !cancelled() && steps.short_temp.outcome == \'success\' }}';
   assert.deepEqual(job.steps.slice(1), expected);
   assert.equal(job['timeout-minutes'], installed['timeout-minutes']);
-  const { PR_HEAD_SHA: _omitted, ...installedEnv } = installed.env;
+  const { PR_HEAD_SHA: _omitted, TEST_SHARD: _sharded, ...installedEnv } = installed.env;
   assert.deepEqual(job.env, installedEnv);
 });

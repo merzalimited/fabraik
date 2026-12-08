@@ -377,7 +377,7 @@ test('outside Windows npm run lint says the PowerShell check did not run and whe
   try {
     const result = npmRunLint(repo);
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-    const notice = `static-checks: PowerShell scripts not checked on ${process.platform}: PSScriptAnalyzer runs only on Windows, in the required check's installed_windows job or npm run lint on a Windows machine.`;
+    const notice = `static-checks: PowerShell scripts not checked on ${process.platform}: PSScriptAnalyzer runs only on Windows, in the Run the static checks step of the required check's Windows installed lane or npm run lint on a Windows machine.`;
     assert.ok(result.stderr.split('\n').includes(notice), result.stderr);
   } finally {
     await rm(base, { recursive: true, force: true });
