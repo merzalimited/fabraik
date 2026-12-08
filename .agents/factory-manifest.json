@@ -1801,7 +1801,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "5934882f6cf7532259c3aa04b60baa752f98698c4a60e65aecfca3b34897d37e"
+      "sha256": "d2c645af65515c3dbea615b7e9bcbc2fcfb0721185861d64a9be42ef6c3856ea"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "2578326f3f6781c08560ecaa3927a877f02a4b95df2bf8ce95a86df8ff31a239"
+      "sha256": "b12e527b29e6a52b26a47d986375be0f38c8bc2c5ef0016d78b13f10b681bfd1"
     },
     {
       "path": "scripts/linear-card.mjs",

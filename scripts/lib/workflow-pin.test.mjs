@@ -80,8 +80,8 @@ const literalTree = (cwd, id) => git(cwd, 'ls-tree', '-r', '-z', id).split('\0')
 });
 
 // One entry of the literal tree, which the fixture always holds.
-const entryOf = (cwd, id, path) => {
-  const entry = literalTree(cwd, id).find((candidate) => candidate.path === path);
+const entryOf = (tree, path) => {
+  const entry = tree.find((candidate) => candidate.path === path);
   assert.ok(entry, `${path} is in the literal tree`);
   return entry;
 };
@@ -200,10 +200,11 @@ test('workflow pin: refuses a changed mode', { skip: OFF_LINUX }, (t) => {
 test('workflow pin: refuses changed content', { skip: OFF_LINUX }, (t) => {
   const cwd = repository(t);
   const commitId = literalCommit(cwd);
+  const tree = literalTree(cwd, commitId);
 
   const edited = intact(cwd, commitId);
   const file = join(edited, 'crlf.txt');
-  assert.equal(entryOf(cwd, commitId, 'crlf.txt').mode, '100644');
+  assert.equal(entryOf(tree, 'crlf.txt').mode, '100644');
   const before = lstatSync(file);
   const bytes = readFileSync(file);
   bytes[0] ^= 0x01;
@@ -211,16 +212,16 @@ test('workflow pin: refuses changed content', { skip: OFF_LINUX }, (t) => {
   const after = lstatSync(file);
   assert.equal(after.size, before.size);
   assert.equal(after.mode, before.mode);
-  assert.notEqual(blobId(cwd, readFileSync(file)), entryOf(cwd, commitId, 'crlf.txt').object);
+  assert.notEqual(blobId(cwd, readFileSync(file)), entryOf(tree, 'crlf.txt').object);
   refuses(cwd, commitId, edited, 'crlf.txt');
 
   const repointed = intact(cwd, commitId);
   const link = join(repointed, 'link');
-  assert.equal(entryOf(cwd, commitId, 'link').mode, '120000');
+  assert.equal(entryOf(tree, 'link').mode, '120000');
   rmSync(link);
   symlinkSync('crlf.txt', link);
   assert.ok(lstatSync(link).isSymbolicLink());
-  assert.notEqual(blobId(cwd, readlinkSync(link, { encoding: 'buffer' })), entryOf(cwd, commitId, 'link').object);
+  assert.notEqual(blobId(cwd, readlinkSync(link, { encoding: 'buffer' })), entryOf(tree, 'link').object);
   refuses(cwd, commitId, repointed, 'link');
 });
 
@@ -233,7 +234,7 @@ test('ANTI-REGRESSION: on Windows the workflow snapshot accepts a regular file f
     assert.match(error.message, message);
     return true;
   });
-  assert.equal(entryOf(cwd, commitId, 'run.sh').mode, '100755');
+  assert.equal(entryOf(literalTree(cwd, commitId), 'run.sh').mode, '100755');
 
   const plain = intact(cwd, commitId);
   chmodSync(join(plain, 'run.sh'), 0o644);
@@ -284,7 +285,7 @@ test('workflow pin: repairs a snapshot of the same commit', { skip: OFF_LINUX },
   const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
   const canonical = join(store, commitId);
   const damaged = (n) => join(store, `${commitId}.damaged-${n}`);
-  const original = blob(cwd, entryOf(cwd, commitId, 'crlf.txt').object);
+  const original = blob(cwd, entryOf(literalTree(cwd, commitId), 'crlf.txt').object);
   // Only canonical copies and kept damaged copies remain once a repair returns; a staging directory left behind fails.
   const holds = (...names) => assert.deepEqual(readdirSync(store).sort(), names.sort());
   try {
@@ -358,8 +359,9 @@ test('workflow pin: keeps the canonical copy when the staged copy fails verifica
     const copy = lstatSync(canonical).ino;
     const bytes = fileBytes(canonical);
 
-    const crlf = entryOf(cwd, commitId, 'crlf.txt').object;
-    substitute(cwd, crlf, entryOf(cwd, commitId, 'run.sh').object);
+    const tree = literalTree(cwd, commitId);
+    const crlf = entryOf(tree, 'crlf.txt').object;
+    substitute(cwd, crlf, entryOf(tree, 'run.sh').object);
     assert.notEqual(blobId(cwd, blob(cwd, crlf)), crlf, 'git now reads bytes that do not hash to the listed ID');
     assert.throws(() => pin.repairWorkflowSnapshot({ cwd, commit: commitId }), (error) => {
       assert.ok(error instanceof Error);

@@ -1639,7 +1639,7 @@ test("the resume skill's parallel-slice commands run while the job branch is che
   const repository = join(fixture, 'repository');
   const jobWorktree = join(fixture, 'job-1421');
   const sliceWorktree = join(jobWorktree, '.claude', 'worklog', 'slice-parallel');
-  const commands = [...RESUME.matchAll(/`(git [^`]*slice[^`]*)`/g)].map(([, command]) =>
+  const commands = [...RESUME.matchAll(/`(git (?:worktree add|merge|worktree remove|branch -d) [^`]*slice[^`]*)`/g)].map(([, command]) =>
     command.replaceAll('<issue>', '1421').replaceAll('<name>', 'parallel'));
   for (const command of commands) assert.doesNotMatch(command, /<[^>]+>/, `unfilled placeholder in \`${command}\``);
   const argvs = commands.map((command) => command.split(/\s+/).slice(1));
