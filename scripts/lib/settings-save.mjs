@@ -27,8 +27,8 @@
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, sep } from 'node:path';
 import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, parseManifest, renderSettings, retuneCanonicalSeats } from './factory-sync.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRemote } from './merge-evidence.mjs';
@@ -131,12 +131,20 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     return result.stdout.trim();
   };
 
-  // origin's one URL as git resolves it with `cwd`'s configuration, a local path made absolute against the checkout,
-  // which the worktree would otherwise resolve against itself. No refusal quotes the URL, which can hold a credential.
+  // origin's one URL as git resolves it with `cwd`'s configuration. A local path becomes the folder git reaches from
+  // the checkout, following links before any `..` as git does, which the worktree would otherwise resolve against
+  // itself. No refusal quotes the URL, which can hold a credential.
   const destination = (cwd) => {
     const named = originRemote((args) => ok(cwd, args, 'origin remote is unreadable'));
-    const resolved = isLocalPath(named) ? resolve(root, named) : named;
-    if (carriesCredentials(resolved)) throw new Error('origin\'s URL carries credentials; remove them from it and use a credential helper');
+    let resolved = named;
+    if (isLocalPath(named)) {
+      try {
+        // The native resolution, since Node's own collapses each `..` before following the link ahead of it.
+        resolved = realpathSync.native(isAbsolute(named) ? named : `${root}${sep}${named}`);
+      } catch {
+        throw new Error('origin\'s folder cannot be found');
+      }
+    } else if (carriesCredentials(named)) throw new Error('origin\'s URL carries credentials; remove them from it and use a credential helper');
     // The fetch and the push name the URL itself, which git rewrites again: the fetch by `insteadOf`, the push by a
     // matching `pushInsteadOf` first.
     const pushRewrites = run(cwd, ['config', '-z', '--get-regexp', '^url\\..*\\.pushinsteadof$']);
@@ -273,14 +281,16 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
   if (tiers.some(({ key, tier }) => tier !== 2 || (canonical && key === 'seats'))) throw new Error('the written settings are not a Tier 2 change of main\'s');
   // The written bytes become blobs with no clean filter, and one commit on main is built from them by plumbing over an
   // index started from the pinned commit, so nothing a checkout hook staged is in it. An index write runs the
-  // post-index-change hook and a ref update the reference-transaction hook, so those run with none.
+  // post-index-change hook and a ref update the reference-transaction hook, so the index writes that build the tree
+  // and the ref update run with none.
   ok(tree, [...NO_HOOKS, 'read-tree', pinned], 'the save could not be staged');
   for (const path of new Set(written)) {
     const blob = ok(tree, ['hash-object', '-w', '--no-filters', '--', path], 'the save could not be staged');
     const mode = ok(tree, ['ls-tree', pinned, '--', path], 'main could not be read').split(' ')[0] || '100644';
     ok(tree, [...NO_HOOKS, 'update-index', '--add', '--cacheinfo', `${mode},${blob},${path}`], 'the save could not be staged');
   }
-  const saveTree = ok(tree, [...NO_HOOKS, 'write-tree'], 'the save could not be staged');
+  // A post-index-change hook write-tree runs fires after the tree is computed, so it cannot change the commit.
+  const saveTree = ok(tree, ['write-tree'], 'the save could not be staged');
   const sha = ok(tree, ['commit-tree', saveTree, '-p', pinned, '-m', `Save settings: ${saved.map(({ address }) => address).join(', ')}`], 'the save could not be committed');
   // main's gate refuses a push whose tree is not HEAD's ("the pushed commit is not the checked-out content").
   ok(tree, [...NO_HOOKS, 'update-ref', '--no-deref', 'HEAD', sha, pinned], 'the save could not be committed');
@@ -321,12 +331,14 @@ function put(target, name, value) {
 
 // Whether `url` can carry credentials: any query or fragment, a password in its userinfo, or any userinfo over http,
 // https or git, where the user name can be a token.
+// Whether a remote address that is not a local path carries a credential, judged on the inner address of a
+// `<transport>::<address>` form. An scp-like host:path holds no password, since git ends its host at the first colon.
 function carriesCredentials(url) {
-  const authority = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)/i.exec(url);
-  if (authority === null) return false;
-  if (/[?#]/.test(url)) return true;
-  const at = authority[2].lastIndexOf('@');
-  return at !== -1 && (authority[2].slice(0, at).includes(':') || /^(?:https?|git)$/i.test(authority[1]));
+  const inner = url.replace(/^[a-z][a-z0-9+.-]*::/i, '');
+  if (/[?#]/.test(inner)) return true;
+  const authority = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)/i.exec(inner);
+  const at = authority?.[2].lastIndexOf('@') ?? -1;
+  return authority !== null && at !== -1 && (authority[2].slice(0, at).includes(':') || /^(?:https?|git)$/i.test(authority[1]));
 }
 
 // Whether git reads `url` as a local path, by its own rule: no scheme, and no colon before the first slash, as an
