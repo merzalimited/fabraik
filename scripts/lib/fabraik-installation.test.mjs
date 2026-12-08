@@ -2345,6 +2345,37 @@ test('a rollback keeps a backup replaced by another file with the same bytes', a
   assert.equal(lstatSync(join(target, path), { throwIfNoEntry: false }), undefined);
 });
 
+// new behaviour: the oracle is the saved file the wrapper put at the live path, its bytes and inode, and the tree as it
+// stood once the save was made, outside the activation folder.
+test('a rollback puts back a file saved over its path between its check and its backup', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  // The first entry the next release lists, and so the first planned replacement and the first backup.
+  const first = 'AGENTS.md';
+  const live = join(target, first);
+  const saved = Buffer.from('Saved by the customer between the check and the backup.\n');
+  let savedIno;
+  let afterSave;
+  // The backup folder is made after the live file passed its check and before the rename moves it aside.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { mkdirSync: (call, folder, ...rest) => {
+    if (savedIno === undefined && inActivationFolder(folder) && slashed(folder).endsWith('/backup')) {
+      // An editor's atomic save: a sibling file renamed over the path, so the saved file has its own inode.
+      fs.writeFileSync(`${live}.save`, saved);
+      fs.renameSync(`${live}.save`, live);
+      savedIno = lstatSync(live).ino;
+      const { tree, index } = liveState(target);
+      afterSave = { tree: Object.fromEntries(Object.entries(tree).filter(([path]) => !path.startsWith('.fabraik-activation-'))), index };
+    }
+    return call(folder, ...rest);
+  } } });
+  assert.ok(savedIno !== undefined, `the wrapper must save over ${first} as its backup folder is made`);
+  assert.equal(run.status, 1, run.output);
+  assert.ok(run.output.includes(`${first} changed since it was read, so it was not overwritten`), run.output);
+  assert.deepEqual(readFileSync(live), saved);
+  assert.equal(lstatSync(live).ino, savedIno);
+  assert.equal(activationFolder(target), undefined);
+  assert.deepEqual(liveState(target), afterSave);
+});
+
 // new behaviour: the oracle is the tree as it stood before the run; the linked folder holds the staged file itself, so
 // only its place, outside the target, tells it apart.
 test('refuses a staged copy whose folder became a symlink after it was written', async (t) => {
