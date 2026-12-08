@@ -2,11 +2,12 @@
 //
 // A sealed case is a fresh two-commit repository, outside any checkout, holding the case's frozen base and head trees
 // with a configuration's review files overlaid, so a review run in it can reach nothing later than the head. The
-// repository's history is never copied: each tree is rebuilt entry by entry from the source's objects.
+// repository's history is never copied: each tree is rebuilt entry by entry from the source's objects. A run drives the
+// configuration's own review-pair runner in that repository and collects its outputs into a reserved result folder.
 // Removal condition: retire with scripts/review-bench.mjs and the benchmark record.
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, homedir } from 'node:os';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 
@@ -274,4 +275,174 @@ export function sealCase({ source, base, head, configurationSource, configuratio
     throw error;
   }
   return folder;
+}
+
+// Check and run
+
+const readManifest = (corpus) => parseManifest(readFileSync(join(corpus, 'manifest.json'), 'utf8'));
+
+function sealingOptions(manifest, configuration, entry, corpus) {
+  return {
+    source: entry.source,
+    base: entry.base,
+    head: entry.head,
+    configurationSource: manifest.configurationSource,
+    configurationCommit: configuration.commit,
+    configurationPaths: manifest.configurationPaths,
+    card: join(corpus, entry.card),
+    leakMarkers: entry.leakMarkers,
+    corpus,
+    position: manifest.cases.indexOf(entry) + 1,
+  };
+}
+
+/** Seals every case against every configuration, removing each sealed folder, and reports each refusal. */
+export function checkCorpus({ corpus }) {
+  const manifest = readManifest(corpus);
+  const refusals = [];
+  for (const configuration of manifest.configurations) {
+    for (const entry of manifest.cases) {
+      try {
+        rmSync(sealCase(sealingOptions(manifest, configuration, entry, corpus)), { recursive: true, force: true });
+      } catch (error) {
+        refusals.push({ caseId: entry.id, configurationId: configuration.id, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+  return { refusals };
+}
+
+/**
+ * Names what a seat's recorded output shows about the case: `contaminated: <kind>` for a leak marker, the corpus path or
+ * the source path; `leak-check unavailable: <cause>` for a file that cannot be read; otherwise null.
+ */
+export function scanTranscripts({ files, leakMarkers, corpus, source }) {
+  const unreadable = [];
+  /** @type {string | null} */
+  let kind = null;
+  for (const file of files) {
+    let text;
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch (error) {
+      unreadable.push(`${file} (${error instanceof Error ? error.message : error})`);
+      continue;
+    }
+    if (kind === null && leakMarkers.some((marker) => text.includes(marker))) kind = 'leak marker';
+    else if (kind === null && text.includes(corpus)) kind = 'corpus path';
+    else if (kind === null && text.includes(source)) kind = 'source path';
+  }
+  if (kind !== null) return `contaminated: ${kind}`;
+  return unreadable.length > 0 ? `leak-check unavailable: cannot read ${unreadable.join('; ')}` : null;
+}
+
+// The configuration tree: the configuration's review files and `scripts/`, read from the configuration source, with the
+// candidate patch applied to this copy only.
+function extractConfiguration({ configurationSource, configurationCommit, configurationPaths }, patch, folder) {
+  for (const { mode, sha, path } of listTree(configurationSource, configurationCommit, [...configurationPaths, 'scripts'])) {
+    const full = join(folder, path);
+    mkdirSync(dirname(full), { recursive: true });
+    const content = git(configurationSource, ['cat-file', 'blob', sha]);
+    if (mode === '120000') {
+      symlinkSync(content.toString('utf8'), full);
+    } else {
+      writeFileSync(full, content);
+      if (mode === '100755') chmodSync(full, 0o755);
+    }
+  }
+  if (patch) git(folder, ['apply', patch]);
+}
+
+const isHerdrVariable = (name) => name === 'HC_TERMINAL_ID' || name === 'CODEX_THREAD_ID' || name.startsWith('HERDR_');
+
+// Reserves the result folder by an exclusive create, so a concurrent or repeated run is refused, never overwritten.
+function reserveResultFolder(corpus, configuration, caseId, pass) {
+  if (!/^[\w.-]+$/.test(pass) || pass === '.' || pass === '..') throw new Error(`run refused: pass "${pass}" must be letters, digits, dot, dash or underscore`);
+  const folder = join(corpus, 'results', configuration, caseId, pass);
+  mkdirSync(dirname(folder), { recursive: true });
+  try {
+    mkdirSync(folder);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') throw new Error(`run refused: the result folder ${folder} exists`);
+    throw error;
+  }
+  return folder;
+}
+
+// The Claude session ids a seat recorded in the attempt folder's result files.
+function sessionIds(attempt) {
+  const ids = [];
+  for (const name of readdirSync(attempt, { recursive: true }).map(String).filter((entry) => entry.endsWith('result.json'))) {
+    try {
+      const id = JSON.parse(readFileSync(join(attempt, name), 'utf8'))?.session_id;
+      if (typeof id === 'string' && id !== '') ids.push(id);
+    } catch {
+      // A corrupt result file names no session; the scan still reads the file itself.
+    }
+  }
+  return ids;
+}
+
+function findTranscript(id) {
+  const projects = join(homedir(), '.claude', 'projects');
+  if (!existsSync(projects)) return null;
+  const folder = readdirSync(projects).find((name) => existsSync(join(projects, name, `${id}.jsonl`)));
+  return folder === undefined ? null : join(projects, folder, `${id}.jsonl`);
+}
+
+// Copies the attempt folder and any Claude transcripts into the result folder and returns the run's leak flag.
+function collect({ sealed, position, resultFolder, entry, corpus }) {
+  const attempt = join(sealed, '.claude', 'worklog', `job/${position}-cross-review`, 'bench');
+  if (!existsSync(attempt)) return 'leak-check unavailable: the runner left no attempt folder';
+  const collected = join(resultFolder, 'attempt');
+  cpSync(attempt, collected, { recursive: true });
+  const files = readdirSync(collected, { recursive: true }).map((name) => join(collected, String(name))).filter((file) => statSync(file).isFile());
+  const missing = [];
+  for (const id of sessionIds(attempt)) {
+    const transcript = findTranscript(id);
+    if (transcript === null) {
+      missing.push(id);
+    } else {
+      cpSync(transcript, join(resultFolder, `${id}.jsonl`));
+      files.push(join(resultFolder, `${id}.jsonl`));
+    }
+  }
+  const flag = scanTranscripts({ files, leakMarkers: entry.leakMarkers, corpus, source: entry.source });
+  if (flag !== null || missing.length === 0) return flag;
+  return `leak-check unavailable: no transcript found for session ${missing.join(', ')}`;
+}
+
+/** Runs one case under one configuration in its own sealed repository and collects the outputs into a reserved folder. */
+export async function runCase({ corpus, configuration: configurationId, case: caseId, pass, spawn }) {
+  const manifest = readManifest(corpus);
+  const configuration = manifest.configurations.find((candidate) => candidate.id === configurationId);
+  if (!configuration) throw new Error(`run refused: no configuration "${configurationId}" in the manifest`);
+  const entry = manifest.cases.find((candidate) => candidate.id === caseId);
+  if (!entry) throw new Error(`run refused: no case "${caseId}" in the manifest`);
+
+  const resultFolder = reserveResultFolder(corpus, configurationId, caseId, pass);
+  const cache = join(homedir(), '.cache');
+  mkdirSync(cache, { recursive: true });
+  const work = mkdtempSync(join(cache, 'review-bench-run-'));
+  let sealed;
+  try {
+    const options = sealingOptions(manifest, configuration, entry, corpus);
+    sealed = sealCase(options);
+    const configurationTree = join(work, 'configuration');
+    extractConfiguration(options, configuration.patch && join(corpus, configuration.patch), configurationTree);
+    const card = join(work, 'card.md');
+    const plan = join(work, 'plan.md');
+    cpSync(options.card, card);
+    writeFileSync(plan, 'Benchmark plan stub: review the change as the card describes it.\n');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isHerdrVariable(name)));
+    const args = [join(configurationTree, 'scripts', 'review-pair.mjs'), '--issue', String(options.position), '--attempt', 'bench', '--plan', plan, '--pending', 'none', '--settled', 'none', '--card', card];
+    const { status } = await spawn(process.execPath, args, { cwd: sealed, env });
+    return { resultFolder, exitStatus: status, flag: collect({ sealed, position: options.position, resultFolder, entry, corpus }) };
+  } catch (error) {
+    if (readdirSync(resultFolder).length === 0) rmSync(resultFolder, { recursive: true, force: true });
+    throw error;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+    if (sealed) rmSync(sealed, { recursive: true, force: true });
+  }
 }
