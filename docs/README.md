@@ -28,7 +28,10 @@ captures a decision or measurement.
 | [CODING-STANDARDS.md](CODING-STANDARDS.md) | instruction | How first-party code is written, and where a first-party skill's text is placed. |
 | [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | Which evidence a claim needs and the executed bar it must clear. |
 | [LOCAL-CI.md](LOCAL-CI.md) | instruction | Fabraik's private and GitHub-hosted CI routes on Linux, Windows and macOS: singleton limits, image ownership, fresh containers, guest resets and disposable Mac machines, activation gates, native evidence, maintenance and hosted recovery. |
-| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | Tokens and reusable component patterns for the repository documents site. |
+| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | Tokens of the documentation's identity and the index of each surface's design system page. |
+| [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | instruction | The theme mapping and component patterns of the repository documents site. |
+| [DESIGN-SYSTEM-HERDR.md](DESIGN-SYSTEM-HERDR.md) | instruction | The Agents delivery controls, queue panel and spaces list patterns of the Herdr add-on. |
+| [DESIGN-SYSTEM-VIEWS.md](DESIGN-SYSTEM-VIEWS.md) | instruction | The Decisions, Floor and Board views the Herdr queue panel draws over the window. |
 | [brand/README.md](brand/README.md) | explanation | The Fabraik logo set: which logo, mark, icon or favicon file to use where, with its clear space, smallest size, colours and type. |
 | [HTML-RENDERING.md](HTML-RENDERING.md) | instruction | Build and preview the site locally, verify a private hosted release address, find public release documentation and recover a failed private deployment. |
 | [DOCS-CREDENTIAL.md](DOCS-CREDENTIAL.md) | instruction | How to configure, replace or revoke the token that publishes the private documentation site, and what that token reaches. |

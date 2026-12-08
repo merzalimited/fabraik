@@ -62,10 +62,10 @@ converted to outlines, so the files carry no font.
 
 The files are finished artwork: the repository holds no source that regenerates them. So a change to the logo replaces
 the whole set with new artwork. The documentation site serves this folder at its root.
-[The design system](../DESIGN-SYSTEM.md#component-patterns) names the five files its pages use, so a replacement keeps
+[The design system](../DESIGN-SYSTEM-SITE.md#component-patterns) names the five files its pages use, so a replacement keeps
 those file names and is the only change needed.
 
 ## Where to go next
 
-- [The design system](../DESIGN-SYSTEM.md#component-patterns) names the five logo files the site's pages use.
+- [The design system](../DESIGN-SYSTEM-SITE.md#component-patterns) names the five logo files the site's pages use.
 - [The documentation site](../DOCS-SITE.md) explains how the site is built and served.

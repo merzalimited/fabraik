@@ -87,6 +87,9 @@
         "docs/CODING-STANDARDS",
         "docs/TESTING-STRATEGY",
         "docs/DESIGN-SYSTEM",
+        "docs/DESIGN-SYSTEM-SITE",
+        "docs/DESIGN-SYSTEM-HERDR",
+        "docs/DESIGN-SYSTEM-VIEWS",
         "docs/DOCUMENTATION-STANDARD",
         ".agents/DOCUMENTATION"
       ]
