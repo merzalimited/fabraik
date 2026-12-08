@@ -961,6 +961,23 @@ test('a local origin whose folder name holds # saves like any other', () => {
 });
 
 // new behaviour
+test('a relative local origin that names a bare remote without its .git suffix saves where git finds it', () => {
+  withSaveRemote({}, ({ root, repo, remote, ok, save, assertNothingLeft }) => {
+    const suffixed = join(root, 'x', 'canonical.git');
+    ok(root, ['clone', '-q', '--bare', remote, suffixed]);
+    ok(repo, ['remote', 'set-url', 'origin', '../x/canonical']);
+    const before = ok(suffixed, ['rev-parse', 'main']);
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = ok(suffixed, ['rev-parse', 'main']);
+    assert.notEqual(after, before, 'main did not move on the remote');
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(suffixed, ['rev-parse', `${after}^`]), before);
+    assertNothingLeft('a suffixless origin');
+  });
+});
+
+// new behaviour
 test('a relative local origin through a symlinked folder reaches the repository git reaches', { skip: process.platform === 'win32' && 'a Windows folder link needs the symlink privilege' }, () => {
   withSaveRemote({}, ({ root, repo, remote, ok, save, assertNothingLeft }) => {
     // From the checkout, link/.. is root read lexically but x followed through the link, so the two readings name the
