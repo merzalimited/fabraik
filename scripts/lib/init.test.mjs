@@ -1335,19 +1335,21 @@ test('init refuses a coordinator answer where a held settings file turns Herdr o
 // new behaviour: the oracle is the launcher's coordinatorRuntimesOf rule (an Antigravity coordinator is admitted beside the
 // runtimes) and the brief's sentence, written by hand.
 test('init refuses a held settings file whose Herdr coordinator runs on a runtime the file does not install, and accepts Antigravity or a file with Herdr off', (t) => {
-  const WAY = 'An existing settings file is the record and is never rewritten: change it or the answer and run again.';
-  const judged = (held) => {
+  const judged = (held, herdr = undefined) => {
     const fx = fixture(t);
-    write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, seats: {}, greptile: false, docSweep: false, ...held })}\n`);
-    const answers = validateAnswers(rawAnswersFor({ runtimes: undefined, herdr: undefined }), 'answers', { claude: true });
+    const bytes = `${JSON.stringify({ version: 1, seats: {}, greptile: false, docSweep: false, ...held })}\n`;
+    write(fx.target, SETTINGS, bytes);
+    const answers = validateAnswers(rawAnswersFor({ runtimes: undefined, herdr }), 'answers', { claude: true });
     const { refusals } = check(fx, answers);
-    assert.equal(read(fx.target, SETTINGS), `${JSON.stringify({ version: 1, seats: {}, greptile: false, docSweep: false, ...held })}\n`, 'the held bytes stay as they were');
+    assert.equal(read(fx.target, SETTINGS), bytes, 'the held bytes stay as they were');
     return refusals;
   };
-  assert.deepEqual(judged({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'codex' } }), [`${SETTINGS}: it runs the Herdr coordinator on codex, which its runtimes, claude, do not include, so the coordinator could not start. ${WAY}`], 'a Codex coordinator in a Claude-only file');
-  assert.deepEqual(judged({ runtimes: ['codex'], herdr: true }), [`${SETTINGS}: it runs the Herdr coordinator on claude by default, which its runtimes, codex, do not include, so the coordinator could not start. ${WAY}`], 'the default coordinator in a Codex-only file');
+  const CODEX_UNINSTALLED = `${SETTINGS}: it runs the Herdr coordinator on codex, which its runtimes, claude, do not include, so the coordinator could not start. ${RECORD}`;
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'codex' } }), [CODEX_UNINSTALLED], 'a Codex coordinator in a Claude-only file');
+  assert.deepEqual(judged({ runtimes: ['codex'], herdr: true }), [`${SETTINGS}: it runs the Herdr coordinator on claude by default, which its runtimes, codex, do not include, so the coordinator could not start. ${RECORD}`], 'the default coordinator in a Codex-only file');
   assert.deepEqual(judged({ runtimes: ['claude'], herdr: true, coordinator: { runtime: 'antigravity' } }), [], 'an Antigravity coordinator, which the launcher admits beside the runtimes');
   assert.deepEqual(judged({ runtimes: ['claude'], herdr: false, coordinator: { runtime: 'codex' } }), [], 'a coordinator the file leaves unused with Herdr off');
+  assert.deepEqual(judged({ runtimes: ['claude'], herdr: false, coordinator: { runtime: 'codex' } }, true), [`${SETTINGS}: it turns the Herdr add-on off, and the answers turn it on. ${RECORD}`, CODEX_UNINSTALLED], 'a coordinator the answers put to use by turning Herdr on');
 });
 
 test("init plans with a held settings file's own values where the answers leave them out", (t) => {
