@@ -291,7 +291,7 @@ export function checkAgentsDir(dir) {
 // The seat policy: the oracle seat takes at most 90 turns and the security-reviewer seat at most 150, and an override
 // judged against the shared file it renders may not raise either seat above that file's own limit. Every model,
 // effort or other limit is free.
-const TURN_LIMITS = new Map([['oracle', 90], ['security-reviewer', 150]]);
+export const TURN_LIMITS = new Map([['oracle', 90], ['security-reviewer', 150]]);
 // A number too long to read exactly still reads far above any cap.
 const TURN_LIMIT_LINE = /^maxTurns: ([1-9]\d*)$/;
 

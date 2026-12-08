@@ -1481,7 +1481,7 @@
     },
     {
       "path": "scripts/lib/check-agents.mjs",
-      "sha256": "7a5f07bb10de4d1a8c3c151ffe831417f9443f6a45e4defbb2526092ca0cc3a3"
+      "sha256": "686fd417592b1eb5a4792cd7d10bf40599805aeedb2025991dc2d9bf136e2552"
     },
     {
       "path": "scripts/lib/check-agents.test.mjs",
@@ -1741,7 +1741,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
-      "sha256": "424a62612c5e5b0ac0aa1aa95595e602a6eaa0b1a44e25496f18e4ff2e1beeed"
+      "sha256": "c5396f939fd291c9a4cd7ce0a8e377047275c3f9ff95411ab56d50c0ab2d542c"
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
@@ -1750,6 +1750,10 @@
     {
       "path": "scripts/lib/settings-policy.test.mjs",
       "sha256": "09eb3bf9af69e72cdcb1df1ba00c59b3b086c1e18faf42c5ed0fc005bf6e60f1"
+    },
+    {
+      "path": "scripts/lib/settings-state.mjs",
+      "sha256": "58a856f79da164ef308e1650f979492535a7bd21f1a0c79bd8ee46ce12ce6055"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
