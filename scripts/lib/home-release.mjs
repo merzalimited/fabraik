@@ -6,14 +6,17 @@
 //   lockProblem(lock, release): the first lock field that differs from the release, as a sentence, or null.
 //   cacheRoot(env, platform, home): the folder every release cache folder sits in, or throws naming why there is none.
 //   buildCache({ release, root, platform }): publishes the release's cache folder under `root` atomically, or reuses
-//     one already there that verifies; resolves to { folder, built }, `built` saying whether this run published it.
+//     one already there that verifies; returns { folder, built }, `built` saying whether this run published it.
 //   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[].
+//   committedLockState(root, env, lock): 'untracked' where HEAD commits no lock, else 'differs' or 'same' as its record
+//     compares with `lock`; throws where Git cannot read it.
 // Read-only only catches accidents; integrity rests on verifyCache against the attested release. Known limits:
 // Windows folders cannot be made read-only, and Windows keeps no executable bit, so neither is judged there.
 
+import { spawnSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import { TextDecoder } from 'node:util';
+import { TextDecoder, isDeepStrictEqual } from 'node:util';
 import { quote, receiptProblem, requireReleaseRepository } from './fabraik-release.mjs';
 import { checkContained, isRecord } from './runtimes.mjs';
 
@@ -62,6 +65,26 @@ export function lockProblem(lock, release) {
   const expected = { version: 1, canonical: release.manifest.canonical, commit: release.commit, ...release.metadata };
   const field = LOCK_KEYS.find((key) => lock[key] !== expected[key]);
   return field === undefined ? null : `lock ${field} differs from the canonical release (${lock[field]}, release ${expected[field]})`;
+}
+
+// Records, not bytes: a checkout that converts line endings changes the bytes, not the lock.
+/** @param {string} root @param {Record<string, string | undefined>} env @param {Record<string, unknown>} lock */
+export function committedLockState(root, env, lock) {
+  /** @param {string[]} args */
+  const git = (args) => spawnSync('git', ['-C', root, ...args], { env: { ...env, GIT_NO_REPLACE_OBJECTS: '1' } });
+  const failure = (run) => new Error(`Git could not read the lock committed at HEAD (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)})`);
+  const found = git(['rev-parse', '--verify', '--quiet', `HEAD:${LOCK_PATH}`]);
+  if (found.status === 1 && found.error === undefined) return 'untracked';
+  if (found.status !== 0) throw failure(found);
+  const blob = git(['cat-file', 'blob', found.stdout.toString().trim()]);
+  if (blob.status !== 0) throw failure(blob);
+  let committed;
+  try {
+    committed = parseLock(blob.stdout);
+  } catch {
+    return 'differs';
+  }
+  return isDeepStrictEqual(committed, lock) ? 'same' : 'differs';
 }
 
 // The platform rule of cacheRoot in static-checks.mjs, under another folder.

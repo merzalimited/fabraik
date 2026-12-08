@@ -11,7 +11,7 @@ import { readRegular } from './fabraik-check.mjs';
 import { loadRelease } from './fabraik-release.mjs';
 import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
 import { homeRepositories } from './home-project.mjs';
-import { LOCK_PATH, buildCache, cacheRoot, lockProblem, parseLock, renderLock } from './home-release.mjs';
+import { LOCK_PATH, buildCache, cacheRoot, committedLockState, lockProblem, parseLock, renderLock } from './home-release.mjs';
 import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
 import { SETTINGS_PATH, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
 
@@ -36,7 +36,7 @@ function readLock(root) {
   return parseLock(bytes);
 }
 
-// Judges the file another run published at `path` first, which this run adopts only if it is valid.
+// Judges the Home file at `path` that this run did not publish, which it adopts only if it is valid.
 function judgeWinner(root, path, release) {
   if (path === LOCK_PATH) {
     const problem = lockProblem(parseLock(readRegular(root, LOCK_PATH)), release);
@@ -76,7 +76,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   let settingsText;
   let head;
   let gitDir;
-  let tracked;
+  let untracked;
   try {
     if (lstatSync(join(root, MANIFEST_PATH), { throwIfNoEntry: false }) !== undefined) throw new Error(`${MANIFEST_PATH} is present, so this repository holds an installed workflow, not a Home`);
     lock = readLock(root);
@@ -84,15 +84,21 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     homeRepositories(root);
     settingsText = readSettingsFile(root);
     readSettingsHeader(settingsText, SETTINGS_PATH);
-    try {
-      for (const name of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(['var', name]);
-    } catch {
-      throw new Error(NO_IDENTITY);
-    }
     gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
     const paths = [...POLICY_FILES.map(([path]) => path), LOCK_PATH];
-    tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
+    const tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
+    const missing = tracked.find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
+    if (missing !== undefined) throw new Error(`${missing} is tracked at HEAD but missing; restore it from Git history`);
+    if (lock !== undefined && committedLockState(root, env, lock) === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
+    untracked = paths.filter((path) => !tracked.includes(path));
+    if (untracked.length > 0) {
+      try {
+        for (const name of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(['var', name]);
+      } catch {
+        throw new Error(NO_IDENTITY);
+      }
+    }
   } catch (error) {
     return refuse(message(error));
   }
@@ -117,7 +123,6 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   const { digest } = release.metadata;
   const files = [...POLICY_FILES, [LOCK_PATH, renderLock({ canonical: release.manifest.canonical, commit: release.commit, ...release.metadata })]];
   const absent = files.filter(([path]) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
-  const untracked = files.map(([path]) => path).filter((path) => !tracked.includes(path));
   const cacheLine = `cache ${cache.folder} ${cache.built ? 'built' : 'verified'}`;
   if (absent.length === 0 && untracked.length === 0) {
     if (!cache.built) {
@@ -129,9 +134,18 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   }
 
   // Each file is staged inside the git folder and published by hard link, so a kill leaves no partial file in the Home.
-  const staging = mkdtempSync(join(gitDir, 'fabraik-home-'));
+  let staging;
   const published = [];
+  const removeStaging = () => {
+    try {
+      rmSync(staging, { recursive: true, force: true });
+      return undefined;
+    } catch (error) {
+      return `init --home: incomplete: the staging folder ${staging} could not be removed (${message(error)}); remove it`;
+    }
+  };
   try {
+    staging = mkdtempSync(join(gitDir, 'fabraik-home-'));
     for (const [path, bytes] of absent) {
       // The preflight refused a linked .agents; a link placed after it is a known race limit that re-checking here could not close.
       mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -142,14 +156,16 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
         published.push(path);
       } catch (error) {
         if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
-        judgeWinner(root, path, release);
       }
     }
+    // Every Home path this run did not publish is judged against the release before anything is committed, whoever wrote it. A file edited after this judgement and before the commit is a known race limit.
+    for (const [path] of files) if (!published.includes(path)) judgeWinner(root, path, release);
   } catch (error) {
-    rmSync(staging, { recursive: true, force: true });
-    if (published.length === 0) return refuse(message(error));
-    log(`init --home: incomplete: ${published.join(', ')} written but the Home is not set up (${message(error)}); run fabraik init --home ${tag} again`);
-    return 4;
+    const stagingLine = staging === undefined ? undefined : removeStaging();
+    if (published.length === 0) refuse(message(error));
+    else log(`init --home: incomplete: ${published.join(', ')} written but the Home is not set up (${message(error)}); run fabraik init --home ${tag} again`);
+    if (stagingLine !== undefined) log(stagingLine);
+    return published.length === 0 && stagingLine === undefined ? 1 : 4;
   }
 
   let commit = head;
@@ -166,10 +182,9 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
       status = 4;
     }
   }
-  try {
-    rmSync(staging, { recursive: true, force: true });
-  } catch (error) {
-    log(`init --home: incomplete: the staging folder ${staging} could not be removed (${message(error)}); remove it`);
+  const stagingLine = removeStaging();
+  if (stagingLine !== undefined) {
+    log(stagingLine);
     return 4;
   }
   if (status === 0) log(`init --home: the Home is locked to ${tag} (${digest}), ${cacheLine}, commit ${commit}`);
