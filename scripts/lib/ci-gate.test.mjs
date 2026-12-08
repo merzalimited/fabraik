@@ -1502,7 +1502,7 @@ test('the Windows job shares the matrix job\'s steps and runs the hook step only
     name: 'Run the short-name tests',
     if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
     env: { RUN_LOG_TEMP: 'strict' },
-    run: 'node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: " scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs',
+    run: 'node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: " scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs scripts/lib/coordinator.test.mjs',
   });
   assert.deepEqual(rest, []);
 });
