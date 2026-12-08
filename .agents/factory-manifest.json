@@ -75,7 +75,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "fb66b576967c4fc8c2c9fc6a0ba61fedd12d13dddcee3086d3a3a13deab6f548"
+      "sha256": "033b9e9e87b81eda6b20a9ec51fd5f7ba047c6f032a8c0384263e6aaf5683fd3"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -711,7 +711,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "fb66b576967c4fc8c2c9fc6a0ba61fedd12d13dddcee3086d3a3a13deab6f548"
+      "sha256": "033b9e9e87b81eda6b20a9ec51fd5f7ba047c6f032a8c0384263e6aaf5683fd3"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",

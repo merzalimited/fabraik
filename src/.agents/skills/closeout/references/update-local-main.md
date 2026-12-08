@@ -36,8 +36,9 @@ independent cleanup or work selection.
    `-wait` timer holds nothing either. On a home's own update while the home has no registered job worktree, a
    settled enrolled-project job on Linux also settles past a process other than its terminal whose working-folder
    link fails with `EACCES`, or reads `/proc/<number>/fdinfo` and fails to resolve with `ENOENT`, as Chromium's
-   sandbox leaves it, when every parent from that process up to and including the job terminal works inside the
-   job's worktree. Such a process with that verified chain in any other settled job holds the root and names its
+   sandbox leaves it, when every parent from that process up to and including the job terminal either works inside
+   the job's worktree or is itself such a process of that job, as Chromium's renderers under its sandboxed zygote
+   are. Such a process with that verified chain in any other settled job holds the root and names its
    process, stage and error code; one without that chain, or outside a settling job, leaves the root untouched and
    reports its terminal, process, stage and error code. Any other pinned job, a Codex job and every job on macOS
    holds, and the reason names what is missing. The pinned jobs this protects are described under
