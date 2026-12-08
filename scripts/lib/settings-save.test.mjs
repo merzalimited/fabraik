@@ -920,6 +920,18 @@ test('a manifest-listed seat whose committed bytes are not UTF-8 is restored byt
     assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH]);
     assert.equal(ok(remote, ['rev-parse', `${after}:${CODEX_SEAT}`]), pinnedBlob, 'main\'s blob for the seat changed');
     assertNothingLeft('a non-UTF-8 seat');
+    // A retune of that seat renders the new model into it, keeps the charter's byte, and main's gate admits it.
+    const retune = save('seat.codex.explorer.model=gpt-6.1-terra');
+    assert.equal(retune.status, 0, output(retune));
+    const retuned = remoteMain();
+    assert.equal(retune.stdout, `Saved to main as ${retuned}\n`);
+    assert.equal(ok(remote, ['rev-parse', `${retuned}^`]), after);
+    assert.deepEqual(changedPaths(ok, remote, after, retuned), [SETTINGS_PATH, MANIFEST_PATH, CODEX_SEAT].sort());
+    const [retunedHead, retunedTail] = text(edited(CODEX, 'model = "gpt-6-luna"', 'model = "gpt-6.1-terra"')).split('judge nothing.');
+    const expected = Buffer.concat([Buffer.from(`${retunedHead}judge nothing `), Buffer.from([0xe9]), Buffer.from(`.${retunedTail}`)]);
+    const blobId = createHash('sha1').update(`blob ${expected.length}\0`).update(expected).digest('hex');
+    assert.equal(ok(remote, ['rev-parse', `${retuned}:${CODEX_SEAT}`]), blobId, 'main\'s seat is not the pinned bytes with only the model changed');
+    assertNothingLeft('a retune of a non-UTF-8 seat');
   });
 });
 
@@ -961,6 +973,26 @@ test('a local origin whose folder name holds # saves like any other', () => {
 });
 
 // new behaviour
+test('a local origin whose folder name ends in a space saves there, never to its namesake without the space', { skip: process.platform === 'win32' && 'Windows drops a trailing space from a folder name' }, () => {
+  withSaveRemote({}, ({ root, repo, remote, ok, save, assertNothingLeft }) => {
+    // The fixture's remote is the namesake; origin names a clone of it whose folder name ends in a space.
+    const spaced = `${remote} `;
+    ok(root, ['clone', '-q', '--bare', remote, spaced]);
+    ok(repo, ['remote', 'set-url', 'origin', spaced]);
+    const namesakeRefs = ok(remote, ['for-each-ref']);
+    const before = ok(spaced, ['rev-parse', 'main']);
+    const result = save('planApproval=true');
+    assert.equal(result.status, 0, output(result));
+    const after = ok(spaced, ['rev-parse', 'main']);
+    assert.notEqual(after, before, 'main did not move on the repository origin names');
+    assert.equal(result.stdout, `Saved to main as ${after}\n`);
+    assert.equal(ok(spaced, ['rev-parse', `${after}^`]), before);
+    assert.equal(ok(remote, ['for-each-ref']), namesakeRefs, 'the save reached the namesake without the space');
+    assertNothingLeft('a trailing space');
+  });
+});
+
+// new behaviour
 test('a relative local origin that names a bare remote without its .git suffix saves where git finds it', () => {
   withSaveRemote({}, ({ root, repo, remote, ok, save, assertNothingLeft }) => {
     const suffixed = join(root, 'x', 'canonical.git');
@@ -981,7 +1013,12 @@ test('a relative local origin that names a bare remote without its .git suffix s
 test('a local origin that starts from the home folder or a bare root is refused before any fetch and never printed', () => {
   // git expands a leading ~ itself, and Windows reads a single leading backslash from the current drive, so neither
   // names one folder from both the checkout and the throwaway worktree.
-  for (const [label, url] of [['a home folder', '~/somewhere/canonical'], ['a bare root', '\\somewhere\\canonical']]) {
+  // Windows also reads a drive letter with no separator after it from that drive's current folder.
+  for (const [label, url] of [
+    ['a home folder', '~/somewhere/canonical'],
+    ['a bare root', '\\somewhere\\canonical'],
+    ...(process.platform === 'win32' ? [['a drive-relative path', 'C:somewhere\\canonical']] : []),
+  ]) {
     withSaveRemote({}, ({ repo, ok, remoteMain, marker, traced, tripwire, assertNothingLeft }) => {
       ok(repo, ['remote', 'set-url', 'origin', url]);
       tripwire();
@@ -1069,6 +1106,21 @@ test('a listed input main holds as a symlink refuses the save before any push', 
     assert.equal(ok(remote, ['for-each-ref']), remoteRefs);
     assertNothingLeft('a linked source');
   });
+  // A source main does not hold, which a checkout hook copies into the throwaway worktree, is refused for a retune that reads it.
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteMain, advanceMain, hook, traced, assertNothingLeft }) => {
+    const source = `src/${CLAUDE_SEAT}`;
+    const before = advanceMain(() => rmSync(join(repo, source)));
+    hook('repo', 'post-checkout', `mkdir -p ${dirname(source)} && cp ${CLAUDE_SEAT} ${source}`);
+    const remoteRefs = ok(remote, ['for-each-ref']);
+    const { result, trace } = traced('seat.claude.explorer.model=opus');
+    assert.equal(result.status, 1, output(result));
+    assert.ok(output(result).includes(`${source} is not a regular file on main`), output(result));
+    assert.ok(output(result).includes(NOTHING_SAVED), output(result));
+    assert.doesNotMatch(trace, /built-in: git push /, 'the save pushed');
+    assert.equal(remoteMain(), before);
+    assert.equal(ok(remote, ['for-each-ref']), remoteRefs);
+    assertNothingLeft('an absent source');
+  });
 });
 
 // new behaviour
@@ -1094,9 +1146,10 @@ test('the save\'s index and ref plumbing runs no post-index-change or reference-
   withSaveRemote({}, ({ remote, ok, remoteMain, remoteFile, marker, hook, save, assertNothingLeft }) => {
     // Each index write stages one more file, once; a guard variable stops the hook's own index write from re-running it.
     hook('repo', 'post-index-change', '[ -n "$STAGING_EXTRA" ] && exit 0\nblob=$(printf "extra\\n" | git hash-object -w --stdin) && STAGING_EXTRA=1 git update-index --add --cacheinfo "100644,$blob,docs/extra.md"');
-    // Moving HEAD from one commit to another, as only the save's own commit step does, leaves a marker; the worktree's
-    // add creates HEAD and sets it to the commit it holds, and its removal deletes it.
-    hook('repo', 'reference-transaction', `[ "$1" = committed ] || exit 0\nwhile read -r old new ref; do\n  [ "$ref" = HEAD ] || continue\n  case $old in *[!0]*) ;; *) continue;; esac\n  case $new in *[!0]*) [ "$new" = "$old" ] || : > '${marker('moved')}';; esac\ndone`);
+    // A policy that vetoes deleting the save's private ref, and a marker for moving HEAD from one commit to another, as
+    // only the save's own commit step does; the worktree's add creates HEAD and sets it to the commit it holds, and its
+    // removal deletes it.
+    hook('repo', 'reference-transaction', `while read -r old new ref; do\n  case $new in *[!0]*) ;; *) case "$1:$ref" in prepared:refs/fabraik-settings/*) exit 1;; esac; continue;; esac\n  [ "$1" = committed ] && [ "$ref" = HEAD ] || continue\n  case $old in *[!0]*) ;; *) continue;; esac\n  [ "$new" = "$old" ] || : > '${marker('moved')}'\ndone`);
     const before = remoteMain();
     const result = save('planApproval=true');
     assert.equal(result.status, 0, output(result));

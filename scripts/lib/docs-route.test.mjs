@@ -569,9 +569,14 @@ function withScratchRemote(fn) {
       ok(repo, ['commit', '-q', '-m', paths.join(' ')]);
       return ok(repo, ['rev-parse', 'HEAD']);
     };
-    // Entries go straight into the index, so a mode the platform cannot create on disk still commits.
+    // Entries go straight into the index, so a mode the platform cannot create on disk still commits; a null content
+    // deletes the path.
     const commitEntries = (entries) => {
       for (const { path, mode, content } of entries) {
+        if (content === null) {
+          ok(repo, ['update-index', '--force-remove', path]);
+          continue;
+        }
         const oid = ok(repo, ['hash-object', '-w', '--stdin'], content);
         ok(repo, ['update-index', '--add', '--cacheinfo', `${mode},${oid},${path}`]);
       }
@@ -1054,7 +1059,8 @@ test('ANTI-REGRESSION Fabraik gate refuses a loosening, an add-on, an untiered k
 // The reader's own refusal of each text would quote the sentinel, and a JSON parser quotes the first ten characters of
 // the text, so the check looks for the sentinel's first four. Each text but the first three reads, with its fault
 // mended, as a Tier 2 change from the base and to the repaired file. Only a pushed file must be the save's own
-// serialization and change a tiered key, so the last four are judged on the after side alone.
+// serialization and change a tiered key, so the last five are judged on the after side alone; null deletes the file,
+// which reads as waitForOwner falling back to always.
 const SENTINEL = 'zqxj-sentinel-value';
 const SAVED = settingsText({ supplementalReviewer: { runtime: 'antigravity' } });
 const CORRUPT_SETTINGS = [
@@ -1068,6 +1074,7 @@ const CORRUPT_SETTINGS = [
   ['a reformatted file', `${JSON.stringify(JSON.parse(SAVED), null, 4)}\n`, 'after'],
   ['a file without its final newline', SAVED.trimEnd(), 'after'],
   ['a canonical file with unchanged effective settings', `${JSON.stringify({ waitForOwner: 'on-screen', ...JSON.parse(settingsText()) }, null, 2)}\n`, 'after'],
+  ['a deleted file', null, 'after'],
 ];
 
 test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing it', () => {

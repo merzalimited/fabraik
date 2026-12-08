@@ -128,8 +128,12 @@ function repository(t) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   };
+  // A null content deletes the path.
   const commit = (files = {}) => {
-    for (const [path, content] of Object.entries(files)) write(path, content);
+    for (const [path, content] of Object.entries(files)) {
+      if (content === null) rmSync(join(root, path), { force: true });
+      else write(path, content);
+    }
     command('add', '--all');
     command('-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'fixture');
     return command('rev-parse', 'HEAD');
@@ -312,8 +316,8 @@ test('ANTI-REGRESSION adopter gate admits only a push equal to the full render, 
 // The reader's own refusal of each text would quote the sentinel, and a JSON parser quotes the first ten characters of
 // the text, so the check looks for the sentinel's first four. Each text but the first three reads, with its fault
 // mended, as a Tier 2 change from the base and to the repaired file. Only a pushed file must be the save's own
-// serialization and change a tiered key, so the last five are judged on the after side alone; a case with a fourth
-// field must also be refused for that cause.
+// serialization and change a tiered key, so the last six are judged on the after side alone; a case with a fourth
+// field must also be refused for that cause. null deletes the file, which reads as waitForOwner falling back to always.
 const SENTINEL = 'zqxj-sentinel-value';
 const SAVED = settingsText({ supplementalReviewer: { runtime: 'antigravity' } });
 const CORRUPT_SETTINGS = [
@@ -328,6 +332,7 @@ const CORRUPT_SETTINGS = [
   ['a file without its final newline', SAVED.trimEnd(), 'after'],
   ['a canonical file with unchanged effective settings', `${JSON.stringify({ waitForOwner: 'on-screen', ...JSON.parse(settingsText()) }, null, 2)}\n`, 'after'],
   ['a canonical file whose seats gain only an empty runtime', settingsText({ seats: { codex: {} } }), 'after', 'changes no setting'],
+  ['a deleted file', null, 'after', 'has no settings file'],
 ];
 
 test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing it', (t) => {
