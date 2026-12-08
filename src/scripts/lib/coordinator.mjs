@@ -2746,8 +2746,9 @@ function linuxScopeGenerations(scope, handles, addressOf) {
 // worktree; otherwise it holds with the reason. A settled job's `timers` entry holds nothing while every live process of
 // that terminal runs exactly the timer's argv in the job's worktree. Settlement is read on Linux only.
 // A sandboxed child of a settling job, whose working folder reads `EACCES` (non-dumpable) or `/proc/<pid>/fdinfo` that no
-// longer resolves (Chromium's sandbox), counts as inside its worktree when every parent up to the terminal works there, the
-// job is one of `enrolledJobs` and the root has no job worktree; with that chain it otherwise holds with its PID and errno.
+// longer resolves (Chromium's sandbox), counts as inside its worktree when every parent up to the terminal works there or is
+// itself such a child, the job is one of `enrolledJobs` and the root has no job worktree; with that chain it otherwise holds
+// with its PID and errno.
 /** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], folders: string[], platform: NodeJS.Platform, coordinatorPid: number, scope: PosixScope, currentScope: () => PosixScope, enterStage: (stage: string) => void, settling?: Map<string, { worktree: string, mark: string }>, timers?: Map<string, { job: string, argv: string[] }>, enrolledJobs?: Set<string> }} options
  * @returns {{ address: string, reason?: string } | undefined} */
 function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordinatorPid, scope, currentScope, enterStage, settling = new Map(), timers = new Map(), enrolledJobs = new Set() }) {
@@ -2834,9 +2835,13 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
       const shells = possibleShells.filter((pid) => INTERACTIVE_SHELLS.has(images.get(pid)));
       if (!linux && shells.length) verifyScope();
       const args = !linux && shells.length ? darwinProcessValues(ops, shells, 'args=') : new Map();
-      for (const pid of shells) {
-        const argv = linux ? attributed(pid, () => linuxProcessFields(handle(pid), 'cmdline')) : args.get(pid).split(' ');
+      /** @param {string[]} argv */
+      const named = (argv) => {
         if (!argv[0]) throw new Error();
+        return argv;
+      };
+      for (const pid of shells) {
+        const argv = linux ? attributed(pid, () => named(linuxProcessFields(handle(pid), 'cmdline'))) : named(args.get(pid).split(' '));
         if ((linux || argv.every((arg) => arg && !/\s|\\/u.test(arg)))
           && isIdleInteractiveShell(images.get(pid), argv, platform)) idle.add(pid);
       }
@@ -2910,14 +2915,19 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     const second = sample();
     verify();
     enterStage('sample comparison');
+    // A sandbox form that appears, vanishes or changes between the samples names its process and errno.
+    for (const [pid, code] of [...second.exceptions, ...first.exceptions]) {
+      if (first.exceptions.get(pid) !== second.exceptions.get(pid)) attributed(pid, () => { throw Object.assign(new Error(), { code }); });
+    }
     if (!isDeepStrictEqual(first, second)) throw new Error();
     const groupOf = (pid) => {
       const group = groups.find(({ terminal }) => terminal.pid === pid);
       if (!group) throw new Error();
       return group;
     };
-    // Each parent of `pid` up to and including its terminal is a live member of `group` working inside `folder`. Rows read
-    // one by one can race into a parent cycle, so the walk takes at most one step per member.
+    // Each parent of `pid` up to and including its terminal is a live member of `group` that works inside `folder` or is
+    // itself a sandbox form, which the terminal never is. Rows read one by one can race into a parent cycle, so the walk
+    // takes at most one step per member.
     /** @param {PosixScope['groups'][number]} group @param {string} pid @param {string} folder */
     const chained = (group, pid, folder) => {
       const members = judged(group);
@@ -2925,9 +2935,11 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
       for (let step = 0; row && step < members.length; step += 1) {
         const { ppid } = row;
         row = members.find((member) => member.pid === ppid);
-        const directory = row && second.directories.get(row.pid);
+        if (!row) return false;
+        if (second.exceptions.has(row.pid)) continue;
+        const directory = second.directories.get(row.pid);
         if (typeof directory !== 'string' || !beneath(directory, folder)) return false;
-        if (row?.pid === group.terminal.pid) return true;
+        if (row.pid === group.terminal.pid) return true;
       }
       return false;
     };
