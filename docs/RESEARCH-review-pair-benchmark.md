@@ -52,9 +52,9 @@ Every configuration is a commit of the same workflow repository. One top-level `
 
 ### Sealing
 
-`sealCase` builds a fresh repository in a temporary folder outside any checkout. It holds exactly two commits: the case's base tree and its head tree. Each tree is copied entry by entry, with modes kept, so no history, later fix or remote reaches the reviewer. A gitlink is refused.
+`sealCase` builds a fresh repository in a temporary folder outside any checkout, and returns that folder with its job worktree. The job worktree is a linked worktree on `job/<position>`, whose branch holds exactly two commits: the case's base tree and, on top of it, its head tree. Each tree is copied entry by entry, with modes kept, so no history, later fix or remote reaches the reviewer. A parentless integration root commit sits beside it. It holds the configuration's `scripts/`, `.agents/upstream`, `.codex/hooks.json` and `.codex/hooks/`, with the sealed head's own bytes at the hook files and `.codex/agents/`. The runner's hook runs from that root, and the job worktree is registered to it, so the production direct-exec preflight accepts the sealed case. A gitlink is refused.
 
-The configuration's bytes for `configurationPaths` then replace those paths in both trees, read from `configurationSource`. Author, date and messages are neutral. The branch name carries the case's position, never its historical number. The base is the repository's `origin/main` reference, and the repository has no remote, so `gh` resolves nothing.
+The configuration's bytes for `configurationPaths`, and for the three hook files (`.codex/hooks.json`, the handoff hook and the Codex hook adapter module), then replace those paths in both trees, read from `configurationSource`. Author, date and messages are neutral. The job branch name carries the case's position, never its historical number. The base is the repository's `origin/main` reference, and the repository has no remote, so `gh` resolves nothing.
 
 The sealed trees drop the Claude Code project settings file and its local companion, `.codex/config.toml` and `.mcp.json`, because a project's hooks run unprompted and hooks are not what the benchmark measures. Sealing refuses a case whose base-to-head diff touches a dropped path. A case whose diff touches a configuration path is mixed: at each touched path both sealed commits keep the case's own bytes (absence stays absence), and every untouched configuration path comes from the configuration. A candidate patch applies only to the configuration tree, so its edits to a path a mixed case touches do not reach that case. Sealing also refuses a case whose sealed tree, card or plan holds any leak marker or the corpus path.
 
@@ -65,15 +65,15 @@ The sealed trees drop the Claude Code project settings file and its local compan
 - The working directory is the sealed repository.
 - The card is the snapshot, the settled findings are `none`, and one fixed neutral plan stub serves every run.
 - The Herdr terminal and thread variables are removed, so each seat runs plainly.
-- The runner gets a private Codex home trusting only the sealed repository, because Codex loads project seats only in a repository it trusts by exact path; the owner's Codex configuration is never changed, and Codex keeps fresh session records and index in that home, so no benchmark thread reaches the owner's Codex history.
+- The runner gets a private Codex home. It trusts the integration root by exact path, because Codex loads project seats only in a repository it trusts that way, and within that root it trusts the handoff hook alone. Codex lists that hook under a key and hash, which the run adds to the private home only; a run refuses before the runner starts when the listing holds no such hook or the root's hook files differ from the configuration's. The owner's Codex configuration is never changed, and Codex keeps fresh session records and index in that home, so no benchmark thread reaches the owner's Codex history.
 
-`run` copies the attempt folder into the reserved folder. For a Claude seat it also copies the session transcript found by its session id. It then removes its temporary folders. Parallel invocations are supported: each makes its own temporary folders and writes only its own result folder. A candidate patch applies only inside a temporary copy, so the invoking checkout never changes.
+The runner gets `--writer claude`. `run` copies the attempt folder into the reserved folder, with the runner's standard output as `runner.log`. For a Claude seat it also copies the session transcript found by its session id. It then writes `run.json`, which records the schema, writer, configuration id, commit, patch path and its SHA-256, case, pass, integration root, start, exit and elapsed time, and the runner's exit status. It then removes its temporary folders. Parallel invocations are supported: each makes its own temporary folders and writes only its own result folder. A candidate patch applies only inside a temporary copy, so the invoking checkout never changes.
 
 ### Leak detection
 
-The sealed inputs hold no marker, so any occurrence in a seat's events, result or transcript of a leak marker, the corpus path, the source path or the source repository name marks the run `contaminated: <marker kind>`. A missing or unreadable transcript marks it `leak-check unavailable: <cause>`. Both kinds are excluded from the aggregates and named.
+The sealed inputs hold no marker, so any occurrence in a seat's events, result or transcript of a leak marker, the corpus path, the source path or the source repository name marks the run `contaminated: <marker kind>`. A seat's recorded output that names the integration root's `scripts/` marks it `contaminated: integration checkout read`. A missing or unreadable transcript marks it `leak-check unavailable: <cause>`. These kinds are excluded from the aggregates and named.
 
-A known limit: Codex child-thread transcripts outside the events file are not scanned. The configuration source is the public workflow repository, which holds no answer, so its path is not a marker.
+A known limit: Codex child-thread transcripts outside the events file are not scanned, and a read of the integration root's scripts by a relative path after a `cd` is not seen. The configuration source is the public workflow repository, which holds no answer, so its path is not a marker.
 
 ### Adjudication
 
@@ -102,9 +102,11 @@ Metrics are computed per configuration, with the tuning and holdout splits apart
 
 An aggregate with an unavailable input reports `unavailable: <cause>`, never zero. A corrupt result file makes that run's metric unavailable with its cause. A case whose every run is excluded makes its split's aggregates unavailable, naming the case, instead of shrinking the denominator. A case with at least one included run counts normally, and its excluded extra passes are named.
 
-A seat's findings are read as the reviewer charters' output contract writes them: the last fenced code block when the review holds one, otherwise the whole text with its trailing `review delivered in full` line removed, parsed as JSON; a review with no parseable JSON makes that seat's metrics unavailable.
+A seat is valid when its `outcome.json` records `valid: true`. Any other seat is invalid: every reading of it is `unavailable: <label> invalid: <cause>`, its findings are not read, and the attempt is counted under invalid attempts. A valid seat's findings are read from its `review.md` by the production parser, `parseReviewVerdict`, so the review must end with its completion line and hold one JSON review object; a refusal makes that seat's metrics unavailable with the parser's cause.
 
 Tokens and wall time are the cost metrics. They are reported and compared between configurations. They carry no threshold.
+
+Run metrics describe how the included runs ran, and carry no threshold. `writers` and `directions` read each run's `run.json`; a direction is the writer with each seat's runtime, and the primary's transport when it records one. `invalidAttempts` counts every invalid seat with its case, pass and cause. `unresolvedCases` names each case with no included run or with a run holding an invalid seat. `elapsedMs` sums the runs' wall time. A run without a readable `run.json` makes the writer, direction and elapsed metrics unavailable, naming it. The public summary prints these after the splits.
 
 ## Pre-declared target
 
@@ -124,15 +126,17 @@ Pair tokens and pair wall time are reported beside the outcome and compared betw
 
 The budget is staged, with about 36 pair reviews in all. Reaching 36 stops the work and asks the owner.
 
+Every configuration is labelled by its id, its commit and, for a candidate, its patch's SHA-256, as each run's `run.json` records. Pass 1 runs made before the job-worktree layout described under Sealing are superseded, and no result from them is recorded.
+
 - Stage 1 runs one configuration, the current `main`, over about 12 cases: 8 to 9 defect cases, 2 controls and 2 holdout cases. It runs one pass. The first case runs alone as a smoke run, and the rest run up to four at a time.
-- Stage 2 runs only if stage 1 misses a known tuning defect. It adds the configuration from before the instruction change that preceded the benchmark, and one candidate, over the same cases, one pass each.
+- Stage 2 adds the configuration from before the instruction change that preceded the benchmark, and one candidate, over the same cases, one pass each. It runs when stage 1 misses a known tuning defect, and may also run when stage 1 meets the target, to compare a prompt-trimming or other candidate.
 - If stage 1 misses no tuning defect, stage 2 does not run. The record then says that no earlier-configuration result exists and that no missed defect grounds a hypothesis.
 
 ## Coverage limits
 
 - One pass per case gives one sample of a nondeterministic review. A recall difference of one defect is not a finding.
 - The corpus holds only defects Greptile caught. It says nothing about defects both reviewers miss.
-- The sealed repositories carry no project hooks, so hook-dependent behaviour is outside the measurement.
+- The run trusts one project hook, the configuration's handoff hook, so hook-dependent behaviour beyond it is outside the measurement.
 - Historical plans were never committed, so every run uses one neutral plan stub.
 - A seat that reports no usage makes its tokens, and the pair's tokens, unavailable instead of lower.
 - The benchmark does not run in `npm run test:scripts` or in continuous integration, which hold only the benchmark's own tests.

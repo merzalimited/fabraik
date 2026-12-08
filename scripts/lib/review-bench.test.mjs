@@ -602,7 +602,7 @@ test('new behaviour: run drives the configuration runner in the sealed repositor
     assert.equal(flagValue(call.args, '--issue'), '2');
     assert.equal(call.card, 'Card for case-b.\n');
     assert.notEqual(call.plan.trim(), '');
-    // The cwd was the sealed repository, a case's own two-commit repository, outside the corpus.
+    // The cwd was a case's own sealed job worktree, outside the corpus.
     assert.equal(call.cwd.startsWith(scratch), true);
     assert.equal(call.cwd.startsWith(world.corpus), false);
     assert.equal(outcome.exitStatus, 0);
@@ -620,7 +620,7 @@ test('new behaviour: run drives the configuration runner in the sealed repositor
   });
 });
 
-test('new behaviour: run gives the runner a private Codex home trusting only the sealed repository, removed afterwards', async () => {
+test('new behaviour: run gives the runner a private Codex home trusting only the sealed integration root, removed afterwards', async () => {
   await withBenchScratch(async (scratch) => {
     const world = makeWorld(scratch, [{ id: 'case-a' }]);
     const realHome = join(scratch, 'real-codex-home');
