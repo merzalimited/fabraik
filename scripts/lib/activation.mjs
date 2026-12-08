@@ -23,7 +23,10 @@
 // recording and before this run reads its rows back at once after recording, is indistinguishable from this run's own
 // write; where that read-back fails, the window runs to the restore, but only for a row equal to the one this run
 // attempted to record. Either way its row is put back to the one read before recording. A process killed outright,
-// rather than signalled, leaves the activation folder and any backups in it for the customer.
+// rather than signalled, leaves the activation folder and any backups in it for the customer. Each target and
+// activation-folder path is checked for containment and identity just before it is used, but the check and the operation
+// are separate path-based calls, so a process that replaces a folder or file in the project between them can make the
+// run read, write or move through that change; an install assumes nothing else rearranges the project while it runs.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -119,8 +122,9 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
   });
   let folder;
   // Every live change, in the order made: a backup of a replaced or removed file, with the identity of the file moved
-  // aside, a published file, a created folder, whose identity is missing where it could not be read once made.
-  /** @type {({ kind: 'backup', path: string, backup: string, dev: bigint, ino: bigint } | { kind: 'published', path: string } | { kind: 'folder', path: string, dev?: bigint, ino?: bigint })[]} */
+  // aside, a published file, or a created folder; a backup's or folder's identity is missing where it could not be read
+  // once made.
+  /** @type {({ kind: 'backup', path: string, backup: string, dev?: bigint, ino?: bigint } | { kind: 'published', path: string } | { kind: 'folder', path: string, dev?: bigint, ino?: bigint })[]} */
   const done = [];
   const staged = new Map();
   let writtenRows;
@@ -191,8 +195,13 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
       mkdirSync(dirname(backup), { recursive: true });
       checkContained(root, path);
       renameSync(full, backup);
-      // checkUnchanged found the planned file at the path, so its identity is the backup's.
-      done.push({ kind: 'backup', path, backup, dev: prior.dev, ino: prior.ino });
+      /** @type {{ kind: 'backup', path: string, backup: string, dev?: bigint, ino?: bigint }} */
+      const change = { kind: 'backup', path, backup };
+      done.push(change);
+      // Read from the backup, not the preflight, since a file saved over the path before the rename is what moved.
+      checkContained(root, inActivation(folder, 'backup', path));
+      const { dev, ino } = lstatSync(backup, { bigint: true });
+      Object.assign(change, { dev, ino });
       checkUnchanged(path, backup, prior, action);
     };
     for (const { path, prior } of planned) {
@@ -408,7 +417,9 @@ function restore({ root, folder, done, planned, staged, indexEntries, priorRows,
       checkContained(root, inActivation(folder, 'backup', change.path));
       // Only the file this run moved aside is put back; another at the backup path, even with its bytes, is not.
       const stat = lstatSync(change.backup, { bigint: true, throwIfNoEntry: false });
-      if (stat?.isFile() && stat.dev === change.dev && stat.ino === change.ino) {
+      if (change.dev === undefined) {
+        kept.push(`${change.path} (its previous file was not put back: ${inFolder(change.backup)} could not be identified once moved aside, so it was left as it stands)`);
+      } else if (stat?.isFile() && stat.dev === change.dev && stat.ino === change.ino) {
         linkSync(change.backup, full);
         unlinkSync(change.backup);
       } else {
