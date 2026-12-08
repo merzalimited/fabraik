@@ -73,10 +73,10 @@ import { checkAgentSource, checkCodexAgentSource, checkSeatPolicy } from './chec
 import { isRecord, readSettingsHeader, refusal, RUNTIMES } from './runtimes.mjs';
 
 // claude before codex, and the setting names in the order seatsRecord writes them.
-export const SETTING_NAMES = {
-  claude: ['model', 'effort', 'maxTurns'],
-  codex: ['model', 'model_reasoning_effort'],
-};
+export const SETTING_NAMES = Object.freeze({
+  claude: Object.freeze(['model', 'effort', 'maxTurns']),
+  codex: Object.freeze(['model', 'model_reasoning_effort']),
+});
 const SEAT_PATHS = {
   claude: { pattern: /^\.claude\/agents\/([\w-]+)\.md$/, of: (seat) => `.claude/agents/${seat}.md` },
   codex: { pattern: /^\.codex\/agents\/([\w-]+)\.toml$/, of: (seat) => `.codex/agents/${seat}.toml` },

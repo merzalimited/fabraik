@@ -15,7 +15,7 @@ import { coordinatedHomeProjects } from './home-project.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { MAX_CAP } from './pre-approved-run.mjs';
-import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
+import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -25,15 +25,17 @@ const DEFAULT_CAP = 4;
 // The shared cap from the file at `path`: DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
 export function readCap(path) {
   let entry;
+  let regular;
   try {
     entry = lstatSync(path);
+    // A symlink to a regular file reads; a dangling one, a directory or any other entry does not.
+    regular = entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false })?.isFile() : entry.isFile();
   } catch (error) {
     const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
     if (code === 'ENOENT') return DEFAULT_CAP;
     throw new Error(`${path} cannot be read: ${code ?? message}`);
   }
-  // A symlink to a regular file reads; a dangling one, a directory or any other entry does not.
-  if (!(entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false })?.isFile() : entry.isFile())) throw new Error(`${path} is not a regular file (${kindOf(entry)})`);
+  if (!regular) throw new Error(`${path} is not a regular file (${kindOf(entry)})`);
   let text;
   try {
     text = readFileSync(path, 'utf8');
@@ -56,7 +58,7 @@ export const SETTINGS_SCHEMA = Object.freeze({
   waitLevels: WAIT_LEVELS,
   claudeFallbackModels: CLAUDE_FALLBACK_MODELS,
   seats: Object.freeze({
-    claude: Object.freeze({ models: CLAUDE_MODELS, settings: SETTING_NAMES.claude, turnCaps: Object.freeze(Object.fromEntries(TURN_LIMITS)) }),
+    claude: Object.freeze({ models: CLAUDE_MODELS, settings: SETTING_NAMES.claude, turnCaps: Object.freeze({ ...TURN_LIMITS }) }),
     codex: Object.freeze({ models: CODEX_MODELS, settings: SETTING_NAMES.codex }),
   }),
 });
@@ -116,7 +118,8 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
   const changed = Object.keys(named).filter((name) => named[name] !== shipped[name]).sort();
   const state = { runtime, seat, path, shipped, override: { ...named }, changed };
   if (runtime !== 'claude') return { state, shared: restored.data };
-  const cap = TURN_LIMITS.get(seat);
+  const cap = TURN_LIMITS[seat];
+  if (cap !== undefined && !Number.isInteger(shipped.maxTurns)) throw new Error(`${path} at fetched main ${oid}: maxTurns is missing, so its turn cap cannot be read`);
   return { state: { ...state, turnCap: cap === undefined ? null : Math.min(cap, shipped.maxTurns) }, shared: restored.data };
 }
 
@@ -161,7 +164,7 @@ function judge(key, from, to) {
  */
 export async function readSettingsState({
   root,
-  git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: gitEnvironment() }),
+  git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } }),
   configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
   home,
   now = Date.now,
@@ -193,6 +196,7 @@ export async function readSettingsState({
   const classify = (/** @type {Record<string, any>} */ proposal) => { // any because a proposal is untrusted input, checked below
     const { scope, key, value } = proposal;
     if (scope === 'machine') {
+      if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
       if (key === 'cap') {
         if (!Number.isInteger(value) || value < 1 || value > MAX_CAP) throw new Error(`cap must be a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(value)}`);
         return value === cap ? { outcome: 'unchanged' } : change(1);
@@ -203,27 +207,30 @@ export async function readSettingsState({
     if (scope !== 'project') throw new Error(`unknown settings scope ${JSON.stringify(scope)}`);
 
     const proposed = structuredClone(header.settings);
-    const set = (/** @type {Record<string, any>} */ target, /** @type {string} */ name) => { // any because the target is a parsed settings object
-      if (value === undefined) delete target[name];
-      else target[name] = value;
+    // Own properties only, so a name such as __proto__ is an ordinary key that reaches the readers, never a prototype write.
+    const own = (/** @type {Record<string, any>} */ target, /** @type {string} */ name) => { // any because the target is a parsed settings object
+      if (!Object.hasOwn(target, name)) Object.defineProperty(target, name, { value: {}, writable: true, enumerable: true, configurable: true });
+      return target[name];
     };
     const seatChange = key === 'seats';
-    if (seatChange) {
-      const { runtime, seat, setting } = proposal;
-      proposed.seats ??= {};
-      proposed.seats[runtime] ??= {};
-      proposed.seats[runtime][seat] ??= {};
-      set(proposed.seats[runtime][seat], setting);
-    } else {
-      set(proposed, key);
-    }
+    const { runtime, seat, setting } = proposal;
+    const stated = seatChange ? read.find((entry) => entry.state.runtime === runtime && entry.state.seat === seat) : undefined;
+    // A removal of an address the readers would refuse is judged as that address present, so they refuse it with their own cause.
+    const known = seatChange ? stated !== undefined && SETTING_NAMES[runtime].includes(setting) : SETTINGS_KEYS.includes(key);
+    const written = value === undefined && !known ? true : value;
+    const set = (/** @type {Record<string, any>} */ target, /** @type {string} */ name) => { // any because the target is a parsed settings object
+      if (written === undefined) delete target[name];
+      else Object.defineProperty(target, name, { value: written, writable: true, enumerable: true, configurable: true });
+    };
+    if (seatChange) set(own(own(own(proposed, 'seats'), runtime), seat), setting);
+    else set(proposed, key);
     const text = JSON.stringify(proposed);
     const { seats: proposedSeats } = settingsWithSeats(text, manifest);
     const after = readSettingsHeader(text, SETTINGS_PATH);
 
     if (seatChange) {
-      const { runtime, seat, setting } = proposal;
-      const { state, shared } = /** @type {NonNullable<typeof read[number]>} */ (read.find((entry) => entry.state.runtime === runtime && entry.state.seat === seat));
+      if (stated === undefined) throw new Error(`${JSON.stringify(seat)} is not a ${JSON.stringify(runtime)} seat of the manifest`);
+      const { state, shared } = stated;
       const values = proposedSeats.get(state.path) ?? {};
       const problems = overrideProblems(state.path, shared, substituteSeatSettings(state.path, shared, values).data);
       if (problems.length > 0) throw new Error(`${state.path}: ${problems.join('; ')}`);
@@ -235,9 +242,10 @@ export async function readSettingsState({
     return JSON.stringify(from) === JSON.stringify(to) ? { outcome: 'unchanged' } : judge(key, from, to);
   };
 
+  // The classifier compares against its own state, so a caller editing the snapshot changes no later answer.
   return {
     classify,
-    snapshot: {
+    snapshot: structuredClone({
       readAt: new Date(now()).toISOString(),
       machine: {
         cap: { value: cap, path: capPath },
@@ -251,6 +259,6 @@ export async function readSettingsState({
         settings: effectiveSettings(header),
         seats,
       },
-    },
+    }),
   };
 }
