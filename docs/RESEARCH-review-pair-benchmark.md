@@ -65,7 +65,7 @@ The sealed trees drop the Claude Code project settings file and its local compan
 - The working directory is the sealed repository.
 - The card is the snapshot, the settled findings are `none`, and one fixed neutral plan stub serves every run.
 - The Herdr terminal and thread variables are removed, so each seat runs plainly.
-- The runner gets a private Codex home trusting only the sealed repository, because Codex loads project seats only in a repository it trusts by exact path; the owner's Codex configuration is never changed.
+- The runner gets a private Codex home trusting only the sealed repository, because Codex loads project seats only in a repository it trusts by exact path; the owner's Codex configuration is never changed, and Codex keeps fresh session records and index in that home, so no benchmark thread reaches the owner's Codex history.
 
 `run` copies the attempt folder into the reserved folder. For a Claude seat it also copies the session transcript found by its session id. It then removes its temporary folders. Parallel invocations are supported: each makes its own temporary folders and writes only its own result folder. A candidate patch applies only inside a temporary copy, so the invoking checkout never changes.
 

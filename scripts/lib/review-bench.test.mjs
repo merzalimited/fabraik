@@ -553,6 +553,11 @@ test('new behaviour: run gives the runner a private Codex home trusting only the
     mkdirSync(realHome);
     writeFileSync(join(realHome, 'config.toml'), 'model = "x"\n');
     writeFileSync(join(realHome, 'auth.json'), '{"token":"t"}\n');
+    mkdirSync(join(realHome, 'sessions'));
+    writeFileSync(join(realHome, 'sessions', 'real.jsonl'), '{}\n');
+    mkdirSync(join(realHome, 'archived_sessions'));
+    writeFileSync(join(realHome, 'state_5.sqlite'), 'db');
+    writeFileSync(join(realHome, 'state_5.sqlite-wal'), 'wal');
     const savedHome = process.env.CODEX_HOME;
     process.env.CODEX_HOME = realHome;
     let seen;
@@ -566,6 +571,7 @@ test('new behaviour: run gives the runner a private Codex home trusting only the
           mode: statSync(join(home, 'config.toml')).mode & 0o777,
           authLink: lstatSync(join(home, 'auth.json')).isSymbolicLink(),
           authTarget: realpathSync(join(home, 'auth.json')),
+          kept: ['sessions', 'archived_sessions', 'state_5.sqlite', 'state_5.sqlite-wal'].filter((name) => existsSync(join(home, name))),
           cwd,
         };
       } });
@@ -579,6 +585,7 @@ test('new behaviour: run gives the runner a private Codex home trusting only the
     assert.equal(seen.mode, 0o600);
     assert.equal(seen.authLink, true);
     assert.equal(seen.authTarget, realpathSync(join(realHome, 'auth.json')));
+    assert.deepEqual(seen.kept, []);
     assert.equal(existsSync(seen.home), false);
     assert.equal(readFileSync(join(realHome, 'config.toml'), 'utf8'), 'model = "x"\n');
   });

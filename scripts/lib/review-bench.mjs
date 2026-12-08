@@ -482,12 +482,16 @@ function collect({ sealed, position, resultFolder, entry, corpus }) {
 
 // Codex loads a project's seats only in a repository its configuration trusts by exact path, and every sealed repository
 // is new. The runner gets a private Codex home: links to every real entry but config.toml, whose bytes are copied with the
-// sealed repository added as trusted, so the owner's own configuration is never changed.
+// sealed repository added as trusted, so the owner's own configuration is never changed. Session folders and SQLite
+// files stay private: the runner's native verification refuses a linked session folder and reads the run's own records,
+// and no benchmark thread or memory reaches the owner's Codex history.
+const isPrivateEntry = (name) => ['config.toml', 'sessions', 'archived_sessions'].includes(name) || name.endsWith('.sqlite') || name.includes('.sqlite-');
+
 function makeCodexHome(home, sealed) {
   const real = process.env.CODEX_HOME ?? join(homedir(), '.codex');
   mkdirSync(home);
   for (const name of existsSync(real) ? readdirSync(real) : []) {
-    if (name !== 'config.toml') symlinkSync(join(real, name), join(home, name));
+    if (!isPrivateEntry(name)) symlinkSync(join(real, name), join(home, name));
   }
   const file = join(real, 'config.toml');
   let config = existsSync(file) ? readFileSync(file, 'utf8') : '';
