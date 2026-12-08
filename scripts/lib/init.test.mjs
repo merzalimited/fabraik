@@ -4319,30 +4319,42 @@ test('init refuses a valid settings change made after the activation recheck, an
 // new behaviour: the oracle is the plan's moved-settings sentence, exit 1 and no call to GitHub.
 test('init refuses, before any board call and without throwing, a settings path that became a folder or whose folder became a link while the settings awaited confirmation', async (t) => {
   const creating = answersFor({ board: CREATING_BOARD });
-  for (const { what, plant } of [
-    { what: 'a folder at the settings path', plant: (/** @type {Fixture} */ fx) => mkdirSync(join(fx.target, SETTINGS), { recursive: true }) },
-    {
-      what: 'a link at the settings folder',
-      plant: (/** @type {Fixture} */ fx) => {
-        const elsewhere = join(fx.base, 'elsewhere');
-        mkdirSync(elsewhere);
-        folderLink(elsewhere, join(fx.target, '.agents'));
+  // Each plant runs on a fresh plan (no settings file) and on a held one, whose file the plant must move or remove first.
+  for (const held of [undefined, heldSettings()]) {
+    for (const { what, plant } of [
+      {
+        what: 'a folder at the settings path',
+        plant: (/** @type {Fixture} */ fx) => {
+          rmSync(join(fx.target, SETTINGS), { force: true });
+          mkdirSync(join(fx.target, SETTINGS), { recursive: true });
+        },
       },
-    },
-  ]) {
-    const fx = fixture(t);
-    let run;
-    let thrown;
-    try {
-      run = await confirming(fx, creating, creationReplies(BOARD.project), { ask: async () => { plant(fx); return 'yes'; } });
-    } catch (error) {
-      thrown = error;
+      {
+        what: 'a link at the settings folder',
+        plant: (/** @type {Fixture} */ fx) => {
+          const elsewhere = join(fx.base, 'elsewhere');
+          if (existsSync(join(fx.target, '.agents'))) fs.renameSync(join(fx.target, '.agents'), elsewhere);
+          else mkdirSync(elsewhere);
+          folderLink(elsewhere, join(fx.target, '.agents'));
+        },
+      },
+    ]) {
+      const name = held === undefined ? what : `${what}, with a held settings file`;
+      const fx = fixture(t);
+      if (held !== undefined) write(fx.target, SETTINGS, held);
+      let run;
+      let thrown;
+      try {
+        run = await confirming(fx, creating, creationReplies(BOARD.project), { ask: async () => { plant(fx); return 'yes'; } });
+      } catch (error) {
+        thrown = error;
+      }
+      assert.ifError(thrown);
+      assert.ok(run, name);
+      assert.equal(run.code, 1, `${name}: ${run.lines.join('\n')}`);
+      assert.equal(run.lines.at(-1), MOVED_SENTENCE, name);
+      assert.deepEqual(run.calls, [], `${name}: no board is created`);
     }
-    assert.ifError(thrown);
-    assert.ok(run, what);
-    assert.equal(run.code, 1, `${what}: ${run.lines.join('\n')}`);
-    assert.equal(run.lines.at(-1), MOVED_SENTENCE, what);
-    assert.deepEqual(run.calls, [], `${what}: no board is created`);
   }
 
   // A byte-distinct twin of the held file that decodes to the same text: an earlier duplicate key holds an invalid UTF-8
