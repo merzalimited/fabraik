@@ -62,7 +62,8 @@ Herdr's interface font throughout and sets only sizes and weights.
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `input`, `background` | Outline and background of an answer box |
 | `hover` | Background of an outlined or send control under the pointer |
-| `done` | The digest's marker bar; the bar and pill of an Awaiting your yes card; a Handled row's check |
+| `done` | The digest's marker bar |
+| `ansi2` | The bar and pill of an Awaiting your yes card; a Handled row's check |
 | `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and the base of its 15 percent fill |
 
 A chip's fill is its role with a 15 percent alpha appended, and its outline is the role itself. Chip text and card references are held to 4.5:1, so the role colour carries the kind through the outline and fill rather than the text. Herdr gives a mod no focus ring, so focus changes colour: a focused outlined control's outline turns `foreground`, and a focused main answer turns `accent` with `accent_foreground` text, since `solid` and `foreground` are the same colour in Herdr's reference themes. The tolerated literals are the spacing, the sizes, the window overlay's share of the window and the
@@ -81,7 +82,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 |---|---|
 | Header | 12 sides and 10 above and below; 8 between its parts; the hero at 16 semibold; 2 between Decisions and Floor |
 | List | On `canvas`; 10 at the sides, 12 above and below; 16 between sections; 8 between Needs you cards |
-| Needs you card | 10 radius; a 3 wide bar; body 12 by 10 with 6 between lines; head row 8 between parts; title 14 semibold at line height 1.32; meta line 12; anchors in monospace 11 |
+| Needs you card | 10 radius; a 3 wide bar; body 12 by 10 with 6 between lines; head row 8 between parts; title 14 semibold at line height 1.32; meta line 12; anchors in monospace 11; text 12.5 for every part that sets no size of its own (the solid answer keeps its 13) |
 | Pill | The 20 high chip with 5 between its 6 wide dot of 3 radius and its label |
 | Detail well | 6 radius; 10 by 8 padding; 4 between lines; text 12 |
 | Footer band | 12 by 10 padding; 6 between lines; answer buttons at least 28 high; the visible label at 11.5 |
@@ -124,11 +125,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 
   | Kind | Role |
   |---|---|
-  | Awaiting your yes | `done` |
+  | Awaiting your yes | `ansi2` |
   | Blocked, Run failed, Coordinator waiting | `blocked` |
   | Question, Plan | `ansi5` |
   | Permission | `working` |
   | Suggested | `accent` |
+
+  Herdr's `done` is blue in its themes, so green is `ansi2`, a theme role as `ansi5` is for purple.
 
   The Inbox draws Awaiting your yes, Permission, Plan, Question and Blocked; a handoff that was not delivered is
   Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text.
@@ -142,7 +145,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   is named "<choice> for <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a
   disabled or running tile is `dim`. The card's footer then holds only the visible label and the answer box.
 - A Handled section lists the asks the owner has answered, each as a flat row on `canvas` over a `border` bottom edge,
-  not a card. Its first line is a 14 check in `done`, the reference in monospace 11, the title in `muted` cut short,
+  not a card. Its first line is a 14 check in `ansi2`, the reference in monospace 11, the title in `muted` cut short,
   and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the title, are the
   receipt, any problem line, and the muted no-Undo reason. It has no Open control. A section heading is the name at 12.5
   semibold with its count in monospace 11 `muted` at the right, over a `border` bottom edge.

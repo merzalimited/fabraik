@@ -3301,8 +3301,7 @@ test('a Needs you card sets text size 12.5 that its outlined answers, answer box
     agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('t3', 'blocked', 3)],
     printed: () => ({ items: [permission, question], problems: [] }),
   });
-  const [box] = nodesOf(host.render(), 'input');
-  host.type(box, 'x'.repeat(501));
+  const [box] = nodesOf(needsCardAt(host.render(), 't2'), 'input');
   host.emit(box, 'submit');
   const tree = host.render();
   const permissionCard = needsCardAt(tree, 't1');
@@ -3310,7 +3309,7 @@ test('a Needs you card sets text size 12.5 that its outlined answers, answer box
   assert.equal(inheritedSize(permissionCard, buttonOf(permissionCard, permission.key, 'Allow once')), 13, 'the solid main answer keeps its 13');
   const questionCard = needsCardAt(tree, 't2');
   assert.equal(inheritedSize(questionCard, nodesOf(questionCard, 'input')[0]), 12.5, 'the answer box is 12.5');
-  assert.equal(sizeOf(questionCard, 'Send answer failed: the answer is 501 characters, over the 500 limit'), 12.5, 'the problem line is 12.5');
+  assert.equal(sizeOf(questionCard, 'Send answer failed: choose or type an answer for every question'), 12.5, 'the problem line is 12.5');
   const compact = needsCardAt(tree, 't3');
   assert.equal(inheritedSize(compact, nodeWithId(compact, 'fabraik-queue-go-t3')), 12.5, "a compact card's outlined Open is 12.5");
 });

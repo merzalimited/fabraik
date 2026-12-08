@@ -278,7 +278,7 @@ function askKind(ask) {
   if (ask === undefined) return { label: "Blocked", role: "blocked", anchors: [] };
   const anchors = [ask.kind === "permission" && ask.delivery !== "undelivered" ? ask.toolName : menuRecipient(ask), waitedText(ask)];
   if (ask.delivery === "undelivered") return { label: "Blocked", role: "blocked", anchors };
-  if (isDeliver(ask)) return { label: DELIVER_CHIP, role: "done", anchors };
+  if (isDeliver(ask)) return { label: DELIVER_CHIP, role: "ansi2", anchors };
   if (ask.kind === "permission") return { label: "Permission", role: "working", anchors };
   if (ask.kind === "plan") return { label: "Plan", role: "ansi5", anchors };
   return { label: "Question", role: "ansi5", anchors };
@@ -2073,7 +2073,7 @@ export default class Queue extends View {
     if (panel) {
       return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
         .child(h_flex().w_full().items_center().gap(6)
-          .child(svg(CHECK).size(14).flex_none().text_color(t.done))
+          .child(svg(CHECK).size(14).flex_none().text_color(t.ansi2))
           .child(div().flex_none().font_family(monoFace()).text_size(11).text_color(t.muted).child(cardRef(item)))
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(titleOf(item)))
           .when(undoable, (el) => el.child(undo())))
@@ -2868,7 +2868,7 @@ export default class Queue extends View {
       .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
       .child(open);
     const meta = h_flex().min_w(0).flex_wrap().text_size(12).text_color(t.muted).child(source).child(", ").child(agent.program.name);
-    const card = (ground) => h_flex().w_full().items_stretch().rounded(10).bg(ground).border_1().border_color(t.border).overflow_hidden()
+    const card = (ground) => h_flex().w_full().items_stretch().rounded(10).bg(ground).border_1().border_color(t.border).overflow_hidden().text_size(12.5)
       .child(div().flex_none().w(3).bg(t[role]));
     if (ask === undefined) {
       return card(t.surface).child(v_flex().flex_1().min_w(0).px(12).py(10).gap(6)
