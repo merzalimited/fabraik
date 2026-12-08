@@ -17,7 +17,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,16 +153,20 @@ function sourceRelease(source, env) {
 
 // An empty repository to install into, and a way to start the command against it with standard input closed. The
 // environment keeps the Git configuration of the machine and of its user out, drops the variables git sets for a hook,
-// which would point every git call of the command at the repository the suite runs in, and points the home folder at
-// a seeded one.
+// which would point every git call of the command at the repository the suite runs in, points the home folder at
+// a seeded one and the cache folder of every platform beneath the scratch folder, so no run reaches a machine cache.
 /** @typedef {{ body?: string, status?: number, headers?: Record<string, string> }} PublicReply */
 /** @param {{ source?: string, path?: string } & ({ legacy?: undefined, public?: undefined } | { legacy: Record<string, string>, public: Record<string, PublicReply> })} [options] */
 function scratch(t, options = {}) {
   const { source = SOURCE } = options;
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
   const target = join(base, 'target');
   const home = join(base, 'home');
+  t.after(() => {
+    // A Home's release cache is read-only, so it is made writable before it can be removed.
+    for (const cache of [join(base, 'cache'), join(home, 'Library', 'Caches')]) makeWritable(cache);
+    rmSync(base, { recursive: true, force: true });
+  });
   const releaseFile = join(base, 'release-replies.json');
   const publicFile = join(base, 'public-replies.json');
   for (const folder of ['.claude', '.codex']) mkdirSync(join(home, folder), { recursive: true });
@@ -172,7 +176,7 @@ function scratch(t, options = {}) {
   writeFileSync(globalConfig, '');
   const kept = gitEnvironment();
   const env = fakeGh.env(
-    { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config'), HOME: home, USERPROFILE: home, FAKE_BOARD, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, GIT_OPTIONAL_LOCKS: '0' },
+    { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config'), XDG_CACHE_HOME: join(base, 'cache'), LOCALAPPDATA: join(base, 'cache'), HOME: home, USERPROFILE: home, FAKE_BOARD, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, GIT_OPTIONAL_LOCKS: '0' },
     Object.keys(process.env).filter((name) => !(name in kept)),
   );
   if (options.path !== undefined) env[Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'] = options.path;
@@ -183,13 +187,17 @@ function scratch(t, options = {}) {
   writeFileSync(publicFile, JSON.stringify(options.public ?? (release?.manifest.canonical === PUBLIC ? publicReplies(release) : {})));
 
   let runCount = 0;
-  const run = (...args) => {
+  // `overrides` change the command's environment; a name given as undefined is left out of it.
+  /** @param {Record<string, string | undefined>} overrides @param {string[]} args */
+  const runWith = (overrides, ...args) => {
     const callsFile = join(base, `calls-${runCount++}.jsonl`);
     writeFileSync(callsFile, '');
-    const result = spawnSync(process.execPath, [releaseFetchPreload, join(source, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, FAKE_RELEASE_CALLS: callsFile } });
+    const childEnv = Object.fromEntries(Object.entries({ ...env, ...overrides, FAKE_RELEASE_CALLS: callsFile }).filter(([, value]) => value !== undefined));
+    const result = spawnSync(process.execPath, [releaseFetchPreload, join(source, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
     const transcript = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     return { ...result, transcript };
   };
+  const run = (...args) => runWith({}, ...args);
   const answersFile = (name, answers) => {
     const path = join(base, name);
     writeFileSync(path, JSON.stringify(answers));
@@ -207,7 +215,19 @@ function scratch(t, options = {}) {
   };
   const index = () => git('ls-files', '--stage', '-z');
   const receipt = () => JSON.parse(readFileSync(join(target, MANIFEST), 'utf8')).release;
-  return { base, target, home, env, run, answersFile, release, commit, index, receipt };
+  return { base, target, home, env, run, runWith, answersFile, release, git, commit, index, receipt };
+}
+
+// Give every folder and file beneath `root` its write bit back, following no link.
+function makeWritable(root) {
+  const stat = lstatSync(root, { throwIfNoEntry: false });
+  if (stat === undefined || stat.isSymbolicLink()) return;
+  if (!stat.isDirectory()) {
+    chmodSync(root, 0o644);
+    return;
+  }
+  chmodSync(root, 0o755);
+  for (const name of readdirSync(root)) makeWritable(join(root, name));
 }
 
 // Every folder, file and link beneath `root`, the `.git` folder included: each file as its mode and the fingerprint of
@@ -763,5 +783,222 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
     assert.deepEqual(result.transcript, refusal.calls, refusal.label);
     assert.deepEqual(held.receipt(), previous.receipt, refusal.label);
     assert.deepEqual(image(held), before, refusal.label);
+  }
+});
+
+// A Home: a hand-built public release of three files, one executable, and the paths and bytes `init --home` must
+// leave. The lock and the policy files are written out by hand from the plan's record, never rendered by the command.
+const HOME_TAG = 'v1.4.0';
+const HOME_COMMIT = '0123456789abcdef0123456789abcdef01234567';
+const LOCK = '.agents/fabraik-lock.json';
+const PROJECT_LIST = '.agents/home-projects.json';
+const SETTINGS = '.agents/factory-settings.json';
+const HOME_PATHS = [LOCK, SETTINGS, PROJECT_LIST].sort();
+const PROJECT_LIST_BYTES = '{"projects":[]}\n';
+const SETTINGS_BYTES = '{\n  "version": 1,\n  "seats": {}\n}\n';
+const HOME_FILES = [
+  { path: '.githooks/home-fixture', bytes: '#!/bin/sh\nexit 0\n', executable: true },
+  { path: 'docs/home-fixture.md', bytes: '# Home fixture\n' },
+  { path: 'scripts/lib/home-fixture.mjs', bytes: 'export const fixture = 1;\n' },
+];
+const HOME_CACHE_ENTRIES = ['.githooks/', '.githooks/home-fixture', 'docs/', 'docs/home-fixture.md', 'scripts/', 'scripts/lib/', 'scripts/lib/home-fixture.mjs'];
+
+function homeRelease(tag = HOME_TAG, id = 41, assetId = 410) {
+  const entries = HOME_FILES.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
+  const files = HOME_FILES.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') }));
+  return { ...releaseFixture({ canonical: PUBLIC, entries }, files, tag, id, assetId), commit: HOME_COMMIT };
+}
+
+// The lock a Home locked to `release` holds, byte for byte; `fields` replace or add values, each written as raw JSON.
+function lockBytes(release, fields = {}) {
+  const record = { version: '1', canonical: `"${PUBLIC}"`, tag: `"${release.tag}"`, commit: `"${release.commit}"`, id: String(release.receipt.id), assetId: String(release.receipt.assetId), digest: `"${release.receipt.digest}"`, ...fields };
+  return `{\n${Object.entries(record).map(([key, value]) => `  "${key}": ${value}`).join(',\n')}\n}\n`;
+}
+
+// A scratch target whose GitHub serves `release` on the public route, with a Git identity unless told otherwise.
+function homeScratch(t, release, { identity = true, legacy = attestReplies(release) } = {}) {
+  const fx = scratch(t, { legacy, public: publicReplies(release) });
+  if (identity) {
+    fx.git('config', 'user.name', 'Home Owner');
+    fx.git('config', 'user.email', 'owner@example.invalid');
+  }
+  return fx;
+}
+
+// Where the platform keeps the cache, as the scratch environment places it: under XDG_CACHE_HOME or LOCALAPPDATA, or
+// under the home folder on macOS.
+const cacheBase = (fx) => process.platform === 'darwin' ? join(fx.home, 'Library', 'Caches') : join(fx.base, 'cache');
+const cacheRoot = (fx) => join(cacheBase(fx), 'fabraik', 'releases');
+const cacheFolder = (fx, release) => join(cacheRoot(fx), release.receipt.digest.replace(':', '-'));
+const headOf = (target, env) => spawnSync('git', ['-C', target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env }).stdout;
+const trackedPaths = (fx) => fx.git('ls-tree', '-r', '--name-only', 'HEAD').split('\n').filter(Boolean);
+// The target with its git folder, its HEAD, and the whole cache base.
+const homeImage = (fx) => ({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env), cache: existsSync(cacheBase(fx)) ? treeDigest(cacheBase(fx)) : 'absent' });
+
+// The cache folder of `release` holds exactly its files with their bytes, none writable; on POSIX every folder, the top
+// included, and the executable file are 0o555.
+function assertCache(fx, release) {
+  const folder = cacheFolder(fx, release);
+  assert.deepEqual(Object.keys(treeDigest(folder)).sort(), HOME_CACHE_ENTRIES);
+  for (const { path, bytes, executable } of HOME_FILES) {
+    const file = join(folder, path);
+    assert.ok(readFileSync(file).equals(Buffer.from(bytes)), `${path} bytes`);
+    const mode = lstatSync(file).mode & 0o777;
+    assert.equal(mode & 0o222, 0, `${path} is writable (${mode.toString(8)})`);
+    if (process.platform !== 'win32' && executable) assert.equal(mode, 0o555, path);
+  }
+  if (process.platform !== 'win32') {
+    for (const entry of ['', ...HOME_CACHE_ENTRIES.filter((path) => path.endsWith('/'))]) {
+      assert.equal((lstatSync(join(folder, entry)).mode & 0o777).toString(8), '555', `folder ${entry || 'top'}`);
+    }
+  }
+}
+
+test('fabraik init --home TAG commits only the lock and the two policy files and builds a read-only cache under the asset digest', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'unrelated.txt'), 'staged before the run\n');
+  fx.git('add', '--', 'unrelated.txt');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  assert.equal(fx.git('diff', '--cached', '--name-only').trim(), 'unrelated.txt', 'the staged file stays staged and out of the commit');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockBytes(release));
+  for (const { path } of HOME_FILES) assert.equal(existsSync(join(fx.target, path)), false, `${path} was written into the Home`);
+  assert.deepEqual(readdirSync(cacheRoot(fx)), [release.receipt.digest.replace(':', '-')]);
+  assertCache(fx, release);
+});
+
+test('fabraik init --home TAG reruns: nothing to do exits 3, a missing cache is rebuilt, and files left by an interrupted run are adopted and committed', async (t) => {
+  const release = homeRelease();
+  await t.test('all in place, then the cache folder removed', (st) => {
+    const fx = homeScratch(st, release);
+    const first = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(first.status, 0, report(first));
+    const before = homeImage(fx);
+    const again = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(again.status, 3, report(again));
+    assert.deepEqual(homeImage(fx), before);
+
+    makeWritable(cacheFolder(fx, release));
+    rmSync(cacheFolder(fx, release), { recursive: true });
+    const rebuilt = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(rebuilt.status, 0, report(rebuilt));
+    assertCache(fx, release);
+  });
+
+  await t.test('the three files left untracked by an interrupted run', (st) => {
+    const fx = homeScratch(st, release);
+    const left = { [LOCK]: lockBytes(release), [PROJECT_LIST]: PROJECT_LIST_BYTES, [SETTINGS]: SETTINGS_BYTES };
+    mkdirSync(join(fx.target, '.agents'));
+    for (const [path, bytes] of Object.entries(left)) writeFileSync(join(fx.target, path), bytes);
+    const adopted = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(adopted.status, 0, report(adopted));
+    assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+    for (const [path, bytes] of Object.entries(left)) assert.equal(readFileSync(join(fx.target, path), 'utf8'), bytes, path);
+  });
+});
+
+test('fabraik init --home TAG refuses and writes nothing', async (t) => {
+  const release = homeRelease();
+  const writeHomeFile = (fx, path, bytes) => {
+    mkdirSync(dirname(join(fx.target, path)), { recursive: true });
+    writeFileSync(join(fx.target, path), bytes);
+  };
+  const linkOutside = (fx, name, link) => {
+    const outside = join(fx.base, name);
+    mkdirSync(outside);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+    return { check: () => assert.deepEqual(readdirSync(outside), [], `${name} stays empty`) };
+  };
+  // Each case prepares a fresh Home and may name what the refusal must say; `prepare` may return another target, extra
+  // environment, and a check of its own.
+  const cases = [
+    { what: 'manifest present', prepare: (fx) => writeHomeFile(fx, MANIFEST, '{}\n') },
+    { what: 'lock for another tag', prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(homeRelease('v1.3.0', 40, 400))) },
+    { what: 'lock with an unknown key', prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { x: '1' })) },
+    { what: 'lock with id 0', says: /lock id/, prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { id: '0' })) },
+    { what: 'lock for the same tag with another valid digest', says: /lock digest differs from the canonical release/, prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { digest: `"sha256:${'1'.repeat(64)}"` })) },
+    { what: 'invalid project list', prepare: (fx) => writeHomeFile(fx, PROJECT_LIST, 'not a project list\n') },
+    { what: 'invalid settings', prepare: (fx) => writeHomeFile(fx, SETTINGS, '{"version":2}\n') },
+    { what: 'failed attestation', legacy: { [verifyAssetLine(release)]: hash(release.bytes) } },
+    {
+      what: 'no Git identity', identity: false,
+      prepare: (fx) => {
+        fx.git('config', 'user.useConfigOnly', 'true');
+        return { env: { GIT_AUTHOR_NAME: undefined, GIT_AUTHOR_EMAIL: undefined, GIT_COMMITTER_NAME: undefined, GIT_COMMITTER_EMAIL: undefined, EMAIL: undefined } };
+      },
+    },
+    {
+      // The target is a plain folder: only the inherited variables would make it the work tree of the scratch repository.
+      what: 'an inherited GIT_DIR pointing to another repository',
+      prepare: (fx) => {
+        const plain = join(fx.base, 'plain');
+        mkdirSync(plain);
+        return { target: plain, env: { GIT_DIR: join(fx.target, '.git'), GIT_WORK_TREE: plain }, check: () => assert.deepEqual(readdirSync(plain), [], 'the plain folder stays empty') };
+      },
+    },
+    { what: '.agents linked to an outside folder', prepare: (fx) => linkOutside(fx, 'outside-agents', join(fx.target, '.agents')) },
+    { what: 'fabraik/releases linked to an outside folder', prepare: (fx) => linkOutside(fx, 'outside-releases', cacheRoot(fx)) },
+    {
+      what: 'an existing corrupt cache folder',
+      prepare: (fx) => {
+        for (const { path, bytes } of HOME_FILES) {
+          const file = join(cacheFolder(fx, release), path);
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, path.endsWith('.md') ? `${bytes}edited\n` : bytes);
+        }
+      },
+    },
+  ];
+  for (const { what, says, identity = true, legacy, prepare = () => undefined } of cases) {
+    await t.test(what, (st) => {
+      const fx = homeScratch(st, release, { identity, ...(legacy === undefined ? {} : { legacy }) });
+      const { target = fx.target, env = {}, check = () => {} } = prepare(fx) ?? {};
+      const before = homeImage(fx);
+      const refused = fx.runWith(env, 'init', '--home', release.tag, '--target', target);
+      assert.equal(refused.status, 1, report(refused));
+      if (says) assert.match(refused.stdout, says, report(refused));
+      assert.deepEqual(homeImage(fx), before);
+      check();
+    });
+  }
+});
+
+test('fabraik init --home TAG refuses when the cache cannot be published and leaves no staging folder', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const held = cacheFolder(fx, release);
+  const holder = 'a regular file holds the final name\n';
+  mkdirSync(cacheRoot(fx), { recursive: true });
+  writeFileSync(held, holder);
+  const before = { tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) };
+
+  const refused = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(refused.status, 1, report(refused));
+  assert.deepEqual(readdirSync(cacheRoot(fx)).filter((name) => name.startsWith('.staging-')), []);
+  assert.ok(lstatSync(held).isFile());
+  assert.equal(readFileSync(held, 'utf8'), holder);
+  assert.deepEqual({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) }, before);
+});
+
+test('fabraik init --home exits 2 with an answers file, a --from tag or a malformed tag', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const before = homeImage(fx);
+  const cases = [
+    { what: 'an answers file', args: ['--home', release.tag, '--answers', fx.answersFile('answers.json', ANSWERS)] },
+    { what: 'a --from tag', args: ['--home', release.tag, '--from', 'v1.3.0'] },
+    { what: 'a malformed tag', args: ['--home', 'not-a-tag'] },
+  ];
+  for (const { what, args } of cases) {
+    const refused = fx.run('init', ...args, '--target', fx.target);
+    assert.equal(refused.status, 2, `${what}: ${report(refused)}`);
+    assert.deepEqual(refused.transcript, [], what);
+    assert.deepEqual(homeImage(fx), before, what);
+    assert.match(refused.stderr, /\| init --home <tag> \[--target <dir>\] \|/, `${what}: ${report(refused)}`);
   }
 });
