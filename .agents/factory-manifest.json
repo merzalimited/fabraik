@@ -159,7 +159,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "2a4872ae157b7627272dc63ab67e3aca003645f65a338ebd0a1305e486534933"
+      "sha256": "0891696d2bd10094d61b32280595f557a2837b64372736f948291c5636b7b74d"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -167,7 +167,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/references/windows.md",
-      "sha256": "90360c581f7d3089ff959d483b3681de7580110565401b06e721e1d1f04d6012"
+      "sha256": "2c816d4ac09eaa5099b19d0097e0ed8e645f9afee191e546cceba9e8a5a19f5e"
     },
     {
       "path": ".agents/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -259,7 +259,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "fa254544b6a35543152f23d392ed005635c0665c07e166835a2db30e809c41a4"
+      "sha256": "f1ba159a37dba6eb1144177663557939c83d8554d61e7a6da6bd394902688dfe"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -787,7 +787,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "2a4872ae157b7627272dc63ab67e3aca003645f65a338ebd0a1305e486534933"
+      "sha256": "0891696d2bd10094d61b32280595f557a2837b64372736f948291c5636b7b74d"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -795,7 +795,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/references/windows.md",
-      "sha256": "90360c581f7d3089ff959d483b3681de7580110565401b06e721e1d1f04d6012"
+      "sha256": "2c816d4ac09eaa5099b19d0097e0ed8e645f9afee191e546cceba9e8a5a19f5e"
     },
     {
       "path": ".claude/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -887,7 +887,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "fa254544b6a35543152f23d392ed005635c0665c07e166835a2db30e809c41a4"
+      "sha256": "f1ba159a37dba6eb1144177663557939c83d8554d61e7a6da6bd394902688dfe"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",

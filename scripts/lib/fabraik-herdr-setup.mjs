@@ -1,25 +1,27 @@
 // The Herdr machine check and setup. The check reports whether this machine runs a Herdr core, lists the repository in
 // the queue panel, has the project's coordinator open in its Herdr space, and
-// has the notifications the scheduler accepts, and on Windows whether its per-user Run value reopens the coordinator at
-// logon; it only reads. Setup adds the repository to the panel and opens the project's coordinator through
-// scripts/coordinator.mjs; on Linux it writes, enables and starts no service, and on Windows it then writes that Run
-// value. It refuses before any change, and where the coordinator does not open it undoes its panel change and a first
-// install's layout switch.
+// has the notifications the scheduler accepts, on Windows whether its per-user Run value reopens the coordinator at
+// logon and, in a Home, no coordinated project keeps its own, and in a Home on Linux whether its one login unit is in
+// place and no coordinated project keeps its own; it only reads. Setup adds the repository to the panel and opens the project's coordinator through scripts/coordinator.mjs;
+// on Linux it writes, enables and starts no service outside a Home, where it writes and enables the Home's one unit and
+// disables the unit of each coordinated project, and on Windows it then writes that Run value and in a Home deletes the
+// Run value of each coordinated project. It refuses before any change, and where the coordinator does not open it undoes its panel change and a first install's layout switch.
 // Undo leaves Agents files in place if their ownership cannot be proved.
 // Every machine read and change goes through `machine` (`run`, `start` and `sleep`), so a test scripts
 // the machine.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { COORDINATOR_TAB, coordinatorTerminals, listSpaces } from './coordinator.mjs';
-import { MANIFEST_PATH, gitEnvironment, readManifest } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, longRealpath, readManifest } from './factory-sync.mjs';
 import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories } from './fabraik-herdr.mjs';
 import { quote, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
+import { coordinatedHomeProjects, homeRepositories, projectsFromListBytes } from './home-project.mjs';
 import { sameDirectory } from './init.mjs';
 import { readCoordinator } from './merge-evidence.mjs';
 import { checkContained, kindOf } from './runtimes.mjs';
@@ -43,6 +45,9 @@ const HERDR_POLL = 2000;
 // The Windows wait for the coordinator a command opened to run, in setup and at logon: the tab's PowerShell wrapper starts node a moment after the tab opens.
 const COORDINATOR_WAIT = 30_000;
 const COORDINATOR_POLL = 2000;
+// The one login unit a Home on Linux gets, whose first line marks it as setup's.
+const HOME_UNIT = 'home-coordinator.service';
+const HOME_UNIT_MARKER = '# Written by fabraik herdr-setup; rerun herdr-setup to change it.';
 
 const messageOf = (error) => /** @type {Error} */ (error).message;
 // The staged file a failed panel record write could not remove, as fabraik-herdr.mjs names it.
@@ -126,18 +131,45 @@ const done = (step, text = 'done') => ({ step, line: `${step}: ${text}`, state: 
 const notDone = (step, cause, fix) => ({ step, line: `${step}: not done (${cause}); ${fix}`, state: 'not done', cause, fix });
 const unavailable = (step, cause, fix) => ({ step, line: `${step}: unavailable (${cause}); ${fix}`, state: 'unavailable', cause, fix });
 
-// Whether a folder on `env.PATH` holds an executable regular file named herdr-core. It runs nothing: an hc command can
-// start a core from the caller's environment.
-function herdrCoreInstalled(env) {
-  return (env.PATH ?? '').split(delimiter).filter(Boolean).some((folder) => {
+// The absolute path of the first executable regular file named `name` in a folder on `env.PATH`, null where none holds
+// one. It runs nothing: an hc command can start a core from the caller's environment.
+function onPath(env, name) {
+  for (const folder of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
     try {
-      const file = join(folder, 'herdr-core');
+      const file = resolve(folder, name);
       accessSync(file, constants.X_OK);
-      return statSync(file).isFile();
+      if (statSync(file).isFile()) return file;
     } catch {
-      return false;
+      // Try the next folder.
     }
-  });
+  }
+  return null;
+}
+const herdrCoreInstalled = (env) => onPath(env, 'herdr-core') !== null;
+
+// The Home unit setup writes: it waits for `herdr-app ls`, then opens the Home Coordinator in the Herdr space `spaceId`.
+const homeUnitText = ({ herdrApp, node, spaceId, root, login }) => [
+  HOME_UNIT_MARKER,
+  '[Unit]',
+  'Description=Fabraik Home coordinator',
+  'PartOf=graphical-session.target',
+  '',
+  '[Service]',
+  'Type=exec',
+  String.raw`ExecStart=/bin/sh -c 'if [ ! -f "$$1" ] || [ ! -x "$$1" ]; then printf "Cannot execute Herdr app: %%s\\n" "$$1" >&2; exit 1; fi; until "$$1" ls >/dev/null 2>&1; do sleep 2; done; exec "$$@"' wait-for-herdr "${herdrApp}" do tab.new --space "${spaceId}" --name "Coordinator start" --folder "${root}" --argv '["${node}","scripts/coordinator.mjs","open","--login","${login}"]' --focus false`,
+  '',
+  '[Install]',
+  'WantedBy=graphical-session.target',
+  '',
+].join('\n');
+
+// The unit a coordinated project's own startup was saved as: its folder name lowercased, any character outside a unit name's plain set as `-`.
+const projectUnitName = (path) => `${basename(path).toLowerCase().replace(/[^a-z0-9_.-]/g, '-')}-coordinator.service`;
+
+// Where the user manager keeps the Home unit and the links that enable a unit for the graphical session.
+function unitFiles(config) {
+  const folder = join(config, 'systemd', 'user');
+  return { folder, file: join(folder, HOME_UNIT), wants: join(folder, 'graphical-session.target.wants') };
 }
 
 function coreStep(machine, env, account, command) {
@@ -196,6 +228,16 @@ function shownLayout(machine, env) {
   }
 }
 
+// The Herdr spaces whose folder is `root` on this machine.
+const localSpaces = (spaces, root) => spaces.filter(({ folder, machine: host }) => folder === root && host === null);
+
+// Why `here`, the local spaces of `root`, are not exactly one, with the fix; null where there is one.
+function spaceCount(here, root) {
+  if (here.length > 1) return { cause: `Herdr spaces ${here.map(({ id }) => id).join(', ')} all have folder ${root}`, fix: 'close all but one, then rerun herdr-check' };
+  if (here.length === 0) return { cause: `no Herdr space has folder ${root}`, fix: FIX_SETUP };
+  return null;
+}
+
 // The coordinator as the open command judges it: a Coordinator tab in the one local space whose folder is the root.
 async function coordinatorStep({ root, machine, env }) {
   if (machine.platform === 'win32') return windowsCoordinatorStep({ root, machine, env });
@@ -205,9 +247,9 @@ async function coordinatorStep({ root, machine, env }) {
   } catch (error) {
     return unavailable('coordinator', messageOf(error), 'check that herdr-app answers in this login, then rerun herdr-check');
   }
-  const here = spaces.filter(({ folder, machine: host }) => folder === root && host === null);
-  if (here.length > 1) return notDone('coordinator', `Herdr spaces ${here.map(({ id }) => id).join(', ')} all have folder ${root}`, 'close all but one, then rerun herdr-check');
-  if (here.length === 0) return notDone('coordinator', `no Herdr space has folder ${root}`, FIX_SETUP);
+  const here = localSpaces(spaces, root);
+  const bad = spaceCount(here, root);
+  if (bad) return notDone('coordinator', bad.cause, bad.fix);
   if (!here[0].tabs.some(({ name }) => name === COORDINATOR_TAB)) return notDone('coordinator', `space ${here[0].id} has no ${COORDINATOR_TAB} tab`, FIX_SETUP);
   return done('coordinator');
 }
@@ -340,9 +382,27 @@ function runValueData(machine, env, name) {
   return line === undefined ? null : line.slice(prefix.length);
 }
 
-// Whether the per-user Run value reopens the coordinator, read with reg.exe and compared, never run.
+// The names of the Run values still present for the coordinated projects of the Home at `home` whose folder exists on
+// this machine, the Home's own value left out.
+function coordinatedRunValues(projects, home, machine, env) {
+  const own = runValueName(home);
+  return projects
+    .filter(({ root }) => existsSync(root))
+    .map(({ root }) => runValueName(longRealpath(root, machine.platform)))
+    .filter((name) => name !== own && runValueData(machine, env, name) !== null);
+}
+
+// Whether the per-user Run value reopens the coordinator, read with reg.exe and compared, never run; in a Home also
+// whether no coordinated project keeps its own.
 function restartStep({ root, machine, env }) {
   const name = runValueName(root);
+  /** @type {{ name: string, root: string }[] | null} */
+  let projects = null;
+  try {
+    if (homeRepositories(root) !== null) projects = coordinatedHomeProjects(root);
+  } catch (error) {
+    return unavailable('restart', messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-check');
+  }
   try {
     const read = machine.run('gh', ['api', 'user', '--jq', '.login'], { env });
     const login = read.stdout?.trim() ?? '';
@@ -350,13 +410,67 @@ function restartStep({ root, machine, env }) {
     const expected = restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login });
     const data = runValueData(machine, env, name);
     if (data === null) return notDone('restart', `no Run value ${name}`, FIX_SETUP);
-    return data === expected ? done('restart') : notDone('restart', `the Run value ${name} runs ${data}, not ${expected}`, FIX_SETUP);
+    if (data !== expected) return notDone('restart', `the Run value ${name} runs ${data}, not ${expected}`, FIX_SETUP);
+    const remaining = projects ? coordinatedRunValues(projects, root, machine, env) : [];
+    return remaining.length === 0 ? done('restart') : notDone('restart', `coordinated projects keep their own Run values ${remaining.join(', ')}`, FIX_SETUP);
   } catch (error) {
     return unavailable('restart', messageOf(error), FIX_REG);
   }
 }
 
-// The check's step reports for the repository at `root`: four, and on Windows five.
+// The id of the one local Herdr space whose folder is `root`, as the unit's `--space` takes it; throws naming why not.
+async function homeSpaceId({ root, machine, env }) {
+  const here = localSpaces(await listSpaces(herdrTool(machine, env, 'herdr-app')), root);
+  const bad = spaceCount(here, root);
+  if (bad) throw new Error(bad.cause);
+  return plainSpaceId(here[0]);
+}
+
+function plainSpaceId({ id }) {
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Herdr space id ${quote(id)} is not a plain id`);
+  return id;
+}
+
+// Whether the Home's one login unit is in place and enabled and no coordinated project keeps its own enabled, read and
+// never run; null outside a Home.
+async function startupStep({ root, env, machine, manager, managerFailure }) {
+  let projects;
+  try {
+    if (homeRepositories(root) === null) return null;
+    projects = coordinatedHomeProjects(root);
+  } catch (error) {
+    return unavailable('startup', messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-check');
+  }
+  if (managerFailure) return unavailable('startup', managerFailure, FIX_MANAGER);
+  try {
+    const herdrApp = onPath(env, 'herdr-app');
+    if (herdrApp === null) return unavailable('startup', 'no herdr-app on PATH', 'check that herdr-app is on PATH in this login, then rerun herdr-check');
+    const read = machine.run('gh', ['api', 'user', '--jq', '.login'], { env });
+    const login = read.stdout?.trim() ?? '';
+    if (read.status !== 0 || !isGitHubLogin(login)) return unavailable('startup', 'gh gave no GitHub login', 'run gh auth login, then rerun herdr-check');
+    let folders;
+    try {
+      folders = unitFiles(configHome(manager, machine.account));
+    } catch (error) {
+      return unavailable('startup', messageOf(error), FIX_MANAGER);
+    }
+    const { file, wants } = folders;
+    const here = localSpaces(await listSpaces(herdrTool(machine, env, 'herdr-app')), root);
+    const bad = spaceCount(here, root);
+    if (bad) return notDone('startup', bad.cause, bad.fix);
+    const expected = homeUnitText({ herdrApp, node: process.execPath, spaceId: plainSpaceId(here[0]), root, login });
+    if (!present(file)) return notDone('startup', `no unit at ${quote(file)}`, FIX_SETUP);
+    if (readFileSync(file, 'utf8') !== expected) return notDone('startup', `${quote(file)} differs from the unit herdr-setup writes`, FIX_SETUP);
+    if (!present(join(wants, HOME_UNIT))) return notDone('startup', `${HOME_UNIT} is not enabled`, FIX_SETUP);
+    const own = projects.find((project) => projectUnitName(project.root) !== HOME_UNIT && present(join(wants, projectUnitName(project.root))));
+    if (own) return notDone('startup', `${projectUnitName(own.root)} of project ${own.name} is still enabled`, FIX_SETUP);
+    return done('startup');
+  } catch (error) {
+    return unavailable('startup', messageOf(error), 'check that herdr-app and gh answer in this login, then rerun herdr-check');
+  }
+}
+
+// The check's step reports for the repository at `root`: four, on Windows five, and in a Home on Linux five.
 async function machineSteps({ root, env, machine }) {
   const { account } = machine;
   if (machine.platform === 'win32') {
@@ -376,11 +490,13 @@ async function machineSteps({ root, env, machine }) {
   } catch (error) {
     managerFailure = messageOf(error);
   }
+  const startup = await startupStep({ root, env, machine, manager, managerFailure });
   return [
     coreStep(machine, runEnvironment, account, 'herdr-check'),
     panelStep(root, herdrHome(env, account)),
     await coordinatorStep({ root, machine, env }),
     notificationsStep(manager, managerFailure, account),
+    ...(startup ? [startup] : []),
   ];
 }
 
@@ -429,6 +545,16 @@ function preflight({ root, env, machine }) {
   const login = read.stdout?.trim() ?? '';
   if (read.status !== 0 || !isGitHubLogin(login)) throw refusal('gh gave no GitHub login', 'run gh auth login, then rerun herdr-setup');
   const restart = windows ? restartValue({ root, env, machine, login }) : null;
+  const projects = homeProjects(root);
+  const startup = windows || projects === null ? null : homeStartup({ projects, root, env, machine, runEnvironment });
+  let retiring = [];
+  if (windows && projects !== null) {
+    try {
+      retiring = coordinatedRunValues(projects, root, machine, env);
+    } catch (error) {
+      throw refusal(`reg.exe at ${regExe(env)} did not answer: ${messageOf(error)}`, FIX_RETRY);
+    }
+  }
 
   const home = herdrHome(env, account);
   const { panel, record } = panelPaths(home);
@@ -451,7 +577,75 @@ function preflight({ root, env, machine }) {
       throw refusal(`no queue panel and no release record to install it from (${messageOf(error)})`, fix);
     }
   }
-  return { home, panelChange, login, restart };
+  return { home, panelChange, login, restart, startup, retiring };
+}
+
+// The coordinated projects of the Home at `root`, null outside a Home; throws a refusal where the list is invalid.
+function homeProjects(root) {
+  try {
+    return homeRepositories(root) === null ? null : coordinatedHomeProjects(root);
+  } catch (error) {
+    throw refusal(messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-setup');
+  }
+}
+
+// What setup changes for a Home on Linux; throws a refusal before any change where the herdr-app or the manager is
+// unusable, a path would need escaping in the unit, or a unit setup did not write holds the name.
+function homeStartup({ projects, root, env, machine, runEnvironment }) {
+  const herdrApp = onPath(env, 'herdr-app');
+  if (herdrApp === null) throw refusal('no herdr-app on PATH', 'install Herdr as step 1 of the herdr-setup skill says, then rerun herdr-setup');
+  for (const path of [root, process.execPath, herdrApp]) {
+    if (/["'\\$%]|\p{Cc}/u.test(path)) throw refusal(`${quote(path)} holds a character the Home unit cannot carry`, 'move it to a path without quotes, backslashes, $, % or control characters, then rerun herdr-setup');
+  }
+  let files;
+  try {
+    files = unitFiles(configHome(managerEnvironment(machine, runEnvironment), machine.account));
+  } catch (error) {
+    throw refusal(`the user manager's configuration folder is unknown: ${messageOf(error)}`, FIX_MANAGER.replace('herdr-check', 'herdr-setup'));
+  }
+  if (present(files.file) && readFileSync(files.file, 'utf8').split('\n')[0] !== HOME_UNIT_MARKER) {
+    throw refusal(`${quote(files.file)} was not written by herdr-setup`, 'move it aside, then rerun herdr-setup');
+  }
+  const listed = projectsFromListBytes(readFileSync(join(root, '.agents', 'home-projects.json'), 'utf8'), (cause) => new Error(cause));
+  for (const { root: path } of projects) {
+    const other = listed.find((entry) => entry.path !== path && projectUnitName(entry.path) === projectUnitName(path));
+    if (other) throw refusal(`${path} and ${other.path} share the unit name ${projectUnitName(path)}`, 'rename one clone folder, then rerun herdr-setup');
+  }
+  return { projects, herdrApp, files, runEnvironment };
+}
+
+// Writes the Home unit where its bytes differ, enables it, and disables each coordinated project's own unit that is
+// enabled; whether it changed anything. Throws naming the step that failed.
+async function installStartup({ root, env, machine, login, startup }) {
+  const { projects, herdrApp, files, runEnvironment } = startup;
+  const systemctl = (...args) => {
+    const run = machine.run('systemctl', ['--user', ...args], { env: runEnvironment });
+    if (run.status !== 0) throw new Error(`systemctl --user ${args.join(' ')} failed: ${run.stderr?.trim() || run.error?.message || `exit ${run.status}`}`);
+  };
+  let spaceId;
+  try {
+    spaceId = await homeSpaceId({ root, machine, env });
+  } catch (error) {
+    throw new Error(`reading the Home's Herdr space failed: ${messageOf(error)}`);
+  }
+  const text = homeUnitText({ herdrApp, node: process.execPath, spaceId, root, login });
+  const differs = !present(files.file) || readFileSync(files.file, 'utf8') !== text;
+  if (differs) {
+    try {
+      mkdirSync(files.folder, { recursive: true });
+      writeFileSync(files.file, text);
+    } catch (error) {
+      throw new Error(`writing ${quote(files.file)} failed: ${messageOf(error)}`);
+    }
+  }
+  const enabling = differs || !present(join(files.wants, HOME_UNIT));
+  if (enabling) {
+    systemctl('daemon-reload');
+    systemctl('enable', HOME_UNIT);
+  }
+  const retiring = projects.map(({ root: path }) => projectUnitName(path)).filter((name) => name !== HOME_UNIT && present(join(files.wants, name)));
+  for (const name of retiring) systemctl('disable', '--', name);
+  return enabling || retiring.length > 0;
 }
 
 // Why the coordinator's open command did not open it: its last stdout line, else from stderr the error line a
@@ -495,7 +689,7 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
   } catch (error) {
     return refuse(messageOf(error), /** @type {{ fix?: string }} */ (error).fix ?? FIX_RETRY);
   }
-  const { home, panelChange, login, restart } = plan;
+  const { home, panelChange, login, restart, startup, retiring } = plan;
 
   // This run's own effects, each with what it leaves and how to undo it, undone newest first; the undo returns what
   // it could not undo.
@@ -610,6 +804,25 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     }
   }
 
+  // A coordinated project's own Run value is deleted once the Home's own is in place.
+  for (const name of retiring) {
+    const deleted = machine.run(regExe(env), ['delete', RUN_KEY, '/v', name, '/f'], { env });
+    if (deleted.status !== 0) {
+      log(`herdr-setup: incomplete (deleting the Run value ${name} failed: ${deleted.stderr?.trim() || deleted.error?.message || `reg delete exited ${deleted.status}`}); the panel entry and the coordinator's tab are left in place; ${FIX_RETRY}`);
+      return 4;
+    }
+  }
+
+  let startupChanged = false;
+  if (startup) {
+    try {
+      startupChanged = await installStartup({ root, env, machine, login, startup });
+    } catch (error) {
+      log(`herdr-setup: incomplete (${messageOf(error)}); the panel entry and the coordinator's tab are left in place; ${FIX_RETRY}`);
+      return 4;
+    }
+  }
+
   if (machine.platform === 'win32' && opened.status === 0) {
     await waitForCoordinator({ root, machine, env });
   }
@@ -622,7 +835,7 @@ export async function runHerdrSetup({ target, env, exec, machine = productionMac
     log(`herdr-setup: incomplete (the final check reports ${failing.map((report) => `${report.step} ${report.state}`).join(', ')}); the panel entry and the coordinator's tab are left in place; correct each step the check reports, then rerun herdr-check`);
     return 4;
   }
-  if (undo.length === 0 && opened.status === 5 && !writesRunValue) {
+  if (undo.length === 0 && opened.status === 5 && !writesRunValue && !startupChanged && retiring.length === 0) {
     log(`herdr-setup: already set up for ${quote(root)}; nothing changed`);
     return 3;
   }

@@ -34,6 +34,9 @@ Setup writes the Run value `Fabraik coordinator <folder> <hash>` under
 hex characters of the SHA-256 of the repository path, so each repository has its own value. The value runs `node` with
 the distribution's `fabraik.mjs herdr-login --target <repository> --login <login>`.
 
+In a Home, one value serves every coordinated project, so setup also deletes the Run value of each coordinated project
+whose clone is on this machine, once the Home's own is in place. Setup skips a project whose clone is not on this machine and leaves any Run value it has.
+
 ## At logon
 
 Each logon opens a console window that shows the opener's lines. The opener opens Herdr where no window answers, waits
@@ -46,7 +49,8 @@ from the new distribution; until then `herdr-check` prints `restart: not done` a
 ## What the check reports
 
 `herdr-check` on Windows prints `core`, `panel`, `coordinator`, `notifications` and `restart`. Notifications run on
-Linux only, so that line reads `off (notifications run on Linux only)`, and off is not a failure.
+Linux only, so that line reads `off (notifications run on Linux only)`, and off is not a failure. In a Home, `restart` is `not done` while a coordinated project's own Run value remains, and
+names it; rerun setup to delete it.
 
 ## Removal
 

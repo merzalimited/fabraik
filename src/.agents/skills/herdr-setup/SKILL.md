@@ -101,12 +101,13 @@ node <fabraik distribution>/scripts/fabraik.mjs herdr-check [--target <dir>]
 
 An agent may run both. `herdr-setup` reads everything first and refuses, changing nothing, where a read fails. It then
 adds the repository to the queue panel's list, keeping the repositories already listed, and opens the project's
-coordinator through `scripts/coordinator.mjs open`. On Linux it writes, enables and starts no service. On Windows it then
+coordinator through `scripts/coordinator.mjs open`. On Linux it writes and enables one unit in a Home, as
+[Coordinator startup in a Home](#coordinator-startup-in-a-home) says, and no service in any other repository; it starts none. On Windows it then
 writes one per-user Run value, so the coordinator comes back at each logon, as [references/windows.md](references/windows.md)
 says. On both it undoes its panel change when the coordinator does not open. Its exit codes are 0 set up, 1 refused or rolled back, 2 usage, 3 already set
 up with nothing changed, and 4 incomplete, where a step failed or could not be read and the line names it.
 
-`herdr-check` changes nothing and prints one line per step, `core`, `panel`, `coordinator` and `notifications`, and on Windows also `restart`, each
+`herdr-check` changes nothing and prints one line per step, `core`, `panel`, `coordinator` and `notifications`, on Windows also `restart`, and in a Home on Linux also `startup`, each
 `done`, `not done (<cause>); <fix>` or `unavailable (<cause>); <fix>`. Notifications read `on` or `off`, and off is
 not a failure. Its exit codes are 0 every step done, 1 a step not done, 2 usage and 4 a step unavailable.
 
@@ -135,7 +136,7 @@ this session**, pick an installed runtime once. Close an open Coordinator before
 default, set `coordinator.runtime` in `.agents/factory-settings.json` on `main` to `claude` or `codex` from the
 project's installed runtimes, or to `antigravity`. The login opener uses the saved default without a prompt.
 
-On Windows, [references/windows.md](references/windows.md) says how the coordinator comes back at each logon, in place of the unit below. To bring the coordinator back at each login, save a per-project user unit as
+On Windows, [references/windows.md](references/windows.md) says how the coordinator comes back at each logon, in place of the unit below. In a Home, [Coordinator startup in a Home](#coordinator-startup-in-a-home) replaces it. In any other repository on Linux, to bring the coordinator back at each login, save a per-project user unit as
 `~/.config/systemd/user/<project>-coordinator.service`, with full paths to `herdr-app` and `node`:
 
 ```ini
@@ -167,6 +168,21 @@ that the Coordinator tab appears. If it does not, inspect the user journal with
 The opener runs in a `Coordinator start` tab, so a failed start stays in the window with its message, Herdr keeping a
 shell in the tab. `tab.new` returns at once, so systemd has nothing to retry after it opens the tab. The coordinator
 closes that tab at its start, and the opener refuses where a coordinator already runs.
+
+#### Coordinator startup in a Home
+
+A Home runs one coordinator for itself and every project its `home-projects.json` marks coordinated, as
+[the Home reference](../resume/references/herdr-home.md) says, so it keeps one startup unit and no project keeps its
+own. On Linux, `herdr-setup` writes `~/.config/systemd/user/home-coordinator.service` and enables it. The unit has the
+wait and `tab.new` opener above, opens the tab in the Herdr space whose folder is the Home's root, and carries a first
+line marking it as written by setup. Setup rewrites the file where its bytes differ, and refuses a
+`home-coordinator.service` saved by hand until it is moved aside.
+
+Setup then disables each coordinated project's `<project>-coordinator.service` that is enabled. `<project>` is the
+project folder's name lowercased, with every character outside `a-z`, `0-9`, `_`, `.` and `-` written as `-`.
+The unit file stays where it is. After marking a project coordinated, rerun `herdr-setup` at the Home's root to retire
+its unit. The `startup` step is `done` where the Home's unit matches what setup writes, is enabled, and no coordinated
+project's unit is enabled; otherwise it names which and the fix.
 
 #### Trust Codex hooks
 
