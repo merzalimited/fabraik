@@ -267,7 +267,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "2970728326a762c9f89744f6ebe1b1cae0cc05f2d75d9d8b50f2c2a96756eeff"
+      "sha256": "7c95f5f689dacfa33a9685a3b9f2aaaa97f411b2abaad650fe811d26992a430f"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -367,7 +367,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "3c90e3cff05b11eba8f010ad46fb04a68619e93b314389f734c74c7d9c8f6c85"
+      "sha256": "988d2af7bb0db7887a0400b22810de5d2fbf96ebabc80e02e58e622e8b6d06eb"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
@@ -407,7 +407,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "0390529743347e0517bca4b70b84ee747adde707c2e8a515b50780057cf7d9bf"
+      "sha256": "af4032e48d4a9f2a7fd9422b64dd8066a47d24fb2e6b7b61678998434bf1c889"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -931,7 +931,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "2970728326a762c9f89744f6ebe1b1cae0cc05f2d75d9d8b50f2c2a96756eeff"
+      "sha256": "7c95f5f689dacfa33a9685a3b9f2aaaa97f411b2abaad650fe811d26992a430f"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -1031,7 +1031,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "3c90e3cff05b11eba8f010ad46fb04a68619e93b314389f734c74c7d9c8f6c85"
+      "sha256": "988d2af7bb0db7887a0400b22810de5d2fbf96ebabc80e02e58e622e8b6d06eb"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
@@ -1071,7 +1071,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "0390529743347e0517bca4b70b84ee747adde707c2e8a515b50780057cf7d9bf"
+      "sha256": "af4032e48d4a9f2a7fd9422b64dd8066a47d24fb2e6b7b61678998434bf1c889"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",

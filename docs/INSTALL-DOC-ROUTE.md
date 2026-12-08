@@ -26,7 +26,9 @@ It excludes every manifest-listed shared file and any `AGENTS.md` or `CLAUDE.md`
 pages `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `docs/DESIGN-SYSTEM.md`, `docs/ISSUE-TRACKER.md`,
 `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` and `docs/LOCAL-CI.md`. The
 [generated wrapper](../scripts/lib/init-project-files.mjs) also passes each existing standards path named in your
-answers as an exclusion. Instruction and shared-file exclusions ignore letter case.
+answers as an exclusion. Instruction and shared-file exclusions ignore letter case. The default also admits a Tier 2 settings save equal to the
+full render: a change to the settings file whose every changed setting is Tier 2, with every other changed path exactly
+the seat files and manifest records that file renders.
 
 The default checks every introduced commit against every parent, including merge parents, with rename detection
 disabled. So a code change followed by a restoration, or code renamed into `docs/`, still requires a pull request. The

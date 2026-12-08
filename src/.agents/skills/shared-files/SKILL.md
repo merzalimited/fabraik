@@ -98,7 +98,7 @@ a local shared edit by refreshing canonical fingerprints.
 **How a repository overrides a seat.** Each seat file's setting lines, as the canonical repository ships them, are
 the defaults: a model, an effort and a turn limit in a Claude seat file, and a model and an effort in a Codex seat
 file, which carries no turn limit. An adopter that wants another value names the seat and the value in its seat
-settings file, a committed file of its own that the manifest never lists and no tool writes; the head of
+settings file, a committed file of its own that the manifest never lists and no tool writes but the settings save below; the head of
 `scripts/lib/seat-settings.mjs` gives its path, its schema and what it refuses. `node scripts/factory-sync.mjs --render`
 applies the file to the seat files and records each replaced default in the manifest, and every release update applies
 it again to the release's bytes, so a setting the adopter does not name follows the canonical's next retune and a named
@@ -153,7 +153,7 @@ install, after the owner connects the repository to the review service in that s
 install does; it is changed later the same way as the runtimes: the update writes or removes the add-on's files to match, and the
 owner connects or disconnects the repository in the service's dashboard, which no update does.
 
-**How the owner records the external review as unavailable.** The same file may carry `externalReviewUnavailable`, `true` or a re-check date written `YYYY-MM-DD`; the `greptile` skill owns what jobs do with it, under "Read the allowance". Set it only once the installed release knows the key: a job pinned to an older copy stops at publication, as [deliver](../resume/references/deliver.md#delivery) says. The owner sets it with `File and start a card that sets externalReviewUnavailable to true on main, and deliver it`, a date written `YYYY-MM-DD` in place of `true`, and clears it with `File and start a card that removes externalReviewUnavailable from main, and deliver it`. The session that receives either message files a card quoting it, whose outcome and only acceptance criterion is that one-key change. That message is the owner's naming of the card under owner gate one and the push authorisation of owner gate two. The session builds the change as a commit of its own in that card's job, presents the plan where plan approval is on, and delivers it through a pull request, since the direct route refuses the settings file.
+**How the owner records the external review as unavailable.** The same file may carry `externalReviewUnavailable`, `true` or a re-check date written `YYYY-MM-DD`; the `greptile` skill owns what jobs do with it, under "Read the allowance". Set it only once the installed release knows the key: a job pinned to an older copy stops at publication, as [deliver](../resume/references/deliver.md#delivery) says. The owner sets it with `File and start a card that sets externalReviewUnavailable to true on main, and deliver it`, a date written `YYYY-MM-DD` in place of `true`, and clears it with `File and start a card that removes externalReviewUnavailable from main, and deliver it`. The session that receives either message files a card quoting it, whose outcome and only acceptance criterion is that one-key change. That message is the owner's naming of the card under owner gate one and the push authorisation of owner gate two. The session builds the change as a commit of its own in that card's job, presents the plan where plan approval is on, and delivers it through a pull request, since the settings save refuses a key with no tier.
 
 A job that changes the setting is delivered under the value the fetched `main` held. A job that turns the add-on off
 therefore still owes the external review where its tier is `sign-off`, though its own change has removed the add-on's
@@ -236,6 +236,23 @@ judgement read it on fetched `main`, as
 other value and a file naming one runtime still refused: no update, check or hook acts on the value, so it changes no
 byte an update writes, no seat and no runtime; `fabraik init` writes it only on a yes to its cross-family disclosure,
 and a session reads it on `main` as the owner's standing authorization for the reviews the tiers call cross-family. It may also hold `claudeReviewFallback`, `{ "runtime": "antigravity", "model": <ID> }` with an Antigravity Claude ID the settings check lists, read on fetched `main` only: no update byte, seat or runtime changes. It may hold `jobHistory`, `true` or `false`, which the settings check admits: it turns on content-free per-job history records kept outside the checkout, and changes no byte an update writes, no seat and no runtime.
+
+**How a Tier 2 settings change reaches `main`.** `node scripts/settings.mjs main <changes>`, for example
+`node scripts/settings.mjs main waitForOwner=always`, saves one batch of Tier 2 settings changes to `main` as one commit
+with no pull request, and reports `Saved to main` only once `main` holds that commit. A change is `<key>=<value>` or
+`seat.<runtime>.<seat>.<setting>=<value>`, and `default` removes the key. The save refuses a batch holding a change above
+Tier 2 and names the route that change needs, and it refuses `externalReviewUnavailable`, `version`, `deliveryLane`,
+`coordinator` and `jobHistory`, which have no tier. A change to `.agents/factory-settings.json` takes the pull request
+route whatever the gate's exit, and a job never delivers it directly. Only the save takes it to `main`, run by the
+owner, or by an agent after the owner's yes to that exact batch, given through the runtime's prompt or, where the agent
+cannot show one, in chat; a yes to one batch never covers another. Claude Code asks before a save through its permission
+list; Codex asks through `.codex/rules/settings.rules`, which only a repository that runs Codex receives; the
+Antigravity guard answers a save with `force_ask`, which asks and never approves.
+
+A repository takes the save only once the push gate on its `main` admits it. A stock gate admits it once the repository
+copies the release's updated stock gate helper in its own reviewed change, and a custom gate once the repository adds
+the case in its own reviewed change. A repository whose `main` has no push gate has no settings route: the save
+refuses and names the pull request route, and a follow-up card covers those repositories.
 
 **What a repository needs.** The supported profiles are Claude Code alone, Codex alone, or both with cross-family
 review. It needs a private repository whose default branch is `main`, a workflow that reports the `test` check,

@@ -45,12 +45,15 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     change the repository's gate for the direct route admits whole. On the committed final tree, record
     `git merge-base origin/main HEAD` as `<base>` and `git rev-parse HEAD` as `<head>`, check the gate with
     `test -x scripts/gates/pre-push-main`, then run `scripts/gates/pre-push-main <base> <head>`. Exit 0 is this tier.
-    Any other exit is not, and neither is a gate that is missing or not executable, so a repository without the gate
-    has no such tier. The guard rule below wins over the gate's exit: a change that touches the gate, its classifier
+    Any other exit is not, and neither is a gate that is missing or not executable. The guard rule below wins over the gate's exit: a change that touches the gate, its classifier
     or anything else the guard rule names is never this tier. A change whose every changed path is a release's notes, as
     the repository profile names them on the fetched `main` with `git show origin/main:.agents/REPOSITORY.md` and never
     in the job's own copy, is never this tier either. It takes the `code` tier with one primary pass and no supplemental
-    pass, run as [references/review-routes.md](review-routes.md) says for it. The guard rule below and the `sign-off`
+    pass, run as [references/review-routes.md](review-routes.md) says for it. A change to `.agents/factory-settings.json`
+    is never this tier, whatever the gate's exit. Where the repository profile on the fetched `main` names a
+    document-tier check, that command's exit 0 on `<base>` and `<head>` takes the gate's place in this paragraph, and a
+    refusal from the gate at deliver sends the change to the pull request route without withdrawing this tier; the guard
+    rule, the release-notes exclusion and the settings-file exclusion still win over its exit. The guard rule below and the `sign-off`
     tier win over this admission, and a change with any other changed path takes the tier its parts give. A refusal from the gate at deliver withdraws this tier:
     the change returns to this section at the `code` tier before the pull request opens. Where the gate judges
     changed lines it admits a **setting-only seat change**, the one change to a shared file that stays at this tier. A

@@ -209,11 +209,14 @@ test('source files: every source matches its manifest entry', () => {
 
 // With no seat named, every seat here takes the strict path, so a source and its installed copy are identical without
 // exception.
+// The four Tier 2 keys are left out of the pin, since a settings save changes them without a pull request.
 // Mutation: name a seat in the settings file and this goes red.
 test('source files: the settings file here turns the Greptile add-on off, the Herdr add-on and the pre-approved run on and overrides no seat, and the manifest records no seat defaults', () => {
   const source = join('src', SETTINGS_PATH);
   assert.equal(lstatSync(source, { throwIfNoEntry: false }), undefined, `nothing of any kind may sit at ${source}`);
-  assert.deepEqual(JSON.parse(readFileSync(SETTINGS_PATH, 'utf8')), { version: 1, seats: {}, greptile: false, herdr: true, deliveryLane: false, coordinator: { runtime: 'antigravity' }, crossFamilyReview: true, waitForOwner: 'when-needed', docsSite: 'online', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' } });
+  const settings = JSON.parse(readFileSync(SETTINGS_PATH, 'utf8'));
+  for (const key of ['planApproval', 'waitForOwner', 'supplementalReviewer', 'claudeReviewFallback']) delete settings[key];
+  assert.deepEqual(settings, { version: 1, seats: {}, greptile: false, herdr: true, deliveryLane: false, coordinator: { runtime: 'antigravity' }, crossFamilyReview: true, docsSite: 'online' });
   assert.deepEqual([...seatDefaults.keys()], [], 'the manifest must record no seat defaults');
 });
 
@@ -384,7 +387,6 @@ const GREPTILE_NAMING_PATHS = [
   'scripts/lib/runtimes.test.mjs',
   'scripts/lib/seat-settings.mjs',
   'scripts/lib/seat-settings.test.mjs',
-  'scripts/lib/settings-state.mjs',
   'scripts/lib/settings-state.test.mjs',
   'scripts/lib/factory-sync.mjs',
   'scripts/lib/factory-sync.test.mjs',

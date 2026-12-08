@@ -34,14 +34,17 @@ for the marker wait, merge commands, required checks and confirmation, and
 
 ### The direct route
 
-**Eligibility.** A job under a home has no direct route: it runs no gate and takes the pull request route below, as [home-job.md](home-job.md) item 7 says. For any other job, after the rebase in step 1, the session checks eligibility for the direct route: record `git rev-parse origin/main` as
+**Eligibility.** A job under a home has no direct route: it runs no gate and takes the pull request route below, as [home-job.md](home-job.md) item 7 says. For any other job, after the rebase in step 1, the session checks eligibility: record `git rev-parse origin/main` as
 `<origin-main>` and `git rev-parse HEAD` as `<head>`, then check the gate with `test -x scripts/gates/pre-push-main`. A
-repository where that gate is missing or not executable has no direct route: the gate is not run and the job takes the
+repository where that gate is missing or not executable has no direct route: the job takes the
 pull request route below. Otherwise run `scripts/gates/pre-push-main <origin-main> <head>`; exit 0 means the whole
 change qualifies for the direct route, any other exit means the pull request route below. A change section 6 places
 above the `document` tier takes the pull request route whatever the gate's exit, and so do a run session other than a
 job a Herdr coordinator started, whose mark refuses a push to `main`, and a coordinator delivering a job whose named
-session still runs, whose yes covers only that job's branch and pull request.
+session still runs, whose yes covers only that job's branch and pull request. A change to `.agents/factory-settings.json`
+takes the pull request route whatever the gate's exit. Only `node scripts/settings.mjs main` takes it to `main`
+directly, run by the owner, or by an agent after the owner's yes to that exact batch, given through the runtime's prompt
+or, where the agent cannot show one, in chat; a yes to one batch never covers another.
 
 A change that qualifies reads [deliver-direct.md](deliver-direct.md) whole before **Settle and squash**: **Push**,
 **After a refusal**, **The Claude Code Herdr push guard** and a Codex Herdr job's **Deliver directly to main** are
