@@ -3171,6 +3171,43 @@ test('an answer from the inbox runs answer-menu and then reads the waiting menus
   assert.deepEqual(itemButtons(host.render(), ask.key), [], 'the sent ask offers no answer again');
 });
 
+// new behaviour: an answered ask is Handled, not Needs you (owner decision 1: it leaves the count and Herdr's order).
+test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leaves it", async () => {
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  assert.ok(strings(host.render()).includes('1 need you'), 'before the answer, the ask needs the owner');
+  await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  const tree = host.render();
+  const drawn = strings(tree);
+  assert.ok(!drawn.includes('1 need you'), `the answered ask is no longer counted: ${drawn.join(' | ')}`);
+  assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the answered session');
+  assert.ok(drawn.includes('Handled') && drawn.includes('1'), `a Handled section counts the answered ask: ${drawn.join(' | ')}`);
+  assert.ok(drawn.includes('Sent; waiting for the job to take it'), 'its receipt is drawn');
+  assert.ok(drawn.includes('No Undo: the job may already have acted, so correct it in its tab'), 'with the reason it has no Undo');
+  assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's next and previous agent leave the answered session out");
+});
+
+// new behaviour: a dismissed undelivered handoff is Handled with Undo, and Undo returns it to Needs you.
+test('a dismissed undelivered handoff is a Handled row with Undo, and Undo returns it to Needs you', async () => {
+  const ask = waitingMenu(1, { card: '7', delivery: 'undelivered', answerable: false, cause: 'the job did not read it', words: 'yes please' });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
+  let tree = host.render();
+  assert.ok(strings(tree).includes('1 need you'), 'the undelivered handoff needs the owner');
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2']);
+  await host.click(buttonOf(tree, ask.key, 'Dismiss'));
+  tree = host.render();
+  assert.ok(!strings(tree).includes('1 need you'), `the dismissed handoff is no longer counted: ${strings(tree).join(' | ')}`);
+  assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the dismissed handoff');
+  assert.ok(strings(tree).includes('Handled') && strings(tree).includes('Dismissed'), `a Handled row holds its receipt: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(itemNames(tree, ask.key), ['Undo'], 'the Handled row offers Undo');
+  assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's order omits the dismissed handoff");
+  await host.click(buttonOf(tree, ask.key, 'Undo'));
+  tree = host.render();
+  assert.ok(strings(tree).includes('1 need you'), 'Undo returns it to Needs you');
+  assert.ok(buttonOf(tree, ask.key, 'Dismiss'), 'with its Dismiss control');
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "and to Herdr's order");
+});
+
 test("Open selects the session's space, tab and pane, from a Needs you card and from a Running line", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)] });
   await host.click(named(host.render(), 'Open Claude Code in project1, job 1'));
