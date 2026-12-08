@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/job-history.test.mjs",
-      "sha256": "e94d934b48b26a28f6ee6a3270db352dc62bd14cc200f4684a0b6cd6dc614192"
+      "sha256": "7467f9bae88d2c388fa17bf2e99d9844e6e50f8f477a9157df0336b07c93fcc8"
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
@@ -1745,7 +1745,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "0add253b4a444e1afc87a44059c28ad0a3582bad32e45d92a4ae370ffec37807"
+      "sha256": "c353f4dac7553582b2b08c06aaa97d8d90a4164055e0c4fde975b3faf498af9a"
     },
     {
       "path": "scripts/lib/run-marks.mjs",

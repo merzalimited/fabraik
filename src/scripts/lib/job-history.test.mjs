@@ -210,10 +210,36 @@ test('serializer accepts a check summary and refuses one carrying a free-text fi
     'a check without its command': variant((record) => { delete record.check.value.command; }),
     'evidence beside a receipt that was not written': variant((record) => { record.check.value.receipt = 'not-written'; }),
     'a pull request on a check': variant((record) => { record.pr = { value: 57, source: 'observed' }; }),
+    'a free-text receipt outcome': variant((record) => { record.check.value.receipt = 'failed'; }),
+    'a head that is not a commit': variant((record) => { record.check.value.head = 'abc'; }),
+    'a diff that is not a fingerprint': variant((record) => { record.check.value.diff = 'abc'; }),
+    'a head held in an array': variant((record) => { record.check.value.head = [record.check.value.head]; }),
+    'a diff given as a number': variant((record) => { record.check.value.diff = 1234567890123456; }),
+    'an event name held in an array': variant((record) => { record.event.value = ['check']; delete record.check; }),
+    'a check key holding undefined': variant((record) => { record.check.value.tests = undefined; }),
   };
   for (const [name, record] of Object.entries(refused)) {
-    assert.throws(() => serializeJobRecord(record), Error, name);
+    assert.throws(() => serializeJobRecord(record), /outside the v1 contract/, name);
   }
+});
+
+test('the reader reports a check whose head or diff is not a string as invalid and keeps the records around it', () => { // new behaviour
+  const lines = GOLDEN.split('\n');
+  const check = lines[8];
+  const head = '"head":"0123456789abcdef0123456789abcdef01234567"';
+  const diff = '"diff":"none"';
+  assert.ok(check.includes(head) && check.includes(diff));
+  const text = [
+    lines[0],
+    check.replace(head, '"head":["0123456789abcdef0123456789abcdef01234567"]'),
+    check.replace(diff, '"diff":1234567890123456'),
+    lines[1],
+    '',
+  ].join('\n');
+  assert.deepEqual(parseJobHistory(text), {
+    records: [VALID[0], VALID[1]],
+    problems: [{ line: 2, kind: 'invalid' }, { line: 3, kind: 'invalid' }],
+  });
 });
 
 test('the largest valid check record fits in one 1024-byte line', () => {
