@@ -41,8 +41,8 @@ globalThis.fetch = async (input, options) => {
 export const SOURCE = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
 export const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 };
 export const SAMPLES = [
-  { name: 'empty', runtimes: ['claude', 'codex'], greptile: false, herdr: false, docsSite: 'local', workflowGuides: true },
-  { name: 'existing-manual', runtimes: ['claude', 'codex'], greptile: false, herdr: false, workflowGuides: false },
+  { name: 'empty', runtimes: ['claude', 'codex'], greptile: false, herdr: false, docsSite: 'local' },
+  { name: 'existing-manual', runtimes: ['claude', 'codex'], greptile: false, herdr: false },
   { name: 'claude-only', runtimes: ['claude'], greptile: false, herdr: false, tracker: 'markdown' },
   { name: 'codex-only', runtimes: ['codex'], greptile: false, herdr: false, tracker: 'azure' },
   { name: 'both-greptile', runtimes: ['claude', 'codex'], greptile: true, herdr: true },
@@ -295,7 +295,7 @@ export function installSample(t, name, { docSweep = false } = {}) {
   assert.ok(shape, `unknown sample: ${name}`);
   const hostile = name === 'existing-manual';
   const { root, target, remote, env, initEnv } = sampleSandbox(t, name, { hostile, replies: sourceRelease() });
-  const { docsSite, workflowGuides } = shape;
+  const { docsSite } = shape;
   const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, docSweep, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}) };
   const answers = {
     version: 1, runtimes: shape.runtimes, greptile: shape.greptile, herdr: shape.herdr,
@@ -303,7 +303,7 @@ export function installSample(t, name, { docSweep = false } = {}) {
       ? { tracker: 'azure', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository, azure: AZURE }
       : shape.tracker === 'markdown' ? { tracker: 'markdown', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository } : BOARD,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
-    docSweep, docsSite, workflowGuides,
+    docSweep, docsSite,
     ...(shape.tracker === 'azure' ? { directDocs: false } : {}),
     ...(expectedSettings.crossFamilyReview === true ? { crossFamilyReview: true } : {}),
   };

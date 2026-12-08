@@ -1564,9 +1564,7 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
   assert.equal(bothGreptile.herdr, true);
   assert.equal(empty.docsSite, 'local');
   assert.equal(existingManual.docsSite, undefined, 'existing-manual leaves the docs site off');
-  assert.equal(empty.workflowGuides, true, 'empty supplies the legacy enabled guide answer');
-  assert.equal(existingManual.workflowGuides, false, 'existing-manual supplies the legacy disabled guide answer');
-  assert.equal(Object.hasOwn(claudeOnly, 'workflowGuides'), false, 'claude-only omits the legacy guide answer');
+  assert.ok(SAMPLES.every((sample) => !Object.hasOwn(sample, 'workflowGuides')), 'no sample supplies the retired guide answer');
 });
 
 test('child suite timings read top-level tests in the TAP and spec reporter formats', () => {
