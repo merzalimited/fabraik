@@ -3553,7 +3553,7 @@ test('checks wait: a pass that ends at or after the deadline never asks to sleep
   assert.ok(run.sleepTimes.every((ms) => ms >= 0), `a negative sleep was asked for: ${run.sleepTimes}`);
 });
 
-test('checks wait: as a process, a deadline already passed exits 75 having started no git or gh process', () => {
+test('checks wait: as a process, a deadline already passed exits 75 having started no git or gh process', { skip: process.platform === 'win32' ? 'the fake git is a POSIX shell script on a colon-separated PATH' : false }, () => {
   const bin = mkdtempSync(join(tmpdir(), 'merge-watch-fake-git-'));
   try {
     const record = join(bin, 'git-calls');
