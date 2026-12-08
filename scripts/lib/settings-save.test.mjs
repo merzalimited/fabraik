@@ -840,6 +840,7 @@ test('an origin URL carrying credentials is refused before any fetch and never p
   for (const [label, secret, url] of [
     ['a user and password', 's3cret-pass', 'https://user:s3cret-pass@127.0.0.1:9/owner/canonical'],
     ['a token', 'ghp_t0kenvalue', 'https://ghp_t0kenvalue@127.0.0.1:9/owner/canonical'],
+    ['a password over ssh', 'ssh-s3cret-pass', 'ssh://user:ssh-s3cret-pass@127.0.0.1:9/owner/canonical'],
     ['a query token', 'qtok3n-secret', 'https://127.0.0.1:9/owner/canonical?token=qtok3n-secret'],
     ['a fragment', 'fr4gment-secret', 'https://127.0.0.1:9/owner/canonical#fr4gment-secret'],
   ]) {
@@ -849,6 +850,7 @@ test('an origin URL carrying credentials is refused before any fetch and never p
       const before = remoteMain();
       const { result, trace } = traced('planApproval=true');
       assert.equal(result.status, 1, `${label}: ${output(result)}`);
+      assert.ok(output(result).includes('origin\'s URL carries credentials'), `${label}: not refused as carrying credentials: ${output(result)}`);
       assert.ok(output(result).includes(NOTHING_SAVED), `${label}: ${output(result)}`);
       for (const printed of [secret, '127.0.0.1']) assert.ok(!output(result).includes(printed), `${label}: ${printed} was printed: ${output(result)}`);
       assert.match(trace, /built-in: git /, `${label}: git's trace recorded nothing`);
