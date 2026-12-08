@@ -1174,3 +1174,73 @@ test('new behaviour: the score command exits 3 and writes the blind sheet when a
     assert.deepEqual(sheet[0].findings, [{ file: 'src/b.js', line: 5, summary: 'extra check' }]);
   });
 });
+
+// The candidate patch reaches every place the configuration's bytes reach a run: the sealed commits the seats read and
+// the extracted tree that supplies `scripts/`.
+const patchFor = (path, from, to) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-${from}\n+${to}\n`;
+const AGENTS_PATCH = patchFor('AGENTS.md', 'CONFIGURATION agents', 'CANDIDATE agents');
+const RUNNER_PATCH = patchFor('scripts/review-pair.mjs', '// fake runner', '// candidate runner');
+
+// A world whose manifest adds a `candidate` configuration at the same commit, carrying the patch file `patches/<name>`.
+function makeCandidateWorld(scratch, patchText, name = 'candidate.patch') {
+  const world = makeWorld(scratch, [{ id: 'case-a' }]);
+  mkdirSync(join(world.corpus, 'patches'));
+  writeFileSync(join(world.corpus, 'patches', name), patchText);
+  const manifestFile = join(world.corpus, 'manifest.json');
+  const parsed = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  parsed.configurations.push({ id: 'candidate', commit: world.commit, patch: `patches/${name}` });
+  writeFileSync(manifestFile, JSON.stringify(parsed));
+  return world;
+}
+
+const candidateRun = (world, spawn) => ({ ...runOptions(world, 'case-a', spawn), configuration: 'candidate' });
+
+test('new behaviour: sealing applies the candidate patch to both sealed commits and leaves the case files untouched', () => {
+  withScratch((scratch, track) => {
+    const fixture = buildFixture(scratch);
+    const patch = join(scratch, 'candidate.patch');
+    writeFileSync(patch, AGENTS_PATCH);
+    const sealed = sealCase(sealOptions(scratch, fixture, { patch }));
+    track(sealed);
+
+    for (const revision of ['HEAD', 'HEAD~1']) {
+      assert.equal(gitOk(sealed, 'show', `${revision}:AGENTS.md`), 'CANDIDATE agents');
+      assert.equal(gitOk(sealed, 'show', `${revision}:docs/CODING-STANDARDS.md`), 'CONFIGURATION standards');
+    }
+    assert.equal(gitOk(sealed, 'show', 'HEAD:src/app.txt'), 'head content');
+    assert.equal(gitOk(sealed, 'show', 'HEAD~1:src/app.txt'), 'base content');
+    assert.equal(gitOk(fixture.configurationRepo, 'show', `${fixture.configuration}:AGENTS.md`), 'CONFIGURATION agents');
+  });
+});
+
+test('new behaviour: run gives the seats the patched configuration paths and the runner the patched scripts', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeCandidateWorld(scratch, AGENTS_PATCH + RUNNER_PATCH);
+    let seenAgents;
+    const fake = fakeSpawn({ write: (call) => { seenAgents = readFileSync(join(call.cwd, 'AGENTS.md'), 'utf8'); defaultOutputs(call); } });
+    await bench.runCase(candidateRun(world, fake.spawn));
+
+    assert.equal(fake.calls.length, 1);
+    assert.equal(seenAgents, 'CANDIDATE agents\n');
+    assert.equal(fake.calls[0].runnerBytes, '// candidate runner\n');
+  });
+});
+
+for (const [label, patchText] of [
+  ['does not apply', patchFor('AGENTS.md', 'text the configuration never held', 'CANDIDATE agents')],
+  ['touches a path outside the configuration paths and scripts', patchFor('src/app.txt', 'head content', 'patched content')],
+]) {
+  test(`new behaviour: a patch that ${label} is refused naming the patch, before any spawn, and check reports it`, async () => {
+    await withBenchScratch(async (scratch) => {
+      const world = makeCandidateWorld(scratch, patchText, 'bad.patch');
+      const fake = fakeSpawn();
+      await assert.rejects(bench.runCase(candidateRun(world, fake.spawn)), /bad\.patch/);
+      assert.equal(fake.calls.length, 0);
+      assert.equal(existsSync(world.resultFolder('case-a')), false);
+
+      const { refusals } = bench.checkCorpus({ corpus: world.corpus });
+      assert.deepEqual(refusals.map((refusal) => refusal.configurationId), ['candidate']);
+      assert.match(refusals[0].message, /bad\.patch/);
+    });
+  });
+}
