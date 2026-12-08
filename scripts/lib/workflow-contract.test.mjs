@@ -201,14 +201,18 @@ const agyGuardFixture = (t) => {
     assert.equal(result.status, 0, `${label}: ${result.stderr}`);
     assert.equal(result.stdout, '', `${label} must pass through, never approve`);
   };
-  const denial = (result, label) => {
+  // The one decision a test expects, with its reason: deny, or force_ask where a test expects the hook to ask.
+  const decided = (result, label, expected) => {
     assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    assert.notEqual(result.stdout, '', `${label} must print a ${expected} decision`);
     const { decision, reason, ...rest } = JSON.parse(result.stdout);
-    assert.deepEqual({ decision, rest }, { decision: 'deny', rest: {} }, label);
+    assert.deepEqual({ decision, rest }, { decision: expected, rest: {} }, label);
     assert.equal(typeof reason, 'string', label);
     return reason;
   };
-  return { fixture, root, job, groups, run, call, passes, denial, git, env };
+  const denial = (result, label) => decided(result, label, 'deny');
+  const asks = (result, label) => decided(result, label, 'force_ask');
+  return { fixture, root, job, groups, run, call, passes, denial, asks, git, env };
 };
 
 test('ANTI-REGRESSION: an Antigravity shell command meets the same git guard and the hook never approves', (t) => {
@@ -286,6 +290,55 @@ test('1211 the Antigravity guard judges a command where its Cwd argument runs it
   assert.notEqual(denial(withCwd(root, { CommandLine: 'git status', Cwd: '' }), 'an empty Cwd'), '');
   assert.equal(denial(withCwd(root, { CommandLine: commit }), 'no Cwd keeps the payload cwd'),
     blockReason(commit, checkoutContext(root).checkout));
+});
+
+// The independent oracle is the plan's settings-save guard case and the owner's decision for Antigravity, "Ask me,
+// refuse if it can't": a save in either spelling is answered force_ask naming the exact save, and nothing is approved.
+// Each case runs the shipped hooks.json command as the guard tests above do and observes only its stdout and exit code.
+// Recurring cost: one disposable main/linked Git fixture and five short node starts.
+// new behaviour
+test('ANTI-REGRESSION the Antigravity guard asks before a settings save in either spelling and never approves', (t) => {
+  const { root, job, call, passes, asks } = agyGuardFixture(t);
+  for (const save of ['node scripts/settings.mjs main waitForOwner=always', 'node ./scripts/settings.mjs main waitForOwner=always']) {
+    for (const [place, cwd] of [['root', root], ['job', job]]) {
+      const reason = asks(call(cwd, save), `${save} in the ${place} checkout`);
+      assert.ok(reason.includes(save), `the ask reason names the exact save: ${reason}`);
+    }
+  }
+  passes(call(job, 'node scripts/settings.mjs machine cap=2'), 'the machine cap save');
+});
+
+// The independent oracle is the plan's settings-save rule texts and the owner's decision that each ask rule is an
+// accident-catcher: Claude Code and Codex each ask before both spellings of a save to main, and before nothing else.
+// It reads the committed settings and rules files, their sources where this tree authors them, and the manifest.
+// Recurring cost: a few small file reads.
+// new behaviour
+test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both spellings', () => {
+  const sources = (path) => [path, ...(CANONICAL_ROOT ? [`src/${path}`] : [])];
+  if (PRESENT.includes('claude')) {
+    for (const path of sources('.claude/settings.json')) {
+      assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).permissions.ask,
+        ['Bash(node scripts/settings.mjs main *)', 'Bash(node ./scripts/settings.mjs main *)'], `${path} asks before a save`);
+    }
+  }
+  const rules = '.codex/rules/settings.rules';
+  assert.ok(readManifest(ROOT).entries.some(({ path }) => path === rules), `the manifest lists ${rules}`);
+  if (!PRESENT.includes('codex')) return;
+  const justification = 'A settings save pushes to main; the owner approves each exact change';
+  for (const path of sources(rules)) {
+    assert.ok(existsSync(resolve(ROOT, path)), `${path} exists`);
+    const code = readFileSync(resolve(ROOT, path), 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
+    const lists = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*(\\[[^\\]]*\\])`, 'g'))]
+      .map((match) => JSON.parse(match[1].replace(/,\s*\]$/, ']')));
+    const strings = (field) => [...code.matchAll(new RegExp(`\\b${field}\\s*=\\s*"([^"]*)"`, 'g'))].map((match) => match[1]);
+    assert.equal(code.match(/prefix_rule\(/g)?.length, 2, `${path} holds two prefix_rules`);
+    assert.doesNotMatch(code, /"(allow|forbidden)"/, `${path} neither allows nor forbids`);
+    assert.deepEqual(lists('pattern'), [['node', 'scripts/settings.mjs', 'main'], ['node', './scripts/settings.mjs', 'main']], path);
+    assert.deepEqual(strings('decision'), ['prompt', 'prompt'], path);
+    assert.deepEqual(strings('justification'), [justification, justification], path);
+    assert.deepEqual(lists('match'), [['node scripts/settings.mjs main waitForOwner=always'], ['node ./scripts/settings.mjs main waitForOwner=always']], path);
+    assert.deepEqual(lists('not_match'), [['node scripts/settings.mjs machine cap=2'], ['node scripts/settings.mjs machine cap=2']], path);
+  }
 });
 
 // The independent oracle is the plan's hook contract, the payload the card's probe recorded (an overrun hook fails the call
