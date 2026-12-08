@@ -395,6 +395,67 @@ test('ANTI-REGRESSION: release proofs are bound to the requested repository', as
   assert.equal(publicExec.mock.callCount(), 0);
 });
 
+/**
+ * Answers only the two gh forms the attestation reads use, for one tag and repository.
+ * @param {string} tag @param {string} canonical
+ * @param {{ failVerify?: string, attestedDigest?: string }} [verdicts]
+ */
+function verifyOnly(tag, canonical, { failVerify, attestedDigest } = {}) {
+  const repo = ['--repo', 'github.com/' + canonical];
+  const is = (args, form) => args.length === form.length && form.every((part, index) => part === null || part === args[index]);
+  return async (args) => {
+    if (is(args, ['release', 'verify', tag, ...repo, '--format', 'json'])) {
+      if (failVerify) throw new Error(failVerify);
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: `pkg:github/${canonical}@${tag}`, digest: { sha1: 'a'.repeat(40) } }] } } });
+    }
+    if (is(args, ['release', 'verify-asset', tag, null, ...repo]) && /^\/.*\/fabraik-release\.json$/.test(args[3])) {
+      if (hash(readFileSync(args[3])) !== attestedDigest) throw new Error('asset digest differs from the attested digest');
+      return '';
+    }
+    throw new Error('unexpected release attestation call: ' + args.join(' '));
+  };
+}
+
+test('refuses a release whose attestation fails', async (t) => {
+  const publicProof = proofFixture(PUBLIC, 'public proof bytes\n', 'Read the public decisions.', 207, 308,
+    'https://api.github.com/repos/merzalimited/fabraik/releases/207',
+    'https://api.github.com/repos/merzalimited/fabraik/releases/assets/308');
+  const legacyProof = proofFixture(LEGACY, 'legacy proof bytes\n', 'Read the legacy decisions.', 19, 47,
+    'https://api.github.com/repos/zaingulel/fabraik/releases/19',
+    'https://api.github.com/repos/zaingulel/fabraik/releases/assets/47');
+  const failVerify = 'no attestation for the fixture';
+  const failure = /release v2\.4\.0 attestation could not be verified \(no attestation for the fixture\)/;
+
+  await observePublicRequests(t, [
+    publicRequest(PUBLIC_TAG_URL, Response.json(publicProof.row)),
+    publicRequest(PUBLIC_ASSET_URL, new Response(publicProof.bytes), ASSET_MEDIA, 'manual'),
+  ], () => assert.rejects(
+    loadRelease({ tag: PROOF_TAG, canonical: PUBLIC, exec: verifyOnly(PROOF_TAG, PUBLIC, { failVerify }) }), { message: failure }), 0);
+
+  const verify = verifyOnly(PROOF_TAG, LEGACY, { failVerify });
+  const exec = async (args) => {
+    if (args[0] === 'release') return verify(args);
+    if (args[1] === 'repos/zaingulel/fabraik/releases/tags/v2.4.0') return JSON.stringify(legacyProof.row);
+    if (args[1] === 'repos/zaingulel/fabraik/releases/assets/47') return Buffer.from(legacyProof.bytes);
+    throw new Error('unexpected legacy release request');
+  };
+  await assert.rejects(loadRelease({ tag: PROOF_TAG, canonical: LEGACY, exec }), { message: failure });
+});
+
+test('refuses an asset that verify-asset rejects', async (t) => {
+  const url = (kind) => `https://api.github.com/repos/merzalimited/fabraik/releases/${kind}`;
+  const attested = proofFixture(PUBLIC, 'public proof bytes\n', 'Read the public decisions.', 207, 308, url('207'), url('assets/308'));
+  const changed = proofFixture(PUBLIC, 'changed candidate bytes\n', 'Read the public decisions.', 207, 308, url('207'), url('assets/308'));
+  assert.notEqual(changed.asset.digest, attested.asset.digest);
+  const exec = verifyOnly(PROOF_TAG, PUBLIC, { attestedDigest: hash(attested.bytes) });
+  const refusal = /release asset fabraik-release\.json of v2\.4\.0 attestation could not be verified \(asset digest differs from the attested digest\)/;
+
+  await observePublicRequests(t, [
+    publicRequest(PUBLIC_TAG_URL, Response.json(changed.row)),
+    publicRequest(PUBLIC_ASSET_URL, new Response(changed.bytes), ASSET_MEDIA, 'manual'),
+  ], () => assert.rejects(loadRelease({ tag: PROOF_TAG, canonical: PUBLIC, exec }), { message: refusal }));
+});
+
 test('ANTI-REGRESSION: the public release catalog completes only on its fixed anonymous endpoint', async (t) => {
   const pageOne = (reply) => publicRequest(PUBLIC_RELEASES + '?per_page=100&page=1', reply);
   const pageTwo = (reply) => publicRequest(PUBLIC_RELEASES + '?per_page=100&page=2', reply);
