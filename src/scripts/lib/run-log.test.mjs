@@ -10,6 +10,8 @@
 // cases point the parent temporary folder at a fresh folder no other process writes, so an entry there is the run's own.
 // A plain `node --test` run also records its totals and each test that did not pass in tests=; a failure's code and
 // first message line go only to the reasons line after the receipt, and an outcome report that fails any check reads unread.
+// `--exact-test` runs only the named tests and fails unless each title matched one executed test and nothing else ran;
+// a command whose tests it cannot count is refused before it starts.
 // Most subtests call `main` in-process; command-line cases keep Git off PATH unless the claim needs real repository state. Receipt applicability and fingerprint cases use real Git to observe commits, status and file content.
 
 import { describe, test } from 'node:test';
@@ -1711,6 +1713,82 @@ test('a plain node --test run records its totals and every test that did not pas
     assert.equal(outcomeOf(replaced.receipt), 'exit 1');
     assert.ok(swapped, "the mock must reach run-log's listing of the run folder");
   });
+});
+
+// A title holding every regular-expression character, so an unescaped or unanchored pattern selects nothing or a decoy.
+const EXACT_TITLE = 'top (x) [y] a.b*c+d?e{1}f|g\\h$^';
+
+// A repository whose a.test.mjs holds the exact title, two failing decoys that contain it, a suite, a skipped test and
+// a `twice` that b.test.mjs repeats. `exactRun` runs the real CLI there and returns its result with its newest receipt.
+function exactFixture(t) {
+  const dir = freshDir(t, 'run-log-exact-');
+  spawnSync('git', ['init', '-q', '-b', 'job/42'], { cwd: dir });
+  writeFileSync(join(dir, '.gitignore'), '.claude/worklog/\n');
+  writeFileSync(join(dir, 'a.test.mjs'), [
+    "import { describe, test } from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    `const S = ${JSON.stringify(EXACT_TITLE)};`,
+    'test(S, () => {});',
+    "test(S + ' extra', () => { assert.fail('decoy'); });",
+    "test('the ' + S, () => { assert.fail('decoy'); });",
+    "describe('suite A', () => {",
+    "  test('inner', () => {});",
+    "  test('other', () => { assert.fail('decoy'); });",
+    '});',
+    "test('skipped one', { skip: true }, () => {});",
+    "test('twice', () => {});",
+    '',
+  ].join('\n'));
+  writeFileSync(join(dir, 'b.test.mjs'), "import { test } from 'node:test';\ntest('twice', () => {});\n");
+  // The outer runner marks its test processes with NODE_TEST_CONTEXT; the run under test must be a plain one.
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...TEST_ENV };
+  delete env.NODE_TEST_CONTEXT;
+  return (titles, files) => {
+    const r = run(dir, [...titles.flatMap((title) => ['--exact-test', title]), 'exact', '--', process.execPath, '--test', ...files], { env });
+    const receipt = readFileSync(join(dir, '.claude', 'worklog', 'job_42.md'), 'utf8').trimEnd().split('\n').findLast((line) => line.startsWith('- ')) ?? '';
+    return { ...r, receipt, exit: / \| (exit \d+) \| /.exec(receipt)?.[1] };
+  };
+}
+
+test('run-log --exact-test runs exactly the named tests, escaping their regular-expression characters', (t) => {
+  const exactRun = exactFixture(t);
+  const r = exactRun([EXACT_TITLE, 'suite A inner'], ['a.test.mjs']);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.equal(r.exit, 'exit 0', r.receipt);
+  // Node reports the two named tests and the suite that holds `inner`; the decoys, `other`, the skipped test and
+  // `twice` are not run and so not reported.
+  assert.deepEqual(testsField(r.receipt).value, { pass: 3, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 1, notPassed: [] }, r.receipt);
+});
+
+test('run-log --exact-test fails loud when a named test is missing, skipped or matched twice', (t) => {
+  const exactRun = exactFixture(t);
+  /** @type {[string, string[]][]} */
+  const cases = [['no such test', ['a.test.mjs']], ['skipped one', ['a.test.mjs']], ['twice', ['a.test.mjs', 'b.test.mjs']]];
+  for (const [title, files] of cases) {
+    const r = exactRun([title], files);
+    assert.equal(r.status, 1, `${title}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.exit, 'exit 1', `${title}: ${r.receipt}`);
+    assert.equal(testsField(r.receipt).value.fail, 0, `${title}: the decoys must not run: ${r.receipt}`);
+    const failure = r.stderr.split('\n').find((line) => line.startsWith('run-log: exact test selection failed:'));
+    assert.ok(failure?.includes(title), `${title}: ${r.stderr}`);
+  }
+});
+
+test('run-log --exact-test refuses a command whose tests it cannot count', (t) => {
+  for (const [name, args] of [
+    ['a command that is not node --test', ['--exact-test', 'twice', 'exact', '--', 'npm', 'test']],
+    ['a node --test run that picks its own reporter', ['--exact-test', 'twice', 'exact', '--', 'node', '--test', '--test-reporter=tap', 'a.test.mjs']],
+    ['a missing title', ['--exact-test', '--', 'node', '--test', 'a.test.mjs']],
+    ['a blank title', ['--exact-test', ' ', 'exact', '--', 'node', '--test', 'a.test.mjs']],
+  ]) {
+    const dir = freshDir(t, 'run-log-exact-');
+    const fake = fakeSpawn();
+    const r = runMain(dir, args, { spawnSync: fake.spawnSync });
+    assert.equal(r.exitCode, 2, `${name}: ${r.stderr}`);
+    assert.deepEqual(started(fake.calls), [], `${name} must start no command`);
+    assert.equal(existsSync(join(dir, '.claude')), false, `${name} must write no receipt`);
+  }
 });
 
 test('strict cleanup counts a replaced outcome report with a different full file ID', (t) => {
