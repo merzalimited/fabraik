@@ -1781,7 +1781,7 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "96ad97a09f4e2d0bce44e2cf02bfe7ad23637de57e01b98e1a2e3a2b05059f4a"
+      "sha256": "bc3bdd758c613c89a1948ded96c0029d09e46a306967d9658b03db8b23221e71"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
@@ -1789,7 +1789,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "2dc197a1a683b41051d95bc7f7e216c153fbafedfb2c9de6fa43c23f222d1658"
+      "sha256": "e906b1b9d38b5ea94185de48adf42042aa9698944c3d4251f3a0ba8d87cfd47f"
     },
     {
       "path": "scripts/lib/sweep-scope-corpus.mjs",

@@ -6,14 +6,12 @@ import assert from 'node:assert/strict';
 import { chmodSync, constants, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import * as settingsStateModule from './settings-state.mjs';
+import * as settingsState from './settings-state.mjs';
 
 const sandbox = mkdtempSync(join(tmpdir(), 'settings-'));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
 const folder = () => mkdtempSync(join(sandbox, 'dir-'));
 const WINDOWS = process.platform === 'win32';
-// Typed loosely so the file type-checks before the writer and the parser exist.
-const settingsState = /** @type {any} */ (settingsStateModule); // any because the writer and the parser do not exist yet
 
 // Whether this machine lets an unprivileged process create a file symlink. Only Windows without Developer Mode or
 // administrator rights refuses, with EPERM; any other failure, and any failure elsewhere, is thrown.
