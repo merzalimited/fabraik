@@ -84,4 +84,4 @@ jobs:
           RUN_LOG_TEMP: strict
         run: >-
           node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: "
-          scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs
+          scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs scripts/lib/coordinator.test.mjs
