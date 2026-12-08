@@ -50,7 +50,7 @@ const repositoryName = (value) => typeof value === 'string' && value.split('/').
 function isCheckSummary(value) {
   if (!isPlainObject(value) || !Object.keys(value).every((key) => CHECK_KEYS.includes(key))) return false;
   const { started, elapsedMs, command, receipt, tests, head, diff, evidence } = value;
-  const outcome = (entry, extra) => exitCodeOf(entry) || OUTCOME_CAUSES.includes(entry) || entry === extra;
+  const outcome = (entry, extra) => exitCodeOf(entry) || OUTCOME_CAUSES.includes(entry) || (entry !== undefined && entry === extra);
   return isInstant(started) && countOf(elapsedMs) && outcome(command) && outcome(receipt, 'not-written')
     && (tests === undefined || (isPlainObject(tests) && Object.keys(tests).length === TEST_KEYS.length
       && TEST_KEYS.every((key) => countOf(tests[key]))))
