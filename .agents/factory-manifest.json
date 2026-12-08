@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "2f5615b10adfb387062428b6c17dc51dc877901bc4a9bf57259af5c1c06d7e20"
+      "sha256": "48d67eb665ec382df2032f493d0699fd0a25fd6303fd9dd110c5e740385ae237"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -279,7 +279,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "a70087edd76457057c183f5f8589d05883bb5ca8d8c78e5ea76512a786074e48"
+      "sha256": "b27cb0a61367e582ac902f336468cfd7bdc66ff5ab97e6009ccd683d165674db"
     },
     {
       "path": ".agents/skills/resume/references/herdr-rate-limit.md",
@@ -907,7 +907,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "2f5615b10adfb387062428b6c17dc51dc877901bc4a9bf57259af5c1c06d7e20"
+      "sha256": "48d67eb665ec382df2032f493d0699fd0a25fd6303fd9dd110c5e740385ae237"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -915,7 +915,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "a70087edd76457057c183f5f8589d05883bb5ca8d8c78e5ea76512a786074e48"
+      "sha256": "b27cb0a61367e582ac902f336468cfd7bdc66ff5ab97e6009ccd683d165674db"
     },
     {
       "path": ".claude/skills/resume/references/herdr-rate-limit.md",
@@ -1669,11 +1669,11 @@
     },
     {
       "path": "scripts/lib/merge-watch.mjs",
-      "sha256": "39c7abdda88af0b591fe7aa21cf92c86c24a5fae7feac96ed75df0c8c133fc49"
+      "sha256": "bb93b39f1feb655dc944f9efb3870d28eee1b7bd137125852d4f9a940486df1b"
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "b6ec1024c5c3651d1e2af8ca5b95e32cc2efa554c99ae12fbc08030aeb1abddc"
+      "sha256": "ee4c4d7be9ac3e37a7f0e4db228ddd55e418053f4257669b99173fb6e827b3aa"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1862,7 +1862,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "22512bdc3a3ebecf0894695f8d17a4ace9f0ae7331895f737a3b8ebb3c4f7cb6"
+      "sha256": "e4edee63469f05a76346165df455037a3a68711974840d45468508f6b1b9174a"
     },
     {
       "path": "scripts/owner-queue.mjs",

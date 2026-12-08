@@ -4,7 +4,7 @@
 // `gh pr checks --required` lists a check only once GitHub has created its run, so the full
 // required set is read first, from the base branch's classic protection and every page of its
 // rules; a required name the checks have not listed yet counts as `unreported`. So does a failed
-// required check while a newer run of the same workflow on the same head commit has not finished,
+// required check, and in the required-check wait a cancelled one too, while a newer run of the same workflow on the same head commit has not finished,
 // because that run will report the check again. The first `gh`
 // failure stops the watch with no retry and no further read, and so does a successful reply it cannot read: a
 // required-check list that is not a list of names, a pull request state or merge state it does not know,
@@ -27,10 +27,12 @@ import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ghArgvPrefix } from './gh-exec.mjs';
-import { awaitRequiredSet, parseRequiredReports, requiredCheckArgs } from './merge-evidence.mjs';
+import { deliveryOriginSlug } from './home-project.mjs';
+import { awaitRequiredSet, originRepository, parseRequiredReports, readOrigin, requiredCheckArgs } from './merge-evidence.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, readManagedRecord, readManagedRecordSnapshot } from './pre-approved-run.mjs';
 
 export const WATCH_INTERVAL_MS = 30_000;
+export const CHECKS_LIMIT_MS = 45 * 60_000;
 export const queueNodeId = (id) => typeof id === 'string' && /^[A-Za-z0-9_+/=-]+$/.test(id);
 
 // The pull request states and GitHub's MergeStateStatus values.
@@ -80,23 +82,39 @@ async function supersededByNewerRun(link, ghExec) {
   return workflow_runs.some((run) => run.run_number > run_number && UNFINISHED_RUN_STATUSES.has(run.status));
 }
 
-// One bucket per reported required check, plus `unreported` for each required name not listed yet. A
-// failed check superseded by a newer unfinished run of its workflow counts as `unreported` too.
-async function readRequiredBuckets(pr, required, ghExec) {
+// The base branch's full required set, or the reason it is unknown: a ruleset that requires checks it does not name.
+async function requiredSetOf(baseRefName, ghExec) {
+  const { classic, ruled } = await awaitRequiredSet(baseRefName, ghExec);
+  if (ruled.some((entry) => typeof entry !== 'string')) {
+    return { refusal: `a ruleset requires checks it does not name, so the full required set is unknown: ${JSON.stringify(ruled)}` };
+  }
+  return { required: new Set([...classic, ...ruled]) };
+}
+
+const FAILED_ONLY = new Set(['fail']);
+const FAILED_OR_CANCELLED = new Set(['fail', 'cancel']);
+
+// One bucket per reported required check, plus `unreported` for each required name not listed yet, with the names
+// GitHub listed. A check in `rerun`, failed by default, superseded by a newer unfinished run of its workflow counts as
+// `unreported` too.
+async function readRequiredBuckets(pr, required, ghExec, rerun = FAILED_ONLY) {
   let output;
   try {
     output = await ghExec(requiredCheckArgs(pr));
   } catch (err) {
     if (!failureText(err).includes(NOTHING_REPORTED)) throw err;
-    return required.size === 0 ? [] : ['unreported'];
+    return { buckets: required.size === 0 ? [] : ['unreported'], reported: new Map() };
   }
   const { checks, unreported } = parseRequiredReports(output, required);
   // One read at a time, in the checks' order.
   const buckets = [];
+  const reported = new Map();
   for (const check of checks) {
-    buckets.push(check.bucket === 'fail' && await supersededByNewerRun(check.link, ghExec) ? 'unreported' : check.bucket);
+    const bucket = rerun.has(check.bucket) && await supersededByNewerRun(check.link, ghExec) ? 'unreported' : check.bucket;
+    buckets.push(bucket);
+    reported.set(check.name, bucket);
   }
-  return [...unreported.map(() => 'unreported'), ...buckets];
+  return { buckets: [...unreported.map(() => 'unreported'), ...buckets], reported };
 }
 
 // A run or job time as milliseconds; NaN unless GitHub sent a parseable string.
@@ -158,11 +176,13 @@ async function readJobs(runId, ghExec) {
 // head commit. The no-run clock runs only while a required check is unreported and no counted run on the head commit
 // is unfinished. A new head commit starts both clocks over, and so does `clear`, which a draft pass and a settling pass call.
 // `nextDeadline` is the clock time at which the earlier limit runs out, or undefined while neither clock runs.
+// `hasUnfinishedRun` tells whether the last `check` counted an unfinished run on the head commit.
 function createStallWatch(pr, ghExec, now) {
   let head;
   let readyAt;
   let noRunSince;
   let queuedSince;
+  let unfinishedRun = false;
   const start = (nextHead) => {
     head = nextHead;
     readyAt = undefined;
@@ -179,6 +199,7 @@ function createStallWatch(pr, ghExec, now) {
       const unfinished = (await readRuns(head, ghExec))
         .filter((run) => readyAt === null || timeOf(run.created_at) >= readyAt)
         .filter((run) => UNFINISHED_RUN_STATUSES.has(run.status));
+      unfinishedRun = unfinished.length > 0;
       if (buckets.includes('unreported') && unfinished.length === 0) {
         noRunSince ??= time;
         if (time - noRunSince >= NO_RUN_LIMIT_MS) {
@@ -200,6 +221,7 @@ function createStallWatch(pr, ghExec, now) {
       }
       return undefined;
     },
+    hasUnfinishedRun: () => unfinishedRun,
     nextDeadline() {
       const limits = [...queuedSince.values()].map((since) => since + QUEUED_JOB_LIMIT_MS);
       if (noRunSince !== undefined) limits.push(noRunSince + NO_RUN_LIMIT_MS);
@@ -234,14 +256,8 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
       await ghExec(['pr', 'view', pr, '--json', 'baseRefName,headRefName,isCrossRepository']),
     );
     record?.('deliver', { headRefName, isCrossRepository });
-    const { classic, ruled } = await awaitRequiredSet(baseRefName, ghExec);
-    if (ruled.some((entry) => typeof entry !== 'string')) {
-      return {
-        exitCode: 1,
-        reason: `a ruleset requires checks it does not name, so the full required set is unknown: ${JSON.stringify(ruled)}`,
-      };
-    }
-    const required = new Set([...classic, ...ruled]);
+    const { required, refusal } = await requiredSetOf(baseRefName, ghExec);
+    if (refusal !== undefined) return { exitCode: 1, reason: refusal };
     const stall = createStallWatch(pr, ghExec, now);
     let woken = 'start';
     /** @type {{ anchor: number, spent: number } | undefined} */
@@ -268,7 +284,7 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
         return { exitCode: 0, reason: 'merged' };
       }
       if (state === 'CLOSED') return { exitCode: 1, reason: 'closed without merging' };
-      const buckets = await readRequiredBuckets(pr, required, ghExec);
+      const { buckets } = await readRequiredBuckets(pr, required, ghExec);
       const view = `${state} ${mergeStateStatus}`;
       if (buckets.includes('fail')) return { exitCode: 1, reason: `a required check failed: ${buckets.join(' ')}` };
       if (mergeStateStatus === 'DIRTY' || mergeStateStatus === 'BEHIND') {
@@ -317,6 +333,123 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
     }
   } catch (err) {
     return { exitCode: 1, reason: failureText(err) };
+  }
+}
+
+const PLAIN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const REPORT_LIMIT_MS = 10 * 60_000;
+
+// Resolves to { exitCode, reason }: 0 once every required check passed or was skipped on the open, ready pull request at
+// `head` based on the repository's default branch, confirmed again after that pass with a fresh required set, 1 for every refusal and 74 when the
+// origin lookup or a `gh` read fails or a reply is unreadable. Every read after the origin lookup is bound to the github.com
+// repository the worktree's origin names, which any `GH_REPO` in `env` must agree with. `ghExec` is the synchronous
+// read the origin lookup needs and `ghRead` the awaited one. `gitEnv` returns the environment every `gitExec` read runs
+// in; it is called at most once, before the first Git read. `ready` and `deadline` are milliseconds on `now`'s clock:
+// no read starts at or after `deadline`, `gitEnv` included, and an outcome reached at or after it is 75 whatever it was.
+export async function watchChecks(options) {
+  const { deadline, now } = options;
+  const progress = { buckets: 'none read' };
+  const outcome = await waitForChecks(options, progress);
+  if (now() < deadline) return outcome;
+  return {
+    exitCode: 75,
+    reason: `the deadline ${new Date(deadline).toISOString().replace('.000Z', 'Z')} passed before the required checks settled: ${progress.buckets}`,
+  };
+}
+
+// `progress.buckets` holds the last required-check buckets read, for the deadline reason.
+async function waitForChecks({ pr, head, ready, deadline, gitExec, gitEnv, ghExec, ghRead, env, now, sleep }, progress) {
+  const beforeDeadline = (read) => (...args) => {
+    if (now() >= deadline) throw new Error('the deadline passed');
+    return read(...args);
+  };
+  const discover = beforeDeadline(gitEnv);
+  const readGit = beforeDeadline(gitExec);
+  let gitEnvironment;
+  const git = (args) => readGit(args, gitEnvironment);
+  const gh = beforeDeadline(ghExec);
+  const ghAwaited = beforeDeadline(ghRead);
+  let slug;
+  let origin;
+  try {
+    gitEnvironment = discover();
+    origin = readOrigin({ git });
+    slug = deliveryOriginSlug(origin);
+  } catch (err) {
+    return { exitCode: 1, reason: failureText(err) };
+  }
+  if (!FULL_NAME.test(slug)) return { exitCode: 1, reason: `the origin names no plain repository: ${slug}` };
+  const named = env.GH_REPO ? env.GH_REPO.replace(/^github\.com\//, '') : undefined;
+  if (named !== undefined && named.toLowerCase() !== slug.toLowerCase()) {
+    return { exitCode: 1, reason: `GH_REPO does not name the origin's repository ${slug}` };
+  }
+  const bound = (name) => ({ ...env, GH_HOST: 'github.com', GH_REPO: `github.com/${name}` });
+  try {
+    const repo = originRepository({ git, exec: (args) => gh(args, bound(slug)), origin });
+    if (repo.nameWithOwner.toLowerCase() !== slug.toLowerCase()) {
+      return { exitCode: 1, reason: `the origin ${slug} does not match the repository GitHub reports, ${repo.nameWithOwner}` };
+    }
+    const read = (args) => ghAwaited(args, bound(repo.nameWithOwner));
+    const base = repo.defaultBranch;
+    if (!PLAIN_BRANCH.test(base)) return { exitCode: 1, reason: `the default branch ${JSON.stringify(base)} is not one plain branch name` };
+    // The base's required set, or the reason it cannot be waited on: an unnamed rule or no required check at all.
+    const readSet = async () => {
+      const { required: set, refusal } = await requiredSetOf(base, read);
+      if (refusal !== undefined) return { refusal };
+      return set.size === 0 ? { refusal: `GitHub reported no configured required checks on ${base}` } : { required: set };
+    };
+    const first = await readSet();
+    if (first.refusal !== undefined) return { exitCode: 1, reason: first.refusal };
+    let required = first.required;
+    // The reason the pull request can no longer be delivered, or undefined while it is open, ready and based on the default branch.
+    const refusedIdentity = async () => {
+      const { state, isDraft, headRefOid, baseRefName } = JSON.parse(await read(['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,baseRefName']));
+      if (!PR_STATES.has(state) || typeof isDraft !== 'boolean' || typeof headRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(headRefOid) || typeof baseRefName !== 'string' || baseRefName === '') {
+        throw new Error(`unreadable pull request identity: ${JSON.stringify({ state, isDraft, headRefOid, baseRefName })}`);
+      }
+      if (state !== 'OPEN' || headRefOid !== head) return `the pull request is no longer open at ${head}: ${state} at ${headRefOid}`;
+      if (isDraft) return 'the pull request was returned to draft';
+      if (baseRefName !== base) return `the pull request base ${baseRefName} is not the default branch ${base}`;
+      return undefined;
+    };
+    const stall = createStallWatch(pr, read, now);
+    let anyReported = false;
+    for (;;) {
+      const refused = await refusedIdentity();
+      if (refused !== undefined) return { exitCode: 1, reason: refused };
+      const { buckets, reported } = await readRequiredBuckets(pr, required, read, FAILED_OR_CANCELLED);
+      progress.buckets = buckets.join(' ');
+      if (reported.size > 0) anyReported = true;
+      if (buckets.includes('fail') || buckets.includes('cancel')) return { exitCode: 1, reason: `a required check failed: ${buckets.join(' ')}` };
+      if (buckets.every((bucket) => bucket === 'pass' || bucket === 'skipping')) {
+        const refusedFinal = await refusedIdentity();
+        if (refusedFinal !== undefined) return { exitCode: 1, reason: refusedFinal };
+        const fresh = await readSet();
+        if (fresh.refusal !== undefined) return { exitCode: 1, reason: fresh.refusal };
+        if (![...fresh.required].some((name) => !reported.has(name))) return { exitCode: 0, reason: `required checks passed on ${head}` };
+        required = fresh.required;
+        await sleep(Math.max(0, Math.min(WATCH_INTERVAL_MS, deadline - now())));
+        continue;
+      }
+      const stalled = await stall.check(head, buckets);
+      // Only absent checks remain: before a stall or the deadline ends the wait, a fresh set may no longer name them.
+      const absentOnly = reported.size > 0 && [...reported.values()].every((bucket) => bucket === 'pass' || bucket === 'skipping');
+      if (absentOnly && (stalled !== undefined || deadline - now() <= WATCH_INTERVAL_MS)) {
+        const fresh = await readSet();
+        if (fresh.refusal !== undefined) return { exitCode: 1, reason: fresh.refusal };
+        if (fresh.required.size !== required.size || [...fresh.required].some((name) => !required.has(name))) {
+          required = fresh.required;
+          continue;
+        }
+      }
+      if (stalled !== undefined) return { exitCode: 1, reason: stalled };
+      if (!anyReported && stall.hasUnfinishedRun() && now() >= ready + REPORT_LIMIT_MS) {
+        return { exitCode: 1, reason: `no required check has reported for ${head} within 10 minutes of Ready` };
+      }
+      await sleep(Math.max(0, Math.min(WATCH_INTERVAL_MS, deadline - now())));
+    }
+  } catch (err) {
+    return { exitCode: 74, reason: failureText(err) };
   }
 }
 

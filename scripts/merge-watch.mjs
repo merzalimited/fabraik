@@ -19,8 +19,10 @@
 // Exit 2 on a bad argument, before any external read. The reason is always the last line of output.
 // A pull request watch reads through the probe-free `startGh`, awaiting each read so timers and other processes keep
 // running meanwhile; a `gh` failure, or a stop during a read, makes no further read.
+// With `--checks <pull-request-number> <full-head> <ready> <deadline>`, both times UTC `YYYY-MM-DDTHH:MM:SSZ` and the deadline at most 45 minutes after Ready, it only reads, from the explicit github.com repository the worktree's `origin` names and any `GH_REPO` set agrees with, and exits 0 once every required check, the set read again at the end, passed or was skipped on the same open, ready head based on the default branch, counting a failed or cancelled check that a newer unfinished run of its workflow will report again as pending; 1 on any other failed or cancelled required check, a moved head, another base, a draft or closed pull request, an origin that is not that repository, a default branch that is not one plain branch name, a base requiring no checks, an unnamed required rule, either stall stop once a fresh required set still names what blocks it, or no required check listed 10 minutes after Ready; 74 when the origin lookup or `gh` fails or a reply is unreadable; 75 once the deadline passes, no read starting after it. Its stall clocks are its own, so the caller keeps one run alive to its exit.
 // Run: node scripts/merge-watch.mjs <pull-request-number>
 //      node scripts/merge-watch.mjs --draft job/<issue>
+//      node scripts/merge-watch.mjs --checks <pull-request-number> <full-head> <ready> <deadline>
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -30,12 +32,13 @@ import { recordJobEvent } from './lib/job-history.mjs';
 import { treeSettings } from './lib/runtimes.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runGh, startGh } from './lib/gh-exec.mjs';
-import { clearRetainedWatch, openEventRoute, queueNodeId, spawnTree, watchDraft, watchMerge } from './lib/merge-watch.mjs';
+import { CHECKS_LIMIT_MS, clearRetainedWatch, openEventRoute, queueNodeId, spawnTree, watchChecks, watchDraft, watchMerge } from './lib/merge-watch.mjs';
 import { LINEAR_IDENTIFIER } from './lib/tracker.mjs';
 import { verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
 
 const USAGE = 'usage: node scripts/merge-watch.mjs <pull-request-number> | --draft job/<issue>';
 const ROUTE_USAGE = 'usage: node scripts/merge-watch.mjs --delivery-route';
+const CHECKS_USAGE = 'usage: node scripts/merge-watch.mjs --checks <pull-request-number> <full-head> <ready> <deadline>, each time UTC YYYY-MM-DDTHH:MM:SSZ';
 const positiveInteger = (value) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 
 function deliveryForm(args) {
@@ -66,6 +69,17 @@ function deliveryForm(args) {
     return { mode: /** @type {const} */ ('watch'), pr: Number(command) };
   }
   return undefined;
+}
+
+// `--checks <pull-request-number> <full-head> <ready> <deadline>`, with both times as milliseconds, or undefined when malformed.
+function checksForm(args) {
+  const [command, pr, head, ...times] = args;
+  if (args.length !== 5 || command !== '--checks' || !/^[1-9]\d*$/.test(pr) || !/^[0-9a-f]{40}$/.test(head)) return undefined;
+  const [ready, deadline] = times.map((time) => {
+    const ms = Date.parse(time);
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(time) && Number.isFinite(ms) && new Date(ms).toISOString() === time.replace('Z', '.000Z') ? ms : undefined;
+  });
+  return ready === undefined || deadline === undefined ? undefined : { pr, head, ready, deadline };
 }
 
 // job/<N> on GitHub and markdown, job/<ID> on Linear: both accepted, since this script reads no configuration.
@@ -171,6 +185,34 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     output.log(reason);
     return exitCode;
   }
+  if (args[0] === '--checks') {
+    const form = checksForm(args);
+    if (!form) {
+      output.error(CHECKS_USAGE);
+      return 2;
+    }
+    const now = dependencies.now ?? Date.now;
+    if (form.ready > now()) {
+      output.error(`the Ready time must not be in the future: ${args[3]}`);
+      return 2;
+    }
+    if (form.deadline - form.ready > CHECKS_LIMIT_MS) {
+      output.error(`the deadline must be at most 45 minutes after Ready: ${args[4]}`);
+      return 2;
+    }
+    const { exitCode, reason } = await watchChecks({
+      ...form,
+      gitEnv: dependencies.gitEnv ?? (() => gitEnvironment(15_000)),
+      gitExec: dependencies.gitExec ?? ((gitArgs, env) => execFileSync('git', gitArgs, { env, encoding: 'utf8', stdio: 'pipe', timeout: 15_000 })),
+      ghExec,
+      ghRead,
+      env: dependencies.env ?? process.env,
+      now,
+      sleep: dependencies.sleep ?? delay,
+    });
+    output.log(reason);
+    return exitCode;
+  }
   const delivery = deliveryForm(args);
   if (delivery) {
     // The route form prints only its verdict line, so its unavailability is a hold with a fixed sentence.
@@ -255,7 +297,7 @@ async function clearPinnedWatch() {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
   const routeForm = args[0] === '--delivery-route';
-  const { refusal, cleanupOnly } = routeForm && args.length !== 1 ? {} : pinStanding(args);
+  const { refusal, cleanupOnly } = routeForm && args.length !== 1 || args[0] === '--checks' && !checksForm(args) ? {} : pinStanding(args);
   if (refusal !== undefined && routeForm) {
     process.exitCode = routeHold(console, 'The live job or its origin repository could not be verified.');
   } else if (refusal !== undefined) {

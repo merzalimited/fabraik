@@ -64,9 +64,14 @@ function scenarioReply(args, scenario) {
     return refuse('draft read was not bound to origin');
   }
   const step = (n) => scenario.steps[Math.min(n, scenario.steps.length) - 1];
+  if (scenario.origin && JSON.stringify(args) === JSON.stringify(['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', scenario.origin.url])) return scenario.origin.reply;
   if (args[0] === 'pr') {
     if (!args.includes('7')) return refuse('<pr> was not passed');
     if (args[1] === 'view' && flag('--json') === 'baseRefName,headRefName,isCrossRepository') return scenario.base;
+    if (args[1] === 'view' && flag('--json') === 'state,isDraft,headRefOid,baseRefName') {
+      scenario.n += 1;
+      return step(scenario.n).identity;
+    }
     const fields = args[1] === 'view' ? (flag('--json') ?? '').split(',') : [];
     if (['state', 'mergeStateStatus', 'headRefOid'].every((field) => fields.includes(field)) && fields.every((field) => ['state', 'mergeStateStatus', 'headRefOid', 'autoMergeRequest'].includes(field))) {
       scenario.n += 1;
@@ -86,8 +91,10 @@ function scenarioReply(args, scenario) {
     if (!path || !path.startsWith('repos/{owner}/{repo}/')) return refuse('api path without repos/{owner}/{repo}/');
     if (path === 'repos/{owner}/{repo}/branches/trunk') return scenario.branch;
     if (path === 'repos/{owner}/{repo}/rules/branches/trunk') {
-      const [code, pages] = scenario.rules;
-      if (code !== 0) return scenario.rules;
+      scenario.rulesReads = (scenario.rulesReads ?? 0) + 1;
+      const rules = scenario.rulesReads > 1 && scenario.laterRules ? scenario.laterRules : scenario.rules;
+      const [code, pages] = rules;
+      if (code !== 0) return rules;
       if (!args.includes('--paginate')) return [0, JSON.stringify(pages[0])];
       return [0, args.includes('--slurp') ? JSON.stringify(pages) : pages.map((page) => JSON.stringify(page)).join('')];
     }
@@ -143,18 +150,25 @@ const UNKNOWN_RUNNING = { ...CHECKS_RUNNING, view: view('OPEN', 'UNKNOWN') };
 // The base branch requires `classic` through classic protection and `ruled` through a ruleset; the default union is
 // split across the two sources so dropping either read shows. The rules come as two pages, the ruleset's checks on
 // page two so reading page one alone shows; `extraRules` joins page two. `branch` or `rules` replaces that read's
-// reply, and `base` the base-branch read's. `actions` maps a path under `actions/` to its reply. A step's `runs` and
+// reply, `laterRules` every rules read after the first, and `base` the base-branch read's. `actions` maps a path under `actions/` to its reply. A step's `runs` and
 // `jobs` replace that pass's workflow run and job replies. `timeline` replaces the pull request timeline's reply, which
 // defaults to one page with no event, a pull request that was never a draft.
 /**
- * @typedef {{ classic?: string[], ruled?: string[], extraRules?: object[], base?: unknown[], branch?: unknown[], rules?: unknown[],
- *   actions?: Record<string, unknown[]>, draft?: { origin: string, reply: unknown[] }, timeline?: unknown[] }} ScenarioOptions
+ * @typedef {{ classic?: string[], ruled?: string[], extraRules?: object[], base?: unknown[], branch?: unknown[], rules?: unknown[], laterRules?: unknown[],
+ *   actions?: Record<string, unknown[]>, draft?: { origin: string, reply: unknown[] }, origin?: { url: string, reply: unknown[] }, timeline?: unknown[] }} ScenarioOptions
  */
 /** @param {object[]} steps @param {ScenarioOptions} [options] */
-function createScenario(steps, { classic = ['test'], ruled = ['sweep-scope'], extraRules = [], base, branch, rules, actions = {}, draft, timeline } = {}) {
+function createScenario(steps, { classic = ['test'], ruled = ['sweep-scope'], extraRules = [], base, branch, rules, laterRules, actions = {}, draft, origin, timeline } = {}) {
   return {
-    steps: steps.map((step) => ({ runs: runsReply(workflowRun(501, 'completed')), jobs: jobsReply(), ...step })),
+    steps: steps.map((step) => ({
+      runs: runsReply(workflowRun(501, 'completed')),
+      jobs: jobsReply(),
+      identity: [0, JSON.stringify({ state: 'OPEN', isDraft: false, headRefOid: HEAD, baseRefName: 'trunk' })],
+      ...step,
+    })),
     draft,
+    origin,
+    laterRules,
     timeline: timeline ?? [0, JSON.stringify([[]])],
     n: 0,
     actions,
@@ -357,23 +371,77 @@ function runCli(args, steps = [MERGED], options) {
     },
     ['GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'],
   );
-  if (options?.draft) {
-    for (const gitArgs of [['init', '--quiet'], ['remote', 'add', 'origin', options.draft.origin]]) {
+  const originUrl = options?.draft?.origin ?? options?.origin?.url;
+  if (originUrl) {
+    for (const gitArgs of [['init', '--quiet'], ['remote', 'add', 'origin', originUrl]]) {
       const setup = spawnSync('git', gitArgs, { cwd: dir, encoding: 'utf8', env });
       assert.equal(setup.status, 0, setup.stderr || setup.error?.message || 'git setup failed with no output');
     }
   }
   const run = spawnSync(process.execPath, [CLI, ...args], {
-    ...(options?.draft ? { cwd: dir } : options?.cwd ? { cwd: options.cwd } : {}),
+    ...(options?.draft || options?.origin ? { cwd: dir } : options?.cwd ? { cwd: options.cwd } : {}),
     encoding: 'utf8',
     timeout: 30_000,
-    env,
+    env: { ...env, ...options?.childEnv },
   });
   const calls = readCalls(dir);
   rmSync(dir, { recursive: true, force: true });
   for (const call of calls.filter((call) => call[0] === 'webhook')) assert.deepEqual(call, FORWARD_ARGS, 'the one forward is on the watched repository');
   assertOwnHookWrites(calls.filter((call) => call[0] !== 'webhook'), [WIRE_HOOK_ID]);
   return { ...run, calls, lastOut: run.stdout.trimEnd().split('\n').at(-1) };
+}
+
+// The `--checks` wait's origin: the repository the worktree's origin names and the one GitHub reports for it, whose
+// default branch is the scenario's `trunk`.
+const ORIGIN = {
+  url: 'https://github.com/owner/repo.git',
+  reply: [0, JSON.stringify({ id: 'R_origin', nameWithOwner: 'owner/repo', defaultBranchRef: { name: 'trunk' } })],
+};
+const CHECKS_USAGE = 'usage: node scripts/merge-watch.mjs --checks <pull-request-number> <full-head> <ready> <deadline>, each time UTC YYYY-MM-DDTHH:MM:SSZ';
+const at = (minutes) => new Date(START_CLOCK + minutes * MIN).toISOString().replace('.000Z', 'Z');
+const CHECKS_PASSED = checks({ test: 'pass', 'sweep-scope': 'skipping' });
+
+// Runs `--checks` in-process against the scenario on a fake clock that starts at START_CLOCK and moves only by sleeps and
+// by a step's `identityTakes` ms after its identity reply, and by `rulesTakes` ms after every rules reply but the first.
+// `ready` and `deadline` are minutes from START_CLOCK. One synchronous `ghExec(args, env)` serves every read and records the
+// environment each was given. A sleep past the two-hundredth, or a clock past 50 minutes, means the wait never stopped.
+/** @param {object[]} steps @param {ScenarioOptions & { ready?: number, deadline?: number, env?: object, rulesTakes?: number, gitEnv?: (clock: { advance: (ms: number) => void }) => object }} [options] */
+async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_HOST: 'ghe.example.com' }, rulesTakes = 0, gitEnv, ...scenarioOptions } = {}) {
+  const scenario = createScenario(steps, { origin: ORIGIN, ...scenarioOptions });
+  const calls = [];
+  const envs = [];
+  const callTimes = [];
+  let clock = START_CLOCK;
+  let rulesReads = 0;
+  const ghExec = (args, callEnv) => {
+    calls.push(args);
+    envs.push(callEnv);
+    callTimes.push(clock - START_CLOCK);
+    const [code, body] = scenarioReply(args, scenario);
+    const kind = callKind(args);
+    if (kind === 'view') clock += /** @type {{ identityTakes?: number }} */ (scenario.steps[Math.min(scenario.n, scenario.steps.length) - 1]).identityTakes ?? 0;
+    if (kind === 'rules' && ++rulesReads > 1) clock += rulesTakes;
+    if (code === 0) return body + '\n';
+    throw Object.assign(new Error(body), { status: code, stdout: '', stderr: body + '\n' });
+  };
+  const gitCalls = [];
+  const gitExec = (gitArgs) => {
+    gitCalls.push(gitArgs);
+    return (scenarioOptions.origin ?? ORIGIN).url + '\n';
+  };
+  let gitEnvCalls = 0;
+  const gitEnvOption = gitEnv ? { gitEnv: () => { gitEnvCalls += 1; return gitEnv({ advance: (ms) => { clock += ms; } }); } } : {};
+  const lines = [];
+  const output = { log: (line) => lines.push(line), error: (line) => lines.push(line) };
+  const sleepTimes = [];
+  const sleep = async (ms) => {
+    sleepTimes.push(ms);
+    clock += ms;
+    if (sleepTimes.length > 200 || clock - START_CLOCK > 50 * MIN) throw new Error('the watch did not stop');
+  };
+  const status = await main(['--checks', '7', HEAD, at(ready), at(deadline)], { ghExec, gitExec, output, now: () => clock, sleep, env, ...gitEnvOption });
+  assertReadOnly(calls);
+  return { status, lines, last: lines.at(-1), calls, gitCalls, gitEnvCalls, envs, callTimes, sleepTimes, stoppedAt: clock - START_CLOCK };
 }
 
 test('merge-watch exits 2 with its usage before any gh call for a missing, non-numeric or extra argument, or any flag outside the draft form', () => {
@@ -3134,4 +3202,398 @@ test('ANTI-REGRESSION: only the exact three-word delivery hold command is a deli
     'sh -c node /w/scripts/merge-watch.mjs --hold-delivery',
     'node /w/scripts/merge-watch.mjs',
   ]) assert.equal(watchLib.isHoldDelivery(args), false, `rejected: ${args}`);
+});
+
+const identityOf = (overrides) => [0, JSON.stringify({ state: 'OPEN', isDraft: false, headRefOid: HEAD, baseRefName: 'trunk', ...overrides })];
+const originReplying = (repository) => ({ url: ORIGIN.url, reply: [0, JSON.stringify({ id: 'R_origin', nameWithOwner: 'owner/repo', defaultBranchRef: { name: 'trunk' }, ...repository })] });
+const IN_PROGRESS = { runs: runsReply(workflowRun(501, 'in_progress')), jobs: jobsReply(testJob({ status: 'in_progress', runner_name: 'runner-1' })) };
+
+test('checks wait: a healthy run waits through partial reports past 15 and 25 minutes and ends 0, every read bound to origin', async () => {
+  const partial = { ...IN_PROGRESS, checks: checks({ 'sweep-scope': 'skipping' }) };
+  const run = await checksWait([
+    ...Array.from({ length: 50 }, () => partial),
+    { ...IN_PROGRESS, checks: checks({ test: 'pass' }) },
+    { checks: CHECKS_PASSED },
+    { checks: CHECKS_PASSED },
+  ]);
+  assert.equal(run.status, 0, run.lines.join('\n'));
+  assert.equal(run.last, `required checks passed on ${HEAD}`);
+  assert.equal(run.stoppedAt, 25.5 * MIN, 'the wait ends at the pass that sees both checks, 25 minutes 30 seconds in');
+  assert.ok(run.callTimes.some((time) => time > 25 * MIN) && run.callTimes.some((time) => time > 15 * MIN && time < 25 * MIN), 'the wait read through 15 and 25 minutes');
+  assert.equal(run.calls.filter((call) => callKind(call) === 'view').length, 53, 'one identity read per pass and the final one');
+  assert.ok(run.calls.some((call) => call[0] === 'repo' && call[1] === 'view'), 'the repository is looked up from origin');
+  for (const [index, env] of run.envs.entries()) {
+    assert.equal(env?.GH_HOST, 'github.com', `gh ${run.calls[index].join(' ')} must run against github.com`);
+    assert.equal(env?.GH_REPO, 'github.com/owner/repo', `gh ${run.calls[index].join(' ')} must be bound to the origin repository`);
+  }
+});
+
+test('checks wait: a moved head, a draft, a closed pull request, or a base other than the default branch ends 1, on the first read or the final one', async () => {
+  const first = async (identity, last) => {
+    const run = await checksWait([{ identity, checks: CHECKS_PASSED }]);
+    assert.equal(run.status, 1, run.lines.join('\n'));
+    assert.equal(run.last, last);
+  };
+  await first(identityOf({ headRefOid: OTHER_HEAD }), `the pull request is no longer open at ${HEAD}: OPEN at ${OTHER_HEAD}`);
+  await first(identityOf({ isDraft: true }), 'the pull request was returned to draft');
+  await first(identityOf({ state: 'CLOSED' }), `the pull request is no longer open at ${HEAD}: CLOSED at ${HEAD}`);
+  await first(identityOf({ baseRefName: 'release' }), 'the pull request base release is not the default branch trunk');
+  const final = async (identity, last) => {
+    const run = await checksWait([{ checks: CHECKS_PASSED }, { identity, checks: CHECKS_PASSED }]);
+    assert.equal(run.status, 1, run.lines.join('\n'));
+    assert.equal(run.last, last);
+  };
+  await final(identityOf({ headRefOid: OTHER_HEAD }), `the pull request is no longer open at ${HEAD}: OPEN at ${OTHER_HEAD}`);
+  await final(identityOf({ baseRefName: 'release' }), 'the pull request base release is not the default branch trunk');
+});
+
+test('checks wait: origin, repository, identity and default-branch refusals stop before the reads they guard', async () => {
+  const steps = [{ checks: CHECKS_PASSED }];
+  const foreign = await checksWait(steps, { origin: { url: 'https://ghe.example.com/owner/repo.git', reply: ORIGIN.reply } });
+  assert.equal(foreign.status, 1, foreign.lines.join('\n'));
+  assert.deepEqual(foreign.calls, [], 'a host other than github.com is refused before any gh call');
+
+  const unnamed = await checksWait(steps, { origin: { url: 'https://github.com/owner/.git', reply: ORIGIN.reply } });
+  assert.equal(unnamed.status, 1, unnamed.lines.join('\n'));
+  assert.equal(unnamed.last, 'the origin names no plain repository: owner/');
+  assert.deepEqual(unnamed.calls, []);
+
+  const secret = 'SECRET-MARKER-178';
+  const disagreeing = await checksWait(steps, { env: { GH_REPO: `https://user:${secret}@github.com/other/repo` } });
+  assert.equal(disagreeing.status, 1, disagreeing.lines.join('\n'));
+  assert.equal(disagreeing.last, "GH_REPO does not name the origin's repository owner/repo");
+  assert.deepEqual(disagreeing.calls, []);
+  assert.ok(disagreeing.lines.every((line) => !line.includes(secret)), 'the GH_REPO value is never echoed');
+
+  const renamed = await checksWait(steps, { origin: originReplying({ nameWithOwner: 'other/repo' }) });
+  assert.equal(renamed.status, 1, renamed.lines.join('\n'));
+  assert.equal(renamed.last, 'the origin owner/repo does not match the repository GitHub reports, other/repo');
+  assert.ok(renamed.calls.every((call) => call[0] === 'repo'), 'no pull request read follows a mismatching repository');
+
+  const lookup = await checksWait(steps, { origin: { url: ORIGIN.url, reply: [1, 'boom'] } });
+  assert.equal(lookup.status, 74, lookup.lines.join('\n'));
+
+  const withoutBase = JSON.stringify({ state: 'OPEN', isDraft: false, headRefOid: HEAD });
+  for (const identity of [[0, withoutBase], [0, 'not json'], [1, 'boom']]) {
+    const run = await checksWait([{ identity, checks: CHECKS_PASSED }]);
+    assert.equal(run.status, 74, `${identity[1]}: ${run.lines.join('\n')}`);
+  }
+
+  const branch = await checksWait(steps, { origin: originReplying({ defaultBranchRef: { name: 'release#notes' } }) });
+  assert.equal(branch.status, 1, branch.lines.join('\n'));
+  assert.equal(branch.last, 'the default branch "release#notes" is not one plain branch name');
+  assert.ok(branch.calls.every((call) => !['branch', 'rules'].includes(callKind(call))), 'no branch or rules read follows an odd default branch');
+});
+
+test('checks wait: malformed forms, a future Ready time and a deadline over 45 minutes after Ready exit 2 before any read', async () => {
+  const [ready, deadline] = [at(0), at(45)];
+  const reads = [];
+  const refuse = (args) => { reads.push(args); throw new Error('no read is allowed'); };
+  for (const args of [
+    ['--checks', '7'],
+    ['--checks', '7', 'abc', ready, deadline],
+    ['--checks', '0', HEAD, ready, deadline],
+    ['--checks', '7', HEAD, deadline],
+    ['--checks', '7', HEAD, ready, '2026-01-01T10:00:00+01:00'],
+    ['--checks', '7', HEAD, ready, '2026-02-30T10:00:00Z'],
+    ['--checks', '7', HEAD, ready, '2026-13-01T10:00:00Z'],
+    ['--checks', '7', HEAD, ready, deadline, 'extra'],
+  ]) {
+    const lines = [];
+    const output = { log: (line) => lines.push(line), error: (line) => lines.push(line) };
+    const status = await main(args, { ghExec: refuse, gitExec: refuse, output, now: () => START_CLOCK, sleep: async () => {}, env: {} });
+    assert.equal(status, 2, `${JSON.stringify(args)} must exit 2`);
+    assert.equal(lines.at(-1), CHECKS_USAGE, `${JSON.stringify(args)} must print the checks usage`);
+  }
+  assert.deepEqual(reads, [], 'a malformed form makes no gh or origin read');
+
+  const future = await checksWait([{ checks: CHECKS_PASSED }], { ready: 1 });
+  assert.equal(future.status, 2, future.lines.join('\n'));
+  assert.equal(future.last, `the Ready time must not be in the future: ${at(1)}`);
+  assert.deepEqual(future.calls, []);
+
+  const capped = await checksWait([{ checks: CHECKS_PASSED }], { ready: 0, deadline: 46 });
+  assert.equal(capped.status, 2, capped.lines.join('\n'));
+  assert.equal(capped.last, `the deadline must be at most 45 minutes after Ready: ${at(46)}`);
+  assert.deepEqual(capped.calls, []);
+});
+
+test('checks wait: as a process, exits 0 on an open ready pull request whose required checks passed from its own worktree, and 2 on a malformed form under a refused pin', () => {
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'merge-watch-other-')));
+  try {
+    const setupEnv = routeGh.env({ GIT_CONFIG_GLOBAL: join(other, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' });
+    for (const gitArgs of [['init', '--quiet'], ['remote', 'add', 'origin', 'https://github.com/other/repo.git']]) {
+      const setup = spawnSync('git', gitArgs, { cwd: other, encoding: 'utf8', env: setupEnv });
+      assert.equal(setup.status, 0, setup.stderr || setup.error?.message || 'git setup failed with no output');
+    }
+    const stamp = (offset) => new Date(Date.now() + offset).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const passed = runCli(['--checks', '7', HEAD, stamp(-MIN), stamp(30 * MIN)], [{ view: OPEN_BLOCKED, checks: CHECKS_PASSED }], {
+      origin: ORIGIN,
+      env: { GH_REPO: 'github.com/owner/repo' },
+      childEnv: { GIT_DIR: join(other, '.git') },
+    });
+    assert.equal(passed.status, 0, `stdout:\n${passed.stdout}\nstderr:\n${passed.stderr}`);
+    assert.equal(passed.lastOut, `required checks passed on ${HEAD}`);
+    assert.ok(passed.calls.some((call) => call[0] === 'repo' && call[1] === 'view'), 'the repository is looked up from the worktree origin');
+    assertReadOnly(passed.calls);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
+
+  const marker = 'SECRET-MARKER-178';
+  const refused = runCli(['--checks', '7'], [MERGED], { cwd: CODE_ROOT, env: { FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: join(tmpdir(), marker) } });
+  assert.equal(refused.status, 2, `stdout:\n${refused.stdout}\nstderr:\n${refused.stderr}`);
+  assert.equal(refused.stderr.trimEnd().split('\n').at(-1), CHECKS_USAGE);
+  assert.equal(refused.stdout, '');
+  assert.ok(!refused.stderr.includes(marker), 'the refused pin\'s path is not echoed');
+});
+
+test('checks wait: a failed or cancelled required check ends 1, and a cancelled report a newer unfinished run supersedes keeps waiting past 10 minutes', async () => {
+  for (const bucket of ['fail', 'cancel']) {
+    const run = await checksWait([{ checks: checks({ test: bucket, 'sweep-scope': 'pass' }) }]);
+    assert.equal(run.status, 1, `${bucket}: ${run.lines.join('\n')}`);
+    assert.equal(run.last, `a required check failed: ${bucket} pass`);
+    assert.equal(run.stoppedAt, 0, `${bucket} stops on the first pass`);
+  }
+
+  const cancelled = [0, JSON.stringify([{ name: 'test', bucket: 'cancel', link: 'https://github.com/owner/repo/actions/runs/600/job/77' }])];
+  const superseded = { checks: cancelled, runs: runsReply(workflowRun(600, 'in_progress')), jobs: jobsReply(testJob({ status: 'in_progress', runner_name: 'runner-1' })) };
+  const run = await checksWait(
+    [...Array.from({ length: 22 }, () => superseded), { checks: CHECKS_PASSED }, { checks: CHECKS_PASSED }],
+    {
+      actions: {
+        'runs/600': [0, JSON.stringify({ workflow_id: 9, run_number: 1, head_sha: HEAD })],
+        [`workflows/9/runs?head_sha=${HEAD}`]: [0, JSON.stringify({ workflow_runs: [{ run_number: 2, status: 'in_progress' }] })],
+      },
+    },
+  );
+  assert.equal(run.status, 0, run.lines.join('\n'));
+  assert.equal(run.last, `required checks passed on ${HEAD}`);
+  assert.equal(run.stoppedAt, 11 * MIN, 'the superseded cancellation is not a verdict, so the wait runs on to the pass at 11 minutes');
+});
+
+test('checks wait: a job queued 15 minutes with no runner ends 1 naming the machine', async () => {
+  const waiting = { checks: checks({ test: 'pending', 'sweep-scope': 'pending' }), runs: runsReply(workflowRun(501, 'queued')), jobs: jobsReply(testJob()) };
+  const run = await checksWait([waiting]);
+  assert.equal(run.status, 1, run.lines.join('\n'));
+  assert.equal(run.last, 'a test job has waited 15 minutes for a machine: test (linux) waits for a runner labelled self-hosted, linux');
+  assert.equal(run.stoppedAt, 15 * MIN);
+});
+
+test('checks wait: with no required check reported, the wait ends 1 at 10 minutes, measured from Ready for missing reports, whether or not another run is unfinished', async () => {
+  const noRun = await checksWait([NO_RUN_PASS]);
+  assert.equal(noRun.status, 1, noRun.lines.join('\n'));
+  assert.equal(noRun.last, NO_RUN_REASON);
+  assert.ok(noRun.callTimes.includes(9.5 * MIN), 'the wait was still reading at 9 minutes 30 seconds');
+  assert.equal(noRun.stoppedAt, 10 * MIN);
+
+  const unrelated = { checks: UNREPORTED, runs: runsReply(workflowRun(501, 'in_progress')), jobs: jobsReply(testJob({ status: 'in_progress', runner_name: 'runner-1' })) };
+  const unreported = await checksWait([unrelated], { ready: -4 });
+  assert.equal(unreported.status, 1, unreported.lines.join('\n'));
+  assert.equal(unreported.last, `no required check has reported for ${HEAD} within 10 minutes of Ready`);
+  assert.ok(unreported.callTimes.includes(5.5 * MIN), 'the wait was still reading at 5 minutes 30 seconds');
+  assert.equal(unreported.stoppedAt, 6 * MIN, 'the bound is ten minutes after Ready, not after the first read');
+});
+
+test('checks wait: an unnamed rule or a base requiring no checks ends 1, and a check added to or removed from the required set during the wait is followed', async () => {
+  const rulesNaming = (...names) => [0, [
+    [{ type: 'pull_request', parameters: {} }],
+    [{ type: 'required_status_checks', parameters: { required_status_checks: names.map((context) => ({ context })) } }],
+  ]];
+  const rule = { type: 'workflows', parameters: { workflows: [{ path: '.github/workflows/<workflow>.yml', repository_id: 1 }] } };
+  const unnamed = await checksWait([{ checks: CHECKS_PASSED }], { extraRules: [rule] });
+  assert.equal(unnamed.status, 1, unnamed.lines.join('\n'));
+  assert.equal(unnamed.last, 'a ruleset requires checks it does not name, so the full required set is unknown: ["sweep-scope",{"unnamed":"workflows"}]');
+
+  const nothing = await checksWait([{ checks: CHECKS_PASSED }], { classic: [], ruled: [] });
+  assert.equal(nothing.status, 1, nothing.lines.join('\n'));
+  assert.equal(nothing.last, 'GitHub reported no configured required checks on trunk');
+
+  const added = await checksWait(
+    [{ checks: CHECKS_PASSED }, {}, { checks: CHECKS_PASSED }, { checks: checks({ test: 'pass', 'sweep-scope': 'skipping', lint: 'pass' }) }, {}],
+    { laterRules: rulesNaming('sweep-scope', 'lint') },
+  );
+  assert.equal(added.status, 0, added.lines.join('\n'));
+  assert.equal(added.last, `required checks passed on ${HEAD}`);
+  assert.equal(added.stoppedAt, MIN, 'the final re-read adds lint, which is waited for until it passes at 1:00');
+  assert.equal(added.calls.filter((call) => callKind(call) === 'view').length, 5, 'identity reads: three passes and two final reads');
+
+  const removedByStall = await checksWait(
+    Array.from({ length: 23 }, () => ({ checks: CHECKS_PASSED })),
+    { ruled: ['sweep-scope', 'lint'], laterRules: rulesNaming('sweep-scope') },
+  );
+  assert.equal(removedByStall.status, 0, removedByStall.lines.join('\n'));
+  assert.equal(removedByStall.stoppedAt, 10 * MIN, 'the no-run stall at 10:00 re-reads the set, which no longer names lint');
+
+  const removedByDeadline = await checksWait(
+    Array.from({ length: 12 }, () => ({ ...IN_PROGRESS, checks: CHECKS_PASSED })),
+    { ruled: ['sweep-scope', 'lint'], laterRules: rulesNaming('sweep-scope'), deadline: 5 },
+  );
+  assert.equal(removedByDeadline.status, 0, removedByDeadline.lines.join('\n'));
+  assert.equal(removedByDeadline.stoppedAt, 4.5 * MIN, 'the pass within one interval of the deadline re-reads the set, which no longer names lint');
+});
+
+test('checks wait: the deadline argument bounds the wait, no read starts after it, and a last read or read error ending after it gives 75', async () => {
+  const pending = { ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) };
+  const beforeLast = Array.from({ length: 89 }, () => pending);
+  const deadlinePassed = (run, minutes) => {
+    assert.equal(run.status, 75, run.lines.join('\n'));
+    assert.ok(run.last.startsWith(`the deadline ${at(minutes)} passed before the required checks settled: `), run.last);
+  };
+
+  const lateIdentity = await checksWait([...beforeLast, { ...pending, identityTakes: MIN }]);
+  deadlinePassed(lateIdentity, 45);
+  assert.equal(callKind(lateIdentity.calls.at(-1)), 'view', 'no checks, run, job or other read follows the identity read that ended after the deadline');
+  assert.equal(lateIdentity.callTimes.at(-1), 44.5 * MIN, 'that identity read started at 44:30');
+
+  const lateRules = await checksWait([...beforeLast, { checks: CHECKS_PASSED }, { checks: CHECKS_PASSED }], { rulesTakes: 40_000 });
+  deadlinePassed(lateRules, 45);
+  assert.equal(lateRules.stoppedAt, 45 * MIN + 10_000, 'the final rules re-read ends at 45:10');
+
+  const lateError = await checksWait([...beforeLast, { checks: CHECKS_PASSED }, { identity: [1, 'boom'], identityTakes: 40_000, checks: CHECKS_PASSED }]);
+  deadlinePassed(lateError, 45);
+
+  const bounded = await checksWait(Array.from({ length: 50 }, () => pending), { deadline: 20 });
+  deadlinePassed(bounded, 20);
+  assert.equal(bounded.stoppedAt, 20 * MIN, 'the argument, not the invocation, bounds the wait');
+
+  const expired = await checksWait([{ checks: CHECKS_PASSED }], { deadline: -1 });
+  assert.equal(expired.status, 75, expired.lines.join('\n'));
+  assert.equal(expired.last, `the deadline ${at(-1)} passed before the required checks settled: none read`);
+  assert.deepEqual(expired.calls, [], 'a deadline already passed starts no read');
+});
+
+test('checks wait: a head or base matching the reviewed one only in part ends 1, and a final identity read that fails before the deadline gives 74', async () => {
+  const near = HEAD.slice(0, 7) + '0'.repeat(33);
+  const nearHead = `the pull request is no longer open at ${HEAD}: OPEN at ${near}`;
+  const nearBase = 'the pull request base trunk-next is not the default branch trunk';
+  const lastChar = HEAD.slice(0, 39) + (HEAD.at(-1) === '0' ? '1' : '0');
+  const lastCharHead = `the pull request is no longer open at ${HEAD}: OPEN at ${lastChar}`;
+  for (const [identity, last] of [[identityOf({ headRefOid: near }), nearHead], [identityOf({ headRefOid: lastChar }), lastCharHead], [identityOf({ baseRefName: 'trunk-next' }), nearBase]]) {
+    const first = await checksWait([{ identity, checks: CHECKS_PASSED }]);
+    assert.equal(first.status, 1, first.lines.join('\n'));
+    assert.equal(first.last, last);
+    const final = await checksWait([{ checks: CHECKS_PASSED }, { identity, checks: CHECKS_PASSED }]);
+    assert.equal(final.status, 1, final.lines.join('\n'));
+    assert.equal(final.last, last);
+  }
+  const failing = await checksWait([{ checks: CHECKS_PASSED }, { identity: [1, 'boom'], checks: CHECKS_PASSED }]);
+  assert.equal(failing.status, 74, failing.lines.join('\n'));
+});
+
+test("checks wait: a GH_REPO naming only part of the origin's repository is refused before any gh call", async () => {
+  for (const GH_REPO of ['owner/rep', 'github.com/wner/repo']) {
+    const run = await checksWait([{ checks: CHECKS_PASSED }], { env: { GH_REPO } });
+    assert.equal(run.status, 1, run.lines.join('\n'));
+    assert.equal(run.last, "GH_REPO does not name the origin's repository owner/repo");
+    assert.deepEqual(run.calls, []);
+  }
+});
+
+test("checks wait: a GH_REPO naming the origin's repository in other letter case is accepted", async () => {
+  for (const GH_REPO of ['github.com/Owner/Repo', 'OWNER/REPO']) {
+    const run = await checksWait([{ checks: CHECKS_PASSED }], { env: { GH_REPO } });
+    assert.equal(run.status, 0, run.lines.join('\n'));
+    assert.equal(run.last, `required checks passed on ${HEAD}`);
+    assert.ok(run.calls.some((call) => call[0] === 'pr'), `${GH_REPO}: at least one pr call was made`);
+  }
+});
+
+test('checks wait: no read starts at the deadline itself', async () => {
+  const run = await checksWait(Array.from({ length: 50 }, () => ({ ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) })), { deadline: 20 });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.ok(run.callTimes.every((time) => time < 20 * MIN), `a read started at or after the deadline: ${run.callTimes.filter((time) => time >= 20 * MIN)}`);
+});
+
+test('checks wait: once a required check has reported, a listing that later empties keeps the wait going', async () => {
+  const pending = { ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) };
+  const run = await checksWait([
+    ...Array.from({ length: 22 }, () => pending),
+    ...Array.from({ length: 2 }, () => ({ ...IN_PROGRESS, checks: UNREPORTED })),
+    { checks: CHECKS_PASSED },
+    { checks: CHECKS_PASSED },
+  ]);
+  assert.equal(run.status, 0, run.lines.join('\n'));
+  assert.equal(run.last, `required checks passed on ${HEAD}`);
+  assert.ok(run.callTimes.some((time) => time >= 11 * MIN), 'the wait read on past minute 11');
+});
+
+test('checks wait: with no test run on the head, a watch started after Ready, or reads that take time, ends with the no-run reason', async () => {
+  const late = await checksWait([NO_RUN_PASS], { ready: -0.5 });
+  assert.equal(late.status, 1, late.lines.join('\n'));
+  assert.equal(late.last, NO_RUN_REASON);
+  assert.equal(late.stoppedAt, 10 * MIN, 'the no-run clock starts at the first observation');
+
+  const slow = await checksWait([{ ...NO_RUN_PASS, identityTakes: 1000 }]);
+  assert.equal(slow.status, 1, slow.lines.join('\n'));
+  assert.equal(slow.last, NO_RUN_REASON);
+});
+
+test('checks wait: a GH_REPO of the host alone is refused before any gh call', async () => {
+  const run = await checksWait([{ checks: CHECKS_PASSED }], { env: { GH_REPO: 'github.com/' } });
+  assert.equal(run.status, 1, run.lines.join('\n'));
+  assert.equal(run.last, "GH_REPO does not name the origin's repository owner/repo");
+  assert.deepEqual(run.calls, []);
+});
+
+test('checks wait: an identity reply whose head is not a string gives 74', async () => {
+  const run = await checksWait([{ identity: identityOf({ headRefOid: [HEAD] }), checks: CHECKS_PASSED }]);
+  assert.equal(run.status, 74, run.lines.join('\n'));
+  assert.ok(run.last.startsWith('unreadable pull request identity: '), run.last);
+});
+
+test('checks wait: a pass that ends at or after the deadline never asks to sleep for a negative time', async () => {
+  const laterRules = [0, [
+    [{ type: 'pull_request', parameters: {} }],
+    [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'sweep-scope' }, { context: 'lint' }] } }],
+  ]];
+  const run = await checksWait([{ checks: CHECKS_PASSED }, {}], { deadline: 5, rulesTakes: 6 * MIN, laterRules });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.ok(run.sleepTimes.length > 0, 'the pass asked to sleep');
+  assert.ok(run.sleepTimes.every((ms) => ms >= 0), `a negative sleep was asked for: ${run.sleepTimes}`);
+});
+
+test('checks wait: as a process, a deadline already passed exits 75 having started no git or gh process', { skip: process.platform === 'win32' ? 'the fake git is a POSIX shell script on a colon-separated PATH' : false }, () => {
+  const bin = mkdtempSync(join(tmpdir(), 'merge-watch-fake-git-'));
+  try {
+    const record = join(bin, 'git-calls');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$@" >> '${record}'\nexit 0\n`, { mode: 0o755 });
+    const stamp = (offset) => new Date(Date.now() + offset).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const run = runCli(['--checks', '7', HEAD, stamp(-5 * MIN), stamp(-MIN)], [{ view: OPEN_BLOCKED, checks: CHECKS_PASSED }], {
+      origin: ORIGIN,
+      childEnv: { PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(run.status, 75, `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`);
+    assert.match(String(run.lastOut), /^the deadline /);
+    const started = existsSync(record) ? readFileSync(record, 'utf8') : '';
+    assert.equal(started, '', `a git process started at or after the deadline: ${started}`);
+    assert.deepEqual(run.calls, []);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test('checks wait: a deadline that passes during Git environment discovery gives 75 with no Git read after it', async () => {
+  const run = await checksWait([{ checks: CHECKS_PASSED }], { gitEnv: (clock) => { clock.advance(46 * MIN); return {}; } });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.equal(run.gitEnvCalls, 1);
+  assert.deepEqual(run.gitCalls, [], 'no Git read starts after discovery passed the deadline');
+  assert.deepEqual(run.calls, []);
+});
+
+test('checks wait: a Git environment discovery failure before the deadline ends 1 with its reason', async () => {
+  const reason = "cannot list git's repository-scoped variables (spawn failed)";
+  const run = await checksWait([{ checks: CHECKS_PASSED }], { gitEnv: () => { throw new Error(reason); } });
+  assert.equal(run.status, 1, run.lines.join('\n'));
+  assert.equal(run.last, reason);
+  assert.deepEqual(run.gitCalls, []);
+  assert.deepEqual(run.calls, []);
+});
+
+test('checks wait: a pending pass that ends at or after the deadline never asks to sleep for a negative time', async () => {
+  const absent = { ...IN_PROGRESS, checks: checks({ 'sweep-scope': 'skipping' }) };
+  const run = await checksWait(Array.from({ length: 12 }, () => absent), { deadline: 5, rulesTakes: 6 * MIN });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.ok(run.sleepTimes.length > 0, 'the pass asked to sleep');
+  assert.ok(run.sleepTimes.every((ms) => ms >= 0), `a negative sleep was asked for: ${run.sleepTimes}`);
 });
