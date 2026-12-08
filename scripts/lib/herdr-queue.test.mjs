@@ -2179,6 +2179,8 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
 const readCache = (host) => host.task((cx) => cx.spawn(async (cx) => { await host.panel.load(); host.panel.readMerges(cx); }));
 
 const textOf = (node) => (typeof node === 'string' ? node : node.kids.map(textOf).join(' '));
+// A node's text as drawn on one line, its spans joined with no separator.
+const flatText = (node) => (typeof node === 'string' ? node : node.kids.map(flatText).join(''));
 function* walk(node, parent = null) {
   if (typeof node === 'string') return;
   yield [node, parent];
@@ -2650,14 +2652,22 @@ test('a view runs one refresh per press of its Refresh control, which is off whi
 test('a view shows when it read as a clock time, with the date when that was not today', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
   const read = (at) => ({ ...panelCache([queueItem('merge', 5)]), refreshedAt: new Date(at).toISOString() });
+  // The lines of text a tree draws, each with its spans joined.
+  const lines = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((kid) => typeof kid === 'string'));
   for (const view of LIFECYCLE_VIEWS) {
     const host = await loadPanel(OK, view.props);
+    host.settingsValue = { font_family: 'Fira Code' };
     host.setCache(read(new Date(2026, 10, 19, 14, 2).getTime()));
     await host.panel.load();
-    assert.ok(strings(host.render()).includes('Read at 14:02'), `${view.name}: a read today shows its clock time: ${strings(host.render()).join(' | ')}`);
+    const today = lines(host.render()).find((node) => flatText(node) === 'Read at 14:02');
+    assert.ok(today, `${view.name}: a read today shows its clock time: ${strings(host.render()).join(' | ')}`);
+    // new behaviour: the clock time is its own span, set in the monospace face Herdr names.
+    const clockSpan = [...walk(today)].map(([node]) => node).filter((node) => node.kids.length === 1 && node.kids[0] === '14:02');
+    assert.equal(clockSpan.length, 1, `${view.name}: the clock time is its own span`);
+    assert.deepEqual(called(clockSpan[0], 'font_family').at(-1), ['Fira Code'], `${view.name}: the clock time is set in the monospace face`);
     host.setCache(read(new Date(2026, 10, 18, 14, 2).getTime()));
     await host.panel.load();
-    assert.ok(strings(host.render()).includes('Read 18 Nov, 14:02'), `${view.name}: an earlier day's read shows its date and time`);
+    assert.ok(lines(host.render()).some((node) => flatText(node) === 'Read 18 Nov, 14:02'), `${view.name}: an earlier day's read shows its date and time`);
   }
 });
 
@@ -2737,14 +2747,20 @@ test('the Decisions progress fills in ansi2 and sets its counts in monospace', a
   await host.panel.load();
   const tree = host.render();
   const flat = (node) => (typeof node === 'string' ? node : node.kids.map(flat).join(''));
-  assert.ok([...walk(tree)].some(([node]) => flat(node) === '2 waiting, 0 handled'), 'the label still reads "2 waiting, 0 handled"');
+  const label = [...walk(tree)].map(([node]) => node).find((node) => node.kids.some((kid) => typeof kid === 'string') && flat(node) === '2 waiting, 0 handled');
+  assert.ok(label, 'the label still reads "2 waiting, 0 handled"');
   const indicators = nodesOf(tree, 'progress-indicator');
   assert.equal(indicators.length, 1, 'one progress fill is drawn');
   assert.equal(called(indicators[0], 'bg').at(-1)?.[0], 'ansi2', 'the fill is ansi2');
-  const counts = [...walk(tree)].map(([node]) => node).filter((node) => node.kids.length === 1 && ['2', '0'].includes(node.kids[0])
+  const counts = [...walk(label)].map(([node]) => node).filter((node) => node.kids.length === 1 && ['2', '0'].includes(node.kids[0])
     && called(node, 'font_family').length > 0);
   assert.deepEqual(counts.map((node) => node.kids[0]), ['2', '0'], 'the waiting and handled counts are their own spans');
   for (const count of counts) assert.deepEqual(called(count, 'font_family').at(-1), ['Fira Code'], 'a count is set in the monospace face Herdr names');
+  // new behaviour: the Decisions tab's count is a header count too, so it is set in the monospace face.
+  const [decisionsTab] = tabsOf(tree);
+  const tabCount = [...walk(decisionsTab)].map(([node]) => node).filter((node) => node.kids.length === 1 && node.kids[0] === '2');
+  assert.equal(tabCount.length, 1, `the Decisions tab ends with its waiting count: ${flat(decisionsTab)}`);
+  assert.deepEqual(called(tabCount[0], 'font_family').at(-1), ['Fira Code'], "the Decisions tab's count is set in the monospace face Herdr names");
 });
 
 // The Decisions view: the same mod in a tab made with the props `{ view: 'decisions' }`. It draws each waiting item as a
@@ -2762,7 +2778,9 @@ const viewSpec = (view, repository) => ({ mod: 'fabraik-queue', props: { view, r
 const inRepository = (folder, category, card, fields) => queueItem(category, card, {
   repository: `/repos/${folder}`, key: `/repos/${folder}#${card}`, title: `${folder}${card}`, ...fields,
 });
-const progressText = (tree) => strings(tree).filter((line) => /^\d+ waiting, \d+ handled$/.test(line)).join();
+// The progress label: the line of text, its counts' spans included, that reads "<n> waiting, <m> handled".
+const progressText = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((kid) => typeof kid === 'string'))
+  .map(flatText).filter((line) => /^\d+ waiting, \d+ handled$/.test(line)).join();
 
 async function decisionsScene(cache, /** @type {Exec} */ execResult = OK) {
   const host = await loadPanel(execResult, DECISIONS);
@@ -3968,8 +3986,9 @@ test('the Floor places every card of every project in the cell of its stage', as
   assert.equal(labelOf(heads[0]), 'Project', 'column 1 is labelled Project');
   assert.deepEqual(heads.slice(1).map(strings), STAGE_NAMES.map((name) => [name]), 'columns 2 to 6 hold the five stage names');
   assert.deepEqual(buttonsIn(tree).map((button) => button.elementId).sort(),
-    [...ids.map((id) => `${FLOOR_ID}${id}`), `${FLOOR_ID}open-0`, `${FLOOR_ID}open-1`, 'fabraik-queue-view-refresh'].sort(),
-    "the Floor's buttons are exactly its card and merged tiles, each project's Open board control and its header's Refresh");
+    [...ids.map((id) => `${FLOOR_ID}${id}`), `${FLOOR_ID}open-0`, `${FLOOR_ID}open-1`, 'fabraik-queue-view-refresh',
+      ...['decisions', 'floor', 'board'].map((view) => `fabraik-queue-view-tab-${view}`)].sort(),
+    "the Floor's buttons are exactly its card and merged tiles, each project's Open board control and its header's tabs and Refresh");
   assert.equal(tileOf('/repos/a@m2').kind, 'button', 'a merged tile is a button');
   assert.deepEqual([...walk(tree)].filter(([node]) => node.keyDown).map(([node]) => node), [tree], "the Floor's one key handler is its root's");
   assert.deepEqual(host.runs, [], 'the Floor runs no Herdr command');
@@ -5090,7 +5109,7 @@ test('the Board heads its project and places each card in its column, a proposal
   const tree = (await boardScene('/repos/a', { ...panelCache([]), boards })).render();
   const shown = strings(tree);
   assert.ok(shown.includes('a'), `the header shows a: ${shown.join(' | ')}`);
-  assert.ok(shown.some((line) => /^Read at \d\d:\d\d$/.test(line)), 'the header shows when the queue was read');
+  assert.ok([...walk(tree)].some(([node]) => /^Read at \d\d:\d\d$/.test(flatText(node))), 'the header shows when the queue was read');
   assert.equal(sizeOf(tree, 'a'), 16, 'the folder name is 16');
 
   assert.deepEqual(boardColumns(tree).map((column) => strings(column).slice(0, 2)),
@@ -6730,7 +6749,7 @@ test('a view in an overlay takes the keyboard, keeps presses from dragging the w
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-7'], 'the next Esc closes the overlay');
   const close = nodeWithId(host.render(), 'fabraik-queue-view-close');
-  assert.equal(nameOf(close), 'Close', 'the header draws Close');
+  assert.equal(controlName(close), 'Close', 'the header draws Close');
   await host.click(close);
   assert.deepEqual(host.closedOverlays, ['overlay-7', 'overlay-7'], 'Close closes the overlay');
   assert.deepEqual(host.runs.filter(([name]) => SPACE_COMMANDS.includes(name)), [], 'closing makes, shows or closes no space or tab');

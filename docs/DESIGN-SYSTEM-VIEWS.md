@@ -26,7 +26,7 @@ else of the first project the read lists, and is off, in `dim`, while no project
 the view's own. At the right are the read time, "Read at 14:02", then the ghost control "Refresh", off while a read
 runs, and a 24 by 24 ghost control holding the 14 x icon from Herdr's workspace-chrome icons, `muted` at rest and
 `foreground` under the pointer, labelled "Close". The tabs, Refresh and Close show before a cache is read. Monospace,
-Herdr's terminal font, sets only digits, clock times and card references: the header's counts and clock time, a
+Herdr's terminal font, sets only digits, clock times and card references: the header's counts and clock time, a side sheet's read time, a
 Decisions rail row's meta line and wait time, a section heading's and a dock row's count, a card's reference and a
 digest line's time, each at 11 except the header's.
 
