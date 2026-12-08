@@ -948,6 +948,35 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
       },
     },
     {
+      what: 'a tracked lock deleted under a replacement view that hides it', says: /\.agents\/fabraik-lock\.json is tracked at HEAD but missing; restore it from Git history/,
+      prepare: (fx) => {
+        const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+        assert.equal(set.status, 0, report(set));
+        // HEAD's commit is replaced by one whose tree lacks the lock, built in an index of its own.
+        const hidden = (...args) => {
+          const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: { ...fx.env, GIT_INDEX_FILE: join(fx.base, 'hidden-index') } });
+          assert.equal(step.status, 0, step.stderr);
+          return step.stdout.trim();
+        };
+        hidden('read-tree', 'HEAD');
+        hidden('update-index', '--force-remove', LOCK);
+        const head = fx.git('rev-parse', 'HEAD').trim();
+        fx.git('replace', head, fx.git('commit-tree', hidden('write-tree'), '-m', 'the lock hidden').trim());
+        assert.ok(!trackedPaths(fx).includes(LOCK), 'the replacement view still shows the lock');
+        rmSync(join(fx.target, LOCK));
+      },
+    },
+    {
+      what: 'a lock committed at HEAD as a symlink', says: /the lock committed at HEAD is not a regular file; commit \.agents\/fabraik-lock\.json as a regular file/,
+      prepare: (fx) => {
+        // Git keeps a link's target in a blob, so the healthy lock text committed as a link parses as the lock.
+        writeHomeFile(fx, LOCK, lockBytes(release));
+        fx.git('update-index', '--add', '--cacheinfo', `120000,${fx.git('hash-object', '-w', LOCK).trim()},${LOCK}`);
+        fx.git('-c', 'core.hooksPath=.git/disabled-hooks', 'commit', '--quiet', '-m', 'lock as a link');
+        assert.match(fx.git('ls-tree', 'HEAD', '--', LOCK), /^120000 blob /);
+      },
+    },
+    {
       what: 'a working lock that differs from the lock committed at HEAD', says: /lock differs from the lock committed at HEAD; restore \.agents\/fabraik-lock\.json from Git history/,
       prepare: (fx) => {
         writeHomeFile(fx, LOCK, lockBytes(homeRelease('v1.3.0', 40, 400)));
