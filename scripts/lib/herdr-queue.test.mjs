@@ -3274,6 +3274,15 @@ test("a Handled row's check icon is drawn in ansi2", async () => {
   assert.equal(called(checks[0], 'text_color').at(-1)?.[0], 'ansi2', "the check is the theme's ansi2");
 });
 
+// new behaviour: a preferred option tile draws its description in `foreground`, as `muted` on its tint is below 4.5:1; a plain tile keeps `muted`.
+test("a preferred option tile's description is in foreground, a plain tile's in muted", async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR] })], problems: [] }) });
+  const tree = host.render();
+  // The first option is the preferred tile, Red; Blue is a plain tile.
+  assert.equal(colourOf(tree, 'The warm one'), 'foreground', 'the preferred tile draws its description in foreground');
+  assert.equal(colourOf(tree, 'The cool one'), 'muted', 'a plain tile draws its description in muted');
+});
+
 // new behaviour: the Inbox list sits on `canvas`, under the raised cards. A test-order gap: it passed before this test.
 test('the Inbox list has its background on canvas', async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)] });
