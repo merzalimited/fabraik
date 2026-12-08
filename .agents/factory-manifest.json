@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/job-history.test.mjs",
-      "sha256": "10661da2ae98fa22c39548a23e4ee0f803a2297d78635b216755d86c0ef8265d"
+      "sha256": "e94d934b48b26a28f6ee6a3270db352dc62bd14cc200f4684a0b6cd6dc614192"
     },
     {
       "path": "scripts/lib/cap-lock.mjs",

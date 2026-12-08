@@ -207,6 +207,7 @@ test('serializer accepts a check summary and refuses one carrying a free-text fi
     'a check on another event': variant((record) => { record.check = structuredClone(VALID[8].check); }, 3),
     'a check event without its check': variant((record) => { delete record.check; }),
     'a check without its receipt': variant((record) => { delete record.check.value.receipt; }),
+    'a check without its command': variant((record) => { delete record.check.value.command; }),
     'evidence beside a receipt that was not written': variant((record) => { record.check.value.receipt = 'not-written'; }),
     'a pull request on a check': variant((record) => { record.pr = { value: 57, source: 'observed' }; }),
   };
