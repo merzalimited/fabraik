@@ -330,14 +330,14 @@ export function installSample(t, name, { docSweep = false } = {}) {
   const hostile = name === 'existing-manual';
   const { root, target, remote, env, initEnv } = sampleSandbox(t, name, { hostile, replies: sourceRelease() });
   const { docsSite } = shape;
-  const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, docSweep, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}) };
+  const expectedSettings = { version: 1, runtimes: shape.runtimes, seats: {}, greptile: shape.greptile, herdr: shape.herdr, docSweep, ...(docsSite === undefined ? {} : { docsSite }), ...(shape.runtimes.length === 2 ? { crossFamilyReview: true } : {}), planApproval: false, waitForOwner: 'on-screen', ...(shape.herdr ? { coordinator: { runtime: shape.runtimes[0] } } : {}) };
   const answers = {
-    version: 1, runtimes: shape.runtimes, greptile: shape.greptile, herdr: shape.herdr,
+    version: 1, runtimes: shape.runtimes, gemini: false, greptile: shape.greptile, herdr: shape.herdr,
     board: shape.tracker === 'azure'
       ? { tracker: 'azure', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository, azure: AZURE }
       : shape.tracker === 'markdown' ? { tracker: 'markdown', owner: BOARD.owner, ownerType: BOARD.ownerType, repository: BOARD.repository } : BOARD,
     userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
-    docSweep, docsSite,
+    docSweep, docsSite: docsSite ?? 'off',
     ...(shape.tracker === 'azure' ? { directDocs: false } : {}),
     ...(expectedSettings.crossFamilyReview === true ? { crossFamilyReview: true } : {}),
   };

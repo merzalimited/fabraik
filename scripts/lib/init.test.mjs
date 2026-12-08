@@ -140,9 +140,10 @@ const LINEAR = { tracker: 'linear', owner: 'octocat', ownerType: 'user', reposit
 const WEB = { runtimes: ['claude', 'codex'], crossFamilyReview: false, userInterface: true, webInterface: true, designSystem: 'starter' };
 
 // Claude Code alone, no add-on, no user interface and two starter documents, unless `changes` says otherwise.
-const answersFor = (changes = {}) => validateAnswers({
-  version: 1, runtimes: ['claude'], board: BOARD, greptile: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false, ...changes,
-}, 'answers');
+const rawAnswersFor = (changes = {}) => ({
+  version: 1, runtimes: ['claude'], board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false, ...changes,
+});
+const answersFor = (changes = {}) => validateAnswers(rawAnswersFor(changes), 'answers');
 
 const read = (root, path) => readFileSync(join(root, path), 'utf8');
 const FEATURES_HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
@@ -1237,12 +1238,12 @@ const RECORD = 'An existing settings file is the record and is never rewritten: 
 
 test('the settings an install writes name the answered runtimes and add-on, and a target whose settings file disagrees with the answers is refused', async (t) => {
   const settingsOf = (changes) => JSON.parse(plan(fixture(t), answersFor(changes)).writes.find(({ path }) => path === SETTINGS).data);
-  assert.deepEqual(settingsOf({}), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false });
-  assert.deepEqual(settingsOf({ runtimes: ['codex'], greptile: true }), { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: false, docSweep: false });
-  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: true }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true });
-  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: false }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false });
-  assert.deepEqual(settingsOf({ docSweep: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: true });
-  assert.deepEqual(settingsOf({ herdr: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, docSweep: false });
+  assert.deepEqual(settingsOf({}), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['codex'], greptile: true }), { version: 1, runtimes: ['codex'], seats: {}, greptile: true, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: true }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ runtimes: ['claude', 'codex'], crossFamilyReview: false }), { version: 1, runtimes: ['claude', 'codex'], seats: {}, greptile: false, herdr: false, docSweep: false, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ docSweep: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: true, planApproval: false, waitForOwner: 'on-screen' });
+  assert.deepEqual(settingsOf({ herdr: true }), { version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: true, docSweep: false, planApproval: false, waitForOwner: 'on-screen', coordinator: { runtime: 'claude' } });
 
   // A settings file that says what the answers say, in the customer's own layout, is the record and is left as it is.
   const agreeing = fixture(t);
@@ -1504,7 +1505,7 @@ test('init refuses a target settings file holding the retired workflowGuides key
   const stockRow = '| [AI-WORKFLOW.md](AI-WORKFLOW.md) | explanation | The front page of the shared workflow guide, with a routing table to its topic pages. |';
   const shared = Object.fromEntries(Object.entries(SHARED_FILES).filter(([path]) => path !== guide));
   const fresh = () => fixture(t, {}, shared);
-  const baseAnswers = answersFor({ board: MARKDOWN });
+  const baseAnswers = rawAnswersFor({ board: MARKDOWN });
   const run = async (fx) => {
     const lines = [];
     const code = await runInit({
@@ -3284,7 +3285,7 @@ test('Azure installation writes exact mappings and preserves an existing configu
   const raw = {
     version: 1, runtimes: ['claude'],
     board: { tracker: 'azure', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', azure: structuredClone(azure) },
-    greptile: false, directDocs: false, docSweep: false, userInterface: false, webInterface: false,
+    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false,
     codingStandards: 'starter', testingStrategy: 'starter',
   };
   const fresh = fixture(t);
@@ -3350,7 +3351,7 @@ test('Jira installed workflows complete synthetic filing claiming and closeout',
   };
   const raw = {
     version: 1, runtimes: ['claude'], board: { tracker: 'jira', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', jira },
-    greptile: false, directDocs: false, docSweep: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
+    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter',
   };
   const toolkitPaths = [...TOOLKIT_LIB.filter((name) => name !== 'board-config.mjs').map((name) => `scripts/lib/${name}`), ...CLI_ENTRY_POINTS.map((name) => `scripts/${name}`)];
   const extraShared = Object.fromEntries(toolkitPaths.map((path) => [path, readFileSync(join(REPOSITORY, path))]));
@@ -3575,7 +3576,7 @@ test('Azure installed workflows complete synthetic filing claiming and closeout'
   };
   const raw = { version: 1, runtimes: ['codex'],
     board: { tracker: 'azure', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', azure },
-    greptile: false, directDocs: false, docSweep: false, userInterface: false, webInterface: false,
+    greptile: false, directDocs: false, docSweep: false, herdr: false, userInterface: false, webInterface: false,
     codingStandards: 'starter', testingStrategy: 'starter' };
   const toolkitPaths = [...TOOLKIT_LIB.filter((name) => name !== 'board-config.mjs').map((name) => `scripts/lib/${name}`), ...CLI_ENTRY_POINTS.map((name) => `scripts/${name}`), 'docs/AZURE-CARDS.md'];
   const shared = Object.fromEntries(toolkitPaths.map((path) => [path, readFileSync(join(REPOSITORY, path))]));

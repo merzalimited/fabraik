@@ -1,10 +1,12 @@
 // init-answers.mjs — the answers `fabraik init` is run with: one validator for an answers file and for typed replies.
 //
 // validateBoard(board, label): the frozen board of one answered `board` value, or a refusal; move-cards reads its answers with it.
-// validateAnswers(raw, label): the frozen answers, or a refusal in the message form of `refusal` (runtimes.mjs). The
+// validateAnswers(raw, label, detected): the frozen answers, or a refusal in the message form of `refusal` (runtimes.mjs).
+// Each settings key the raw object leaves out takes the recommended value for the tools `detected` names (NOTHING_DETECTED
+// where none is), and `given` lists the settings keys the raw object held. The
 // board values are written into a GraphQL query and a JavaScript literal later, so the owner and repository rules
 // here are what make them safe to write, not only what makes them GitHub names.
-// parseAnswers(text, label): parses an answers file, then validates it.
+// parseAnswers(text, label, detected): parses an answers file, then validates it.
 // askAnswers(ask): builds the same raw object from typed replies, `ask(question)` resolving to the typed line, and
 // validates it. Only a yes/no question, the runtimes question, the tracker question, the kind-of-owner question and the
 // Linear team question are asked again on a reply outside their set; every other reply is judged once, by the validator. The cross-family
@@ -18,12 +20,14 @@
 // an ordinary error, never a declined one, when the input ends before every answer is given.
 
 import { createInterface } from 'node:readline/promises';
-import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, refusal, RUNTIMES } from './runtimes.mjs';
+import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettingsHeader, refusal, RUNTIMES } from './runtimes.mjs';
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validateJiraConfig } from './jira-config.mjs';
 import { validateAzureConfig } from './azure-config.mjs';
 
-const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'docsSite', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem'];
+const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'gemini', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem'];
+const SETTINGS_KEYS = ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'];
+const REQUIRED_KEYS = ['version', 'board', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy'];
 const BOARD_KEYS = ['tracker', 'owner', 'ownerType', 'repository', 'project', 'create', 'team'];
 const TRACKERS = ['github', 'markdown', 'linear', 'jira', 'azure'];
 const OWNER_TYPES = ['user', 'organization'];
@@ -32,6 +36,8 @@ const REPOSITORY_NAME = /^[A-Za-z0-9._-]+$/;
 const TEAM_KEY = /^[A-Z][A-Z0-9]*$/;
 const DOCUMENT_PATH = /^[A-Za-z0-9._/-]+$/;
 const STARTER = 'starter';
+
+export const NOTHING_DETECTED = Object.freeze({ claude: false, codex: false, gemini: false, antigravityOnly: false, herdr: false });
 
 const DECLINED = 'No board was created and nothing was written. Run again and answer with the number of an existing GitHub Project.';
 
@@ -93,36 +99,57 @@ function validateDocument(raw, key, label) {
   return value;
 }
 
-export function validateAnswers(raw, label) {
+/** @param {{ claude?: boolean, codex?: boolean, gemini?: boolean, antigravityOnly?: boolean, herdr?: boolean }} [detected] */
+export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   if (!isRecord(raw)) throw refusal(label, 'file', 'must hold one JSON object', raw);
   if (raw.version !== 1) throw refusal(label, 'version', 'is unsupported by this copy (only 1)', raw.version);
   for (const key of Object.keys(raw)) {
     if (!KEYS.includes(key)) throw refusal(label, 'file', `holds a key besides ${KEYS.join(', ')}`, key);
   }
-  for (const key of KEYS) {
-    if (raw[key] === undefined && key !== 'designSystem' && key !== 'crossFamilyReview' && key !== 'directDocs' && key !== 'docSweep' && key !== 'herdr' && key !== 'docsSite') throw refusal(label, key, 'is required', undefined);
+  for (const key of REQUIRED_KEYS) {
+    if (raw[key] === undefined) throw refusal(label, key, 'is required', undefined);
   }
-  const runtimes = Object.freeze([...readRuntimes(raw.runtimes, label)]);
+  const given = Object.freeze(SETTINGS_KEYS.filter((key) => raw[key] !== undefined));
+  let runtimes;
+  if (raw.runtimes === undefined) {
+    runtimes = RUNTIMES.filter((name) => detected[name] === true);
+    if (runtimes.length === 0) throw refusal(label, 'runtimes', "is required, because neither claude nor codex was found on this machine's PATH", undefined);
+  } else {
+    runtimes = readRuntimes(raw.runtimes, label);
+  }
+  runtimes = Object.freeze([...runtimes]);
   const bothRuntimes = runtimes.length === RUNTIMES.length;
-  if (bothRuntimes && raw.crossFamilyReview === undefined) throw refusal(label, 'crossFamilyReview', 'is required where runtimes names both', undefined);
   if (!bothRuntimes && raw.crossFamilyReview !== undefined) throw refusal(label, 'crossFamilyReview', 'is refused where runtimes names one runtime', raw.crossFamilyReview);
+  readSettingsHeader(JSON.stringify({ version: 1, runtimes, ...Object.fromEntries(['waitForOwner', 'planApproval'].filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]])) }), label);
   /** @type {ReturnType<typeof validateBoard> & { readonly tracker?: string }} */
   const board = validateBoard(raw.board, label);
-  const greptile = validateBoolean(raw, 'greptile', label);
+  const optional = (key, fallback) => raw[key] === undefined ? fallback : validateBoolean(raw, key, label);
+  const greptile = optional('greptile', false);
+  const gemini = optional('gemini', detected.gemini === true);
   const directDocs = raw.directDocs === undefined ? board.tracker !== 'azure' : validateBoolean(raw, 'directDocs', label);
   if (board.tracker === 'azure' && directDocs) throw new Error(`${label}: directDocs: is refused under the azure tracker`);
   const docSweep = raw.docSweep === undefined ? board.tracker === undefined && DOC_SWEEP_DEFAULT : validateBoolean(raw, 'docSweep', label);
   if (board.tracker !== undefined && docSweep) throw refusal(label, 'docSweep', `is refused under the ${board.tracker} tracker, because the documentation sweep files a GitHub issue`, docSweep);
-  const herdr = raw.herdr === undefined ? false : validateBoolean(raw, 'herdr', label);
-  const docsSite = raw.docsSite === undefined ? 'off' : raw.docsSite;
+  const herdr = optional('herdr', true);
+  if (!herdr && raw.coordinator !== undefined) throw refusal(label, 'coordinator', 'is refused where herdr is false', raw.coordinator);
+  const coordinators = gemini ? [...runtimes, 'antigravity'] : runtimes;
+  if (raw.coordinator !== undefined && !coordinators.includes(raw.coordinator)) {
+    throw refusal(label, 'coordinator', `must be ${runtimes.join(' or ')}, or antigravity where gemini is true`, raw.coordinator);
+  }
+  const docsSite = raw.docsSite === undefined ? 'local' : raw.docsSite;
   if (!DOCS_SITE_LEVELS.includes(docsSite)) throw refusal(label, 'docsSite', 'must be off, local or online', raw.docsSite);
   const userInterface = validateBoolean(raw, 'userInterface', label);
   const webInterface = validateBoolean(raw, 'webInterface', label);
   if (webInterface && !userInterface) throw refusal(label, 'webInterface', 'must be false where userInterface is false', webInterface);
   const codingStandards = validateDocument(raw, 'codingStandards', label);
   const testingStrategy = validateDocument(raw, 'testingStrategy', label);
-  const answers = { version: 1, runtimes, board, greptile, directDocs, docSweep, herdr, docsSite, userInterface, webInterface, codingStandards, testingStrategy };
-  if (bothRuntimes) answers.crossFamilyReview = validateBoolean(raw, 'crossFamilyReview', label);
+  const answers = /** @type {{ version: 1, runtimes: readonly string[], board: typeof board, greptile: boolean, gemini: boolean, directDocs: boolean, docSweep: boolean, herdr: boolean, docsSite: string, waitForOwner: string, planApproval: boolean, userInterface: boolean, webInterface: boolean, codingStandards: string, testingStrategy: string, given: readonly string[], coordinator?: string, crossFamilyReview?: boolean, designSystem?: string }} */ ({
+    version: 1, runtimes, board, greptile, gemini, directDocs, docSweep, herdr, docsSite,
+    waitForOwner: raw.waitForOwner ?? 'on-screen', planApproval: raw.planApproval ?? false,
+    userInterface, webInterface, codingStandards, testingStrategy, given,
+  });
+  if (herdr) answers.coordinator = raw.coordinator ?? (runtimes.includes('claude') ? 'claude' : 'codex');
+  if (bothRuntimes) answers.crossFamilyReview = raw.crossFamilyReview === undefined ? true : validateBoolean(raw, 'crossFamilyReview', label);
   if (userInterface) {
     if (raw.designSystem === undefined) throw refusal(label, 'designSystem', 'is required where userInterface is true', undefined);
     answers.designSystem = validateDocument(raw, 'designSystem', label);
@@ -132,14 +159,15 @@ export function validateAnswers(raw, label) {
   return Object.freeze(answers);
 }
 
-export function parseAnswers(text, label) {
+/** @param {Parameters<typeof validateAnswers>[2]} [detected] */
+export function parseAnswers(text, label, detected) {
   let raw;
   try {
     raw = JSON.parse(text);
   } catch {
     throw new Error(`${label}: is not valid JSON`);
   }
-  return validateAnswers(raw, label);
+  return validateAnswers(raw, label, detected);
 }
 
 export const DIRECT_DOCS_DISCLOSURE = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';

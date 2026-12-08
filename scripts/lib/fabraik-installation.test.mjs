@@ -2828,7 +2828,7 @@ const initRelease = (change = () => {}) => releaseFixture((payload) => {
 // the fixture release's manifest and its shared files that release's bytes. Each case gets its own target repository.
 const INIT_PACKAGE = `${JSON.stringify({ name: 'fixture-workflow', private: true, engines: { node: '>=20.19.0' }, scripts: { 'lint:docs': 'node scripts/doc-lint.mjs', prepare: 'git config core.hooksPath .githooks || true', test: 'npm run test:scripts', 'test:scripts': 'node --test "scripts/lib/*.test.mjs"' }, devDependencies: { '@eslint/js': '^10.0.1', eslint: '^10.5.0', globals: '^17.6.0' } }, null, 2)}\n`;
 // A Markdown tracker has no board, so every gh call an install makes is a release call.
-const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' }, greptile: false, directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
+const INIT_ANSWERS = validateAnswers({ version: 1, runtimes: ['claude'], board: { tracker: 'markdown', owner: 'octocat', ownerType: 'user', repository: 'widgets' }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' }, 'answers');
 function taggedSource(t, tags, release = initRelease()) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-release-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -2960,7 +2960,7 @@ test('a fresh install refuses a tagged copy that differs from its published rele
 test('a fresh install proves its release before it creates a board: a tagged copy that cannot be proven reaches no board call', async (t) => {
   const published = 'console.log("published fixture");\n';
   const differing = initRelease((payload) => { payload.files[1].base64 = Buffer.from(published).toString('base64'); payload.manifest.entries[1].sha256 = hash(published); });
-  const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
+  const creating = validateAnswers({ version: 1, runtimes: ['claude'], board: { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true }, greptile: false, herdr: false, docsSite: 'off', directDocs: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', docSweep: false }, 'answers');
   const fx = taggedSource(t, [TAG]);
   const before = snapshot(fx.target);
   const refused = await initFrom(fx, transport(differing, fx.commit).exec, creating);

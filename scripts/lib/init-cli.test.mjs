@@ -35,7 +35,7 @@ const MANIFEST = '.agents/factory-manifest.json';
 const SOURCE_TAG = 'v0.0.0-fixture.1';
 const SOURCE = fileURLToPath(new URL('../..', import.meta.url));
 const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'widgets', project: 7 };
-const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: BOARD, greptile: false, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
+const ANSWERS = { version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: BOARD, greptile: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
 const MEASUREMENT = /^AGENTS\.md is (\d+) bytes of the 32768 the installed test and Codex allow \(the shared section is \d+\)\. Keep your own part a short index that points to other documents\.$/m;
 const USAGE = /^usage: /m;
 // What the first question at the terminal begins with.

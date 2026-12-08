@@ -1,6 +1,7 @@
 // init-project-files.mjs — the machine-read files `fabraik init` writes into a customer repository, each as text.
 //
-// starterSettings: the seat settings file records the sweep answer and a yes to cross-family review.
+// starterSettings: the seat settings file records the settings answers: the sweep, the add-ons, the owner gates, the Herdr
+// coordinator's runtime, a yes to cross-family review and, only with both runtimes cross-checking, the Antigravity reviewer.
 // boardConfigParts / starterBoardConfig: the board configuration module. The two parts surround the project number, so the
 // preflight can recognise a file this command wrote and read its number without running it; a markdown install writes
 // them around `null` and ends on MARKDOWN_TRACKER_LINES; a Linear install also writes null routing and ends on
@@ -62,9 +63,17 @@ export function mergeCodexCompaction(text) {
   }
 }
 
-/** @param {{ runtimes: unknown, greptile: unknown, herdr: unknown, docSweep: unknown, docsSite?: unknown, crossFamilyReview?: unknown }} answers */
-export function starterSettings({ runtimes, greptile, herdr, docSweep, docsSite, crossFamilyReview }) {
-  return `${JSON.stringify({ version: 1, runtimes, seats: {}, greptile, herdr, docSweep, ...(docsSite === 'off' ? {} : { docsSite }), ...(crossFamilyReview === true ? { crossFamilyReview } : {}) }, null, 2)}\n`;
+/** @param {{ runtimes: readonly string[], greptile: unknown, herdr: unknown, docSweep: unknown, docsSite?: unknown, crossFamilyReview?: unknown, gemini?: unknown, coordinator?: unknown, waitForOwner?: unknown, planApproval?: unknown }} answers */
+export function starterSettings({ runtimes, greptile, herdr, docSweep, docsSite, crossFamilyReview, gemini, coordinator, waitForOwner, planApproval }) {
+  const reviewed = crossFamilyReview === true && runtimes.length > 1;
+  return `${JSON.stringify({
+    version: 1, runtimes, seats: {}, greptile, herdr, docSweep,
+    ...(docsSite === 'off' ? {} : { docsSite }),
+    ...(crossFamilyReview === true ? { crossFamilyReview } : {}),
+    planApproval, waitForOwner,
+    ...(herdr === true ? { coordinator: { runtime: coordinator } } : {}),
+    ...(gemini === true && reviewed ? { supplementalReviewer: { runtime: 'antigravity' } } : {}),
+  }, null, 2)}\n`;
 }
 
 // The eight values the board check reads come from the module the check imports, so an install and `assertFieldSchema`

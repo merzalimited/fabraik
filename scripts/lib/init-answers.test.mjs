@@ -31,8 +31,10 @@ const file = (changes) => JSON.stringify({ ...COMPLETE, ...changes });
 const board = (changes) => file({ board: { ...COMPLETE.board, ...changes } });
 
 test('parseAnswers returns the answers of a complete file', () => {
-  const answers = parseAnswers(file({}), LABEL);
-  assert.deepEqual(answers, { ...COMPLETE, herdr: false, docsSite: 'off' });
+  const answers = parseAnswers(file({ herdr: false, docsSite: 'off' }), LABEL);
+  const { given, ...resolved } = answers;
+  assert.deepEqual(resolved, { ...COMPLETE, gemini: false, herdr: false, docsSite: 'off', waitForOwner: 'on-screen', planApproval: false });
+  assert.deepEqual(given, ['runtimes', 'crossFamilyReview', 'greptile', 'docSweep', 'herdr', 'docsSite']);
   assert.ok([answers, answers.runtimes, answers.board].every(Object.isFrozen), 'answers that can be edited are not validated');
   assert.deepEqual(parseAnswers(board({ project: undefined, create: true }), LABEL).board, { owner: 'octocat', ownerType: 'user', repository: 'widgets', create: true });
   const noInterface = parseAnswers(file({ userInterface: false, webInterface: false, designSystem: undefined }), LABEL);
@@ -44,11 +46,9 @@ test('parseAnswers returns the answers of a complete file', () => {
 const OPEN = { version: 1, board: COMPLETE.board, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'docs/engineering/testing.md' };
 const openFile = (changes) => JSON.stringify({ ...OPEN, ...changes });
 const NOTHING = { claude: false, codex: false, gemini: false, antigravityOnly: false, herdr: false };
-// The new third argument and keys are not in the base signature, so the frozen tests reach them through an untyped view.
-const resolveAnswers = /** @type {(text: string, label: string, detected: object) => any} */ (/** @type {unknown} */ (parseAnswers)); // any because the base signature lacks the new keys
 
 test('parseAnswers fills each setting the file leaves out with the recommended setup for what this machine has, and keeps each given answer', () => {
-  const everything = resolveAnswers(openFile({}), LABEL, { claude: true, codex: true, gemini: true });
+  const everything = parseAnswers(openFile({}), LABEL, { claude: true, codex: true, gemini: true });
   const { given, ...resolved } = everything;
   assert.deepEqual(resolved, {
     version: 1, runtimes: ['claude', 'codex'], crossFamilyReview: true, board: COMPLETE.board, greptile: false, directDocs: true, docSweep: true,
@@ -58,14 +58,14 @@ test('parseAnswers fills each setting the file leaves out with the recommended s
   assert.deepEqual(given, []);
   assert.ok(Object.isFrozen(given), 'the list of given keys cannot be edited');
 
-  const codexOnly = resolveAnswers(openFile({}), LABEL, { claude: false, codex: true, gemini: false });
+  const codexOnly = parseAnswers(openFile({}), LABEL, { claude: false, codex: true, gemini: false });
   assert.deepEqual(codexOnly.runtimes, ['codex']);
   assert.equal('crossFamilyReview' in codexOnly, false);
   assert.equal(codexOnly.gemini, false);
   assert.equal(codexOnly.herdr, true);
   assert.equal(codexOnly.coordinator, 'codex');
 
-  const kept = resolveAnswers(openFile({ herdr: false, waitForOwner: 'always' }), LABEL, { claude: true, codex: true, gemini: true });
+  const kept = parseAnswers(openFile({ herdr: false, waitForOwner: 'always' }), LABEL, { claude: true, codex: true, gemini: true });
   assert.equal(kept.herdr, false);
   assert.equal(kept.waitForOwner, 'always');
   assert.deepEqual(kept.runtimes, ['claude', 'codex']);
@@ -78,7 +78,7 @@ test('parseAnswers fills each setting the file leaves out with the recommended s
 test('parseAnswers refuses a file that names no runtime where none is detected, a coordinator without Herdr or on antigravity without gemini, and a setting the settings check refuses, each with its cause', () => {
   const messageOf = (text, detected) => {
     try {
-      resolveAnswers(text, LABEL, detected);
+      parseAnswers(text, LABEL, detected);
     } catch (error) {
       assert.ok(error instanceof Error);
       return error.message;
@@ -97,11 +97,11 @@ test('parseAnswers refuses a file that names no runtime where none is detected, 
 });
 
 test('parseAnswers refuses the retired workflowGuides answer', () => {
-  assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, board, greptile, directDocs, docSweep, herdr, docsSite, userInterface, webInterface, codingStandards, testingStrategy, designSystem; found "workflowGuides"' });
+  assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, gemini, board, greptile, directDocs, docSweep, herdr, coordinator, docsSite, waitForOwner, planApproval, userInterface, webInterface, codingStandards, testingStrategy, designSystem; found "workflowGuides"' });
 });
 
-test('parseAnswers requires crossFamilyReview where both runtimes run and refuses it where one runs or where it is not true or false', () => {
-  assert.throws(() => parseAnswers(file({ crossFamilyReview: undefined }), LABEL), /answers\.json: crossFamilyReview: is required where runtimes names both; found undefined/);
+test('parseAnswers defaults crossFamilyReview to true where both runtimes run and refuses it where one runs or where it is not true or false', () => {
+  assert.equal(parseAnswers(file({ crossFamilyReview: undefined }), LABEL).crossFamilyReview, true);
   for (const crossFamilyReview of ['yes', 1, null, []]) {
     assert.throws(() => parseAnswers(file({ crossFamilyReview }), LABEL), /answers\.json: crossFamilyReview: must be true or false/, `value ${JSON.stringify(crossFamilyReview)}`);
   }
@@ -296,7 +296,7 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: document('Testing strategy'), reply: 'docs/engineering/testing.md' },
     { question: document('Design system'), reply: 'starter' },
   ]);
-  assert.deepEqual(await askAnswers(personal.ask), { ...COMPLETE, herdr: true, docsSite: 'off' });
+  assert.deepEqual(await askAnswers(personal.ask), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'greptile', 'docSweep', 'herdr'] });
   assert.ok(personal.finished());
 
   const organisation = scripted([
@@ -322,7 +322,11 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     directDocs: true,
     docSweep: false,
     herdr: false,
-    docsSite: 'off',
+    docsSite: 'local',
+    gemini: false,
+    waitForOwner: 'on-screen',
+    planApproval: false,
+    given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
     userInterface: false,
     webInterface: false,
     codingStandards: 'starter',
@@ -454,7 +458,12 @@ test('askAnswers on markdown asks the owner, kind of owner and repository, never
     directDocs: true,
     docSweep: false,
     herdr: true,
-    docsSite: 'off',
+    docsSite: 'local',
+    coordinator: 'claude',
+    gemini: false,
+    waitForOwner: 'on-screen',
+    planApproval: false,
+    given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
     userInterface: false,
     webInterface: false,
     codingStandards: 'starter',
@@ -489,7 +498,12 @@ test('askAnswers under linear asks for the team key until it is valid and skips 
     directDocs: true,
     docSweep: false,
     herdr: true,
-    docsSite: 'off',
+    docsSite: 'local',
+    coordinator: 'claude',
+    gemini: false,
+    waitForOwner: 'on-screen',
+    planApproval: false,
+    given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
     userInterface: false,
     webInterface: false,
     codingStandards: 'starter',
@@ -515,7 +529,7 @@ function terminalStreams(replies) {
 
 test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async () => {
   const typed = ['both', 'yes', 'github', 'octocat', 'personal', 'widgets', '7', 'no', 'yes', 'yes', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter'];
-  assert.deepEqual(await askAtTerminal(terminalStreams(typed)), { ...COMPLETE, herdr: true, docsSite: 'off' });
+  assert.deepEqual(await askAtTerminal(terminalStreams(typed)), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'greptile', 'docSweep', 'herdr'] });
 
   await assert.rejects(askAtTerminal(terminalStreams(typed.slice(0, 1))), (error) => {
     assert.equal(/** @type {{ declined?: boolean }} */ (error).declined, undefined);
@@ -534,8 +548,8 @@ test('parseAnswers reads docSweep as an optional boolean that, left out on a Git
   assert.throws(() => parseAnswers(file({ docSweep: 'yes' }), LABEL), /answers\.json: docSweep: must be true or false; found "yes"/);
 });
 
-test('parseAnswers reads herdr as an optional boolean that is false when omitted, and refuses any other value', () => {
-  assert.equal(parseAnswers(file({ herdr: undefined }), LABEL).herdr, false);
+test('parseAnswers reads herdr as an optional boolean that is true when omitted, and refuses any other value', () => {
+  assert.equal(parseAnswers(file({ herdr: undefined }), LABEL).herdr, true);
   assert.equal(parseAnswers(file({ herdr: true }), LABEL).herdr, true);
   assert.equal(parseAnswers(file({ herdr: false }), LABEL).herdr, false);
   for (const herdr of ['yes', 1, null, []]) {
@@ -543,8 +557,8 @@ test('parseAnswers reads herdr as an optional boolean that is false when omitted
   }
 });
 
-test('parseAnswers reads docsSite as off, local or online, off when omitted, and refuses any other value', () => {
-  assert.equal(parseAnswers(file({ docsSite: undefined }), LABEL).docsSite, 'off');
+test('parseAnswers reads docsSite as off, local or online, local when omitted, and refuses any other value', () => {
+  assert.equal(parseAnswers(file({ docsSite: undefined }), LABEL).docsSite, 'local');
   for (const docsSite of ['off', 'local', 'online']) assert.equal(parseAnswers(file({ docsSite }), LABEL).docsSite, docsSite);
   for (const docsSite of [true, false, 'on', 'Online', '', 1, null, []]) {
     assert.throws(() => parseAnswers(file({ docsSite }), LABEL), { message: `answers.json: docsSite: must be off, local or online; found ${JSON.stringify(docsSite)}` }, `value ${JSON.stringify(docsSite)}`);
@@ -611,7 +625,7 @@ test('Azure answers select an existing project without external writes', (t) => 
   });
   let answers;
   assert.doesNotThrow(() => { answers = validateAnswers(raw, LABEL); }, 'the exact existing-project Azure answer is accepted');
-  assert.deepEqual(answers, { ...before, docsSite: 'off' });
+  assert.deepEqual(answers, { ...before, gemini: false, docsSite: 'local', waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'greptile', 'docSweep', 'herdr'] });
   assert.deepEqual(raw, before, 'validation preserves the supplied mappings');
   assert.deepEqual(Object.keys(answers.board).sort(), ['azure', 'owner', 'ownerType', 'repository', 'tracker']);
   assert.deepEqual(externalCalls, []);
@@ -658,8 +672,8 @@ test('Jira init asks for configuration without credentials', async () => {
   assert.match(asked.find((question) => /Where should cards live/.test(question)), /jira/i);
   assert.deepEqual(answers, {
     version: 1, runtimes: ['claude'], board: { tracker: 'jira', owner: 'example-owner', ownerType: 'user', repository: 'example-repo', jira },
-    greptile: false, directDocs: true, docSweep: false, herdr: false, docsSite: 'off', userInterface: false, webInterface: false,
-    codingStandards: 'starter', testingStrategy: 'starter',
+    greptile: false, gemini: false, directDocs: true, docSweep: false, herdr: false, docsSite: 'local', waitForOwner: 'on-screen', planApproval: false,
+    userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter', given: ['runtimes', 'greptile', 'docSweep', 'herdr'],
   });
   assert.equal(asked.some((question) => /documentation sweep|Number of the existing GitHub Project|email|password|API token|API key/i.test(question)), false);
   assert.equal(Object.hasOwn(answers.board.jira, 'email'), false);
@@ -715,7 +729,7 @@ test('Azure prompts collect existing mappings without credentials or direct docu
   assert.equal(answers.herdr, true);
   assert.ok(replies.finished());
   assert.equal(replies.asked.some((question) => /credential|token|password|documentation gate|documentation sweep|GitHub Project to use/i.test(question)), false);
-  const raw = { ...answers, directDocs: undefined };
+  const raw = { ...Object.fromEntries(Object.entries(answers).filter(([key]) => key !== 'given')), directDocs: undefined };
   assert.equal(validateAnswers(raw, LABEL).directDocs, false);
   assert.throws(() => validateAnswers({ ...raw, directDocs: true }, LABEL), /directDocs: is refused under the azure tracker/);
   for (const configured of [
