@@ -336,11 +336,11 @@ const PLAIN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const REPORT_LIMIT_MS = 10 * 60_000;
 
 // Resolves to { exitCode, reason }: 0 once every required check passed or was skipped on the open, ready pull request at
-// `head` based on the repository's default branch, confirmed again after that pass, 1 for every refusal and 74 when the
+// `head` based on the repository's default branch, confirmed again after that pass with a fresh required set, 1 for every refusal and 74 when the
 // origin lookup or a `gh` read fails or a reply is unreadable. Every read after the origin lookup is bound to the github.com
 // repository the worktree's origin names, which any `GH_REPO` in `env` must agree with. `ghExec` is the synchronous
 // read the origin lookup needs and `ghRead` the awaited one.
-export async function watchChecks({ pr, head, ready, gitExec, ghExec, ghRead, env, now, sleep }) {
+export async function watchChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRead, env, now, sleep }) {
   let slug;
   let origin;
   try {
@@ -363,8 +363,15 @@ export async function watchChecks({ pr, head, ready, gitExec, ghExec, ghRead, en
     const read = (args) => ghRead(args, bound(repo.nameWithOwner));
     const base = repo.defaultBranch;
     if (!PLAIN_BRANCH.test(base)) return { exitCode: 1, reason: `the default branch ${JSON.stringify(base)} is not one plain branch name` };
-    const { required, refusal } = await requiredSetOf(base, read);
-    if (refusal !== undefined) return { exitCode: 1, reason: refusal };
+    // The base's required set, or the reason it cannot be waited on: an unnamed rule or no required check at all.
+    const readSet = async () => {
+      const { required: set, refusal } = await requiredSetOf(base, read);
+      if (refusal !== undefined) return { refusal };
+      return set.size === 0 ? { refusal: `GitHub reported no configured required checks on ${base}` } : { required: set };
+    };
+    const first = await readSet();
+    if (first.refusal !== undefined) return { exitCode: 1, reason: first.refusal };
+    let required = first.required;
     // The reason the pull request can no longer be delivered, or undefined while it is open, ready and based on the default branch.
     const refusedIdentity = async () => {
       const { state, isDraft, headRefOid, baseRefName } = JSON.parse(await read(['pr', 'view', pr, '--json', 'state,isDraft,headRefOid,baseRefName']));
@@ -384,9 +391,25 @@ export async function watchChecks({ pr, head, ready, gitExec, ghExec, ghRead, en
       if (buckets.includes('fail') || buckets.includes('cancel')) return { exitCode: 1, reason: `a required check failed: ${buckets.join(' ')}` };
       if (buckets.every((bucket) => bucket === 'pass' || bucket === 'skipping')) {
         const refusedFinal = await refusedIdentity();
-        return refusedFinal === undefined ? { exitCode: 0, reason: `required checks passed on ${head}` } : { exitCode: 1, reason: refusedFinal };
+        if (refusedFinal !== undefined) return { exitCode: 1, reason: refusedFinal };
+        const fresh = await readSet();
+        if (fresh.refusal !== undefined) return { exitCode: 1, reason: fresh.refusal };
+        if (![...fresh.required].some((name) => !reported.has(name))) return { exitCode: 0, reason: `required checks passed on ${head}` };
+        required = fresh.required;
+        await sleep(WATCH_INTERVAL_MS);
+        continue;
       }
       const stalled = await stall.check(head, buckets);
+      // Only absent checks remain: before a stall or the deadline ends the wait, a fresh set may no longer name them.
+      const absentOnly = reported.size > 0 && [...reported.values()].every((bucket) => bucket === 'pass' || bucket === 'skipping');
+      if (absentOnly && (stalled !== undefined || deadline - now() <= WATCH_INTERVAL_MS)) {
+        const fresh = await readSet();
+        if (fresh.refusal !== undefined) return { exitCode: 1, reason: fresh.refusal };
+        if (fresh.required.size !== required.size || [...fresh.required].some((name) => !required.has(name))) {
+          required = fresh.required;
+          continue;
+        }
+      }
       if (stalled !== undefined) return { exitCode: 1, reason: stalled };
       if (reported.size === 0 && now() >= ready + REPORT_LIMIT_MS) {
         return { exitCode: 1, reason: `no required check has reported for ${head} within 10 minutes of Ready` };
