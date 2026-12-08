@@ -460,7 +460,7 @@ function assertNamedFallback(stdout, seats) {
 }
 
 const pairArgs = (fixture, ...more) => ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan,
-  '--pending', 'the full suite and security-reviewer', '--settled', 'none', ...more];
+  '--pending', 'the full suite and security-reviewer', '--settled', 'none', '--evidence', 'none', ...more];
 const marked = (fixture, name) => existsSync(join(fixture.marks, name));
 
 // A fixture with a GitHub origin whose committed settings turn job history on; its branch is no job branch, so the card
@@ -1072,7 +1072,7 @@ test('review pair command: refuses a missing plan, an unreadable settled or cont
   const fixture = makeFixture('input-refusals');
   const missing = join(fixture.repo, '.claude', 'worklog', 'no-such-file.md');
   const cases = [
-    ['missing plan', ['--issue', '1190', '--attempt', 'a1', '--plan', missing, '--pending', 'p', '--settled', 'none']],
+    ['missing plan', ['--issue', '1190', '--attempt', 'a1', '--plan', missing, '--pending', 'p', '--settled', 'none', '--evidence', 'none']],
     ['unreadable settled', pairArgs(fixture).map((arg) => (arg === 'none' ? missing : arg))],
     ['unreadable context', pairArgs(fixture, '--context', missing)],
     ['non-numeric issue', pairArgs(fixture).map((arg) => (arg === '1190' ? 'abc' : arg))],
@@ -1185,6 +1185,24 @@ test('review pair command: isolates the fake Codex home from the caller', () => 
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
+test('review pair command: prints the pre-review report and refuses owed evidence before freezing or launching', () => {
+  const fixture = makeFixture('pre-review-owed');
+  const receipt = (line, outcome) => `- 2026-12-01T10:00:0${line}.000Z | check | \`["node","--test"]\` | ${outcome} | completed=2026-12-01T10:00:0${line}.500Z`
+    + ` | elapsedMs=500 | rerunReason=\`null\` | temp=empty | tests=unread | scope=root | head=${fixture.head} tree=clean diff=none`;
+  // The red run starts from the pass run's tree, so the mutation changed nothing.
+  writeFileSync(join(fixture.repo, '.claude', 'worklog', 'job-77.md'),
+    [receipt(1, 'exit 0'), receipt(2, 'exit 1'), receipt(3, 'exit 0')].join('\n') + '\n');
+  const evidence = join(fixture.repo, '.claude', 'worklog', 'evidence.json');
+  writeFileSync(evidence, JSON.stringify({ tests: [{ title: 'a test', label: 'new behaviour' }],
+    mutations: [{ test: 'a test', pass: 1, red: 2, restored: 3 }] }));
+  const result = runCommand(fixture, pairArgs(fixture).map((arg, index, all) => (all[index - 1] === '--evidence' ? evidence : arg)));
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stdout, /^mutations\[0\]\.red\.diff: /m);
+  assert.ok(!existsSync(join(fixture.repo, '.claude', 'worklog', 'job-77-cross-review')), 'an attempt folder was reserved');
+  assert.ok(!existsSync(fixture.out), 'the attempt folder was frozen');
+  assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
+});
+
 test('review pair command: both seats start before either exits and a valid pair exits 0', () => {
   const fixture = makeFixture('valid-pair');
   const context = join(fixture.repo, '.claude', 'worklog', 'context.md');
@@ -1192,8 +1210,12 @@ test('review pair command: both seats start before either exits and a valid pair
   const settled = join(fixture.repo, '.claude', 'worklog', 'settled-in.md');
   writeFileSync(settled, 'Finding 1: fixed in abc.\n');
   const result = runCommand(fixture, ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan, '--pending',
-    'the full suite and security-reviewer', '--settled', settled, '--context', context]);
+    'the full suite and security-reviewer', '--settled', settled, '--context', context, '--evidence', 'none']);
   assert.equal(result.status, 0, result.stdout + result.stderr);
+  const outputLines = result.stdout.split('\n');
+  const ready = outputLines.indexOf('pre-review: ready');
+  const firstSeat = outputLines.findIndex((line) => /^(primary|supplemental): /.test(line));
+  assert.ok(ready !== -1 && firstSeat !== -1 && ready < firstSeat, `pre-review: ready must precede the first seat line\n${result.stdout}`);
 
   // Ordering, not timing: both starts precede both exits.
   const order = readFileSync(join(fixture.marks, 'log.txt'), 'utf8').trim().split('\n');
@@ -1814,7 +1836,7 @@ test('review pair refuses to launch Antigravity when the common directory cannot
     const marks = join(root, `marks-${attempt}`);
     mkdirSync(marks);
     const result = runCommand({ ...fixture, marks }, ['--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
-      '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', ...env });
+      '--pending', 'none', '--settled', 'none', '--evidence', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', ...env });
     observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(cause),
       launched: existsSync(join(marks, 'supplemental.call.json')),
       attemptFolder: existsSync(join(dirname(fixture.out), attempt)) });
@@ -1851,7 +1873,7 @@ test('ANTI-REGRESSION: review pair grants Antigravity exactly the common directo
     const marks = join(root, `marks-${attempt}`);
     mkdirSync(marks);
     const result = runCommand({ ...fixture, marks }, ['--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
-      '--pending', 'none', '--settled', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', FAKE_COMMON_HEX: bytes.toString('hex') });
+      '--pending', 'none', '--settled', 'none', '--evidence', 'none', '--seats', 'supplemental'], { FAKE_SOLO: '1', FAKE_COMMON_HEX: bytes.toString('hex') });
     const launched = existsSync(join(marks, 'supplemental.call.json'));
     const { args } = launched ? JSON.parse(readFileSync(join(marks, 'supplemental.call.json'), 'utf8')) : { args: [] };
     observed.push({ attempt, status: result.status, cause: result.stderr.split('\n').includes(unreadable), launched,
@@ -2318,7 +2340,7 @@ try {
 `;
   const run = (attempt, ...more) => {
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
-      '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none', ...more], {
+      '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none', '--evidence', 'none', ...more], {
       cwd, encoding: 'utf8', env,
     });
     assert.ifError(result.error);
@@ -2431,7 +2453,7 @@ const pairStaging = [];
 let pairExit;
 try {
   pairExit = await main(${JSON.stringify(['--issue', '1190', '--attempt', 'extra-read', '--plan', fixture.plan,
-    '--pending', 'the full suite', '--settled', 'none', '--seats', 'primary'])}, {
+    '--pending', 'the full suite', '--settled', 'none', '--evidence', 'none', '--seats', 'primary'])}, {
     cwd, output: { log: (line) => pairOutput.push(line), error: (line) => pairOutput.push(line) },
     async prepareDirectReviewer(pairInput) {
       pairStaging.push(pairInput.stagingRoot);
@@ -2834,7 +2856,7 @@ console.log('TMP-ENTRIES ' + JSON.stringify([...new Set(tmpEntries)].sort()));
     const privateTmpdir = join(fixture.marks, `tmp-${attempt}`);
     mkdirSync(privateTmpdir);
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
-      '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none'], {
+      '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan, '--pending', 'the full suite', '--settled', 'none', '--evidence', 'none'], {
       cwd, encoding: 'utf8', env: { ...env, TMPDIR: privateTmpdir, ...extra },
     });
     assert.ifError(result.error);
