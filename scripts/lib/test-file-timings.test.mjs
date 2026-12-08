@@ -40,6 +40,16 @@ test('per-file duration: the outer completion event sets each file\'s duration, 
   assert.equal(output, 'per-file duration: 500 ms scripts/lib/a.test.mjs\n');
 });
 
+test('per-file duration: files print slowest first, whatever order their completion events arrive in', async () => {
+  const fast = join(process.cwd(), 'scripts/lib/fast.test.mjs');
+  const slow = join(process.cwd(), 'scripts/lib/slow.test.mjs');
+  const output = await reportOf([
+    complete({ file: fast, name: 'scripts/lib/fast.test.mjs', details: { duration_ms: 200 } }),
+    complete({ file: slow, name: 'scripts/lib/slow.test.mjs', details: { duration_ms: 900 } }),
+  ]);
+  assert.equal(output, 'per-file duration: 900 ms scripts/lib/slow.test.mjs\nper-file duration: 200 ms scripts/lib/fast.test.mjs\n');
+});
+
 test('ANTI-REGRESSION: a test file with no outer completion event prints per-file duration unavailable, never a blank', async () => {
   const entryFile = join(process.cwd(), 'scripts/lib/b.test.mjs');
   const file = join(process.cwd(), 'scripts/lib/helper.mjs');
@@ -69,6 +79,27 @@ test('per-file duration: a real run prints one line for each selected nested pat
     const paths = result.stdout.split('\n').filter((line) => line.startsWith('per-file duration: ')).map((line) => line.replace(/^per-file duration: \d+ ms /, ''));
     assert.equal(result.status, 1, result.stderr);
     assert.deepEqual(paths.sort(), ['scripts/integration/broken.test.mjs', 'scripts/integration/fail.test.mjs', 'scripts/integration/pass.test.mjs']);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('the timing reporter leaves a clean run\'s exit status at 0', async () => {
+  await import(REPORTER.href);
+  const cwd = mkdtempSync(join(realpathSync(tmpdir()), 'test-file-timings-'));
+  try {
+    const folder = join(cwd, 'scripts/integration');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'pass.test.mjs'), "import { test } from 'node:test';\ntest('passes', () => {});\n");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(
+      process.execPath,
+      ['--test', `--test-reporter=${REPORTER.href}`, '--test-reporter-destination=stdout', 'scripts/integration/*.test.mjs'],
+      { cwd, encoding: 'utf8', env },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^per-file duration: \d+ ms scripts\/integration\/pass\.test\.mjs$/m);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

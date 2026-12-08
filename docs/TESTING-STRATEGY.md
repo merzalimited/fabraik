@@ -200,12 +200,12 @@ only when reach classification and all eight shard jobs succeeded: `quality_shar
 request and only with `reach` saying Windows was not reached, which the check reports in a notice; a merge group
 always runs Windows, and the check refuses a skipped Windows pair there. Every shard job is required, and completeness
 comes from one job per shard: the gate reads each shard's own result, so a failed, cancelled or skipped shard fails
-`test` however its sibling ended. Each lane runs half of the unchanged `package.json` selection
-(`test:scripts` for quality, `test:installed` for the installed lanes) in each shard, through Node's native
-`--test-shard`, which assigns whole test files to a shard. The Windows hook step runs, on the second Windows shard,
+`test` however its sibling ended. The two shards of a lane together partition the unchanged `package.json` selection
+(`test:scripts` for quality, `test:installed` for the installed lanes), through Node's native
+`--test-shard`, which assigns whole test files to a shard, so the shards need not hold equal numbers of files. The Windows hook step runs, on the second Windows shard,
 exactly when the change reaches the hooks, so a failing hook step fails that shard; the hook test files the
 `existing-manual` profile receives run in its installed suite instead, as described below. The quality shards and the
-installed shards on Linux, macOS and Windows use Node.js 26.13.1; each installed shard runs its half of
+installed shards on Linux, macOS and Windows use Node.js 26.13.1; each installed shard runs its share of
 `npm run test:installed`, and between them the two shards of a platform run all five samples. All five samples per platform
 retain fresh init and installation acceptance; full child suites run in the selected profiles and the separate real
 Git-hook observer. The [installation matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured
@@ -277,7 +277,7 @@ On the selected native Windows runner, continuous integration runs the five inst
 through the two `installed_windows_shard_*` jobs, unless a pull request's base is `main` and every changed path is on the skip list
 (a merge group always runs them), plus, on the second shard, the test files its `Run the hook tests` step lists when the
 change reaches the hooks. That second shard also runs the static checks, the static-check tests, the cap lock tests, the
-short-name tests and the activation rollback test after its half of the installed suite, so they never share a job with
+short-name tests and the activation rollback test after its share of the installed suite, so they never share a job with
 the whole installed suite. The hook step lists only
 `child-dispatch-hook.test.mjs` and `docs-route.test.mjs`, which the `existing-manual` profile does not receive. The other Windows hook test files, `checkout-context`, `codex-hook-adapters`,
 `codex-hooks-windows`, `handoff-check`, `posix-shell`, `precommit`, `prepush`, `run-log`, `settings-policy`,

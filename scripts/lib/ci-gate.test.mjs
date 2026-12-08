@@ -775,6 +775,7 @@ test('quality runs package.json test:scripts in exactly two native shards with p
     ]) {
       assert.ok(step, `${name} must keep its ${label} step`);
       assert.ok(String(step.if ?? '').includes("env.TEST_SHARD == '1/2'"), `${name} ${label} must run on shard 1/2 only`);
+      if (label === 'lint') assert.equal(step.if, "env.TEST_SHARD == '1/2'", `${name} lint must run on shard 1/2 only, with no other condition`);
     }
     const jq = lane.steps.find((step) => step.name === 'Install verified jq for local quality');
     assert.ok(jq, `${name} must provision verified jq`);
@@ -1073,7 +1074,7 @@ test('ANTI-REGRESSION: merge-group jobs run the required gate independently on h
 
 // The confirmation step is the required check's verdict, so it is executed with each lane state
 // rather than pattern-matched: a source pattern stays green when a refusal is neutralised.
-// Unlike confirmGate it also returns stdout, which the Windows skip notice is read from.
+// It returns the exit status and stdout, which the Windows skip notice is read from.
 /** @param {Record<string, string | undefined>} env an undefined value leaves that variable unset */
 function confirmLanes(env) {
   const script = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed').run;
@@ -1132,12 +1133,6 @@ function gateRow(overrides = {}) {
   return { ...Object.fromEntries(GATE_LANES.map((lane) => [lane, 'success'])), WINDOWS_REACHED: 'true', ...overrides };
 }
 
-/** @param {Record<string, string | undefined>} row an undefined value leaves that variable unset */
-function confirmGate(row) {
-  const script = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed').run;
-  return spawnSync('bash', ['-c', script], { env: { ...process.env, ...row }, encoding: 'utf8' }).status;
-}
-
 // new behaviour: the gate reads each shard job's own result, so one failed shard fails the required check.
 test('ANTI-REGRESSION: the required test check passes only when every shard of every lane succeeded', () => {
   const confirmation = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed');
@@ -1158,7 +1153,7 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
   const events = ['pull_request', 'merge_group'];
   /** @type {[Record<string, string | undefined>, string[], string][]} */
   const table = [[gateRow(), events, 'every shard succeeded with Windows reached']];
-  for (const shard of SHARD_LANES) {
+  for (const shard of GATE_LANES) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
       table.push([gateRow({ [shard]: result }), [], `${shard}=${result ?? 'unset'}`]);
     }
@@ -1179,7 +1174,7 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
   for (const [row, admittedUnder, label] of table) {
     for (const event of events) {
       const admitted = admittedUnder.includes(event);
-      assert.equal(confirmGate({ ...row, EVENT: event }) === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label} on ${event}`);
+      assert.equal(confirmLanes({ ...row, EVENT: event }).status === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label} on ${event}`);
     }
   }
 });

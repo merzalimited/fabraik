@@ -310,7 +310,7 @@ loaded the agent, with a 60 GiB free-space floor, and takes nothing from the lap
 
 Matching jobs queue behind each singleton. With all three personal routes selected, a ready private
 same-repository pull request uses separate Linux registrations for `reach`, the quality shards, the Linux installed shards
-and final `test`. It uses one Mac machine for both macOS installed shards. When the Windows jobs run, each Windows
+and final `test`. The two macOS installed shards queue on the one Mac host, each in its own fresh Tart guest that the launcher clones for that job and deletes after it (`.github/ci-runner/macos/run-macos.sh`). When the Windows jobs run, each Windows
 shard takes its own Windows guest boot, and the hook-test step shares the second shard's boot. The private routes keep
 their singleton labels, so a lane's two shards queue one after the other on a single private runner. `reach` takes the
 first Linux registration because the quality shards and the Linux installed shards all wait for it. Run ordinary local suites separately from occupied Fabraik CI slots; the
