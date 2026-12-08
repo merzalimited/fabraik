@@ -381,6 +381,13 @@ test('fetch and push use the pinned URL and object, never origin/main, with no t
     ok(repo, ['config', 'push.followTags', 'true']);
     ok(remote, ['tag', '-a', 'remote-tag', '-m', 'remote', advanced]);
 
+    // A no-op save from the stale checkout fetches main and pushes nothing, so origin/main must stay where it was.
+    const noop = save('waitForOwner=always');
+    assert.equal(noop.status, 0, output(noop));
+    assert.equal(noop.stdout, 'Nothing to save\n');
+    assert.equal(ok(repo, ['rev-parse', 'refs/remotes/origin/main']), stale, 'a no-op save never moves origin/main');
+    assert.equal(remoteMain(), advanced, 'a no-op save leaves remote main unchanged');
+
     const result = save('planApproval=true');
     assert.equal(result.status, 0, output(result));
     const after = remoteMain();
