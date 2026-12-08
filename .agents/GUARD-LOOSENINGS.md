@@ -556,6 +556,7 @@ terminal that is no settling job, leaves the root untouched. Process identity ch
 `ANTI-REGRESSION: coordinator home: a Chromium sandbox folder whose parent works outside the job's worktree leaves the home unavailable`,
 `ANTI-REGRESSION: coordinator home: a /proc folder that is not Chromium's sandbox form stays unavailable with its terminal, PID, stage and errno`,
 `ANTI-REGRESSION: coordinator home: an enrolled-project job's child whose working folder fails with another error code stays unavailable with its terminal, PID, stage and errno`,
+`ANTI-REGRESSION: coordinator home: a sandboxed member whose parent has left the job's group leaves the home unavailable`,
 `ANTI-REGRESSION: coordinator home: a Chromium renderer under a sandboxed zygote whose parent works outside the job's worktree leaves the home unavailable`,
 `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium sandbox child`,
 `coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a non-dumpable child` and
