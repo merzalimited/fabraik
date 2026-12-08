@@ -2294,9 +2294,11 @@ def observe():
         confirmed_creation(pid)
         return buffer[:size.value]
 
-    # Every workflow root entry of the raw environment block; psutil's environ() keeps only the last of a duplicate name.
+    # Every workflow root entry of the raw environment block, read to its first empty entry as psutil does; psutil's
+    # environ() keeps only the last of a duplicate name.
     def workflow_roots(process):
         entries = psutil._psplatform.cext.proc_environ(process.pid).split('\0')
+        entries = entries[:entries.index('')] if '' in entries else entries
         return [entry.partition('=')[2] for entry in entries
                 if '=' in entry and entry.partition('=')[0].casefold() == 'fabraik_workflow_root']
 
@@ -2457,6 +2459,8 @@ function settledJobs(settling, { bound, within }) {
   return { exempt };
 }
 
+// Known limit: the hold, an accident-catcher, compares each folder and program as it resolves, so a registration or
+// pinned copy redirected by a junction, a damaged pinned copy or a same-named substitute child executable passes.
 // The first terminal that holds the root, with the named reason where it is a settling job that has not settled. A settling
 // job is settled when its launcher runs the configured `node` with its recorded argv and waits on its sole child,
 // claude.exe, whose environment names its mark once, and every process of its tree works inside its own worktree, the
@@ -2501,12 +2505,13 @@ function windowsManualWorktreeHolder(ops, terminals, folders, holders, node, set
     const settled = settledJobs(settlingPids, {
       bound(pid, { mark, launch }) {
         const { image, argv, children } = /** @type {NonNullable<ReturnType<typeof facts.get>>} */ (facts.get(pid));
-        if (new Set([image, node, launch[0]].map(longPath)).size !== 1 || !isDeepStrictEqual(argv, launch) || children.length !== 1) return false;
+        if (!isDeepStrictEqual(argv, launch) || children.length !== 1 || new Set([image, node, launch[0]].map(longPath)).size !== 1) return false;
         const [child] = children;
         return rows.get(child.pid).image.toLowerCase() === 'claude.exe' && isDeepStrictEqual(child.workflow, [mark]);
       },
       within(pid, { worktree, root }) {
         const [folder, launchRoot] = [longPath(worktree), longPath(root)];
+        if (insideExactly(launchRoot, folder)) return false;
         return [...rows.values()].filter(({ rootPid }) => rootPid === pid).every((row) => {
           const directory = longPath(workingDirectories.get(row.pid));
           return insideExactly(directory, folder) || (row.pid === pid && directory === launchRoot);
@@ -2957,6 +2962,9 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, store, co
             if (windows && (!isLaunchCommand(record.argv, 'launch-job') || record.argv[1] !== win32.join(workflow.mark, 'scripts', 'coordinator.mjs'))) return NOT_BOUND;
             const card = Number(record.labels['fabraik.card']);
             const worktree = worktrees.get(card);
+            // The worktree choice rests on the launch's own card, which the native argv must equal.
+            const launchCards = windows ? record.argv.filter((arg) => arg.startsWith('PRE_APPROVED_RUN_CARD=')) : [];
+            if (windows && (launchCards.length !== 1 || Number(launchCards[0].slice('PRE_APPROVED_RUN_CARD='.length)) !== card)) return NOT_SETTLED;
             if (worktree === undefined || !LOCAL_HERDR_TERMINAL.test(address)) return NOT_SETTLED;
             settling.set(address, { card, worktree, mark: workflow.mark, commit: workflow.commit, ...(windows ? { launch: record.argv, root } : {}) });
             return undefined;
@@ -3192,7 +3200,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       const hold = (reason) => report(7, `Root update held: ${reason}`);
       const holdTerminal = (address) => hold(`a live job or worktree holder is running in terminal ${address}.`);
       const holdJob = ({ address, reason }) => hold(`the live job in terminal ${address} is running: ${reason}.`);
-      const holdProject = (name, { address }) => hold(`a live job of project ${name} is running in terminal ${address}.`);
+      const holdProject = (name, { address, reason }) => hold(`a live job of project ${name} is running in terminal ${address}${reason ? `: ${reason}` : ''}.`);
       const drain = rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid });
       // The comparisons read the git directory each injected runner names, read once, so they follow that runner's checkout.
       const projectGitDirs = new Map();
