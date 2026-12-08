@@ -1280,11 +1280,13 @@ test('init compares a held settings file only on the settings the answers give, 
   const both = ['claude', 'codex'];
   const OWN = { version: 1, seats: {}, greptile: false, herdr: false, docSweep: false };
   const COORDINATOR = { runtime: 'claude', model: 'sonnet', effort: 'high' };
-  const judged = (held, raw) => {
+  const judged = (held, raw, left = []) => {
     const fx = fixture(t);
     const text = `${JSON.stringify({ ...OWN, ...held })}\n`;
     write(fx.target, SETTINGS, text);
-    const { refusals } = check(fx, validateAnswers(rawAnswersFor(raw), 'answers'));
+    const answers = rawAnswersFor(raw);
+    for (const key of left) delete answers[key];
+    const { refusals } = check(fx, validateAnswers(answers, 'answers'));
     assert.equal(read(fx.target, SETTINGS), text, 'the held bytes stay as they were');
     return refusals;
   };
@@ -1298,6 +1300,8 @@ test('init compares a held settings file only on the settings the answers give, 
 
   assert.deepEqual(judged({ runtimes: both, herdr: true, coordinator: COORDINATOR }, { runtimes: both, crossFamilyReview: false, herdr: true, coordinator: 'claude' }), [], 'a coordinator runtime the file holds, with its own model and effort');
   assert.deepEqual(judged({ runtimes: both, herdr: true, coordinator: COORDINATOR, waitForOwner: 'always', planApproval: true, supplementalReviewer: { runtime: 'antigravity' }, crossFamilyReview: true }, { runtimes: both, crossFamilyReview: true, herdr: true }), [], 'an older answers file that gives none of the new settings');
+  assert.deepEqual(judged({ runtimes: ['claude'], greptile: true }, {}, ['greptile']), [], 'a Greptile setting the answers leave out');
+  assert.deepEqual(judged({ runtimes: both }, { runtimes: both, crossFamilyReview: false, gemini: true }), [], 'a reviewer the answers give but would not write without cross-family review');
 });
 
 test("init plans with a held settings file's own values where the answers leave them out", (t) => {
@@ -1426,6 +1430,25 @@ test('something other than a regular file at a documentation sweep page is refus
     const { refusals } = check(fx, answersFor({ docSweep }));
     assert.deepEqual(refusals, docSweep ? ['docs/ARCHITECTURE.md: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.'] : [], `the sweep turned ${docSweep ? 'on' : 'off'}`);
   }
+  // A held settings file that turns the sweep off governs where the answers leave the sweep out, which they would turn on.
+  const fx = fixture(t);
+  mkdirSync(join(fx.target, 'docs/ARCHITECTURE.md'), { recursive: true });
+  write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`);
+  const { docSweep, ...omitted } = rawAnswersFor();
+  assert.deepEqual(check(fx, validateAnswers(omitted, 'answers')).refusals, [], 'the sweep the held file turns off');
+});
+
+test("init installs with a held settings file's own values where the answers leave them out", async (t) => {
+  const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
+  const fx = fixture(t, { [SWEEP_WORKFLOW]: 'name: sweep-scope\n' });
+  const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
+  write(fx.target, SETTINGS, held);
+  const { docSweep, ...omitted } = rawAnswersFor();
+  const { code, lines } = await command(fx, validateAnswers(omitted, 'answers'), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.equal(existsSync(join(fx.target, SWEEP_WORKFLOW)), false, 'no sweep workflow is written');
+  assert.equal(existsSync(join(fx.target, 'docs/DOC-SWEEP.md')), false, 'no sweep manual is written');
+  assert.equal(read(fx.target, SETTINGS), held, 'the held bytes stay as they were');
 });
 
 test('a target whose checkout does not honour file modes gets the mode of each executable file recorded in its index', async (t) => {
