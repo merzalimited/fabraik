@@ -808,6 +808,9 @@ test('unbornHead with a symbolic HEAD and an empty listing is unborn only where 
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), true, 'a packed-refs file naming only another branch');
     writeFileSync(packed, `${commit} refs/heads/main\n`);
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, packed)), false, 'a packed branch the listing omits');
+    const commentPacked = join(folder, 'comment-packed-refs');
+    writeFileSync(commentPacked, '# refs/heads/main\n');
+    assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, commentPacked)), true, 'a comment line naming the branch');
     const folderPath = join(folder, 'packed-folder');
     mkdirSync(folderPath);
     assert.equal(unbornHead(root, answers(files, undefined, undefined, 2, folderPath)), false, 'a packed-refs path Git cannot read as a file');
