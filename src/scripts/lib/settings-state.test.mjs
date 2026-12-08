@@ -67,7 +67,7 @@ const DEFAULT_SETTINGS = {
 // the hash of `canonical`, and the file at main holds `rendered`, which differs only where a seat has an override.
 /** @param {{ settings: object, seats: { path: string, canonical: string, rendered?: string }[], seatDefaults?: object }} spec */
 function tree({ settings, seats, seatDefaults }) {
-  const entries = [...seats.map(({ path, canonical }) => ({ path, sha256: sha(canonical) })), { path: 'README.md', sha256: sha('A readme.\n') }];
+  const entries = [...seats.map(({ path, canonical }) => ({ path, sha256: sha(canonical) })), { path: 'fixture-notes.md', sha256: sha('A readme.\n') }];
   return new Map([
     [MANIFEST, { mode: '100644', text: JSON.stringify({ canonical: 'example/workflow', ...(seatDefaults ? { seatDefaults } : {}), entries }) }],
     [SETTINGS, { mode: '100644', text: JSON.stringify(settings) }],
