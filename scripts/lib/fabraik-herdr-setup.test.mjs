@@ -15,6 +15,7 @@ import { basename, dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { panelPaths, writePanelRepositories } from './fabraik-herdr.mjs';
+import { quote } from './fabraik-release.mjs';
 import { writeSheetStock } from './fabraik-herdr-sheet-fixture.mjs';
 import { restartCommand, runHerdrCheck, runHerdrLogin, runHerdrSetup } from './fabraik-herdr-setup.mjs';
 
@@ -1102,7 +1103,7 @@ function windows(t, { record = R7_RUNNING, terminal = 't5' } = {}) {
     seen: [],
     status: /** @type {unknown} */ ({ status: 0, stdout: HC_STATUS_LIVE, stderr: '' }),
     records: { [terminal]: record },
-    reg: /** @type {(name: string) => unknown} */ ((name) => regPresent(name, runCommand(f.repository))),
+    reg: /** @type {(name: string) => unknown} */ ((name) => regPresent(name, runData(shimOf(f.home, f.repository)))),
     /** @type {(() => unknown) | undefined} */
     key: undefined,
     gh: { status: 0, stdout: 'octocat\n', stderr: '' },
@@ -1118,6 +1119,10 @@ function windows(t, { record = R7_RUNNING, terminal = 't5' } = {}) {
     if (command === 'gh' && args.join(' ') === 'api user --jq .login') return win.gh;
     return base(command, args, options);
   };
+  const shim = shimOf(f.home, f.repository);
+  mkdirSync(dirname(shim), { recursive: true });
+  writeFileSync(shim, shimBytes(f.repository));
+  writeFileSync(`${shim}.sha256`, `${sha256(shimBytes(f.repository))}\n`);
   return { f, win };
 }
 
@@ -1203,13 +1208,13 @@ test('herdr-check on Windows reports restart not done where the Run value is abs
   assert.deepEqual(result.lines, [...before, `restart: not done (no Run value ${name}); ${SETUP}`]);
   assert.equal(result.status, 1);
 
-  for (const [label, dataFor] of /** @type {[string, (repository: string) => string][]} */ ([
-    ['another distribution\'s fabraik.mjs', (repository) => runCommand(repository, 'C:\\old distribution\\scripts\\fabraik.mjs')],
-    ['the command followed by more', (repository) => `${runCommand(repository)} --extra`],
+  for (const [label, dataFor] of /** @type {[string, (f: { home: string, repository: string }) => string][]} */ ([
+    ['the long command setup wrote before the shim', ({ repository }) => runCommand(repository)],
+    ['the shim path followed by more', ({ home, repository }) => `${runData(shimOf(home, repository))} --extra`],
   ])) {
-    const other = await run(({ f, win }) => { win.reg = (asked) => regPresent(asked, dataFor(f.repository)); });
+    const other = await run(({ f, win }) => { win.reg = (asked) => regPresent(asked, dataFor(f)); });
     const { repository } = other.f;
-    assert.deepEqual(other.lines, [...before, `restart: not done (the Run value ${valueName(repository)} runs ${dataFor(repository)}, not ${runCommand(repository)}); ${SETUP}`], label);
+    assert.deepEqual(other.lines, [...before, `restart: not done (the Run value ${valueName(repository)} runs ${dataFor(other.f)}, not ${runData(shimOf(other.f.home, repository))}); ${SETUP}`], label);
     assert.equal(other.status, 1, label);
   }
 
@@ -1239,11 +1244,48 @@ test('herdr-check on Windows does not count a core whose pid is zero or negative
 test('herdr-check on Windows compares the Run value to the expected command exactly, letter case included', async (t) => {
   const m = windows(t);
   const { repository } = m.f;
-  const data = runCommand(repository).replace('herdr-login', 'Herdr-Login');
+  const shim = shimOf(m.f.home, repository);
+  const data = runData(shim.replace('logon-', 'Logon-'));
   m.win.reg = (asked) => regPresent(asked, data);
   const { status, lines } = await windowsCheck(m);
   assert.equal(status, 1);
-  assert.deepEqual(lines[4], `restart: not done (the Run value ${valueName(repository)} runs ${data}, not ${runCommand(repository)}); run herdr-setup for this repository`);
+  assert.deepEqual(lines[4], `restart: not done (the Run value ${valueName(repository)} runs ${data}, not ${runData(shim)}); run herdr-setup for this repository`);
+});
+
+// new behaviour: the check verifies the logon shim the Run value names against its recorded hash and what setup writes now
+const SHIM_FIX = 'run herdr-setup for this repository';
+async function shimCheck(t, change) {
+  const m = windows(t);
+  const shim = shimOf(m.f.home, m.f.repository);
+  change(shim, m.f.repository);
+  const { status, lines } = await windowsCheck(m);
+  assert.equal(status, 1, lines.join('\n'));
+  assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4));
+  return { shim, line: lines[4] };
+}
+
+test('new behaviour: herdr-check on Windows reports restart not done where the logon shim is absent', async (t) => {
+  const { shim, line } = await shimCheck(t, (path) => rmSync(path));
+  assert.equal(line, `restart: not done (no logon shim at ${quote(shim)}); ${SHIM_FIX}`);
+});
+
+test('new behaviour: herdr-check on Windows reports restart not done where the shim\'s recorded hash is absent', async (t) => {
+  const { shim, line } = await shimCheck(t, (path) => rmSync(`${path}.sha256`));
+  assert.equal(line, `restart: not done (no recorded hash at ${quote(`${shim}.sha256`)}); ${SHIM_FIX}`);
+});
+
+test('new behaviour: herdr-check on Windows reports restart not done where the shim was edited after setup', async (t) => {
+  const { shim, line } = await shimCheck(t, (path) => writeFileSync(path, `${readFileSync(path, 'utf8')}echo edited\r\n`));
+  assert.equal(line, `restart: not done (the logon shim ${quote(shim)} no longer matches the hash ${quote(`${shim}.sha256`)} records); ${SHIM_FIX}`);
+});
+
+test('new behaviour: herdr-check on Windows reports restart not done where the shim and its record agree but the shim is not what setup writes now', async (t) => {
+  const { shim, line } = await shimCheck(t, (path, repository) => {
+    const bytes = `@${runCommand(repository, 'C:\\old distribution\\scripts\\fabraik.mjs')}\r\n`;
+    writeFileSync(path, bytes);
+    writeFileSync(`${path}.sha256`, `${sha256(bytes)}\n`);
+  });
+  assert.equal(line, `restart: not done (the logon shim ${quote(shim)} differs from the shim herdr-setup writes); ${SHIM_FIX}`);
 });
 
 // new behaviour: an exit-0 whole-key reply that does not hold the key's own heading is unreadable, never an absent value
@@ -1706,7 +1748,7 @@ test('herdr-check on Windows reads the Run value from the whole key, so a missin
 
   const present = windows(t);
   present.win.reg = () => REG_ABSENT_GERMAN;
-  present.win.key = () => regListing(...OTHER_RUN_VALUES, [valueName(present.f.repository), 'REG_SZ', runCommand(present.f.repository)]);
+  present.win.key = () => regListing(...OTHER_RUN_VALUES, [valueName(present.f.repository), 'REG_SZ', runData(shimOf(present.f.home, present.f.repository))]);
   const found = await windowsCheck(present);
   assert.deepEqual(found.lines, WINDOWS_LINES);
   assert.equal(found.status, 0, found.lines.join('\n'));
@@ -1723,7 +1765,7 @@ test('herdr-setup on Windows writes a missing Run value where reg.exe words its 
 test('herdr-check on Windows reports restart unavailable where gh gives a login ending in a hyphen, though the Run value names it', async (t) => {
   const m = windows(t);
   m.win.gh = { status: 0, stdout: 'octocat-\n', stderr: '' };
-  m.win.reg = (name) => regPresent(name, `${runCommand(m.f.repository)}-`);
+  m.win.reg = (name) => regPresent(name, `${runData(shimOf(m.f.home, m.f.repository))}-`);
   const { status, lines } = await windowsCheck(m);
   assert.equal(status, 4, lines.join('\n'));
   causeOf(lines[4], 'restart', 'unavailable', 'run gh auth login, then rerun herdr-check');
@@ -2025,7 +2067,7 @@ test('herdr-check on Windows in a Home reports restart not done while a coordina
     const m = windows(t);
     const { f, win } = m;
     const [coordinated, quiet] = listWindowsHome(f, [{ folder: 'Fab Raik', coordinated: true }, { folder: 'Quiet One', coordinated: false }]);
-    win.key = () => regListing(...OTHER_RUN_VALUES, [valueName(f.repository), 'REG_SZ', runCommand(f.repository)],
+    win.key = () => regListing(...OTHER_RUN_VALUES, [valueName(f.repository), 'REG_SZ', runData(shimOf(f.home, f.repository))],
       ...(coordinatedValue ? [[coordinated.name, 'REG_SZ', runCommand(coordinated.path)]] : []), [quiet.name, 'REG_SZ', runCommand(quiet.path)]);
     const { status: got, lines } = await windowsCheck(m);
     assert.equal(got, status, `${label}: ${lines.join('\n')}`);
