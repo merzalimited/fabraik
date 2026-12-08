@@ -1656,7 +1656,7 @@ test('coordinator keeps the root while a project job runs and catches up when id
         roots.push({ pid, creatorPid: holderPid, creatorBirth: 100, verified: true, idle });
         if (!idle) directories.push({ pid, path: win32.normalize(nativeRoot.cwd) });
       }
-      return { status: 0, stdout: JSON.stringify({ before, after: before, roots, directories }), stderr: '' };
+      return { status: 0, stdout: JSON.stringify({ before, after: before, roots, directories, launches: [] }), stderr: '' };
     },
   };
   const hc = async (args) => args.join(' ') === 'server status --json'
@@ -2417,7 +2417,7 @@ const WORKFLOW_CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
 const SETTLED_CAPABILITIES = '{"capabilities":["settled-root-advance"]}\n';
 const SETTLED_HOLDS = ['not yet settled in its worktree', 'its workflow version predates settled root updates',
   'its live process is not bound to its recorded workflow version', 'Codex jobs hold the root in this release',
-  'settled root updates are verified only on Linux in this release'];
+  'settled root updates are verified only on Linux and Windows in this release'];
 // The named hold reason a report line carries, or the whole line where it carries none.
 const settledHold = (line) => SETTLED_HOLDS.find((reason) => line.includes(reason)) ?? line;
 
@@ -2720,7 +2720,6 @@ test('ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its
     markOutsideStore: { mark: 'outside' },
     environNamesAnotherRoot: { environ: 'other-root' },
     macOS: { platform: 'darwin' },
-    windows: { platform: 'win32' },
     malformedMarker: { marker: '{"capabilities":["settled-root-advance"]\n' },
     symlinkedMarker: { marker: 'symlink' },
   };
@@ -2744,8 +2743,7 @@ test('ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its
     restoredShellRunningSubcommand: held('its live process is not bound to its recorded workflow version'),
     markOutsideStore: held('its live process is not bound to its recorded workflow version'),
     environNamesAnotherRoot: held('its live process is not bound to its recorded workflow version'),
-    macOS: held('settled root updates are verified only on Linux in this release'),
-    windows: held('settled root updates are verified only on Linux in this release'),
+    macOS: held('settled root updates are verified only on Linux and Windows in this release'),
     malformedMarker: { code: 1 },
     symlinkedMarker: { code: 1 },
   }, reports.join('\n'));
@@ -3054,7 +3052,7 @@ test('coordinator holds main for an uncached Windows worktree command', async (t
         if (kind === 'protected field') Object.assign(before[0], { argv: [...promptArgv, protectedSecret] });
         const after = structuredClone(before);
         if (kind === 'changed birth') after[2].birth = birth + 3;
-        return { status: 0, stdout: JSON.stringify({ before, after, roots, directories }), stderr: '' };
+        return { status: 0, stdout: JSON.stringify({ before, after, roots, directories, launches: [] }), stderr: '' };
       },
     };
     const result = await followMain({
@@ -3113,7 +3111,7 @@ test('coordinator holds main for an uncached Windows worktree command', async (t
     assert.equal(argv.length, 5, name);
     assert.ok(typeof argv[4] === 'string' && argv[4].trim().length > 0, name);
     assert.ok(typeof input === 'string', name);
-    assert.deepEqual(JSON.parse(input), { holders: [creatorPid], terminals: [{ address, pid: shellPid }] }, name);
+    assert.deepEqual(JSON.parse(input), { holders: [creatorPid], terminals: [{ address, pid: shellPid }], launches: [] }, name);
     const probe = events.findIndex((event) => event.name === 'native probe');
     assert.ok(holderStatus > ancestry && probe > holderStatus && probe > resolution, name);
     if (code === 0) assert.ok(events.indexOf(merges[0]) > probe, name);
@@ -3270,14 +3268,20 @@ class Call:
     def __call__(self, *args):
         return self.function(*args)
 
+def image(handle, flags, buffer, size):
+    path = ctypes.create_unicode_buffer(r"C:\Program Files\nodejs\node.exe")
+    ctypes.memmove(buffer, path, ctypes.sizeof(path))
+    ctypes.cast(size, ctypes.POINTER(wintypes.DWORD)).contents.value = len(path) - 1
+    return True
+
 kernel = SimpleNamespace(OpenProcess=Call(open_process), WaitForSingleObject=Call(wait),
-                         GetProcessTimes=Call(times), CloseHandle=Call(close))
+                         GetProcessTimes=Call(times), QueryFullProcessImageNameW=Call(image), CloseHandle=Call(close))
 ctypes.WinDLL = lambda *_args, **_kwargs: kernel
 scope["process_table"] = table
 scope["load_psutil"] = lambda: SimpleNamespace(Process=FakeProcess)
 sys.platform = "win32"
 os.environ["HC_TERMINAL_SOCKET"] = "fixture"
-request = json.dumps({"holders": [90], "terminals": [{"pid": 91, "address": "t1"}]})
+request = json.dumps({"holders": [90], "terminals": [{"pid": 91, "address": "t1"}], "launches": []})
 sys.stdin = io.StringIO(request)
 sample = scope["observe"]()
 
