@@ -10,15 +10,17 @@
 //     one already there that verifies; returns { folder, built }, `built` saying whether this run published it.
 //   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[];
 //     what it cannot read is a finding, never a throw.
-//   committedLockState(root, env, lock): 'untracked' where HEAD commits no lock, 'irregular' where it commits the lock
-//     as other than a regular file, else 'differs' or 'same' as its record compares with `lock`; reads only local
-//     objects, with no replacement view, and throws where Git cannot read them.
+//   localReadEnv(env): `env` for a Git read of a Home: no replacement view, no lazy fetch, and every pathspec literal.
+//   requireNoFetch(root, env): throws where Git is too old to refuse a fetch and `root` is a partial clone.
+//   committedLockState(root, env, lock): 'untracked' where HEAD is unborn or commits no lock, 'irregular' where it
+//     commits the lock as other than a regular file, else 'differs' or 'same' as its record compares with `lock`; reads
+//     only local objects, with no replacement view, and throws where HEAD names no commit or Git cannot read them.
 // Read-only only catches accidents; integrity rests on verifyCache against the attested release. Known limits:
 // Windows folders cannot be made read-only, and Windows keeps no executable bit, so neither is judged there.
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { TextDecoder, isDeepStrictEqual } from 'node:util';
 import { quote, receiptProblem, requireReleaseRepository } from './fabraik-release.mjs';
 import { isRecord, kindOf } from './runtimes.mjs';
@@ -70,15 +72,57 @@ export function lockProblem(lock, release) {
   return field === undefined ? null : `lock ${field} differs from the canonical release (${lock[field]}, release ${expected[field]})`;
 }
 
+// A pathspec preference the caller set would make Git read the lock path as a pattern, or reject it.
+/** @param {Record<string, string | undefined>} env */
+export function localReadEnv(env) {
+  const read = { ...env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
+  for (const name of ['GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) delete read[name];
+  return read;
+}
+
+// A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so in a partial clone a read of a missing
+// object would fetch it. Git lowercases section and key names before matching, so the pattern ignores their case. A
+// config Git cannot read lets the caller proceed: its next Git read fails on that config before anything is fetched.
+/** @param {string} root @param {Record<string, string | undefined>} env */
+export function requireNoFetch(root, env) {
+  const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { env });
+  if (probe.status === 0 || probe.error !== undefined) return;
+  const promisor = spawnSync('git', ['-C', root, 'config', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$'], { env });
+  if (promisor.status === 0) throw new Error('Git 2.45 or later is needed to read a partial clone without fetching');
+}
+
+// HEAD is unborn where it is a symbolic ref to a branch in neither the ref store nor a file under the Git folder; the
+// ref store's listing skips a malformed loose ref, so its file is looked for too.
+/** @param {string} root @param {(args: string[]) => import('node:child_process').SpawnSyncReturns<Buffer>} git */
+function unbornHead(root, git) {
+  const target = git(['symbolic-ref', '-q', 'HEAD']);
+  if (target.status !== 0) return false;
+  const ref = target.stdout.toString().trim();
+  const listed = git(['for-each-ref', '--format=%(refname)', ref]);
+  if (listed.status !== 0 || listed.stdout.length > 0) return false;
+  const file = git(['rev-parse', '--git-path', ref]);
+  if (file.status !== 0) return false;
+  try {
+    return lstatSync(resolve(root, file.stdout.toString().trim()), { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
+}
+
 // Records, not bytes: a checkout that converts line endings changes the bytes, not the lock. The lock is found by its
 // entry in HEAD's tree, so a missing tree throws instead of reading as untracked, and its mode shows a symlink.
 /** @param {string} root @param {Record<string, string | undefined>} env @param {Record<string, unknown>} lock */
 export function committedLockState(root, env, lock) {
+  const read = localReadEnv(env);
+  requireNoFetch(root, read);
   /** @param {string[]} args */
-  const git = (args) => spawnSync('git', ['-C', root, ...args], { env: { ...env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' } });
+  const git = (args) => spawnSync('git', ['-C', root, ...args], { env: read });
   const failure = (run) => new Error(`Git could not read the lock committed at HEAD (${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)})`);
   const head = git(['rev-parse', '--verify', '--quiet', 'HEAD']);
-  if (head.status === 1 && head.error === undefined) return 'untracked';
+  if (head.status === 1 && head.error === undefined) {
+    if (unbornHead(root, git)) return 'untracked';
+    throw new Error('HEAD does not resolve to a commit');
+  }
   if (head.status !== 0) throw failure(head);
   const entry = git(['ls-tree', '-z', head.stdout.toString().trim(), '--', LOCK_PATH]);
   if (entry.status !== 0) throw failure(entry);

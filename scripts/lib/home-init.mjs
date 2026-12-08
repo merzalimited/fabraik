@@ -11,7 +11,7 @@ import { readRegular } from './fabraik-check.mjs';
 import { loadRelease } from './fabraik-release.mjs';
 import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
 import { homeRepositories } from './home-project.mjs';
-import { LOCK_PATH, buildCache, cacheRoot, committedLockState, lockProblem, parseLock, renderLock } from './home-release.mjs';
+import { LOCK_PATH, buildCache, cacheRoot, committedLockState, localReadEnv, lockProblem, parseLock, renderLock, requireNoFetch } from './home-release.mjs';
 import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
 import { SETTINGS_PATH, readSettingsFile, readSettingsHeader } from './runtimes.mjs';
 
@@ -59,8 +59,8 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   };
   const scoped = withoutRepositoryVariables(handed);
   if (scoped === undefined) return refuse('the Git environment could not be read');
-  // Every Git read sees the objects a clone receives: no replacement view, no fetch.
-  const env = { ...scoped, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' };
+  // Every Git read sees the objects a clone receives, with no replacement view and no fetch, and takes paths literally.
+  const env = localReadEnv(scoped);
   const root = resolve(target);
   /** @param {string[]} args */
   const git = (args) => {
@@ -87,14 +87,17 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     settingsText = readSettingsFile(root);
     readSettingsHeader(settingsText, SETTINGS_PATH);
     gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
+    requireNoFetch(root, env);
+    // The committed lock is judged first, so a folder committed at the lock path is refused as irregular rather than
+    // failing the missing-file probe on a path under the working lock.
+    const committed = lock === undefined ? undefined : committedLockState(root, env, lock);
+    if (committed === 'irregular') throw new Error(`the lock committed at HEAD is not a regular file; commit ${LOCK_PATH} as a regular file`);
+    if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
     const paths = [...POLICY_FILES.map(([path]) => path), LOCK_PATH];
     const tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
     const missing = tracked.find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
     if (missing !== undefined) throw new Error(`${missing} is tracked at HEAD but missing; restore it from Git history`);
-    const committed = lock === undefined ? undefined : committedLockState(root, env, lock);
-    if (committed === 'irregular') throw new Error(`the lock committed at HEAD is not a regular file; commit ${LOCK_PATH} as a regular file`);
-    if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     untracked = paths.filter((path) => !tracked.includes(path));
     if (untracked.length > 0) {
       try {

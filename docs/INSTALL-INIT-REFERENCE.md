@@ -613,8 +613,11 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
   `<path> is tracked at HEAD but missing; restore it from Git history`.
 - The lock differs from the lock committed at `HEAD`:
   `lock differs from the lock committed at HEAD; restore .agents/fabraik-lock.json from Git history`.
-- The lock committed at `HEAD` is a link or another entry that is not a regular file:
+- The lock committed at `HEAD` is a link, a folder or another entry that is not a regular file:
   `the lock committed at HEAD is not a regular file; commit .agents/fabraik-lock.json as a regular file`.
+- The Home is a partial clone and Git is older than 2.45, so it cannot read without fetching:
+  `Git 2.45 or later is needed to read a partial clone without fetching`.
+- The Home holds a lock and its current branch's ref names no commit: `HEAD does not resolve to a commit`.
 - The project list or the settings file is a link, is not a regular file, or does not parse.
 - A commit is needed and there is no Git identity.
 - The release cannot be proven, its cache cannot be published, or the staging folder cannot be made in the git folder.
