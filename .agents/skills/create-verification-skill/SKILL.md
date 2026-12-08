@@ -5,7 +5,7 @@ description: "Generate a repository-local verification skill and feature map tha
 
 # Create a verification skill
 
-Adapted from the `create-verification-skill` skill of pstack by Lauren Tan, [cursor/plugins at c49b37a](https://github.com/cursor/plugins/tree/c49b37a2c0e7bede60a71ad7322e3f12c337a3da/pstack/skills/create-verification-skill), under the MIT licence in [LICENSE](LICENSE).
+Adapted from the `create-verification-skill` skill of pstack by Lauren Tan, [cursor/plugins at c49b37a](https://github.com/cursor/plugins/tree/c49b37a2c0e7bede60a71ad7322e3f12c337a3da/pstack/skills/create-verification-skill), under the MIT licence whose text is in the `LICENSE` file in this skill's folder.
 
 Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This skill generates that as a repository-local skill (`.agents/skills/verify-<app>/`) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
 
