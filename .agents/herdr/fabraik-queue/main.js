@@ -2315,7 +2315,7 @@ export default class Queue extends View {
   // closed, a line for each project whose Coordinator waits on the owner.
   dock(t, projects) {
     const inert = this.beneathSheet();
-    const heading = pressedBy(Button.new("fabraik-queue-dock").w_full().flex().items_center().gap(6).rounded(6).border_1()
+    const heading = pressedBy(Button.new("fabraik-queue-dock").w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
       .border_color(t.canvas).focus((s) => s.border_color(t.foreground)).accessibility_label(`${DOCK}, ${this.dockOpen ? "open" : "closed"}`),
     inert ? null : (_event, cx) => { this.dockOpen = !this.dockOpen; cx.notify(); })
       .when(!inert, (el) => el.cursor_pointer())
@@ -2341,7 +2341,7 @@ export default class Queue extends View {
       cx.notify();
     };
     return v_flex().gap(6).px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(line.blocked ? t.blocked : t.border)
-      .child(pressedBy(Button.new(`fabraik-queue-dock-row:${repository}`).w_full().flex().items_center().gap(6).rounded(6).border_1()
+      .child(pressedBy(Button.new(`fabraik-queue-dock-row:${repository}`).w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
         .border_color(t.raised).focus((s) => s.border_color(t.foreground))
         .accessibility_label(`${folder}, ${open ? "hide" : "show"} Coordinator controls`), inert ? null : toggle)
         .when(!inert, (el) => el.cursor_pointer())
@@ -2354,7 +2354,7 @@ export default class Queue extends View {
   }
 
   // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press
-  // selects it. The selected row is on `selected` with a `muted` outline.
+  // selects it. The selected row is on `selected` with a `muted` outline and its secondary text in `foreground`.
   railRow(t, item, selected) {
     const folder = item.repository === undefined ? PROJECT_UNREAD : folderName(item.repository);
     const ref = isCoordinatorMenu(item) ? menuRecipient(item) : `${folder} card ${item.card}`;
@@ -2366,9 +2366,9 @@ export default class Queue extends View {
       .when(!inert, (el) => el.cursor_pointer().when(!selected, (row) => row.hover((s) => s.bg(t.popover))))
       .child(h_flex().w_full().justify_between().items_center().gap(8)
         .child(kindChip(t, item, false))
-        .child(waitedLine(item).flex_none().text_size(11).text_color(t.muted)))
+        .child(waitedLine(item).flex_none().text_size(11).text_color(selected ? t.foreground : t.muted)))
       .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
-      .child(div().w_full().font_family(monoFace()).text_size(11).text_color(t.muted).child(`${ref}, ${agent}`));
+      .child(div().w_full().font_family(monoFace()).text_size(11).text_color(selected ? t.foreground : t.muted).child(`${ref}, ${agent}`));
   }
 
   // The agents the Floor reads for its projects: the tied terminals (ties is null where the terminal list was not read,

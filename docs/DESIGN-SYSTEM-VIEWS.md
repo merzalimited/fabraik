@@ -38,8 +38,8 @@ digest line's time, each at 11 except the header's.
 |---|---|
 | `surface` | View background and the detail pane's |
 | `canvas` | The rail's background |
-| `foreground` | Text, including every problem line, which its label leads, a kind chip's label, a dock alert and the current tab; the outline of a focused control or rail row |
-| `muted` | Secondary text: the read time, a rail row's meta line and wait time, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline and an answer box's outline at rest |
+| `foreground` | Text, including every problem line, which its label leads, a kind chip's label, a dock alert, the current tab and a selected rail row's meta line and wait time, since `muted` on `selected` falls under 4.5:1 in Paper; the outline of a focused control or rail row |
+| `muted` | Secondary text: the read time, an unselected rail row's meta line and wait time, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline and an answer box's outline at rest |
 | `dim` | A disabled control, Send and the Board tab included |
 | `raised` | Background of the detail card, a dock row, the digest strip and the empty block |
 | `popover` | Background of a card's response footer, and of a rail row or digest line under the pointer |
@@ -134,9 +134,9 @@ panel, and the progress fill's width changes over 200 milliseconds.
   waiting on you" in semibold and, once the owner has handled a card today, "You handled <n> cards today. Cards
   answered in chat leave when the queue next confirms them.", with "card" in the singular for one.
 - The dock, "Projects & Coordinators", sits at the bottom of the rail on a `border` upper edge.
-  - Its heading is a button: the name with the count of projects, and a 14 chevron-down icon while the dock is open
-    or chevron-right while it is closed. It is labelled "Projects & Coordinators, open" or "Projects & Coordinators,
-    closed".
+  - Its heading is a button at least 24 high: the name with the count of projects, and a 14 chevron-down icon while the
+    dock is open or chevron-right while it is closed. It is labelled "Projects & Coordinators, open" or
+    "Projects & Coordinators, closed".
   - Each project has a row, outlined in `blocked` while its Coordinator waits on the owner and in `border`
     otherwise. The row holds a 6 dot in `blocked` while its Coordinator waits on the owner and in `muted` otherwise,
     the folder name in semibold and, at the right, "<n> need you" or "Nothing for you", counting the project's cards
@@ -149,8 +149,8 @@ panel, and the progress fill's width changes over 200 milliseconds.
       folder;
     - "Coordinator state not in this read" when the read has no entry for the project. A board entry the view
       cannot read never stops the rest of the view from drawing.
-  - The row is a button labelled "<folder>, show Coordinator controls" or "<folder>, hide Coordinator controls".
-    It opens and closes these controls under it:
+  - The row is a button at least 24 high, labelled "<folder>, show Coordinator controls" or "<folder>, hide
+    Coordinator controls". It opens and closes these controls under it:
     - A GitHub project with readable runtime settings shows its saved default in muted text, then "Choose for this
       session".
     - The left-aligned row of outlined controls wraps with a 6 gap. Each control has a 24 by 24 minimum target and
