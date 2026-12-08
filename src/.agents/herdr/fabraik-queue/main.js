@@ -1837,7 +1837,7 @@ export default class Queue extends View {
 
   answerInput(t, key, label) {
     return Input.new(this.drafts.get(key)).accessibility_label(label).flex_1().min_w(0).min_h(28).px(8).rounded(6).border_1()
-      .border_color(t.input).bg(t.background).when(this.beneathSheet(), (el) => el.tab_stop(false).disabled(true));
+      .border_color(t.muted).bg(t.background).when(this.beneathSheet(), (el) => el.tab_stop(false).disabled(true));
   }
 
   // A waiting menu's open card: a deliver question shows the decision card and screenshots of the merge item of its own

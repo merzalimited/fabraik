@@ -48,7 +48,7 @@ Herdr's interface font throughout and sets only sizes and weights.
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows |
 | `surface` | The Inbox header's background, a compact Needs you card's and an option tile's background; the outline of a digest line at rest |
 | `foreground` | Text, including the Inbox hero, a preferred option tile's description, every problem line, which its label leads, a kind chip's label and an enabled send control's icon; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
-| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title and its no-Undo line, "No visual change", the empty-digest line, the "<folder> card <n>" text and its wait time, and a handled item's chip |
+| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title and its no-Undo line, "No visual change", the empty-digest line, the "<folder> card <n>" text and its wait time, a handled item's chip, and an answer box's outline at rest |
 | `dim` | A disabled control, a disabled send control's icon included |
 | `raised` | Background of a Needs you card with an ask and of a card drawn whole |
 | `popover` | Background of a card's response footer band, and of a digest line under the pointer |
@@ -60,7 +60,7 @@ Herdr's interface font throughout and sets only sizes and weights.
 | `blocked` | The bar and pill of a Blocked card; the outline and the base of the 15 percent fill of a merge's, a question's, a waiting menu's and a failure's chip |
 | `working` | A Running row's dot; the bar and pill of a Permission card; the outline and the base of the 15 percent fill of a usage-limit stop's chip; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
-| `input`, `background` | Outline and background of an answer box |
+| `background` | Background of an answer box |
 | `hover` | Background of an outlined or send control under the pointer |
 | `done` | The digest's marker bar |
 | `ansi2` | The bar and pill of an Awaiting your yes card; a Handled row's check |
@@ -178,11 +178,11 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     chat" for a sent answer, and "No Undo: <folder>'s queue reader predates it" where the reader printed no undo
     record.
 - The footer's main answer is the one solid button, first in the row, where the card has one; the other answers are
-  outlined controls, all in one wrapping row. The answer box is one box spanning the footer's width with a square send
-  control flush at its right end, as high as the box and 28 wide, outlined in `border`, with the chevron-right icon at
-  14 from Herdr's workspace-chrome icons and no text arrow. The control is labelled "Send answer for card <n>", is off
-  and in `dim` while the box is empty or a command of the card runs, and shows the spinner while the answer is sent;
-  Enter in the box presses it. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
+  outlined controls, all in one wrapping row. The answer box is one box spanning the footer's width, outlined in
+  `muted` so its edge meets 3:1, with a square send control flush at its right end, as high as the box and 28 wide,
+  outlined in `border`, with the chevron-right icon at 14 from Herdr's workspace-chrome icons and no text arrow. The
+  control is labelled "Send answer for card <n>", is off and in `dim` while the box is empty or a command of the card
+  runs, and shows the spinner while the answer is sent; Enter in the box presses it. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
   placeholder "Your answer: yes, what to change, or no", and under it a `muted` line: "Your coordinator chat gets this
   answer and carries it to the job." A merge's other answer is "Put aside". A merge whose project and card have a waiting menu has neither the box nor "Put aside",
   and says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its
