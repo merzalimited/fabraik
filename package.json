@@ -5,7 +5,7 @@
     "node": ">=26.13.1"
   },
   "scripts": {
-    "lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr && tsc && node scripts/static-checks.mjs",
+    "lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs",
     "lint:site": "tsc -p tsconfig.site.json",
     "lint:docs": "node scripts/doc-lint.mjs",
     "prepare": "git config core.hooksPath .githooks || true",

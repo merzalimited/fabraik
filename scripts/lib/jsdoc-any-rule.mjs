@@ -62,35 +62,41 @@ function jsdocTypes(text, extension) {
   return { anys, strings };
 }
 
-// TypeScript lets the last `//` or `///` `@ts-check` or `@ts-nocheck`, in any letter case, before the first token decide.
-function optedOut(sourceCode) {
+// TypeScript lets the last `//` or `///` `@ts-check` or `@ts-nocheck`, in any letter case, before the first token decide;
+// this returns that comment when it is a `@ts-nocheck`, and `undefined` otherwise.
+function noCheckDirective(sourceCode) {
   const firstToken = sourceCode.ast.tokens[0]?.range[0] ?? Infinity;
-  let optOut = false;
+  let deciding;
   for (const comment of sourceCode.getAllComments()) {
     if (comment.type !== 'Line' || comment.range[0] > firstToken) continue;
     const directive = TS_DIRECTIVE.exec(comment.value.replace(/^\//, '').trimStart());
-    if (directive) optOut = directive[1].toLowerCase() === 'nocheck';
+    if (directive) deciding = directive[1].toLowerCase() === 'nocheck' ? comment : undefined;
   }
-  return optOut;
+  return deciding;
 }
 
 export default {
   meta: {
     type: 'problem',
-    docs: { description: 'Require a same-line reason for an explicit `any` in a JSDoc type' },
+    docs: {
+      description: 'Require a same-line reason for an explicit `any` in a JSDoc type, and refuse a `@ts-nocheck` directive',
+    },
     schema: [],
     messages: {
       explicitAny:
         'Explicit `any` in a JSDoc type: use a specific type or `unknown`, or add `any because <reason>` on this line.',
+      noCheck:
+        'A `@ts-nocheck` directive turns off the type check every first-party file takes: remove it and fix the type errors.',
     },
   },
   create(context) {
     const { sourceCode } = context;
-    if (optedOut(sourceCode)) return {};
     const comments = sourceCode.getAllComments();
 
     return {
       Program() {
+        const directive = noCheckDirective(sourceCode);
+        if (directive) context.report({ loc: directive.loc, messageId: 'noCheck' });
         const { anys, strings } = jsdocTypes(sourceCode.text, path.extname(context.filename));
         // A string in a type, or an apostrophe in the prose after one, is never a reason.
         let masked = sourceCode.text;
