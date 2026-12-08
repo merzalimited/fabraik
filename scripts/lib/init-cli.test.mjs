@@ -1079,14 +1079,41 @@ test('fabraik check on a Home reports the lock and cache healthy and refuses a c
   assert.ok(refused.stdout.split('\n').includes('cache: not judged, because the lock was refused'), report(refused));
 });
 
-test('fabraik init refuses a target holding a Home lock before any board call and writes nothing', (t) => {
-  const { target, run, answersFile } = scratch(t);
-  mkdirSync(join(target, '.agents'), { recursive: true });
-  writeFileSync(join(target, LOCK), lockBytes(homeRelease()));
-  const before = treeDigest(target);
-  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
-  assert.equal(refused.status, 1, report(refused));
-  assert.match(refused.stdout, /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m, report(refused));
-  assert.deepEqual(treeDigest(target), before);
-  assert.deepEqual(refused.transcript, []);
+test('fabraik init refuses a target holding a Home lock before any board call and writes nothing', async (t) => {
+  const LOCK_LINE = /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m;
+  const PARENT_LINE = /^\.agents\/factory-manifest\.json: a parent folder of this path is a link or a file, so nothing is read or written there\. Put a real folder there and run again\.$/m;
+  // Each case prepares a fresh scratch target, then init must refuse it, change nothing and make no board call.
+  const refuses = async (what, says, prepare) => {
+    await t.test(what, (st) => {
+      const { base, target, run, answersFile } = scratch(st);
+      if (prepare({ base, target }) === 'unsupported') return st.diagnostic('this Windows account may not create file symlinks (EPERM)');
+      const before = treeDigest(target);
+      const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+      assert.equal(refused.status, 1, report(refused));
+      assert.match(refused.stdout, says, report(refused));
+      assert.doesNotMatch(refused.stderr, /^\s+at /m, report(refused));
+      assert.deepEqual(treeDigest(target), before);
+      assert.deepEqual(refused.transcript, []);
+    });
+  };
+  await refuses('a regular file', LOCK_LINE, ({ target }) => {
+    mkdirSync(join(target, '.agents'), { recursive: true });
+    writeFileSync(join(target, LOCK), lockBytes(homeRelease()));
+  });
+  await refuses('a folder', LOCK_LINE, ({ target }) => mkdirSync(join(target, LOCK), { recursive: true }));
+  await refuses('a file link', LOCK_LINE, ({ base, target }) => {
+    mkdirSync(join(target, '.agents'), { recursive: true });
+    writeFileSync(join(base, 'outside-lock.json'), lockBytes(homeRelease()));
+    try {
+      symlinkSync(join(base, 'outside-lock.json'), join(target, LOCK), 'file');
+    } catch (error) {
+      if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+      return 'unsupported';
+    }
+  });
+  await refuses('a regular file at .agents', PARENT_LINE, ({ target }) => writeFileSync(join(target, '.agents'), 'not a folder\n'));
+  await refuses('.agents linked to an outside folder', PARENT_LINE, ({ base, target }) => {
+    mkdirSync(join(base, 'outside-agents'));
+    symlinkSync(join(base, 'outside-agents'), join(target, '.agents'), process.platform === 'win32' ? 'junction' : 'dir');
+  });
 });
