@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitEnvironment } from './factory-sync.mjs';
@@ -344,4 +344,90 @@ test('settings state: a repository with no fetched main fails the snapshot with 
     readSettingsState({ root, configHome, now: () => 0, git: () => { throw new Error('spawn git ENOENT'); } }),
     { message: `settings state unavailable: git could not read the repository at ${root} (git did not start)` },
   );
+});
+
+// A snapshot whose fetched main holds the given settings and no seats, over the given config home and home.
+/** @param {string} configHome @param {{ home?: string, settings?: object }} [options] */
+function machineOf(configHome, { home, settings = { version: 1, seats: {} } } = {}) {
+  const options = { root: folder(), git: fakeGit(tree({ settings, seats: [] })).git, configHome, home, now: () => 0 };
+  return readSettingsState(options);
+}
+
+// A config home whose lead file holds `text`, and that file's path.
+function leadFile(text) {
+  const configHome = folder();
+  const path = join(configHome, 'fabraik', 'lead.json');
+  mkdirSync(join(configHome, 'fabraik'));
+  if (text !== undefined) writeFileSync(path, text);
+  return { configHome, path };
+}
+
+test('settings state: the machine snapshot reads the lead file\'s cap whatever the project\'s Herdr setting', async () => {
+  const settings = { version: 1, seats: {}, herdr: false };
+  const set = leadFile('{ "cap": 6 }');
+  assert.deepEqual((await machineOf(set.configHome, { settings })).snapshot.machine.cap, { value: 6, path: set.path });
+
+  const absent = leadFile();
+  assert.deepEqual((await machineOf(absent.configHome, { settings })).snapshot.machine.cap, { value: 4, path: absent.path });
+});
+
+test('settings state: a corrupt lead file fails the snapshot with its cause', async () => {
+  const notJson = leadFile('{ "cap": ');
+  await assert.rejects(machineOf(notJson.configHome), (error) => {
+    const { message } = /** @type {Error} */ (error);
+    assert.ok(message.startsWith(`${notJson.path} is not JSON: `), message);
+    return true;
+  });
+
+  const tooMany = leadFile('{ "cap": 17 }');
+  await assert.rejects(machineOf(tooMany.configHome), { message: `${tooMany.path} must set cap to a whole number from 1 to 16, not 17` });
+});
+
+test('settings state: a lead file that is not a regular file fails the snapshot with its cause', async () => {
+  const dangling = leadFile();
+  symlinkSync('no-such-file.json', dangling.path);
+  await assert.rejects(machineOf(dangling.configHome), { message: `${dangling.path} is not a regular file (a symlink)` });
+
+  const directory = leadFile();
+  mkdirSync(directory.path);
+  await assert.rejects(machineOf(directory.configHome), { message: `${directory.path} is not a regular file (a directory)` });
+
+  // The nearest allowed case: a symlink to a valid lead file reads its cap.
+  const linked = leadFile();
+  writeFileSync(join(linked.configHome, 'fabraik', 'real.json'), '{ "cap": 7 }');
+  symlinkSync('real.json', linked.path);
+  assert.deepEqual((await machineOf(linked.configHome)).snapshot.machine.cap, { value: 7, path: linked.path });
+});
+
+// A home whose list holds `text`, and that list's path.
+function homeWithList(text) {
+  const home = folder();
+  mkdirSync(join(home, '.agents'));
+  const listPath = join(home, '.agents', 'home-projects.json');
+  writeFileSync(listPath, text);
+  return { home, listPath };
+}
+
+const listed = (name, coordinated) => ({
+  name, path: join(sandbox, 'clones', name), repository: `example/${name}`, board: { tracker: 'github', owner: 'example', project: 1 }, coordinated,
+});
+
+test('settings state: the machine snapshot lists a home\'s enrolled projects and reports them not applicable without a home', async () => {
+  const { home } = homeWithList(JSON.stringify({ projects: [listed('alpha', true), listed('beta', false), listed('gamma', true)] }));
+  const configHome = folder();
+
+  const withHome = await machineOf(configHome, { home });
+  assert.deepEqual(withHome.snapshot.machine.enrolledProjects, { state: 'read', names: ['alpha', 'gamma'] });
+
+  const withoutHome = await machineOf(configHome);
+  assert.deepEqual(withoutHome.snapshot.machine.enrolledProjects, { state: 'not-applicable', cause: 'no home given' });
+});
+
+test('settings state: a corrupt home project list fails the snapshot with its cause', async () => {
+  const { home, listPath } = homeWithList('{"projects": [');
+  await assert.rejects(machineOf(folder(), { home }), (error) => {
+    const { message } = /** @type {Error} */ (error);
+    assert.ok(message.startsWith(`${listPath}: the list is not JSON`), message);
+    return true;
+  });
 });
