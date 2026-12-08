@@ -159,7 +159,7 @@ Deliver through the job's reviewed pull request without a local reservation or h
    verified workflow version with the same arguments. Keep that spelling for all three forms.
    The command checks the effective queue rule and required reports and sends the exact head as the enqueue condition.
    Exit 0 confirms enqueue or exact queue readback with one identifiable queue addition event. Record the
-   repository, pull request number, full pinned head, GitHub entry ID, issued admission receipt and submission time in the job worklog, on exit 74 too with the line naming the entry.
+   repository, pull request number, full pinned head, GitHub entry ID, issued admission receipt and submission time in the job worklog; on exit 74 record only its printed lines.
    The receipt pairs the entry with its verified addition event and carries no authorization.
    Keep the reviewed head fixed while the entry is live.
    [GitHub enqueue input](https://docs.github.com/en/graphql/reference/pulls#enqueuepullrequestinput)

@@ -343,8 +343,9 @@ export const REPORT_LIMIT_MS = 10 * 60_000;
 // `head` based on the repository's default branch, confirmed again after that pass with a fresh required set, 1 for every refusal and 74 when the
 // origin lookup or a `gh` read fails or a reply is unreadable. Every read after the origin lookup is bound to the github.com
 // repository the worktree's origin names, which any `GH_REPO` in `env` must agree with. `ghExec` is the synchronous
-// read the origin lookup needs and `ghRead` the awaited one. `ready` and `deadline` are milliseconds on `now`'s clock:
-// no read starts at or after `deadline`, and an outcome reached at or after it is 75 whatever it was.
+// read the origin lookup needs and `ghRead` the awaited one. `gitEnv` returns the environment every `gitExec` read runs
+// in; it is called at most once, before the first Git read. `ready` and `deadline` are milliseconds on `now`'s clock:
+// no read starts at or after `deadline`, `gitEnv` included, and an outcome reached at or after it is 75 whatever it was.
 export async function watchChecks(options) {
   const { deadline, now } = options;
   const progress = { buckets: 'none read' };
@@ -357,17 +358,21 @@ export async function watchChecks(options) {
 }
 
 // `progress.buckets` holds the last required-check buckets read, for the deadline reason.
-async function waitForChecks({ pr, head, ready, deadline, gitExec, ghExec, ghRead, env, now, sleep }, progress) {
+async function waitForChecks({ pr, head, ready, deadline, gitExec, gitEnv, ghExec, ghRead, env, now, sleep }, progress) {
   const beforeDeadline = (read) => (...args) => {
     if (now() >= deadline) throw new Error('the deadline passed');
     return read(...args);
   };
-  const git = beforeDeadline(gitExec);
+  const discover = beforeDeadline(gitEnv);
+  const readGit = beforeDeadline(gitExec);
+  let gitEnvironment;
+  const git = (args) => readGit(args, gitEnvironment);
   const gh = beforeDeadline(ghExec);
   const ghAwaited = beforeDeadline(ghRead);
   let slug;
   let origin;
   try {
+    gitEnvironment = discover();
     origin = readOrigin({ git });
     slug = deliveryOriginSlug(origin);
   } catch (err) {
