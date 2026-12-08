@@ -142,7 +142,7 @@ function effectiveSettings(header) {
 }
 
 // Keys whose tier the card does not define: a change to one is refused rather than classified.
-const UNTIERED = ['version', 'deliveryLane', 'coordinator', 'externalReviewUnavailable'];
+const UNTIERED = ['version', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'jobHistory'];
 
 const change = (/** @type {number} */ tier, /** @type {string | null} */ direction = null) => ({ outcome: 'change', tier, direction });
 

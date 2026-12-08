@@ -610,6 +610,7 @@ test('settings state: a change to a key with no tier is refused with its cause',
     ['deliveryLane', false],
     ['coordinator', { runtime: 'codex', model: 'gpt-6-sol', effort: 'high' }],
     ['externalReviewUnavailable', true],
+    ['jobHistory', true],
   ];
   for (const [key, value] of untiered) {
     await refusedChange({}, projectChange(key, value), `the tier of ${key} is not defined, so this change cannot be classified`);
@@ -619,7 +620,7 @@ test('settings state: a change to a key with no tier is refused with its cause',
   await refusedChange(
     {},
     projectChange('foo', 1),
-    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`,
+    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory; found "foo"; ${RECOVERY}`,
   );
   await refusedChange(
     {},
@@ -685,7 +686,7 @@ const refusedNaming = (settings, proposed, name, options) => assert.rejects(asyn
   return true;
 });
 
-const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`;
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory; found "foo"; ${RECOVERY}`;
 
 /** @type {[string, object, object, string][]} */
 const REMOVALS = [
