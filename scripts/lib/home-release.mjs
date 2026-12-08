@@ -11,7 +11,8 @@
 //   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[];
 //     what it cannot read is a finding, never a throw.
 //   localReadEnv(env): `env` for a Git read of a Home: no replacement view, no lazy fetch, and every pathspec literal.
-//   requireNoFetch(root, env): throws where Git is too old to refuse a fetch and `root`'s configuration can fetch.
+//   requireNoFetch(root, env): throws where Git is too old to refuse a fetch and `root`'s configuration can fetch or
+//     cannot be read.
 //   unbornHead(root, git): whether HEAD is a symbolic ref to a branch that does not exist yet, read through `git`, a
 //     runner for one Git command in `root`; a read Git cannot make answers false.
 //   committedLockState(root, env, lock): 'untracked' where HEAD is unborn or commits no lock, 'irregular' where it
@@ -87,8 +88,9 @@ export function localReadEnv(env) {
 // A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so a read of a missing object would
 // fetch it where the configuration can fetch: `extensions.partialclone` or a remote's `partialclonefilter` is set, or a
 // remote's `promisor` is true as Git reads a boolean. Git lowercases section and key names before matching, so the
-// patterns ignore their case. A remote whose name begins with `/` is read as a path, so its settings fetch nothing. A
-// config Git cannot read, or a read that fails to run, throws: nothing then rules out a fetch.
+// patterns ignore their case. A remote whose name begins with `/` is read as a path, so its settings fetch nothing,
+// and the patterns leave it out so Git never reads their values. A config Git cannot read, or a read that fails to run,
+// throws: nothing then rules out a fetch.
 /** @param {string} root @param {Record<string, string | undefined>} env */
 export function requireNoFetch(root, env) {
   const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { env });
@@ -103,10 +105,10 @@ export function requireNoFetch(root, env) {
     return run.stdout.split('\0').slice(0, -1).map((record) => {
       const end = record.indexOf('\n');
       return end === -1 ? { key: record, value: null } : { key: record.slice(0, end), value: record.slice(end + 1) };
-    }).filter(({ key }) => !key.startsWith('remote.') || !key.slice('remote.'.length).startsWith('/'));
+    });
   };
-  const partial = config(['--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$']);
-  const promisor = config(['--type=bool', '--get-regexp', '^remote\\..*\\.promisor$']);
+  const partial = config(['--get-regexp', '^(extensions\\.partialclone|remote\\.[^/].*\\.partialclonefilter)$']);
+  const promisor = config(['--type=bool', '--get-regexp', '^remote\\.[^/].*\\.promisor$']);
   if (partial.length > 0 || promisor.some(({ value }) => value === 'true')) {
     throw new Error('Git 2.45 or later is needed to read a partial clone without fetching');
   }
@@ -123,7 +125,8 @@ const named = (run) => {
 
 // HEAD is unborn where it is a symbolic ref, named in UTF-8, to a branch the ref store does not list. Under `reftable`
 // the listing can omit a branch whose object is missing, so `show-ref --exists` must also find no branch; under the
-// `files` format the listing skips a malformed loose ref, so the branch's file under the Git folder must be absent too.
+// `files` format the listing skips a malformed loose ref and a packed one naming a missing object, so the branch's file
+// under the Git folder must be absent and the packed-refs file, where there is one, must hold no line naming it.
 /** @param {string} root @param {(args: string[]) => import('node:child_process').SpawnSyncReturns<Buffer>} git */
 export function unbornHead(root, git) {
   const target = git(['symbolic-ref', '-q', 'HEAD']);
@@ -144,10 +147,22 @@ export function unbornHead(root, git) {
   const path = named(file);
   if (path === null) return false;
   try {
-    return lstatSync(resolve(root, path), { throwIfNoEntry: false }) === undefined;
+    if (lstatSync(resolve(root, path), { throwIfNoEntry: false }) !== undefined) return false;
   } catch {
     return false;
   }
+  const packedFile = git(['rev-parse', '--git-path', 'packed-refs']);
+  if (packedFile.status !== 0) return false;
+  const packedPath = named(packedFile);
+  if (packedPath === null) return false;
+  let packed;
+  try {
+    packed = readFileSync(resolve(root, packedPath), 'utf8');
+  } catch (error) {
+    return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
+  }
+  // `<object> <ref>` per reference line; `#` opens a comment line and `^` a peeled object's line.
+  return !packed.split('\n').some((line) => !line.startsWith('#') && !line.startsWith('^') && line.slice(line.indexOf(' ') + 1) === ref);
 }
 
 // Records, not bytes: a checkout that converts line endings changes the bytes, not the lock. The lock is found by its
