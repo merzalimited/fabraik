@@ -4024,3 +4024,87 @@ test('Azure installed workflows complete synthetic filing claiming and closeout'
   assert.equal(steps.length, 0);
   for (const path of [...toolkitPaths, BOARD_CONFIG, 'docs/ISSUE-TRACKER.md']) assert.ok(!read(fresh.target, path).includes(sentinel), path);
 });
+
+const SETTINGS_MOVED = '.agents/factory-settings.json changed after the settings were shown';
+const MOVED_SENTENCE = `${SETTINGS_MOVED}, so nothing was installed. Run again to see the settings as they now stand.`;
+const replacementSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off', waitForOwner: 'when-needed' })}\n`;
+const heldSettings = () => `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false, docsSite: 'off' })}\n`;
+
+// new behaviour: the oracle is the plan's sentence, the calls GitHub received and the settings bytes the reply left.
+test('init refuses a settings file that appears or changes while the settings await confirmation, before it creates a board', async (t) => {
+  const creating = answersFor({ board: CREATING_BOARD });
+  for (const [name, held] of /** @type {[string, string | undefined][]} */ ([['appears', undefined], ['changes', heldSettings()]])) {
+    const fx = fixture(t);
+    if (held !== undefined) write(fx.target, SETTINGS, held);
+    const moved = replacementSettings();
+    let asked = 0;
+    const ask = async () => {
+      asked += 1;
+      write(fx.target, SETTINGS, moved);
+      return 'yes';
+    };
+    const run = await confirming(fx, creating, creationReplies(BOARD.project), { ask });
+    assert.equal(asked, 1, `${name}: the settings were put to the terminal`);
+    assert.equal(run.code, 1, `${name}: ${run.lines.join('\n')}`);
+    assert.equal(run.lines.at(-1), MOVED_SENTENCE, name);
+    assert.deepEqual(creations(run.calls), [], `${name}: no board is created`);
+    assert.equal(read(fx.target, SETTINGS), moved, name);
+  }
+});
+
+// new behaviour: the oracle is the plan's sentence, the bytes the replacement left and the target before the run.
+test('install refuses a settings file replaced after its install was planned or published, and a rollback keeps the replacement', async (t) => {
+  const THEIRS = replacementSettings();
+
+  // Held: replaced after the install was planned.
+  const held = fixture(t);
+  write(held.target, SETTINGS, heldSettings());
+  const { refusals, state } = check(held, answersFor());
+  assert.deepEqual(refusals, []);
+  const { writes } = renderInstall({ source: held.source, manifest: held.manifest, target: held.target, answers: state.answers, board: BOARD, state });
+  assert.ok(writes.length > 0);
+  assert.equal(pathsOf(writes).includes(SETTINGS), false);
+  write(held.target, SETTINGS, THEIRS);
+  const before = treeDigest(held.target);
+  await assert.rejects(
+    applyInstall({ target: held.target, manifest: held.manifest, writes, state, env: held.env }),
+    (err) => {
+      const thrown = /** @type {InstallError} */ (err);
+      assert.equal(thrown.restored, true);
+      assert.ok(thrown.message.includes(SETTINGS_MOVED), thrown.message);
+      return true;
+    },
+  );
+  assert.equal(read(held.target, SETTINGS), THEIRS);
+  assert.deepEqual(treeDigest(held.target), before);
+
+  // Fresh: replaced after this run published it, right after it set core.hooksPath.
+  const answers = answersFor();
+  const fx = fixture(t);
+  const planned = pathsOf(plan(fx, answers).writes).filter((path) => path !== SETTINGS);
+  const nativeSpawn = childProcess.spawnSync;
+  let fired = false;
+  const processes = t.mock.method(childProcess, 'spawnSync', (file, args, options) => {
+    const result = nativeSpawn(file, args, options);
+    if (!fired && file === 'git' && Array.isArray(args) && args[2] === 'config' && args.slice(-2).join(' ') === 'core.hooksPath .githooks' && result.status === 0) {
+      fired = true;
+      writeFileSync(join(fx.target, SETTINGS), THEIRS);
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  let run;
+  try {
+    run = await command(fx, answers, [projectReply(BOARD.project)]);
+  } finally {
+    processes.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const output = run.lines.join('\n');
+  assert.ok(fired, 'the wrapper must replace the settings right after this run set core.hooksPath');
+  assert.equal(run.code, 4, output);
+  assert.ok(output.includes(SETTINGS_MOVED), output);
+  assert.ok(output.includes('changed after this run wrote it, so it was left as it is'), output);
+  assert.equal(read(fx.target, SETTINGS), THEIRS);
+  assert.deepEqual(planned.filter((path) => existsSync(join(fx.target, path))), []);
+});
