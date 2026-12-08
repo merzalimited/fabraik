@@ -3291,6 +3291,18 @@ test('the Inbox list has its background on canvas', async () => {
   assert.equal(called(list, 'bg').at(-1)?.[0], 'canvas', 'the list is on canvas');
 });
 
+// new behaviour: an answer box's outline is `muted`, which meets WCAG 2.1 SC 1.4.11's 3:1 against the popover, where `input` does not
+// (1.30 to 1.41:1); its background stays `background`.
+test("an answer box's outline is muted on a background fill", async () => {
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR_QUESTION] })], problems: [] }) });
+  const boxes = nodesOf(host.render(), 'input');
+  assert.ok(boxes.length > 0, 'an answer box is drawn');
+  for (const box of boxes) {
+    assert.equal(called(box, 'border_color').at(-1)?.[0], 'muted', 'the outline is muted');
+    assert.equal(called(box, 'bg').at(-1)?.[0], 'background', 'the background is background');
+  }
+});
+
 // new behaviour: a Needs you card sets its own text size of 12.5, which its outlined answers, answer box and problem line and
 // a compact card's outlined Open inherit; the solid main answer keeps its own 13 (prototype: .btn-sec 12, .input-box 12.5,
 // .btn-solid 12.5; the plan picks one card size of 12.5).
