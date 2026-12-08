@@ -30,8 +30,8 @@
 // setting-only push that skips lint, one admitted push that runs no lint,
 // and under 0.01 seconds together for the two pure setting-only verdict tests. The merge scratch-push
 // test, one admitted push and one refused push, is not measured alone. Over one run on the same machine: 0.46 seconds
-// for the seven gate runs of the settings refusal test and 0.38 seconds for the six gate runs of the corrupt-settings
-// test; the settings admission test and the documentation refusal test are not yet measured whole.
+// for the seven gate runs of the settings refusal test; the settings admission test, the documentation refusal test
+// and the fifteen gate runs of the corrupt-settings test are not yet measured whole.
 // Removal condition: remove with scripts/gates/pre-push-main.
 
 import { test } from 'node:test';
@@ -1052,24 +1052,33 @@ test('ANTI-REGRESSION Fabraik gate refuses a loosening, an add-on, an untiered k
 });
 
 // The reader's own refusal of each text would quote the sentinel, and a JSON parser quotes the first ten characters of
-// the text, so the check looks for the sentinel's first four.
+// the text, so the check looks for the sentinel's first four. Each text but the first three reads, with its fault
+// mended, as a Tier 2 change from the base and to the repaired file. Only a pushed file must be the save's own
+// serialization and change a tiered key, so the last three are judged on the after side alone.
 const SENTINEL = 'zqxj-sentinel-value';
+const SAVED = settingsText({ supplementalReviewer: { runtime: 'antigravity' } });
 const CORRUPT_SETTINGS = [
   ['not JSON', `${SENTINEL} {`],
   ['a value the reader refuses', settingsText({ waitForOwner: SENTINEL })],
   ['a key the reader does not know', settingsText({ [SENTINEL]: true })],
+  ['a byte-order mark', `\uFEFF${SAVED}`],
+  ['seats null', settingsText({ supplementalReviewer: { runtime: 'antigravity' }, seats: null })],
+  ['seats missing', `${JSON.stringify({ ...JSON.parse(SAVED), seats: undefined }, null, 2)}\n`],
+  ['a duplicate member', SAVED.replace('"version"', `"waitForOwner": "${SENTINEL}",\n  "version"`), 'after'],
+  ['a reformatted file', `${JSON.stringify(JSON.parse(SAVED), null, 4)}\n`, 'after'],
+  ['a canonical file with unchanged effective settings', `${JSON.stringify({ waitForOwner: 'on-screen', ...JSON.parse(settingsText()) }, null, 2)}\n`, 'after'],
 ];
 
 test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing it', () => {
   withScratchRemote(({ commitEntries, gate, reset }) => {
     const base = commitEntries([settingsEntry(settingsText())]);
-    for (const [label, corrupt] of CORRUPT_SETTINGS) {
+    for (const [label, corrupt, only] of CORRUPT_SETTINGS) {
       reset(base);
       const after = commitEntries([settingsEntry(corrupt)]);
       reset(base);
       const before = commitEntries([settingsEntry(corrupt)]);
       const repaired = commitEntries([settingsEntry(settingsText({ waitForOwner: 'always' }))]);
-      for (const [side, from, to] of [['after', base, after], ['before', before, repaired]]) {
+      for (const [side, from, to] of [['after', base, after], ['before', before, repaired]].filter(([side]) => (only ?? side) === side)) {
         reset(to);
         const result = gate(from, to);
         const where = `${label} on the ${side} side`;
