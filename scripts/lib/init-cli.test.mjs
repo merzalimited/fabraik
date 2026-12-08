@@ -513,7 +513,7 @@ test('a tagged copy whose tagged commit lacks a file the install reads exits 1, 
   git(['tag', '-f', /** @type {{ tag: string }} */ (fx.release).tag]);
   assert.ok(readFileSync(join(source, DOC_LINT)).equals(trueBlob), 'the work tree still holds the file');
   const before = treeDigest(fx.target);
-  const { code, output } = await run();
+  const { code, output } = await run().catch((error) => assert.fail(`the run must refuse with exit 1, not throw: ${error.message}`));
   assert.equal(code, 1, output);
   assert.match(output, new RegExp(`${DOC_LINT.replace(/\./g, '\\.')} is not in release commit [0-9a-f]{40}, so nothing was installed`), output);
   assert.deepEqual(treeDigest(fx.target), before);

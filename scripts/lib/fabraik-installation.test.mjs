@@ -2153,6 +2153,7 @@ test('a rollback removes no published file through a parent that became a symlin
   } } });
   assert.ok(fired, `the wrapper must link the folder of ${path} outside the target after its publication`);
   assert.equal(run.status, 4, run.output);
+  assert.ok(lstatSync(join(aside, path), { throwIfNoEntry: false }), 'the file behind the link must not be removed');
   assert.equal(readFileSync(join(aside, path), 'utf8'), NEW_HOOK);
   assert.ok(run.output.includes(`${path} (this run's file could not be removed`), run.output);
 });
@@ -2559,6 +2560,7 @@ test('a rollback keeps a file saved over a written path', async (t) => {
     const first = underRoot(target, published[0].live);
     assertKeptSave(target, before, run, first, saved);
     const [folder] = readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'));
+    assert.ok(lstatSync(join(target, folder, 'staged', first), { throwIfNoEntry: false }), 'the replaced staged copy must be left');
     assert.deepEqual(readFileSync(join(target, folder, 'staged', first)), replacement);
     assert.ok(run.output.includes(`its staged copy ${folder}/staged/${first} was left as it stands`), run.output);
   });
@@ -2590,6 +2592,7 @@ test('a rollback keeps a file saved over a written path', async (t) => {
     } } });
     assert.ok(fired, 'the wrapper must save over the first published file and link its staged folder outside the target at the third publication');
     assert.equal(run.status, 4, run.output);
+    assert.ok(lstatSync(outsideFile, { throwIfNoEntry: false }), 'nothing outside the target may be removed');
     assert.deepEqual(readFileSync(outsideFile), saved);
     assert.deepEqual(readdirSync(outside), [basename(outsideFile)]);
     const copy = `.fabraik-activation-${slashed(published[0].existing).split('/.fabraik-activation-')[1]}`;
@@ -2613,7 +2616,14 @@ test('a rollback keeps a file saved over a written path', async (t) => {
       throw fixtureFault('fixture publication failure');
     } } });
     assert.ok(fired, 'the wrapper must rename a new file over the first published path at the third publication');
-    assertKeptSave(target, before, run, underRoot(target, published[0]), saved);
+    const first = underRoot(target, published[0]);
+    assertKeptSave(target, before, run, first, saved);
+    // The kept line is the only report of the path, and it names both why the file was kept and the backup it replaced.
+    assert.equal(run.output.split(`${first} (`).length - 1, 1, run.output);
+    const keptLine = run.output.split('\n').find((line) => line.includes(`${first} (`));
+    assert.ok(keptLine, run.output);
+    assert.ok(keptLine.includes('changed after this run wrote it, so it was left as it is'), run.output);
+    assert.ok(keptLine.includes('the file it replaced is'), run.output);
   });
 
   // A file saved at the path between the restore's removal of this run's file and the relink of its backup.
