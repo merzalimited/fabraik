@@ -167,7 +167,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/references/windows.md",
-      "sha256": "27ea0484f407ea8dbf5a38a7a8425c8c4210ea104c234a3209eaf6b3fc98d1e5"
+      "sha256": "2c816d4ac09eaa5099b19d0097e0ed8e645f9afee191e546cceba9e8a5a19f5e"
     },
     {
       "path": ".agents/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -795,7 +795,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/references/windows.md",
-      "sha256": "27ea0484f407ea8dbf5a38a7a8425c8c4210ea104c234a3209eaf6b3fc98d1e5"
+      "sha256": "2c816d4ac09eaa5099b19d0097e0ed8e645f9afee191e546cceba9e8a5a19f5e"
     },
     {
       "path": ".claude/skills/improve-codebase-architecture/HTML-REPORT.md",

@@ -35,7 +35,7 @@ hex characters of the SHA-256 of the repository path, so each repository has its
 the distribution's `fabraik.mjs herdr-login --target <repository> --login <login>`.
 
 In a Home, one value serves every coordinated project, so setup also deletes the Run value of each coordinated project
-whose clone is on this machine, once the Home's own is in place. A project not cloned here has none to delete.
+whose clone is on this machine, once the Home's own is in place. Setup skips a project whose clone is not on this machine and leaves any Run value it has.
 
 ## At logon
 

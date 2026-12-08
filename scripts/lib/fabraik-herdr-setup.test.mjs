@@ -1994,7 +1994,8 @@ test('herdr-setup in a Home refuses before any change where a coordinated projec
   assert.deepEqual(systemctlChanges(f), []);
   assert.equal(existsSync(join(f.unitFolder, 'home-coordinator.service')), false, 'the Home unit was written');
   assert.equal(existsSync(join(f.wants, 'app-coordinator.service')), true, 'the uncoordinated project\'s unit was disabled');
-  assertUnchanged(f, before);
+  assert.deepEqual(opensOf(f), [], 'the coordinator was opened');
+  assert.deepEqual(snapshot(f.record), before, 'the panel record changed');
 });
 
 test('herdr-setup in a Home disables a coordinated unit whose name begins with a hyphen', async (t) => {
