@@ -9,7 +9,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -204,25 +204,8 @@ test('new behaviour: sealing refuses a configuration commit absent from the conf
     try {
       const message = refusalMessage(() => sealCase(sealOptions(scratch, fixture, { configurationCommit: decoy })));
       assert.match(message, /configurationCommit/);
-      const cache = join(scratch, 'review-bench');
+      const cache = join(scratch, '.cache');
       assert.deepEqual(existsSync(cache) ? readdirSync(cache).filter((name) => name.startsWith('review-bench-seal-')) : [], []);
-    } finally {
-      process.env.HOME = savedHome;
-    }
-  });
-});
-
-test('new behaviour: a sealed case folder lies under ~/review-bench with no hidden component below the home folder', () => {
-  withScratch((scratch, track) => {
-    const fixture = buildFixture(scratch);
-    const savedHome = process.env.HOME;
-    process.env.HOME = scratch;
-    try {
-      const sealed = sealCase(sealOptions(scratch, fixture));
-      track(sealed);
-      const below = relative(scratch, sealed).split(sep);
-      assert.equal(below[0], 'review-bench');
-      assert.equal(below.some((component) => component.startsWith('.')), false);
     } finally {
       process.env.HOME = savedHome;
     }
@@ -516,7 +499,7 @@ test('new behaviour: check seals every case dry and reports each refusal by case
     assert.match(refusals.find((refusal) => refusal.caseId === 'touchy').message, /removed tool-settings path \.claude\/settings\.json/);
     assert.equal(refusals.every((refusal) => refusal.configurationId === 'post'), true);
     // Dry: no sealed repository is left behind.
-    const cache = join(scratch, 'review-bench');
+    const cache = join(scratch, '.cache');
     assert.deepEqual(existsSync(cache) ? readdirSync(cache).filter((name) => name.startsWith('review-bench-seal-')) : [], []);
   });
 });

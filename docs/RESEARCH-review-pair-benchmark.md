@@ -52,7 +52,7 @@ Every configuration is a commit of the same workflow repository. One top-level `
 
 ### Sealing
 
-`sealCase` builds a fresh repository in a temporary folder under `~/review-bench`, outside any checkout and any hidden folder, because Codex loads a project's reviewer seats only in a folder it trusts and never trusts a path that runs through a hidden folder. It holds exactly two commits: the case's base tree and its head tree. Each tree is copied entry by entry, with modes kept, so no history, later fix or remote reaches the reviewer. A gitlink is refused.
+`sealCase` builds a fresh repository in a temporary folder outside any checkout. It holds exactly two commits: the case's base tree and its head tree. Each tree is copied entry by entry, with modes kept, so no history, later fix or remote reaches the reviewer. A gitlink is refused.
 
 The configuration's bytes for `configurationPaths` then replace those paths in both trees, read from `configurationSource`. Author, date and messages are neutral. The branch name carries the case's position, never its historical number. The base is the repository's `origin/main` reference, and the repository has no remote, so `gh` resolves nothing.
 
