@@ -33,10 +33,10 @@ const FIX_PANEL = 'check that the Herdr home is readable, then rerun herdr-check
 const FIX_RETRY = 'correct the cause, then rerun herdr-setup';
 const FIX_SETUP = 'run herdr-setup for this repository';
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-// The line reg.exe prints first in a listing of the key, which spells the hive out.
+// The heading of the key's section in reg.exe's export, which spells the hive out; the parser reads it in brackets.
 const RUN_KEY_HEADING = `HKEY_CURRENT_USER${RUN_KEY.slice('HKCU'.length)}`;
 const FIX_HC = 'check that hc server status answers, then rerun';
-const FIX_REG = 'check that reg query answers, then rerun herdr-check';
+const FIX_REG = 'check that reg export of the Run key works, then rerun herdr-check';
 // Windows runs a Run command only under this many characters.
 const RUN_COMMAND_LIMIT = 260;
 // The logon opener's wait for Herdr to answer, and how often it asks.
@@ -370,10 +370,11 @@ const runValueName = (root) => `Fabraik coordinator ${win32.basename(root)} ${sh
 
 // The logon shim setup writes for the repository at `root`, the file recording its hash, its bytes (cmd reads `%` in a
 // batch file, so each is doubled) and the Run data, which names only the shim. cmd reads a batch file in the OEM code page,
-// so the first line, pure ASCII, switches it to UTF-8 before the command line holds a non-ASCII path.
+// so the first line, pure ASCII, switches it to UTF-8 before the command line holds a non-ASCII path. The second line turns
+// delayed expansion off, since cmd strips `!` from a line when the user has turned it on.
 function logonShim({ root, home, machine, login }) {
   const shim = join(panelPaths(home).state, `logon-${sha256(root).slice(0, 8)}.cmd`);
-  return { shim, record: `${shim}.sha256`, bytes: Buffer.from(`@chcp 65001 >nul\r\n@${restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login }).replaceAll('%', '%%')}\r\n`), data: `"${shim}"` };
+  return { shim, record: `${shim}.sha256`, bytes: Buffer.from(`@chcp 65001 >nul\r\n@setlocal DisableDelayedExpansion\r\n@${restartCommand({ node: machine.node, fabraik: machine.fabraik, root, login }).replaceAll('%', '%%')}\r\n`), data: `"${shim}"` };
 }
 
 // The bytes of `path`, null where it is absent; throws where it cannot be read.
@@ -407,7 +408,7 @@ function runValueData(machine, env, name) {
 }
 
 // The string value `name` in the Run key's section of a reg.exe export, null where absent. A value of another type, its
-// continued lines included, and the default value never match.
+// continued lines included, and the default value never match; a line that is none of the forms reg.exe writes is refused.
 function stringValue(text, name) {
   const unescape = (quoted) => quoted.replace(/\\(["\\])/g, '$1');
   const lines = text.split(/\r?\n/);
@@ -417,15 +418,19 @@ function stringValue(text, name) {
   for (index += 1; index < lines.length && !lines[index].startsWith('['); index += 1) {
     const line = lines[index];
     if (line === '') continue;
+    const unread = `reg export wrote a line herdr-setup does not read: ${line}`;
     const value = /^(?:"((?:[^"\\]|\\.)*)"|@)=(.*)$/.exec(line);
-    if (value === null) throw new Error(`reg export wrote a line herdr-setup does not read: ${line}`);
+    if (value === null) throw new Error(unread);
     const [, key, data] = value;
     const string = /^"((?:[^"\\]|\\.)*)"$/.exec(data);
-    if (key !== undefined && string !== null) {
-      if (unescape(key) === name) found = unescape(string[1]);
+    if (string !== null) {
+      if (key !== undefined && unescape(key) === name) found = unescape(string[1]);
     } else {
-      let last = line;
-      while (last.endsWith('\\') && index + 1 < lines.length) last = lines[++index];
+      if (!/^(?:dword:[0-9a-f]{8}|hex(?:\([0-9a-f]+\))?:(?:[0-9a-f]{2}(?:,[0-9a-f]{2})*,?)?\\?)$/i.test(data)) throw new Error(unread);
+      for (let last = line; last.endsWith('\\'); ) {
+        if (index + 1 >= lines.length || !/^ +[0-9a-f]{2}(?:,[0-9a-f]{2})*,?\\?$/i.test(lines[index + 1])) throw new Error(`reg export wrote a line herdr-setup does not read: ${lines[index + 1] || last}`);
+        last = lines[++index];
+      }
     }
   }
   return found;
