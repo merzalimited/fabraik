@@ -2493,8 +2493,9 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * fact, 'duplicate-launch' lists the launch twice and 'changed-sample' changes Claude's birth between its two samples; `longPath` replaces the fake resolver, which
  * keeps each spelling and its case and maps only the Node alias to the configured Node, and with `junction` also card 5's
  * registered worktree to the project root; `labelCard` 9 gives the terminal the label of card 9 while its launch names
- * card 5, and `node` 'network' records a UNC Node program.
- * @typedef {{ labelCard?: 9, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', longPath?: (path: string) => string }} WindowsSettledJob
+ * card 5, and `node` 'network' records a UNC Node program; `launchCard` 'claude-argument-only' moves the launch's card word
+ * after `claude`, 'noncanonical' spells it 05, and 'repeated-in-claude' adds card 9's word after `claude`.
+ * @typedef {{ labelCard?: 9, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', launchCard?: 'claude-argument-only' | 'noncanonical' | 'repeated-in-claude', longPath?: (path: string) => string }} WindowsSettledJob
  */
 
 /**
@@ -2587,8 +2588,11 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const configuredNode = process.platform === 'win32' ? process.execPath : WINDOWS_NODE;
   const recordedNode = windows.node === 'alias' ? WINDOWS_NODE_ALIAS : windows.node === 'portable' ? PORTABLE_NODE
     : windows.node === 'network' ? NETWORK_NODE : configuredNode;
+  const retained = retainedArgv([markWord]).slice(1);
+  const launchCards = { 'claude-argument-only': ['PRE_APPROVED_RUN_CARD=5'], 'repeated-in-claude': ['PRE_APPROVED_RUN_CARD=9'] }[windows.launchCard] ?? [];
   const launcher = [recordedNode, win32.join(windows.script === 'root' ? projectRoot : markRoot, 'scripts', 'coordinator.mjs'), 'launch-job',
-    ...retainedArgv([markWord]).slice(1)];
+    ...retained.filter((word) => windows.launchCard !== 'claude-argument-only' || word !== 'PRE_APPROVED_RUN_CARD=5')
+      .map((word) => (windows.launchCard === 'noncanonical' && word === 'PRE_APPROVED_RUN_CARD=5' ? 'PRE_APPROVED_RUN_CARD=05' : word)), ...launchCards];
   const argv = !claude ? ['codex'] : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
   const program = claude ? ['claude', '--resume', KEPT_SESSION] : ['codex'];
 
@@ -2798,6 +2802,9 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     launcherInOtherCardsWorktree: { worktree: 'both', windows: { launcherAt: 'other-card' } },
     launcherInProjectSubfolder: { windows: { launcherAt: 'subfolder' } },
     // The worktree is chosen by the card the verified launch names; a terminal label that disagrees holds.
+    // The launch's card is read only from its leading environment words, and its text must be the label's own.
+    launchCardOnlyInClaudeArguments: { windows: { launchCard: 'claude-argument-only' } },
+    launchCardNoncanonical: { windows: { launchCard: 'noncanonical' } },
     launchCardDiffersFromLabel: { worktree: 'both', windows: { labelCard: 9, claudeAt: 'other-card', launcherAt: 'other-card' } },
     // A registered worktree that resolves to the project root never settles a job.
     worktreeResolvesToRoot: { windows: { junction: true, claudeAt: 'root', toolAt: 'root' } },
@@ -2844,6 +2851,8 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     otherCardsWorktree: notSettled,
     launcherInOtherCardsWorktree: notSettled,
     launcherInProjectSubfolder: notSettled,
+    launchCardOnlyInClaudeArguments: notSettled,
+    launchCardNoncanonical: notSettled,
     launchCardDiffersFromLabel: notSettled,
     worktreeResolvesToRoot: notSettled,
     staleRecordNetworkProgram: notBound,
@@ -2869,6 +2878,7 @@ test('on Windows follow-main advances past a settled pinned Claude job whichever
     launcherForeground: { windows: { node: 'alias' } },
     claudeForeground: { windows: { launcherAt: 'worktree', foreground: 'claude' } },
     enrolledProject: { home: true },
+    cardWordAmongClaudeArguments: { windows: { launchCard: 'repeated-in-claude' } },
   };
   const observed = {};
   const reports = [];
@@ -2878,9 +2888,8 @@ test('on Windows follow-main advances past a settled pinned Claude job whichever
     reports.push(`${row}: ${line}`);
   }
   const advanced = { code: 0, tip: 'fetched' };
-  assert.deepStrictEqual(observed, { launcherForeground: advanced, claudeForeground: advanced, enrolledProject: advanced }, reports.join('\n'));
+  assert.deepStrictEqual(observed, { launcherForeground: advanced, claudeForeground: advanced, enrolledProject: advanced, cardWordAmongClaudeArguments: advanced }, reports.join('\n'));
 
-  // Finding G of the code-1 review: an enrolled project's hold names its reason as a pinned job's own hold does.
   const held = await settledJobFollow(t, { platform: 'win32', home: true, windows: { script: 'root' } });
   assert.deepStrictEqual({ code: held.code, line: held.line, tip: held.tip }, {
     code: 7, tip: 'local',
