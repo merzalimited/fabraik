@@ -18,6 +18,7 @@ import { moveCards } from './board-move.mjs';
 import { CONFIGURED_BOARD, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
 import { classifyLsofStderr, jobSeams, parseLsof, parsePs, pathRelation, sweepJobs } from './closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
+import { recordJobEvent } from './job-history.mjs';
 import { deliveryOriginSlug, projectsFromListBytes } from './home-project.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
@@ -28,7 +29,7 @@ import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRep
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
-import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
+import { claudeSessionOf, CODEX_MODELS, CODEX_ROOT_THREAD, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
 import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
@@ -1439,7 +1440,6 @@ export function checkedJobCheckout(root, card, git) {
   return { worktree, admin };
 }
 
-const ROOT_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const BIND_FIELDS = 'card,parentAddress,repositoryId,root,runStart,terminalAddress,terminalCreatedMs,threadId,version';
 
 // Both the host writer and the reader locate the acknowledgment from the canonical root and native address.
@@ -1500,7 +1500,7 @@ function validateCodexBinding(binding, root, address) {
   if (typeof binding.parentAddress !== 'string' || !LOCAL_HERDR_TERMINAL.test(binding.parentAddress) || binding.parentAddress === address) {
     throw new Error('Codex bind record has an invalid parent address');
   }
-  if (typeof binding.threadId !== 'string' || !ROOT_THREAD.test(binding.threadId)) throw new Error('Codex bind record has an invalid root thread');
+  if (typeof binding.threadId !== 'string' || !CODEX_ROOT_THREAD.test(binding.threadId)) throw new Error('Codex bind record has an invalid root thread');
   return binding;
 }
 
@@ -1509,7 +1509,7 @@ function validateCodexBinding(binding, root, address) {
 export async function readLiveCodexBinding({ root, hc }) {
   const { HC_TERMINAL_ID: address, CODEX_THREAD_ID: thread } = process.env;
   if (!address || !LOCAL_HERDR_TERMINAL.test(address)) throw new Error('HC_TERMINAL_ID must name a local terminal');
-  if (!thread || !ROOT_THREAD.test(thread)) throw new Error('CODEX_THREAD_ID must name a canonical root thread');
+  if (!thread || !CODEX_ROOT_THREAD.test(thread)) throw new Error('CODEX_THREAD_ID must name a canonical root thread');
   const live = await readRecord(hc, address, 'read the live terminal for binding', (record) => record);
   if (live?.address !== address) throw new Error('Herdr reported a different terminal address');
   if (live.state !== 'live') throw new Error('the Herdr terminal is not live');
@@ -4702,6 +4702,8 @@ async function observeDeliveryPull(context, { pr, head, arm = false }) {
     });
   }
   if (reply.state === 'CLOSED') throw deliveryError('GitHub confirmed that the pull request closed without merging.');
+  // The exact delivery read verified this card's pull request, so a merged one is the job's merge and an open one its delivery.
+  recordJobEvent(reply.state === 'MERGED' ? 'merge' : 'deliver', { root: context.worktree, issue: context.card, repository: { value: context.repo, source: 'observed' }, pr }, { env: context.env });
   await context.requireLease(holder);
   await context.label(reply.state === 'MERGED' ? 'merged' : 'open', { repo: context.repo, pr });
   return 0;
@@ -4738,6 +4740,8 @@ async function watchHeldDelivery(context, pr) {
     await check();
   };
   let watchReason;
+  // The pull request is the armed one, verified by the delivery's own reads, so its watch start is the job's delivery.
+  recordJobEvent('deliver', { root: context.worktree, issue: context.card, repository: { value: repo, source: 'observed' }, pr }, { env: context.env });
   const result = await context.watch(String(pr), {
     output: { error: (line) => context.output.error(line), log: (line) => { watchReason = line; } },
     ghExec: context.ghRead, now: context.now, untilSignal: monitor, stateDir: context.watchStateDir,
@@ -4991,7 +4995,7 @@ async function withdrawQueuePull(entryId, pull, { assertLive, exec, observe, con
   }
   if (result?.dequeuePullRequest?.mergeQueueEntry?.id === entryId && observed?.state === 'OPEN'
     && observed.isInMergeQueue === false && observed.mergeQueueEntry === null) {
-    return confirm('open', `Withdrawn ${target}`);
+    return confirm('open', `Withdrawn ${target}`, { record: false });
   }
   output.log(`Unknown queue withdrawal for ${target}. Check the exact pull request and its queue entry before retrying.`);
   return 74;
@@ -5021,7 +5025,9 @@ async function runQueueDelivery(/** @type {QueueForm} */ options, { card, bindin
     if (typeof pull.headRefOid !== 'string' || !DELIVERY_HEAD.test(pull.headRefOid) || !['OPEN', 'MERGED', 'CLOSED'].includes(pull.state)) return {};
     return { pull };
   };
-  const confirm = async (phase, message) => {
+  // A verified admission or merge of this card's pull request is a job history event; a withdrawal is neither.
+  const confirm = async (phase, message, { record = true } = {}) => {
+    if (record) recordJobEvent(phase === 'merged' ? 'merge' : 'deliver', { root: worktree, issue: card, repository: { value: repo, source: 'observed' }, pr }, { env });
     try {
       await label(phase, { repo, pr });
     } catch (error) {
@@ -5253,7 +5259,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     const pull = (target) => exactDeliveryPull(gh, target.repo ?? repo, target);
     const context = { ...records, id, base, repo, card, codex, worktree, generation, origin, processIdentity, signal,
       label, assertLive, liveRow, waitTo, requireLease, readProcessStart, signalProcess,
-      output, pull, now, watch, gh, ghRead, verifyOrigin, watchStateDir, pinned, platform, lockRecord: dependencies.lockRecord ?? lockLeadFile };
+      output, env, pull, now, watch, gh, ghRead, verifyOrigin, watchStateDir, pinned, platform, lockRecord: dependencies.lockRecord ?? lockLeadFile };
     if (options.mode === 'hold') return await holdDelivery(context);
     if (options.mode === 'pr') return await observeDeliveryPull(context, options);
     return await watchHeldDelivery(context, options.pr);

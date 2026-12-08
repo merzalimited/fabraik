@@ -18,13 +18,14 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import fs, { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main, parseReceipt } from '../run-log.mjs';
+import { parseJobHistory } from './job-history.mjs';
 import { withoutHostNpm } from './posix-shell.mjs';
 import { runFolderPrefix } from './run-folder.mjs';
 
@@ -2376,4 +2377,123 @@ test('parseReceipt reads receipts with and without a tests field and refuses a m
     ['the thirty-row field past 8192 bytes', encoded(fourColumns(THIRTY_ROWS))],
   ];
   for (const [name, tests] of refused) assert.equal(parseReceipt(line(tests)), null, name);
+});
+
+// The job's first verification run records one `verify` event through the history module; a recorder that cannot write
+// prints one line and leaves the wrapped command's exit and the receipt as they are. Subprocess proofs: the state root
+// is a fixture folder and the checkout carries the opt-in settings file, so nothing is written under the real home.
+const JOB_HISTORY_ON = '{"version":1,"seats":{},"jobHistory":true}\n';
+
+function withHistory(fn, { stateInCheckout = false, history = true } = {}) {
+  withRepo((repo) => {
+    withDir((state) => {
+      spawnSync('git', ['remote', 'add', 'origin', 'https://github.com/example-owner/example-repo.git'], { cwd: repo });
+      if (history) {
+        mkdirSync(join(repo, '.agents'));
+        writeFileSync(join(repo, '.agents', 'factory-settings.json'), JOB_HISTORY_ON);
+      }
+      const stateRoot = stateInCheckout ? join(repo, 'state') : state;
+      const env = { ...Object.fromEntries(Object.entries(TEST_ENV).filter(([key]) => !['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID'].includes(key))), XDG_STATE_HOME: stateRoot };
+      fn({ repo, env, historyPath: join(stateRoot, 'fabraik', 'job-history', 'github.com', 'example-owner', 'example-repo', '42.jsonl') });
+    });
+  });
+}
+
+const verifyRun = (repo, env) => run(repo, ['history probe', '--', process.execPath, '-e', 'process.exit(3)'], { env });
+
+test("run-log records the job's first verification run", () => { // new behaviour
+  withHistory(({ repo, env, historyPath }) => {
+    const result = verifyRun(repo, env);
+    assert.equal(result.status, 3, result.stderr);
+    assert.ok(existsSync(historyPath), `no history file at ${historyPath}\n${result.stderr}`);
+    const { records, problems } = parseJobHistory(readFileSync(historyPath, 'utf8'));
+    assert.deepEqual(problems, []);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+    assert.equal(at.source, 'observed');
+    assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.deepEqual(fields, {
+      schema: 1,
+      event: { value: 'verify', source: 'observed' },
+      phase: { value: 'verify', source: 'observed' },
+      repository: { value: 'example-owner/example-repo', source: 'observed' },
+      issue: { value: 42, source: 'observed' },
+    });
+  });
+});
+
+test('run-log keeps the wrapped exit and receipt when history cannot be written', () => { // new behaviour
+  const receiptOf = (repo) => {
+    const { label, command, outcome } = receiptFields(logLines(repo).at(-1));
+    return { label, command, outcome };
+  };
+  let baseline;
+  withHistory(({ repo, env }) => {
+    const result = verifyRun(repo, env);
+    baseline = { status: result.status, receipt: receiptOf(repo) };
+  }, { history: false });
+  withHistory(({ repo, env }) => {
+    const result = verifyRun(repo, env);
+    assert.equal(result.status, baseline.status, result.stderr);
+    assert.deepEqual(receiptOf(repo), baseline.receipt);
+    assert.deepEqual(result.stderr.split(/\r?\n/).filter((line) => line.startsWith('job history:')),
+      ['job history: not recorded (verify): state-root-in-checkout'], result.stderr);
+  }, { stateInCheckout: true });
+});
+
+test('run-log records verify once after a corrupt history line', () => { // new behaviour
+  withHistory(({ repo, env, historyPath }) => {
+    mkdirSync(dirname(historyPath), { recursive: true });
+    writeFileSync(historyPath, 'not json\n');
+    for (const attempt of [1, 2]) {
+      const result = verifyRun(repo, env);
+      assert.equal(result.status, 3, `run ${attempt}: ${result.stderr}`);
+    }
+    const text = readFileSync(historyPath, 'utf8');
+    assert.ok(text.startsWith('not json\n'), text);
+    const { records, problems } = parseJobHistory(text);
+    assert.deepEqual(records.map((record) => /** @type {Record<string, any>} */ (record).event), [{ value: 'verify', source: 'observed' }]); // any because a parsed record's fields are read by name
+    assert.deepEqual(problems.map((problem) => problem.kind), ['malformed']);
+  });
+});
+
+test('run-log records verify from a subfolder of the checkout', () => { // existing behaviour
+  withHistory(({ repo, env, historyPath }) => {
+    const subfolder = join(repo, 'packages', 'inner');
+    mkdirSync(subfolder, { recursive: true });
+    const result = verifyRun(subfolder, env);
+    assert.equal(result.status, 3, result.stderr);
+    assert.equal(result.stderr.includes('job history:'), false, result.stderr);
+    const { records, problems } = parseJobHistory(readFileSync(historyPath, 'utf8'));
+    assert.deepEqual(problems, []);
+    assert.deepEqual(records.map((record) => /** @type {Record<string, any>} */ (record).event), [{ value: 'verify', source: 'observed' }]); // any because a parsed record's fields are read by name
+  });
+});
+
+test('run-log records verify before the wrapped command runs', () => { // existing behaviour
+  withHistory(({ repo, env, historyPath }) => {
+    const probe = "const { existsSync, readFileSync } = require('node:fs'); process.stdout.write(existsSync(process.argv[1]) ? readFileSync(process.argv[1], 'utf8') : 'ABSENT');";
+    const result = run(repo, ['history order', '--', process.execPath, '-e', probe, historyPath], { env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.notEqual(result.stdout, 'ABSENT');
+    const { records, problems } = parseJobHistory(result.stdout.split(/\r?\n/).filter((line) => line.startsWith('{"schema"')).map((line) => line + '\n').join(''));
+    assert.deepEqual(problems, []);
+    assert.deepEqual(records.map((record) => /** @type {Record<string, any>} */ (record).event), [{ value: 'verify', source: 'observed' }]); // any because a parsed record's fields are read by name
+  });
+});
+
+test('a run-log copy without the history module prints one module-unavailable line and keeps its exit', () => { // existing behaviour
+  withDir((checkout) => {
+    // The copy a hook pins: run-log and its static imports, with no job-history.mjs beside them.
+    mkdirSync(join(checkout, 'scripts', 'lib'), { recursive: true });
+    copyFileSync(SCRIPT, join(checkout, 'scripts', 'run-log.mjs'));
+    for (const file of ['run-folder.mjs', 'run-receipt.mjs', 'posix-shell.mjs']) {
+      copyFileSync(join(dirname(SCRIPT), 'lib', file), join(checkout, 'scripts', 'lib', file));
+    }
+    spawnSync('git', ['init', '-q', '-b', 'job/42'], { cwd: checkout });
+    const result = spawnSync(process.execPath, [join(checkout, 'scripts', 'run-log.mjs'), 'copy probe', '--', process.execPath, '-e', 'process.exit(3)'], { cwd: checkout, encoding: 'utf8', env: TEST_ENV });
+    assert.equal(result.status, 3, result.stderr);
+    assert.deepEqual(result.stderr.split(/\r?\n/).filter((line) => line.startsWith('job history:')),
+      ['job history: not recorded (verify): module-unavailable'], result.stderr);
+  });
 });

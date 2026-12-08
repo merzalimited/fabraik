@@ -2090,8 +2090,8 @@ test('an install ends by listing every optional feature with the state its setti
     const match = /^- [^(]+ \(`(\w+)`\): ([^.]+)\./.exec(line);
     return match ? [[match[1], match[2]]] : [];
   }));
-  assert.deepEqual(states, { planApproval: 'on', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'on (local)', crossFamilyReview: 'off', waitForOwner: 'on (on-screen)' });
-  assert.equal(list.length, 9, JSON.stringify(list));
+  assert.deepEqual(states, { planApproval: 'on', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'on (local)', crossFamilyReview: 'off', waitForOwner: 'on (on-screen)', jobHistory: 'off' });
+  assert.equal(list.length, 10, JSON.stringify(list));
   assert.equal(list.at(-2), GATE_KEPT_LINE);
   assert.match(list.at(-1), /^Warning: /);
 });

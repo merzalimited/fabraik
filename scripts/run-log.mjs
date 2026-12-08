@@ -505,7 +505,7 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
       `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}${exactTitles.length ? '&exact=1' : ''}`,
       '--test-reporter-destination=stdout');
   }
-  return { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
+  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
 }
 
 // Removes the run folder `prepare` made, if any; writes nothing.
@@ -752,6 +752,14 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   if (prepared.finished) ({ exitCode, signal: resultSignal } = prepared.finished);
   else if (received) abandon(prepared);
   else {
+    // Imported here, not at the top, so a copy of this script without the history module (a hook's pinned copy) still runs.
+    // The recorder never throws and prints its own failure line; exit codes and the receipt are unaffected.
+    try {
+      const { recordJobEvent } = await import('./lib/job-history.mjs');
+      recordJobEvent('verify', { root: prepared.root || prepared.cwd });
+    } catch {
+      process.stderr.write('job history: not recorded (verify): module-unavailable\n');
+    }
     ({ exitCode, signal: resultSignal } = launch(prepared));
     await new Promise((resolve) => setImmediate(resolve));
   }

@@ -3,9 +3,9 @@
 //
 // Representative cases run the hook itself, since the hook's exit status, stdout and stderr are what Codex reads;
 // other handoff guard cases call codexHandoffHook in process against real scratch repositories.
-// Recurring cost: 9 hook runs, each a Node start; 182 in-process guard calls, at most 181 on one platform; at most 26
-// `git worktree list` runs and one Node start standing in for git; at most 10 scratch repositories with one empty
-// commit each, two of them with a second worktree; one directory fixture for the delivery cwd check;
+// Recurring cost: 17 hook runs, each a Node start; 182 in-process guard calls, at most 181 on one platform; at most 34
+// `git worktree list` runs and one Node start standing in for git; at most 13 scratch repositories with one empty
+// commit each, five of them with a second worktree; one directory fixture for the delivery cwd check;
 // one copy of the node binary on Windows only. The Linux Herdr binding test adds one scratch repository,
 // three settings snapshots and bounded read stand-ins. Codex installs only.
 
@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { bindCodexHerdrJob, checkedDeliveryCwd, codexCommandForGuard, codexCwdForGuard, codexHandoffHook } from './codex-hook-adapters.mjs';
 import * as adapters from './codex-hook-adapters.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { parseJobHistory } from './job-history.mjs';
 import { SETTINGS_PATH, treeSettings } from './runtimes.mjs';
 import { worklogFileName } from '../run-log.mjs';
 
@@ -88,12 +89,12 @@ const save = (path, text) => {
   writeFileSync(path, text);
 };
 
-const runHook = (repo, input) => {
+const runHook = (repo, input, env = /** @type {NodeJS.ProcessEnv} */ (FIXTURE_ENV)) => {
   const { status, stdout, stderr } = spawnSync(process.execPath, [HOOK], {
     cwd: repo,
     input: typeof input === 'string' ? input : JSON.stringify(input),
     encoding: 'utf8',
-    env: FIXTURE_ENV,
+    env,
   });
   return { status, stdout, stderr };
 };
@@ -134,13 +135,14 @@ before(() => {
   shared = makeRepo();
 });
 after(() => {
-  rmSync(shared.root, { recursive: true, force: true });
+  rmSync(shared.root, { recursive: true, force: true, maxRetries: 10 });
 });
 
-// Every other test builds its own repository, removed when the test ends.
+// Every other test builds its own repository, removed when the test ends. Windows can briefly refuse to remove a
+// folder a finished hook process used, so each removal retries.
 function freshRepo(t) {
   const made = makeRepo();
-  t.after(() => rmSync(made.root, { recursive: true, force: true }));
+  t.after(() => rmSync(made.root, { recursive: true, force: true, maxRetries: 10 }));
   return made;
 }
 
@@ -520,6 +522,75 @@ test('a Codex strict-tdd implementation dispatch with no recorded red is admitte
   assert.deepEqual(runHook(repo, spawnCall(repo, 'slice_one')), OK);
   assert.equal(existsSync(rec(worktree, 'slice_one.md')), false);
   assert.equal(readFileSync(rec(worktree, SESSION, 'pending.md'), 'utf8'), strict);
+});
+
+// A starting builder bound to its handoff records the job's `build` event. The handoff is saved in a linked worktree on
+// job/42 that alone carries the opt-in settings file, while the hook runs from the main checkout, so a record proves the
+// root came from the bound worktree. The session is a Codex root-thread ID, since the recorder keeps only a session of
+// its runtime's form, and the caller's session variables are dropped, so it can come only from the envelope. The state
+// root is a fixture folder, so nothing is written under the real home.
+const CODEX_SESSION = '019b2c3d-4e5f-7a6b-8c9d-0e1f2a3b4c5d';
+
+function historyJob(t, { history = true, stateInCheckout = false } = {}) {
+  const { root, repo } = freshRepo(t);
+  git(repo, ['remote', 'add', 'origin', 'https://github.com/example-owner/example-repo.git']);
+  git(repo, ['worktree', 'add', '-q', '-b', 'job/42', join(root, 'job')]);
+  const worktree = top(join(root, 'job'));
+  if (history) save(join(worktree, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"jobHistory":true}\n');
+  const state = stateInCheckout ? join(worktree, 'state') : join(root, 'state');
+  const env = { ...Object.fromEntries(Object.entries(FIXTURE_ENV).filter(([key]) => !['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID'].includes(key))), XDG_STATE_HOME: state };
+  const file = join(state, 'fabraik', 'job-history', 'github.com', 'example-owner', 'example-repo', '42.jsonl');
+  // Saves a handoff in the job worktree, dispatches it from the main checkout and starts the builder that binds it.
+  const bindBuilder = (task, agent) => {
+    save(rec(worktree, `${task}.md`), HANDOFF);
+    assert.deepEqual(runHook(repo, spawnCall(repo, task, { session_id: CODEX_SESSION }), env), OK);
+    return runHook(repo, start(repo, 'builder', { session_id: CODEX_SESSION, agent_id: agent }), env);
+  };
+  return { worktree, file, bindBuilder };
+}
+
+test('codex builder start records build once from the bound handoff', (t) => { // new behaviour
+  const { file, bindBuilder } = historyJob(t);
+  assert.deepEqual(bindBuilder('slice_one', AGENT), BOUND_RESULT);
+  assert.deepEqual(bindBuilder('slice_two', 'agent-559'), BOUND_RESULT);
+  assert.ok(existsSync(file), `no history file at ${file}`);
+  const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1, JSON.stringify(records));
+  const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+  assert.equal(at.source, 'observed');
+  assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.deepEqual(fields, {
+    schema: 1,
+    event: { value: 'build', source: 'observed' },
+    phase: { value: 'build', source: 'observed' },
+    repository: { value: 'example-owner/example-repo', source: 'observed' },
+    issue: { value: 42, source: 'observed' },
+    runtime: { value: 'codex', source: 'observed' },
+    session: { value: CODEX_SESSION, source: 'observed' },
+  });
+});
+
+test('codex builder start keeps its bound context when the history write fails', (t) => { // new behaviour
+  const baseline = historyJob(t, { history: false }).bindBuilder('slice_one', AGENT);
+  assert.deepEqual(baseline, BOUND_RESULT);
+  // Codex reads plain stdout as context but a warning only from JSON, so a failed write moves the exact context into
+  // `additionalContext` beside the failure line in `systemMessage`.
+  const failing = historyJob(t, { stateInCheckout: true });
+  const run = failing.bindBuilder('slice_one', AGENT);
+  assert.equal(run.status, baseline.status, run.stderr);
+  assert.equal(run.stderr, baseline.stderr);
+  let output;
+  try {
+    output = JSON.parse(run.stdout);
+  } catch {
+    assert.fail(`stdout is not JSON: ${run.stdout}`);
+  }
+  assert.deepEqual(output, {
+    systemMessage: 'job history: not recorded (build): state-root-in-checkout',
+    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: baseline.stdout },
+  });
+  assert.equal(existsSync(join(failing.worktree, 'state', 'fabraik')), false);
 });
 
 test('a handoff record saved in two worktrees is refused as ambiguous', async (t) => {

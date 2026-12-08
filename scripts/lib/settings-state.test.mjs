@@ -93,6 +93,7 @@ const DEFAULT_SETTINGS = {
   crossFamilyReview: false,
   coordinator: { runtime: 'claude', model: 'opus', effort: 'medium' },
   externalReviewUnavailable: null,
+  jobHistory: false,
 };
 
 // Fetched main as a map from path to { mode, text }. Each seat is { path, canonical, rendered }: the manifest records
@@ -215,6 +216,14 @@ test('settings state: the project snapshot reads fetched main\'s shipped seat va
 
   const unset = await snapshotOf(fakeGit(tree({ settings: { version: 1, seats: {} }, seats: [], seatDefaults: undefined })).git);
   assert.equal(unset.snapshot.project.settings.planApproval, false);
+});
+
+test('settings state: the snapshot reports jobHistory at its effective value', async () => {
+  const fake = fakeGit(tree({ settings: { version: 1, seats: {}, jobHistory: true }, seats: [] }));
+
+  const { snapshot } = await snapshotOf(fake.git);
+
+  assert.equal(snapshot.project.settings.jobHistory, true);
 });
 
 test('settings state: a seat the manifest records defaults for reports those defaults as shipped', async () => {
@@ -610,6 +619,7 @@ test('settings state: a change to a key with no tier is refused with its cause',
     ['deliveryLane', false],
     ['coordinator', { runtime: 'codex', model: 'gpt-6-sol', effort: 'high' }],
     ['externalReviewUnavailable', true],
+    ['jobHistory', true],
   ];
   for (const [key, value] of untiered) {
     await refusedChange({}, projectChange(key, value), `the tier of ${key} is not defined, so this change cannot be classified`);
@@ -619,7 +629,7 @@ test('settings state: a change to a key with no tier is refused with its cause',
   await refusedChange(
     {},
     projectChange('foo', 1),
-    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`,
+    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory; found "foo"; ${RECOVERY}`,
   );
   await refusedChange(
     {},
@@ -685,7 +695,7 @@ const refusedNaming = (settings, proposed, name, options) => assert.rejects(asyn
   return true;
 });
 
-const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer and claudeReviewFallback; found "foo"; ${RECOVERY}`;
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docSweep, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback and jobHistory; found "foo"; ${RECOVERY}`;
 
 /** @type {[string, object, object, string][]} */
 const REMOVALS = [

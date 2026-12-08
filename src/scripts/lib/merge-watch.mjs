@@ -215,7 +215,8 @@ function createStallWatch(pr, ghExec, now) {
 export const SETTLE_AFTER_MS = [5_000, 15_000, 35_000, 74_000];
 const SETTLE_LATE_MS = 1_000;
 
-// Resolves to { exitCode, reason }: 0 only when the pull request merged, 1 for every other stop. Given
+// Resolves to { exitCode, reason }: 0 only when the pull request merged, 1 for every other stop. `record` is told of the
+// pull request's head when the watch starts (`deliver`) and when it reports the merge (`merge`). Given
 // `coordinated.head`, the armed head of a held Claude delivery, whose job runs its own pinned merge, it instead ends 0
 // once the pull request is open at that head with every required check passed or skipped, and 1 once it is no longer
 // open at that head; it never ends 0 on a merge. After its first pass
@@ -225,10 +226,14 @@ const SETTLE_LATE_MS = 1_000;
 // as usual and spends no settle time. A deadline wake spends every settle time that has passed with at most one read,
 // made only when it is not late; once all four are spent with the merge state still settling the watch stops with the
 // reason for that state. Any read finding another known merge state closes the sequence.
-export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** @type {CoordinatedWatch | undefined} */ (undefined) }) {
+export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** @type {CoordinatedWatch | undefined} */ (undefined),
+  record = /** @type {((event: 'deliver' | 'merge', pull: { headRefName: string, isCrossRepository: boolean }) => void) | undefined} */ (undefined) }) {
   const held = coordinated?.head;
   try {
-    const { baseRefName } = JSON.parse(await ghExec(['pr', 'view', pr, '--json', 'baseRefName']));
+    const { baseRefName, headRefName, isCrossRepository } = JSON.parse(
+      await ghExec(['pr', 'view', pr, '--json', 'baseRefName,headRefName,isCrossRepository']),
+    );
+    record?.('deliver', { headRefName, isCrossRepository });
     const { classic, ruled } = await awaitRequiredSet(baseRefName, ghExec);
     if (ruled.some((entry) => typeof entry !== 'string')) {
       return {
@@ -258,7 +263,10 @@ export async function watchMerge({ pr, ghExec, now, nextWake, coordinated = /** 
       if (held !== undefined && (state !== 'OPEN' || headRefOid !== held)) {
         return { exitCode: 1, reason: `the pull request is no longer open at its armed head ${held}: ${state} at ${headRefOid}` };
       }
-      if (state === 'MERGED') return { exitCode: 0, reason: 'merged' };
+      if (state === 'MERGED') {
+        record?.('merge', { headRefName, isCrossRepository });
+        return { exitCode: 0, reason: 'merged' };
+      }
       if (state === 'CLOSED') return { exitCode: 1, reason: 'closed without merging' };
       const buckets = await readRequiredBuckets(pr, required, ghExec);
       const view = `${state} ${mergeStateStatus}`;

@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 // The file's own `readRecord` reads a route record, so the Herdr record read takes another name here.
 import { herdrCommand, readRecord as readHerdrRecord } from './board-claim.mjs';
 import { installFakeGh } from './fake-gh.mjs';
+import { parseJobHistory } from './job-history.mjs';
 import { presentRuntimes } from './runtimes.mjs';
 import { repairWorkflowSnapshot, workflowStore } from './workflow-pin.mjs';
 // A namespace import, so a missing export fails where it is called rather than when the file loads.
@@ -46,6 +47,7 @@ import { main } from '../merge-watch.mjs';
 
 const CLI = fileURLToPath(new URL('../merge-watch.mjs', import.meta.url));
 const USAGE = 'usage: node scripts/merge-watch.mjs <pull-request-number> | --draft job/<issue>';
+
 
 // Each state-view call advances the scenario; checks, workflow runs and jobs use that step and the last step repeats.
 // A reply is [exit code, body]. Rules preserve gh's pagination/slurp behavior, and both paths refuse missing arguments.
@@ -64,7 +66,7 @@ function scenarioReply(args, scenario) {
   const step = (n) => scenario.steps[Math.min(n, scenario.steps.length) - 1];
   if (args[0] === 'pr') {
     if (!args.includes('7')) return refuse('<pr> was not passed');
-    if (args[1] === 'view' && flag('--json') === 'baseRefName') return scenario.base;
+    if (args[1] === 'view' && flag('--json') === 'baseRefName,headRefName,isCrossRepository') return scenario.base;
     const fields = args[1] === 'view' ? (flag('--json') ?? '').split(',') : [];
     if (['state', 'mergeStateStatus', 'headRefOid'].every((field) => fields.includes(field)) && fields.every((field) => ['state', 'mergeStateStatus', 'headRefOid', 'autoMergeRequest'].includes(field))) {
       scenario.n += 1;
@@ -156,7 +158,7 @@ function createScenario(steps, { classic = ['test'], ruled = ['sweep-scope'], ex
     timeline: timeline ?? [0, JSON.stringify([[]])],
     n: 0,
     actions,
-    base: base ?? [0, JSON.stringify({ baseRefName: 'trunk' })],
+    base: base ?? [0, JSON.stringify({ baseRefName: 'trunk', headRefName: 'job/7', isCrossRepository: false })],
     branch: branch ?? [0, JSON.stringify({ protection: { required_status_checks: { contexts: classic } } })],
     rules: rules ?? [0, [
       [{ type: 'pull_request', parameters: {} }],
@@ -184,7 +186,7 @@ function readCalls(dir) {
 }
 
 function callKind([group, command, ...rest]) {
-  if (group === 'pr' && command === 'view') return rest.includes('baseRefName') ? 'base' : 'view';
+  if (group === 'pr' && command === 'view') return rest.includes('baseRefName,headRefName,isCrossRepository') ? 'base' : 'view';
   if (group === 'pr' && command === 'checks') return 'checks';
   if (group === 'api' && command === 'rate_limit') return 'rate_limit';
   const apiPath = group === 'api' ? [command, ...rest].find((arg) => arg.startsWith('repos/')) ?? '' : '';
@@ -258,8 +260,8 @@ const START_CLOCK = 1_700_000_000_000;
 // wait past the hundredth means the watch never stopped. With `held`, the armed head of a held Claude delivery, it
 // runs `watchMerge` itself on the same route, given that head as `coordinated.head`, as the held delivery passes it.
 /** @typedef {{ arrivals: [number, object][], endAt?: number }} WatchEvents */
-/** @param {object[]} steps @param {ScenarioOptions & { events?: WatchEvents, viewTakes?: number, held?: string }} [options] */
-async function watch(steps, { events, viewTakes = 0, held, ...options } = {}) {
+/** @param {object[]} steps @param {ScenarioOptions & { events?: WatchEvents, viewTakes?: number, held?: string, mainOptions?: object }} [options] */
+async function watch(steps, { events, viewTakes = 0, held, mainOptions = {}, ...options } = {}) {
   const scenario = createScenario(steps, options);
   const calls = [];
   const callTimes = [];
@@ -315,7 +317,7 @@ async function watch(steps, { events, viewTakes = 0, held, ...options } = {}) {
   const openRoute = async () => ({ nextWake, close: async () => { closes += 1; } });
   let status;
   if (held === undefined) {
-    status = await main(['7'], { ghExec, output, sleep, now: () => clock, openRoute });
+    status = await main(['7'], { ghExec, output, sleep, now: () => clock, openRoute, ...mainOptions });
   } else {
     const coordinated = { repo: 'owner/repo', beforeForward: async () => {}, head: held };
     const watchOptions = { pr: '7', ghExec, now: () => clock, nextWake, coordinated };
@@ -771,6 +773,110 @@ test('the watch exits 0 only on MERGED', async () => {
   assert.equal(pending.last, 'merged');
 });
 
+// Job history: the watch records `deliver` at its start and `merge` when the pull request merged, only for the pull
+// request of the job whose branch is checked out: its head is `job/<N>` in the same repository. The checkout is a real
+// repository on that branch with a GitHub origin; its state root is a folder of the test and the caller's session
+// variables are dropped, so nothing is written under the real home.
+function historyCheckout(t, { history = true, branch = 'job/7' } = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'merge-watch-history-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, 'checkout');
+  const state = join(dir, 'state');
+  mkdirSync(cwd);
+  mkdirSync(state);
+  const env = Object.fromEntries(Object.entries({ ...process.env, XDG_STATE_HOME: state })
+    .filter(([key]) => !['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID'].includes(key)));
+  const gitEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('GIT_')));
+  for (const args of [['init', '-q', '-b', branch], ['remote', 'add', 'origin', 'https://github.com/example-owner/example-repo.git']]) {
+    const result = spawnSync('git', args, { cwd, env: gitEnv });
+    assert.equal(result.status, 0, String(result.stderr));
+  }
+  if (history) {
+    mkdirSync(join(cwd, '.agents'));
+    writeFileSync(join(cwd, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"jobHistory":true}\n');
+  }
+  const file = join(state, 'fabraik', 'job-history', 'github.com', 'example-owner', 'example-repo', '7.jsonl');
+  return { cwd, env, state, file };
+}
+
+const PENDING_THEN_MERGED = [{ view: OPEN_BLOCKED, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) }, MERGED];
+const baseReply = (head) => [0, JSON.stringify({ baseRefName: 'trunk', ...head })];
+
+test("merge watch records deliver and merge for its own job's pull request", async (t) => {
+  const { cwd, env, file } = historyCheckout(t);
+  const merged = await watch(PENDING_THEN_MERGED, { mainOptions: { cwd, env } });
+  assert.deepEqual([merged.status, merged.last], [0, 'merged'], merged.lines.join('\n'));
+  assert.ok(existsSync(file), `no history file at ${file}`);
+  const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
+  assert.deepEqual(problems, []);
+  const parsed = /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+  assert.deepEqual(parsed.map((record) => record.event.value), ['deliver', 'merge']);
+  for (const record of parsed) {
+    assert.equal(record.at.source, 'observed');
+    assert.equal(record.repository.value, 'example-owner/example-repo');
+    assert.equal(record.issue.value, 7);
+    assert.deepEqual(record.pr, { value: 7, source: 'observed' });
+  }
+  assert.deepEqual(parsed[0].phase, { value: 'deliver', source: 'observed' });
+  assert.equal('phase' in parsed[1], false);
+});
+
+test("merge watch records nothing for another branch's pull request and keeps its output and exit", async (t) => {
+  for (const { reason, head } of [
+    { reason: 'its head is another job branch', head: { headRefName: 'job/8', isCrossRepository: false } },
+    { reason: 'its head is no job branch', head: { headRefName: 'feature', isCrossRepository: false } },
+    { reason: 'it comes from another repository', head: { headRefName: 'job/7', isCrossRepository: true } },
+  ]) {
+    const off = historyCheckout(t, { history: false });
+    const baseline = await watch(PENDING_THEN_MERGED, { base: baseReply(head), mainOptions: { cwd: off.cwd, env: off.env } });
+    const on = historyCheckout(t);
+    const watched = await watch(PENDING_THEN_MERGED, { base: baseReply(head), mainOptions: { cwd: on.cwd, env: on.env } });
+    assert.deepEqual([watched.status, watched.lines], [baseline.status, baseline.lines], reason);
+    assert.deepEqual([watched.status, watched.last], [0, 'merged'], reason);
+    assert.deepEqual(readdirSync(on.state), [], `${reason}: a history file was written`);
+  }
+});
+
+// existing behaviour: the start of the watch is recorded before the required checks are read, so a watch that ends
+// inside that read, on a failed branch-protection read or on an unnamed ruleset check, has still delivered once.
+test('merge watch records deliver before it reads the required checks', async (t) => {
+  const rule = { type: 'workflows', parameters: { workflows: [{ path: '.github/workflows/<workflow>.yml', repository_id: 1 }] } };
+  for (const { reason, options } of [
+    { reason: 'the branch-protection read fails', options: { branch: [1, 'branch protection unavailable'] } },
+    { reason: 'a ruleset requires a check it does not name', options: { extraRules: [rule] } },
+  ]) {
+    const { cwd, env, file } = historyCheckout(t);
+    const ended = await watch([MERGED], { ...options, mainOptions: { cwd, env } });
+    assert.equal(ended.status, 1, `${reason}: ${ended.lines.join('\n')}`);
+    assert.equal(ended.reads, 0, reason);
+    const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
+    assert.deepEqual(problems, [], reason);
+    const parsed = /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+    assert.deepEqual(parsed.map((record) => [record.event.value, record.pr.value]), [['deliver', 7]], reason);
+  }
+});
+
+// existing behaviour: a pull request that ended closed was delivered and never merged.
+test('merge watch records no merge for a pull request closed without merging', async (t) => {
+  const { cwd, env, file } = historyCheckout(t);
+  const closed = await watch([{ view: view('CLOSED', 'CLEAN'), checks: checks({ test: 'pass', 'sweep-scope': 'pass' }) }], { mainOptions: { cwd, env } });
+  assert.deepEqual([closed.status, closed.last], [1, 'closed without merging'], closed.lines.join('\n'));
+  const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
+  assert.deepEqual(problems, []);
+  const parsed = /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+  assert.deepEqual(parsed.map((record) => record.event.value), ['deliver']);
+});
+
+// existing behaviour: a checkout that is not on a job branch owns no pull request, even one whose head carries the
+// checkout's own branch name in the same repository.
+test('merge watch records nothing from a checkout on a branch that is not a job branch', async (t) => {
+  const { cwd, env, state } = historyCheckout(t, { branch: 'feature/7' });
+  const head = { headRefName: 'feature/7', isCrossRepository: false };
+  const watched = await watch(PENDING_THEN_MERGED, { base: baseReply(head), mainOptions: { cwd, env } });
+  assert.deepEqual([watched.status, watched.last], [0, 'merged'], watched.lines.join('\n'));
+  assert.deepEqual(readdirSync(state), [], 'a history file was written');
+});
+
 // new behaviour: the watch's default GitHub read leaves the process free, so a Herdr record read with a time limit, made
 // while a GitHub read is held past that limit, gets its reply, and the watch still makes today's reads in today's order.
 test("a GitHub read held past the Herdr time limit blocks neither the delivery's record read nor the watch", async (t) => {
@@ -790,10 +896,10 @@ const replies = {
   'api --paginate --slurp repos/{owner}/{repo}/rules/branches/main': '[[]]',
   'pr view 7 --json state,mergeStateStatus,headRefOid,autoMergeRequest': ${JSON.stringify(view('MERGED', 'CLEAN')[1])},
 };
-if (key === 'pr view 7 --json baseRefName') {
+if (key === 'pr view 7 --json baseRefName,headRefName,isCrossRepository') {
   const until = Date.now() + 8000;
   while (!fs.existsSync(${JSON.stringify(release)}) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  process.stdout.write('{"baseRefName":"main"}');
+  process.stdout.write('{"baseRefName":"main","headRefName":"job/7","isCrossRepository":false}');
 } else if (key in replies) {
   process.stdout.write(replies[key]);
 } else {
@@ -826,7 +932,7 @@ if (key === 'pr view 7 --json baseRefName') {
   assert.deepEqual(settled, { record: RECORD }, 'the record read gets its reply while the GitHub read is held');
   assert.deepEqual([status, lines.at(-1)], [0, 'merged'], lines.join('\n'));
   assert.deepEqual(readFileSync(calls, 'utf8').split('\n').filter(Boolean), [
-    'pr view 7 --json baseRefName',
+    'pr view 7 --json baseRefName,headRefName,isCrossRepository',
     'api repos/{owner}/{repo}/branches/main',
     'api --paginate --slurp repos/{owner}/{repo}/rules/branches/main',
     'pr view 7 --json state,mergeStateStatus,headRefOid,autoMergeRequest',
@@ -860,7 +966,8 @@ test('a watch stopped during a GitHub read makes no further read', async () => {
   });
 
   const watched = main(['7'], { ghExec, output, openRoute, now: () => START_CLOCK, untilSignal: () => stop.promise });
-  await reading.promise;
+  // The race lets a watch that ends before its first read fail the test at once instead of waiting on a read that never comes.
+  await Promise.race([reading.promise, watched]);
   stop.resolve('SIGTERM');
   released.resolve(undefined);
   await closed.promise;
@@ -869,7 +976,7 @@ test('a watch stopped during a GitHub read makes no further read', async () => {
   await delay(0);
 
   assert.deepEqual([status, lines.at(-1)], [1, 'stopped by SIGTERM'], lines.join('\n'));
-  assert.deepEqual(calls, ['pr view 7 --json baseRefName']);
+  assert.deepEqual(calls, ['pr view 7 --json baseRefName,headRefName,isCrossRepository']);
 });
 
 const NO_RUN_REASON = `no test run has started for ${HEAD} within 10 minutes: mark the pull request as a draft, mark it ready again, then merge it again, since returning to draft cancels any queued merge`;

@@ -30,6 +30,21 @@ function startRecorder({ worktree, session, builder, text }) {
   }
 }
 
+// Records `build` for the bound builder and returns the failure line, or null. The history module is imported here, only
+// for a bound builder, so no other tool call loads it. The Claude handoff hook keeps its own copy because each runtime's
+// hooks are installed without the other's.
+async function recordBuild({ worktree, session }) {
+  /** @type {string | null} */
+  let line = null;
+  try {
+    const { recordJobEvent } = await import("../../scripts/lib/job-history.mjs");
+    recordJobEvent("build", { root: worktree, runtime: "codex", session }, { output: (text) => { line = text; } });
+  } catch {
+    line = "job history: not recorded (build): module-unavailable";
+  }
+  return line;
+}
+
 if (process.argv[2] === RECORD) {
   const [session, builder, handedOver] = process.argv.slice(3);
   const text = readContainedEntry(containedEntry(".", [...HANDOFF_DIRS, session, builder + ".md"]));
@@ -44,7 +59,12 @@ if (process.argv[2] === RECORD) {
   process.stdin.on("data", (d) => (raw += d));
   process.stdin.on("end", async () => {
     const { status, stdout, stderr, bound } = await codexHandoffHook(raw);
-    process.stdout.write(stdout);
+    const line = bound ? await recordBuild(bound) : null;
+    // Codex adds plain stdout as context but shows a warning only from JSON, so a failure line moves the exact context
+    // into `additionalContext` beside it.
+    process.stdout.write(line === null ? stdout : JSON.stringify({
+      systemMessage: line, hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: stdout },
+    }));
     process.stderr.write(stderr);
     process.exitCode = status;
     // A text has at least as many bytes as its length, so one longer than the archive keeps is never stored.
