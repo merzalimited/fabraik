@@ -542,7 +542,7 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
 
 // Scoring
 
-const SEATS = ['codex', 'claude'];
+const SEATS = ['primary', 'supplemental'];
 const VERDICT_PATTERN = /^(known:\S.*|new:\S.*|false-positive)$/;
 const FALSE_POSITIVE = 'false-positive';
 
@@ -624,30 +624,41 @@ function readTimes(folder, label) {
 
 const tokenTotal = (usage) => (isRecord(usage) && Number.isFinite(usage.input_tokens) && Number.isFinite(usage.output_tokens) ? usage.input_tokens + usage.output_tokens : null);
 
-// Codex usage is the sum over its `turn.completed` events; Claude's is the `usage` of its result file.
-function readTokens(seat, folder, label) {
-  if (seat === 'claude') {
+// Tokens follow the `runtime` the seat's outcome.json records. Codex usage is the sum over its `turn.completed` events,
+// Claude's the `usage` of its result file, Antigravity's the `usage` of the last `result` event.
+function readTokens(folder, label) {
+  const outcome = readJsonFile(join(folder, 'outcome.json'), label);
+  if (outcome.cause !== null) return outcome;
+  const runtime = outcome.value?.runtime;
+  if (runtime === 'claude') {
     const result = readJsonFile(join(folder, 'result.json'), label);
     if (result.cause !== null) return result;
     const total = tokenTotal(result.value?.usage);
     return total === null ? unavailable(`${label} result.json holds no usage`) : ok(total);
   }
+  if (runtime !== 'codex' && runtime !== 'antigravity') return unavailable(`${label} tokens are unavailable for runtime ${JSON.stringify(runtime)}`);
   let text;
   try {
     text = readFileSync(join(folder, 'events.jsonl'), 'utf8');
   } catch {
     return unavailable(`${label} events.jsonl is missing or unreadable`);
   }
-  let total = 0;
-  let turns = 0;
+  const events = [];
   for (const line of text.split('\n').filter((one) => one.trim() !== '')) {
-    let event;
     try {
-      event = JSON.parse(line);
+      events.push(JSON.parse(line));
     } catch {
       return unavailable(`${label} events.jsonl holds an unparseable line`);
     }
-    if (event?.type !== 'turn.completed') continue;
+  }
+  if (runtime === 'antigravity') {
+    const final = events.findLast((event) => event?.event === 'result');
+    const total = tokenTotal(final?.result?.usage);
+    return total === null ? unavailable(`${label} events.jsonl holds no result event with usage`) : ok(total);
+  }
+  let total = 0;
+  let turns = 0;
+  for (const event of events.filter((one) => one?.type === 'turn.completed')) {
     const turn = tokenTotal(event.usage);
     if (turn === null) return unavailable(`${label} events.jsonl holds a turn.completed with no usage`);
     total += turn;
@@ -657,10 +668,10 @@ function readTokens(seat, folder, label) {
 }
 
 // One seat's readings of a run; `judge` returns the adjudicated verdict for a finding, or null while it has none.
-function readSeat(seat, folder, label, judge) {
+function readSeat(folder, label, judge) {
   const findings = readFindings(folder, label);
   const rulings = mapReading(findings, (list) => list.map(judge).filter((ruling) => ruling !== null));
-  return { rulings, times: readTimes(folder, label), tokens: readTokens(seat, folder, label) };
+  return { rulings, times: readTimes(folder, label), tokens: readTokens(folder, label) };
 }
 
 const catchesOf = (run) => bothSeats(run, ({ rulings }) => mapReading(rulings, (list) => new Set(list.filter((ruling) => ruling.verdict !== FALSE_POSITIVE).map((ruling) => ruling.verdict))));
@@ -693,11 +704,11 @@ function splitMetrics({ scope, runs, blocked }) {
       const caught = total - sum(missed.map((ids) => ids.length));
       return { caught, total, value: caught / total, missed: [...new Set(missed.flat())] };
     }),
-    uniqueCatches: { codex: unique(0, 1), claude: unique(1, 0) },
-    newFindings: everyRun(catchesOf, (sets) => sum(sets.map(([codex, claude]) => [...new Set([...codex, ...claude])].filter((id) => id.startsWith('new:')).length))),
+    uniqueCatches: { primary: unique(0, 1), supplemental: unique(1, 0) },
+    newFindings: everyRun(catchesOf, (sets) => sum(sets.map(([primary, supplemental]) => [...new Set([...primary, ...supplemental])].filter((id) => id.startsWith('new:')).length))),
     falsePositives: { perPairReview: everyRun(falsePositivesOf, mean), perControl: over(control, 'no control runs', falsePositivesOf, mean) },
-    wallTimeMs: { codex: seatWall('codex'), claude: seatWall('claude'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.times), (times) => Math.max(...times.map((time) => time.exit)) - Math.min(...times.map((time) => time.launch))), median) },
-    tokens: { codex: seatTokens('codex'), claude: seatTokens('claude'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.tokens), sum), sum) },
+    wallTimeMs: { primary: seatWall('primary'), supplemental: seatWall('supplemental'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.times), (times) => Math.max(...times.map((time) => time.exit)) - Math.min(...times.map((time) => time.launch))), median) },
+    tokens: { primary: seatTokens('primary'), supplemental: seatTokens('supplemental'), pair: everyRun((run) => mapReading(bothSeats(run, (seat) => seat.tokens), sum), sum) },
   };
 }
 
@@ -739,7 +750,7 @@ export function scoreCorpus({ corpus, configuration }) {
         flags.push(flag.split(': ')[0]);
         continue;
       }
-      const seats = Object.fromEntries(SEATS.map((seat) => [seat, readSeat(seat, join(resultFolder, 'attempt', seat), `case ${entry.id} pass ${pass} ${seat}`, judgeFor(entry))]));
+      const seats = Object.fromEntries(SEATS.map((seat) => [seat, readSeat(join(resultFolder, 'attempt', seat), `case ${entry.id} pass ${pass} ${seat}`, judgeFor(entry))]));
       runs.push({ entry, pass, seats });
     }
     if (flags.length === passes.length) {
@@ -797,11 +808,11 @@ function splitLines(name, split) {
   return [
     `${name}`,
     `  pair recall: ${recallText(pairRecall)}`,
-    `  unique catches: codex ${figure(uniqueCatches.codex)}, claude ${figure(uniqueCatches.claude)}`,
+    `  unique catches: primary ${figure(uniqueCatches.primary)}, supplemental ${figure(uniqueCatches.supplemental)}`,
     `  new findings: ${figure(newFindings)}`,
     `  false positives: ${figure(falsePositives.perPairReview)} per pair review, ${figure(falsePositives.perControl)} per control review`,
-    `  median wall time ms: codex ${figure(wallTimeMs.codex)}, claude ${figure(wallTimeMs.claude)}, pair ${figure(wallTimeMs.pair)}`,
-    `  tokens: codex ${figure(tokens.codex)}, claude ${figure(tokens.claude)}, pair ${figure(tokens.pair)}`,
+    `  median wall time ms: primary ${figure(wallTimeMs.primary)}, supplemental ${figure(wallTimeMs.supplemental)}, pair ${figure(wallTimeMs.pair)}`,
+    `  tokens: primary ${figure(tokens.primary)}, supplemental ${figure(tokens.supplemental)}, pair ${figure(tokens.pair)}`,
   ];
 }
 

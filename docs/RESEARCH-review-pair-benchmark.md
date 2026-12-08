@@ -94,11 +94,11 @@ Metrics are computed per configuration, with the tuning and holdout splits apart
 | Metric | Definition |
 |---|---|
 | Pair recall | Known defects caught by either seat, as a count, a ratio and the missed defect ids. |
-| Unique catches | Per seat, the catch ids it found and the other seat did not in the same run, summed over the split. |
+| Unique catches | Per seat (`primary` and `supplemental`, the folders the runner writes under `attempt/`), the catch ids it found and the other seat did not in the same run, summed over the split. |
 | New findings | Valid findings outside the known defects. |
 | False positives | `perPairReview` is the mean adjudicated false positives over every included run, defect and control alike. `perControl` is the mean over control runs. A new finding is never a false positive. |
 | Wall time | Per seat, the median of exit time minus launch time. For the pair, the median of last exit minus first launch. |
-| Tokens | Per seat and for the pair. Codex sums `turn.completed` usage over its top-level thread. Claude reads the usage in its result file. Antigravity reports `unavailable: agy stream-json carries no documented usage field`. |
+| Tokens | Per seat and for the pair, by the `runtime` the seat's `outcome.json` records. `codex` sums `turn.completed` usage over its top-level thread. `claude` reads the usage in its result file. `antigravity` reads the usage of the last `result` event in `events.jsonl`. Any other or missing runtime is `unavailable` naming it. |
 
 An aggregate with an unavailable input reports `unavailable: <cause>`, never zero. A corrupt result file makes that run's metric unavailable with its cause. A case whose every run is excluded makes its split's aggregates unavailable, naming the case, instead of shrinking the denominator. A case with at least one included run counts normally, and its excluded extra passes are named.
 
