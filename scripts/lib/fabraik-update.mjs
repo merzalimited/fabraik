@@ -403,9 +403,9 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   const nextPaths = new Set(next.manifest.entries.map(({ path }) => path));
   const listedGuide = next.manifest.entries.find(({ path }) => FOLDED_WORKFLOW_GUIDE_PATHS.has(fold(path)));
   if (listedGuide) throw new Error(`${listedGuide.path}: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none`);
-  const retiringGuides = previousPaths.has(WORKFLOW_GUIDE) && !nextPaths.has(WORKFLOW_GUIDE);
+  const retiringGuides = previousPaths.has(WORKFLOW_GUIDE);
   const departingGuides = retiringGuides
-    ? new Set([...previousPaths].filter((path) => isWorkflowGuidePath(path) && !nextPaths.has(path)).map(fold))
+    ? new Set([...previousPaths].filter(isWorkflowGuidePath).map(fold))
     : undefined;
   const retiredPaths = new Set(retiringGuides ? [...previousPaths]
     .filter((path) => !nextPaths.has(path) && (isWorkflowGuidePath(path) || RETIRED_REFERENCE_PATHS.includes(path))) : []);
