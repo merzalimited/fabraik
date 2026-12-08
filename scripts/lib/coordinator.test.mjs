@@ -2536,6 +2536,7 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * `cwd` or failing to read it with `cwdError`, and `toolOutside` moves the tool itself out of the worktree. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
  * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
+ * `homeWorktree` then registers the home's own job worktree for card 3, where nothing works.
  *
  * On `platform` 'win32' t5 is a Windows tab instead: its terminal process is the job's `launch-job` launcher, which the
  * configured Node runs from the pin's script with the record's argv at the project root, and its sole child claude.exe,
@@ -2546,10 +2547,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, child?: { cwd?: string, cwdError?: string, toolOutside?: boolean }, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, child?: { cwd?: string, cwdError?: string, toolOutside?: boolean }, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, child, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, child, windows = {} } = {}) {
   const root = workflowRepository(t);
   if (marker !== null) {
     mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
@@ -2729,6 +2730,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     writeFileSync(join(homeRoot, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: root,
       repository: `${ENROLLED_OWNER}/enrolled`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
     const behind = homeRootBehind(homeRoot, () => pinGit(homeRoot, 'commit', '--allow-empty', '-m', 'Fetched main'));
+    if (homeWorktree) pinGit(homeRoot, 'worktree', 'add', '-b', 'job/3', join(scratch, 'home-job-3'));
     Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
       enrolledProjects: () => [{ name: 'enrolled', root: projectRoot, git }] });
     tipRoot = homeRoot;
@@ -11869,6 +11871,37 @@ for (const [name, child] of unavailableHome) {
     assert.ok(!line.includes('/proc/'), line);
   });
 }
+
+// new behaviour: a sandboxed child of a settling enrolled-project job, whose parents up to the terminal work in that job's
+// worktree, no longer holds the home's root while the home has no job worktree of its own.
+/** @type {[string, { cwd?: string, cwdError?: string }][]} */
+const sandboxedHome = [
+  ['coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a Chromium sandbox child',
+    { cwd: '/proc/4194305/fdinfo' }],
+  ['coordinator home: follow-main advances past an enrolled-project job whose verified chain holds a non-dumpable child',
+    { cwdError: 'EACCES' }],
+];
+for (const [name, child] of sandboxedHome) {
+  test(name, async (t) => {
+    if (OFF_LINUX) return t.skip(OFF_LINUX);
+    const { code, line, tip } = await settledJobFollow(t, { home: true, child });
+    assert.deepStrictEqual({ code, tip }, { code: 0, tip: 'fetched' }, line);
+  });
+}
+
+// new behaviour: outside the scoped home case a sandboxed child with a verified chain holds main with its PID, stage and errno.
+const unverifiedFolder = 'Root update held: the live job in terminal t5 is running: process 4102 has a working folder that could not be verified (stage: working directories; errno: EACCES).';
+test("ANTI-REGRESSION: a non-dumpable child of the root's own settled job holds main with its PID, stage and errno", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, line, tip } = await settledJobFollow(t, { child: { cwdError: 'EACCES' } });
+  assert.deepStrictEqual({ code, tip, line }, { code: 7, tip: 'local', line: unverifiedFolder });
+});
+
+test("ANTI-REGRESSION: coordinator home: a home with a registered job worktree holds on an enrolled-project job's non-dumpable child", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, line, tip } = await settledJobFollow(t, { home: true, homeWorktree: true, child: { cwdError: 'EACCES' } });
+  assert.deepStrictEqual({ code, tip, line }, { code: 7, tip: 'local', line: unverifiedFolder });
+});
 
 // new behaviour: an incoming change to the home's project list or its coordinator contract waits for every project's jobs
 test('ANTI-REGRESSION: coordinator home: follow-main holds on an enrollment or home coordinator-contract change', (t) => {
