@@ -1856,15 +1856,17 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // The card the Decisions view selects among `items`: the one `this.selected` names while it waits, else the waiting card
-  // now in its place on the rail, else the last; the first waiting card where none is named. Only a card `next`, a read
-  // about to replace `items`, still holds can be selected.
+  // The card the Decisions view selects among `items`: the one `this.selected` names while it is still open in `next`, a
+  // read about to replace `items`; else the open card at its rail position, counting the open cards before it, else the
+  // last; the first open card where none is named. A card is open once `next` holds it and no handled mark covers it.
   selectedItem(items, next = items) {
     const kept = new Set(next.map((item) => item.key));
     const open = (item) => kept.has(item.key) && this.handledMark(item) === undefined;
     const order = railOrder(items);
     const at = order.findIndex((item) => item.key === this.selected);
-    return (at === -1 ? undefined : order.slice(at).find(open)) ?? order.filter(open).at(at === -1 ? 0 : -1);
+    const opened = railOrder(next).filter((item) => this.handledMark(item) === undefined);
+    if (at !== -1 && open(order[at])) return order[at];
+    return opened[at === -1 ? 0 : order.slice(0, at).filter(open).length] ?? opened.at(-1);
   }
 
   // Whether the Decisions view's own controls lie beneath the open sheet, which holds none of them, so that each takes no
@@ -2281,9 +2283,19 @@ export default class Queue extends View {
     const projects = [...new Set([...boarded, ...tiered.map((item) => item.repository).filter((path) => path !== undefined)])];
     const selected = this.selectedItem(items);
     const handled = this.handled.size;
+    // A row that cannot be drawn is one problem line in its place, so it fails neither the rows beside it nor the view.
+    const isolated = (item, draw) => {
+      try {
+        return draw();
+      } catch (error) {
+        let ref;
+        try { ref = cardRef(item); } catch { ref = item.key; }
+        return problemLine(t, `${ref} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+      }
+    };
     const sections = [
-      ...railSections(tiered).map(([name, group]) => [name, group.filter(open).map((item) => this.railRow(t, item, item === selected))]),
-      [HANDLED, tiered.filter((item) => !open(item)).map((item) => this.receipt(item, this.handledMark(item), t))],
+      ...railSections(tiered).map(([name, group]) => [name, group.filter(open).map((item) => isolated(item, () => this.railRow(t, item, item === selected)))]),
+      [HANDLED, tiered.filter((item) => !open(item)).map((item) => isolated(item, () => this.receipt(item, this.handledMark(item), t)))],
     ];
     const notes = [...problems.map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t)];
     const empty = unmarked(tiered) === 0 && problems.length === 0 ? [v_flex().px(18).py(16).gap(8).rounded(10).bg(t.raised)
@@ -2470,11 +2482,12 @@ export default class Queue extends View {
 
   // The Decisions, Floor and Board tabs: each opens its view in the one overlay, in place of the view showing. The current
   // one is foreground text on `selected` and, off, takes no press; the Board tab is off while it has no project to open. The
-  // Decisions tab ends with the waiting count once a read is loaded. All are beneath the sheet, so inert, while one is open.
+  // Decisions tab ends with the waiting count once a read is loaded, and draws none while the read has a problem. All are
+  // beneath the sheet, so inert, while one is open.
   viewTabs(t, cache) {
     const repository = this.boardTarget(cache);
     const tabs = [
-      { view: "decisions", name: "Decisions", count: cache === null ? null : this.waitingCount(cache) },
+      { view: "decisions", name: "Decisions", count: cache === null || problemTexts(cache).length > 0 ? null : this.waitingCount(cache) },
       { view: "floor", name: "Floor", count: null },
       { view: "board", name: "Board", count: null, off: repository === undefined },
     ];
