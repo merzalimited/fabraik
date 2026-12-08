@@ -1673,7 +1673,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "e737a0665da49b6462638facca19b3c0fdf5b53a6c072f5f4b275c5f63b448ab"
+      "sha256": "a44ea79b6fef934f702175e88f6f7196bcc11043a9053b5620c614b2202c8c3f"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",

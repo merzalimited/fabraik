@@ -3589,3 +3589,11 @@ test('checks wait: a Git environment discovery failure before the deadline ends 
   assert.deepEqual(run.gitCalls, []);
   assert.deepEqual(run.calls, []);
 });
+
+test('checks wait: a pending pass that ends at or after the deadline never asks to sleep for a negative time', async () => {
+  const absent = { ...IN_PROGRESS, checks: checks({ 'sweep-scope': 'skipping' }) };
+  const run = await checksWait(Array.from({ length: 12 }, () => absent), { deadline: 5, rulesTakes: 6 * MIN });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.ok(run.sleepTimes.length > 0, 'the pass asked to sleep');
+  assert.ok(run.sleepTimes.every((ms) => ms >= 0), `a negative sleep was asked for: ${run.sleepTimes}`);
+});
