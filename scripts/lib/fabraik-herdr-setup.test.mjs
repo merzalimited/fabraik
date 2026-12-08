@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fileSystem, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fileSystem, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, win32 } from 'node:path';
@@ -1059,7 +1059,7 @@ const FABRAIK = 'C:\\fabraik\\scripts\\fabraik.mjs';
 const runCommand = (root, fabraik = FABRAIK) => `"${NODE}" "${fabraik}" herdr-login --target "${root}" --login octocat`;
 // The logon shim setup writes in the Herdr home's queue folder, its hash record, and the Run data naming only the shim.
 const shimOf = (home, root) => join(home, 'fabraik-queue', `logon-${sha256(root).slice(0, 8)}.cmd`);
-const shimBytes = (root) => `@${runCommand(root).replaceAll('%', '%%')}\r\n`;
+const shimBytes = (root, fabraik = FABRAIK) => `@chcp 65001 >nul\r\n@${runCommand(root, fabraik).replaceAll('%', '%%')}\r\n`;
 const runData = (shim) => `"${shim}"`;
 // The Run value of the reg.exe receipt: the data the card's `/d` argument wrote.
 const RECORDED_DATA = '"C:\\Program Files\\nodejs\\node.exe" "C:\\x y\\fabraik.mjs" herdr-login --target "C:\\x y" --login someone';
@@ -1089,8 +1089,8 @@ const WINDOWS_LINES = ['core: done', 'panel: done', 'coordinator: done', 'notifi
 // The machine of `fixture` as a Windows one: hc answers `server status` and `get`, reg.exe answers `query`, gh answers
 // the login, and `herdr-app ls` and git answer as in `fixture`. Every call is kept in `seen`, which includes the ones
 // `fixture` would answer (pgrep, systemctl) so a test can show none was made.
-function windows(t, { record = R7_RUNNING, terminal = 't5' } = {}) {
-  const f = fixture(t);
+function windows(t, { record = R7_RUNNING, terminal = 't5', name = 'repository' } = {}) {
+  const f = fixture(t, { name });
   const base = f.machine.run;
   const tab = { ...COORDINATOR_TAB, terminals: [{ terminal }] };
   f.spaces = [space('s1', f.repository, [SHELL_TAB, tab])];
@@ -1281,11 +1281,38 @@ test('new behaviour: herdr-check on Windows reports restart not done where the s
 
 test('new behaviour: herdr-check on Windows reports restart not done where the shim and its record agree but the shim is not what setup writes now', async (t) => {
   const { shim, line } = await shimCheck(t, (path, repository) => {
-    const bytes = `@${runCommand(repository, 'C:\\old distribution\\scripts\\fabraik.mjs')}\r\n`;
+    const bytes = `@chcp 65001 >nul\r\n@${runCommand(repository, 'C:\\old distribution\\scripts\\fabraik.mjs')}\r\n`;
     writeFileSync(path, bytes);
     writeFileSync(`${path}.sha256`, `${sha256(bytes)}\n`);
   });
   assert.equal(line, `restart: not done (the logon shim ${quote(shim)} differs from the shim herdr-setup writes); ${SHIM_FIX}`);
+});
+
+test('new behaviour: herdr-check on Windows compares the shim as bytes, so an invalid byte that decodes to U+FFFD no longer matches the record', async (t) => {
+  const m = windows(t, { name: 'bad�folder' });
+  const shim = shimOf(m.f.home, m.f.repository);
+  const written = readFileSync(shim);
+  const at = written.indexOf(Buffer.from([0xef, 0xbf, 0xbd]));
+  assert.ok(at >= 0, 'the shim holds no U+FFFD to replace');
+  const replacement = Buffer.concat([written.subarray(0, at), Buffer.from([0xff]), written.subarray(at + 3)]);
+  writeFileSync(shim, replacement);
+  const { status, lines } = await windowsCheck(m);
+  assert.equal(status, 1, lines.join('\n'));
+  assert.equal(lines[4], `restart: not done (the logon shim ${quote(shim)} no longer matches the hash ${quote(`${shim}.sha256`)} records); ${SHIM_FIX}`);
+});
+
+test('herdr-check on Windows reports restart unavailable where the shim or its record cannot be read, exiting 4', async (t) => {
+  for (const label of ['shim', 'record']) {
+    const m = windows(t);
+    const shim = shimOf(m.f.home, m.f.repository);
+    const target = label === 'shim' ? shim : `${shim}.sha256`;
+    rmSync(target);
+    mkdirSync(target);
+    const { status, lines } = await windowsCheck(m);
+    assert.equal(status, 4, `${label}: ${lines.join('\n')}`);
+    assert.deepEqual(lines.slice(0, 4), WINDOWS_LINES.slice(0, 4), label);
+    assert.match(lines[4], /^restart: unavailable \(.+\); check that the Herdr home is readable, then rerun herdr-check$/, label);
+  }
 });
 
 // new behaviour: an exit-0 whole-key reply that does not hold the key's own heading is unreadable, never an absent value
@@ -1412,9 +1439,59 @@ test('new behaviour: herdr-setup on Windows doubles each % of a repository path 
   const { f, win } = windowsSetup(t, { name: 'rate%PATH%' });
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 0, result.output);
-  const expected = `@${runCommand(f.repository).replaceAll('%', '%%')}\r\n`;
+  const expected = `@chcp 65001 >nul\r\n@${runCommand(f.repository).replaceAll('%', '%%')}\r\n`;
   assert.ok(expected.includes('rate%%PATH%%'), expected);
   assert.equal(readFileSync(shimOf(f.home, f.repository), 'utf8'), expected);
+});
+
+test('new behaviour: herdr-setup on Windows writes a shim whose first line is pure ASCII and which holds a non-ASCII repository path as UTF-8', async (t) => {
+  const { f, win } = windowsSetup(t, { name: 'café' });
+  const result = await setup(f, { env: win.env });
+  assert.equal(result.status, 0, result.output);
+  const shim = readFileSync(shimOf(f.home, f.repository));
+  assert.deepEqual(shim, Buffer.from(shimBytes(f.repository), 'utf8'));
+  assert.ok(shim.toString('utf8').includes('café'));
+  assert.equal(shim.toString('latin1').split('\r\n')[0], '@chcp 65001 >nul');
+});
+
+for (const destination of ['shim', 'record']) {
+  test(`new behaviour: herdr-setup on Windows replaces a symbolic link at the ${destination} path, leaving the file it points at as it was`, async (t) => {
+    const { f, win } = windowsSetup(t);
+    const shim = shimOf(f.home, f.repository);
+    const path = destination === 'shim' ? shim : `${shim}.sha256`;
+    const outside = join(f.root, 'outside.txt');
+    writeFileSync(outside, 'known bytes');
+    mkdirSync(dirname(path), { recursive: true });
+    try {
+      symlinkSync(outside, path);
+    } catch (error) {
+      t.skip(`this platform cannot create a symbolic link: ${/** @type {NodeJS.ErrnoException} */ (error).code}`);
+      return;
+    }
+    const result = await setup(f, { env: win.env });
+    assert.equal(result.status, 0, result.output);
+    assert.equal(readFileSync(outside, 'utf8'), 'known bytes', 'setup wrote through the link');
+    assert.equal(lstatSync(path).isSymbolicLink(), false, 'the destination is still a link');
+    assert.equal(lstatSync(path).isFile(), true);
+    assert.equal(readFileSync(path, 'utf8'), destination === 'shim' ? shimBytes(f.repository) : `${sha256(shimBytes(f.repository))}\n`);
+  });
+}
+
+test('new behaviour: herdr-setup on Windows restores an edited shim or a removed record, exiting 0 with no further Run value write', async (t) => {
+  for (const label of ['an edited shim', 'a removed record']) {
+    const { f, win } = windowsSetup(t);
+    const shim = shimOf(f.home, f.repository);
+    assert.equal((await setup(f, { env: win.env })).status, 0, label);
+    const written = readFileSync(shim, 'utf8');
+    const recorded = readFileSync(`${shim}.sha256`, 'utf8');
+    if (label === 'an edited shim') writeFileSync(shim, 'edited\r\n');
+    else rmSync(`${shim}.sha256`);
+    const result = await setup(f, { env: win.env });
+    assert.equal(result.status, 0, `${label}: ${result.output}`);
+    assert.equal(win.adds.length, 1, `${label}: the Run value was written again`);
+    assert.equal(readFileSync(shim, 'utf8'), written, label);
+    assert.equal(readFileSync(`${shim}.sha256`, 'utf8'), recorded, label);
+  }
 });
 
 test('new behaviour: herdr-setup on Windows reports a failed logon shim write as incomplete with exit 4, writing no Run value', async (t) => {
@@ -1495,14 +1572,14 @@ function moveHomeForRunLength(f, length) {
   return home;
 }
 
-test('new behaviour: herdr-setup on Windows refuses a Run value of the quoted shim path over 260 characters before any change, naming its length and the shorter Herdr home', async (t) => {
+test('new behaviour: herdr-setup on Windows refuses a Run value of the quoted shim path of 260 characters or more before any change, naming its length and the shorter Herdr home', async (t) => {
   const { f, win } = windowsSetup(t);
-  const home = moveHomeForRunLength(f, 261);
+  const home = moveHomeForRunLength(f, 260);
   win.env.HERDR_APP_HOME = home;
   const before = snapshot(f.record);
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 1, result.output);
-  assert.deepEqual(result.lines, ['herdr-setup: refused ("the Run command is 261 characters, over the 260 Windows allows"); nothing was changed; move the Herdr home to a shorter path, then rerun herdr-setup']);
+  assert.deepEqual(result.lines, ['herdr-setup: refused ("the Run command is 260 characters; it must be under 260"); nothing was changed; move the Herdr home to a shorter path, then rerun herdr-setup']);
   assertUnchanged(f, before);
   assert.deepEqual(win.adds, []);
   assert.equal(existsSync(shimOf(home, f.repository)), false, 'a shim was written');
@@ -1548,14 +1625,14 @@ test('herdr-setup on Windows writes a missing Run value and exits 0, not 3, wher
   assert.equal(win.value, runData(shimOf(f.home, f.repository)));
 });
 
-test('new behaviour: herdr-setup on Windows accepts a Run value of the quoted shim path of exactly 260 characters', async (t) => {
+test('new behaviour: herdr-setup on Windows accepts a Run value of the quoted shim path of 259 characters', async (t) => {
   const { f, win } = windowsSetup(t);
-  const home = moveHomeForRunLength(f, 260);
+  const home = moveHomeForRunLength(f, 259);
   win.env.HERDR_APP_HOME = home;
   const result = await setup(f, { env: win.env });
   assert.equal(result.status, 0, result.output);
   assert.equal(win.adds.length, 1);
-  assert.equal(win.adds[0][7].length, 260);
+  assert.equal(win.adds[0][7].length, 259);
 });
 
 test('herdr-setup on Windows reports a failed Run value write as incomplete with exit 4, leaving the panel entry and the coordinator\'s tab', async (t) => {
