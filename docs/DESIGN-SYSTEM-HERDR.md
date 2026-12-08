@@ -47,7 +47,7 @@ Herdr's interface font throughout and sets only sizes and weights.
 |---|---|
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows |
 | `surface` | The Inbox header's background, a compact Needs you card's and an option tile's background; the outline of a digest line at rest |
-| `foreground` | Text, including the Inbox hero, every problem line, which its label leads, a kind chip's label and an enabled send control's icon; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
+| `foreground` | Text, including the Inbox hero, a preferred option tile's description, every problem line, which its label leads, a kind chip's label and an enabled send control's icon; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
 | `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title and its no-Undo line, "No visual change", the empty-digest line, the "<folder> card <n>" text and its wait time, and a handled item's chip |
 | `dim` | A disabled control, a disabled send control's icon included |
 | `raised` | Background of a Needs you card with an ask and of a card drawn whole |
@@ -141,9 +141,10 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   keep their `border` outline.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its
-  description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline and fill. A tile
-  is named "<choice> for <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a
-  disabled or running tile is `dim`. The card's footer then holds only the visible label and the answer box.
+  description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline and fill, and
+  its description is in `foreground`, since `muted` on that fill falls under 4.5:1. A tile is named "<choice> for
+  <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a disabled or running tile is
+  `dim`. The card's footer then holds only the visible label and the answer box.
 - A Handled section lists the asks the owner has answered, each as a flat row on `canvas` over a `border` bottom edge,
   not a card. Its first line is a 14 check in `ansi2`, the reference in monospace 11, the title in `muted` cut short,
   and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the title, are the

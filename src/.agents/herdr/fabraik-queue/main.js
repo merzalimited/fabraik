@@ -1939,8 +1939,8 @@ export default class Queue extends View {
   }
 
   // An Inbox option tile: one choice of a single question, its label over its description, the preferred one outlined and
-  // tinted in the question's role. It sends at once, reads "Working" while its answer is sent and is off while a command of
-  // the ask runs.
+  // tinted in the question's role, its description in the foreground since muted on that tint is under 4.5:1. It sends at
+  // once, reads "Working" while its answer is sent and is off while a command of the ask runs.
   optionTile(t, item, index, { label, description }, preferred) {
     const running = this.running.get(item.key);
     const off = running !== undefined;
@@ -1951,7 +1951,7 @@ export default class Queue extends View {
       .focus((s) => s.border_color(t.foreground)).disabled(off), inert ? null : (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx))
       .when(!off && !inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
       .child(div().text_size(12.5).font_semibold().text_color(off ? t.dim : t.foreground).child(running === label ? "Working" : label))
-      .when(Boolean(description), (el) => el.child(div().text_size(11.5).text_color(off ? t.dim : t.muted).child(description)));
+      .when(Boolean(description), (el) => el.child(div().text_size(11.5).text_color(off ? t.dim : preferred ? t.foreground : t.muted).child(description)));
   }
 
   // One question of a waiting menu that takes several or several picks: its text, its options' descriptions, a line saying
