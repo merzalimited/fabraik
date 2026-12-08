@@ -28,7 +28,7 @@ const REMOVED_PATHS = ['.claude/settings.json', '.claude/settings.local.json', '
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const NEUTRAL_DATE = '2000-01-01T00:00:00Z';
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-const isText = (value) => typeof value === 'string' && value.length > 0;
+const isText = (value) => typeof value === 'string' && value.trim().length > 0;
 
 // Manifest
 
@@ -132,15 +132,16 @@ export function parseManifest(text) {
   } catch (error) {
     throw new Error(`manifest is not valid JSON: ${error instanceof Error ? error.message : error}`);
   }
-  const manifest = requireRecord(raw, 'manifest', ['schema', 'configurationPaths', 'configurations', 'cases', 'target'], ['schema', 'configurations', 'cases', 'target']);
+  const manifest = requireRecord(raw, 'manifest', ['schema', 'configurationSource', 'configurationPaths', 'configurations', 'cases', 'target'], ['schema', 'configurationSource', 'configurations', 'cases', 'target']);
   if (manifest.schema !== 1) refuse('schema', `${JSON.stringify(manifest.schema)} is not a schema this tool reads; it reads 1`);
+  requireText(manifest.configurationSource, 'configurationSource');
   const configurationPaths = 'configurationPaths' in manifest ? requireList(manifest.configurationPaths, 'configurationPaths') : DEFAULT_CONFIGURATION_PATHS;
   configurationPaths.forEach((path, index) => requireRelativePath(path, `configurationPaths[${index}]`));
   const configurations = requireList(manifest.configurations, 'configurations').map((entry, index) => parseConfiguration(entry, `configurations[${index}]`));
   requireUniqueIds(configurations, 'configurations');
   const cases = requireList(manifest.cases, 'cases').map((entry, index) => parseCase(entry, `cases[${index}]`));
   requireUniqueIds(cases, 'cases');
-  return { schema: 1, configurationPaths, configurations, cases, target: parseTarget(manifest.target) };
+  return { schema: 1, configurationSource: manifest.configurationSource, configurationPaths, configurations, cases, target: parseTarget(manifest.target) };
 }
 
 // Sealing
@@ -172,7 +173,7 @@ function listTree(source, commit, paths = []) {
     if (!match) throw new Error(`sealing refused: unreadable tree entry ${JSON.stringify(record)} in ${commit}`);
     const [, mode, type, sha, path] = match;
     if (type === 'commit') throw new Error(`sealing refused: gitlink at ${path} in ${commit}`);
-    return { mode, sha, path };
+    return { mode, sha, path, source };
   });
 }
 
@@ -229,22 +230,28 @@ function commitTree(folder, message) {
  * Seals one case into a fresh two-commit repository under ~/.cache and returns its path. Refuses a card, diff or tree
  * that could leak the case's later history or the corpus, naming the cause.
  */
-export function sealCase({ source, base, head, configurationCommit, configurationPaths, card, leakMarkers, corpus, position }) {
+export function sealCase({ source, base, head, configurationSource, configurationCommit, configurationPaths, card, leakMarkers, corpus, position }) {
   for (const [name, commit] of [['base', base], ['head', head], ['configurationCommit', configurationCommit]]) requireCommit(commit, name);
   configurationPaths.forEach((path, index) => requireRelativePath(path, `configurationPaths[${index}]`));
   if (!Number.isInteger(position) || position < 1) throw new Error(`sealing refused: position ${position} must be a positive integer`);
 
+  try {
+    git(configurationSource, ['cat-file', '-e', `${configurationCommit}^{commit}`]);
+  } catch {
+    throw new Error(`sealing refused: configurationCommit ${configurationCommit} is not a commit in the configuration source ${configurationSource}`);
+  }
+
   refuseLeak(readFileSync(card, 'utf8'), 'the card', leakMarkers, corpus);
   const trees = { base: listTree(source, base), head: listTree(source, head) };
   refuseTouchedPaths(source, base, head, configurationPaths);
-  const configurationTree = listTree(source, configurationCommit, configurationPaths);
+  const configurationTree = listTree(configurationSource, configurationCommit, configurationPaths);
 
   const blobs = new Map();
   const sealedTrees = Object.fromEntries(Object.entries(trees).map(([side, tree]) => [side, overlay(tree, configurationTree, configurationPaths)]));
   for (const [side, entries] of Object.entries(sealedTrees)) {
-    for (const { sha, path } of entries) {
+    for (const { sha, path, source: repository } of entries) {
       if (!blobs.has(sha)) {
-        const content = git(source, ['cat-file', 'blob', sha]);
+        const content = git(repository, ['cat-file', 'blob', sha]);
         refuseLeak(content.toString('utf8'), `${side} file ${path}`, leakMarkers, corpus);
         blobs.set(sha, content);
       }
