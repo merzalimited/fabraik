@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from './factory-sync.mjs';
 import { listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
-import { LOCK_PATH, cacheRoot, lockProblem, parseLock, verifyCache } from './home-release.mjs';
+import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
@@ -33,13 +33,25 @@ function trustedDrift(target, local, previous) {
 }
 
 // A Home holds a lock and a cache, no vendor tree: both are judged against the attested release, and nothing else is.
-async function checkHome({ root, exec, log, env, platform, home }) {
+async function checkHome({ root, exec, log, env, platform, home, gitEnv }) {
   const refused = (cause) => { log(`lock: refused (${cause}); restore ${LOCK_PATH} from Git history`); log('cache: not judged, because the lock was refused'); return 1; };
   let lock;
   try { lock = parseLock(readRegular(root, LOCK_PATH)); } catch (error) {
     const message = /** @type {Error} */ (error).message;
     return refused(message.startsWith('lock ') ? message : `lock cannot be read: ${quote(message)}`);
   }
+  let committed;
+  try { committed = committedLockState(root, gitEnv, lock); } catch (error) {
+    log(`lock: unavailable (${quote(/** @type {Error} */ (error).message)}); make the Home repository readable to Git, then check again`);
+    log('cache: not judged, because the committed lock could not be read');
+    return 4;
+  }
+  if (committed === 'untracked') {
+    log(`lock: refused (lock is not committed at HEAD); run fabraik init --home ${lock.tag} to commit it`);
+    log('cache: not judged, because the lock was refused');
+    return 1;
+  }
+  if (committed === 'differs') return refused('lock differs from the lock committed at HEAD');
   let release;
   try { release = await loadRelease({ tag: lock.tag, exec, canonical: lock.canonical }); } catch (error) {
     log(`lock: unavailable (${quote(/** @type {Error} */ (error).message)}); sign in to gh and restore read access, then check again`);
@@ -55,18 +67,19 @@ async function checkHome({ root, exec, log, env, platform, home }) {
     return 4;
   }
   const remedy = `remove the folder after making it writable, then run fabraik init --home ${lock.tag}`;
-  try { checkContained(dirname(dirname(dirname(folder))), `fabraik/releases/${release.metadata.digest.replace(':', '-')}`); } catch (error) {
-    log(`cache: ${quote(/** @type {Error} */ (error).message)}; ${remedy}`);
-    return 1;
-  }
-  if (lstatSync(folder, { throwIfNoEntry: false }) === undefined) {
-    log(`cache: absent at ${folder}; run fabraik init --home ${lock.tag} to rebuild it`);
+  const parentProblem = cacheParentProblem(dirname(folder));
+  if (parentProblem !== null) {
+    log(`cache: ${parentProblem}, then run fabraik init --home ${lock.tag}`);
     return 1;
   }
   // Changed content is told before a mode that only catches accidents.
   const modeOnly = ({ cause }) => /writable$|^executable bit/.test(cause);
   const findings = verifyCache({ release, folder, platform }).sort((a, b) => Number(modeOnly(a)) - Number(modeOnly(b)));
-  for (const { path, cause } of findings) log(`cache: ${path} ${cause}; ${remedy}`);
+  if (findings.length === 1 && findings[0].path === '.' && findings[0].cause === 'missing') {
+    log(`cache: absent at ${folder}; run fabraik init --home ${lock.tag} to rebuild it`);
+    return 1;
+  }
+  for (const { path, cause } of findings) log(`cache: ${quote(path)} ${cause}; ${remedy}`);
   if (findings.length > 0) return 1;
   log(`cache: healthy; ${folder} verified, ${release.manifest.entries.length} files read-only`);
   return 0;
@@ -76,19 +89,28 @@ async function checkHome({ root, exec, log, env, platform, home }) {
 export async function runCheck({ target, from, exec, log, env = {}, platform = process.platform, home = '' }) {
   if (from !== undefined && !validReleaseTag(from)) { log('usage: --from must name a numbered release tag'); return 2; }
   let root;
+  let gitEnv;
   try {
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, the typed root goes to Git -C and sameDirectory and anchors later file reads
     root = realpathSync(resolve(target));
-    const git = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: '0' } });
+    gitEnv = { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: '0' };
+    const git = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env: gitEnv });
     if (git.status !== 0 || !sameDirectory(git.stdout.trim(), root)) throw new Error('target is not a git-worktree root');
   } catch (error) {
     log(`check unavailable: ${quote(/** @type {Error} */ (error).message)}; name the top folder of an accessible git worktree with --target DIR`);
     return 4;
   }
-  if (lstatSync(join(root, LOCK_PATH), { throwIfNoEntry: false }) !== undefined) {
+  let holdsLock;
+  try {
+    holdsLock = lstatSync(join(root, LOCK_PATH), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    // A lock path check cannot look at is no Home's; the installed check reports that folder unavailable, as it did before Homes.
+    holdsLock = false;
+  }
+  if (holdsLock) {
     if (from !== undefined) { log('usage: --from names the release of an installed workflow, and a Home names its release in its lock'); return 2; }
     if (lstatSync(join(root, MANIFEST_PATH), { throwIfNoEntry: false }) !== undefined) { log('check refused: target holds both a Home lock and an installed manifest; keep only one of them'); return 1; }
-    return checkHome({ root, exec, log, env, platform, home });
+    return checkHome({ root, exec, log, env, platform, home, gitEnv });
   }
   let local;
   let previous;

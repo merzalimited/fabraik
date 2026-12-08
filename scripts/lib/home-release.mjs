@@ -5,9 +5,11 @@
 //   renderLock(record): the lock's bytes for a record, in its fixed key order.
 //   lockProblem(lock, release): the first lock field that differs from the release, as a sentence, or null.
 //   cacheRoot(env, platform, home): the folder every release cache folder sits in, or throws naming why there is none.
+//   cacheParentProblem(root): why the folders holding the cache root cannot be used, as a sentence, or null.
 //   buildCache({ release, root, platform }): publishes the release's cache folder under `root` atomically, or reuses
 //     one already there that verifies; returns { folder, built }, `built` saying whether this run published it.
-//   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[].
+//   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[];
+//     what it cannot read is a finding, never a throw.
 //   committedLockState(root, env, lock): 'untracked' where HEAD commits no lock, else 'differs' or 'same' as its record
 //     compares with `lock`; throws where Git cannot read it.
 // Read-only only catches accidents; integrity rests on verifyCache against the attested release. Known limits:
@@ -18,7 +20,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { dirname, isAbsolute, join } from 'node:path';
 import { TextDecoder, isDeepStrictEqual } from 'node:util';
 import { quote, receiptProblem, requireReleaseRepository } from './fabraik-release.mjs';
-import { checkContained, isRecord } from './runtimes.mjs';
+import { isRecord, kindOf } from './runtimes.mjs';
 
 export const LOCK_PATH = '.agents/fabraik-lock.json';
 const LOCK_LIMIT = 4096;
@@ -112,8 +114,15 @@ function releaseFolders(release) {
   return [...folders].sort();
 }
 
+const readCause = (error) => `cannot be read (${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message})`;
+
 export function verifyCache({ release, folder, platform }) {
-  const top = lstatSync(folder, { throwIfNoEntry: false });
+  let top;
+  try {
+    top = lstatSync(folder, { throwIfNoEntry: false });
+  } catch (error) {
+    return [{ path: '.', cause: readCause(error) }];
+  }
   if (top === undefined || !top.isDirectory()) return [{ path: '.', cause: top === undefined ? 'missing' : 'not a folder' }];
   const posix = platform !== 'win32';
   const entries = new Map(release.manifest.entries.map((entry) => [entry.path, entry]));
@@ -121,32 +130,56 @@ export function verifyCache({ release, folder, platform }) {
   /** @type {{ path: string, cause: string }[]} */
   const findings = [];
   const seen = new Set();
-  const judgeFile = (path, full) => {
-    const stat = lstatSync(full);
+  // Folders whose contents could not be listed: their entries are unread, not missing.
+  const unread = [];
+  const judgeFile = (path, full, stat) => {
     if (!stat.isFile()) return findings.push({ path, cause: 'not a regular file' });
-    if (!readFileSync(full).equals(release.files.get(path))) findings.push({ path, cause: 'bytes differ from the release' });
+    try {
+      if (!readFileSync(full).equals(release.files.get(path))) findings.push({ path, cause: 'bytes differ from the release' });
+    } catch (error) {
+      findings.push({ path, cause: readCause(error) });
+    }
     if (stat.mode & 0o222) findings.push({ path, cause: 'writable' });
     if (posix && (stat.mode & 0o111) !== (entries.get(path).executable ? 0o111 : 0)) findings.push({ path, cause: 'executable bit differs' });
   };
   // `stat` is the folder's own, read without following a link.
   const walk = (path, full, stat) => {
     if (posix && stat.mode & 0o222) findings.push({ path, cause: 'folder writable' });
-    for (const name of readdirSync(full).sort()) {
+    let names;
+    try {
+      names = readdirSync(full).sort();
+    } catch (error) {
+      findings.push({ path, cause: readCause(error) });
+      unread.push(path);
+      return;
+    }
+    for (const name of names) {
       const child = path === '.' ? name : `${path}/${name}`;
       const childFull = join(full, name);
-      if (folders.has(child)) {
-        const childStat = lstatSync(childFull);
-        if (childStat.isDirectory()) walk(child, childFull, childStat);
-        else findings.push({ path: child, cause: 'not a folder' });
-      } else if (entries.has(child)) {
+      const isFolder = folders.has(child);
+      if (!isFolder && !entries.has(child)) {
+        findings.push({ path: child, cause: 'not in the release' });
+        continue;
+      }
+      let childStat;
+      try {
+        childStat = lstatSync(childFull);
+      } catch (error) {
+        findings.push({ path: child, cause: readCause(error) });
+        if (isFolder) unread.push(child);
+        else seen.add(child);
+        continue;
+      }
+      if (!isFolder) {
         seen.add(child);
-        judgeFile(child, childFull);
-      } else findings.push({ path: child, cause: 'not in the release' });
+        judgeFile(child, childFull, childStat);
+      } else if (childStat.isDirectory()) walk(child, childFull, childStat);
+      else findings.push({ path: child, cause: 'not a folder' });
     }
   };
   walk('.', folder, top);
   for (const path of entries.keys()) {
-    if (!seen.has(path)) findings.push({ path, cause: 'missing' });
+    if (!seen.has(path) && !unread.some((under) => under === '.' || path.startsWith(`${under}/`))) findings.push({ path, cause: 'missing' });
   }
   return findings;
 }
@@ -174,11 +207,27 @@ function discard(staging) {
 
 const describe = ({ path, cause }) => `${path} ${cause}`;
 
+// `root` is the cache root; its parent `fabraik` and `root` itself must each be absent or a real folder.
+export function cacheParentProblem(root) {
+  for (const folder of [dirname(root), root]) {
+    let stat;
+    try {
+      stat = lstatSync(folder, { throwIfNoEntry: false });
+    } catch (error) {
+      return `${quote(folder)} cannot be read (${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}); restore read access to it`;
+    }
+    if (stat === undefined) return null;
+    if (!stat.isDirectory()) return `${quote(folder)} is ${kindOf(stat)}, not a folder; replace it with a real folder, removing nothing through it`;
+  }
+  return null;
+}
+
 export function buildCache({ release, root, platform }) {
   const name = release.metadata.digest.replace(':', '-');
   const folder = join(root, name);
   // Refuses a link or a file at `fabraik` or `fabraik/releases`; the base itself is the user's own folder.
-  checkContained(dirname(dirname(root)), `${CACHE_PATH}/${name}`);
+  const parentProblem = cacheParentProblem(root);
+  if (parentProblem !== null) throw new Error(parentProblem);
   mkdirSync(root, { recursive: true });
   const staging = mkdtempSync(join(root, '.staging-'));
   try {
