@@ -1335,7 +1335,8 @@ test('init refuses a coordinator answer where a held settings file turns Herdr o
 // new behaviour: the oracle is the launcher's coordinatorRuntimesOf rule (an Antigravity coordinator is admitted beside the
 // runtimes) and the brief's sentence, written by hand.
 test('init refuses a held settings file whose Herdr coordinator runs on a runtime the file does not install, and accepts Antigravity or a file with Herdr off', (t) => {
-  const judged = (held, herdr = undefined) => {
+  /** @param {object} held @param {boolean} [herdr] */
+  const judged = (held, herdr) => {
     const fx = fixture(t);
     const bytes = `${JSON.stringify({ version: 1, seats: {}, greptile: false, docSweep: false, ...held })}\n`;
     write(fx.target, SETTINGS, bytes);
@@ -4397,18 +4398,21 @@ test('init refuses, before any board call and without throwing, a settings path 
 // early-refusal sentence (P1), exit 1, no board call and no write where the file moves before the preflight.
 test('init refuses, before any board call and write, a settings file that was removed, replaced or that appeared, between the answers read and the preflight', async (t) => {
   const creating = answersFor({ board: CREATING_BOARD });
-  for (const { what, held, move } of /** @type {{ what: string, held: string | Buffer | undefined, move: (fx: Fixture) => void }[]} */ ([
+  for (const { what, held, folder, move } of /** @type {{ what: string, held?: string | Buffer, folder?: true, move: (fx: Fixture) => void }[]} */ ([
     { what: 'removed', held: heldSettings(), move: (fx) => rmSync(join(fx.target, SETTINGS)) },
     { what: 'replaced', held: twin(0xc3), move: (fx) => write(fx.target, SETTINGS, twin(0xc2)) },
-    { what: 'appeared', held: undefined, move: (fx) => write(fx.target, SETTINGS, replacementSettings()) },
+    { what: 'appeared', move: (fx) => write(fx.target, SETTINGS, replacementSettings()) },
+    { what: 'a folder that became a file', folder: true, move: (fx) => { rmSync(join(fx.target, SETTINGS), { recursive: true }); write(fx.target, SETTINGS, replacementSettings()); } },
+    { what: 'a file that became a folder', held: heldSettings(), move: (fx) => { rmSync(join(fx.target, SETTINGS)); mkdirSync(join(fx.target, SETTINGS)); } },
   ])) {
     const fx = fixture(t);
     if (held !== undefined) write(fx.target, SETTINGS, held);
+    if (folder) mkdirSync(join(fx.target, SETTINGS), { recursive: true });
     const calls = [];
     const lines = [];
     let after;
     const readAnswers = async (...received) => {
-      assert.deepEqual(received, [held === undefined ? undefined : Buffer.from(held)], `${what}: the settings bytes the answers read is handed`);
+      assert.deepEqual(received, [folder ? null : held === undefined ? undefined : Buffer.from(held)], `${what}: the settings bytes the answers read is handed`);
       move(fx);
       after = treeDigest(fx.target);
       return creating;
@@ -4419,4 +4423,23 @@ test('init refuses, before any board call and write, a settings file that was re
     assert.deepEqual(calls, [], `${what}: no board call`);
     assert.deepEqual(treeDigest(fx.target), after, `${what}: nothing is written`);
   }
+});
+
+// existing behaviour: the oracle is the refusal judgeSettings gives for a settings path that holds no regular file, exit 1,
+// no board call and no write, and not the sentence for a file that moved while the answers were read.
+test('init refuses, before any board call and write, a folder held at the settings path throughout, with the unreadable settings refusal', async (t) => {
+  const fx = fixture(t);
+  mkdirSync(join(fx.target, SETTINGS), { recursive: true });
+  const before = treeDigest(fx.target);
+  const calls = [];
+  const lines = [];
+  const readAnswers = async (...received) => {
+    assert.deepEqual(received, [null], 'the settings bytes the answers read is handed');
+    return answersFor({ board: CREATING_BOARD });
+  };
+  const code = await runInit({ source: fx.source, target: fx.target, readAnswers, exec: (args) => { calls.push(args); throw new Error('no call is expected'); }, log: (line) => lines.push(line), env: fx.env, yes: true });
+  assert.equal(code, 1, lines.join('\n'));
+  assert.equal(lines.at(-1), `${SETTINGS}: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.`);
+  assert.deepEqual(calls, [], 'no board call');
+  assert.deepEqual(treeDigest(fx.target), before, 'nothing is written');
 });
