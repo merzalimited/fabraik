@@ -2,7 +2,11 @@
 // (Codex, Claude via --writer codex, and optional Antigravity), and validates each output.
 //
 // Exit 0: every selected seat is valid. Exit 1: a seat is invalid or a read or launch failed. Exit 2: bad
-// usage, a dirty tree, an unsafe or existing attempt path or a malformed seat/settings file, with nothing launched.
+// usage, a dirty tree, owed or invalid pre-review evidence, an unsafe or existing attempt path or a malformed
+// seat/settings file, with nothing launched.
+//
+// Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none>`'s report and refuses while
+// the evidence is owed.
 //
 // --claude-fallback runs the primary `reviewer` on Antigravity Claude (`agy`) when Claude Code is unavailable on a
 // Codex-built job. It needs --writer codex, --seats primary and fetched main settings that name both runtimes,
@@ -19,6 +23,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReceipt, worklogFileName } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
@@ -29,7 +34,7 @@ import { isNativeThreadId, resolveSqliteHome, verifyDirectNativeReview, verifyNa
 import { cardRef, LINEAR_IDENTIFIER } from './tracker.mjs';
 
 export const REVIEW_PAIR_USAGE =
-  'usage: node scripts/review-pair.mjs --issue <n|key> --attempt <name> --plan <file> --pending <text> --settled <file|none>\n' +
+  'usage: node scripts/review-pair.mjs --issue <n|key> --attempt <name> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>\n' +
   '                                   [--card <file>] [--context <file>] [--seats both|primary|supplemental] [--writer claude|codex] [--claude-fallback]';
 
 const COMPLETION_LINE = 'review delivered in full';
@@ -458,18 +463,18 @@ function parseArguments(args) {
   try {
     ({ values } = parseArgs({ args, strict: true, allowPositionals: false, options: {
       issue: { type: 'string' }, attempt: { type: 'string' }, plan: { type: 'string' }, pending: { type: 'string' },
-      settled: { type: 'string' }, context: { type: 'string' }, card: { type: 'string' }, seats: { type: 'string', default: 'both' },
+      settled: { type: 'string' }, evidence: { type: 'string' }, context: { type: 'string' }, card: { type: 'string' }, seats: { type: 'string', default: 'both' },
       writer: { type: 'string', default: 'claude' }, 'claude-fallback': { type: 'boolean', default: false },
     } }));
   } catch (error) {
     throw new UsageError(`${messageOf(error)}\n${REVIEW_PAIR_USAGE}`);
   }
-  const { issue, attempt, plan, pending, settled, context, card, seats, writer } = values;
-  const valid = issue && (card !== '' && (/^\d+$/.test(issue) || (card && LINEAR_IDENTIFIER.test(issue)))) && attempt && /^[\w][\w.-]*$/.test(attempt) && plan && pending && settled
+  const { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer } = values;
+  const valid = issue && (card !== '' && (/^\d+$/.test(issue) || (card && LINEAR_IDENTIFIER.test(issue)))) && attempt && /^[\w][\w.-]*$/.test(attempt) && plan && pending && settled && evidence
     && ['both', 'primary', 'supplemental'].includes(seats)
     && ['claude', 'codex'].includes(writer);
   if (!valid) throw new UsageError(REVIEW_PAIR_USAGE);
-  return { issue, attempt, plan, pending, settled, context, card, seats, writer, claudeFallback: values['claude-fallback'] };
+  return { issue, attempt, plan, pending, settled, evidence, context, card, seats, writer, claudeFallback: values['claude-fallback'] };
 }
 
 function readInput(file, what) {
@@ -1400,6 +1405,12 @@ export async function main(args = process.argv.slice(2), {
 
     if (git(cwd, 'status', '--porcelain') !== '') {
       throw new UsageError('the tree is dirty: commit or discard uncommitted changes before a review');
+    }
+    const preReview = spawnSync(process.execPath, [fileURLToPath(new URL('../job-evidence.mjs', import.meta.url)), '--pre-review',
+      '--evidence', options.evidence === 'none' ? 'none' : resolve(cwd, options.evidence)], { cwd, encoding: 'utf8' });
+    if (preReview.stdout) output.log(preReview.stdout.trimEnd());
+    if (preReview.error || preReview.status !== 0) {
+      throw new UsageError(preReview.error ? messageOf(preReview.error) : preReview.stderr.trimEnd() || 'pre-review evidence is owed');
     }
     const branch = git(cwd, 'branch', '--show-current');
     const physicalCwd = longRealpath(cwd);

@@ -107,7 +107,7 @@ function assertWindowsReviewPair(t, sample) {
   }
   const run = (marks) => runSample(sample, process.execPath, [
     'scripts/review-pair.mjs', '--issue', '1', '--attempt', 'a1', '--card', card,
-    '--plan', plan, '--pending', 'none', '--settled', 'none',
+    '--plan', plan, '--pending', 'none', '--settled', 'none', '--evidence', 'none',
   ], { env: { ...env, PATH: '"' + npmBin + '"' + delimiter + gitPath, PATHEXT: '.CMD;.EXE',
     CODEX_HOME: codexHome, CODEX_SQLITE_HOME: codexHome, REVIEW_MARKS: marks } });
 

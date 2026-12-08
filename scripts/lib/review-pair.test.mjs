@@ -1214,7 +1214,7 @@ test('review pair command: both seats start before either exits and a valid pair
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const outputLines = result.stdout.split('\n');
   const ready = outputLines.indexOf('pre-review: ready');
-  const firstSeat = outputLines.findIndex((line) => /^(primary|supplemental): /.test(line));
+  const firstSeat = outputLines.findIndex((line) => /^(reviewer|reviewer-supplemental): /.test(line));
   assert.ok(ready !== -1 && firstSeat !== -1 && ready < firstSeat, `pre-review: ready must precede the first seat line\n${result.stdout}`);
 
   // Ordering, not timing: both starts precede both exits.
