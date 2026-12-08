@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import fileSystem, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { panelPaths, writePanelRepositories } from './fabraik-herdr.mjs';
@@ -796,7 +796,7 @@ function herdrShipped(home) {
   return files;
 }
 
-// An immutable release carrying only the queue panel, served at the GitHub boundary.
+// An immutable release carrying only the queue panel, served at the GitHub boundary: its two attestation forms and its reads.
 function panelReleaseExec(release, { canonical = CANONICAL, panel = PANEL_FILES } = {}) {
   const files = Object.entries(panel).map(([name, data]) => [`.agents/herdr/fabraik-queue/${name}`, data]);
   const payload = { format: 1, tag: release.tag, renderer: 1, decisions: ['Install the queue panel.'], requiredSettings: [],
@@ -807,7 +807,16 @@ function panelReleaseExec(release, { canonical = CANONICAL, panel = PANEL_FILES 
     assets: [{ id: release.assetId, url: `https://api.github.com/repos/${canonical}/releases/assets/${release.assetId}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(bytes), digest: `sha256:${sha256(bytes)}` }] };
   /** @type {Record<string, string>} */
   const replies = { [`repos/${canonical}/releases/tags/${release.tag}`]: JSON.stringify(metadata), [`repos/${canonical}/releases/assets/${release.assetId}`]: bytes };
+  const repo = ['--repo', `github.com/${canonical}`];
+  const is = (/** @type {string[]} */ args, /** @type {string[]} */ form) => args.length === form.length && form.every((part, index) => part === args[index]);
   return { bytes, metadata, digest: metadata.assets[0].digest, exec: (/** @type {string[]} */ args) => {
+    if (is(args, ['release', 'verify', release.tag, ...repo, '--format', 'json'])) {
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: `pkg:github/${canonical}@${release.tag}`, digest: { sha1: 'a'.repeat(40) } }] } } });
+    }
+    if (is(args, ['release', 'verify-asset', release.tag, args[3], ...repo]) && isAbsolute(args[3]) && /[\\/]fabraik-release\.json$/.test(args[3])) {
+      if (sha256(readFileSync(args[3])) !== sha256(bytes)) throw new Error('asset digest differs from the attested digest');
+      return '';
+    }
     assert.ok(Object.hasOwn(replies, args[1]), `unexpected gh call ${args.join(' ')}`);
     return replies[args[1]];
   } };
@@ -838,6 +847,10 @@ test('ANTI-REGRESSION: automatic panel setup requires the installed release rece
     { url: assetUrl, method: 'GET', credentials: 'omit', redirect: 'manual',
       headers: { accept: 'application/octet-stream', 'x-github-api-version': '2026-03-10' } },
   ];
+  const attestationCalls = [
+    ['release', 'verify', tag, '--repo', `github.com/${canonical}`, '--format', 'json'],
+    ['release', 'verify-asset', tag, '<asset>', '--repo', `github.com/${canonical}`],
+  ];
   const mismatch = /(?:receipt|release record).*(?:differs?|mismatch|does not match)|(?:differs?|mismatch|does not match).*(?:receipt|release record)/i;
   const cases = [
     { name: 'release ID differs', onDisk: { ...receipt, id: 42 }, cause: mismatch },
@@ -855,7 +868,8 @@ test('ANTI-REGRESSION: automatic panel setup requires the installed release rece
     herdrShipped(f.home);
     writeFileSync(join(f.repository, '.agents', 'factory-manifest.json'), JSON.stringify({ canonical, entries: [], release: example.onDisk }));
     const legacyCalls = [];
-    const result = await setup(f, { exec: (args) => { legacyCalls.push(args); return legacy.exec(args); } });
+    // Only the proof's own release is attested; every other call reaches the legacy decoy, which must stay unread.
+    const result = await setup(f, { exec: (args) => { legacyCalls.push(args[1] === 'verify-asset' ? args.map((arg, at) => at === 3 ? '<asset>' : arg) : args); return args[0] === 'release' ? proof.exec(args) : legacy.exec(args); } });
     const machineRecord = existsSync(paths.record) ? JSON.parse(readFileSync(paths.record, 'utf8')) : null;
     attempts.push({ ...example, result, paths, f, machineRecord, legacyCalls, fetchCalls: fetchCalls.splice(0) });
   }
@@ -866,7 +880,7 @@ test('ANTI-REGRESSION: automatic panel setup requires the installed release rece
   attempts.map(({ name, result }) => `${name}: ${result.output}`).join('\n'));
 
   for (const { name, cause, beforeProof, result, paths, f, machineRecord, legacyCalls, fetchCalls: actual } of attempts) {
-    assert.deepEqual(legacyCalls, [], name);
+    assert.deepEqual(legacyCalls, beforeProof ? [] : attestationCalls, name);
     assert.deepEqual(actual, beforeProof ? [] : publicCalls, name);
     if (cause) {
       assert.match(result.output, cause, name);

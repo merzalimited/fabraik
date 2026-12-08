@@ -13,7 +13,7 @@ import { runCheck } from '../lib/fabraik-check.mjs';
 import { runUpdate } from '../lib/fabraik-update.mjs';
 import { STARTER_MARKER, starterPages } from '../lib/init-documents.mjs';
 import {
-  BOARD, HOSTILE_FILES, MANUAL, assertHostileLint, assertInstalledSuite, releaseReplies, runSample,
+  BOARD, HOSTILE_FILES, MANUAL, assertHostileLint, assertInstalledSuite, attestationReply, releaseReplies, runSample,
   runSampleGit, sampleSandbox, snapshot,
 } from './init-fixture.mjs';
 
@@ -148,9 +148,10 @@ export async function withSampleEnv(sample, fn) {
   }
 }
 
-// The gh boundary of the in-process updater and check: the release replies and the customer origin's lookup only.
-function releaseExec(replies) {
+// The gh boundary of the in-process updater and check: the release replies, their attestations and the customer origin's lookup only.
+function releaseExec({ gh: replies, attested }) {
   return (args) => {
+    if (args[0] === 'release') return attestationReply(args, attested);
     if (args[0] === 'api' && Object.hasOwn(replies, args[1])) return replies[args[1]];
     if (isDeepStrictEqual(args, REPO_VIEW)) return '{"id":"R_kgDOwidgets","nameWithOwner":"octocat/widgets","defaultBranchRef":{"name":"main"}}';
     throw new Error(`unexpected gh call: ${JSON.stringify(args)}`);
@@ -270,7 +271,7 @@ export async function assertReleaseUpgrade(t, kase) {
   }) : [];
   const sample = installBaseline(t, kase);
   const { target } = sample;
-  const exec = t.mock.fn(releaseExec(releases.replies.gh));
+  const exec = t.mock.fn(releaseExec(releases.replies));
   const publicFetch = t.mock.method(globalThis, 'fetch', async (input, options) => {
     const url = String(input);
     assert.equal(options?.method, 'GET', url);

@@ -1589,7 +1589,7 @@
     },
     {
       "path": "scripts/lib/gh-exec.test.mjs",
-      "sha256": "99850d5db01e63ca4239c7bbfda7ac53959f12e2b3d30cf9c76572c0d5a79965"
+      "sha256": "6de61eb186bfac9f888306749a2556f6099ca552e114864ff33c829473c10d3e"
     },
     {
       "path": "scripts/lib/handoff-check.mjs",

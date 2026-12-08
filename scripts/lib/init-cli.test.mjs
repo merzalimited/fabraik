@@ -43,19 +43,30 @@ const SENTINEL = 'SENTINEL-PERSONAL-INSTRUCTION-7f3a91c2 never belongs in a repo
 // The files each runtime owns in an install, which exist exactly where that runtime is named.
 const RUNTIME_FILES = { claude: ['CLAUDE.md', '.claude/agents/reviewer.md'], codex: ['.codex/agents/reviewer.toml'] };
 
-// Only the read of the board is answered, with the project the answers name, and the read of the release a tagged
+// Only the read of the board is answered, with the project the answers name, and the reads of the release a tagged
 // source is proven through, from the replies file FAKE_RELEASE names, keyed by the whole call line and served only
-// for that exact line, so an extra or repeated argument is refused. Anything else fails the stand-in loud, and every
-// call is logged, so a test can say how often GitHub was asked.
+// for that exact line, so an extra or repeated argument is refused. The asset file a verify-asset call names is
+// checked at run time (an absolute path ending /fabraik-release.json whose bytes hash to the digest its reply holds),
+// and logged as <asset>. Anything else fails the stand-in loud, and every call is logged, so a test can say how often
+// GitHub was asked.
 const fakeGh = installFakeGh('fabraik-init-cli-', `#!/usr/bin/env node
 const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { isAbsolute } = require('node:path');
 const args = process.argv.slice(2);
-appendFileSync(process.env.FAKE_RELEASE_CALLS, JSON.stringify({ gh: args.join(' ') }) + '\\n');
+const asset = args[0] === 'release' && args[1] === 'verify-asset' && isAbsolute(args[3] ?? '') && /[\\\\/]fabraik-release\\.json$/.test(args[3]) ? args[3] : null;
+const line = (asset === null ? args : args.map((arg, at) => at === 3 ? '<asset>' : arg)).join(' ');
+appendFileSync(process.env.FAKE_RELEASE_CALLS, JSON.stringify({ gh: line }) + '\\n');
 const replies = process.env.FAKE_RELEASE && existsSync(process.env.FAKE_RELEASE) ? JSON.parse(readFileSync(process.env.FAKE_RELEASE, 'utf8')) : {};
 if (args[0] === 'api' && args[1] === 'graphql') {
   process.stdout.write(process.env.FAKE_BOARD);
-} else if (Object.hasOwn(replies, args.join(' '))) {
-  process.stdout.write(replies[args.join(' ')]);
+} else if (asset !== null && Object.hasOwn(replies, line)) {
+  if (createHash('sha256').update(readFileSync(asset)).digest('hex') !== replies[line]) {
+    process.stderr.write('asset digest differs from the attested digest');
+    process.exitCode = 2;
+  }
+} else if (Object.hasOwn(replies, line)) {
+  process.stdout.write(replies[line]);
 } else {
   process.stderr.write('unexpected gh invocation: ' + args.join(' '));
   process.exitCode = 2;
@@ -73,7 +84,6 @@ const FAKE_BOARD = JSON.stringify({
 const releaseCallLine = (endpoint, ...headers) => ['api', `repos/${CANONICAL}/releases${endpoint.startsWith('?') ? '' : '/'}${endpoint}`, '--hostname', 'github.com', '--method', 'GET', '-H', 'X-GitHub-Api-Version: 2026-03-10', ...headers.flatMap((header) => ['-H', header])].join(' ');
 const tagCall = (tag) => releaseCallLine(`tags/${tag}`);
 const assetCall = (id) => releaseCallLine(`assets/${id}`, 'Accept: application/octet-stream');
-const ASSET_CALL = assetCall(100);
 const PUBLIC_API = 'https://api.github.com/repos/merzalimited/fabraik/releases';
 const catalogPage = (page) => `${PUBLIC_API}?per_page=100&page=${page}`;
 
@@ -91,6 +101,13 @@ function releaseFixture(manifest, files, tag, id, assetId, publishedAt = '2026-0
   return { tag, manifest, files, bytes, metadata, receipt };
 }
 
+// The two attestation calls of a release, as gh lines: the verify reply, and the verify-asset digest the asset file must hash to.
+const verifyLine = ({ manifest: { canonical }, tag }) => ['release', 'verify', tag, '--repo', `github.com/${canonical}`, '--format', 'json'].join(' ');
+const verifyAssetLine = ({ manifest: { canonical }, tag }) => ['release', 'verify-asset', tag, '<asset>', '--repo', `github.com/${canonical}`].join(' ');
+function attestReplies(release) {
+  const subject = [{ uri: `pkg:github/${release.manifest.canonical}@${release.tag}`, digest: { sha1: 'a'.repeat(40) } }];
+  return { [verifyLine(release)]: JSON.stringify({ attestation: {}, verificationResult: { statement: { subject } } }), [verifyAssetLine(release)]: hash(release.bytes) };
+}
 function legacyReplies(release) {
   return { [tagCall(release.tag)]: JSON.stringify(release.metadata), [assetCall(release.receipt.assetId)]: release.bytes };
 }
@@ -104,8 +121,11 @@ const publicGet = (url, asset = false) => ({
   fetch: { url, method: 'GET', credentials: 'omit', redirect: asset ? 'manual' : 'error',
     headers: { accept: asset ? 'application/octet-stream' : 'application/vnd.github+json', 'x-github-api-version': '2026-03-10' } },
 });
-const legacyProof = (release) => [gh(tagCall(release.tag)), gh(assetCall(release.receipt.assetId))];
-const publicProof = (release) => [publicGet(publicTag(release.tag)), publicGet(publicAsset(release.receipt.assetId), true)];
+// A release's reads in order: verify, metadata, asset and, once the digest holds, verify-asset. A refusal stops before the last.
+const legacyRefusal = (release) => [gh(verifyLine(release)), gh(tagCall(release.tag)), gh(assetCall(release.receipt.assetId))];
+const legacyProof = (release) => [...legacyRefusal(release), gh(verifyAssetLine(release))];
+const publicRefusal = (release) => [gh(verifyLine(release)), publicGet(publicTag(release.tag)), publicGet(publicAsset(release.receipt.assetId), true)];
+const publicProof = (release) => [...publicRefusal(release), gh(verifyAssetLine(release))];
 
 // Build synthetic payloads from the tagged fixture's manifest and tracked bytes. The identity of an ordinary
 // checkout comes from that same tagged manifest, including after the public distribution acquires its first tag.
@@ -155,7 +175,7 @@ function scratch(t, options = {}) {
   const init = spawnSync('git', ['init', '--quiet', target], { encoding: 'utf8', env });
   assert.equal(init.status, 0, init.stderr);
   const release = options.legacy === undefined ? sourceRelease(source, env) : undefined;
-  writeFileSync(releaseFile, JSON.stringify(options.legacy ?? (release?.manifest.canonical === CANONICAL ? legacyReplies(release) : {})));
+  writeFileSync(releaseFile, JSON.stringify(options.legacy ?? (release === undefined ? {} : { ...(release.manifest.canonical === CANONICAL ? legacyReplies(release) : {}), ...attestReplies(release) })));
   writeFileSync(publicFile, JSON.stringify(options.public ?? (release?.manifest.canonical === PUBLIC ? publicReplies(release) : {})));
 
   let runCount = 0;
@@ -384,7 +404,7 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
   const source = taggedClone();
   const release = sourceRelease(source, gitEnvironment());
   assert.ok(release, 'the tagged clone carries one release tag');
-  const replies = legacyReplies(release);
+  const replies = { ...legacyReplies(release), ...attestReplies(release) };
   const key = tagCall(release.tag);
   const metadata = JSON.parse(replies[key]);
   metadata.assets[0].digest = `sha256:${'0'.repeat(64)}`;
@@ -394,7 +414,7 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
   assert.equal(refused.status, 1, report(refused));
   assert.match(refused.stdout, /release tag v0\.0\.0-fixture\.1, and it cannot be proven to be that release \(release asset size or SHA-256 digest differs from canonical metadata\)/, report(refused));
   assert.deepEqual(treeDigest(target), before);
-  assert.deepEqual(refused.transcript, [gh(tagCall(release.tag)), gh(ASSET_CALL)]);
+  assert.deepEqual(refused.transcript, legacyRefusal(release));
 });
 
 const BAD_DIGEST = `sha256:${'0'.repeat(64)}`;
@@ -409,6 +429,7 @@ test('ANTI-REGRESSION: a public install and check use only public release proofs
   const decoy = releaseFixture({ ...release.manifest, canonical: CANONICAL }, release.files, SOURCE_TAG, 10, 100);
   const legacy = {
     ...legacyReplies(decoy),
+    ...attestReplies(release),
     [releaseCallLine('?per_page=100', '--paginate', '--slurp')]: JSON.stringify([[decoy.metadata]]),
   };
   const earlier = { id: 30, url: `${PUBLIC_API}/30`, tag_name: 'v0.0.0-fixture.0', draft: false, prerelease: true, immutable: true, published_at: '2025-12-31T00:00:00Z' };
@@ -457,7 +478,7 @@ test('ANTI-REGRESSION: a public install and check use only public release proofs
   const refused = init(corrupt);
   assert.equal(refused.status, 1, report(refused));
   assert.match(refused.stdout, DIGEST_REFUSAL);
-  assert.deepEqual(refused.transcript, publicProof(release), 'only the release proof may run before digest refusal');
+  assert.deepEqual(refused.transcript, publicRefusal(release), 'only the release proof may run before digest refusal');
   assert.deepEqual(image(corrupt), beforeInit);
 });
 
@@ -483,7 +504,7 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
   const publicBytes = 'Public canonical candidate bytes.\n';
   const next = nextRelease(PUBLIC, publicBytes, 32, 320);
   const decoy = nextRelease(CANONICAL, 'Same-tag legacy decoy bytes.\n', 20, 200);
-  const legacy = { ...legacyReplies(previous), ...legacyReplies(decoy) };
+  const legacy = { ...legacyReplies(previous), ...legacyReplies(decoy), ...attestReplies(previous), ...attestReplies(next) };
   const replies = publicReplies(next);
   const update = (sample) => sample.run('update', nextTag, '--target', baseline.target);
   const migration = scratch(t, { source: publicSource, legacy, public: replies });
@@ -491,8 +512,8 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
   const corruptedOld = { ...previous.metadata, assets: [{ ...previous.metadata.assets[0], digest: BAD_DIGEST }] };
   const corruptedNew = { ...next.metadata, assets: [{ ...next.metadata.assets[0], digest: BAD_DIGEST }] };
   const refusals = [
-    { label: 'legacy baseline', legacy: { ...legacy, [tagCall(previous.tag)]: JSON.stringify(corruptedOld) }, public: replies, calls: legacyProof(previous) },
-    { label: 'public candidate', legacy, public: { ...replies, [publicTag(nextTag)]: { body: JSON.stringify(corruptedNew) } }, calls: [...legacyProof(previous), ...publicProof(next)] },
+    { label: 'legacy baseline', legacy: { ...legacy, [tagCall(previous.tag)]: JSON.stringify(corruptedOld) }, public: replies, calls: legacyRefusal(previous) },
+    { label: 'public candidate', legacy, public: { ...replies, [publicTag(nextTag)]: { body: JSON.stringify(corruptedNew) } }, calls: [...legacyProof(previous), ...publicRefusal(next)] },
   ];
   const migrated = update(migration);
   assert.equal(migrated.status, 0, report(migrated));

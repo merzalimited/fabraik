@@ -6,7 +6,7 @@ import childProcess, { spawnSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import fs, { cpSync, readlinkSync, realpathSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, lstatSync, linkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gitEnvironment, readManifest, recordIndexModes, renderSettings, REGION_START, REGION_END } from './factory-sync.mjs';
@@ -28,6 +28,49 @@ const CANONICAL = 'zaingulel/fabraik';
 const TAG = '0.1.0-fixture.1';
 const REGION = 'Shared rules.\n';
 const HOOK = 'console.log("fixture");\n';
+
+/**
+ * Answers exactly the two attestation forms for a tag in `attested` (tag to the SHA-256 of its release bytes) and refuses every
+ * other call. It names only `readFileSync`, `createHash` and `isAbsolute`, so a child-process stand-in can embed its source.
+ * @param {string[]} args @param {Record<string, string>} attested @param {string} canonical
+ */
+function attestationReply(args, attested, canonical) {
+  const [command, form, tag] = args;
+  const repo = ['--repo', 'github.com/' + canonical];
+  const is = (expected) => args.length === expected.length && expected.every((part, index) => part === args[index]);
+  if (command === 'release' && Object.hasOwn(attested, tag)) {
+    if (form === 'verify' && is(['release', 'verify', tag, ...repo, '--format', 'json'])) {
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: 'pkg:github/' + canonical + '@' + tag, digest: { sha1: 'a'.repeat(40) } }] } } });
+    }
+    if (form === 'verify-asset' && is(['release', 'verify-asset', tag, args[3], ...repo]) && isAbsolute(args[3]) && /[\\/]fabraik-release\.json$/.test(args[3])) {
+      if (createHash('sha256').update(readFileSync(args[3])).digest('hex') !== attested[tag]) throw new Error('asset digest differs from the attested digest');
+      return '';
+    }
+  }
+  throw new Error('unexpected release attestation call: ' + args.join(' '));
+}
+// The embedded form of attestationReply for a fake gh script.
+const ATTESTATION_SOURCE = `(() => {
+  const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
+  return ${attestationReply};
+})()`;
+// The attestation answer of a fake gh script: stdout for a verified call, a refusal with exit status 2 otherwise.
+const wireAttestation = `const attest = ${ATTESTATION_SOURCE};
+const attestRelease = (args) => {
+  try { process.stdout.write(attest(args, JSON.parse(process.env.FAKE_ATTESTED), process.env.FAKE_CANONICAL || ${JSON.stringify(CANONICAL)})); } catch (error) { process.stderr.write(error.message); process.exitCode = 2; }
+};`;
+/** The recorded form of a call, its asset file replaced by <asset>. @param {string[]} args */
+const normalizedCall = (args) => args[0] === 'release' && args[1] === 'verify-asset' ? args.map((arg, index) => index === 3 ? '<asset>' : arg) : args;
+/** Each release tag a reply set serves, with the SHA-256 of the asset bytes it serves for it. @param {Record<string, string | Buffer>} replies */
+function attestedDigests(replies) {
+  const prefix = `repos/${CANONICAL}/releases/`;
+  const digests = {};
+  for (const [endpoint, reply] of Object.entries(replies)) {
+    if (!endpoint.startsWith(prefix + 'tags/')) continue;
+    try { digests[endpoint.slice(prefix.length + 5)] = hash(replies[`${prefix}assets/${JSON.parse(String(reply)).assets[0].id}`]); } catch { /* an unreadable release is refused by the read itself */ }
+  }
+  return digests;
+}
 const DEFAULT_CODEX_CONFIG_MODE = process.platform === 'win32' ? 0o100666 : 0o100644;
 
 /**
@@ -54,6 +97,7 @@ function transport(fixture) {
   const calls = [];
   const exec = (args) => {
     calls.push(args);
+    if (args[0] === 'release') return attestationReply(args, { [fixture.metadata.tag_name]: hash(fixture.bytes) }, CANONICAL);
     assert.equal(args[0], 'api');
     assert.ok(args.includes('github.com'));
     assert.ok(args.includes('GET'));
@@ -75,7 +119,7 @@ test('release input is verified before release-derived target-entry access', asy
   assert.equal(loaded.metadata.digest, valid.metadata.assets[0].digest);
   assert.deepEqual([...loaded.files.keys()], ['AGENTS.md', '.githooks/fixture']);
   assert.equal(loaded.files.get('AGENTS.md').toString(), REGION);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 4);
   // Matching entry/file paths and the original valid hash isolate the customer-ownership refusal.
   const customerConfig = releaseFixture((payload) => {
     payload.manifest.entries[1].path = '.codex/config.toml';
@@ -205,7 +249,9 @@ test('check reports all four categories with actionable evidence', async (t) => 
   assert.match(output, /near.*32768.*default combined allowance.*shorten/i);
   assert.deepEqual(snapshot(target), before);
   // Real CLI wiring consumes these same immutable fixtures through the existing process seam.
-  const fake = installFakeGh('fabraik-check-wire-', `const args = process.argv.slice(2); const replies = JSON.parse(process.env.REPLIES); if (!Object.hasOwn(replies, args[1])) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[args[1]]);`);
+  const fake = installFakeGh('fabraik-check-wire-', `const args = process.argv.slice(2); const replies = JSON.parse(process.env.REPLIES);
+${wireAttestation}
+if (args[0] === 'release') attestRelease(args); else if (!Object.hasOwn(replies, args[1])) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[args[1]]);`);
   t.after(() => fake.cleanup());
   const { canonical } = fixture.payload.manifest;
   const releases = `repos/${canonical}/releases`;
@@ -215,7 +261,7 @@ test('check reports all four categories with actionable evidence', async (t) => 
   const wireFetchCalls = fake.newCallsFile();
   writeFileSync(publicReplies, '{}');
   writeFileSync(wireFetchCalls, '');
-  const env = fake.env({ ...gitEnvironment(), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: wireFetchCalls, REPLIES: JSON.stringify(replies) });
+  const env = fake.env({ ...gitEnvironment(), FAKE_PUBLIC_RELEASE: publicReplies, FAKE_RELEASE_CALLS: wireFetchCalls, REPLIES: JSON.stringify(replies), FAKE_ATTESTED: JSON.stringify(attestedDigests(replies)) });
   const run = (...args) => spawnSync(process.execPath, [releaseFetchPreload, cli, 'check', ...args], { encoding: 'utf8', env });
   const wire = run('--target', target);
   assert.equal(wire.status, 1, wire.stdout + wire.stderr); assert.match(wire.stdout, /^lag: 2 published releases/m);
@@ -439,6 +485,7 @@ function updateReplies(previous, next) {
 }
 function fixtureExec(replies) {
   return (args) => {
+    if (args[0] === 'release') return attestationReply(args, attestedDigests(replies), CANONICAL);
     assert.equal(args[0], 'api'); assert.ok(args.includes('github.com')); assert.ok(args.includes('GET'));
     assert.ok(args.includes('X-GitHub-Api-Version: 2026-03-10'));
     assert.ok(Object.hasOwn(replies, args[1]), `unexpected gh call ${args[1]}`); return replies[args[1]];
@@ -707,16 +754,19 @@ function docsProduct(t) {
 function docsWire(t, target, tag, replies) {
   const distribution = legacyReleaseDistribution(t);
   const fake = installFakeGh('fabraik-docs-wire-', [
-    'const endpoint = process.argv[3];',
+    'const args = process.argv.slice(2);',
+    wireAttestation,
+    'const endpoint = args[0] === "release" ? "release " + args[1] : args[1];',
     'require("node:fs").appendFileSync(process.env.DOCS_CALLS, endpoint + "\\n");',
     'const replies = JSON.parse(process.env.DOCS_REPLIES);',
-    'if (!Object.hasOwn(replies, endpoint)) { process.stderr.write("unexpected call"); process.exitCode = 2; }',
+    'if (args[0] === "release") attestRelease(args);',
+    'else if (!Object.hasOwn(replies, endpoint)) { process.stderr.write("unexpected call"); process.exitCode = 2; }',
     'else process.stdout.write(replies[endpoint]);',
   ].join('\n'));
   t.after(() => fake.cleanup());
   const callsFile = fake.newCallsFile();
   const result = spawnSync(process.execPath, [join(distribution, 'scripts/fabraik.mjs'), 'docs', tag, '--target', target], {
-    encoding: 'utf8', env: fake.env({ DOCS_REPLIES: JSON.stringify(replies), DOCS_CALLS: callsFile }),
+    encoding: 'utf8', env: fake.env({ DOCS_REPLIES: JSON.stringify(replies), DOCS_CALLS: callsFile, FAKE_ATTESTED: JSON.stringify(attestedDigests(replies)) }),
   });
   assert.ifError(result.error);
   const calls = lstatSync(callsFile, { throwIfNoEntry: false }) ? readFileSync(callsFile, 'utf8').trimEnd().split('\n') : [];
@@ -753,7 +803,7 @@ test('docs extracts only the verified standalone builder into its named version 
   assert.equal(installed.status, 0, installed.output);
   assert.match(installed.stdout, /\binstalled\b/i);
   assert.match(installed.stdout, /fabraik-docs-0\.1\.0-fixture\.1/);
-  assert.deepEqual(installed.calls, ['repos/' + CANONICAL + '/releases/tags/' + TAG, 'repos/' + CANONICAL + '/releases/assets/100']);
+  assert.deepEqual(installed.calls, ['release verify', 'repos/' + CANONICAL + '/releases/tags/' + TAG, 'repos/' + CANONICAL + '/releases/assets/100', 'release verify-asset']);
   const candidate = 'fabraik-docs-0.1.0-fixture.1';
   assertDocsPackage(target, candidate, first, before);
 
@@ -768,7 +818,7 @@ test('docs extracts only the verified standalone builder into its named version 
   const noop = [];
   assert.equal(await runDocs({ target, tag: TAG, exec: (args) => { releaseCalls += 1; return exec(args); }, log: (line) => noop.push(line) }), 3, noop.join('\n'));
   assert.match(noop.join('\n'), /verified no-op/i);
-  assert.equal(releaseCalls, 2);
+  assert.equal(releaseCalls, 4);
   assert.deepEqual(docsTree(target), pinned);
 
   const next = [];
@@ -824,7 +874,7 @@ test('ANTI-REGRESSION: docs version 2 requires and verifies the exact notice inv
   const noop = await invoke(NEXT_TAG, (args) => { releaseCalls += 1; return exec(args); });
   assert.equal(noop.status, 3, noop.output);
   assert.match(noop.output, /verified no-op/i);
-  assert.equal(releaseCalls, 2);
+  assert.equal(releaseCalls, 4);
   assert.deepEqual(docsTree(target), installed);
 
   for (const [path, bytes] of Object.entries(notices)) {
@@ -1467,7 +1517,7 @@ function legacyReleaseDistribution(t) {
   return distribution;
 }
 
-function updateWire(t, distribution, replies, { cwd = distribution, env = {}, publicReplies = {} } = {}) {
+function updateWire(t, distribution, replies, { cwd = distribution, env = {}, publicReplies = {}, attested = attestedDigests(replies), canonical = CANONICAL } = {}) {
   const cli = join(distribution, 'scripts/fabraik.mjs');
   const releaseFile = join(distribution, 'release-replies.json');
   const publicFile = join(distribution, 'public-replies.json');
@@ -1478,11 +1528,13 @@ const { appendFileSync, readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_RELEASE_CALLS, JSON.stringify({ gh: args }) + '\\n');
 const replies = JSON.parse(readFileSync(process.env.FAKE_RELEASE, 'utf8'));
+${wireAttestation}
 const endpoint = args[1];
 const headers = endpoint?.includes('/assets/') ? ['-H', 'Accept: application/octet-stream']
   : endpoint?.endsWith('?per_page=100') ? ['--paginate', '--slurp'] : [];
 const expected = ['api', endpoint, '--hostname', 'github.com', '--method', 'GET', '-H', 'X-GitHub-Api-Version: 2026-03-10', ...headers];
-if (!Object.hasOwn(replies, endpoint) || JSON.stringify(args) !== JSON.stringify(expected)) {
+if (args[0] === 'release') attestRelease(args);
+else if (!Object.hasOwn(replies, endpoint) || JSON.stringify(args) !== JSON.stringify(expected)) {
   process.stderr.write('unexpected gh invocation: ' + args.join(' '));
   process.exitCode = 2;
 } else process.stdout.write(replies[endpoint]);
@@ -1493,9 +1545,9 @@ if (!Object.hasOwn(replies, endpoint) || JSON.stringify(args) !== JSON.stringify
     writeFileSync(callsFile, '');
     const result = spawnSync(process.execPath, [releaseFetchPreload, cli, ...args], {
       encoding: 'utf8', cwd,
-      env: fake.env({ ...env, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, FAKE_RELEASE_CALLS: callsFile }),
+      env: fake.env({ ...env, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, FAKE_RELEASE_CALLS: callsFile, FAKE_ATTESTED: JSON.stringify(attested), FAKE_CANONICAL: canonical }),
     });
-    const calls = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const calls = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((entry) => entry.gh ? { gh: normalizedCall(entry.gh) } : entry);
     return { ...result, calls };
   };
 }
@@ -1523,7 +1575,7 @@ test('ANTI-REGRESSION: update refuses a concurrently replaced installed receipt'
   let held;
   const status = await runUpdate({ target, tag: NEXT_TAG, exec: (args) => {
     const endpoint = args[1];
-    calls.push(endpoint);
+    calls.push(args[0] === 'release' ? `release ${endpoint}` : endpoint);
     if (endpoint === 'repos/zaingulel/fabraik/releases/assets/200') {
       const manifest = JSON.parse(readFileSync(join(target, MANIFEST_PATH), 'utf8'));
       put(MANIFEST_PATH, JSON.stringify({ ...manifest, release: replacement }));
@@ -1534,10 +1586,14 @@ test('ANTI-REGRESSION: update refuses a concurrently replaced installed receipt'
   }, log: (line) => lines.push(line) });
   assert.ok(held, 'the valid candidate request must reach the concurrent commit');
   assert.deepEqual(calls, [
+    'release verify',
     'repos/zaingulel/fabraik/releases/tags/0.1.0-fixture.1',
     'repos/zaingulel/fabraik/releases/assets/100',
+    'release verify-asset',
+    'release verify',
     'repos/zaingulel/fabraik/releases/tags/0.1.0-fixture.2',
     'repos/zaingulel/fabraik/releases/assets/200',
+    'release verify-asset',
   ]);
   assert.deepEqual(fetchCalls, []);
   assert.equal(status, 1, lines.join('\n'));
@@ -1846,7 +1902,7 @@ async function initFrom(fx, exec, answers = INIT_ANSWERS) {
   const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return exec(args); }, log: (line) => lines.push(line), env: fx.env });
   return { code, output: lines.join('\n'), calls };
 }
-const releaseCall = (args) => args[1].startsWith(`repos/${CANONICAL}/releases`);
+const releaseCall = (args) => args[0] === 'release' || args[1].startsWith(`repos/${CANONICAL}/releases`);
 
 test('a fresh install from a release tag records that release, and check and update then need no --from', async (t) => {
   const { runCheck } = await import('./fabraik-check.mjs');
@@ -1931,7 +1987,7 @@ test('a fresh install refuses a tagged copy that differs from its published rele
   await loadRelease({ tag: TAG, exec: transport(differing).exec });
   for (const [exec, cause] of /** @type {[(args: string[]) => string, RegExp][]} */ ([
     [transport(differing).exec, MANIFEST_MISMATCH_REFUSAL],
-    [() => { throw new Error('GitHub unavailable'); }, /cannot be proven to be that release \(GitHub unavailable\)/],
+    [() => { throw new Error('GitHub unavailable'); }, /cannot be proven to be that release \(release \S+ attestation could not be verified \(GitHub unavailable\)\)/],
   ])) {
     const fx = taggedSource(t, [TAG]);
     const before = snapshot(fx.target);
@@ -2958,7 +3014,7 @@ test('1108 lane-changing update archives only finished receipts without a runnin
     };
     const release = fixtureExec(replies);
     const exec = (args) => {
-      if (args[0] === 'api') return release(args);
+      if (args[0] === 'api' || args[0] === 'release') return release(args);
       if (args[0] === 'repo') {
         assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin]);
         return '{"id":"R_kgDO/fabraik-947","nameWithOwner":"example/one","defaultBranchRef":{"name":"main"}}';
@@ -3429,27 +3485,31 @@ test('ANTI-REGRESSION: explicit extraction proves the running distribution relea
   };
   const corrupt = { ...proof, [assetUrl]: { body: bytes.replace('Keep customer files.', 'Fake customer files.') } };
   const replies = updateReplies(decoy, docsRelease(NEXT_TAG, docsPackage(NEXT_TAG)));
+  const verify = { gh: ['release', 'verify', TAG, '--repo', `github.com/${canonical}`, '--format', 'json'] };
+  const verifyAsset = { gh: ['release', 'verify-asset', TAG, '<asset>', '--repo', `github.com/${canonical}`] };
   const publicCalls = [
     { fetch: { url: tagUrl, method: 'GET', credentials: 'omit', redirect: 'error',
       headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2026-03-10' } } },
     { fetch: { url: assetUrl, method: 'GET', credentials: 'omit', redirect: 'manual',
       headers: { accept: 'application/octet-stream', 'x-github-api-version': '2026-03-10' } } },
   ];
+  // The decoy's own bytes stay unattested: gh attests only the public release, and only a digest-true asset reaches verify-asset.
+  const attestation = { canonical, attested: { [TAG]: hash(bytes) } };
 
   const target = docsProduct(t);
   const untouched = docsProduct(t);
   const before = docsTree(target);
   const untouchedBefore = docsTree(untouched);
   const candidate = 'fabraik-docs-0.1.0-fixture.1';
-  const docs = updateWire(t, distribution, replies, { cwd: target, publicReplies: proof })('docs', TAG, '--target', target);
-  const docsRefused = updateWire(t, distribution, replies, { cwd: untouched, publicReplies: corrupt })('docs', TAG, '--target', untouched);
+  const docs = updateWire(t, distribution, replies, { cwd: target, publicReplies: proof, ...attestation })('docs', TAG, '--target', target);
+  const docsRefused = updateWire(t, distribution, replies, { cwd: untouched, publicReplies: corrupt, ...attestation })('docs', TAG, '--target', untouched);
   const machine = herdrMachine(t);
   const refusedMachine = herdrMachine(t);
   herdrShipped(machine.home);
   herdrShipped(refusedMachine.home);
   const shipped = herdrTree(refusedMachine.home);
   const installPanel = (m, publicReplies) => updateWire(t, distribution, replies, {
-    cwd: m.outside, publicReplies, env: { HERDR_APP_HOME: m.home, PATH: m.outside, Path: m.outside },
+    cwd: m.outside, publicReplies, env: { HERDR_APP_HOME: m.home, PATH: m.outside, Path: m.outside }, ...attestation,
   })('herdr', TAG, '--repository', m.a);
   const panel = installPanel(machine, proof);
   const panelRefused = installPanel(refusedMachine, corrupt);
@@ -3465,7 +3525,8 @@ test('ANTI-REGRESSION: explicit extraction proves the running distribution relea
   }, { statuses: [0, 0, 1, 1], document: publicDocs['build.mjs'], release: receipt },
   runs.map(({ stdout, stderr }) => stdout + stderr).join('\n'));
 
-  for (const { calls } of runs) assert.deepEqual(calls, publicCalls);
+  for (const { calls } of [docs, panel]) assert.deepEqual(calls, [verify, ...publicCalls, verifyAsset]);
+  for (const { calls } of [docsRefused, panelRefused]) assert.deepEqual(calls, [verify, ...publicCalls]);
   assertDocsPackage(target, candidate, publicDocs, before);
   assert.deepEqual(readdirSync(machine.panel).sort(), Object.keys(publicPanel).sort());
   for (const [name, data] of Object.entries(publicPanel)) assert.equal(readFileSync(join(machine.panel, name), 'utf8'), data, name);
@@ -3481,11 +3542,13 @@ test('the queue panel installs from one verified release and records it', async 
   const { runHerdr } = await import('./fabraik-herdr.mjs');
   const first = panelRelease(TAG); const replies = updateReplies(first, panelRelease(NEXT_TAG));
   const machine = herdrMachine(t); herdrShipped(machine.home);
-  const fake = installFakeGh('fabraik-herdr-wire-', `const replies = JSON.parse(process.env.REPLIES); const endpoint = process.argv[3]; if (!Object.hasOwn(replies, endpoint)) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[endpoint]);`);
+  const fake = installFakeGh('fabraik-herdr-wire-', `const replies = JSON.parse(process.env.REPLIES); const args = process.argv.slice(2); const endpoint = args[1];
+${wireAttestation}
+if (args[0] === 'release') attestRelease(args); else if (!Object.hasOwn(replies, endpoint)) { process.stderr.write('unexpected call'); process.exitCode = 2; } else process.stdout.write(replies[endpoint]);`);
   t.after(() => fake.cleanup());
   // A search path holding no herdr-app, so the CLI's install cannot reach a real Herdr window and logs the switch for the
   // owner instead.
-  const env = fake.env({ REPLIES: JSON.stringify(replies), HERDR_APP_HOME: machine.home, PATH: machine.outside }, ['Path']);
+  const env = fake.env({ REPLIES: JSON.stringify(replies), FAKE_ATTESTED: JSON.stringify(attestedDigests(replies)), HERDR_APP_HOME: machine.home, PATH: machine.outside }, ['Path']);
   const distribution = legacyReleaseDistribution(t);
   const run = (...args) => spawnSync(process.execPath, [join(distribution, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', env, cwd: machine.outside });
   const outside = snapshot(machine.outside); const shipped = herdrTree(machine.home);
@@ -5001,7 +5064,7 @@ const sheetTree = (home) => ({
     .filter((entry) => entry.isDirectory()).map((entry) => join(entry.parentPath, entry.name)).sort(),
 });
 const sheetReleaseCalls = (tag, asset) => [
-  'repos/' + CANONICAL + '/releases/tags/' + tag, 'repos/' + CANONICAL + '/releases/assets/' + asset,
+  'verify', 'repos/' + CANONICAL + '/releases/tags/' + tag,'repos/' + CANONICAL + '/releases/assets/' + asset, 'verify-asset',
 ];
 
 test('ANTI-REGRESSION: Herdr 0.1.20 installs only owned sheet outputs', async (t) => {

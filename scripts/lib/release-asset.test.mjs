@@ -187,7 +187,7 @@ function proofFixture(canonical, contents, decision, id, assetId, releaseUrl, as
     bytes, asset,
     row: { id, url: releaseUrl, tag_name: PROOF_TAG, draft: false, prerelease: false, immutable: true, published_at: publishedAt, assets: [asset] },
     expected: {
-      metadata: { tag: PROOF_TAG, id, assetId, digest }, publishedAt,
+      metadata: { tag: PROOF_TAG, id, assetId, digest }, publishedAt, commit: 'a'.repeat(40),
       manifest: { ...manifest, seatDefaults: new Map() },
       files: new Map([['fixture.txt', data]]), decisions: [decision], requiredSettings: [],
     },
@@ -236,11 +236,6 @@ async function observePublicRequests(t, responses, observe, expectedCount = resp
   } finally {
     fetch.mock.restore();
   }
-}
-
-/** @param {string[]} args */
-async function refuseLegacyAdapter(args) {
-  throw new Error('anonymous public releases must not call the legacy GitHub CLI adapter: ' + args.join(' '));
 }
 
 function redirectTo(location) {
@@ -313,7 +308,7 @@ test('ANTI-REGRESSION: release proofs are bound to the requested repository', as
   const tag = (reply) => publicRequest(PUBLIC_TAG_URL, reply);
   const asset = (reply) => publicRequest(PUBLIC_ASSET_URL, reply, ASSET_MEDIA, 'manual');
   const cdn = 'https://release-assets.githubusercontent.com/file?signature=fixture-signature';
-  const publicExec = t.mock.fn(refuseLegacyAdapter);
+  const publicExec = t.mock.fn(verifyOnly(PROOF_TAG, PUBLIC, { attestedDigest: hash(publicProof.bytes) }));
   const load = (canonical = PUBLIC) => {
     const input = { tag: PROOF_TAG, exec: publicExec, canonical };
     return loadRelease(input);
@@ -330,9 +325,11 @@ test('ANTI-REGRESSION: release proofs are bound to the requested repository', as
 
   /** @type {string[][]} */
   const legacyRequests = [];
+  const legacyVerify = verifyOnly(PROOF_TAG, LEGACY, { attestedDigest: hash(legacyProof.bytes) });
   const legacyInput = {
     tag: PROOF_TAG, canonical: LEGACY, exec: async (args) => {
-      legacyRequests.push(args);
+      legacyRequests.push(args[0] === 'release' && args[1] === 'verify-asset' ? args.map((arg, index) => index === 3 ? '<asset>' : arg) : args);
+      if (args[0] === 'release') return legacyVerify(args);
       if (args[1] === 'repos/zaingulel/fabraik/releases/tags/v2.4.0') return JSON.stringify(legacyProof.row);
       if (args[1] === 'repos/zaingulel/fabraik/releases/assets/47') return Buffer.from(legacyProof.bytes);
       throw new Error('unexpected legacy release request');
@@ -341,8 +338,10 @@ test('ANTI-REGRESSION: release proofs are bound to the requested repository', as
   const legacy = await observePublicRequests(t, [], () => loadRelease(legacyInput));
   const legacyOptions = ['--hostname', 'github.com', '--method', 'GET', '-H', 'X-GitHub-Api-Version: 2026-03-10'];
   assert.deepEqual(legacyRequests, [
+    ['release', 'verify', PROOF_TAG, '--repo', 'github.com/' + LEGACY, '--format', 'json'],
     ['api', 'repos/zaingulel/fabraik/releases/tags/v2.4.0', ...legacyOptions],
     ['api', 'repos/zaingulel/fabraik/releases/assets/47', ...legacyOptions, '-H', 'Accept: application/octet-stream'],
+    ['release', 'verify-asset', PROOF_TAG, '<asset>', '--repo', 'github.com/' + LEGACY],
   ]);
   assert.deepEqual(legacy, legacyProof.expected);
 
@@ -392,7 +391,9 @@ test('ANTI-REGRESSION: release proofs are bound to the requested repository', as
   await observeDeadline(t, (beforeExpiry, final) => refused([
     tag(beforeExpiry(Response.json(publicProof.row))), asset(beforeExpiry(redirectTo(cdn))), { url: cdn, reply: final },
   ]));
-  assert.equal(publicExec.mock.callCount(), 0);
+  // Public reads stay anonymous: gh is asked only the two attestation forms, never an api read.
+  const forms = [`release verify ${PROOF_TAG} --repo github.com/${PUBLIC} --format json`, `release verify-asset ${PROOF_TAG} <asset> --repo github.com/${PUBLIC}`];
+  assert.ok(publicExec.mock.calls.every(({ arguments: [args] }) => forms.includes(args.map((arg, index) => args[1] === 'verify-asset' && index === 3 ? '<asset>' : arg).join(' '))));
 });
 
 /**
@@ -456,6 +457,41 @@ test('refuses an asset that verify-asset rejects', async (t) => {
   ], () => assert.rejects(loadRelease({ tag: PROOF_TAG, canonical: PUBLIC, exec }), { message: refusal }));
 });
 
+test('a missing gh names the release verification step and ENOENT', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'release-asset-missing-gh-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.from(JSON.stringify({
+    format: 1, tag: 'v2.4.0', renderer: 1, decisions: ['Read the decisions.'], requiredSettings: [],
+    manifest: { canonical: 'merzalimited/fabraik', entries: [{ path: 'fixture.txt', sha256: hash('x\n') }] },
+    files: [{ path: 'fixture.txt', base64: Buffer.from('x\n').toString('base64') }],
+  }));
+  const releases = 'https://api.github.com/repos/merzalimited/fabraik/releases';
+  const row = {
+    id: 7, url: `${releases}/7`, tag_name: 'v2.4.0', draft: false, prerelease: false, immutable: true, published_at: '2026-04-05T06:07:08Z',
+    assets: [{ id: 8, url: `${releases}/assets/8`, name: 'fabraik-release.json', state: 'uploaded', size: bytes.length, digest: `sha256:${hash(bytes)}` }],
+  };
+  // The real ghExec reads BOARD_TOOLKIT_GH at call time, so a child process carries the override. Public reads stay
+  // offline: fetch serves the fixture, so only the gh verification can refuse.
+  const script = `import { loadRelease } from ${JSON.stringify(new URL('./fabraik-release.mjs', import.meta.url).href)};
+import { ghExec } from ${JSON.stringify(new URL('./gh-exec.mjs', import.meta.url).href)};
+const fixture = JSON.parse(process.env.RELEASE_FIXTURE);
+globalThis.fetch = async (url) => String(url).endsWith('/tags/v2.4.0') ? Response.json(fixture.row) : new Response(Buffer.from(fixture.bytes, 'base64'));
+try {
+  await loadRelease({ tag: 'v2.4.0', canonical: 'merzalimited/fabraik', exec: ghExec });
+  process.stdout.write('RESOLVED');
+} catch (error) {
+  process.stderr.write(error.message);
+  process.exitCode = 1;
+}`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8', timeout: 30_000,
+    env: { ...process.env, BOARD_TOOLKIT_GH: JSON.stringify([join(root, 'absent-gh')]), RELEASE_FIXTURE: JSON.stringify({ row, bytes: bytes.toString('base64') }) },
+  });
+
+  assert.equal(run.status, 1, `loadRelease must refuse without a usable gh: ${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /release v2\.4\.0 attestation could not be verified \(.*ENOENT.*install GitHub CLI and run gh auth login/s);
+});
+
 test('ANTI-REGRESSION: the public release catalog completes only on its fixed anonymous endpoint', async (t) => {
   const pageOne = (reply) => publicRequest(PUBLIC_RELEASES + '?per_page=100&page=1', reply);
   const pageTwo = (reply) => publicRequest(PUBLIC_RELEASES + '?per_page=100&page=2', reply);
@@ -465,7 +501,7 @@ test('ANTI-REGRESSION: the public release catalog completes only on its fixed an
     draft: false, prerelease: true, immutable: true, published_at: '2026-05-04T00:00:00Z' };
   const headers = { link: '<https://foreign.example/catalog?page=2>; rel="next"', 'content-type': 'application/json' };
   const firstReply = () => Response.json([first], { headers });
-  const publicExec = t.mock.fn(refuseLegacyAdapter);
+  const publicExec = t.mock.fn(verifyOnly(PROOF_TAG, PUBLIC));
   const input = { exec: publicExec, canonical: PUBLIC };
   const list = () => listReleases(input);
   const refused = (steps) => observePublicRequests(t, steps, () => assert.rejects(list()));
@@ -504,14 +540,16 @@ test('release asset: loadRelease refuses asset metadata outside the size bound',
       };
       const calls = [];
       /** @param {string[]} args */
+      const verify = verifyOnly('v1.0.0', 'zaingulel/fabraik');
       const exec = async (args) => {
-        calls.push(args[1]);
+        calls.push(args[0] === 'release' ? args.slice(0, 2).join(' ') : args[1]);
+        if (args[0] === 'release') return verify(args);
         if (args[1] === 'repos/zaingulel/fabraik/releases/tags/v1.0.0') return JSON.stringify(metadata);
         if (args[1] === 'repos/zaingulel/fabraik/releases/assets/2') return Buffer.from('{}');
         throw new Error(`unexpected gh invocation: ${args.join(' ')}`);
       };
       await assert.rejects(loadRelease({ tag: 'v1.0.0', exec }), { message: /bounded size/ });
-      assert.deepEqual(calls, ['repos/zaingulel/fabraik/releases/tags/v1.0.0']);
+      assert.deepEqual(calls, ['release verify', 'repos/zaingulel/fabraik/releases/tags/v1.0.0']);
     });
   }
 });

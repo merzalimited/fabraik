@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { arch, release, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FORMAT_PAGES } from '../lib/init-documents.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from '../lib/board-config.mjs';
@@ -177,6 +177,29 @@ export function reportChildSuiteTimings(t, label, output) {
 }
 
 /**
+ * Answers the two attestation forms of a release `attested` names (canonical, then tag, to the SHA-256 of its release bytes), and
+ * refuses every other call. The file a verify-asset call names is validated now: an absolute path ending /fabraik-release.json
+ * whose bytes hash to the attested digest. It names only `readFileSync`, `createHash` and `isAbsolute`, so a fake gh script embeds its source.
+ * @param {string[]} args @param {Record<string, Record<string, string>>} attested
+ */
+export function attestationReply(args, attested) {
+  const [command, form, tag] = args;
+  const canonical = (form === 'verify' ? args[4] : args[5])?.replace(/^github\.com\//, '');
+  const is = (expected) => args.length === expected.length && expected.every((part, index) => part === args[index]);
+  if (command === 'release' && attested[canonical] !== undefined && Object.hasOwn(attested[canonical], tag)) {
+    const repo = ['--repo', 'github.com/' + canonical];
+    if (form === 'verify' && is(['release', 'verify', tag, ...repo, '--format', 'json'])) {
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: 'pkg:github/' + canonical + '@' + tag, digest: { sha1: 'a'.repeat(40) } }] } } });
+    }
+    if (form === 'verify-asset' && is(['release', 'verify-asset', tag, args[3], ...repo]) && isAbsolute(args[3]) && /[\\/]fabraik-release\.json$/.test(args[3])) {
+      if (createHash('sha256').update(readFileSync(args[3])).digest('hex') !== attested[canonical][tag]) throw new Error('asset digest differs from the attested digest');
+      return '';
+    }
+  }
+  throw new Error('unexpected release attestation call: ' + args.join(' '));
+}
+
+/**
  * The replies that publish releases in order: release i has id 10 + i, asset 100 + i and is published on
  * 2026-01-0<i + 1>, so at most nine releases.
  * @param {{ canonical: string, tag: string, bytes: string }[]} releases
@@ -186,10 +209,13 @@ export function releaseReplies(releases) {
   const gh = {};
   /** @type {Record<string, { body: string }>} */
   const publicFetch = {};
+  /** @type {Record<string, Record<string, string>>} */
+  const attested = {};
   releases.forEach(({ canonical, tag, bytes }, at) => {
     const id = 10 + at;
     const assetId = 100 + at;
     const route = `repos/${canonical}/releases`;
+    (attested[canonical] ??= {})[tag] = createHash('sha256').update(bytes).digest('hex');
     const url = `https://api.github.com/${route}`;
     const metadata = { id, url: `${url}/${id}`, tag_name: tag, draft: false, prerelease: false, immutable: true, published_at: `2026-01-0${at + 1}T00:00:00Z`,
       assets: [{ id: assetId, url: `${url}/assets/${assetId}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(bytes), digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }] };
@@ -201,7 +227,7 @@ export function releaseReplies(releases) {
       publicFetch[`${url}/assets/${assetId}`] = { body: bytes };
     }
   });
-  return { gh, publicFetch };
+  return { gh, publicFetch, attested };
 }
 
 // Use the checkout's own identity and bytes when its HEAD names one release; otherwise both transports refuse calls.
@@ -259,9 +285,15 @@ export function sampleSandbox(t, name, { hostile, replies }) {
   writeFileSync(publicPath, JSON.stringify(replies?.publicFetch ?? {}));
   const fake = installFakeGh('fabraik-installed-gh-', `
 const [command, endpoint] = process.argv.slice(2);
+const attest = (() => {
+  const { readFileSync } = require('node:fs'); const { createHash } = require('node:crypto'); const { isAbsolute } = require('node:path');
+  return ${attestationReply};
+})();
 const release = process.env.FAKE_RELEASE ? JSON.parse(require('node:fs').readFileSync(process.env.FAKE_RELEASE, 'utf8')) : {};
 if (command === 'api' && endpoint === 'graphql') process.stdout.write(process.env.FAKE_BOARD);
-else if (command === 'api' && Object.hasOwn(release, endpoint)) process.stdout.write(release[endpoint]);
+else if (command === 'release') {
+  try { process.stdout.write(attest(process.argv.slice(2), JSON.parse(process.env.FAKE_ATTESTED))); } catch (error) { process.stderr.write(error.message); process.exitCode = 2; }
+} else if (command === 'api' && Object.hasOwn(release, endpoint)) process.stdout.write(release[endpoint]);
 else {
   process.stderr.write('unexpected gh invocation'); process.exitCode = 2;
 }
@@ -272,7 +304,7 @@ else {
   const initEnv = fake.env({
     ...env,
     FAKE_BOARD: JSON.stringify({ data: { user: { login: BOARD.owner, projectV2: { id: 'PVT_board', number: 7, closed: false, fields: { totalCount: 2, nodes: fields } } } } }),
-    ...(replies === undefined ? {} : { FAKE_RELEASE: releasePath }),
+    ...(replies === undefined ? {} : { FAKE_RELEASE: releasePath, FAKE_ATTESTED: JSON.stringify(replies.attested) }),
     FAKE_PUBLIC_RELEASE: publicPath,
     FAKE_RELEASE_CALLS: join(root, 'release-calls.ndjson'),
   }, Object.keys(process.env).filter((key) => !(key in env) && key !== 'BOARD_TOOLKIT_GH'));

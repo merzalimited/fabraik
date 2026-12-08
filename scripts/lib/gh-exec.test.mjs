@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -446,38 +445,4 @@ test("only the status ending gh's message decides a retry or the sign-in advice"
   const twoLine = failure('gh: Service unavailable\nPlease try again (HTTP 503)\n');
   const reply = retryTransient(() => { attempts += 1; if (attempts === 1) throw twoLine; return 'answered'; }, () => {});
   assert.equal(reply, 'answered');
-});
-
-test('a missing gh names the release verification step and ENOENT', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'gh-exec-missing-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const sha256 = (data) => createHash('sha256').update(data).digest('hex');
-  const bytes = Buffer.from(JSON.stringify({
-    format: 1, tag: 'v2.4.0', renderer: 1, decisions: ['Read the decisions.'], requiredSettings: [],
-    manifest: { canonical: 'merzalimited/fabraik', entries: [{ path: 'fixture.txt', sha256: sha256('x\n') }] },
-    files: [{ path: 'fixture.txt', base64: Buffer.from('x\n').toString('base64') }],
-  }));
-  const releases = 'https://api.github.com/repos/merzalimited/fabraik/releases';
-  const row = {
-    id: 7, url: `${releases}/7`, tag_name: 'v2.4.0', draft: false, prerelease: false, immutable: true, published_at: '2026-04-05T06:07:08Z',
-    assets: [{ id: 8, url: `${releases}/assets/8`, name: 'fabraik-release.json', state: 'uploaded', size: bytes.length, digest: `sha256:${sha256(bytes)}` }],
-  };
-  // Public reads stay offline: fetch serves the fixture, so only the gh verification can refuse.
-  const run = runGhExecModule(
-    `import { loadRelease } from ${JSON.stringify(new URL('./fabraik-release.mjs', import.meta.url).href)};
-import { ghExec } from ${JSON.stringify(GH_EXEC_URL)};
-const fixture = JSON.parse(process.env.RELEASE_FIXTURE);
-globalThis.fetch = async (url) => String(url).endsWith('/tags/v2.4.0') ? Response.json(fixture.row) : new Response(Buffer.from(fixture.bytes, 'base64'));
-try {
-  await loadRelease({ tag: 'v2.4.0', canonical: 'merzalimited/fabraik', exec: ghExec });
-  process.stdout.write('RESOLVED');
-} catch (error) {
-  process.stderr.write(error.message);
-  process.exitCode = 1;
-}`,
-    { BOARD_TOOLKIT_GH: JSON.stringify([join(root, 'absent-gh')]), RELEASE_FIXTURE: JSON.stringify({ row, bytes: bytes.toString('base64') }) },
-  );
-
-  assert.equal(run.status, 1, `loadRelease must refuse without a usable gh: ${run.stdout}${run.stderr}`);
-  assert.match(run.stderr, /release v2\.4\.0 attestation could not be verified \(.*ENOENT.*install GitHub CLI and run gh auth login/s);
 });

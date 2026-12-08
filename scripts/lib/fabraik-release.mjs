@@ -1,5 +1,8 @@
 // The requested GitHub repository's release metadata supplies the asset identity and digest.
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { parseManifest, MANIFEST_PATH, REGION_START, REGION_END } from './factory-sync.mjs';
 import { CUSTOMER_PATHS, CARRIED_PATHS } from './init.mjs';
@@ -17,6 +20,7 @@ const DEADLINE_MS = 60_000;
 export const MAX_BYTES = 64 * 1024 * 1024;
 const TAG = /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const COMMIT = /^[0-9a-f]{40}$/;
 export const REQUIRABLE_SETTINGS = ['runtimes', 'greptile', 'docSweep', 'planApproval'];
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const fold = (path) => path.normalize('NFC').toLowerCase();
@@ -189,9 +193,40 @@ export function parseReleaseAsset(bytes, tag, canonical = CANONICAL) {
   return parsePayload(bytes, tag, canonical);
 }
 
+// Why a gh attestation call failed: its first stderr line, else the spawn code, else the exit status, else the message.
+function attestationCause(error) {
+  const line = String(error?.stderr ?? '').split('\n').find((text) => text.trim());
+  if (line) return line.trim();
+  if (typeof error?.code === 'string') return error.code === 'ENOENT' ? 'ENOENT; install GitHub CLI and run gh auth login' : error.code;
+  if (typeof error?.status === 'number') return `gh exited with status ${error.status}${error.status === 4 ? '; run gh auth login' : ''}`;
+  const message = String(error?.message ?? error).split('\n')[0].slice(0, 200);
+  return error?.cause?.message ? `${message}: ${error.cause.message}` : message;
+}
+
+async function attest(exec, args, step) {
+  try {
+    return await exec(args);
+  } catch (error) {
+    throw new Error(`${step} attestation could not be verified (${attestationCause(error)})`, { cause: error });
+  }
+}
+
+/** The commit the release attestation names for this tag, or an error when its output is not exactly that. */
+function attestedCommit(output, tag, canonical) {
+  let result;
+  try { result = JSON.parse(output); } catch { /* reported below */ }
+  const subjects = result?.verificationResult?.statement?.subject;
+  const uri = `pkg:github/${canonical}@${tag}`;
+  const commit = Array.isArray(subjects) ? subjects.find((subject) => subject?.uri === uri)?.digest?.sha1 : undefined;
+  if (!isRecord(result) || typeof commit !== 'string' || !COMMIT.test(commit)) throw new Error('release verification output unreadable');
+  return commit;
+}
+
 export async function loadRelease({ tag, exec, canonical = CANONICAL }) {
   if (!validReleaseTag(tag)) throw new Error('invalid numbered release tag');
   requireReleaseRepository(canonical);
+  const repository = `github.com/${canonical}`;
+  const commit = attestedCommit(await attest(exec, ['release', 'verify', tag, '--repo', repository, '--format', 'json'], `release ${tag}`), tag, canonical);
   const releases = releasesUrl(canonical);
   const signal = canonical === PUBLIC_CANONICAL ? AbortSignal.timeout(DEADLINE_MS) : undefined;
   const tagPath = `tags/${encodeURIComponent(tag)}`;
@@ -212,7 +247,15 @@ export async function loadRelease({ tag, exec, canonical = CANONICAL }) {
     ? await readPublicAsset(assetUrl, asset.size, signal)
     : Buffer.from(await api(exec, `releases/${assetPath}`, ['-H', `Accept: ${ASSET_MEDIA}`]));
   if (bytes.length !== asset.size || bytes.length > MAX_BYTES || `sha256:${hash(bytes)}` !== asset.digest) throw new Error('release asset size or SHA-256 digest differs from canonical metadata');
-  return { metadata: validateReceipt({ tag, id: release.id, assetId: asset.id, digest: asset.digest }), publishedAt: release.published_at, ...parsePayload(bytes, tag, canonical) };
+  const folder = mkdtempSync(join(tmpdir(), 'fabraik-release-'));
+  try {
+    const file = join(folder, ASSET);
+    writeFileSync(file, bytes, { mode: 0o600 });
+    await attest(exec, ['release', 'verify-asset', tag, file, '--repo', repository], `release asset ${ASSET} of ${tag}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  return { metadata: validateReceipt({ tag, id: release.id, assetId: asset.id, digest: asset.digest }), publishedAt: release.published_at, commit, ...parsePayload(bytes, tag, canonical) };
 }
 
 export async function listReleases({ exec, canonical = CANONICAL }) {
