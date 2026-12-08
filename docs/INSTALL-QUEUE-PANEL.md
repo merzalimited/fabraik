@@ -29,7 +29,8 @@ tag. Omit `--repository` to keep the registered list. `herdr-check` reports whet
 repository and the coordinator is open. The install command
 writes outside any repository, under the Herdr home, `{{HERDR_HOME}}`. That is `HERDR_APP_HOME` where it is set, and
 `~/.config/herdr-app` otherwise. Explicit installation proves the release from the running distribution’s repository.
-Public reads are anonymous; private reads need signed-in `gh` with repository access. Automatic missing-panel setup
+Public downloads are anonymous, and private reads need signed-in `gh` with repository access. Both need `gh`
+installed and signed in, because the release's attestation is verified on every load. Automatic missing-panel setup
 proves the installed repository’s release and matches its complete receipt before writing.
 
 ## What it writes and replaces

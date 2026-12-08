@@ -15,6 +15,8 @@ and ask the distributor. Keep to the selected tag throughout the install.
 ## Before you start
 
 When a public release is available, you can clone it anonymously. Private releases require authorized GitHub access.
+Init, check and update also verify the release's attestation with `gh`, so they need `gh` installed and signed in even
+for a public release.
 Use GitHub on `github.com`, which the board, checks and release commands depend on.
 
 - The target is the root of a git work tree, and its default branch, `main`, already exists on the remote. The
@@ -28,16 +30,18 @@ Use GitHub on `github.com`, which the board, checks and release commands depend 
   from `PATH`. Keep system Windows PowerShell available for the
   [directory-identity fallback](INSTALL-INIT-REFERENCE.md#the-command). PowerShell 7 alone does not supply that
   executable.
-- The GitHub command line, `gh`, is signed in, with the scopes
-  [step 1](#1-prepare-your-tools-and-board) gives.
+- The GitHub command line, `gh`, is installed and signed in, with the scopes
+  [step 1](#1-prepare-your-tools-and-board) gives. Init uses it to verify the attestation of the release the copy is
+  at.
 - A GitHub Project to use as the board, owned by a personal account or by an organisation. By default it must hold two
   single-select fields. `Status` has the options Backlog, Ready, In progress, Awaiting push, In review and Done.
   `Workstream` has the options Go-to-market, Product and Platform. An existing board may instead use a supported
   generated-format `scripts/lib/board-config.mjs`, present before init starts.
   [Board configuration format](INSTALL-INIT-REFERENCE.md#board-configuration-format) gives its exact rules.
 - A copy of Fabraik to run the command from. It need not be a git repository. It must not be the target. The command
-  fetches only the board and, for a fresh install from a copy at a release tag, that published release. Reading the
-  public release needs no sign-in. Board access is separate and depends on your tracker and board permissions.
+  fetches only the board and, for a copy at a release tag, that published release. Downloading the public release needs
+  no sign-in, but verifying its attestation needs `gh` signed in. Board access is separate and depends on your tracker
+  and board permissions.
 
 The GitHub board is for teams. Each answer to the cards question needs its own tracker:
 
@@ -266,8 +270,9 @@ After the first dependency install, use `npm ci` for later installs from the com
 ## Confirm the install
 
 A fresh install from this tagged checkout records the release in `.agents/factory-manifest.json`, so check and update
-need no `--from`. Init first reads that release from the canonical repository and installs only if its manifest
-matches the checkout's. Check the install from its target root:
+need no `--from`. Init first reads that release from the canonical repository and verifies its attestation. It installs only
+if the manifest matches the checkout's and the tag names the commit the release attests. Check the install from its
+target root:
 
 ```sh title="Terminal"
 node "../fabraik-{{TAG}}/scripts/fabraik.mjs" check --target "."
@@ -284,7 +289,8 @@ Release record: none, because this copy of the workflow is not at a release tag,
 
 Supply the original tag with `--from "{{TAG}}"` for such a copy and for an older install that holds no record, as
 [the installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) explains. Init refuses, with nothing
-written, a copy at several release tags and a copy at a tag it cannot prove is that release.
+written, a copy at several release tags. It also refuses a copy at a tag it cannot prove is that release, such as one
+whose attestation `gh` cannot verify.
 
 Use the [check report and exit codes](INSTALL-CHECK.md) to tell a healthy install from findings or unavailable
 release evidence. Incomplete starter pages are findings, not installation success evidence. To update later, choose
@@ -292,7 +298,15 @@ an actual published tag under [Update to a named release](INSTALL-UPDATE.md).
 
 ### After exit 4
 
-Exit 4 means the install stopped part way; [exit codes](INSTALL-INIT-REFERENCE.md#exit-codes) lists its four causes.
+An install that fails after staging puts the target back and exits 1. The message reads:
+
+```text title="Output"
+The install was refused and the previous files were restored: <cause>.
+```
+
+Put the cause right and run again. The run starts from the state the first began in. Where init created the board,
+the same line is followed by the board line and the exit is 4. Exit 4 means a board was created, a path was kept, or
+the install is complete with a problem. [Exit codes](INSTALL-INIT-REFERENCE.md#exit-codes) lists its four causes.
 Recover by cause:
 
 - **An unconfirmed creation:** list the board owner's projects with `gh project list --owner "{{BOARD_OWNER}}"`. Where
@@ -301,13 +315,30 @@ Recover by cause:
 - **A half-made board:** finish the project by hand and run again with that project number in place of `create`. Or
   delete it with `gh project delete "{{NUMBER}}" --owner "{{BOARD_OWNER}}"`, with that project number as
   `{{NUMBER}}`, and run again.
-- **A failed write or a difference:** put the cause right and run again. A file already written is identical, so a
-  second run writes only what is missing. It makes no second board, because the board configuration is the first file
-  written. Where this run created the board, the message ends with the line that says to run again with
-  `"project": <number>` in place of `"create": true`.
-- **A link that appeared after the checks:** the write step refuses it and writes nothing through it. The message
-  reads `<path> is a symlink that appeared since the preflight, so nothing was written through it; remove the link`.
-  Remove the link and run again.
+- **A board this run created:** the message ends with the line that says to run again with `"project": <number>` in
+  place of `"create": true`. Keep that number and answer with it, so the second run makes no second board. Where the
+  message says the previous files were restored, nothing else needs repair.
+- **A path kept:** activation could not put back everything it changed. The message reads:
+
+  ```text title="Output"
+  The install was refused and not everything could be put back: <cause>. Left as they now stand: <list>. Check each, then run again.
+  ```
+
+  The activation folder `.fabraik-activation-<random>` stays at the target's root. Each item names a path and, where a
+  file was replaced, its previous file under the folder's `backup/` folder. Compare the live file with that previous
+  file. Keep any edit made after the run began, and restore a file only from a version you recognise. Do not delete the
+  folder until each item is settled. Then run again.
+- **Installed with a problem:** the files are in place and verified. The message is one of these:
+
+  ```text title="Output"
+  installed and verified, but the folder <folder> with the remaining activation files could not be removed (<cause>); check its contents and delete it
+  installed and verified, but the next steps could not be listed (<cause>)
+  ```
+
+  Delete the folder where it is named. Read the steps in [After it runs](#after-it-runs).
+- **A link or file that appeared after the checks:** activation refuses it and writes nothing through it. It puts back
+  what it had written. The cause reads `<path> is a symlink that appeared since the preflight, so nothing was written
+  through it; remove the link`. Remove the link and run again.
 - **A checkout that takes no file mode from the disk:** `core.fileMode` is false, as a Windows checkout commonly has
   it. A stopped run may have written executable shared files or the default gate. The index may not record them as
   executable, so the second run refuses them. The message prints the command that records them:
@@ -317,6 +348,22 @@ Recover by cause:
   the missing wrapper. It refuses a differing helper; preserve your changes and use a pull request to adapt the pair,
   or decline the default. Once a gate exists, init preserves it and any helper, even a missing or changed helper.
   Inspect and repair that pair through a pull request; a rerun is no behavior check.
+
+### After a killed run
+
+A run killed outright, rather than signalled, cannot put anything back. The target may hold a
+`.fabraik-activation-<random>` folder. It holds the planned files under `staged/` and the files it replaced under
+`backup/`. Some of the install may already be live. The same holds for an update. Do not delete the folder, copy files
+over the tree or reset the index wholesale. The folder is the only record of the files it replaced.
+
+1. Copy the folder somewhere safe.
+2. For the paths it lists, run `git status`, `git diff -- <paths>` and `git diff --cached -- <paths>`.
+3. Restore only a version you recognise. For `.codex/config.toml`, compare the live file with
+   `backup/.codex/config.toml` before you restore it.
+4. Delete the folder once each path is settled, then run the install or update again.
+
+While an install or update runs, do not stage the files it writes with Git. A rollback can undo such a staging, as
+[Staged activation](INSTALL-INIT-REFERENCE.md#staged-activation) says.
 
 ## Add the gate after install
 

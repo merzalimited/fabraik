@@ -66,14 +66,19 @@ from.
 
 The command then proves its own copy. Every file the manifest lists must hold the bytes the manifest records, and the
 command refuses a damaged copy before any question. It then reads the answers and checks the target by reading only.
-After those two target checks, it reports its refusals as [What it refuses](#what-it-refuses) says. For a fresh
-install, where the target holds no manifest, it then reads the release the copy is at. A copy at a release tag must
-load as that published release from the canonical repository, whatever the tracker. The release's manifest entries
-must also equal the copy's. A failed read refuses with nothing written: retry once read access to the canonical
-releases works, or install from the copy again. Init then checks or creates the board, writes, and last requires the
-installed manifest check to find nothing. Before the write, the command loads no file of the target as code and
-invokes none of its hooks. Git reads the target's own configuration as any git command does, a program that
-configuration names included.
+After those two target checks, it reports its refusals as [What it refuses](#what-it-refuses) says. A copy at a release
+tag is then proven on every run, whatever the tracker and whether the target is fresh or already installed. The copy
+must load as that published release from the canonical repository. Loading needs the GitHub command line, `gh`,
+installed and signed in. It verifies the attestation of the release and of its asset `fabraik-release.json`. The
+downloads themselves stay anonymous for a public release. The release's manifest entries must equal the copy's, and the
+commit the tag names must be the commit the release attests. Init then reads every file it installs from that commit
+with replacement objects turned off, never from the work tree. Only a fresh install, where the target holds no manifest,
+records the release. A failed proof refuses with nothing written. Sign in to `gh` and retry once read access to
+the canonical releases works, or install from a fresh copy. Init makes the reads its closing steps need before it creates a
+board or writes a file, so a failed read refuses with nothing written. It then checks or creates the board, writes as
+[What it writes](#what-it-writes) says, and last requires the installed manifest check to find nothing. Before the
+write, the command loads no file of the target as code and invokes none of its hooks. Git reads the target's own
+configuration as any git command does, a program that configuration names included.
 
 On Windows, the fallback for folder identity on a random-access memory (RAM) disk uses system Windows PowerShell to
 compare the directories. Before it asks questions, it writes compiler files into a temporary directory it owns. It
@@ -203,6 +208,39 @@ bounded Codex configuration merge and exact stock index-row retirement in their 
 
 The starter pages hold the marker `<!-- fabraik-starter:blank -->` and sentences that begin "Starter:". Where no hooks
 path is in effect, the command also sets `core.hooksPath` to `.githooks` in the repository's own git configuration.
+
+### Staged activation
+
+Init changes the target only through staged activation. It creates the folder `.fabraik-activation-<random>` at the
+target's root and writes every planned file under its `staged/` folder with the planned mode. It then checks the staged
+files. Each must hold exactly the planned bytes, and the manifest it installs must equal the planned receipt and agree
+with every file it lists. The file system must also support hard links, which activation uses to put files live and
+back. Without them init refuses before any live change with this message:
+
+`this file system does not support hard links (<code>), which activation needs to put files live and back`
+
+Init then publishes each file by hard link, in plan order. A path planned as absent is linked only where nothing stands
+there. A file it replaces is first renamed into the folder's `backup/` folder. Init confirms before that it is still
+the same regular file, with the bytes, mode and link count it read.
+
+Where the checkout takes no file mode from the disk, init then records the index modes of the files it wrote. It reads
+them back. Next it sets `core.hooksPath` to `.githooks` where none was in effect. It requires the installed manifest to
+equal the planned receipt and to pass the manifest check. Last it removes the folder.
+
+A failure at any of those steps puts the target back. So does a SIGINT, SIGTERM or SIGHUP (SIGBREAK on Windows) that
+arrives before the folder is removed. Init removes only the files it published that are still its own. It links each
+backup back, restores the index rows it recorded and unsets `core.hooksPath` where it set it.
+
+A file, index row or hooks path that changed after init wrote it is left as it stands. So is any file whose backup
+cannot be put back. The folder then stays, and the message names each path that was left and where its previous file
+is. [Exit codes](#exit-codes) says which results exit 1 and which exit 4.
+
+Two limits apply:
+
+- Do not stage the files the run writes with Git while an install or update runs. A Git command that stages one of
+  those paths just as the run records index modes looks like the run's own write. A rollback can then undo it.
+- A run killed outright, rather than signalled, cannot put anything back and leaves its folder behind.
+  [After a killed run](INSTALL-WORKFLOW.md#after-a-killed-run) says how to recover.
 
 ### Codex compaction configuration
 
@@ -357,7 +395,7 @@ project instructions it loads. [The check's manual report](INSTALL-CHECK.md) mak
 
 ## What it refuses
 
-A refusal exits 1 with nothing written; before it, init asks GitHub nothing but reads. Init prints the refusals of the
+A refusal exits 1, with nothing written or, where activation fails, with every changed file put back; before it, init asks GitHub nothing but reads. Init prints the refusals of the
 target together, except two. A target that is the copy itself stops the run alone, with its own line, before init
 checks anything else. So does a target that is not the root of a git work tree. Init judges a path the target's ignore rules hide, written or named
 by an answer, only where nothing else refused. So it can appear on the run after you put the others right.
@@ -369,7 +407,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | A file that differs from the shared file belongs at a shared path. `CLAUDE.md` is the usual one | Move or remove what is there and run again. For `CLAUDE.md`, move its content into `AGENTS.md` first: the `CLAUDE.md` this install writes loads `AGENTS.md`, and an install without Claude Code holds none |
 | A link or folder stands where a file is written or kept (`AGENTS.md`, the manifest, the settings file or a file of the table in [What it writes](#what-it-writes)), or a parent folder of such a path, a document path included, is a link or a file | Move it aside, or put a real folder there, and run again |
 | This copy is at several release tags | Install from a copy at exactly one release tag |
-| This copy is at a release tag, and init cannot prove it is that release: the release cannot be read, or its manifest names another canonical repository or differs from the one published with that release. Init also refuses where git cannot read the copy's tag | Take a fresh copy of that release and run again; for a failed read, restore access to the canonical releases |
+| This copy is at a release tag, and init cannot prove it is that release: `gh` is not installed or signed in, or an attestation fails (`release <tag> attestation could not be verified (<cause>)` or `release asset fabraik-release.json of <tag> attestation could not be verified (<cause>)`); the release cannot be read; its manifest names another canonical repository or differs from the one published with that release; or the tag names a commit other than the one the release attests (`the tag names commit <commit>, and the release attests <commit>`). Init also refuses where git cannot read the copy's tag, or a file of the tagged commit (`<path> is not in release commit <commit>, so nothing was installed`) | Install `gh` and run `gh auth login`, or take a fresh copy of that release, and run again; for a failed read, restore access to the canonical releases |
 | The manifest already differs from the one this copy installs, or cannot be read | For an existing install, use [named-release update](INSTALL-UPDATE.md). Restore an unreadable installed manifest from its committed baseline |
 | The settings file names other runtimes, a different Greptile setting, a different Herdr setting, a different cross-family review authorization, a different documentation sweep setting, or seat settings while no manifest is installed | It is the record, and init never rewrites it: change it or the answer and run again |
 | `AGENTS.md` already holds a different shared section, or a marker string where it cannot be read as the section | For a different shared section, use [named-release update](INSTALL-UPDATE.md); repair misplaced markers before retrying |
@@ -386,6 +424,8 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | With the documentation sweep on, `package.json` holds a value under `dependencies` for `htmlparser2`, `mdast-util-from-markdown`, `mdast-util-gfm` or `micromark-extension-gfm` that differs from the pin of this copy: the message reads `package.json: "<name>" is "<held>", and the sweep-scope check's four parsers are pinned at the versions it was tested with, so nothing was written. Set "<name>" to "<pin>" under "dependencies" and run again.` | Set the package to the pin the message names and run again |
 | `directDocs` is enabled, no gate exists, and `scripts/lib/docs-route.mjs` differs from the distribution helper | Keep the existing helper and decline the default, or move it aside and run again; init never overwrites it |
 | A hooks path other than `.githooks` is in effect, set in the repository, the user or the system configuration | Unset it there, or move those hooks into `.githooks`, and run again |
+| The file system does not support hard links | Install on a file system that does, and run again |
+| A file the install reads or writes changed, appeared or became a link or a hard link after init read it, a staged file or the installed manifest failed its check, an index row or `core.hooksPath` changed since it was read, the index records another mode than the plan gives, or the run was interrupted. The message reads `The install was refused and the previous files were restored: <cause>.` | Read the cause, such as `<path> changed since it was read, so it was not overwritten`, `<path> appeared since the preflight, so it was not overwritten; move it aside`, `<path> is a symlink that appeared since the preflight, so nothing was written through it; remove the link`, `<path> is hard-linked, so it was not overwritten; replace the link with an independent file` or `interrupted by <signal>`. Put it right and run again |
 | The ignore rules of the target hide a path this install writes | Take that rule out, or narrow it, and run again |
 | The ignore rules of the target hide a document an answer names, so it would stay out of every commit | Take that rule out, or narrow it, or answer with a document the repository commits, and run again |
 | An answer names a document under `.claude/` that git does not track, and the ignore rules this install adds for `.claude/` can hide it | Commit the document, or move it out of `.claude/`, and run again |
@@ -435,17 +475,27 @@ For the settings an install chooses, see [Settings chosen at install](INSTALL-UP
 |---|---|
 | 0 | Installed; something was written |
 | 3 | Already installed; `already installed: nothing written` |
-| 1 | Refused; nothing written and nothing asked of GitHub but reads. That includes a copy at several release tags and a copy at a release tag that cannot be proven to be that release |
+| 1 | Refused; nothing asked of GitHub but reads, and nothing written or every written file put back. That includes a copy at several release tags and a copy at a release tag that cannot be proven to be that release. Where init created a board, the exit is 4 instead |
 | 2 | Usage error, answers that are invalid or cannot be read, or questions cut short; nothing written |
-| 4 | Incomplete; the install stopped part way |
+| 4 | Incomplete: a board was created or may exist, activation left a path as it stands, or the install is complete with a problem |
 
 Exit 4 has four causes:
 
 - GitHub does not confirm whether init created a board.
-- Init creates a board and does not finish it.
-- A write fails part way, or meets a file that appears or changes after init reads it; init never overwrites such a
-  file.
-- The installed manifest check still finds a difference or cannot run.
+- Init creates a board and does not finish it. That includes an install refused after the board was created, whether
+  or not its files were put back. Keep the project number the output prints and answer with it.
+- Activation could not put back everything it changed. Each item of the message names a path, an index row or
+  `core.hooksPath` that was left, and the activation folder stays.
+- The install is complete and verified, but a problem remains. Either the activation folder could not be removed, or the
+  closing steps could not be listed.
+
+The messages of the last two causes read:
+
+```text title="Output"
+The install was refused and not everything could be put back: <cause>. Left as they now stand: <list>. Check each, then run again.
+installed and verified, but the folder <folder> with the remaining activation files could not be removed (<cause>); check its contents and delete it
+installed and verified, but the next steps could not be listed (<cause>)
+```
 
 Every exit 4 after init created a board prints the project number twice. The first is
 `created GitHub Project <number> under <owner>` when init makes the board. The second is its own last line:
