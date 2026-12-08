@@ -174,7 +174,7 @@ for (const { name } of SAMPLES.slice(0, 2)) {
       const settings = readFileSync(settingsPath);
       writeFileSync(settingsPath, '{invalid JSON\n');
       const corrupt = snapshot(sample.target);
-      const refused = runSample(sample, process.execPath, [CLI, 'init', '--target', sample.target, '--answers', sample.answersPath], { env: sample.initEnv });
+      const refused = runSample(sample, process.execPath, [CLI, 'init', '--target', sample.target, '--answers', sample.answersPath, '--yes'], { env: sample.initEnv });
       assert.equal(refused.status, 1, refused.diagnostic);
       assert.match(refused.stdout + refused.stderr, /factory-settings\.json: is not valid JSON/);
       assert.deepEqual(snapshot(sample.target), corrupt);

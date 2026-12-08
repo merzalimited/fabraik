@@ -5,8 +5,13 @@
 // is on and the documentation sweep is off. `settings` is what readSettingsHeader (runtimes.mjs) returns; `github` is
 // whether the repository's cards are on a GitHub Project, the one tracker the sweep files its issues on; `azure` is
 // whether they are on Azure Boards, where setup does not install the default gate; `gate` is 'written' where this run wrote the gate, 'kept' where a regular file already held it, else 'absent'.
+//
+// settingsSummary({ text, held, gemini }): the lines that show the settings an install records, before it creates a board or
+// writes a file. `text` is the settings file's text, the held file's or the one the install would write; `held` is whether
+// a settings file is already held, which the install keeps as it is; `gemini` is whether Gemini was chosen, which decides
+// whether the lines say that no Gemini review is recorded.
 
-import { SETTINGS_KEYS } from './runtimes.mjs';
+import { SETTINGS_KEYS, SETTINGS_PATH, readSettingsHeader } from './runtimes.mjs';
 
 const HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
 const GATE_PATH = 'scripts/gates/pre-push-main';
@@ -80,4 +85,31 @@ export function featureSummary({ settings, github, azure, gate }) {
   const gateLine = `- Documentation gate (no settings key): ${GATE_STATES[gate]}. ${azure ? GATE_AZURE : gate === 'kept' ? GATE_REVIEW : GATE_TURN_ON}`;
   const warning = settings.docsSite !== 'off' && !settings.docSweep ? [github ? `${WARNING}. Turn the sweep on as its line above says.` : `${WARNING}; the sweep needs cards on a GitHub Project.`] : [];
   return [HEADING, ...lines, gateLine, ...warning];
+}
+
+const on = (value) => (value ? 'on' : 'off');
+const shown = (object) => Object.entries(object).map(([key, value]) => `${key} ${value}`).join(', ');
+
+/**
+ * The heading, then one line per setting the install records, in the order of the settings file, with the disclosure after
+ * an Antigravity reviewer.
+ * @param {{ text: string, held: boolean, gemini: boolean }} input
+ * @returns {string[]}
+ */
+export function settingsSummary({ text, held, gemini }) {
+  const { settings, runtimes, crossFamilyReview, greptile, docSweep, herdr, docsSite, waitForOwner, coordinator } = readSettingsHeader(text, SETTINGS_PATH);
+  const reviewer = settings.supplementalReviewer;
+  const lines = [held ? `Settings in ${SETTINGS_PATH}, which this install keeps as it is and the answers agree with:` : `Settings this install writes to ${SETTINGS_PATH}:`,
+    `- runtimes: ${runtimes.join(' and ')}`,
+    `- crossFamilyReview: ${on(crossFamilyReview)}`];
+  if (reviewer) {
+    lines.push(`- supplementalReviewer: ${shown(reviewer)}`);
+    if (reviewer.runtime === 'antigravity') lines.push("  Each cross-family review also sends the code it reads, the diff, the plan, and the card with its comments to Google's Antigravity, for a supplemental review.");
+  } else {
+    lines.push(gemini ? "- supplementalReviewer: off. Gemini reviews only where Claude and Codex check each other's work." : '- supplementalReviewer: off');
+  }
+  lines.push(`- greptile: ${on(greptile)}`, `- docSweep: ${on(docSweep)}`, `- herdr: ${on(herdr)}`);
+  if (herdr) lines.push(`- coordinator: ${shown(settings.coordinator ?? coordinator)}`);
+  lines.push(`- docsSite: ${docsSite}`, `- waitForOwner: ${waitForOwner}`, `- planApproval: ${on(settings.planApproval === true)}`);
+  return lines;
 }

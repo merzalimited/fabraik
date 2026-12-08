@@ -2854,7 +2854,7 @@ function taggedSource(t, tags, release = initRelease()) {
 async function initFrom(fx, exec, answers = INIT_ANSWERS) {
   const { runInit } = await import('./init.mjs');
   const lines = []; const calls = [];
-  const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return exec(args); }, log: (line) => lines.push(line), env: fx.env });
+  const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers: async () => answers, exec: (args) => { calls.push(args); return exec(args); }, log: (line) => lines.push(line), env: fx.env });
   return { code, output: lines.join('\n'), calls };
 }
 const releaseCall = (args) => args[0] === 'release' || args[1].startsWith(`repos/${CANONICAL}/releases`);

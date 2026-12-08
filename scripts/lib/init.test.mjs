@@ -1562,7 +1562,7 @@ async function command(fx, answers, replies) {
     return typeof reply === 'function' ? reply(args) : reply;
   };
   const lines = [];
-  const code = await runInit({ source: fx.source, target: fx.target, readAnswers: async () => answers, exec, log: (line) => lines.push(line), env: fx.env });
+  const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers: async () => answers, exec, log: (line) => lines.push(line), env: fx.env });
   return { code, lines, calls };
 }
 
@@ -1576,6 +1576,7 @@ test('init refuses a target settings file holding the retired workflowGuides key
   const run = async (fx) => {
     const lines = [];
     const code = await runInit({
+      yes: true,
       source: fx.source, target: fx.target, env: fx.env,
       readAnswers: async () => parseAnswers(JSON.stringify(baseAnswers), 'answers.json'),
       exec: (args) => { throw new Error('unexpected exec call: ' + args.join(' ')); },
@@ -1954,6 +1955,7 @@ test('init accepts only a distinct repository root across native path spellings'
     let boardCalls = 0;
     const lines = [];
     const code = await runInit({
+      yes: true,
       source, target, env: fx.env,
       readAnswers: async () => {
         asked += 1;
@@ -2061,6 +2063,7 @@ test('init refuses Windows directory identity failures before questions or write
   const lines = [];
   try {
     code = await runInit({
+      yes: true,
       source, target: fx.target, env: fx.env,
       readAnswers: async () => { asked += 1; return answersFor(); },
       exec: () => { boardCalls += 1; throw new Error('unexpected board call'); },
@@ -2162,6 +2165,7 @@ test('init bounds the Windows identity process and rejects unavailable results',
       const lines = [];
       try {
         code = await runInit({
+          yes: true,
           source: fx.source, target: fx.target, env,
           readAnswers: async () => {
             asked += 1;
@@ -2424,6 +2428,7 @@ test('a second run whose receipt folder became a link to the same bytes after re
   const lines = [];
   let after;
   const code = await runInit({
+    yes: true,
     source: fx.source, target: fx.target, readAnswers: async () => answers, env: fx.env,
     exec: () => projectReply(BOARD.project),
     log: (line) => {
@@ -2616,6 +2621,7 @@ test('a reporting failure after commit says installed and verified', async (t) =
   let run;
   try {
     run = await runInit({
+      yes: true,
       source: fx.source, target: fx.target, readAnswers: async () => answers, env: fx.env,
       exec: () => projectReply(BOARD.project),
       log: (line) => { lines.push(line); installed ||= line.startsWith('installed:'); },
@@ -2634,6 +2640,8 @@ test('a reporting failure after commit says installed and verified', async (t) =
 
 test('init creates a board only where the answers say so, and never where the target already names one', async (t) => {
   const NUMBER = 12;
+  // The settings shown and the confirmation come before any board call, so the lines this test reads leave them out.
+  const withoutSettings = (lines) => [...lines.slice(0, lines.findIndex((line) => line === SETTINGS_HEADING || line === HELD_SETTINGS_HEADING)), ...lines.slice(lines.indexOf('Confirmed by --yes.') + 1)];
 
   const fresh = fixture(t);
   const first = await command(fresh, CREATING, creationReplies(NUMBER));
@@ -2644,7 +2652,7 @@ test('init creates a board only where the answers say so, and never where the ta
   const installed = treeDigest(fresh.target);
   const files = Object.keys(installed).filter((path) => !path.startsWith('.git/') && !path.endsWith('/'));
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
-  assert.deepEqual(first.lines.slice(0, 7), [measured, `created GitHub Project ${NUMBER} under ${BOARD.owner}`, disclosure, 'Local documentation gate: installed.', 'GitHub bypass readiness: unverified.', 'Release record: none, because this copy of the workflow is not at a release tag, so check and update need --from TAG.', `installed: ${files.length} files written`]);
+  assert.deepEqual(withoutSettings(first.lines).slice(0, 7), [measured, `created GitHub Project ${NUMBER} under ${BOARD.owner}`, disclosure, 'Local documentation gate: installed.', 'GitHub bypass readiness: unverified.', 'Release record: none, because this copy of the workflow is not at a release tag, so check and update need --from TAG.', `installed: ${files.length} files written`]);
   assert.equal(read(fresh.target, BOARD_CONFIG), starterBoardConfig({ ...BOARD, project: NUMBER }));
 
   // The board configuration the first run wrote names the project, so the same answers only have it verified.
@@ -2653,7 +2661,7 @@ test('init creates a board only where the answers say so, and never where the ta
   assert.deepEqual(creations(second.calls), []);
   assert.equal(second.calls.length, 1);
   assert.match(second.calls[0][3], readOf(NUMBER));
-  assert.deepEqual(second.lines, [measured, disclosure, 'Local documentation gate: existing gate preserved; behavior is unverified.', 'GitHub bypass readiness: unverified.', 'already installed: nothing written']);
+  assert.deepEqual(withoutSettings(second.lines), [measured, disclosure, 'Local documentation gate: existing gate preserved; behavior is unverified.', 'GitHub bypass readiness: unverified.', 'already installed: nothing written']);
   assert.deepEqual(treeDigest(fresh.target), installed);
 
   const named = fixture(t);
@@ -3164,7 +3172,7 @@ test('init reads the answers only after its source is proven: a copy that differ
       calls.push(args);
       throw new Error(`unexpected exec call: ${args.join(' ')}`);
     };
-    const code = await runInit({ source: fx.source, target: fx.target, readAnswers, exec, log: (line) => lines.push(line), env: fx.env });
+    const code = await runInit({ yes: true, source: fx.source, target: fx.target, readAnswers, exec, log: (line) => lines.push(line), env: fx.env });
     return { code, lines, calls };
   };
 
@@ -3503,7 +3511,7 @@ test('Azure installation writes exact mappings and preserves an existing configu
   });
   const calls = [];
   const lines = [];
-  const code = await runInit({ source: fresh.source, target: fresh.target, env: fresh.env,
+  const code = await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
     readAnswers: async () => validateAnswers(raw, 'Azure answers'),
     exec: (args) => { calls.push(args); throw new Error('init must not call a provider'); }, log: (line) => lines.push(line) });
   assert.equal(code, 0, lines.join('\n'));
@@ -3564,7 +3572,7 @@ test('Jira installed workflows complete synthetic filing claiming and closeout',
   }
   const initCalls = [];
   const initLines = [];
-  const code = await runInit({ source: fresh.source, target: fresh.target, env: fresh.env,
+  const code = await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
     readAnswers: async () => validateAnswers(raw, 'Jira answers'),
     exec: (args) => { initCalls.push(args); throw new Error('init must not call a provider'); }, log: (line) => initLines.push(line) });
   assert.equal(code, 0, initLines.join('\n'));
@@ -3789,7 +3797,7 @@ test('Azure installed workflows complete synthetic filing claiming and closeout'
     t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
   }
   const initLines = [];
-  assert.equal(await runInit({ source: fresh.source, target: fresh.target, env: fresh.env,
+  assert.equal(await runInit({ yes: true, source: fresh.source, target: fresh.target, env: fresh.env,
     readAnswers: async () => validateAnswers(raw, 'Azure answers'),
     exec: () => assert.fail('init must not contact a provider'), log: (line) => initLines.push(line) }), 0, initLines.join('\n'));
   assert.ok(initLines.includes(`- Documentation gate (no settings key): not installed. Azure Boards setup does not install the default gate.`), initLines.join('\n'));

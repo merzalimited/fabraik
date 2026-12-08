@@ -21,6 +21,8 @@
 //
 // askAtTerminal({ input, output }): asks those questions on the two streams with a readline interface, and rejects with
 // an ordinary error, never a declined one, when the input ends before every answer is given.
+// confirmAtTerminal({ input, output }): an `ask(question)` that puts each question to the terminal the same way, which
+// runInit uses to ask for the confirmation of the settings.
 
 import { createInterface } from 'node:readline/promises';
 import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettingsHeader, refusal, RUNTIMES } from './runtimes.mjs';
@@ -175,7 +177,7 @@ export function parseAnswers(text, label, detected) {
 
 export const DIRECT_DOCS_DISCLOSURE = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
 
-const YES_NO = new Map([['yes', true], ['no', false]]);
+export const YES_NO = new Map([['yes', true], ['no', false]]);
 const CROSS_FAMILY_BODY = 'With both runtimes, a review the workflow\'s tiers call cross-family goes to the other model family: the code it reads, the diff, the plan and the card with its comments are sent to that runtime\'s provider, so your Claude Code and your Codex subscriptions each receive them. Yes records your standing authorization for those reviews as "crossFamilyReview": true in .agents/factory-settings.json; no records nothing, and each job then asks before its first such review. It is not push authorisation or any other approval, and it answers no permission prompt that Claude Code, Codex or the operating system shows.';
 const GEMINI_CROSS_NOTE = ' You chose Gemini too, so each such review also sends them to Google\'s Antigravity for a supplemental review.';
 const GEMINI_LINE = 'Gemini reviews only where Claude and Codex check each other\'s work, so this install records no Gemini review; Gemini stays available to run the Herdr coordinator.';
@@ -192,7 +194,7 @@ const OWNER_KINDS = new Map([['personal', 'user'], ['organisation', 'organizatio
 const TOOLS = [...RUNTIMES, 'gemini'];
 
 // A reply outside the choices is asked again with its cause in front; an empty reply takes the fallback where there is one.
-async function askChoice(ask, question, choices, fallback) {
+export async function askChoice(ask, question, choices, fallback) {
   let prefix = '';
   for (;;) {
     const reply = (await ask(`${prefix}${question}`)).trim();
@@ -335,14 +337,20 @@ export async function askAnswers(ask, detected = NOTHING_DETECTED) {
 
 const ENDED = 'The questions ended before every answer was given, so nothing was installed.';
 
-// The questions asked at a terminal. A readline question never settles once the input has ended, so the interface's
-// own close is raced against the answers and ends the run with an ordinary error.
-export async function askAtTerminal({ input, output }) {
+// Runs `use` with a readline interface on the two streams. A readline question never settles once the input has ended,
+// so the interface's own close is raced against it and ends the run with an ordinary error.
+async function withTerminal({ input, output }, use) {
   const terminal = createInterface({ input, output });
   const closed = new Promise((_, reject) => terminal.once('close', () => reject(new Error(ENDED))));
   try {
-    return await Promise.race([askAnswers((question) => terminal.question(`${question} `)), closed]);
+    return await Promise.race([use((question) => terminal.question(`${question} `)), closed]);
   } finally {
     terminal.close();
   }
 }
+
+// The questions asked at a terminal.
+export const askAtTerminal = (streams) => withTerminal(streams, askAnswers);
+
+// A question `ask` that puts one question to the terminal each time it is called, for the confirmation of the settings.
+export const confirmAtTerminal = (streams) => (question) => withTerminal(streams, (ask) => ask(question));

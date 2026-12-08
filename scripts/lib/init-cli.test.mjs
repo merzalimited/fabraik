@@ -328,7 +328,7 @@ test('fabraik init with only claude and then only codex, from a seeded home, exi
     const { target, home, run, answersFile, release } = scratch(t);
     const homeBefore = treeDigest(home);
 
-    const installed = run('init', '--target', target, '--answers', answersFile('answers.json', { ...bothAnswers, runtimes: [runtime], docSweep: false }));
+    const installed = run('init', '--target', target, '--answers', answersFile('answers.json', { ...bothAnswers, runtimes: [runtime], docSweep: false }), '--yes');
     assert.equal(installed.status, 0, `${runtime}: ${report(installed)}`);
     assertInstalledFor(target, [runtime]);
     assertFreshCalls(installed, release);
@@ -365,7 +365,7 @@ test('fabraik init exits 2 and writes nothing for an unknown argument, an answer
 test('init reports the direct docs boundary without claiming GitHub readiness', (t) => {
   const fx = scratch(t);
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
-  const run = (name, changes) => fx.run('init', '--target', fx.target, '--answers', fx.answersFile(name, { ...ANSWERS, ...changes }));
+  const run = (name, changes) => fx.run('init', '--target', fx.target, '--answers', fx.answersFile(name, { ...ANSWERS, ...changes }), '--yes');
   const installed = run('default.json', {});
   assert.equal(installed.status, 0, report(installed));
   assert.ok(installed.stdout.includes(disclosure), report(installed));
@@ -396,7 +396,7 @@ test('init reports the direct docs boundary without claiming GitHub readiness', 
 
 test('fabraik init from a copy at a release tag proves that release through the stand-in, exits 0, passes the installed manifest check and records that release', (t) => {
   const { target, run, answersFile, release } = scratch(t, { source: taggedClone() });
-  const first = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  const first = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(first.status, 0, report(first));
   assert.match(first.stdout, /^installed: \d+ files written$/m);
   assertInstalledFor(target, ['claude', 'codex']);
@@ -418,7 +418,7 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
   metadata.assets[0].digest = `sha256:${'0'.repeat(64)}`;
   const { target, run, answersFile } = scratch(t, { source, legacy: { ...replies, [key]: JSON.stringify(metadata) }, public: {} });
   const before = treeDigest(target);
-  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(refused.status, 1, report(refused));
   assert.match(refused.stdout, /release tag v0\.0\.0-fixture\.1, and it cannot be proven to be that release \(release asset size or SHA-256 digest differs from canonical metadata\)/, report(refused));
   assert.deepEqual(treeDigest(target), before);
@@ -428,7 +428,7 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
 test('a tagged rerun on an installed target is refused when its release attestation fails', (t) => {
   const { base, target, run, answersFile } = scratch(t, { source: taggedClone() });
   const answers = answersFile('answers.json', ANSWERS);
-  const first = run('init', '--target', target, '--answers', answers);
+  const first = run('init', '--target', target, '--answers', answers, '--yes');
   assert.equal(first.status, 0, report(first));
   const repliesFile = join(base, 'release-replies.json');
   const replies = JSON.parse(readFileSync(repliesFile, 'utf8'));
@@ -436,7 +436,7 @@ test('a tagged rerun on an installed target is refused when its release attestat
   assert.notDeepEqual(failing, replies, 'the stand-in held a release verify reply to drop');
   writeFileSync(repliesFile, JSON.stringify(failing));
   const before = treeDigest(target);
-  const rerun = run('init', '--target', target, '--answers', answers);
+  const rerun = run('init', '--target', target, '--answers', answers, '--yes');
   assert.equal(rerun.status, 1, report(rerun));
   assert.match(rerun.stdout, /cannot be proven to be that release/, report(rerun));
   assert.deepEqual(treeDigest(target), before);
@@ -472,7 +472,7 @@ function inProcessInstall(t) {
       return verifiesAsset ? '' : replies[line];
     };
     const lines = [];
-    const code = await runInit({ source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => { lines.push(text); onLog(); }, env: fx.env });
+    const code = await runInit({ yes: true, source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => { lines.push(text); onLog(); }, env: fx.env });
     return { code, output: `exit ${code}\n${lines.join('\n')}` };
   };
   return { fx, source, git, trueBlob, changed, run };
@@ -582,7 +582,7 @@ test('ANTI-REGRESSION: a public install and check use only public release proofs
     [catalogPage(2)]: { body: JSON.stringify([release.metadata]) },
   };
   const fx = scratch(t, { source, legacy, public: replies });
-  const init = (sample) => sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', { ...ANSWERS, docSweep: false }));
+  const init = (sample) => sample.run('init', '--target', sample.target, '--answers', sample.answersFile('answers.json', { ...ANSWERS, docSweep: false }), '--yes');
   const installed = init(fx);
   assert.equal(installed.status, 0, report(installed));
   assertFreshCalls(installed, release);
@@ -631,7 +631,7 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
   const previous = sourceRelease(legacySource, gitEnvironment());
   assert.ok(previous);
   const baseline = scratch(t, { source: legacySource });
-  const installed = baseline.run('init', '--target', baseline.target, '--answers', baseline.answersFile('answers.json', ANSWERS));
+  const installed = baseline.run('init', '--target', baseline.target, '--answers', baseline.answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(installed.status, 0, report(installed));
   assertFreshCalls(installed, previous);
   assert.deepEqual(baseline.receipt(), previous.receipt);
@@ -680,7 +680,7 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
 
   // Reuse one committed legacy target for the refusal attempts, including under a routing mutation.
   const held = scratch(t, { source: legacySource });
-  const heldInit = held.run('init', '--target', held.target, '--answers', held.answersFile('answers.json', ANSWERS));
+  const heldInit = held.run('init', '--target', held.target, '--answers', held.answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(heldInit.status, 0, report(heldInit));
   assertFreshCalls(heldInit, previous);
   held.commit();

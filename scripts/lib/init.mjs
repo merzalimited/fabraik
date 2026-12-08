@@ -40,9 +40,11 @@
 // `restored` says whether the target was put back as it stood; where it is false, the message names what was left.
 // modeAdvice(paths): the one refusal for executable files whose mode a checkout that takes no mode from the disk has
 // not recorded yet.
-// runInit({ source, target, readAnswers, exec, log, env }): the exit code, and the one place the order of work is
+// runInit({ source, target, readAnswers, exec, log, env, yes, ask }): the exit code, and the one place the order of work is
 // written: the target and the copy are judged, `readAnswers` is awaited for the validated answers, the preflight runs,
-// for a copy at a release tag that release is proven, the board is verified or created (other trackers have no
+// for a copy at a release tag that release is proven, the settings the install records are logged and confirmed (`yes`
+// is the confirmation of a run with no terminal, `ask(question)` puts the question to a terminal, and a run with neither
+// is refused with nothing written; a no exits 1 and an `ask` that rejects exits 2), the board is verified or created (other trackers have no
 // GitHub Project), and only then is anything written: the reads the next steps need are made first, so a failed one
 // writes nothing. A copy at one release tag must load as that published release
 // with the same manifest entries, on a rerun as on a fresh install, and the commit its tag names must be the one the release
@@ -76,7 +78,7 @@ import {
 import { createBoard, verifyBoard } from './init-board.mjs';
 import { loadRelease, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS } from './board-config.mjs';
-import { DIRECT_DOCS_DISCLOSURE } from './init-answers.mjs';
+import { askChoice, DIRECT_DOCS_DISCLOSURE, YES_NO } from './init-answers.mjs';
 import { sameWindowsDirectory } from './init-paths.mjs';
 import { insertSharedRegion, manualTailProblem } from './init-manual.mjs';
 import { MANUAL_LIMIT, profileShapeProblem } from './repository-shape.mjs';
@@ -84,7 +86,7 @@ import {
   ATTRIBUTES_LINE, BROWSER_RULES, CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, STARTER_WORKFLOW, boardConfigParts, mergeCodexCompaction, mergeIgnore,
   mergePackage, starterBoardConfig, starterBrowserRule, starterDirectDocsGate, starterIgnore, starterPackage, starterSettings,
 } from './init-project-files.mjs';
-import { featureSummary } from './init-features.mjs';
+import { featureSummary, settingsSummary } from './init-features.mjs';
 import { SETTINGS_PATH, checkContained, isRecord, kindOf, leftOutCause, readSettingsFile, readSettingsHeader, treeSettings } from './runtimes.mjs';
 import { parseSettings } from './seat-settings.mjs';
 
@@ -926,7 +928,12 @@ async function provenRelease({ tag, commit, manifest, exec }) {
   }
 }
 
-export async function runInit({ source, target, readAnswers, exec, log, env: handed = process.env }) {
+const CONFIRM_QUESTION = 'Write these settings and install the workflow? (yes/no)';
+const SETTINGS_DECLINED = 'Nothing was written to the repository and no board was created. Run again and answer the questions as you want them recorded.';
+const NO_CONFIRMATION = 'No terminal is attached to confirm these settings, and --yes was not given, so nothing was written to the repository and no board was created. Read the settings above, then run again with --yes to accept them.';
+
+/** @param {{ source: string, target: string, readAnswers: () => Promise<any>, exec: any, log: (line: string) => unknown, env?: NodeJS.ProcessEnv, yes?: boolean, ask?: (question: string) => Promise<string> }} input any because the answers are the validated object and exec the GitHub call, both of which the callers and tests stand in for */
+export async function runInit({ source, target, readAnswers, exec, log, env: handed = process.env, yes = false, ask }) {
   const env = withoutRepositoryVariables(handed);
   let atRoot;
   let atSource;
@@ -1028,6 +1035,27 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
   } catch (error) {
     log(/** @type {Error} */ (error).message);
     return 1;
+  }
+
+  // The settings are shown, and confirmed, before any board is created or any file is written.
+  settingsSummary({ text: state.settingsText ?? starterSettings(answers), held: state.settingsText !== undefined, gemini: answers.gemini }).forEach((line) => log(line));
+  if (yes) {
+    log('Confirmed by --yes.');
+  } else if (ask === undefined) {
+    log(NO_CONFIRMATION);
+    return 1;
+  } else {
+    let confirmed;
+    try {
+      confirmed = await askChoice(ask, CONFIRM_QUESTION, YES_NO);
+    } catch (error) {
+      log(/** @type {Error} */ (error).message);
+      return 2;
+    }
+    if (!confirmed) {
+      log(SETTINGS_DECLINED);
+      return 1;
+    }
   }
 
   const { owner, ownerType, repository } = answers.board;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // fabraik.mjs - install from this distribution, check/update an installed named release, install the Herdr queue
 // panel or standalone docs builder from a named release, or set up and check this machine's Herdr panel entry and coordinator.
-//   init [--target <dir>] [--answers <file>]
+//   init [--target <dir>] [--answers <file>] [--yes]
 //   check [--target <dir>] [--from <tag>]
 //   update <tag> [--target <dir>] [--from <tag>] [--answers <file>]
 //   docs <tag> [--target <dir>]
@@ -36,27 +36,27 @@ import { runCheck } from './lib/fabraik-check.mjs';
 import { runDocs } from './lib/fabraik-docs.mjs';
 import { runMove } from './lib/fabraik-move.mjs';
 import { runHerdr } from './lib/fabraik-herdr.mjs';
-import { askAtTerminal, parseAnswers, validateBoard } from './lib/init-answers.mjs';
+import { askAtTerminal, confirmAtTerminal, parseAnswers, validateBoard } from './lib/init-answers.mjs';
 import { checkContained, isRecord, kindOf, refusal } from './lib/runtimes.mjs';
 import { MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './lib/fabraik-release.mjs';
 
 const distribution = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | docs <tag> [--target <dir>] | move-cards --answers <file> [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
+const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | docs <tag> [--target <dir>] | move-cards --answers <file> [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
 
 function report(line) {
   if (line.startsWith('usage:')) console.error(line);
   else console.log(line);
 }
 
-/** @typedef {{ command: string, tag?: string, target?: string, answers?: string, from?: string, repository?: string[], login?: string }} Arguments */
+/** @typedef {{ command: string, tag?: string, target?: string, answers?: string, from?: string, repository?: string[], login?: string, yes?: boolean }} Arguments */
 
 /** @param {string[]} argv @returns {Arguments | undefined} */
 function readArguments(argv) {
   try {
     /** @type {import('node:util').ParseArgsOptionsConfig} */
-    const options = { target: { type: 'string' }, answers: { type: 'string' }, from: { type: 'string' }, repository: { type: 'string', multiple: true }, login: { type: 'string' } };
+    const options = { target: { type: 'string' }, answers: { type: 'string' }, from: { type: 'string' }, repository: { type: 'string', multiple: true }, login: { type: 'string' }, yes: { type: 'boolean' } };
     const { values: parsed, positionals, tokens = [] } = parseArgs({ args: argv, options, allowPositionals: true, tokens: true });
     const values = /** @type {Omit<Arguments, 'command' | 'tag'>} */ (parsed);
     const [command, tag] = positionals;
@@ -66,6 +66,7 @@ function readArguments(argv) {
     if (['docs', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) && (values.from !== undefined || values.answers !== undefined)) return undefined;
     if (command === 'herdr-login' ? values.target === undefined || !isGitHubLogin(values.login) : values.login !== undefined) return undefined;
     if (command === 'init' && values.from !== undefined) return undefined;
+    if (command !== 'init' && values.yes !== undefined) return undefined;
     if (command === 'check' && values.answers !== undefined) return undefined;
     if (command === 'move-cards' && (values.answers === undefined || values.from !== undefined)) return undefined;
     return { ...values, command, tag };
@@ -189,5 +190,7 @@ if (!options || (options.command === 'init' && options.answers === undefined && 
     exec: ghExec,
     log: console.log,
     env: process.env,
+    yes: options.yes === true,
+    ask: process.stdin.isTTY ? confirmAtTerminal({ input: process.stdin, output: process.stdout }) : undefined,
   });
 }
