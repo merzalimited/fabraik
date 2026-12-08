@@ -22,6 +22,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { parseReceipt, worklogFileName } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { recordJobEvent } from './job-history.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
 import { isNativeThreadId, resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview } from './review-pair-native.mjs';
@@ -1511,6 +1512,10 @@ export async function main(args = process.argv.slice(2), {
       return { ...entry, peerDir, ...prompt, owedExit: undefined, directContext, execContext };
     });
     if (supplementalFallback) output.log(supplementalFallback);
+    // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing.
+    if (running.some((entry) => !entry.owedExit)) {
+      recordJobEvent('review', { root: cwd, ...(/^[1-9]\d*$/.test(options.issue) && { issue: Number(options.issue) }) });
+    }
     // Every selected seat starts before any is awaited, and no relay is read until all have exited.
     const exits = await Promise.all(running.map((entry) => entry.owedExit ?? (entry.directContext
       ? launchDirect(entry, entry.directContext, options.attempt, { 'card.md': card, 'plan.md': planText, 'settled.md': settledText })

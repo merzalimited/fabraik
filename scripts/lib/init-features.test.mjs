@@ -17,6 +17,7 @@ const SWEEP_CLAUSE = '. Turn the documentation sweep on too, so it keeps the doc
 const DOCS_SITE_HOW = 'set `"docsSite": "local"`, or `"online"` to build it on each push to `main` as the build output `docs-site`, run a release update with that change uncommitted. Then write the site profile, and for `online` publish that output with a workflow of your own, as the distribution\'s `docs/INSTALL-DOCS-SITE.md` says';
 const SWEEP_HOW = 'set `"docSweep": true`, run a release update with that change uncommitted, then follow "The sweep turned on" in the distribution\'s `docs/INSTALL-UPDATE.md`';
 const PLAN_HOW = 'add `"planApproval": true` in a commit of its own that reaches `main`';
+const JOB_HISTORY_HOW = 'add `"jobHistory": true` in a commit of its own that reaches `main`';
 const GREPTILE_HOW = 'connect the repository in the Greptile dashboard, then set `"greptile": true` and run a release update with that change uncommitted';
 const HERDR_HOW = 'set `"herdr": true`, run a release update with that change uncommitted, then follow the `herdr-setup` skill on each machine';
 const CROSS_HOW = 'where both runtimes run, as they do when `runtimes` is left out, add `"crossFamilyReview": true` in a commit of its own that reaches `main`; that records your standing authorization for every review the tiers call cross-family to send the code it reads, the diff, the plan and the card with its comments to the other runtime\'s provider';
@@ -66,9 +67,10 @@ test('the closing summary gives each feature\'s state as the settings file reads
     `- Docs site (\`docsSite\`): off. Turn on: ${DOCS_SITE_HOW}${SWEEP_CLAUSE}.`,
     `- Cross-family review (\`crossFamilyReview\`): off. Turn on: ${CROSS_HOW}.`,
     `- Merging on evidence (\`waitForOwner\`): off (always). Turn on: ${WAIT_HOW}.`,
+    `- Job history (\`jobHistory\`): off. Turn on: ${JOB_HISTORY_HOW}.`,
     `${GATE_OFF}${GATE_HOW}`,
   ]);
-  const everythingOn = withKeys({ runtimes: ['claude', 'codex'], planApproval: true, greptile: true, herdr: true, docSweep: true, docsSite: 'online', crossFamilyReview: true, waitForOwner: 'when-needed' });
+  const everythingOn = withKeys({ runtimes: ['claude', 'codex'], planApproval: true, greptile: true, herdr: true, docSweep: true, docsSite: 'online', crossFamilyReview: true, waitForOwner: 'when-needed', jobHistory: true });
   assert.deepEqual(summaryOf(everythingOn), [
     HEADING,
     `- Plan approval (\`planApproval\`): on. Turn on: ${PLAN_HOW}.`,
@@ -78,22 +80,23 @@ test('the closing summary gives each feature\'s state as the settings file reads
     `- Docs site (\`docsSite\`): on (online). Turn on: ${DOCS_SITE_HOW}${SWEEP_CLAUSE}.`,
     `- Cross-family review (\`crossFamilyReview\`): on. Turn on: ${CROSS_HOW}.`,
     `- Merging on evidence (\`waitForOwner\`): on (when-needed). Turn on: ${WAIT_HOW}.`,
+    `- Job history (\`jobHistory\`): on. Turn on: ${JOB_HISTORY_HOW}.`,
     `${GATE_OFF}${GATE_HOW}`,
   ]);
   assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: true, greptile: false, herdr: false, docSweep: false }))), {
-    planApproval: 'on', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)',
+    planApproval: 'on', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)', jobHistory: 'off',
   });
   assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: false, greptile: true, herdr: false, docSweep: false }))), {
-    planApproval: 'off', greptile: 'on', herdr: 'off', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)',
+    planApproval: 'off', greptile: 'on', herdr: 'off', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)', jobHistory: 'off',
   });
   assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: false, greptile: false, herdr: true, docSweep: false }))), {
-    planApproval: 'off', greptile: 'off', herdr: 'on', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)',
+    planApproval: 'off', greptile: 'off', herdr: 'on', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)', jobHistory: 'off',
   });
   assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: false, greptile: false, herdr: false, docSweep: true }))), {
-    planApproval: 'off', greptile: 'off', herdr: 'off', docSweep: 'on', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)',
+    planApproval: 'off', greptile: 'off', herdr: 'off', docSweep: 'on', docsSite: 'off', crossFamilyReview: 'off', waitForOwner: 'off (always)', jobHistory: 'off',
   });
   assert.deepEqual(stateByKey(summaryOf(withKeys({ planApproval: false, greptile: false, herdr: false, docSweep: false, crossFamilyReview: true }))), {
-    planApproval: 'off', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'on', waitForOwner: 'off (always)',
+    planApproval: 'off', greptile: 'off', herdr: 'off', docSweep: 'off', docsSite: 'off', crossFamilyReview: 'on', waitForOwner: 'off (always)', jobHistory: 'off',
   });
 });
 

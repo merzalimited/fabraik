@@ -51,6 +51,7 @@ captures a decision or measurement.
 | [INSTALL-DOCS-SITE.md](INSTALL-DOCS-SITE.md) | instruction | Open the docs site on your computer, or publish it on a host you choose, with Cloudflare Pages as a worked example. |
 | [INSTALL-INIT-REFERENCE.md](INSTALL-INIT-REFERENCE.md) | instruction | The `init` command: what it installs and writes, its questions, refusals and exit codes. |
 | [INSTALL-SETTINGS-REFERENCE.md](INSTALL-SETTINGS-REFERENCE.md) | instruction | Every key of `.agents/factory-settings.json` with its accepted values, default and purpose, and when finished work waits for the owner. |
+| [JOB-HISTORY.md](JOB-HISTORY.md) | instruction | The opt-in content-free per-job history: the v1 JSONL record and its golden fixture, where the files live, how to delete them, when each event is recorded, the failure line and the coverage limits. |
 | [INSTALL-RELEASE-REFERENCE.md](INSTALL-RELEASE-REFERENCE.md) | instruction | The release format that `check` and `update` accept, and what a release number and its records mean. |
 | [INSTALL-EVIDENCE.md](INSTALL-EVIDENCE.md) | explanation | What Fabraik's own tests show about `init` on each platform, and what an install does not prove. |
 | [INSTALL-DOC-ROUTE.md](INSTALL-DOC-ROUTE.md) | explanation | How a documentation-only change reaches `main` by a direct push, and its permission limits. |

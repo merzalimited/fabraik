@@ -235,7 +235,7 @@ judgement read it on fetched `main`, as
 [resume](../resume/references/merge-on-evidence.md) says. A consumer's settings file may hold `"crossFamilyReview": true` where both runtimes run, which the settings check then admits, any
 other value and a file naming one runtime still refused: no update, check or hook acts on the value, so it changes no
 byte an update writes, no seat and no runtime; `fabraik init` writes it only on a yes to its cross-family disclosure,
-and a session reads it on `main` as the owner's standing authorization for the reviews the tiers call cross-family. It may also hold `claudeReviewFallback`, `{ "runtime": "antigravity", "model": <ID> }` with an Antigravity Claude ID the settings check lists, read on fetched `main` only: no update byte, seat or runtime changes.
+and a session reads it on `main` as the owner's standing authorization for the reviews the tiers call cross-family. It may also hold `claudeReviewFallback`, `{ "runtime": "antigravity", "model": <ID> }` with an Antigravity Claude ID the settings check lists, read on fetched `main` only: no update byte, seat or runtime changes. It may hold `jobHistory`, `true` or `false`, which the settings check admits: it turns on content-free per-job history records kept outside the checkout, and changes no byte an update writes, no seat and no runtime.
 
 **What a repository needs.** The supported profiles are Claude Code alone, Codex alone, or both with cross-family
 review. It needs a private repository whose default branch is `main`, a workflow that reports the `test` check,

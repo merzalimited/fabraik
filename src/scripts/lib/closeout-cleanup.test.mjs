@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import * as boardConfig from './board-config.mjs';
 import { runCommand } from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
+import { parseJobHistory } from './job-history.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { main } from '../closeout-cleanup.mjs';
@@ -1840,7 +1841,103 @@ test('a refused worktree removal keeps the branch', { skip: SKIP_POSIX }, async 
   assert.ok(!s.calls.some(([name, verb]) => name === 'git' && verb === 'branch'));
 });
 
-test('a refused branch delete is reported and never forced', { skip: SKIP_POSIX }, async (t) => {
+// Job history is on where the main checkout's settings file says so, and the state root is a folder of the scenario. The
+// caller's session variables are dropped, so no line carries a runtime or a session.
+function jobHistory(s) {
+  mkdirSync(join(s.mainDir, '.agents'));
+  writeFileSync(join(s.mainDir, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"jobHistory":true}\n');
+  const state = join(s.root, 'history-state');
+  mkdirSync(state);
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...process.env, XDG_STATE_HOME: state };
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.CODEX_THREAD_ID;
+  const file = (issue) => join(state, 'fabraik', 'job-history', 'github.com', 'example', 'workflow', `${issue}.jsonl`);
+  // The one closeout record of a card, without its clock. The repository is read from the origin the cleanup observed.
+  const closeout = (issue) => {
+    assert.ok(existsSync(file(issue)), `no history file at ${file(issue)}`);
+    const { records, problems } = parseJobHistory(readFileSync(file(issue), 'utf8'));
+    assert.deepEqual(problems, []);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    const { at, repository, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+    assert.equal(at.source, 'observed');
+    assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.deepEqual(repository, { value: 'example/workflow', source: 'observed' });
+    return fields;
+  };
+  return { env, state, closeout };
+}
+const closeoutRecord = (issue) => ({ schema: 1, event: { value: 'closeout', source: 'observed' }, issue: { value: issue, source: 'declared' } });
+
+test('a completed single-card cleanup records closeout', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  derivedProof(s);
+  const h = jobHistory(s);
+  const result = await s.cleanup(['23'], { env: h.env });
+  assert.equal(result.exitCode, 0, JSON.stringify(result));
+  assert.equal(existsSync(s.worktree), false, JSON.stringify(result));
+  assert.equal(s.state.branch, false, JSON.stringify(result));
+  assert.deepEqual(h.closeout(23), closeoutRecord(23));
+});
+
+test('a retained cleanup records nothing', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  s.state.removeRefusal = `fatal: '${s.worktree}' contains modified or untracked files, use --force to delete it\n`;
+  const h = jobHistory(s);
+  await s.cleanup(['23'], { env: h.env });
+  assert.equal(existsSync(s.worktree), true);
+  assert.equal(s.state.branch, true);
+  assert.deepEqual(readdirSync(h.state), []);
+});
+
+test('a cleanup that removes the worktree but retains the branch records nothing', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  s.state.prs = [listedPr()];
+  s.state.branchRefusal = "error: the branch 'job/23' is not fully merged.\nhint: If you are sure you want to delete it, run 'git branch -D job/23'\n";
+  const h = jobHistory(s);
+  const result = await s.cleanup(['23'], { env: h.env });
+  assert.equal(result.exitCode, 4, JSON.stringify(result));
+  assert.equal(existsSync(s.worktree), false);
+  assert.equal(s.state.branch, true);
+  assert.deepEqual(readdirSync(h.state), []);
+});
+
+test('a branch-only cleanup records nothing', { skip: SKIP_POSIX }, async (t) => { // existing behaviour
+  const s = emptyScenario(t);
+  derivedProof(s);
+  const own = '7'.repeat(40);
+  s.state.jobs = { 24: { tip: own, prs: [] } };
+  s.state.commits = { [own]: { inMain: reply(0) } };
+  const h = jobHistory(s);
+  const result = await s.cleanup(['--sweep'], { env: h.env });
+  const report = JSON.stringify(result);
+  assert.equal(result.exitCode, 0, report);
+  assert.equal(s.state.jobs[24].tip, null, report);
+  assert.deepEqual(readdirSync(h.state), []);
+});
+
+test('a sweep records closeout for each removed card',{ skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  derivedProof(s);
+  const own = '7'.repeat(40);
+  const second = join(s.root, 'wt24');
+  mkdirSync(second);
+  s.state.records.push({ path: second, branch: 'refs/heads/job/24', head: own });
+  s.state.jobs = { 24: { tip: own, prs: [] } };
+  s.state.commits = { [own]: { inMain: reply(0) } };
+  const h = jobHistory(s);
+  const result = await s.cleanup(['--sweep'], { env: h.env });
+  const report = JSON.stringify(result);
+  assert.equal(result.exitCode, 0, report);
+  assert.equal(existsSync(s.worktree), false, report);
+  assert.equal(existsSync(second), false, report);
+  assert.equal(s.state.branch, false, report);
+  assert.equal(s.state.jobs[24].tip, null, report);
+  assert.deepEqual(h.closeout(23), closeoutRecord(23));
+  assert.deepEqual(h.closeout(24), closeoutRecord(24));
+});
+
+test('a refused branch delete is reported and never forced',{ skip: SKIP_POSIX }, async (t) => {
   // A merged pull request's branch is the one deleted with `branch -d`; a refusal that is not git's not-merged advice
   // stops it there.
   const s = scenario(t);

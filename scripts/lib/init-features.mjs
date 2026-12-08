@@ -57,6 +57,11 @@ const FEATURES = /** @type {Record<string, { name: string, state: (settings: Set
     state: ({ waitForOwner }) => (waitForOwner === 'always' ? 'off (always)' : `on (${waitForOwner})`),
     how: () => 'add `"waitForOwner": "when-needed"`, or `"on-screen"` to hold work on screen, in a commit of its own that reaches `main`, as the `resume` skill\'s merge-on-evidence reference says. Either value also lets a pre-approved run take `Ready` cards; jobs a Herdr coordinator starts ignore it',
   },
+  jobHistory: {
+    name: 'Job history',
+    state: ({ settings }) => (settings.jobHistory === true ? 'on' : 'off'),
+    how: () => 'add `"jobHistory": true` in a commit of its own that reaches `main`',
+  },
 });
 
 /**

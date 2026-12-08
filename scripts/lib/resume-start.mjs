@@ -19,6 +19,7 @@ import { homeConfigPreflight, homeGitLine, homeGitPath, jobSeams, sweepJobs } fr
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { ghStart } from './gh-exec.mjs';
 import { localHomeProject } from './home-project.mjs';
+import { recordJobEvent } from './job-history.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { trackerOf } from './tracker.mjs';
 
@@ -287,6 +288,7 @@ async function runRepoStartup({ issue, runtime, commit }, output, { cwd = proces
     step = 'worktree hooks configuration';
     checkRepoWorktreeHooks(jobGit, target);
     output.log(`job startup ready: ${target}`);
+    recordJobEvent('start', { root: target, issue }, { env, output: (line) => output.error(line) });
     output.log(`commit: ${commit}`);
     return RESUME_START_EXIT.ordinary;
   } catch (error) {
@@ -411,6 +413,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
 
     const { rows, gaps } = await readSkippedBuilds(npm.cli, target, platform);
     output.log(`home startup ready: ${target}`);
+    recordJobEvent('start', { root: target, issue }, { env, output: (line) => output.error(line) });
     output.log(`commit: ${commit}`);
     if (rows.length || !gaps.length) output.log(`Skipped build steps: ${rows.length}`);
     for (const row of rows) output.log(row);

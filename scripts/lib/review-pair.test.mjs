@@ -16,6 +16,7 @@ import {
   launcherSettings, launchArgs, parseReviewVerdict, seatSettings, validateAntigravityResult, validateClaudeResult, validateRelay,
 } from './review-pair.mjs';
 import * as nativeReview from './review-pair-native.mjs';
+import { parseJobHistory } from './job-history.mjs';
 import { longRealpath } from './factory-sync.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../review-pair.mjs', import.meta.url));
@@ -441,7 +442,7 @@ function runCommand(fixture, args, extra = {}, preload) {
     cwd: fixture.repo,
     encoding: 'utf8',
     env: cleanEnv({ PATH: `${fixture.bin}${delimiter}${process.env.PATH}`, FAKE_MARKS: fixture.marks,
-      CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...extra }),
+      CODEX_HOME: fixture.codexHome, CODEX_SQLITE_HOME: fixture.codexHome, FAKE_CODEX_HOME: fixture.codexHome, ...fixture.env, ...extra }),
   });
 }
 
@@ -461,6 +462,24 @@ function assertNamedFallback(stdout, seats) {
 const pairArgs = (fixture, ...more) => ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan,
   '--pending', 'the full suite and security-reviewer', '--settled', 'none', ...more];
 const marked = (fixture, name) => existsSync(join(fixture.marks, name));
+
+// A fixture with a GitHub origin whose committed settings turn job history on; its branch is no job branch, so the card
+// is the run's `--issue`. The state root is a folder of the fixture and the caller's session variables are dropped, so nothing is written under the
+// real home and no line carries a runtime or a session.
+function historyFixture(name) {
+  const fixture = makeFixture(name);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, encoding: 'utf8', env: cleanEnv() }).trim();
+  git('remote', 'add', 'origin', 'https://github.com/example-owner/example-repo.git');
+  mkdirSync(join(fixture.repo, '.agents'));
+  writeFileSync(join(fixture.repo, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"jobHistory":true}\n');
+  git('add', '.agents/factory-settings.json');
+  git('commit', '-q', '-m', 'history on');
+  const state = join(scratch, name, 'state');
+  mkdirSync(state);
+  const file = join(state, 'fabraik', 'job-history', 'github.com', 'example-owner', 'example-repo', '1190.jsonl');
+  return { ...fixture, state, file, env: { XDG_STATE_HOME: state, CLAUDE_CODE_SESSION_ID: undefined, CODEX_THREAD_ID: undefined } };
+}
 const calls = (fixture, seat) => JSON.parse(readFileSync(join(fixture.marks, `${seat}.call.json`), 'utf8'));
 const savedOutcome = (fixture, seat) => JSON.parse(readFileSync(join(fixture.out, seat, 'outcome.json'), 'utf8'));
 
@@ -947,7 +966,7 @@ test('review pair: a primary verdict whose finding lacks a charter field is inva
 });
 
 test('review pair command: refuses unknown arguments, a dirty tree and an existing attempt folder before any launch', () => {
-  const fixture = makeFixture('refusals');
+  const fixture = historyFixture('refusals');
   const refused = (result, pattern) => {
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, pattern);
@@ -974,6 +993,79 @@ test('review pair command: refuses unknown arguments, a dirty tree and an existi
   assert.equal(result.status, 2);
   assert.match(result.stderr, /reviewer-supplemental\.toml/);
   assert.ok(!existsSync(join(broken.marks, 'log.txt')));
+  assert.deepEqual(readdirSync(fixture.state), [], 'a refused run recorded no history');
+});
+
+test('review pair records review once at its first seat launch', () => {
+  const fixture = historyFixture('records-review');
+  const first = runCommand(fixture, pairArgs(fixture));
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  for (const seat of ['primary', 'supplemental']) assert.ok(marked(fixture, `${seat}.started`), `${seat} did not launch`);
+  assert.ok(existsSync(fixture.file), `no history file at ${fixture.file}`);
+  const read = () => parseJobHistory(readFileSync(fixture.file, 'utf8'));
+  const { records, problems } = read();
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1, JSON.stringify(records));
+  const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+  assert.equal(at.source, 'observed');
+  assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.equal(fields.event.value, 'review');
+  assert.deepEqual(fields.phase, { value: 'review', source: 'observed' });
+  assert.equal(fields.repository.value, 'example-owner/example-repo');
+  assert.deepEqual(fields.issue, { value: 1190, source: 'declared' });
+  assert.deepEqual(Object.keys(fields).filter((key) => ['pr', 'parent', 'runtime', 'session'].includes(key)), []);
+
+  const second = runCommand(fixture, pairArgs(fixture).map((arg) => (arg === 'a1' ? 'a2' : arg)));
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(read().records, records, 'a later review attempt adds no second review record');
+});
+
+// existing behaviour: a card key that is no card number is never passed to the history as the issue. On a job branch the
+// review is recorded with that branch's issue; on any other branch it names no issue, so nothing is recorded and
+// nothing is reported.
+test('review pair records review without an issue when the issue is not a card number', () => {
+  const nativeArgs = (fixture) => {
+    const card = join(fixture.repo, '.claude', 'worklog', 'native-card.md');
+    writeFileSync(card, '# ABC-12: Native card\n\nBody\n');
+    return pairArgs(fixture, '--card', card).map((arg) => (arg === '1190' ? 'ABC-12' : arg));
+  };
+  const elsewhere = historyFixture('review-native-key-main');
+  const unrecorded = runCommand(elsewhere, nativeArgs(elsewhere));
+  assert.equal(unrecorded.status, 0, unrecorded.stdout + unrecorded.stderr);
+  assert.ok(marked(elsewhere, 'primary.started'), 'the seat did not launch');
+  assert.doesNotMatch(unrecorded.stderr, /job history/, 'a card key that is no number must not fail the record');
+  assert.deepEqual(readdirSync(elsewhere.state), [], 'a review off every job branch recorded a file');
+
+  const job = historyFixture('review-native-key-job');
+  execFileSync('git', ['checkout', '-q', '-b', 'job/77'], { cwd: job.repo, env: cleanEnv() });
+  const recorded = runCommand(job, nativeArgs(job));
+  assert.equal(recorded.status, 0, recorded.stdout + recorded.stderr);
+  assert.doesNotMatch(recorded.stderr, /job history/);
+  const file = join(dirname(job.file), '77.jsonl');
+  assert.ok(existsSync(file), `no history file at ${file}`);
+  const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1, JSON.stringify(records));
+  const [record] = /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+  assert.equal(record.event.value, 'review');
+  assert.deepEqual(record.issue, { value: 77, source: 'observed' });
+});
+
+// existing behaviour: the job's review begins with its first seat launch, so a run whose every seat is owed records nothing.
+test('review pair whose every seat is owed records no review', {
+  skip: process.platform !== 'linux' && 'the pinned Herdr route is Linux-only',
+}, () => {
+  const fixture = historyFixture('review-all-owed');
+  writeFileSync(join(fixture.repo, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"jobHistory":true,"herdr":true}\n');
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-am', 'herdr on'],
+    { cwd: fixture.repo, env: cleanEnv() });
+  const owed = runCommand(fixture, pairArgs(fixture), { HC_TERMINAL_ID: 't1', CODEX_THREAD_ID: '019f1d1f-06f4-7000-8000-000000000999' });
+  assert.equal(owed.status, 1, owed.stdout + owed.stderr);
+  assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
+  for (const dir of ['primary', 'supplemental']) {
+    assert.equal(savedOutcome(fixture, dir).transport, 'herdr-direct', `${dir} was not left owed`);
+  }
+  assert.deepEqual(readdirSync(fixture.state), [], 'a run whose every seat is owed recorded a review');
 });
 
 test('review pair command: refuses a missing plan, an unreadable settled or context file and a non-numeric issue before any launch', () => {

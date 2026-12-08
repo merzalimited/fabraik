@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ContainedReadError, containedEntry, readAppRunConnection, readContainedEntry } from './checkout-context.mjs';
 import { heldCoordinatorIdentity } from './owner-menu.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
-import { coordinatorRuntimesOf, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
+import { CODEX_ROOT_THREAD, coordinatorRuntimesOf, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { CODEX_HERDR_UNAVAILABLE } from './unsafe-git.mjs';
 
 /** @type {(options: { sessionCwd, payload, env?, operatingRoot }) => ReturnType<typeof readAppRunConnection>} */
@@ -19,7 +19,6 @@ export function readCodexAppRun({ sessionCwd, payload, env, operatingRoot }) {
 }
 
 export const CODEX_HERDR_BIND = 'node scripts/coordinator.mjs bind-job';
-const ROOT_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UTC_SECOND = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
 /** @param {NodeJS.Signals} [killSignal] */
@@ -157,7 +156,7 @@ function nativeRootThread(payload) {
   const thread = payload?.session_id;
   if (typeof payload?.tool_use_id !== 'string' || !payload.tool_use_id.trim() ||
       Object.hasOwn(payload, 'agent_id') || Object.hasOwn(payload, 'agent_type') ||
-      typeof thread !== 'string' || !ROOT_THREAD.test(thread)) {
+      typeof thread !== 'string' || !CODEX_ROOT_THREAD.test(thread)) {
     throw new Error('unverified native root callback');
   }
   return thread;

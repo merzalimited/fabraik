@@ -71,6 +71,9 @@ export const TOOLKIT_LIB = [
   'check-agents.mjs',
   'closeout-cleanup.mjs',
   'job-cards.mjs',
+  // The claim's history record, and the checkout reads it makes.
+  'job-history.mjs',
+  'checkout-context.mjs',
   'run-folder.mjs',
   // The closeout sweep's background process step loads merge-watch.mjs when it runs, and so its imports.
   'merge-watch.mjs',

@@ -27,6 +27,7 @@ import { parseArgs } from 'node:util';
 import { herdrCommand, readRecord } from './board-claim.mjs';
 import { gitEnvironment, githubRepositoryOf, isGithubRepository } from './factory-sync.mjs';
 import { coordinatedHomeProjects, homeRepositories, localHomeProject } from './home-project.mjs';
+import { recordJobEvent } from './job-history.mjs';
 import { JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJobWorktrees } from './job-cards.mjs';
 import { hasPublishedReceipt, readable, readFetchedSettings } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
@@ -106,6 +107,8 @@ export function jobSeams(dependencies = {}) {
     run: dependencies.run ?? runCommand,
     platform: dependencies.platform ?? process.platform,
     cwd: dependencies.cwd ?? process.cwd(),
+    // The environment the job history recorder reads; undefined leaves it the process environment.
+    env: dependencies.env,
     home: dependencies.home ?? homedir(),
     codexHome: dependencies.codexHome ?? process.env.CODEX_HOME ?? '',
     tomlParserPath:
@@ -597,6 +600,11 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
         if (reason) report.retained('branch', job, reason);
         else report.removed('branch', job);
       }
+    }
+    // The closeout is recorded only when local cleanup removed the job's worktree and branch and retained nothing.
+    if (worktree && branchPresent && !report.hasRetentions()) {
+      // The origin deriveJob read through the command's own seam is handed over, so the recorder reads none of its own.
+      recordJobEvent('closeout', { root: seams.root ?? seams.cwd, issue: Number(request.issue), repository: facts?.repository ? { value: facts.repository, source: 'observed' } : undefined }, { env: seams.env });
     }
     return finish();
   };

@@ -1,12 +1,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { installFakeGh } from './fake-gh.mjs';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import { parseJobHistory } from './job-history.mjs';
 
 // The command runs from a toolkit copy wired to the literal test configuration, so no case
 // depends on the board this install's own board-config.mjs names.
@@ -345,12 +346,12 @@ function boardExec({
 
 const MODES = ['--check', ...RUNTIMES];
 
-function judge(scenario, mode) {
+function judge(scenario, mode, deps = {}) {
   const sink = outputSink();
   const { exec, calls } = boardExec(scenario);
   const intake = scenario.intake ?? intakeFile();
   const args = [String(ISSUE), '--intake', intake, ...(mode === '--check' ? ['--check'] : ['--runtime', mode])];
-  const status = main(args, { ghExec: exec, output: sink, tracker: 'github', hostname: 'omarchy', now: CLOCK });
+  const status = main(args, { ghExec: exec, output: sink, tracker: 'github', hostname: 'omarchy', now: CLOCK, ...deps });
   return { status, calls, stdout: sink.stdout, stderr: sink.stderr };
 }
 
@@ -845,7 +846,7 @@ const LISTED_BOARD_LINE = `Board ${LISTED.owner}/${LISTED.repository} project ${
 // The claim from the home at `home`: card 616 is free both on the listed board and on the configured one, so a call
 // the claim fake answers on the configured board succeeds, and only the recorded calls show which board was claimed
 // on. The home's read of the listed board owner's account type answers User.
-function claimFromHome(home, project) {
+function claimFromHome(home, project, deps = {}) {
   const listed = boardExec({ board: boardReply({ nodes: [boardNode(LISTED_LOGIN, LISTED.project, 'Ready')] }), identity: LISTED, statusField: LISTED_STATUS_FIELD, boardItem: LISTED_BOARD_ITEM });
   const configured = boardExec({});
   const calls = [];
@@ -864,7 +865,7 @@ function claimFromHome(home, project) {
   process.chdir(home);
   let status;
   try {
-    status = main(args, { ghExec: exec, output: sink, tracker: 'github', hostname: 'omarchy', now: CLOCK });
+    status = main(args, { ghExec: exec, output: sink, tracker: 'github', hostname: 'omarchy', now: CLOCK, ...deps });
   } finally {
     process.chdir(cwd);
     Object.assign(process.env, saved);
@@ -1260,4 +1261,134 @@ test('a Herdr command that answers within its limit leaves no timer behind', () 
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', probe, `file://${toolkit.script('lib/board-claim.mjs')}`, answering], { encoding: 'utf8' });
 
   assert.equal(run.stdout.trim(), '0', run.stderr);
+});
+
+// ── job history: the claim records one `claim` event, and only when it holds the card ─────────────────────
+// History is on where the working directory's `.agents/factory-settings.json` says `"jobHistory": true`, and the
+// state root is the fixture folder `XDG_STATE_HOME` names. The caller's session variables are dropped, so no line
+// carries a runtime or a session.
+const HISTORY_ON = '{"version":1,"seats":{},"jobHistory":true}\n';
+
+/** @param {string | null} [settings] the working directory's settings file, none for null */
+function historyFixture(settings = HISTORY_ON) {
+  const folder = mkdtempSync(join(scratch, 'history-'));
+  const checkout = join(folder, 'checkout');
+  const state = join(folder, 'state');
+  mkdirSync(join(checkout, '.agents'), { recursive: true });
+  mkdirSync(state);
+  if (settings !== null) writeFileSync(join(checkout, '.agents', 'factory-settings.json'), settings);
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...process.env, XDG_STATE_HOME: state };
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.CODEX_THREAD_ID;
+  const file = (repository, issue) => join(state, 'fabraik', 'job-history', 'github.com', ...repository.split('/'), `${issue}.jsonl`);
+  return { checkout, state, env, file };
+}
+
+// The command run with `folder` as its working directory.
+function inFolder(folder, run) {
+  const before = process.cwd();
+  process.chdir(folder);
+  try {
+    return run();
+  } finally {
+    process.chdir(before);
+  }
+}
+
+// The one record a history file holds, without its clock: the file's bytes parse with no problem.
+function onlyRecord(path) {
+  assert.ok(existsSync(path), `no history file at ${path}`);
+  const { records, problems } = parseJobHistory(readFileSync(path, 'utf8'));
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1, JSON.stringify(records));
+  const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+  assert.equal(at.source, 'observed');
+  assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  return fields;
+}
+
+test('a held claim records one claim with its parent under the configured repository', () => {
+  const h = historyFixture();
+  const board = JSON.parse(boardReply());
+  board.data.repository.issue.parent = { number: 40 };
+  const { status, stdout, stderr } = inFolder(h.checkout, () => judge({ board: JSON.stringify(board) }, 'Codex', { env: h.env }));
+  assert.equal(status, 0, `${stdout}${stderr}`);
+  assert.match(stdout, outcomeLine('Free'));
+  assert.equal(stderr, '');
+  assert.deepEqual(onlyRecord(h.file(REPO, ISSUE)), {
+    schema: 1,
+    event: { value: 'claim', source: 'observed' },
+    repository: { value: REPO, source: 'declared' },
+    issue: { value: ISSUE, source: 'declared' },
+    parent: { value: 40, source: 'observed' },
+  });
+});
+
+test("a project claim records under the project's repository and reads the project's settings", () => {
+  const h = historyFixture(null);
+  const home = listedHome((clone) => JSON.stringify({
+    projects: [{ name: 'listed', path: clone, repository: LISTED_REPO, board: { tracker: 'github', owner: LISTED.owner, project: LISTED.project } }],
+  }));
+  // Only the listed clone turns history on; the home the command runs from holds no settings file.
+  mkdirSync(join(home, '..', 'listed', '.agents'));
+  writeFileSync(join(home, '..', 'listed', '.agents', 'factory-settings.json'), HISTORY_ON);
+  const { status, stdout, stderr } = claimFromHome(home, 'listed', { env: h.env });
+  assert.equal(status, 0, `${stdout}${stderr}`);
+  assert.equal(stderr, '');
+  assert.deepEqual(onlyRecord(h.file(LISTED_REPO.toLowerCase(), ISSUE)), {
+    schema: 1,
+    event: { value: 'claim', source: 'observed' },
+    repository: { value: LISTED_REPO.toLowerCase(), source: 'declared' },
+    issue: { value: ISSUE, source: 'declared' },
+  });
+  assert.equal(existsSync(h.file(REPO, ISSUE)), false);
+});
+
+test('a not-free card records nothing', () => {
+  const h = historyFixture();
+  const { status, stdout } = inFolder(h.checkout, () => judge({ card: cardReply({ assignees: ['alice'] }) }, 'Codex', { env: h.env }));
+  assert.equal(status, 3, stdout);
+  assert.match(stdout, outcomeLine('Not free'));
+  assert.deepEqual(readdirSync(h.state), []);
+});
+
+test('a claim whose history write fails keeps its exit and stdout', () => {
+  // The state root sits inside a checkout, which the recorder refuses before it reads or writes anything.
+  const checkout = mkdtempSync(join(scratch, 'state-in-checkout-'));
+  mkdirSync(join(checkout, '.git'));
+  writeFileSync(join(checkout, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const refusing = historyFixture();
+  const off = inFolder(historyFixture(null).checkout, () => judge({}, 'Codex'));
+  const failed = inFolder(refusing.checkout, () => judge({}, 'Codex', { env: { ...refusing.env, XDG_STATE_HOME: join(checkout, 'state') } }));
+  assert.equal(off.status, 0, off.stdout);
+  assert.equal(off.stderr, '');
+  assert.equal(failed.status, off.status);
+  assert.equal(failed.stdout, off.stdout);
+  assert.equal(failed.stderr, 'job history: not recorded (claim): state-root-in-checkout\n');
+  assert.equal(existsSync(join(checkout, 'state')), false);
+});
+
+test('a claim that is not held records nothing', () => { // existing behaviour
+  const h = historyFixture();
+  const notFree = inFolder(h.checkout, () => judge({ card: cardReply({ assignees: ['alice'] }) }, 'Codex', { env: h.env }));
+  assert.equal(notFree.status, 3, notFree.stdout);
+  const second = inFolder(h.checkout, () => judge({ after: (body) => withComments(cardReply(), FOREIGN_CLAIM, ownClaim(body)) }, 'Codex', { env: h.env }));
+  assert.equal(second.status, 4, second.stdout);
+  assert.match(second.stdout, outcomeLine('Another claim is first'));
+  assert.equal(existsSync(h.file(REPO, ISSUE)), false);
+  assert.deepEqual(readdirSync(h.state), []);
+});
+
+test('a claim leaves out a parent that is missing or not a positive whole number', () => { // existing behaviour
+  for (const parent of [null, { number: 0 }]) {
+    const h = historyFixture();
+    const board = JSON.parse(boardReply());
+    board.data.repository.issue.parent = parent;
+    const { status, stdout, stderr } = inFolder(h.checkout, () => judge({ board: JSON.stringify(board) }, 'Codex', { env: h.env }));
+    assert.equal(status, 0, `${stdout}${stderr}`);
+    const fields = onlyRecord(h.file(REPO, ISSUE));
+    assert.equal(fields.event.value, 'claim');
+    assert.equal('parent' in fields, false, JSON.stringify(parent));
+  }
 });

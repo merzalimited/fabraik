@@ -25,6 +25,7 @@ import * as boardConfig from './board-config.mjs';
 import { moveCards } from './board-move.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { workingHomeProject } from './home-project.mjs';
+import { recordJobEvent } from './job-history.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
 import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { trackerOf } from './tracker.mjs';
@@ -116,7 +117,7 @@ function readCard(exec, issue, repo) {
   return { card, lines };
 }
 
-const BOARD_QUERY = 'query($owner: String! $repo: String! $issue: Int!) { repository(owner: $owner name: $repo) { issue(number: $issue) { projectItems(first: 20) { totalCount nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }';
+const BOARD_QUERY = 'query($owner: String! $repo: String! $issue: Int!) { repository(owner: $owner name: $repo) { issue(number: $issue) { parent { number } projectItems(first: 20) { totalCount nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }';
 
 // The board read of the card in `repo`, in the hand read's form: one `board` line per project the card is on, then `boards`.
 function readBoard(exec, issue, repo) {
@@ -128,10 +129,15 @@ function readBoard(exec, issue, repo) {
   ], 'board read');
   const items = reply?.data?.repository?.issue?.projectItems;
   if (!Array.isArray(items?.nodes)) throw new Unconfirmed('the board read is incomplete: it has no project list');
-  return [
-    ...items.nodes.map((node) => ['board', node?.project?.owner?.login, node?.project?.number, node?.fieldValueByName?.name]),
-    ['boards', items.totalCount],
-  ];
+  const number = reply.data.repository.issue.parent?.number;
+  return {
+    lines: [
+      ...items.nodes.map((node) => ['board', node?.project?.owner?.login, node?.project?.number, node?.fieldValueByName?.name]),
+      ['boards', items.totalCount],
+    ],
+    // The card's parent card, where the read names a valid one; the history record leaves it out otherwise.
+    parent: Number.isSafeInteger(number) && number > 0 ? number : undefined,
+  };
 }
 
 const nonblank = (value) => typeof value === 'string' && value.trim() !== '';
@@ -221,14 +227,14 @@ function notFreeReason(card, column, intake) {
 function freeCheck(call, target, exec, output) {
   const intake = readIntake(call.intake, call.issue, target);
   const { card, lines: cardLines } = readCard(exec, call.issue, target.repo);
-  const boardLines = readBoard(exec, call.issue, target.repo);
+  const { lines: boardLines, parent } = readBoard(exec, call.issue, target.repo);
   for (const line of [...cardLines, ...boardLines]) output.log(`before: ${JSON.stringify(line)}`);
   for (const line of [
     ['column', intake.column],
     ['assignees', intake.assignees],
     intake.claim === null ? ['claim', 'none'] : ['claim', intake.claim.position, ...intake.claim.lines],
   ]) output.log(`intake: ${JSON.stringify(line)}`);
-  return { notFree: notFreeReason(card, boardColumn(boardLines, target), intake), before: cardLines };
+  return { notFree: notFreeReason(card, boardColumn(boardLines, target), intake), before: cardLines, parent };
 }
 
 const CLAIM_COLUMN = 'In progress';
@@ -352,16 +358,17 @@ export function main(args = process.argv.slice(2), deps = {}) {
   let target = { board: CONFIGURED_BOARD, repo: `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`, label: 'configured board' };
   if (call.project !== undefined) {
     try {
-      const { board, repository } = workingHomeProject(call.project, exec);
-      target = { board, repo: repository, label: `board of project "${call.project}"` };
+      const { board, repository, root } = workingHomeProject(call.project, exec);
+      target = { board, repo: repository, label: `board of project "${call.project}"`, root };
     } catch (err) {
       return refuse(/** @type {Error} */ (err).message);
     }
   }
   let notFree;
   let before;
+  let parent;
   try {
-    ({ notFree, before } = freeCheck(call, target, exec, output));
+    ({ notFree, before, parent } = freeCheck(call, target, exec, output));
   } catch (err) {
     if (!(err instanceof Unconfirmed)) throw err;
     output.log(`outcome: Could not confirm: ${err.message}`);
@@ -375,7 +382,13 @@ export function main(args = process.argv.slice(2), deps = {}) {
     output.log('outcome: Free: the card is open, in its intake column, with its intake assignees and latest claim and no owner question');
     return 0;
   }
-  return claim(call, target, exec, { hostname, now: deps.now ?? (() => new Date()) }, before, output);
+  const status = claim(call, target, exec, { hostname, now: deps.now ?? (() => new Date()) }, before, output);
+  if (status === 0) {
+    // The claim's exit and output stay as they are: a refused record only prints its one failure line.
+    recordJobEvent('claim', { root: target.root ?? process.cwd(), repository: { value: target.repo, source: 'declared' }, issue: call.issue, parent },
+      { env: deps.env, output: (line) => output.error(line) });
+  }
+  return status;
 }
 
 // A Herdr command line, `hc` or `herdr-app`, run with its arguments: its exit code and output.

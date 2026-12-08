@@ -25,6 +25,8 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { gitEnvironment } from './lib/factory-sync.mjs';
+import { recordJobEvent } from './lib/job-history.mjs';
 import { treeSettings } from './lib/runtimes.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runGh, startGh } from './lib/gh-exec.mjs';
@@ -69,11 +71,30 @@ function deliveryForm(args) {
 // job/<N> on GitHub and markdown, job/<ID> on Linear: both accepted, since this script reads no configuration.
 const isJobBranch = (head) => head.startsWith('job/') && (/^[1-9]\d*$/.test(head.slice(4)) || LINEAR_IDENTIFIER.test(head.slice(4)));
 
+// Records the job history of a pull request the checked-out job owns: its head is that job's branch, in this repository.
+// The recorder says nothing when job history is off or the checkout is on no job branch, and never changes the watch's
+// output or exit.
+/** @param {string} pr @param {{ cwd: string, env?: NodeJS.ProcessEnv }} history */
+function historyRecorder(pr, { cwd, env }) {
+  return (event, { headRefName, isCrossRepository }) => {
+    if (isCrossRepository !== false) return;
+    let ref;
+    try {
+      ref = execFileSync('git', ['-C', cwd, 'symbolic-ref', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment(), stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+      return;
+    }
+    if (headRefName !== ref.slice('refs/heads/'.length)) return;
+    recordJobEvent(event, { root: cwd, pr: Number(pr) }, { env });
+  };
+}
+
 // Opens the event route, watches the pull request on it and closes it on every way out, `untilSignal` included, whose
 // promise resolves with a signal name or a delivery stop message; once stopped, the watch's next read is refused, so a
 // read in flight at the stop is its last. Prints the gh call count on the error stream, then the reason.
 async function watchPullRequest(pr, { output, ghExec, now, openRoute, untilSignal,
   stateDir = /** @type {string | undefined} */ (undefined),
+  history = /** @type {{ cwd: string, env?: NodeJS.ProcessEnv } | undefined} */ (undefined),
   coordinated = /** @type {import('./lib/merge-watch.mjs').CoordinatedWatch | undefined} */ (undefined),
 }) {
   const ghEnv = coordinated && { ...process.env, GH_HOST: 'github.com', GH_REPO: `github.com/${coordinated.repo}` };
@@ -109,7 +130,7 @@ async function watchPullRequest(pr, { output, ghExec, now, openRoute, untilSigna
     };
     try {
       const watchRead = (ghArgs) => signal !== undefined ? Promise.reject(new Error('the merge watch has stopped')) : countedGh(ghArgs);
-      result = signal !== undefined ? await stopped : await Promise.race([stopped, watchMerge({ pr, ghExec: watchRead, now, nextWake, coordinated })]);
+      result = signal !== undefined ? await stopped : await Promise.race([stopped, watchMerge({ pr, ghExec: watchRead, now, nextWake, coordinated, record: history && historyRecorder(pr, history) })]);
     } finally {
       phase = 'stop';
       try {
@@ -137,6 +158,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
       now: dependencies.now ?? Date.now,
       openRoute: dependencies.openRoute,
       untilSignal: dependencies.untilSignal ?? (() => new Promise(() => {})),
+      history: { cwd: dependencies.cwd ?? process.cwd(), env: dependencies.env },
     });
   }
   if (args.length === 2 && args[0] === '--draft' && isJobBranch(args[1])) {

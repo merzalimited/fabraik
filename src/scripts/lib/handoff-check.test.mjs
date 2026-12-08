@@ -7,11 +7,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkHandoff, BUILDER_REQUIREMENTS } from "./handoff-check.mjs";
+import { parseJobHistory } from "./job-history.mjs";
 import { presentRuntimes } from "./runtimes.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -233,11 +234,12 @@ test("ANTI-REGRESSION: protected Claude seats may delegate only to explorer", ()
   }
 });
 
-function runHook(input) {
+function runHook(input, env = process.env) {
   return spawnSync(process.execPath, [resolve(ROOT, ".claude/hooks/check-builder-handoff.mjs")], {
     cwd: ROOT,
     encoding: "utf8",
     input,
+    env,
   });
 }
 
@@ -318,4 +320,103 @@ test("Claude handoff wire admits an identified caller with unreadable type", { s
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout, "");
   assert.equal(run.stderr, "");
+});
+
+// The hook records the job's `build` event for an admitted builder dispatch. The fixture checkout is on job/42 with a
+// GitHub origin, the opt-in settings file and a state root in a fixture folder, so nothing is written under the real
+// home; the caller's session variables are dropped, so a session can come only from the envelope. The hook itself runs
+// from this checkout, whose settings leave history off, so a record proves the root came from the envelope's cwd.
+const CLAUDE_SESSION_ID = "3f2b8c1e-7d4a-4e6b-9a1c-5d8e2f7b6a90";
+
+function historyRepo(t, { history = true, stateInCheckout = false } = {}) {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), "handoff-history-")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const repo = join(base, "repo");
+  mkdirSync(repo);
+  for (const args of [["init", "-q"], ["symbolic-ref", "HEAD", "refs/heads/job/42"], ["remote", "add", "origin", "https://github.com/example-owner/example-repo.git"]]) {
+    const run = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+  }
+  if (history) {
+    mkdirSync(join(repo, ".agents"));
+    writeFileSync(join(repo, ".agents", "factory-settings.json"), '{"version":1,"seats":{},"jobHistory":true}\n');
+  }
+  const state = stateInCheckout ? join(repo, "state") : join(base, "state");
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"].includes(key))), XDG_STATE_HOME: state };
+  return { repo, state, env, file: join(state, "fabraik", "job-history", "github.com", "example-owner", "example-repo", "42.jsonl") };
+}
+
+const dispatch = (repo, toolInput) => JSON.stringify({ session_id: CLAUDE_SESSION_ID, cwd: repo, tool_input: toolInput });
+
+test("claude builder handoff hook records build once for an admitted builder dispatch", { skip: withoutClaude }, (t) => { // new behaviour
+  const { repo, env, file } = historyRepo(t);
+  const other = runHook(dispatch(repo, { subagent_type: "reviewer", prompt: "review the diff" }), env);
+  assert.equal(other.status, 0, other.stderr);
+  assert.equal(existsSync(file), false, "a non-builder seat dispatch records nothing");
+  for (const attempt of [1, 2]) {
+    const run = runHook(dispatch(repo, { subagent_type: "builder", prompt: GOOD_BUILDER }), env);
+    assert.equal(run.status, 0, `dispatch ${attempt}: ${run.stderr}`);
+    assert.equal(run.stdout, "", `dispatch ${attempt}`);
+    assert.equal(run.stderr, "", `dispatch ${attempt}`);
+  }
+  assert.ok(existsSync(file), `no history file at ${file}`);
+  const { records, problems } = parseJobHistory(readFileSync(file, "utf8"));
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1, JSON.stringify(records));
+  const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+  assert.equal(at.source, "observed");
+  assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.deepEqual(fields, {
+    schema: 1,
+    event: { value: "build", source: "observed" },
+    phase: { value: "build", source: "observed" },
+    repository: { value: "example-owner/example-repo", source: "observed" },
+    issue: { value: 42, source: "observed" },
+    runtime: { value: "claude", source: "observed" },
+    session: { value: CLAUDE_SESSION_ID, source: "observed" },
+  });
+});
+
+// Claude Code discards a hook's stderr at exit 0, so the failure line reaches the user only as `systemMessage`.
+test("claude builder handoff hook reports a failed history write in systemMessage and still admits", { skip: withoutClaude }, (t) => { // new behaviour
+  const { repo, state, env } = historyRepo(t, { stateInCheckout: true });
+  const run = runHook(dispatch(repo, { subagent_type: "builder", prompt: GOOD_BUILDER }), env);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, "");
+  let output;
+  try {
+    output = JSON.parse(run.stdout);
+  } catch {
+    assert.fail(`stdout is not JSON: ${JSON.stringify(run.stdout)}`);
+  }
+  assert.deepEqual(output, { systemMessage: "job history: not recorded (build): state-root-in-checkout" });
+  assert.equal(existsSync(join(state, "fabraik")), false);
+});
+
+test("history write never changes a builder handoff refusal", { skip: withoutClaude }, (t) => { // new behaviour
+  const refused = { subagent_type: "builder", prompt: withoutLine(GOOD_BUILDER, "Working directory") };
+  const off = historyRepo(t, { history: false });
+  const baseline = runHook(dispatch(off.repo, refused), off.env);
+  assert.equal(baseline.status, 2, baseline.stderr);
+  const failing = historyRepo(t, { stateInCheckout: true });
+  const run = runHook(dispatch(failing.repo, refused), failing.env);
+  assert.equal(run.status, 2, run.stderr);
+  assert.equal(run.stdout, baseline.stdout);
+  assert.equal(run.stderr, baseline.stderr);
+  assert.equal(existsSync(join(failing.state, "fabraik")), false);
+});
+
+// existing behaviour: a refused builder handoff is never recorded, while history works.
+test("a refused builder handoff records nothing while history works", { skip: withoutClaude }, (t) => {
+  const refused = { subagent_type: "builder", prompt: withoutLine(GOOD_BUILDER, "Working directory") };
+  const off = historyRepo(t, { history: false });
+  const baseline = runHook(dispatch(off.repo, refused), off.env);
+  assert.equal(baseline.status, 2, baseline.stderr);
+  const working = historyRepo(t);
+  const run = runHook(dispatch(working.repo, refused), working.env);
+  assert.equal(run.status, 2, run.stderr);
+  assert.equal(run.stdout, baseline.stdout);
+  assert.equal(run.stderr, baseline.stderr);
+  assert.equal(existsSync(working.file), false, "a refused handoff recorded a build");
+  assert.equal(existsSync(join(working.state, "fabraik")), false);
 });

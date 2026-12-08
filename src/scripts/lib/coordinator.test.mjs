@@ -36,6 +36,7 @@ import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
 import { aclGrantsOthers, capLock, lockLeadFile } from './cap-lock.mjs';
 import { readCap } from './settings-state.mjs';
+import { parseJobHistory } from './job-history.mjs';
 import { openEventRoute } from './merge-watch.mjs';
 import { isHerdrPath } from './runtimes.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
@@ -6069,7 +6070,7 @@ const replies = [
   [['repo', 'view', '--json', 'id', '--', '${DELIVERY_ORIGIN}'], { id: '${DELIVERY_ID}' }],
   [['pr', 'list', '--repo', '${DELIVERY_ORIGIN}', '--head', 'job/17', '--state', 'open', '--json', 'number,state,headRefName,headRepository,isCrossRepository'],
     [{ number: 17, state: 'OPEN', headRefName: 'job/17', headRepository: { id: '${DELIVERY_ID}' }, isCrossRepository: false }]],
-  [['pr', 'view', '17', '--json', 'baseRefName'], { baseRefName: 'main' }],
+  [['pr', 'view', '17', '--json', 'baseRefName,headRefName,isCrossRepository'], { baseRefName: 'main', headRefName: 'job/17', isCrossRepository: false }],
   [['api', 'repos/{owner}/{repo}/branches/main'], { protected: false }],
   [['api', '--paginate', '--slurp', 'repos/{owner}/{repo}/rules/branches/main'], [[]]],
   [['pr', 'view', '17', '--json', 'state,mergeStateStatus,headRefOid,autoMergeRequest'],
@@ -6481,12 +6482,15 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     observations = /** @type {{ pull?: { mergeQueueEntry?: object, timelineItems?: ReturnType<typeof queueTimeline> }, repoId?: string, unreadable?: boolean }[]} */ ([]),
     args = /** @type {string[] | undefined} */ (undefined), fetched = /** @type {string | undefined} */ (undefined),
     rulesReply = '', rulesError = /** @type {Error | undefined} */ (undefined), originChanges = /** @type {Partial<typeof repo>} */ ({}),
-    output = /** @type {{ log: (line: string) => void, error: (line: string) => void } | undefined} */ (undefined) } = {}) => {
+    output = /** @type {{ log: (line: string) => void, error: (line: string) => void } | undefined} */ (undefined),
+    history = /** @type {string | undefined} */ (undefined) } = {}) => {
     const { card, number, id, head, entry, additionId, thread } = fixture;
     const job = existingJob ?? world.job(card, { codex: !claude, head, thread, fetched });
     const launch = pinnedWorld?.pinned(job);
     /** @type {NodeJS.ProcessEnv | undefined} */
     const env = launch?.env;
+    // Job history is on in the job's checkout, and its state root is the folder the case names; the job's own variables stay.
+    if (history) writeFileSync(join(job.worktree, '.agents', 'factory-settings.json'), settingsText({ jobHistory: true }));
     if (workflowLabel) job.terminal.labels['fabraik.workflow'] = workflowLabel;
     if (missingWorkflowRoot) delete env?.FABRAIK_WORKFLOW_ROOT;
     const folder = join(job.worktree, '.claude', 'worklog', `job_${card}-review-${head}`);
@@ -6621,7 +6625,8 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     const initialLength = job.history().length;
     const initialOutput = job.output.length;
     const result = job.run(args ?? [mode, String(number), head, ...[entryId, admissionReceipt].filter(Boolean)], {
-      ...launch, ...(output && { output }), ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
+      ...launch, ...(history && { env: { HC_TERMINAL_ID: job.address, ...(!claude && { CODEX_THREAD_ID: thread }), ...launch?.env, XDG_STATE_HOME: history } }),
+      ...(output && { output }), ghExec, ghRead: ghExec, lockRecord: noReservation('lock'), readDeliveryLease: noReservation('lease'), watch: noReservation('watch'),
       ...(unbound && { readLiveCodexBinding: async () => {
         if (unbound === 'throws') throw new Error('no live Codex job binding');
         return undefined;
@@ -7008,6 +7013,98 @@ test('ANTI-REGRESSION: Herdr observes and withdraws only the exact native queue 
       ...withdraw, marked: true, busyCard: true, observations: [{ pull: occupied }, {}],
     }, 0, [read, dequeue, read], /\bwithdrawn\b/i, exactEntry);
   });
+});
+
+// new behaviour: the native queue route records job history only at its two verified outcomes, a verified admission
+// (`deliver`) and a verified merge (`merge`), and once each however often the outcome is reported again.
+test('queue delivery records deliver at verified admission and merge at verified merge, once each', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const { command, unexpectedCalls } = queueDeliveryWorld(t);
+  const state = mkdtempSync(join(tmpdir(), 'queue-history-'));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const [fixture, other] = QUEUE_PULLS;
+  const { number, id, head, entry, additionId } = fixture;
+  const fileOf = ({ card }) => join(state, 'fabraik', 'job-history', 'github.com', 'example', 'one', `${card}.jsonl`);
+  const recorded = (pull = fixture) => {
+    if (!existsSync(fileOf(pull))) return [];
+    const { records, problems } = parseJobHistory(readFileSync(fileOf(pull), 'utf8'));
+    assert.deepEqual(problems, []);
+    return /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+  };
+  const run = async (options, exit, pull = fixture) => {
+    const { result, invocationOutput } = command(pull, { history: state, ...options });
+    assert.equal(await result, exit, invocationOutput());
+    assert.deepEqual(unexpectedCalls, []);
+  };
+  const occupied = {
+    isInMergeQueue: true,
+    mergeQueueEntry: {
+      id: entry, headCommit: { oid: QUEUE_GROUP_HEAD }, state: 'AWAITING_CHECKS',
+      pullRequest: { id, number, headRefOid: head },
+    },
+    timelineItems: queueTimeline([queueAddition(additionId)]),
+  };
+  const mergedOriginal = {
+    state: 'MERGED', mergedAt: MERGED_PR.mergedAt, mergeCommit: MERGED_PR.mergeCommit,
+    timelineItems: queueTimeline([queueAddition(additionId),
+      { __typename: 'MergedEvent', id: 'ME_queue_alpha', commit: MERGED_PR.mergeCommit },
+      { __typename: 'RemovedFromMergeQueueEvent', id: 'RFMQE_queue_merged', reason: 'merged' }]),
+  };
+  const admissionReceipt = 'cafc54f8758da9e37a76b561be9952dd71580dd6a022415484c9aed0941faf6b';
+  const steps = () => recorded().map((record) => [record.event.value, record.pr.value]);
+
+  await run({}, 0);
+  assert.deepEqual(steps(), [['deliver', number]]);
+  const [deliver] = recorded();
+  assert.equal(deliver.at.source, 'observed');
+  assert.deepEqual(deliver.phase, { value: 'deliver', source: 'observed' });
+  assert.deepEqual(deliver.repository, { value: DELIVERY_REPO, source: 'observed' });
+  assert.equal(deliver.issue.value, fixture.card);
+  assert.deepEqual(deliver.pr, { value: number, source: 'observed' });
+
+  await run({}, 0);
+  await run({ mode: '--queue-status', observations: [{ pull: occupied }] }, 0);
+  assert.deepEqual(steps(), [['deliver', number]], 'a second admission report adds no second deliver');
+
+  const status = { mode: '--queue-status', entryId: entry, admissionReceipt, observations: [{ pull: mergedOriginal }] };
+  await run(status, 0);
+  assert.deepEqual(steps(), [['deliver', number], ['merge', number]]);
+  const merge = recorded()[1];
+  assert.equal('phase' in merge, false);
+  assert.deepEqual(merge.repository, { value: DELIVERY_REPO, source: 'observed' });
+  assert.deepEqual(merge.pr, { value: number, source: 'observed' });
+  await run({ ...status, observations: [{ pull: mergedOriginal }] }, 0);
+  assert.deepEqual(steps(), [['deliver', number], ['merge', number]], 'a second merge report adds no second merge');
+
+  const nonconfirming = JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: null } } });
+  await run({ enqueueReply: nonconfirming, observations: [{}] }, 74, other);
+  assert.deepEqual(recorded(other), [], 'an unverified admission records nothing');
+});
+
+// existing behaviour: a withdrawal reports the card open again, and open is the outcome a verified admission records,
+// so the withdrawal itself records nothing.
+test('a queue withdrawal records nothing', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const { command, unexpectedCalls } = queueDeliveryWorld(t);
+  const state = mkdtempSync(join(tmpdir(), 'queue-withdraw-history-'));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const [fixture] = QUEUE_PULLS;
+  const { number, id, head, entry, additionId } = fixture;
+  const occupied = {
+    isInMergeQueue: true,
+    mergeQueueEntry: {
+      id: entry, headCommit: { oid: QUEUE_GROUP_HEAD }, state: 'AWAITING_CHECKS',
+      pullRequest: { id, number, headRefOid: head },
+    },
+    timelineItems: queueTimeline([queueAddition(additionId)]),
+  };
+  const { result, invocationOutput } = command(fixture, {
+    history: state, mode: '--queue-withdraw', entryId: entry, marked: true, observations: [{ pull: occupied }, {}],
+  });
+  assert.equal(await result, 0, invocationOutput());
+  assert.match(invocationOutput(), /\bwithdrawn\b/i);
+  assert.deepEqual(unexpectedCalls, []);
+  assert.deepEqual(readdirSync(state), [], 'a withdrawal wrote a history file');
 });
 
 test('Herdr delivery queues jobs on the same repository and isolates other repositories', async (t) => {
@@ -7742,7 +7839,7 @@ function deliveryEventHost(world, { failDelete = false } = {}) {
         return '';
       }
       const ordinary = new Map([
-        ['pr view 17 --json baseRefName', '{"baseRefName":"main"}'],
+        ['pr view 17 --json baseRefName,headRefName,isCrossRepository', '{"baseRefName":"main","headRefName":"job/17","isCrossRepository":false}'],
         ['api repos/{owner}/{repo}/branches/main', '{"protected":false}'],
         ['api --paginate --slurp repos/{owner}/{repo}/rules/branches/main', '[[]]'],
         ['pr view 17 --json state,mergeStateStatus,headRefOid,autoMergeRequest', JSON.stringify({ state: 'MERGED', mergeStateStatus: 'CLEAN', headRefOid: OID, autoMergeRequest: null })],
@@ -7847,7 +7944,7 @@ if (command.startsWith('webhook forward --repo example/one --events ')) {
   const replies = {
     'api --paginate --slurp repos/example/one/hooks?per_page=100':
       [existsSync(hook) ? [{ id: 77, name: 'cli', active: true, created_at: ${JSON.stringify(RUN_AT)} }] : []],
-    'pr view 17 --json baseRefName': { baseRefName: 'main' },
+    'pr view 17 --json baseRefName,headRefName,isCrossRepository': { baseRefName: 'main', headRefName: 'job/17', isCrossRepository: false },
     'api repos/{owner}/{repo}/branches/main': { protected: false },
     'api --paginate --slurp repos/{owner}/{repo}/rules/branches/main': [[]],
     'pr view 17 --json state,mergeStateStatus,headRefOid,autoMergeRequest': { state: 'OPEN', mergeStateStatus: 'CLEAN', headRefOid: ${JSON.stringify(OID)}, autoMergeRequest: null },
@@ -7893,7 +7990,7 @@ if (command.startsWith('webhook forward --repo example/one --events ')) {
   const commands = receipts.map(({ tool, args }) => [tool, ...args].join(' '));
   const events = 'pull_request,push,check_run,status,workflow_job';
   for (const command of [
-    'gh pr view 17 --json baseRefName',
+    'gh pr view 17 --json baseRefName,headRefName,isCrossRepository',
     'gh api repos/{owner}/{repo}/branches/main',
     'gh pr view 17 --json state,mergeStateStatus,headRefOid,autoMergeRequest',
     'gh pr checks 17 --required --json name,bucket,link',
@@ -8169,6 +8266,84 @@ test("967 a held Claude delivery never replaces another pull request's receipt",
   assert.ok(a.output.join('\n').includes(refusal), a.output.join('\n'));
   assert.equal(readFileSync(world.durable, 'utf8'), elsewhere);
   await stopDelivery(a, holder);
+});
+
+// existing behaviour: a held delivery's watch start is the job's delivery, so it records one `deliver` for the armed pull
+// request, however often the watch is run again, and no `merge`, since a held watch never ends on a merge.
+test('a held delivery watch records deliver once for its armed pull request', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const a = world.job(17);
+  const state = mkdtempSync(join(tmpdir(), 'held-history-'));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  writeFileSync(join(a.worktree, '.agents', 'factory-settings.json'), settingsText({ jobHistory: true }));
+  const holder = await heldDelivery(world, a);
+  try {
+    await armPrior(world, a);
+    const watch = async (_pr, { output, coordinated }) => {
+      output.log(`required checks passed on ${coordinated.head}`);
+      return 0;
+    };
+    const env = { HC_TERMINAL_ID: a.address, XDG_STATE_HOME: state };
+    for (let run = 0; run < 2; run += 1) assert.equal(await a.run(['17', '--held-delivery'], { env, watch }), 0, a.output.join('\n'));
+    const file = join(state, 'fabraik', 'job-history', 'github.com', 'example', 'one', '17.jsonl');
+    assert.ok(existsSync(file), `no history file at ${file}`);
+    const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
+    assert.deepEqual(problems, []);
+    const parsed = /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+    assert.deepEqual(parsed.map((record) => record.event.value), ['deliver']);
+    assert.deepEqual(parsed[0].repository, { value: DELIVERY_REPO, source: 'observed' });
+    assert.equal(parsed[0].issue.value, 17);
+    assert.deepEqual(parsed[0].pr, { value: 17, source: 'observed' });
+  } finally {
+    await stopDelivery(a, holder);
+  }
+});
+
+// The exact delivery read verifies the job's pull request: an open one is recorded as the job's `deliver`, a merged one as
+// its `merge`, each once per pull request, and a pull request closed without merging is refused and records nothing.
+test('a held delivery read records merge for its merged pull request and deliver for an open one', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const a = world.job(17);
+  const state = mkdtempSync(join(tmpdir(), 'read-history-'));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  writeFileSync(join(a.worktree, '.agents', 'factory-settings.json'), settingsText({ jobHistory: true }));
+  const holder = await heldDelivery(world, a);
+  try {
+    const env = { HC_TERMINAL_ID: a.address, XDG_STATE_HOME: state };
+    const file = join(state, 'fabraik', 'job-history', 'github.com', 'example', 'one', '17.jsonl');
+    const events = () => {
+      if (!existsSync(file)) return [];
+      const { records, problems } = parseJobHistory(readFileSync(file, 'utf8'));
+      assert.deepEqual(problems, []);
+      return /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+    };
+    const read = () => a.run(['--delivery-pr', '17', OID], { env });
+
+    world.setProvider({ ...OPEN_PR, state: 'CLOSED' });
+    assert.equal(await read(), 1, 'a pull request closed without merging is refused');
+    assert.deepEqual(events(), [], 'a refused read records nothing');
+
+    world.setProvider(OPEN_PR);
+    assert.equal(await read(), 0, a.output.join('\n'));
+    assert.deepEqual(events().map((record) => record.event.value), ['deliver']);
+
+    world.setProvider(MERGED_PR);
+    assert.equal(await read(), 0, a.output.join('\n'));
+    let parsed = events();
+    assert.deepEqual(parsed.map((record) => record.event.value), ['deliver', 'merge']);
+    for (const record of parsed) {
+      assert.deepEqual(record.repository, { value: DELIVERY_REPO, source: 'observed' });
+      assert.deepEqual(record.pr, { value: 17, source: 'observed' });
+    }
+
+    assert.equal(await read(), 0, a.output.join('\n'));
+    parsed = events();
+    assert.deepEqual(parsed.map((record) => record.event.value), ['deliver', 'merge'], 'a second merged read adds nothing');
+  } finally {
+    await stopDelivery(a, holder);
+  }
 });
 
 // existing behaviour: before a held Claude delivery's merge watch opens its webhook, the watch confirms with GitHub

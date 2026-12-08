@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import * as boardConfig from './board-config.mjs';
+import { parseJobHistory } from './job-history.mjs';
 import { RESUME_START_EXIT, main } from './resume-start.mjs';
 import { trackerOf } from './tracker.mjs';
 
@@ -742,6 +743,7 @@ const NPM_SETTINGS = {
 // fixture Git commands, the read-only configuration probe, or the single exact offline npm command.
 function observeHomeStartup(spec) {
   const native = child.spawnSync;
+  const nativeExecFileSync = child.execFileSync;
   const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
   /** @param {string} [stdout] @param {number | null} [status] */
   const reply = (stdout = '', status = 0, stderr = '', extra = {}) =>
@@ -773,6 +775,14 @@ function observeHomeStartup(spec) {
       appendFileSync(spec.trace, JSON.stringify({ kind: 'blocked', file, args, cwd }) + '\n');
       throw new Error('home fixture blocked an unexpected subprocess');
     };
+    // The job history recorder's two read-only calls in the new worktree: the origin read through execFileSync, after the
+    // environment probe that prepares it through spawnSync. No other call is admitted this way.
+    const recorderOrigin = method === 'execFileSync' && same(args, ['-C', spec.target, 'remote', 'get-url', 'origin']);
+    const recorderProbe = method === 'spawnSync' && cwd === spec.target && same(args, ['rev-parse', '--local-env-vars']);
+    if ([spec.git, 'git'].includes(file) && (recorderOrigin || recorderProbe)) {
+      appendFileSync(spec.trace, JSON.stringify({ kind: 'git', file, args, command, folder, cwd, env }) + '\n');
+      return (recorderOrigin ? nativeExecFileSync : native)(file, args, options);
+    }
     if (method !== 'spawnSync' || options?.shell || !Array.isArray(args)) return blocked();
     if (file === spec.git) {
       appendFileSync(spec.trace, JSON.stringify({ kind: 'git', file, args, command, folder, cwd, env }) + '\n');
@@ -853,9 +863,12 @@ function observeHomeStartup(spec) {
   syncBuiltinESMExports();
 }
 
+const JOB_HISTORY_ON = '{"version":1,"seats":{},"jobHistory":true}\n';
+const historyFile = (state, repository, issue) => join(state, 'fabraik', 'job-history', 'github.com', ...repository.split('/'), `${issue}.jsonl`);
+
 const manifest = (name, fields = {}) => JSON.stringify({ name, version: '1.0.0', ...fields }) + '\n';
 
-function repoStartupFixture(t, { checkoutHook = '', lifecycle = '', lockfile = true } = {}) {
+function repoStartupFixture(t, { checkoutHook = '', lifecycle = '', lockfile = true, jobHistory = false } = {}) {
   const f = fixture(t, true);
   const git = (...args) => f.git(f.checkout, ...args).trim();
   const workspace = 'packages/workspace';
@@ -873,6 +886,7 @@ function repoStartupFixture(t, { checkoutHook = '', lifecycle = '', lockfile = t
       } }),
     }),
     [workspace + '/package.json']: manifest('fixture-workspace'),
+    ...(jobHistory && { '.agents/factory-settings.json': JOB_HISTORY_ON }),
   };
   copyFileSync(join(HERE, '..', 'run-log.mjs'), join(f.scripts, 'run-log.mjs'));
   for (const [relativePath, contents] of Object.entries(files)) {
@@ -964,6 +978,52 @@ test('standard startup installs the pinned worktree with Git hooks and npm lifec
     { runtime: 'claude', workspace: manifest('fixture-workspace'), lifecycle: 'npm lifecycle ran' },
     { runtime: 'codex', workspace: manifest('fixture-workspace'), lifecycle: 'npm lifecycle ran' },
   ]);
+});
+
+test('repo job startup records start at its ready line', (t) => {
+  const f = repoStartupFixture(t, { jobHistory: true });
+  // Startup never uses the origin URL, so a GitHub address lets the recorder read the repository from it.
+  f.gitRoot('remote', 'set-url', 'origin', 'https://github.com/example-owner/example-repo.git');
+  const result = f.start('23', 'codex', f.commit, { npmOverrides: { CLAUDE_CODE_SESSION_ID: undefined, CODEX_THREAD_ID: undefined } });
+  assert.equal(result.status, 0, result.said);
+  assert.ok(result.stdout.split(/\r?\n/).includes('job startup ready: ' + result.target), result.said);
+  const path = historyFile(f.state, 'example-owner/example-repo', '23');
+  assert.ok(existsSync(path), `no history file at ${path}\n${result.said}`);
+  const { records, problems } = parseJobHistory(readFileSync(path, 'utf8'));
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1, JSON.stringify(records));
+  const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+  assert.equal(at.source, 'observed');
+  assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.deepEqual(fields, {
+    schema: 1,
+    event: { value: 'start', source: 'observed' },
+    phase: { value: 'plan', source: 'observed' },
+    repository: { value: 'example-owner/example-repo', source: 'observed' },
+    issue: { value: 23, source: 'declared' },
+  });
+});
+
+test('home startup preflight records no start', (t) => {
+  const f = fixture(t);
+  renameSync(f.scripts, join(f.home, 'scripts'));
+  const project = 'example';
+  f.git(f.home, 'init', '-q', '-b', 'main');
+  f.git(f.checkout, 'remote', 'set-url', 'origin', 'https://github.com/example/workflow.git');
+  for (const folder of [join(f.home, '.git', 'hooks'), join(f.checkout, '.git', 'hooks'), join(f.checkout, '.git', 'modules'), join(f.home, '.agents'), join(f.checkout, '.agents')]) {
+    mkdirSync(folder, { recursive: true });
+  }
+  writeFileSync(join(f.home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{
+    name: project, path: f.checkout, repository: 'example/workflow', board: { tracker: 'github', owner: 'example', project: 2 },
+  }] }));
+  // History is on in the home and in the clone, so a record would be written wherever the command looked.
+  for (const folder of [f.home, f.checkout]) writeFileSync(join(folder, '.agents', 'factory-settings.json'), JOB_HISTORY_ON);
+  const result = spawnSync(process.execPath, ['scripts/resume-start.mjs', '--home-job', project, '23', 'codex', '--preflight-only'], {
+    cwd: f.home, env: f.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'home startup preflight passed: ' + f.checkout + '\n', result.stderr);
+  assert.deepEqual(readdirSync(f.state), []);
 });
 
 test('ANTI-REGRESSION: standard startup keeps npm inside the pinned worktree', (t) => { // new behaviour
@@ -1354,6 +1414,27 @@ test('home startup checks out the fetched commit and skips lifecycle scripts', (
     assert.equal(existsSync(join(result.target, 'lifecycle-ran.txt')), false, result.said);
     assert.match(result.stdout, /^Skipped build steps: 0$/m, result.said);
   }
+});
+
+test('home startup records start at its ready line', (t) => { // existing behaviour
+  // The new worktree holds the settings file the fetched commit carries, so history is on there and nowhere else.
+  const f = fullHomeFixture(t, { 'package.json': manifest('fixture-root'), '.agents/factory-settings.json': JOB_HISTORY_ON });
+  const result = f.start('codex');
+  assertReady(result, f.commit);
+  const path = historyFile(f.state, 'example/workflow', HOME_CARD);
+  assert.ok(existsSync(path), `no history file at ${path}\n${result.said}`);
+  const { records, problems } = parseJobHistory(readFileSync(path, 'utf8'));
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1, JSON.stringify(records));
+  const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+  assert.equal(at.source, 'observed');
+  assert.deepEqual(fields, {
+    schema: 1,
+    event: { value: 'start', source: 'observed' },
+    phase: { value: 'plan', source: 'observed' },
+    repository: { value: 'example/workflow', source: 'observed' },
+    issue: { value: Number(HOME_CARD), source: 'declared' },
+  });
 });
 
 function assertHomeStop(result, diagnostic) {

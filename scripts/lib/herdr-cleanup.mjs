@@ -14,12 +14,11 @@ import { deliveryOriginSlug } from './home-project.mjs';
 import { readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot } from './pre-approved-run.mjs';
-import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
+import { CLAUDE_SESSION, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { verifyJobPin } from './workflow-pin.mjs';
 
 const hash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
-const CLAUDE_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RUN_START = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 const FULL_COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const WITNESS_KEY = /^[a-f0-9]{64}$/;
