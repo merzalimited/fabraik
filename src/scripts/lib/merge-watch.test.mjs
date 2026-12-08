@@ -3340,3 +3340,50 @@ test('checks wait: as a process, exits 0 on an open ready pull request whose req
   assert.equal(refused.stdout, '');
   assert.ok(!refused.stderr.includes(marker), 'the refused pin\'s path is not echoed');
 });
+
+test('checks wait: a failed or cancelled required check ends 1, and a cancelled report a newer unfinished run supersedes keeps waiting past 10 minutes', async () => {
+  for (const bucket of ['fail', 'cancel']) {
+    const run = await checksWait([{ checks: checks({ test: bucket, 'sweep-scope': 'pass' }) }]);
+    assert.equal(run.status, 1, `${bucket}: ${run.lines.join('\n')}`);
+    assert.equal(run.last, `a required check failed: ${bucket} pass`);
+    assert.equal(run.stoppedAt, 0, `${bucket} stops on the first pass`);
+  }
+
+  const cancelled = [0, JSON.stringify([{ name: 'test', bucket: 'cancel', link: 'https://github.com/owner/repo/actions/runs/600/job/77' }])];
+  const superseded = { checks: cancelled, runs: runsReply(workflowRun(600, 'in_progress')), jobs: jobsReply(testJob({ status: 'in_progress', runner_name: 'runner-1' })) };
+  const run = await checksWait(
+    [...Array.from({ length: 22 }, () => superseded), { checks: CHECKS_PASSED }, { checks: CHECKS_PASSED }],
+    {
+      actions: {
+        'runs/600': [0, JSON.stringify({ workflow_id: 9, run_number: 1, head_sha: HEAD })],
+        [`workflows/9/runs?head_sha=${HEAD}`]: [0, JSON.stringify({ workflow_runs: [{ run_number: 2, status: 'in_progress' }] })],
+      },
+    },
+  );
+  assert.equal(run.status, 0, run.lines.join('\n'));
+  assert.equal(run.last, `required checks passed on ${HEAD}`);
+  assert.equal(run.stoppedAt, 11 * MIN, 'the superseded cancellation is not a verdict, so the wait runs on to the pass at 11 minutes');
+});
+
+test('checks wait: a job queued 15 minutes with no runner ends 1 naming the machine', async () => {
+  const waiting = { checks: checks({ test: 'pending', 'sweep-scope': 'pending' }), runs: runsReply(workflowRun(501, 'queued')), jobs: jobsReply(testJob()) };
+  const run = await checksWait([waiting]);
+  assert.equal(run.status, 1, run.lines.join('\n'));
+  assert.equal(run.last, 'a test job has waited 15 minutes for a machine: test (linux) waits for a runner labelled self-hosted, linux');
+  assert.equal(run.stoppedAt, 15 * MIN);
+});
+
+test('checks wait: with no required check reported, the wait ends 1 at 10 minutes, measured from Ready for missing reports, whether or not another run is unfinished', async () => {
+  const noRun = await checksWait([NO_RUN_PASS]);
+  assert.equal(noRun.status, 1, noRun.lines.join('\n'));
+  assert.equal(noRun.last, NO_RUN_REASON);
+  assert.ok(noRun.callTimes.includes(9.5 * MIN), 'the wait was still reading at 9 minutes 30 seconds');
+  assert.equal(noRun.stoppedAt, 10 * MIN);
+
+  const unrelated = { checks: UNREPORTED, runs: runsReply(workflowRun(501, 'in_progress')), jobs: jobsReply(testJob({ status: 'in_progress', runner_name: 'runner-1' })) };
+  const unreported = await checksWait([unrelated], { ready: -4 });
+  assert.equal(unreported.status, 1, unreported.lines.join('\n'));
+  assert.equal(unreported.last, `no required check has reported for ${HEAD} within 10 minutes of Ready`);
+  assert.ok(unreported.callTimes.includes(5.5 * MIN), 'the wait was still reading at 5 minutes 30 seconds');
+  assert.equal(unreported.stoppedAt, 6 * MIN, 'the bound is ten minutes after Ready, not after the first read');
+});
