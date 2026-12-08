@@ -405,8 +405,8 @@ const CHECKS_PASSED = checks({ test: 'pass', 'sweep-scope': 'skipping' });
 // by a step's `identityTakes` ms after its identity reply, and by `rulesTakes` ms after every rules reply but the first.
 // `ready` and `deadline` are minutes from START_CLOCK. One synchronous `ghExec(args, env)` serves every read and records the
 // environment each was given. A sleep past the two-hundredth, or a clock past 50 minutes, means the wait never stopped.
-/** @param {object[]} steps @param {ScenarioOptions & { ready?: number, deadline?: number, env?: object, rulesTakes?: number, mainOptions?: object }} [options] */
-async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_HOST: 'ghe.example.com' }, rulesTakes = 0, mainOptions = {}, ...scenarioOptions } = {}) {
+/** @param {object[]} steps @param {ScenarioOptions & { ready?: number, deadline?: number, env?: object, rulesTakes?: number }} [options] */
+async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_HOST: 'ghe.example.com' }, rulesTakes = 0, ...scenarioOptions } = {}) {
   const scenario = createScenario(steps, { origin: ORIGIN, ...scenarioOptions });
   const calls = [];
   const envs = [];
@@ -427,14 +427,15 @@ async function checksWait(steps, { ready = 0, deadline = ready + 45, env = { GH_
   const gitExec = () => (scenarioOptions.origin ?? ORIGIN).url + '\n';
   const lines = [];
   const output = { log: (line) => lines.push(line), error: (line) => lines.push(line) };
-  let sleeps = 0;
+  const sleepTimes = [];
   const sleep = async (ms) => {
+    sleepTimes.push(ms);
     clock += ms;
-    if (++sleeps > 200 || clock - START_CLOCK > 50 * MIN) throw new Error('the watch did not stop');
+    if (sleepTimes.length > 200 || clock - START_CLOCK > 50 * MIN) throw new Error('the watch did not stop');
   };
-  const status = await main(['--checks', '7', HEAD, at(ready), at(deadline)], { ghExec, gitExec, output, now: () => clock, sleep, env, ...mainOptions });
+  const status = await main(['--checks', '7', HEAD, at(ready), at(deadline)], { ghExec, gitExec, output, now: () => clock, sleep, env });
   assertReadOnly(calls);
-  return { status, lines, last: lines.at(-1), calls, envs, callTimes, stoppedAt: clock - START_CLOCK };
+  return { status, lines, last: lines.at(-1), calls, envs, callTimes, sleepTimes, stoppedAt: clock - START_CLOCK };
 }
 
 test('merge-watch exits 2 with its usage before any gh call for a missing, non-numeric or extra argument, or any flag outside the draft form', () => {
@@ -3496,4 +3497,52 @@ test('checks wait: no read starts at the deadline itself', async () => {
   const run = await checksWait(Array.from({ length: 50 }, () => ({ ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) })), { deadline: 20 });
   assert.equal(run.status, 75, run.lines.join('\n'));
   assert.ok(run.callTimes.every((time) => time < 20 * MIN), `a read started at or after the deadline: ${run.callTimes.filter((time) => time >= 20 * MIN)}`);
+});
+
+test('checks wait: once a required check has reported, a listing that later empties keeps the wait going', async () => {
+  const pending = { ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) };
+  const run = await checksWait([
+    ...Array.from({ length: 22 }, () => pending),
+    ...Array.from({ length: 2 }, () => ({ ...IN_PROGRESS, checks: UNREPORTED })),
+    { checks: CHECKS_PASSED },
+    { checks: CHECKS_PASSED },
+  ]);
+  assert.equal(run.status, 0, run.lines.join('\n'));
+  assert.equal(run.last, `required checks passed on ${HEAD}`);
+  assert.ok(run.callTimes.some((time) => time >= 11 * MIN), 'the wait read on past minute 11');
+});
+
+test('checks wait: with no test run on the head, a watch started after Ready, or reads that take time, ends with the no-run reason', async () => {
+  const late = await checksWait([NO_RUN_PASS], { ready: -0.5 });
+  assert.equal(late.status, 1, late.lines.join('\n'));
+  assert.equal(late.last, NO_RUN_REASON);
+  assert.equal(late.stoppedAt, 10 * MIN, 'the no-run clock starts at the first observation');
+
+  const slow = await checksWait([{ ...NO_RUN_PASS, identityTakes: 1000 }]);
+  assert.equal(slow.status, 1, slow.lines.join('\n'));
+  assert.equal(slow.last, NO_RUN_REASON);
+});
+
+test('checks wait: a GH_REPO of the host alone is refused before any gh call', async () => {
+  const run = await checksWait([{ checks: CHECKS_PASSED }], { env: { GH_REPO: 'github.com/' } });
+  assert.equal(run.status, 1, run.lines.join('\n'));
+  assert.equal(run.last, "GH_REPO does not name the origin's repository owner/repo");
+  assert.deepEqual(run.calls, []);
+});
+
+test('checks wait: an identity reply whose head is not a string gives 74', async () => {
+  const run = await checksWait([{ identity: identityOf({ headRefOid: [HEAD] }), checks: CHECKS_PASSED }]);
+  assert.equal(run.status, 74, run.lines.join('\n'));
+  assert.ok(run.last.startsWith('unreadable pull request identity: '), run.last);
+});
+
+test('checks wait: a pass that ends at or after the deadline never asks to sleep for a negative time', async () => {
+  const laterRules = [0, [
+    [{ type: 'pull_request', parameters: {} }],
+    [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'sweep-scope' }, { context: 'lint' }] } }],
+  ]];
+  const run = await checksWait([{ checks: CHECKS_PASSED }, {}], { deadline: 5, rulesTakes: 6 * MIN, laterRules });
+  assert.equal(run.status, 75, run.lines.join('\n'));
+  assert.ok(run.sleepTimes.length > 0, 'the pass asked to sleep');
+  assert.ok(run.sleepTimes.every((ms) => ms >= 0), `a negative sleep was asked for: ${run.sleepTimes}`);
 });
