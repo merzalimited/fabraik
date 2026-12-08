@@ -3174,7 +3174,8 @@ test('an answer from the inbox runs answer-menu and then reads the waiting menus
   assert.deepEqual(itemButtons(host.render(), ask.key), [], 'the sent ask offers no answer again');
 });
 
-// new behaviour: an answered ask is Handled, not Needs you (owner decision 1: it leaves the count and Herdr's order).
+// new behaviour: an answered ask is Handled, not Needs you (owner decision 1: it leaves the count and Herdr's order). The Handled
+// count is asserted inside the Handled heading's own row, a tightened existing assertion that passed before.
 test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leaves it", async () => {
   const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
@@ -3184,10 +3185,59 @@ test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leav
   const drawn = strings(tree);
   assert.ok(!drawn.includes('1 need you'), `the answered ask is no longer counted: ${drawn.join(' | ')}`);
   assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the answered session');
-  assert.ok(drawn.includes('Handled') && drawn.includes('1'), `a Handled section counts the answered ask: ${drawn.join(' | ')}`);
+  const heading = new Map(walk(tree)).get(pathTo(tree, 'Handled').at(-1));
+  assert.deepEqual(strings(heading), ['Handled', '1'], `the Handled heading holds its count of the answered ask: ${drawn.join(' | ')}`);
   assert.ok(drawn.includes('Sent; waiting for the job to take it'), 'its receipt is drawn');
   assert.ok(drawn.includes('No Undo: the job may already have acted, so correct it in its tab'), 'with the reason it has no Undo');
   assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's next and previous agent leave the answered session out");
+});
+
+// new behaviour / regression: one unreadable ask is one problem line on its own card or Handled row, never a throw out of render(),
+// as at the job base, where every read of an ask ran inside the card's own guard. A menu item with kind 'question' whose question has no
+// options passes the panel's own item check, so it reaches the card.
+const MALFORMED_QUESTION = { card: '7', questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false }] };
+const problemLinesOf = (tree) => strings(tree).filter((line) => line.startsWith('card 7 cannot be read: '));
+
+test('a malformed question in Needs you is one problem line and a valid sibling card still draws', async () => {
+  const bad = waitingMenu(1, MALFORMED_QUESTION);
+  const good = waitingMenu(2, { card: '8', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2)], printed: () => ({ items: [bad, good], problems: [] }) });
+  let tree;
+  assert.doesNotThrow(() => { tree = host.render(); }, 'one malformed ask does not stop the Inbox rendering');
+  assert.equal(problemLinesOf(tree).length, 1, `the bad card draws one problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(buttonOf(tree, good.key, 'Allow once'), "the valid sibling's Allow control is drawn");
+});
+
+test('a malformed answered question in Handled is one problem line and the Running rows still draw', async () => {
+  // An answered ask is not a draft, so its missing `questions` reaches the Handled row's title read, as at the base.
+  const bad = waitingMenu(1, { card: '7', questions: undefined, delivery: 'sent', answerable: false });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [bad], problems: [] }) });
+  let tree;
+  assert.doesNotThrow(() => { tree = host.render(); }, 'one malformed answered ask does not stop the Inbox rendering');
+  assert.equal(problemLinesOf(tree).length, 1, `the answered ask draws one problem line: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('Running') && nodeWithId(tree, 'fabraik-queue-go-t2'), 'the Running rows still draw');
+});
+
+// The nodes below `node` that are neither text nor an element: Herdr's child API takes text or an element, never a bare object.
+const undrawableKids = (node) => node.kids.flatMap((kid) => (typeof kid === 'string' ? [] : typeof kid.kind === 'string' ? undrawableKids(kid) : [kid]));
+
+test('a cached merge whose title is not text draws no title and keeps the deliver controls', async () => {
+  const deliver = waitingMenu(1, { version: DELIVER_VERSION });
+  const cache = panelCache([queueItem('merge', 5, { ...DELIVER_VERSION, title: {} })]);
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [deliver], problems: [] }), cache });
+  const tree = host.render();
+  assert.deepEqual(undrawableKids(tree), [], 'no object is drawn as a title or anything else');
+  assert.ok(itemButtons(cardOf(tree, deliver.key), deliver.key).length > 0, 'the card keeps its controls');
+});
+
+test('an option description that is not text is not drawn and the tile and answer box stay', async () => {
+  const question = { ...COLOUR_QUESTION, options: [{ label: 'Red', description: {} }, { label: 'Blue' }] };
+  const ask = waitingMenu(1, { card: '7', questions: [question] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  const tree = host.render();
+  assert.deepEqual(undrawableKids(tree), [], 'no description object is drawn');
+  assert.ok(strings(tree).includes('Red') && strings(tree).includes('Blue'), 'both tiles keep their labels');
+  assert.equal(nodesOf(tree, 'input').length, 1, 'the answer box stays');
 });
 
 // new behaviour: an ask the queue already holds as queued or sent, never answered in this panel, is Handled (owner decision 1).
@@ -3347,7 +3397,7 @@ test("the anchors use Herdr's mono setting and fall back when it is not a name",
   }
 });
 
-// new behaviour: only the Inbox pill gained a dot; a Decisions kind chip is drawn without one, as before.
+// existing behaviour (preservation): only the Inbox pill gained a dot; a Decisions kind chip is drawn without one, as before.
 test('a Decisions kind chip carries no dot, as before the Inbox pill gained one', async () => {
   const tree = (await itemScene([retroItem()])).render();
   const nodes = [...walk(tree)].map(([node]) => node);
