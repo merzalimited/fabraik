@@ -461,6 +461,7 @@ const changed = (tier, direction = null) => ({ outcome: 'change', tier, directio
 test('settings state: a machine setting change is tier 1', async () => {
   const { home } = homeWithList(JSON.stringify({ projects: [listed('alpha', true), listed('beta', true), listed('gamma', true)] }));
   assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 6 }), changed(1));
+  assert.deepEqual(await classified({}, { scope: 'machine', key: 'cap', value: 16 }), changed(1));
   assert.deepEqual(await classified({}, { scope: 'machine', key: 'enrolledProjects', value: ['alpha', 'beta'] }, { home }), changed(1));
 
   await refusedChange({}, { scope: 'machine', key: 'cap', value: 0 }, 'cap must be a whole number from 1 to 16, not 0');
