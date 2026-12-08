@@ -1148,28 +1148,35 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
     INSTALLED_WINDOWS_SHARD_1: '${{ needs.installed_windows_shard_1.result }}',
     INSTALLED_WINDOWS_SHARD_2: '${{ needs.installed_windows_shard_2.result }}',
     WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
+    EVENT: '${{ github.event_name }}',
   });
-  /** @type {[Record<string, string | undefined>, boolean, string][]} */
-  const table = [[gateRow(), true, 'every shard succeeded with Windows reached']];
+  // Every row runs under both events; the second element lists the events that admit it.
+  const events = ['pull_request', 'merge_group'];
+  /** @type {[Record<string, string | undefined>, string[], string][]} */
+  const table = [[gateRow(), events, 'every shard succeeded with Windows reached']];
   for (const shard of SHARD_LANES) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-      table.push([gateRow({ [shard]: result }), false, `${shard}=${result ?? 'unset'}`]);
+      table.push([gateRow({ [shard]: result }), [], `${shard}=${result ?? 'unset'}`]);
     }
   }
-  /** @param {string | undefined} first @param {string | undefined} second @param {string} reached @param {boolean} admitted */
+  /** @param {string | undefined} first @param {string | undefined} second @param {string} reached @param {string[]} admitted */
   const windowsRow = (first, second, reached, admitted) => table.push([
     gateRow({ INSTALLED_WINDOWS_SHARD_1: first, INSTALLED_WINDOWS_SHARD_2: second, WINDOWS_REACHED: reached }),
     admitted,
     `Windows shards ${first ?? 'unset'}+${second ?? 'unset'} with reached=${JSON.stringify(reached)}`,
   ]);
-  windowsRow('skipped', 'skipped', 'false', true);
-  for (const reached of ['false', '', 'other']) windowsRow('success', 'success', reached, false);
-  for (const reached of ['true', '']) windowsRow('skipped', 'skipped', reached, false);
+  // A merge group always runs Windows, so only a pull request may skip both Windows shards.
+  windowsRow('skipped', 'skipped', 'false', ['pull_request']);
+  for (const reached of ['false', '', 'other']) windowsRow('success', 'success', reached, []);
+  for (const reached of ['true', '']) windowsRow('skipped', 'skipped', reached, []);
   for (const [first, second] of [['success', 'skipped'], ['cancelled', 'success'], ['skipped', undefined]]) {
-    for (const reached of ['true', 'false']) windowsRow(first, second, reached, false);
+    for (const reached of ['true', 'false']) windowsRow(first, second, reached, []);
   }
-  for (const [row, admitted, label] of table) {
-    assert.equal(confirmGate(row) === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label}`);
+  for (const [row, admittedUnder, label] of table) {
+    for (const event of events) {
+      const admitted = admittedUnder.includes(event);
+      assert.equal(confirmGate({ ...row, EVENT: event }) === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label} on ${event}`);
+    }
   }
 });
 
@@ -1484,6 +1491,24 @@ test('ANTI-REGRESSION: merge-group classification uses the exact checked-out syn
   });
   for (const checkout of Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((candidate) => candidate.uses?.startsWith('actions/checkout@'))) {
     assert.equal(checkout.with.ref, undefined, 'checkout defaults to the event merge commit');
+  }
+});
+
+// new behaviour: a merge group always runs Windows, so the skip list applies only to a pull request.
+test('ANTI-REGRESSION: a skip-listed change skips Windows on a pull request and keeps it required on a merge group', (t) => {
+  const fixture = siteFixture(t);
+  const head = fixture.commitOnBranch('readme-only', ['README.md']);
+  fixture.git('checkout', '--quiet', '--detach', fixture.base);
+  fixture.git('merge', '--no-ff', '--quiet', '-m', 'merge group', head);
+  const merge = fixture.git('rev-parse', 'HEAD');
+  for (const [env, expected] of /** @type {[Record<string, string>, string][]} */ ([
+    [{ GITHUB_EVENT_NAME: 'pull_request', BASE_REF: 'main', BASE_SHA: fixture.base, HEAD_SHA: head, MERGE_SHA: merge }, 'false'],
+    [{ GITHUB_EVENT_NAME: 'merge_group', BASE_REF: 'refs/heads/main', BASE_SHA: fixture.base, HEAD_SHA: merge, MERGE_SHA: merge }, 'true'],
+  ])) {
+    const result = classifyCheckout(fixture, env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.split('\n')[0], 'README.md', `${env.GITHUB_EVENT_NAME} must classify the README.md-only change set`);
+    assert.equal(result.written.match(/^windows=(.*)$/m)?.[1], expected, `${env.GITHUB_EVENT_NAME} must set windows=${expected}`);
   }
 });
 
