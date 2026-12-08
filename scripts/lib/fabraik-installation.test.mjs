@@ -1754,10 +1754,9 @@ test('update preserves non-executable permission bits on a verified no-op', { sk
   assert.equal(lstatSync(join(target, SEAT_PATH)).mode & 0o777, 0o600);
 });
 
-test('update applies mode-only releases through the Git index', async (t) => {
-  const config = '.codex/config.toml';
-  const defaults = 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n';
-  const { runUpdate } = await import('./fabraik-update.mjs');
+// An installation whose checkout takes modes from the index and whose next release only swaps the executable
+// classification of `.githooks/fixture` (to 100644) and `shared/gain.txt` (to 100755).
+function modeOnlyInstallation(t) {
   const { target, put } = installation(t);
   const hook = '.githooks/fixture'; const gain = 'shared/gain.txt';
   const gainText = 'Gain executable classification only.\n';
@@ -1777,6 +1776,14 @@ test('update applies mode-only releases through the Git index', async (t) => {
   gitAt(target, 'update-index', '--chmod=-x', '--', gain);
   commitFixture(target);
   assert.equal(gitAt(target, 'config', '--get', 'core.fileMode').trim(), 'false');
+  return { target, hook, gain, next, exec: fixtureExec(updateReplies(previous, next)) };
+}
+
+test('update applies mode-only releases through the Git index', async (t) => {
+  const config = '.codex/config.toml';
+  const defaults = 'model_auto_compact_token_limit = 200000\nmodel_auto_compact_token_limit_scope = "total"\n';
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const { target, hook, gain, next, exec } = modeOnlyInstallation(t);
   const indexEntry = (path) => {
     const row = gitAt(target, 'ls-files', '--stage', '--', path).trim();
     const match = /^(100644|100755) ([0-9a-f]+) 0\t(.+)$/.exec(row);
@@ -1787,7 +1794,7 @@ test('update applies mode-only releases through the Git index', async (t) => {
   assert.equal(oldHook.mode, '100755'); assert.equal(oldGain.mode, '100644');
   const hookBytes = readFileSync(join(target, hook)); const gainBytes = readFileSync(join(target, gain));
   const manual = readFileSync(join(target, 'AGENTS.md')); const customers = customerSnapshot(target);
-  const exec = fixtureExec(updateReplies(previous, next)); const lines = [];
+  const lines = [];
   assert.equal(await runUpdate({ target, tag: NEXT_TAG, exec, log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.match(lines.join('\n'), /update: updated/);
   assert.match(lines.join('\n'), /affected paths.*\.githooks\/fixture.*shared\/gain\.txt/);
@@ -1802,6 +1809,157 @@ test('update applies mode-only releases through the Git index', async (t) => {
   commitFixture(target); const before = snapshot(target); const noop = [];
   assert.equal(await runUpdate({ target, tag: NEXT_TAG, exec, log: (line) => noop.push(line) }), 3, noop.join('\n'));
   assert.match(noop.join('\n'), /verified no-op/); assert.deepEqual(snapshot(target), before);
+});
+
+// The worktree outside `.git`, with the index rows, so a restored tree compares equal whatever Git rewrote inside `.git`.
+const liveState = (target) => ({ tree: Object.fromEntries(Object.entries(snapshot(target)).filter(([path]) => !path.startsWith('.git/'))), index: trackedIndex(target) });
+const slashed = (path) => String(path).replaceAll('\\', '/');
+const inActivationFolder = (path) => /\/\.fabraik-activation-[^/]+\//.test(slashed(path));
+// The manifest bytes with the `.githooks/fixture` entry left out, in the serialization the update writes.
+const withoutHookEntry = (data) => {
+  const manifest = JSON.parse(String(data));
+  return Buffer.from(`${JSON.stringify({ ...manifest, entries: manifest.entries.filter(({ path }) => path !== '.githooks/fixture') }, null, 2)}\n`);
+};
+/**
+ * Runs an update with each named `fs` function, and `child_process.spawnSync`, wrapped for the run; a wrapper takes the
+ * native function first. Every rename and link the run makes is recorded as its two paths.
+ * @param {import('node:test').TestContext} context @param {string} target @param {(args: string[]) => string} exec
+ * @param {{ fs?: Partial<Record<WrappedFs, (native: Function, ...args: any[]) => unknown>>, spawnSync?: (native: Function, ...args: any[]) => unknown }} wrappers any because each wraps a differently typed native
+ * @typedef {'chmodSync' | 'linkSync' | 'renameSync' | 'writeFileSync'} WrappedFs
+ */
+async function wrappedUpdate(context, target, exec, wrappers) {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const moves = [];
+  const mocks = [];
+  for (const name of new Set(/** @type {WrappedFs[]} */ (['renameSync', 'linkSync', ...Object.keys(wrappers.fs ?? {})]))) {
+    const native = fs[name];
+    const wrapper = wrappers.fs?.[name] ?? ((call, ...args) => call(...args));
+    mocks.push(context.mock.method(fs, name, (...args) => {
+      if (name === 'renameSync' || name === 'linkSync') moves.push(args.slice(0, 2).map(String));
+      return wrapper((...callArgs) => Reflect.apply(native, fs, callArgs), ...args);
+    }));
+  }
+  if (wrappers.spawnSync) {
+    const native = childProcess.spawnSync; const wrapper = wrappers.spawnSync;
+    mocks.push(context.mock.method(childProcess, 'spawnSync', (...args) => wrapper((...callArgs) => Reflect.apply(native, childProcess, callArgs), ...args)));
+  }
+  syncBuiltinESMExports();
+  const lines = [];
+  let status;
+  try {
+    status = await runUpdate({ target, tag: NEXT_TAG, exec, log: (line) => lines.push(line) });
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  return { status, output: lines.join('\n'), moves };
+}
+
+// new behaviour: the oracle is the manifest's executable classification and the tree as it stood before the run.
+test('refuses a file mode that differs from the manifest', async (t) => {
+  await t.test('on disk', { skip: process.platform === 'win32' ? 'Windows does not expose the disk executable bit this case changes.' : false }, async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { chmodSync: (call, path, mode) => {
+      if (!slashed(path).endsWith('/.githooks/fixture')) return call(path, mode);
+      fired = true;
+      return call(path, 0o644);
+    } } });
+    assert.ok(fired, 'the wrapper must set the hook file to a non-executable mode');
+    assert.equal(run.status, 1, run.output);
+    assert.ok(run.output.includes('.githooks/fixture'), run.output);
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  await t.test('in the index', async (child) => {
+    const { target, gain, exec } = modeOnlyInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+      const at = !fired && file === 'git' && Array.isArray(args) && args.includes('update-index') ? args.findIndex((arg) => arg.startsWith('100755,') && arg.endsWith(`,${gain}`)) : -1;
+      if (at === -1) return call(file, args, options);
+      fired = true;
+      return call(file, args.with(at, args[at].replace('100755,', '100644,')), options);
+    } });
+    assert.ok(fired, `the wrapper must record ${gain} as 100644`);
+    assert.equal(run.status, 1, run.output);
+    assert.ok(run.output.includes(gain), run.output);
+    assert.deepEqual(liveState(target), before);
+  });
+});
+
+// new behaviour: the oracle is the verified release's bytes and the tree as it stood before the run.
+test('refuses a candidate file whose bytes differ from the verified manifest', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const before = liveState(target);
+  let fired = false;
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { writeFileSync: (call, path, data, ...rest) => {
+    if (!slashed(path).endsWith('/.githooks/fixture')) return call(path, data, ...rest);
+    fired = true;
+    return call(path, Buffer.concat([Buffer.from(data), Buffer.from('// altered\n')]), ...rest);
+  } } });
+  assert.ok(fired, 'the wrapper must alter the hook file bytes');
+  assert.equal(run.status, 1, run.output);
+  assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+  assert.deepEqual(liveState(target), before);
+});
+
+// new behaviour: the oracle is the planned receipt, which lists `.githooks/fixture`, and the tree before the run.
+test('refuses an installed manifest that differs from the planned receipt', async (t) => {
+  await t.test('staged', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let fired = false;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { writeFileSync: (call, path, data, ...rest) => {
+      if (!slashed(path).endsWith(`/${MANIFEST_PATH}`)) return call(path, data, ...rest);
+      fired = true;
+      return call(path, withoutHookEntry(data), ...rest);
+    } } });
+    assert.ok(fired, 'the wrapper must drop the hook entry from the written manifest');
+    assert.equal(run.status, 1, run.output);
+    assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+    assert.deepEqual(liveState(target), before);
+  });
+
+  // Declared absence: the baseline publishes through no link, so the wrapper never fires there.
+  await t.test('live', async (child) => {
+    const { target, replies } = updateInstallation(child);
+    const before = liveState(target);
+    let rewritten;
+    const run = await wrappedUpdate(child, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+      const result = call(existing, live);
+      if (rewritten === undefined && slashed(live).endsWith(`/${MANIFEST_PATH}`) && !inActivationFolder(live)) {
+        rewritten = withoutHookEntry(readFileSync(live));
+        fs.writeFileSync(live, rewritten);
+      }
+      return result;
+    } } });
+    assert.ok(rewritten, 'the wrapper must rewrite the live manifest in place after linking it');
+    assert.equal(run.status, 4, run.output);
+    assert.ok(run.output.includes(MANIFEST_PATH), run.output);
+    assert.deepEqual(readFileSync(join(target, MANIFEST_PATH)), rewritten);
+    const after = liveState(target);
+    const others = (tree) => Object.fromEntries(Object.entries(tree).filter(([path]) => path !== MANIFEST_PATH && !path.startsWith('.fabraik-activation-')));
+    assert.deepEqual({ tree: others(after.tree), index: after.index }, { tree: others(before.tree), index: before.index });
+  });
+});
+
+// new behaviour: the oracle is the tree, modes and index rows as they stood before the run.
+test('a failed activation leaves the prior tree', async (t) => {
+  const { target, exec } = modeOnlyInstallation(t);
+  const before = liveState(target);
+  let batches = 0;
+  const run = await wrappedUpdate(t, target, exec, { spawnSync: (call, file, args, options) => {
+    if (file !== 'git' || !Array.isArray(args) || !args.includes('update-index')) return call(file, args, options);
+    batches += 1;
+    if (batches !== 2) return call(file, args, options);
+    return { pid: 0, output: [null, '', 'fixture update-index failure'], stdout: '', stderr: 'fixture update-index failure', status: 1, signal: null };
+  } });
+  assert.ok(batches >= 2, 'the wrapper must fail the second update-index batch');
+  assert.equal(run.status, 1, run.output);
+  assert.deepEqual(liveState(target), before);
 });
 
 test('update refuses an edited rendered seat with its diff and zero writes', async (t) => {

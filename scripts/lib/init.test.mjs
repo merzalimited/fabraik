@@ -2726,6 +2726,39 @@ test('direct docs installation is write-once, decline-safe, and executable', asy
   assert.deepEqual(plan(modeless, answersFor()), { writes: [], kept: [] });
 });
 
+// new behaviour: the oracle is the gate's planned 100755 and the target as it stood before the run.
+test('refuses an index-backed direct-docs gate mode that differs from its plan', async (t) => {
+  const gate = 'scripts/gates/pre-push-main';
+  const fx = fixture(t);
+  assert.equal(spawnSync('git', ['-C', fx.target, 'config', 'core.fileMode', 'false'], { env: fx.env }).status, 0);
+  // The worktree outside `.git`, with the index rows, so a restored target compares equal whatever Git rewrote inside `.git`.
+  const state = () => ({
+    tree: Object.fromEntries(Object.entries(treeDigest(fx.target)).filter(([path]) => !path.startsWith('.git/'))),
+    index: spawnSync('git', ['-C', fx.target, 'ls-files', '--stage'], { encoding: 'utf8', env: fx.env }).stdout,
+  });
+  const before = state();
+  const nativeSpawn = childProcess.spawnSync;
+  let fired = false;
+  const processes = t.mock.method(childProcess, 'spawnSync', (file, args, options) => {
+    const at = !fired && file === 'git' && Array.isArray(args) && args.includes('update-index') ? args.findIndex((arg) => arg.startsWith('100755,') && arg.endsWith(`,${gate}`)) : -1;
+    if (at === -1) return nativeSpawn(file, args, options);
+    fired = true;
+    return nativeSpawn(file, args.with(at, args[at].replace('100755,', '100644,')), options);
+  });
+  syncBuiltinESMExports();
+  let run;
+  try {
+    run = await command(fx, answersFor({ directDocs: true }), [projectReply(7)]);
+  } finally {
+    processes.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(fired, 'the wrapper must record the gate as 100644');
+  assert.equal(run.code, 1, run.lines.join('\n'));
+  assert.ok(run.lines.join('\n').includes(gate), run.lines.join('\n'));
+  assert.deepEqual(state(), before);
+});
+
 
 test('direct docs installation refuses unsafe paths and helper collisions before external work', async (t) => {
   const gate = 'scripts/gates/pre-push-main';
