@@ -1577,7 +1577,7 @@
     },
     {
       "path": "scripts/lib/factory-sync.test.mjs",
-      "sha256": "0661431b71e73246628ba895e3a6f5f890b10c7f91fc452549ec7e8cf81911cb"
+      "sha256": "4047bd69ce31cbd2b8420ac4fc73946b5038707a3d308b88fc0c11957d6abc52"
     },
     {
       "path": "scripts/lib/fake-gh.mjs",

@@ -2184,6 +2184,192 @@ test('a rollback puts no backup back through a parent that became a symlink', as
   assert.ok(run.output.includes(`${path} (its previous file could not be put back, and it is ${folder}/backup/${path}`), run.output);
 });
 
+const gitRefusal = (message) => ({ pid: 0, output: [null, '', message], stdout: '', stderr: message, status: 1, signal: null });
+
+// new behaviour: the oracle is the index as it stood before the run, with the row another command staged at a path of
+// the batch this run never reached; that row is the planned one, so only the batches that ran tell it apart.
+test('a rollback undoes no index row of a batch that never ran', async (t) => {
+  for (const readBack of ['fails', 'succeeds']) {
+    await t.test(`the first batch fails, another command stages a later batch's path with its planned row, and the read-back ${readBack}`, async (child) => {
+      const { target, hook, gain, exec } = modeOnlyInstallation(child);
+      const before = liveState(target);
+      const blob = gitAt(target, 'rev-parse', `HEAD:${hook}`).trim();
+      let firstBatch;
+      let staged;
+      const run = await wrappedUpdate(child, target, exec, { spawnSync: (call, file, args, options) => {
+        const git = file === 'git' && Array.isArray(args);
+        if (git && firstBatch === undefined && args.includes('update-index')) {
+          firstBatch = args.filter((arg) => arg.includes(','));
+          return gitRefusal('fixture update-index failure');
+        }
+        if (git && firstBatch !== undefined && staged === undefined && args.includes('ls-files')) {
+          const update = call('git', ['-C', target, 'update-index', '--cacheinfo', `100644,${blob},${hook}`], options);
+          assert.equal(update.status, 0, update.stderr);
+          staged = `100644 ${blob} 0\t${hook}`;
+          if (readBack === 'fails') return gitRefusal('fixture ls-files failure');
+        }
+        return call(file, args, options);
+      } });
+      assert.deepEqual(firstBatch?.map((arg) => arg.replace(/,[0-9a-f]+,/, ',<blob>,')), [`100755,<blob>,${gain}`], 'the first batch records only the gained executable');
+      assert.ok(staged, `the wrapper must stage ${hook} with its planned row at the read-back after the failed batch`);
+      assert.equal(run.status, 1, run.output);
+      const expected = before.index.split('\0').map((row) => (row.endsWith(`\t${hook}`) ? staged : row)).join('\0');
+      assert.equal(trackedIndex(target), expected);
+      assert.deepEqual(liveState(target).tree, before.tree);
+    });
+  }
+});
+
+/**
+ * Runs `activate` with each named `fs` function wrapped for the run; a wrapper takes the native function first.
+ * @param {import('node:test').TestContext} context @param {Parameters<typeof import('./activation.mjs').activate>[0]} activation
+ * @param {Partial<Record<'lstatSync' | 'mkdirSync', (native: Function, ...args: any[]) => unknown>>} wrappers any because each wraps a differently typed native
+ */
+async function wrappedActivate(context, activation, wrappers) {
+  const { activate } = await import('./activation.mjs');
+  const mocks = Object.entries(wrappers).map(([name, wrapper]) => {
+    const native = fs[/** @type {'lstatSync' | 'mkdirSync'} */ (name)];
+    return context.mock.method(fs, /** @type {'lstatSync' | 'mkdirSync'} */ (name), (...args) => wrapper((...callArgs) => Reflect.apply(native, fs, callArgs), ...args));
+  });
+  syncBuiltinESMExports();
+  try {
+    return await activate(activation);
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+// new behaviour: the oracle is the folder the run created, which the fault in its first identity read leaves on disk.
+test('a rollback names and leaves a folder it created whose identity could not be read', async (t) => {
+  const { target, fixture } = installation(t);
+  const fresh = join(target, 'fresh');
+  let fired = false;
+  // The identity read just after the folder is made, not the look for a missing folder, which takes no bigint.
+  const result = await wrappedActivate(t, {
+    root: target, writes: [{ path: 'fresh/new.txt', data: 'New bytes in a new folder.\n', prior: null }],
+    manifest: { entries: fixture.payload.manifest.entries }, plannedManifestBytes: readFileSync(join(target, MANIFEST_PATH)),
+  }, { lstatSync: (call, path, options) => {
+    if (!fired && path === fresh && options?.bigint === true && options.throwIfNoEntry === undefined) {
+      fired = true;
+      throw fixtureFault('fixture lstat failure');
+    }
+    return call(path, options);
+  } });
+  assert.ok(fired, 'the wrapper must fail the first identity read of the created folder');
+  assert.ok('restored' in result && result.restored === false, JSON.stringify(result));
+  assert.match(result.cause, /fixture lstat failure/);
+  assert.ok(result.kept.some((line) => line.startsWith('fresh (a folder this run created')), JSON.stringify(result.kept));
+  assert.ok(lstatSync(fresh).isDirectory());
+});
+
+// new behaviour: the oracle is a folder outside the target, which no folder this run creates may land in.
+test('activation creates no folder through a parent that became a symlink after it was created', async (t) => {
+  const { target, fixture } = installation(t);
+  const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
+  const fresh = join(target, 'fresh');
+  let fired = false;
+  // Once the first level is made, it moves aside and a link to the outside folder takes its place.
+  const result = await wrappedActivate(t, {
+    root: target, writes: [{ path: 'fresh/deep/new.txt', data: 'New bytes two folders down.\n', prior: null }],
+    manifest: { entries: fixture.payload.manifest.entries }, plannedManifestBytes: readFileSync(join(target, MANIFEST_PATH)),
+  }, { mkdirSync: (call, path, ...rest) => {
+    const made = call(path, ...rest);
+    if (!fired && path === fresh) {
+      fired = true;
+      fs.renameSync(fresh, join(aside, 'fresh'));
+      symlinkSync(outside, fresh, process.platform === 'win32' ? 'junction' : 'dir');
+    }
+    return made;
+  } });
+  assert.ok(fired, 'the wrapper must link the first created level outside the target');
+  assert.ok('restored' in result, JSON.stringify(result));
+  assert.deepEqual(readdirSync(outside), []);
+});
+
+// The activation folder an update left in the target.
+const activationFolder = (target) => readdirSync(target).filter((entry) => entry.startsWith('.fabraik-activation-'))[0];
+
+// new behaviour: the oracle is a file outside the target, which no restore may link into the target or remove.
+test('a rollback puts back no backup whose folder became a symlink', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const outside = mkdtempSync(join(tmpdir(), 'fabraik-outside-'));
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => { rmSync(outside, { recursive: true, force: true }); rmSync(aside, { recursive: true, force: true }); });
+  const path = '.githooks/fixture';
+  const victim = Buffer.from('A file outside the target.\n');
+  const outsideFile = join(outside, 'fixture');
+  writeFileSync(outsideFile, victim);
+  let fired = false;
+  // At the hook file's publication, after its backup, the backup's folder becomes a link outside, and the publication fails.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+    if (fired || inActivationFolder(live) || !slashed(live).endsWith(`/${path}`)) return call(existing, live);
+    fired = true;
+    const backups = join(target, activationFolder(target), 'backup', '.githooks');
+    fs.renameSync(backups, join(aside, '.githooks'));
+    symlinkSync(outside, backups, process.platform === 'win32' ? 'junction' : 'dir');
+    throw fixtureFault('fixture publication failure');
+  } } });
+  assert.ok(fired, `the wrapper must link the backup folder of ${path} outside the target at its publication`);
+  assert.deepEqual(readdirSync(outside), ['fixture']);
+  assert.deepEqual(readFileSync(outsideFile), victim);
+  assert.equal(lstatSync(outsideFile).nlink, 1);
+  assert.equal(run.status, 4, run.output);
+  assert.ok(run.output.includes(`${path} (its previous file could not be put back, and it is ${activationFolder(target)}/backup/${path}`), run.output);
+});
+
+// new behaviour: the oracle is the file the wrapper put at the backup path, with the backup's bytes and mode, which
+// is not the file this run moved aside.
+test('a rollback keeps a backup replaced by another file with the same bytes', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const path = '.githooks/fixture';
+  let replacement;
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, live) => {
+    if (replacement !== undefined || inActivationFolder(live) || !slashed(live).endsWith(`/${path}`)) return call(existing, live);
+    const backup = join(target, activationFolder(target), 'backup', path);
+    // Written beside the backup while it stands, so it is another file.
+    fs.writeFileSync(`${backup}.other`, readFileSync(backup));
+    fs.chmodSync(`${backup}.other`, lstatSync(backup).mode & 0o777);
+    fs.renameSync(`${backup}.other`, backup);
+    replacement = lstatSync(backup).ino;
+    throw fixtureFault('fixture publication failure');
+  } } });
+  assert.ok(replacement !== undefined, `the wrapper must replace the backup of ${path} at its publication`);
+  assert.equal(run.status, 4, run.output);
+  const folder = activationFolder(target);
+  assert.ok(run.output.includes(`${folder}/backup/${path}`), run.output);
+  assert.equal(lstatSync(join(target, folder, 'backup', path)).ino, replacement);
+  assert.equal(lstatSync(join(target, path), { throwIfNoEntry: false }), undefined);
+});
+
+// new behaviour: the oracle is the tree as it stood before the run; the linked folder holds the staged file itself, so
+// only its place, outside the target, tells it apart.
+test('refuses a staged copy whose folder became a symlink after it was written', async (t) => {
+  const { target, replies } = updateInstallation(t);
+  const aside = mkdtempSync(join(tmpdir(), 'fabraik-aside-'));
+  t.after(() => rmSync(aside, { recursive: true, force: true }));
+  const before = liveState(target);
+  let fired = false;
+  // The link probe follows every staged write and its first stat, so the folder moves before verification.
+  const run = await wrappedUpdate(t, target, fixtureExec(replies), { fs: { linkSync: (call, existing, link) => {
+    const result = call(existing, link);
+    if (!fired && slashed(link).endsWith('/link-probe')) {
+      fired = true;
+      const staged = join(dirname(link), 'staged', '.githooks');
+      fs.renameSync(staged, join(aside, '.githooks'));
+      symlinkSync(join(aside, '.githooks'), staged, process.platform === 'win32' ? 'junction' : 'dir');
+    }
+    return result;
+  } } });
+  assert.ok(fired, 'the wrapper must move the staged hook folder outside the target behind a link');
+  assert.equal(run.status, 1, run.output);
+  assert.match(run.output, /staged\/\.githooks\/fixture: its parent [^\n]* is a symlink/);
+  assert.deepEqual(run.moves.filter((paths) => !paths.every(inActivationFolder)), []);
+  assert.deepEqual(liveState(target), before);
+});
+
 // Signals the update's own process at its first `hash-object`, which both the in-place writes and a staged activation
 // reach only after changing the live tree; the marker file the environment names records that it fired.
 const INTERRUPT_PRELOAD = `--import=data:text/javascript;base64,${Buffer.from(`

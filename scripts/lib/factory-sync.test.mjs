@@ -1469,6 +1469,39 @@ test('recordIndexModes bounds Git arguments and preserves conflicting index entr
 
 });
 
+// new behaviour: the oracle is the row Git itself gives the executable file's bytes, the only row of the one batch that ran.
+test('recordIndexModes reports the rows of a batch only as that batch is about to run', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'factory-index-attempt-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'repository');
+  repository(root, ADOPTER_URL);
+  git(root, 'config', 'core.fileMode', 'false');
+  put(root, 'a.sh', '#!/bin/sh\n');
+  put(root, 'b.txt', 'text\n');
+  const blob = git(root, 'hash-object', '--', 'a.sh');
+  const nativeSpawn = childProcess.spawnSync;
+  let batches = 0;
+  const spawnMock = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    if (command === 'git' && args.includes('update-index')) {
+      batches += 1;
+      return { status: 1, stdout: '', stderr: 'fixture update-index failure' };
+    }
+    return nativeSpawn(command, args, options);
+  });
+  syncBuiltinESMExports();
+  const attempted = new Map();
+  try {
+    assert.throws(() => recordIndexModes(root, [{ path: 'a.sh', executable: true }, { path: 'b.txt' }], (rows) => {
+      for (const [path, row] of rows) attempted.set(path, row);
+    }), /cannot record a\.sh as executable/);
+  } finally {
+    spawnMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(batches, 1, 'the first update-index batch fails, so no later batch runs');
+  assert.deepEqual(attempted, new Map([['a.sh', `100755 ${blob} 0`]]));
+});
+
 test('--from, --check or an unknown flag prints the usage for --write and --render and exits 2', (t) => {
   const root = staleRepository(t, CANONICAL_URL);
   for (const args of [['--from', root], ['--check'], ['--into', root], ['--bogus']]) {

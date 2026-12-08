@@ -597,6 +597,152 @@ test('install refuses a manifest replaced after the preflight and never takes it
   assert.deepEqual(treeDigest(fx.target), before);
 });
 
+// Runs `run` with each hard link applyInstall makes into the target itself recorded, outside its activation folder;
+// `plant`, where given, is done at the first such link, before it is made. Returns the paths linked.
+async function linkedLive(t, run, plant) {
+  const link = fs.linkSync;
+  const live = [];
+  const linking = t.mock.method(fs, 'linkSync', (/** @type {Parameters<typeof link>} */ ...args) => {
+    if (!String(args[1]).includes('.fabraik-activation-')) {
+      if (live.length === 0) plant?.();
+      live.push(String(args[1]));
+    }
+    return link(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await run();
+  } finally {
+    linking.mock.restore();
+    syncBuiltinESMExports();
+  }
+  return live;
+}
+
+// An installed target missing only GLOSSARY.md, and the plan that puts it back, which writes nothing under `.agents`
+// or `.githooks`.
+async function glossaryOnly(t, answers) {
+  const fx = fixture(t);
+  await install(fx, answers);
+  rmSync(join(fx.target, 'GLOSSARY.md'));
+  const { refusals, state } = check(fx, answers);
+  assert.deepEqual(refusals, []);
+  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  assert.ok(pathsOf(writes).includes('GLOSSARY.md'));
+  assert.deepEqual(pathsOf(writes).filter((path) => path.startsWith('.agents/') || path.startsWith('.githooks/')), []);
+  return { fx, state, writes };
+}
+
+const folderLink = (from, to) => symlinkSync(from, to, process.platform === 'win32' ? 'junction' : 'dir');
+
+// new behaviour: the oracle is the tree as it stood once the receipt became a link, and the plan's refusal of a receipt
+// that is not a regular file.
+test('install refuses a receipt replaced after the preflight by a symlink to the same bytes, before any live change', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, async (t) => {
+  const answers = answersFor();
+  const fx = fixture(t);
+  const OURS = `${JSON.stringify({ canonical: fx.manifest.canonical, entries: fx.manifest.entries }, null, 2)}\n`;
+  write(fx.target, MANIFEST_PATH, OURS);
+  const { refusals, state } = check(fx, answers);
+  assert.deepEqual(refusals, []);
+  assert.equal(state.manifestHeld, true);
+  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  assert.equal(pathsOf(writes).includes(MANIFEST_PATH), false);
+  const moved = join(fx.base, 'manifest.json');
+  fs.renameSync(join(fx.target, MANIFEST_PATH), moved);
+  symlinkSync(moved, join(fx.target, MANIFEST_PATH), 'file');
+  const before = treeDigest(fx.target);
+
+  let thrown;
+  const live = await linkedLive(t, async () => {
+    thrown = /** @type {InstallError | undefined} */ (await applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }).then(() => undefined, (error) => error));
+  });
+  assert.deepEqual(live, []);
+  assert.ok(thrown, 'the install must be refused');
+  assert.equal(thrown.restored, true, thrown.message);
+  assert.ok(thrown.message.includes(`${MANIFEST_PATH} is not a regular file (a symlink)`), thrown.message);
+  assert.deepEqual(treeDigest(fx.target), before);
+  assert.equal(readFileSync(moved, 'utf8'), OURS);
+});
+
+// new behaviour: the oracle is the tree as it stood before the run, with the receipt the link the wrapper put there.
+test('install rolls back where its receipt became a symlink to the same bytes during publication, and leaves the link', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, async (t) => {
+  const answers = answersFor();
+  const fx = fixture(t);
+  const OURS = `${JSON.stringify({ canonical: fx.manifest.canonical, entries: fx.manifest.entries }, null, 2)}\n`;
+  write(fx.target, MANIFEST_PATH, OURS);
+  const { refusals, state } = check(fx, answers);
+  assert.deepEqual(refusals, []);
+  assert.equal(state.manifestHeld, true);
+  const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers, board: BOARD, state });
+  assert.equal(pathsOf(writes).includes(MANIFEST_PATH), false);
+  const before = treeDigest(fx.target);
+  const moved = join(fx.base, 'manifest.json');
+
+  const live = await linkedLive(t, () => assert.rejects(
+    applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
+    (err) => {
+      const thrown = /** @type {InstallError} */ (err);
+      assert.equal(thrown.restored, true, thrown.message);
+      assert.ok(thrown.message.includes(`${MANIFEST_PATH} is not a regular file (a symlink)`), thrown.message);
+      return true;
+    },
+  ), () => {
+    fs.renameSync(join(fx.target, MANIFEST_PATH), moved);
+    symlinkSync(moved, join(fx.target, MANIFEST_PATH), 'file');
+  });
+  assert.ok(live.length > 0, 'the wrapper must link the receipt at the first publication');
+  assert.equal(readlinkSync(join(fx.target, MANIFEST_PATH)), moved);
+  assert.equal(readFileSync(moved, 'utf8'), OURS);
+  assert.deepEqual(treeDigest(fx.target), { ...before, [MANIFEST_PATH]: `a link to ${moved}` });
+});
+
+// new behaviour: the oracle is the tree as it stood once the receipt's folder became a link, which no publication may
+// precede.
+test('install refuses a receipt whose folder became a link to the same bytes after the preflight, before any live change', async (t) => {
+  const answers = answersFor();
+  const { fx, state, writes } = await glossaryOnly(t, answers);
+  const moved = join(fx.base, 'agents-moved');
+  fs.renameSync(join(fx.target, '.agents'), moved);
+  folderLink(moved, join(fx.target, '.agents'));
+  const before = treeDigest(fx.target);
+
+  let thrown;
+  const live = await linkedLive(t, async () => {
+    thrown = /** @type {InstallError | undefined} */ (await applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }).then(() => undefined, (error) => error));
+  });
+  assert.deepEqual(live, []);
+  assert.ok(thrown, 'the install must be refused');
+  assert.equal(thrown.restored, true, thrown.message);
+  assert.match(thrown.message, new RegExp(`${MANIFEST_PATH.replaceAll('.', '\\.')}: its parent [^\\n]* is a symlink`));
+  assert.deepEqual(treeDigest(fx.target), before);
+});
+
+// new behaviour: the oracle is the tree as it stood before the run, with the shared entry's folder the link the wrapper
+// put there, and that folder's own files, moved whole behind it.
+test('install rolls back where a shared entry\'s folder became a link to the same bytes during publication', async (t) => {
+  const answers = answersFor();
+  const { fx, state, writes } = await glossaryOnly(t, answers);
+  const before = treeDigest(fx.target);
+  const moved = join(fx.base, 'githooks-moved');
+
+  const live = await linkedLive(t, () => assert.rejects(
+    applyInstall({ target: fx.target, manifest: fx.manifest, writes, state, env: fx.env }),
+    (err) => {
+      const thrown = /** @type {InstallError} */ (err);
+      assert.equal(thrown.restored, true, thrown.message);
+      assert.match(thrown.message, new RegExp(`${EXECUTABLE.replaceAll('.', '\\.')}: its parent [^\\n]* is a symlink`));
+      return true;
+    },
+  ), () => {
+    fs.renameSync(join(fx.target, '.githooks'), moved);
+    folderLink(moved, join(fx.target, '.githooks'));
+  });
+  assert.ok(live.length > 0, 'the wrapper must link the hooks folder at the first publication');
+  const hooks = Object.entries(before).filter(([path]) => path.startsWith('.githooks/'));
+  assert.deepEqual(treeDigest(fx.target), { ...Object.fromEntries(Object.entries(before).filter(([path]) => !path.startsWith('.githooks/'))), '.githooks': `a link to ${moved}` });
+  assert.deepEqual(treeDigest(moved), Object.fromEntries(hooks.filter(([path]) => path !== '.githooks/').map(([path, value]) => [path.slice('.githooks/'.length), value])));
+});
+
 test('applyInstall never replaces a file that appeared or changed after the preflight: it refuses, restores the prior tree and leaves the file as it was', async (t) => {
   const answers = answersFor();
   const THEIRS = 'bytes that belong to someone else\n';
