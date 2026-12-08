@@ -25,10 +25,10 @@ const WORKFLOW = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '
 const workflow = load(WORKFLOW);
 // Each suite step runs through the run logger, whose strict mode fails the step when the run leaves a temporary entry.
 const STRICT_RUN = { RUN_LOG_TEMP: 'strict' };
-const SCRIPTS_SUITE = { run: 'node scripts/run-log.mjs suite scripts -- npm run test:scripts', env: STRICT_RUN };
 const INSTALLED_SUITE = { run: 'node scripts/run-log.mjs suite installed -- npm run test:installed', env: STRICT_RUN };
 const HOOK_SUITE_PREFIX = 'node scripts/run-log.mjs hook tests -- node --test ';
 const PULL_REQUEST_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
+const QUALITY_SHARDS = ['quality_shard_1', 'quality_shard_2'];
 const READY_SUITE = "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)";
 const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false'`;
 const PRIVATE_RUNNER_QUALIFICATION = [
@@ -619,7 +619,7 @@ test('pull request triggers retain every suite event without label-driven admiss
 function assertSuiteAdmission() {
   for (const [name, condition] of [
     ['reach', READY_SUITE],
-    ['quality', READY_SUITE],
+    ...QUALITY_SHARDS.map((name) => [name, READY_SUITE]),
     ['installed_factory', READY_SUITE],
     ['installed_windows', WINDOWS_SUITE],
   ]) {
@@ -640,7 +640,7 @@ test('the gate job never skips and hides the required check name on drafts', () 
   const gate = job('test');
   assertGateAdmission(gate);
   assert.equal(gate.if, '${{ always() }}');
-  assert.deepEqual(gate.needs, ['reach', 'quality', 'installed_factory', 'installed_windows']);
+  assert.deepEqual(gate.needs, ['reach', ...QUALITY_SHARDS, 'installed_factory', 'installed_windows']);
   assert.deepEqual(Object.keys(workflow.jobs).filter((name) => name !== 'test').sort(), [...gate.needs].sort(), 'every other job must be one the gate requires');
   // The draft step emits only a notice under the control name.
   assert.equal(gate.steps.find((step) => step.name === 'Record a draft event without exposing the required check').if, 'github.event.pull_request.draft == true');
@@ -651,7 +651,7 @@ test('the workflow stays least-privilege: read-only token, no job override, no p
   for (const lane of Object.values(workflow.jobs)) assert.equal(lane.permissions, undefined, 'no job may widen the workflow-level token');
   assert.doesNotMatch(WORKFLOW, /secrets\./);
   const checkouts = Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((step) => step.uses?.startsWith('actions/checkout@'));
-  assert.equal(checkouts.length, 4, 'the four suite lanes must check out the source');
+  assert.equal(checkouts.length, 5, 'the five suite jobs must check out the source');
   for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
 });
 
@@ -681,37 +681,41 @@ test('ANTI-REGRESSION: no suite job or suite step masks a failure with continue-
 });
 
 test('the quality job selects Node 26.13.1', () => {
-  const node = job('quality').steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
-  assert.equal(node.with['node-version'], '26.13.1');
+  for (const name of QUALITY_SHARDS) {
+    const node = job(name).steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
+    assert.equal(node.with['node-version'], '26.13.1', name);
+  }
 });
 
 // new behaviour: quality needs reach, so reach is never queued behind quality on the single Linux runner.
 test('quality waits for reach, so reach never queues behind it on the Linux runner', () => {
-  assert.equal(job('quality').needs, 'reach');
+  for (const name of QUALITY_SHARDS) assert.equal(job(name).needs, 'reach', name);
 });
 
 test('ANTI-REGRESSION: quality provisions verified jq before the unchanged script suite', () => {
-  assert.ok(job('quality').steps.some((step) => step.run === SCRIPTS_SUITE.run));
-  const steps = job('quality').steps;
-  const setup = steps.filter((step) => step.name === 'Install verified jq for local quality');
-  assert.equal(setup.length, 1, 'quality must provision verified jq exactly once');
-  assert.deepEqual(setup[0], {
-    name: 'Install verified jq for local quality',
-    if: "runner.environment == 'self-hosted'",
-    shell: 'bash --noprofile --norc -e -o pipefail {0}',
-    run: `set -u
+  for (const name of QUALITY_SHARDS) {
+    assert.ok(job(name).steps.some((step) => step.run === SCRIPTS_SUITE.run), name);
+    const steps = job(name).steps;
+    const setup = steps.filter((step) => step.name === 'Install verified jq for local quality');
+    assert.equal(setup.length, 1, `${name} must provision verified jq exactly once`);
+    assert.deepEqual(setup[0], {
+      name: 'Install verified jq for local quality',
+      if: "runner.environment == 'self-hosted'",
+      shell: 'bash --noprofile --norc -e -o pipefail {0}',
+      run: `set -u
 jq_dir=$(mktemp -d "$RUNNER_TEMP/fabraik-jq.XXXXXX")
 curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 60 --output "$jq_dir/jq" https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
 printf '%s  %s\\n' 'b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f' "$jq_dir/jq" | sha256sum --check --status
 chmod 700 "$jq_dir/jq"
 printf '%s\\n' "$jq_dir" >> "$GITHUB_PATH"
 `,
-  });
-  const index = steps.indexOf(setup[0]);
-  assert.equal(steps[index - 1].run, 'npm run lint');
-  assert.deepEqual(steps[index + 1], SCRIPTS_SUITE);
+    });
+    const index = steps.indexOf(setup[0]);
+    assert.equal(steps[index - 1].run, 'npm run lint', name);
+    assert.deepEqual(steps[index + 1], SCRIPTS_SUITE, name);
+  }
   for (const [name, lane] of Object.entries(workflow.jobs)) {
-    if (name !== 'quality') {
+    if (!QUALITY_SHARDS.includes(name)) {
       assert.ok(!lane.steps.some((step) => step.name === 'Install verified jq for local quality'), name);
     }
   }
@@ -719,26 +723,29 @@ printf '%s\\n' "$jq_dir" >> "$GITHUB_PATH"
 
 // new behaviour: the site type check follows reach's site output, which compares the base with the merge result.
 test('the quality job type checks the site browser code after the script suite exactly when reach says the site is reached', () => {
-  const steps = job('quality').steps;
-  const index = steps.findIndex((step) => step.run === SCRIPTS_SUITE.run);
-  const install = steps.findIndex((step) => step.run === 'npm ci --ignore-scripts --prefix docs-site');
-  const lintSite = steps.findIndex((step) => step.run === 'npm run lint:site');
-  assert.ok(index >= 0 && install > index, 'the site install must run after the script suite');
-  assert.ok(lintSite > install, 'the site type check must run after the site install');
   assert.equal(job('reach').outputs.site, '${{ steps.classify.outputs.site }}');
   assert.equal(job('reach').steps.find((step) => step.id === 'classify').env.MERGE_SHA, '${{ github.sha }}');
-  assert.equal(steps[install].if, "needs.reach.outputs.site != 'false'");
-  assert.equal(steps[lintSite].if, "needs.reach.outputs.site != 'false'");
-  const notice = steps.find((step) => step.name === 'Report the skipped site type check');
-  assert.ok(notice, 'the skipped site type check must be reported');
-  assert.equal(notice.if, "needs.reach.outputs.site == 'false'");
-  assert.equal(notice.run, 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."');
+  for (const name of QUALITY_SHARDS) {
+    const steps = job(name).steps;
+    const index = steps.findIndex((step) => step.run === SCRIPTS_SUITE.run);
+    const install = steps.findIndex((step) => step.run === 'npm ci --ignore-scripts --prefix docs-site');
+    const lintSite = steps.findIndex((step) => step.run === 'npm run lint:site');
+    assert.ok(index >= 0 && install > index, `${name}: the site install must run after the script suite`);
+    assert.ok(lintSite > install, `${name}: the site type check must run after the site install`);
+    assert.equal(steps[install].if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'", name);
+    assert.equal(steps[lintSite].if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'", name);
+    const notice = steps.find((step) => step.name === 'Report the skipped site type check');
+    assert.ok(notice, `${name}: the skipped site type check must be reported`);
+    assert.equal(notice.if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site == 'false'", name);
+    assert.equal(notice.run, 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."');
+  }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts['lint:site'], 'tsc -p tsconfig.site.json');
 });
 
 // The flags each suite step inserts after `--test-concurrency=2`, before the glob, where native sharding reads them.
 const SHARD_FLAGS = '--test-shard=${{ env.TEST_SHARD }} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout';
+const SCRIPTS_SUITE = { run: `node scripts/run-log.mjs suite scripts -- node --test --test-concurrency=2 ${SHARD_FLAGS} "scripts/lib/*.test.mjs"`, env: STRICT_RUN };
 
 function isSuiteStep(step) {
   return step.run?.startsWith('node scripts/run-log.mjs suite ');
@@ -800,7 +807,7 @@ test('ANTI-REGRESSION: quality jq setup rejects failed and corrupt downloads', {
     'command -v sha256sum mktemp chmod cat >/dev/null'], { encoding: 'utf8' });
   assert.equal(prerequisite.error, undefined, 'requires native Bash and checksum/filesystem commands');
   assert.equal(prerequisite.status, 0, prerequisite.stderr);
-  const setup = job('quality').steps.find((step) => step.name === 'Install verified jq for local quality');
+  const setup = job('quality_shard_1').steps.find((step) => step.name === 'Install verified jq for local quality');
   assert.ok(setup, 'quality must supply the actual jq setup shell');
   const fixture = '#!/bin/sh\nexit 0\n';
   const digest = 'b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f';
@@ -868,11 +875,11 @@ function assertLinuxRunnerBindings() {
   assert.deepEqual(
     [
       job('reach')['runs-on'],
-      job('quality')['runs-on'],
+      ...QUALITY_SHARDS.map((name) => job(name)['runs-on']),
       job('installed_factory').strategy.matrix.include.find((entry) => entry.platform === 'linux').runner,
       job('test')['runs-on'],
     ],
-    [LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER],
+    [LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER, LINUX_RUNNER],
     'Linux jobs must use the private routing qualification and hosted fallback',
   );
 }
@@ -1027,40 +1034,19 @@ test('ANTI-REGRESSION: merge-group jobs run the required gate independently on h
 
 // The confirmation step is the required check's verdict, so it is executed with each lane state
 // rather than pattern-matched: a source pattern stays green when a refusal is neutralised.
-function confirmLanes(REACH, QUALITY, INSTALLED_FACTORY, INSTALLED_WINDOWS, WINDOWS_REACHED) {
+// Unlike confirmGate it also returns stdout, which the Windows skip notice is read from.
+/** @param {Record<string, string | undefined>} env an undefined value leaves that variable unset */
+function confirmLanes(env) {
   const script = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed').run;
-  const { status, stdout } = spawnSync('bash', ['-c', script], {
-    env: { ...process.env, REACH, QUALITY, INSTALLED_FACTORY, INSTALLED_WINDOWS, WINDOWS_REACHED },
-    encoding: 'utf8',
-  });
+  const { status, stdout } = spawnSync('bash', ['-c', script], { env: { ...process.env, ...env }, encoding: 'utf8' });
   return { status, stdout };
 }
 
-test('ANTI-REGRESSION: the gate passes only when reach, quality and every installed factory job succeeded', () => {
-  const confirmation = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed');
-  assert.deepEqual(confirmation.env, {
-    REACH: '${{ needs.reach.result }}',
-    QUALITY: '${{ needs.quality.result }}',
-    INSTALLED_FACTORY: '${{ needs.installed_factory.result }}',
-    INSTALLED_WINDOWS: '${{ needs.installed_windows.result }}',
-    WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
-  });
-  assert.equal(confirmLanes('success', 'success', 'success', 'success', 'true').status, 0, 'the gate must admit four successes');
-  for (const [index, lane] of ['reach', 'quality', 'installed_factory'].entries()) {
-    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-      /** @type {(string | undefined)[]} */
-      const results = ['success', 'success', 'success'];
-      results[index] = result;
-      assert.notEqual(confirmLanes(...results, 'success', 'true').status, 0, `the gate must refuse ${lane}=${result ?? 'missing'}`);
-    }
-  }
-});
-
 test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach says Windows was not reached', () => {
-  const reached = confirmLanes('success', 'success', 'success', 'success', 'true');
+  const reached = confirmLanes(gateRow());
   assert.equal(reached.status, 0, 'the gate must admit a reached Windows job that succeeded');
   assert.doesNotMatch(reached.stdout, /::notice::/);
-  const skipped = confirmLanes('success', 'success', 'success', 'skipped', 'false');
+  const skipped = confirmLanes(gateRow({ INSTALLED_WINDOWS: 'skipped', WINDOWS_REACHED: 'false' }));
   assert.equal(skipped.status, 0, 'the gate must admit a skipped Windows job that was not reached');
   assert.ok(
     skipped.stdout.split('\n').includes('::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows.'),
@@ -1076,16 +1062,14 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
     ['skipped', ''],
     ['skipped', 'other'],
   ]) {
-    const refused = confirmLanes('success', 'success', 'success', result, windowsReached);
+    const refused = confirmLanes(gateRow({ INSTALLED_WINDOWS: result, WINDOWS_REACHED: windowsReached }));
     assert.notEqual(refused.status, 0, `the gate must refuse installed_windows=${JSON.stringify(result)} with reached=${JSON.stringify(windowsReached)}`);
     assert.doesNotMatch(refused.stdout, /::notice::/);
   }
-  for (const [index, lane] of ['reach', 'quality', 'installed_factory'].entries()) {
+  for (const lane of ['REACH', ...SHARD_LANES, 'INSTALLED_FACTORY']) {
     for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
-      /** @type {(string | undefined)[]} */
-      const results = ['success', 'success', 'success'];
-      results[index] = result;
-      assert.notEqual(confirmLanes(...results, 'skipped', 'false').status, 0, `the gate must refuse ${lane}=${result ?? 'missing'} with a skipped Windows job`);
+      const row = gateRow({ [lane]: result, INSTALLED_WINDOWS: 'skipped', WINDOWS_REACHED: 'false' });
+      assert.notEqual(confirmLanes(row).status, 0, `the gate must refuse ${lane}=${result ?? 'missing'} with a skipped Windows job`);
     }
   }
 });

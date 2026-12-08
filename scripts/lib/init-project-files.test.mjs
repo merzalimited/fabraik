@@ -439,7 +439,7 @@ test("the starter workflow runs on pull_request only, grants read-only contents,
   }
 
   const nodeOf = (workflow, job) => workflow.jobs[job].steps.find((step) => step.uses?.startsWith('actions/setup-node@')).with['node-version'];
-  const reference = String(nodeOf(repository, 'quality'));
+  const reference = String(nodeOf(repository, 'quality_shard_1'));
   assert.equal(String(nodeOf(starter, 'quality')), reference, `the starter workflow selects Node ${nodeOf(starter, 'quality')}, not the quality job's ${reference}`);
   for (const path of ['package.json', 'docs-site/package.json']) {
     assert.equal(JSON.parse(readRoot(path)).engines.node, `>=${reference}`, `${path} engines.node`);
