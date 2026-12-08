@@ -4023,6 +4023,8 @@ test('the Decisions detail pane draws the selected card with its title at 18 and
   for (const [title, card] of [[titles[0], 5], [titles[1], 6]]) {
     const tree = host.render();
     assert.deepEqual(paneTitles(tree, titles), [{ title, size: 18, semibold: true }], `the pane draws only the selected card, its title at 18 in semibold`);
+    assertDetailReferenceMonospace(tree, title, `a card ${card}`);
+    assert.equal(detailBarOf(tree, title)?.role, card === 5 ? 'ansi2' : 'ansi5', `card ${card}: the card leads with a 3 wide bar in its kind role`);
     const send = named(tree, sendName(card));
     assert.deepEqual([nameOf(send), iconPaths(send), labelOf(send)], ['Send', [], sendName(card)], `card ${card}: Send is a word, labelled with its card`);
     assert.deepEqual([called(send, 'bg').at(-1)?.[0], called(send, 'text_color').at(-1)?.[0]], ['solid', 'solid_foreground'], `card ${card}: Send is solid`);
@@ -4031,7 +4033,36 @@ test('the Decisions detail pane draws the selected card with its title at 18 and
     assert.ok(!isDisabled(named(host.render(), sendName(card))), `card ${card}: Send is on once the box holds words`);
     await pressWith(host, 'j');
   }
+
+  // A failure's bar takes its own kind role, not the merge's.
+  const failure = await decisionsScene(panelCache([titled('a', 'failure', 10, 'Broke gamma')]));
+  assert.equal(detailBarOf(failure.render(), 'Broke gamma')?.role, 'blocked', 'a failure card leads with a 3 wide bar in blocked');
 });
+
+// The nodes from the pane's drawn title up to the root, not counting the rail's copy of the title inside a button.
+function detailChainOf(tree, title) {
+  const inButtons = new Set(buttonsIn(tree).flatMap((button) => [...walk(button)].map(([node]) => node)));
+  const parents = new Map(walk(tree));
+  const holder = [...parents.keys()].find((node) => !inButtons.has(node) && node.kids.includes(title));
+  assert.ok(holder, `the pane draws ${title}`);
+  const chain = [];
+  for (let up = holder; up; up = parents.get(up)) chain.push(up);
+  return chain;
+}
+// The card's 3 wide bar, its first child, and the role it takes: the card is the nearest ancestor of the title that leads with one.
+function detailBarOf(tree, title) {
+  const card = detailChainOf(tree, title).find((node) => typeof node.kids[0] !== 'string' && node.kids[0] && called(node.kids[0], 'w').some(([width]) => width === 3));
+  return card && { role: called(card.kids[0], 'bg').at(-1)?.[0] };
+}
+// The card's reference text, outside any button, is set in the monospace face: on its own element or the one around it.
+function assertDetailReferenceMonospace(tree, title, reference) {
+  const inButtons = new Set(buttonsIn(tree).flatMap((button) => [...walk(button)].map(([node]) => node)));
+  const parents = new Map(walk(tree));
+  const holder = [...parents.keys()].find((node) => !inButtons.has(node) && node.kids.includes(reference));
+  assert.ok(holder, `the pane draws the reference ${reference} of ${title}`);
+  const faces = [holder, parents.get(holder)].flatMap((node) => called(node, 'font_family'));
+  assert.deepEqual(faces.at(-1), ['JetBrains Mono'], `the reference ${reference} is set in the monospace face`);
+}
 
 // new behaviour
 test('a handled Decisions card moves to the Handled section and the next card is selected', async () => {
@@ -4211,7 +4242,7 @@ test("the Decisions dock closes from its heading, names its state, and keeps a w
   const host = await dockScene();
   let tree = host.render();
   assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the dock opens showing its state');
-  assert.ok(flatText(dockHeadings(tree)[0]).includes(DOCK) && flatText(dockHeadings(tree)[0]).includes('2'), 'the heading names the dock and counts its two projects');
+  assert.equal(flatText(dockHeadings(tree)[0]), `${DOCK}2`, 'the heading names the dock and counts exactly its two projects');
   assert.deepEqual(dockRowsOf(tree).map(labelOf), ['a, show Coordinator controls', 'b, show Coordinator controls'], 'an open dock lists a row per project');
   assert.deepEqual(alertsOf(tree, 'a'), [], 'an open dock shows its waiting Coordinator on the row, with no extra line');
 
@@ -4227,6 +4258,30 @@ test("the Decisions dock closes from its heading, names its state, and keeps a w
   assert.deepEqual(dockHeadings(tree).map(labelOf), [`${DOCK}, open`], 'the heading opens the dock again');
   assert.equal(dockRowsOf(tree).length, 2, 'the rows return');
   assert.deepEqual(alertsOf(tree, 'a'), [], 'the line under the heading goes with the dock open');
+});
+
+// Card #112 criterion 1: "a centered waiting · handled progress bar". The Floor's middle part keeps its alignment.
+test("the Decisions progress block is centred in the header, and the Floor's middle part is not", async () => {
+  // The header's middle slot is its second child; its first child is the middle part itself.
+  const middleOf = (tree, text) => {
+    const parents = new Map(walk(tree));
+    const holder = [...parents.keys()].find((node) => node.kids.some((kid) => typeof kid === 'string') && text.test(flatText(node)));
+    assert.ok(holder, `${text} is drawn`);
+    let header = holder;
+    while (header && called(header, 'border_b').length === 0) header = parents.get(header);
+    assert.ok(header, 'the header is drawn above it');
+    const [slot] = header.kids.filter((kid) => typeof kid !== 'string').slice(1);
+    return { block: slot.kids[0], slot, header };
+  };
+  const centred = (node) => called(node, 'mx_auto').length > 0 || called(node, 'justify_center').length > 0;
+
+  const decisions = await decisionsScene(panelCache([inRepository('a', 'merge', 1)]));
+  const { block, slot, header } = middleOf(decisions.render(), /^\d+ waiting, \d+ handled$/);
+  assert.ok([block, slot, header].some(centred), 'the progress block, its slot or the header centres the progress block');
+
+  const floor = await floorScene(panelCache([inRepository('a', 'merge', 1)]));
+  const middle = middleOf(floor.render(), /^Coloured cards need you\.$/);
+  assert.deepEqual([middle.block, middle.slot].map(centred), [false, false], "the Floor's middle part and its slot are not centred");
 });
 
 // new behaviour: each row opens its own Coordinator controls, which still open a Coordinator, and its line wraps on its own row.
