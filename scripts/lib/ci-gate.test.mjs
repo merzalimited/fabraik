@@ -668,6 +668,18 @@ test('ANTI-REGRESSION: no tests.yml job restores or saves an Actions cache', () 
   }
 });
 
+// existing behaviour: a suite failure fails its job, so the gate sees it; continue-on-error would report success instead.
+test('ANTI-REGRESSION: no suite job or suite step masks a failure with continue-on-error', () => {
+  const suiteJobs = Object.entries(workflow.jobs).filter(([, lane]) => lane.steps.some(isSuiteStep));
+  assert.ok(suiteJobs.length > 0, 'at least one job must run a suite step');
+  for (const [name, lane] of suiteJobs) {
+    assert.equal(lane['continue-on-error'], undefined, `${name} must not set continue-on-error`);
+    for (const step of lane.steps.filter(isSuiteStep)) {
+      assert.equal(step['continue-on-error'], undefined, `${name} suite step must not set continue-on-error`);
+    }
+  }
+});
+
 test('the quality job selects Node 26.13.1', () => {
   const node = job('quality').steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
   assert.equal(node.with['node-version'], '26.13.1');
@@ -723,6 +735,40 @@ test('the quality job type checks the site browser code after the script suite e
   assert.equal(notice.run, 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."');
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts['lint:site'], 'tsc -p tsconfig.site.json');
+});
+
+// The flags each suite step inserts after `--test-concurrency=2`, before the glob, where native sharding reads them.
+const SHARD_FLAGS = '--test-shard=${{ env.TEST_SHARD }} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout';
+
+function isSuiteStep(step) {
+  return step.run?.startsWith('node scripts/run-log.mjs suite ');
+}
+
+// new behaviour: the quality lane runs as two shard jobs that together cover the unchanged test:scripts selection.
+test('quality runs package.json test:scripts in exactly two native shards with per-file durations', () => {
+  const shards = Object.keys(workflow.jobs).filter((name) => name.startsWith('quality')).sort();
+  assert.deepEqual(shards, ['quality_shard_1', 'quality_shard_2']);
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const command = pkg.scripts['test:scripts'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
+  assert.notEqual(command, pkg.scripts['test:scripts'], 'test:scripts must set --test-concurrency=2 before its glob');
+  for (const [index, name] of shards.entries()) {
+    const lane = job(name);
+    assert.equal(lane.env?.TEST_SHARD, `${index + 1}/2`, `${name} shard`);
+    const suites = lane.steps.filter(isSuiteStep);
+    assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite scripts -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
+    for (const [label, step] of [
+      ['lint', lane.steps.find((each) => each.run === 'npm run lint')],
+      ['site-skip notice', lane.steps.find((each) => each.name === 'Report the skipped site type check')],
+      ['site install', lane.steps.find((each) => each.run === 'npm ci --ignore-scripts --prefix docs-site')],
+      ['lint:site', lane.steps.find((each) => each.run === 'npm run lint:site')],
+    ]) {
+      assert.ok(step, `${name} must keep its ${label} step`);
+      assert.ok(String(step.if ?? '').includes("env.TEST_SHARD == '1/2'"), `${name} ${label} must run on shard 1/2 only`);
+    }
+    const jq = lane.steps.find((step) => step.name === 'Install verified jq for local quality');
+    assert.ok(jq, `${name} must provision verified jq`);
+    assert.doesNotMatch(String(jq.if ?? ''), /TEST_SHARD/, `${name} must provision jq on every shard`);
+  }
 });
 
 // existing behaviour: the root program covered docs-site/src at the job base; the compiler's own file lists prove it still does.
@@ -1041,6 +1087,44 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
       results[index] = result;
       assert.notEqual(confirmLanes(...results, 'skipped', 'false').status, 0, `the gate must refuse ${lane}=${result ?? 'missing'} with a skipped Windows job`);
     }
+  }
+});
+
+// Each lane variable the gate reads, one per shard job; a row starts with every lane succeeded and Windows reached.
+const GATE_LANES = ['REACH', 'QUALITY_SHARD_1', 'QUALITY_SHARD_2', 'INSTALLED_FACTORY', 'INSTALLED_WINDOWS'];
+const SHARD_LANES = ['QUALITY_SHARD_1', 'QUALITY_SHARD_2'];
+
+/** @param {Record<string, string | undefined>} overrides */
+function gateRow(overrides = {}) {
+  return { ...Object.fromEntries(GATE_LANES.map((lane) => [lane, 'success'])), WINDOWS_REACHED: 'true', ...overrides };
+}
+
+/** @param {Record<string, string | undefined>} row an undefined value leaves that variable unset */
+function confirmGate(row) {
+  const script = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed').run;
+  return spawnSync('bash', ['-c', script], { env: { ...process.env, ...row }, encoding: 'utf8' }).status;
+}
+
+// new behaviour: the gate reads each shard job's own result, so one failed shard fails the required check.
+test('ANTI-REGRESSION: the required test check passes only when every shard of every lane succeeded', () => {
+  const confirmation = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed');
+  assert.deepEqual(confirmation.env, {
+    REACH: '${{ needs.reach.result }}',
+    QUALITY_SHARD_1: '${{ needs.quality_shard_1.result }}',
+    QUALITY_SHARD_2: '${{ needs.quality_shard_2.result }}',
+    INSTALLED_FACTORY: '${{ needs.installed_factory.result }}',
+    INSTALLED_WINDOWS: '${{ needs.installed_windows.result }}',
+    WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
+  });
+  /** @type {[Record<string, string | undefined>, boolean, string][]} */
+  const table = [[gateRow(), true, 'every lane succeeded']];
+  for (const shard of SHARD_LANES) {
+    for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+      table.push([gateRow({ [shard]: result }), false, `${shard}=${result ?? 'unset'}`]);
+    }
+  }
+  for (const [row, admitted, label] of table) {
+    assert.equal(confirmGate(row) === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label}`);
   }
 });
 
