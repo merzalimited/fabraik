@@ -35,7 +35,7 @@ const RUN_LOGS = [
   /^node\s+scripts\/run-log\.mjs\s+(.+?)\s+--\s+(.+)$/,
 ];
 
-const RECEIPT_START = /- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| /;
+const RECEIPT_STARTS = /- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| /g;
 
 const NODE_SUMMARY = /^ℹ (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) /;
 // Node picks its reporter by environment: a terminal gets the spec reporter's `ℹ` counts, while
@@ -79,9 +79,11 @@ export function filterRunnerOutput(outputText, exitStatus, runner = '') {
   if (RUN_LOGS.some((pattern) => pattern.test(runner))) {
     // Known limit: a process outliving run-log, a non-logger alias spelled like `run-log`, or an npm
     // post-script can print a receipt-shaped line after or instead of the genuine one; the worklog stays the authority.
+    // A genuine receipt holds no second receipt start (run-log escapes `|` in its fields), so the
+    // rightmost valid start on a line is the genuine one; an earlier unterminated write may share the line.
     const receipt = lines.toReversed()
-      .map((line) => line.slice(Math.max(line.search(RECEIPT_START), 0)))
-      .find((line) => RECEIPT_START.test(line) && parseReceiptAnyScope(line));
+      .flatMap((line) => [...line.matchAll(RECEIPT_STARTS)].reverse().map((match) => line.slice(match.index)))
+      .find((candidate) => parseReceiptAnyScope(candidate));
     if (receipt) kept.push(receipt);
   }
   return `${kept.join('\n')}\n`;
