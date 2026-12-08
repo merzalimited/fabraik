@@ -19,9 +19,10 @@
 // check passed, { restored: true, cause, touched } where the target was put back (`touched` says whether anything had
 // changed in it), or { restored: false, cause, kept } where each line of `kept` names what was left as it now stands.
 //
-// Known limits: a Git command that stages one of these paths between the index read before recording and the restore is
-// indistinguishable from this run's own write (its row is restored only where it equals what this run read back); a
-// process killed outright, rather than signalled, leaves the activation folder and any backups in it for the customer.
+// Known limits: a Git command that stages one of these paths after the index read before recording, and before this run
+// reads its rows back (at once after recording or, where that read fails, at the restore), is indistinguishable from
+// this run's own write, so its row is put back to the one read before recording; a process killed outright, rather than
+// signalled, leaves the activation folder and any backups in it for the customer.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -113,7 +114,7 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
   });
   let folder;
   // Every live change, in the order made: a backup of a replaced or removed file, a published file, a created folder.
-  /** @type {({ kind: 'backup', path: string, backup: string } | { kind: 'published', path: string } | { kind: 'folder', full: string })[]} */
+  /** @type {({ kind: 'backup', path: string, backup: string } | { kind: 'published', path: string } | { kind: 'folder', path: string })[]} */
   const done = [];
   const staged = new Map();
   let writtenRows;
@@ -126,8 +127,8 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
       mkdirSync(dirname(full), { recursive: true });
       writeFileSync(full, data, mode === undefined ? { flag: 'wx' } : { flag: 'wx', mode });
       if (mode !== undefined) chmodSync(full, mode);
-      const { dev, ino, mode: observed } = lstatSync(full, { bigint: true });
-      staged.set(path, { full, dev, ino, mode: observed });
+      const { dev, ino, mode: written } = lstatSync(full, { bigint: true });
+      staged.set(path, { full, dev, ino, mode: written });
     }
     // Publication and restore both link, so a file system without hard links refuses before any live change.
     const probe = staged.values().next().value?.full ?? join(folder, 'probe');
@@ -142,11 +143,16 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
     const modes = honoursFileModes(root);
     const entries = new Map(manifest.entries.map((entry) => [entry.path, entry]));
     for (const { path, data, mode } of planned) {
-      const { full, mode: observed } = staged.get(path);
+      const record = staged.get(path);
+      const { full } = record;
+      // Checked now, not as written, so restore's ownership test compares the mode that passed this check.
+      const current = lstatSync(full, { bigint: true });
+      if (current.dev !== record.dev || current.ino !== record.ino) throw new Error(`${path}: the staged file was replaced after it was written`);
+      record.mode = current.mode;
       if (!readFileSync(full).equals(data)) throw new Error(`${path}: the staged file differs from the bytes planned for it`);
       const entry = entries.get(path);
       if (entry !== undefined && plannedValue(entry, data, manifest.seatDefaults) !== entry.sha256) throw new Error(`${path}: the bytes planned for it differ from the verified manifest`);
-      if (modes && mode !== undefined && ((observed & 0o100n) !== 0n) !== ((mode & 0o100) !== 0)) {
+      if (modes && mode !== undefined && ((current.mode & 0o100n) !== 0n) !== ((mode & 0o100) !== 0)) {
         throw new Error(`${path}: the staged file's mode differs from the planned mode ${mode.toString(8)}`);
       }
     }
@@ -174,12 +180,12 @@ export async function activate({ root, writes, removals = [], manifest, plannedM
         for (let parent = dirname(path), missing = []; ; parent = dirname(parent)) {
           if (parent === '.' || lstatSync(join(root, parent), { throwIfNoEntry: false })) {
             for (const created of missing.reverse()) {
-              mkdirSync(created);
-              done.push({ kind: 'folder', full: created });
+              mkdirSync(join(root, created));
+              done.push({ kind: 'folder', path: created });
             }
             break;
           }
-          missing.push(join(root, parent));
+          missing.push(parent);
         }
         try {
           publish(path, full);
@@ -283,12 +289,13 @@ function restore({ root, folder, done, planned, staged, indexEntries, priorRows,
   if (indexTouched) {
     const paths = indexEntries.map(({ path }) => path);
     try {
-      if (writtenRows === undefined) throw new Error('the rows this run wrote could not be read back');
       const current = indexRows(root, paths, env);
+      // Where the read-back after recording failed, these rows are taken as this run's, as Known limits says.
+      const ours = writtenRows ?? current;
       const lines = [];
       for (const path of paths) {
         const rows = current.get(path);
-        if (rows !== writtenRows.get(path)) {
+        if (rows !== ours.get(path)) {
           kept.push(`the index row of ${path} (changed after this run recorded it, so it was left as it is)`);
           continue;
         }
@@ -309,28 +316,44 @@ function restore({ root, folder, done, planned, staged, indexEntries, priorRows,
   // Each published path left as it stands, with why.
   const keptPaths = new Map();
   for (const change of [...done].reverse()) {
+    // A path whose parent has become a symlink since is left as it stands, so nothing is removed or written through it.
+    const full = join(root, change.path);
     if (change.kind === 'folder') {
       try {
-        rmdirSync(change.full);
-      } catch {
-        // A folder something else now holds a file in is left, like the file.
+        checkContained(root, change.path);
+        const stat = lstatSync(full);
+        // A link or file now at the path is not the folder this run made; removing it could take another's link.
+        if (stat.isDirectory()) rmdirSync(full);
+        else kept.push(`${change.path} (a folder this run created, now ${kindOf(stat)}, so it was left as it stands)`);
+      } catch (error) {
+        kept.push(`${change.path} (a folder this run created, and it could not be removed: ${failed(error)})`);
       }
       continue;
     }
-    const full = join(root, change.path);
     if (change.kind === 'published') {
       const { data } = /** @type {{ data: Buffer }} */ (planned.find(({ path }) => path === change.path));
       const ours = staged.get(change.path);
+      let reason;
       try {
+        checkContained(root, change.path);
         const stat = lstatSync(full, { bigint: true, throwIfNoEntry: false });
         // Ownership is the staged file itself, unchanged: the same file, mode and bytes.
         if (stat?.isFile() && stat.dev === ours.dev && stat.ino === ours.ino && stat.mode === ours.mode && readFileSync(full).equals(data)) {
           unlinkSync(full);
         } else {
-          keptPaths.set(change.path, 'changed after this run wrote it, so it was left as it is');
+          reason = 'changed after this run wrote it, so it was left as it is';
         }
       } catch (error) {
-        keptPaths.set(change.path, `this run's file could not be removed: ${failed(error)}`);
+        reason = `this run's file could not be removed: ${failed(error)}`;
+      }
+      if (reason !== undefined) {
+        // The staged copy is the kept file's second link, which a retry would refuse as a hard-linked file.
+        try {
+          unlinkSync(ours.full);
+        } catch (error) {
+          reason += `; its staged copy ${inFolder(ours.full)} could not be removed: ${failed(error)}`;
+        }
+        keptPaths.set(change.path, reason);
       }
       continue;
     }
@@ -340,6 +363,7 @@ function restore({ root, folder, done, planned, staged, indexEntries, priorRows,
       continue;
     }
     try {
+      checkContained(root, change.path);
       linkSync(change.backup, full);
       unlinkSync(change.backup);
     } catch (error) {

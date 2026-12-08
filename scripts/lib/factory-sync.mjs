@@ -228,20 +228,21 @@ export function honoursFileModes(root) {
 }
 
 // null where the disk holds the executable bit; otherwise each indexed path's git mode, keyed by path, since a
-// checkout that does not honour file modes, as on Windows, keeps that bit only in the index.
+// checkout that does not honour file modes, as on Windows, keeps that bit only in the index. Of a path's several
+// merge-stage rows, a mode that is not a regular file mode wins.
 export function indexModes(root) {
   if (honoursFileModes(root)) return null;
   const listing = git(root, 'ls-files', '-s', '-z');
   if (listing === null) throw new Error(`cannot read the index modes of ${root}, whose checkout does not honour file modes`);
-  return new Map(
-    listing
-      .split('\0')
-      .filter(Boolean)
-      .map((line) => {
-        const tab = line.indexOf('\t');
-        return [line.slice(tab + 1), line.slice(0, line.indexOf(' '))];
-      }),
-  );
+  const modes = new Map();
+  for (const line of listing.split('\0').filter(Boolean)) {
+    const tab = line.indexOf('\t');
+    const path = line.slice(tab + 1);
+    const mode = line.slice(0, line.indexOf(' '));
+    const held = modes.get(path);
+    if (held === undefined || held === '100644' || held === '100755') modes.set(path, mode);
+  }
+  return modes;
 }
 
 // The entry's state on disk: { value } holding the file or region hash, plus, for a file entry,

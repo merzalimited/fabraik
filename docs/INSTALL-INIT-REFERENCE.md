@@ -227,9 +227,10 @@ Where the checkout takes no file mode from the disk, init then records the index
 them back. Next it sets `core.hooksPath` to `.githooks` where none was in effect. It requires the installed manifest to
 equal the planned receipt and to pass the manifest check. Last it removes the folder.
 
-A failure at any of those steps puts the target back. So does a SIGINT, SIGTERM or SIGHUP (SIGBREAK on Windows) that
-arrives before the folder is removed. Init removes only the files it published that are still its own. It links each
-backup back, restores the index rows it recorded and unsets `core.hooksPath` where it set it.
+A failure at any of those steps before the folder's removal puts the target back. So does a SIGINT, SIGTERM or SIGHUP
+(SIGBREAK on Windows) that arrives before the last check passes. A folder that cannot be removed after that leaves the
+install in place, as [Exit codes](#exit-codes) says. Init removes only the files it published that are still its own. It
+links each backup back, restores the index rows it recorded and unsets `core.hooksPath` where it set it.
 
 A file, index row or hooks path that changed after init wrote it is left as it stands. So is any file whose backup
 cannot be put back. The folder then stays, and the message names each path that was left and where its previous file

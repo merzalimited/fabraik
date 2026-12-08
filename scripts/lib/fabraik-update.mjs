@@ -260,7 +260,7 @@ function withoutIndexRow(data, line) {
   for (let index = 1; index < line; index += 1) start = data.indexOf(10, start) + 1;
   const newline = data.indexOf(10, start);
   const suffix = data.subarray(newline === -1 ? data.length : newline + 1);
-  return { start, data: Buffer.concat([data.subarray(0, start), suffix]) };
+  return Buffer.concat([data.subarray(0, start), suffix]);
 }
 
 /** @param {import('node:fs').BigIntStats | undefined} current */
@@ -323,7 +323,7 @@ function guideIndexEdit(target, departingGuides) {
       || proof.status || !sameCapture(head, staged) || markdownText(head.data) !== markdownText(working.data)) {
       throw new Error(`line ${line} requires identical committed, staged and working contents apart from Git line endings`);
     }
-    return { proof, working, line, ...withoutIndexRow(working.data, line) };
+    return { proof, working, line, data: withoutIndexRow(working.data, line) };
   } catch (caught) {
     const error = /** @type {Error} */ (caught);
     throw guideIndexProblem(error.message, error);

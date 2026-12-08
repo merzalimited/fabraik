@@ -1483,7 +1483,7 @@ test('the Windows job shares the matrix job\'s steps and runs the hook step only
   assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER);
   assert.equal(windows.strategy, undefined);
   assert.deepEqual([windows.steps[0], windows.steps[1], windows.steps[3]], matrix.steps.slice(0, 3));
-  const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, ...rest] = windows.steps.slice(4);
+  const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(4);
   assert.equal(hookTests.name, 'Run the hook tests');
   assert.equal(hookTests.if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' }}");
   assert.deepEqual(staticChecks, { name: 'Run the static checks', if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}", run: 'node scripts/static-checks.mjs' });
@@ -1503,6 +1503,12 @@ test('the Windows job shares the matrix job\'s steps and runs the hook step only
     if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
     env: { RUN_LOG_TEMP: 'strict' },
     run: 'node scripts/run-log.mjs short names -- node --test --test-name-pattern="^short name: " scripts/lib/fabraik-installation.test.mjs scripts/lib/fabraik-herdr-setup.test.mjs scripts/lib/coordinator.test.mjs',
+  });
+  assert.deepEqual(rollback, {
+    name: 'Run the activation rollback test',
+    if: "${{ !cancelled() && steps.short_temp.outcome == 'success' }}",
+    env: { RUN_LOG_TEMP: 'strict' },
+    run: 'node scripts/run-log.mjs activation rollback -- node --test --test-name-pattern="^a failed activation leaves the prior tree$" scripts/lib/fabraik-installation.test.mjs',
   });
   assert.deepEqual(rest, []);
 });

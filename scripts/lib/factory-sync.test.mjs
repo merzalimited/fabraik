@@ -215,6 +215,25 @@ test('check reports an indexed mode that is not a regular file mode', (t) => {
   );
 });
 
+test('check reports a non-regular indexed mode held at one merge stage of a path beside a regular one at another', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'factory-sync-modes-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'repo');
+  repository(root, CANONICAL_URL);
+  put(root, 'run.sh', 'hello\n');
+  commitAll(root);
+  git(root, 'config', 'core.fileMode', 'false');
+  const blob = git(root, 'rev-parse', ':run.sh');
+  const rows = [`0 ${'0'.repeat(40)}\trun.sh`, `120000 ${blob} 2\trun.sh`, `100644 ${blob} 3\trun.sh`].join('\n');
+  const run = spawnSync('git', ['-C', root, ...GIT_ISOLATION, 'update-index', '--index-info'], { encoding: 'utf8', input: `${rows}\n` });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(git(root, 'ls-files', '-s').split('\n').map((line) => line.split(' ')[0]), ['120000', '100644']);
+
+  assert.deepEqual(verifyManifest(root, { entries: [{ path: 'run.sh', sha256: HELLO_SHA256 }] }), [
+    { path: 'run.sh', expected: HELLO_SHA256, actual: 'index mode 120000' },
+  ]);
+});
+
 // Node's spawnSync can report ETIMEDOUT alongside status 0 when a descendant keeps the output pipes open.
 // Each case starts a fresh Node process for an empty module cache. Recurring cost: two observers, up to four stand-in Git
 // starts, two 300 ms lookup timeouts, and one pipe holder that exits after one second.

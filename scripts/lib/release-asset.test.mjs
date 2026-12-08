@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gitEnvironment } from './factory-sync.mjs';
 import { MAX_BYTES, listReleases, loadRelease, parseReleaseAsset, validAssetSize } from './fabraik-release.mjs';
@@ -409,7 +409,7 @@ function verifyOnly(tag, canonical, { failVerify, attestedDigest } = {}) {
       if (failVerify) throw new Error(failVerify);
       return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: `pkg:github/${canonical}@${tag}`, digest: { sha1: 'a'.repeat(40) } }] } } });
     }
-    if (is(args, ['release', 'verify-asset', tag, null, ...repo]) && /^\/.*\/fabraik-release\.json$/.test(args[3])) {
+    if (is(args, ['release', 'verify-asset', tag, null, ...repo]) && isAbsolute(args[3]) && /[\\/]fabraik-release\.json$/.test(args[3])) {
       if (hash(readFileSync(args[3])) !== attestedDigest) throw new Error('asset digest differs from the attested digest');
       return '';
     }

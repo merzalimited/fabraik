@@ -1573,11 +1573,11 @@
     },
     {
       "path": "scripts/lib/factory-sync.mjs",
-      "sha256": "301a5e6170750180aaaaf6c76029d06d326721399826906cb6a95dca02eb24b5"
+      "sha256": "3434e069a1ec9bddb75cdf6be6cffc079bac977b8eacd6c9a2a7b3a4151381d8"
     },
     {
       "path": "scripts/lib/factory-sync.test.mjs",
-      "sha256": "79b83920abe2098a2f23418ea1d0b74f7f3dde6d985ac9a9ceb10f9ae9fa6805"
+      "sha256": "0661431b71e73246628ba895e3a6f5f890b10c7f91fc452549ec7e8cf81911cb"
     },
     {
       "path": "scripts/lib/fake-gh.mjs",

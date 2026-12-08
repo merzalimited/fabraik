@@ -85,7 +85,7 @@ import { featureSummary } from './init-features.mjs';
 import { SETTINGS_PATH, checkContained, isRecord, kindOf, leftOutCause, readSettingsFile, readSettingsHeader, treeSettings } from './runtimes.mjs';
 import { parseSettings } from './seat-settings.mjs';
 
-/** @typedef {Error & { identityTemp?: string, declined?: boolean, incomplete?: boolean, restored?: boolean }} InstallError */
+/** @typedef {Error & { identityTemp?: string, declined?: boolean, incomplete?: boolean, restored?: boolean, refused?: boolean }} InstallError */
 
 const MANUAL = 'AGENTS.md';
 const CLAUDE_FILE = 'CLAUDE.md';
@@ -838,7 +838,7 @@ function commitReader(source, commit, preload, env) {
       const run = spawnSync('git', ['-C', source, 'cat-file', 'blob', `${commit}:${path}`], { env, maxBuffer: 1 << 30 });
       bytes = run.status === 0 ? run.stdout : undefined;
     }
-    if (bytes === undefined) throw new Error(`${path} is not in release commit ${commit}, so nothing was installed. Take a fresh copy of that release and run again.`);
+    if (bytes === undefined) throw Object.assign(new Error(`${path} is not in release commit ${commit}, so nothing was installed. Take a fresh copy of that release and run again.`), { refused: true });
     return bytes;
   };
 }
@@ -923,7 +923,15 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     taggedError = error;
   }
 
-  const { refusals, state } = preflight({ source, manifest, target, answers, env, read });
+  let preflighted;
+  try {
+    preflighted = preflight({ source, manifest, target, answers, env, read });
+  } catch (error) {
+    if (/** @type {InstallError} */ (error).refused !== true) throw error;
+    log(/** @type {Error} */ (error).message);
+    return 1;
+  }
+  const { refusals, state } = preflighted;
   if (state.manualBytes !== undefined) {
     log(`${MANUAL} is ${state.manualBytes} bytes of the ${MANUAL_LIMIT} the installed test and Codex allow (the shared section is ${Buffer.byteLength(sharedSection(read))}). Keep your own part a short index that points to other documents.`);
   }
@@ -984,8 +992,8 @@ export async function runInit({ source, target, readAnswers, exec, log, env: han
     alreadyInstalled = installed.writes.length === 0 && state.hooksPath === HOOKS_PATH;
     if (!alreadyInstalled) problem = await applyInstall({ target, manifest, writes: installed.writes, state, env });
   } catch (error) {
-    const { incomplete, restored } = /** @type {InstallError} */ (error);
-    if (!created && incomplete !== true && restored === undefined) throw error;
+    const { incomplete, restored, refused } = /** @type {InstallError} */ (error);
+    if (!created && incomplete !== true && restored === undefined && refused !== true) throw error;
     log(/** @type {Error} */ (error).message);
     // Last, so the command a stopped install may end on stays at the end of its own line.
     if (created) log(`This run created GitHub Project ${project} under ${owner}. The board exists. Run again with "project": ${project} in place of "create": true.`);

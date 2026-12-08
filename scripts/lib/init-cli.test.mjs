@@ -504,6 +504,20 @@ test("a tagged install activates only the attested commit's bytes", async (t) =>
   });
 });
 
+test('a tagged copy whose tagged commit lacks a file the install reads exits 1, names the refusal and writes nothing', async (t) => {
+  const { fx, source, git, trueBlob, run } = inProcessInstall(t);
+  const author = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
+  git(['rm', '--quiet', '--cached', '--', DOC_LINT]);
+  git([...author, 'commit', '--quiet', '-m', 'Drop a file from the tagged commit']);
+  git(['tag', '-f', /** @type {{ tag: string }} */ (fx.release).tag]);
+  assert.ok(readFileSync(join(source, DOC_LINT)).equals(trueBlob), 'the work tree still holds the file');
+  const before = treeDigest(fx.target);
+  const { code, output } = await run();
+  assert.equal(code, 1, output);
+  assert.match(output, new RegExp(`${DOC_LINT.replace(/\./g, '\\.')} is not in release commit [0-9a-f]{40}, so nothing was installed`), output);
+  assert.deepEqual(treeDigest(fx.target), before);
+});
+
 const BAD_DIGEST = `sha256:${'0'.repeat(64)}`;
 const DIGEST_REFUSAL = /release asset size or SHA-256 digest differs from canonical metadata/;
 const image = (fx) => ({ tree: treeDigest(fx.target), index: fx.index() });
