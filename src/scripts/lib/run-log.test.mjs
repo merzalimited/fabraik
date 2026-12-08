@@ -17,10 +17,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs, { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -2399,6 +2400,17 @@ function withHistory(fn, { stateInCheckout = false, history = true } = {}) {
   });
 }
 
+// Parsed history records, read by field name.
+const historyRecords = (historyPath) => {
+  const { records, problems } = parseJobHistory(readFileSync(historyPath, 'utf8'));
+  assert.deepEqual(problems, []);
+  return /** @type {Record<string, any>[]} */ (records); // any because a parsed record's fields are read by name
+};
+const eventNames = (records) => records.map((record) => record.event.value);
+const checksOf = (historyPath) => historyRecords(historyPath).filter((record) => record.event.value === 'check');
+const receiptLines = (repo) => readFileSync(join(repo, '.claude', 'worklog', 'job_42.md'), 'utf8').split('\n').filter((line) => line.startsWith('- '));
+const evidenceOf = (line) => createHash('sha256').update(line).digest('hex').slice(0, 16);
+
 const verifyRun = (repo, env) => run(repo, ['history probe', '--', process.execPath, '-e', 'process.exit(3)'], { env });
 
 test("run-log records the job's first verification run", () => { // new behaviour
@@ -2406,10 +2418,11 @@ test("run-log records the job's first verification run", () => { // new behaviou
     const result = verifyRun(repo, env);
     assert.equal(result.status, 3, result.stderr);
     assert.ok(existsSync(historyPath), `no history file at ${historyPath}\n${result.stderr}`);
-    const { records, problems } = parseJobHistory(readFileSync(historyPath, 'utf8'));
-    assert.deepEqual(problems, []);
-    assert.equal(records.length, 1, JSON.stringify(records));
-    const { at, ...fields } = /** @type {Record<string, any>} */ (records[0]); // any because a parsed record's fields are read by name
+    const records = historyRecords(historyPath);
+    const verify = records.find((record) => record.event.value === 'verify');
+    assert.ok(verify, JSON.stringify(records));
+    assert.equal(records[0], verify, 'verify must be the first record');
+    const { at, ...fields } = verify;
     assert.equal(at.source, 'observed');
     assert.match(at.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     assert.deepEqual(fields, {
@@ -2437,7 +2450,7 @@ test('run-log keeps the wrapped exit and receipt when history cannot be written'
     assert.equal(result.status, baseline.status, result.stderr);
     assert.deepEqual(receiptOf(repo), baseline.receipt);
     assert.deepEqual(result.stderr.split(/\r?\n/).filter((line) => line.startsWith('job history:')),
-      ['job history: not recorded (verify): state-root-in-checkout'], result.stderr);
+      ['job history: not recorded (verify): state-root-in-checkout', 'job history: not recorded (check): state-root-in-checkout'], result.stderr);
   }, { stateInCheckout: true });
 });
 
@@ -2452,7 +2465,7 @@ test('run-log records verify once after a corrupt history line', () => { // new 
     const text = readFileSync(historyPath, 'utf8');
     assert.ok(text.startsWith('not json\n'), text);
     const { records, problems } = parseJobHistory(text);
-    assert.deepEqual(records.map((record) => /** @type {Record<string, any>} */ (record).event), [{ value: 'verify', source: 'observed' }]); // any because a parsed record's fields are read by name
+    assert.deepEqual(eventNames(records), ['verify', 'check', 'check']);
     assert.deepEqual(problems.map((problem) => problem.kind), ['malformed']);
   });
 });
@@ -2464,9 +2477,97 @@ test('run-log records verify from a subfolder of the checkout', () => { // exist
     const result = verifyRun(subfolder, env);
     assert.equal(result.status, 3, result.stderr);
     assert.equal(result.stderr.includes('job history:'), false, result.stderr);
-    const { records, problems } = parseJobHistory(readFileSync(historyPath, 'utf8'));
-    assert.deepEqual(problems, []);
-    assert.deepEqual(records.map((record) => /** @type {Record<string, any>} */ (record).event), [{ value: 'verify', source: 'observed' }]); // any because a parsed record's fields are read by name
+    assert.deepEqual(eventNames(historyRecords(historyPath)), ['verify', 'check']);
+  });
+});
+
+const PASSING_TEST = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+
+test('run-log appends a check summary for every logged run that outlives the checkout', () => { // new behaviour
+  withHistory(({ repo, env, historyPath }) => {
+    writeFileSync(join(repo, '.gitignore'), '.claude/\n');
+    writeFileSync(join(repo, 'a.test.mjs'), PASSING_TEST);
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'seed');
+    // The outer runner marks its test processes with NODE_TEST_CONTEXT; the run under test must be a plain one.
+    const plain = { ...env };
+    delete plain.NODE_TEST_CONTEXT;
+    for (const attempt of [1, 2]) {
+      const result = run(repo, ['check probe', '--', process.execPath, '--test', 'a.test.mjs'], { env: plain });
+      assert.equal(result.status, 0, `run ${attempt}: ${result.stdout}${result.stderr}`);
+    }
+    const lines = receiptLines(repo);
+    assert.equal(lines.length, 2);
+    const expected = lines.map((line) => {
+      const receipt = receiptFields(line);
+      return {
+        at: { value: receipt.completed, source: 'observed' },
+        check: {
+          value: {
+            started: receipt.started, elapsedMs: Math.round(receipt.elapsedMs), command: 0, receipt: 0,
+            tests: { pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0 },
+            head: head(repo), diff: 'none', evidence: evidenceOf(line),
+          },
+          source: 'observed',
+        },
+      };
+    });
+    const summarize = (checks) => checks.map(({ at, check }) => ({ at, check }));
+    assert.deepEqual(eventNames(historyRecords(historyPath)), ['verify', 'check', 'check']);
+    assert.deepEqual(summarize(checksOf(historyPath)), expected);
+    rmSync(repo, { recursive: true, force: true });
+    assert.deepEqual(summarize(checksOf(historyPath)), expected, 'the history must outlive the checkout');
+  });
+});
+
+test('a check summary keeps the command outcome apart from a failed receipt outcome', () => { // new behaviour
+  const lastCheck = (historyPath) => {
+    const last = checksOf(historyPath).at(-1);
+    assert.ok(last, 'no check record was written');
+    return last.check.value;
+  };
+  withHistory(({ repo, env, historyPath }) => { // the matching case
+    const result = verifyRun(repo, env);
+    assert.equal(result.status, 3, result.stderr);
+    const check = lastCheck(historyPath);
+    assert.equal(check.command, 3);
+    assert.equal(check.receipt, 3);
+    assert.equal(check.evidence, evidenceOf(receiptLines(repo)[0]));
+  });
+  withHistory(({ repo, env, historyPath }) => { // strict mode fails a passing command that left an entry
+    withDir((parent) => {
+      const leaving = "require('node:fs').writeFileSync(require('node:path').join(require('node:os').tmpdir(), 'left'), 'x')";
+      const strict = { ...env, TMPDIR: parent, TMP: parent, TEMP: parent, RUN_LOG_TEMP: 'strict' };
+      const result = run(repo, ['strict leftover', '--', process.execPath, '-e', leaving], { env: strict });
+      assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+      assert.equal(receiptFields(receiptLines(repo)[0]).outcome, 'exit 1');
+      const check = lastCheck(historyPath);
+      assert.equal(check.command, 0);
+      assert.equal(check.receipt, 1);
+    });
+  });
+  withHistory(({ repo, env, historyPath }) => { // a receipt that cannot be written
+    writeFileSync(join(repo, '.claude'), 'a file where the worklog folder belongs');
+    const result = run(repo, ['blocked worklog', '--', process.execPath, '-e', 'process.exit(0)'], { env });
+    assert.equal(result.status, 1, result.stderr);
+    const check = lastCheck(historyPath);
+    assert.equal(check.command, 0);
+    assert.equal(check.receipt, 'not-written');
+    assert.equal(Object.hasOwn(check, 'evidence'), false);
+  });
+});
+
+test('a check summary holds no argument, label, reason, output or local path', () => { // new behaviour
+  withHistory(({ repo, env, historyPath }) => {
+    const first = run(repo, ['LABEL-MARK', '--', process.execPath, '-e', "console.log('OUTPUT-MARK');process.exit(4)", 'ARG-MARK'], { env });
+    assert.equal(first.status, 4, first.stderr);
+    const second = run(repo, ['LABEL-MARK', '--', join(repo, 'missing-ARG2', 'cmd')], { env });
+    assert.notEqual(second.status, 0, second.stderr);
+    const checks = checksOf(historyPath).map((record) => record.check.value);
+    assert.deepEqual(checks.map(({ command, receipt }) => [command, receipt]), [[4, 4], ['spawn-failed', 'spawn-failed']]);
+    const text = readFileSync(historyPath, 'utf8');
+    const absent = ['LABEL-MARK', 'OUTPUT-MARK', 'ARG-MARK', 'ARG2', 'ENOENT', repo, env.XDG_STATE_HOME, tmpdir(), homedir(), process.execPath];
+    for (const needle of absent) assert.equal(text.includes(needle), false, `the history must not hold ${needle}`);
   });
 });
 
@@ -2482,7 +2583,7 @@ test('run-log records verify before the wrapped command runs', () => { // existi
   });
 });
 
-test('a run-log copy without the history module prints one module-unavailable line and keeps its exit', () => { // existing behaviour
+test('a run-log copy without the history module prints a module-unavailable line per event and keeps its exit', () => { // existing behaviour
   withDir((checkout) => {
     // The copy a hook pins: run-log and its static imports, with no job-history.mjs beside them.
     mkdirSync(join(checkout, 'scripts', 'lib'), { recursive: true });
@@ -2494,6 +2595,6 @@ test('a run-log copy without the history module prints one module-unavailable li
     const result = spawnSync(process.execPath, [join(checkout, 'scripts', 'run-log.mjs'), 'copy probe', '--', process.execPath, '-e', 'process.exit(3)'], { cwd: checkout, encoding: 'utf8', env: TEST_ENV });
     assert.equal(result.status, 3, result.stderr);
     assert.deepEqual(result.stderr.split(/\r?\n/).filter((line) => line.startsWith('job history:')),
-      ['job history: not recorded (verify): module-unavailable'], result.stderr);
+      ['job history: not recorded (verify): module-unavailable', 'job history: not recorded (check): module-unavailable'], result.stderr);
   });
 });
