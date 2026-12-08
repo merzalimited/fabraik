@@ -2209,6 +2209,10 @@ test('update refuses a release that lists a retired workflow guide and migrates 
     /docs\/AI-WORKFLOW\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
   await refusedUpdate(fx, NEXT_TAG, updateReplies(previous, withoutPaths(next, ['docs/AI-WORKFLOW.md'])),
     /docs\/AI-WORKFLOW-board\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
+  // A previous release that lists no guides, so the refusal comes from the destination's lower-case spelling alone.
+  const caseVariant = updateInstallation(t, { settings, added: { 'docs/ai-workflow.md': extra['docs/AI-WORKFLOW.md'] } });
+  await refusedUpdate(caseVariant, NEXT_TAG, caseVariant.replies,
+    /docs\/ai-workflow\.md: the requested release lists a retired workflow guide, so nothing was written; update to a release that lists none/);
 
   for (const path of guidePaths) rmSync(join(target, path));
   put(SETTINGS_PATH, JSON.stringify({ ...settings, workflowGuides: false }));
@@ -2310,6 +2314,12 @@ test('update refuses unsafe workflow guide removal without writing', async (t) =
   malformed.put(SETTINGS_PATH, JSON.stringify(options.settings));
   await refusedUpdate(malformed, NEXT_TAG, updateReplies(malformed.previous, withoutPaths(malformed.next, guidePaths)),
     /factory-settings\.json: committed workflowGuides: must be true or false; found \\"false\\"/);
+  const objectValue = updateInstallation(t, options);
+  objectValue.put(SETTINGS_PATH, JSON.stringify({ ...options.settings, workflowGuides: JSON.parse('{"toString":null}') }));
+  commitFixture(objectValue.target);
+  objectValue.put(SETTINGS_PATH, JSON.stringify(options.settings));
+  await refusedUpdate(objectValue, NEXT_TAG, updateReplies(objectValue.previous, withoutPaths(objectValue.next, guidePaths)),
+    /factory-settings\.json: committed workflowGuides: must be true or false; found \{\\"toString\\":null\}/);
   const referencePaths = [
     'docs-site/reference-pages.mjs',
     'docs-site/reference/seat-models.mdx',
