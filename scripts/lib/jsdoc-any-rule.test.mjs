@@ -63,7 +63,12 @@ const failCases = [
     ['// @ts-nocheck', '// @ts-check', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
     4,
   ],
-  ['an inline cast whose reason is code', ['export const sample = /** @type {any} any because */(1);'], 1],
+  [
+    'a file that turns checking back on with punctuation after the directive',
+    ['// @ts-nocheck', '// @ts-check: re-enabled', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
+    4,
+  ],
+  ['an inline cast whose reason is code',['export const sample = /** @type {any} any because */(1);'], 1],
   [
     'a type on a continuation line without a star',
     ['/**', ' * @param', '   {any} x', ' */', 'export function f(x) { return x; }'],
@@ -219,6 +224,11 @@ const noCheckCases = [
   ],
   ['a file opted out with a triple-slash directive', ['/// @ts-nocheck', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'], 1],
   ['a file opted out in capitals', ['// @TS-NOCHECK', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'], 1],
+  [
+    'a file opted out with punctuation after the directive',
+    ['// @ts-nocheck: legacy', '/**', ' * @param {any} x', ' */', 'export function f(x) { return x; }'],
+    1,
+  ],
   ['the root ESLint config', ['// @ts-nocheck', 'export default [];'], 1, 'eslint.config.mjs'],
 ];
 
