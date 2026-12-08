@@ -305,8 +305,11 @@ function repositoryWithMain(waitForOwner) {
 test('settings state: the default git reader takes the snapshot from the requested repository\'s fetched main', async (t) => {
   const requested = repositoryWithMain('when-needed');
   const other = repositoryWithMain('on-screen');
-  // The working tree moves on; the snapshot must still read fetched main.
+  // HEAD and the working tree both move on past fetched main; the snapshot must still read fetched main.
   writeFileSync(join(requested, SETTINGS), JSON.stringify({ version: 1, seats: {}, waitForOwner: 'always' }));
+  git(requested, 'add', SETTINGS);
+  git(requested, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'owner change');
+  writeFileSync(join(requested, SETTINGS), JSON.stringify({ version: 1, seats: {}, waitForOwner: 'on-screen' }));
   const observe = () => [git(requested, 'status', '--porcelain'), git(requested, 'for-each-ref')];
   const before = observe();
 
