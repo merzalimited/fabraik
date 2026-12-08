@@ -291,7 +291,8 @@ export function checkAgentsDir(dir) {
 // The seat policy: the oracle seat takes at most 90 turns and the security-reviewer seat at most 150, and an override
 // judged against the shared file it renders may not raise either seat above that file's own limit. Every model,
 // effort or other limit is free.
-const TURN_LIMITS = new Map([['oracle', 90], ['security-reviewer', 150]]);
+// A frozen object with no prototype, so a seat name finds only its own cap.
+export const TURN_LIMITS = Object.freeze({ __proto__: null, oracle: 90, 'security-reviewer': 150 });
 // A number too long to read exactly still reads far above any cap.
 const TURN_LIMIT_LINE = /^maxTurns: ([1-9]\d*)$/;
 
@@ -310,7 +311,7 @@ function turnLimitOf(lines) {
  */
 export function checkSeatPolicy(filename, source, shared) {
   const file = basename(filename);
-  const policyCap = file.endsWith('.md') ? TURN_LIMITS.get(file.slice(0, -'.md'.length)) : undefined;
+  const policyCap = file.endsWith('.md') ? TURN_LIMITS[file.slice(0, -'.md'.length)] : undefined;
   if (policyCap === undefined) return [];
   const sharedLimit = shared === undefined ? undefined : turnLimitOf(shared.split('\n')).number;
   const cap = sharedLimit === undefined ? policyCap : Math.min(policyCap, sharedLimit);

@@ -76,7 +76,8 @@ import { coordinatedHomeProjects, localHomeProject } from './lib/home-project.mj
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, requireVersionedCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
-import { capLock, readCap } from './lib/cap-lock.mjs';
+import { capLock } from './lib/cap-lock.mjs';
+import { readCap } from './lib/settings-state.mjs';
 import { isCanonicalLeadFolder } from './lib/pre-approved-run.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';

@@ -1,0 +1,263 @@
+// settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, and the classifier of a proposed
+// change. The project half is read from the repository's fetched main; the machine half is the lead file's cap and a home's
+// enrolled projects.
+//
+// Taking a snapshot writes nothing. Every refusal is a thrown Error naming its cause, and git's own output is never
+// echoed because it can hold credentials.
+
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { TURN_LIMITS } from './check-agents.mjs';
+import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
+import { coordinatedHomeProjects } from './home-project.mjs';
+import { defaultRunner } from './merge-evidence.mjs';
+import { gitExecutable } from './posix-shell.mjs';
+import { MAX_CAP } from './pre-approved-run.mjs';
+import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
+import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
+
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+const DEFAULT_CAP = 4;
+
+// The shared cap from the file at `path`: DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
+export function readCap(path) {
+  let entry;
+  let regular;
+  try {
+    entry = lstatSync(path);
+    // A symlink to a regular file reads; a dangling one, a directory or any other entry does not.
+    regular = entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false })?.isFile() : entry.isFile();
+  } catch (error) {
+    const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (code === 'ENOENT') return DEFAULT_CAP;
+    throw new Error(`${path} cannot be read: ${code ?? message}`);
+  }
+  if (!regular) throw new Error(`${path} is not a regular file (${kindOf(entry)})`);
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    throw new Error(`${path} cannot be read: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}`);
+  }
+  let settings;
+  try {
+    settings = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${path} is not JSON: ${/** @type {Error} */ (error).message}`);
+  }
+  const cap = settings?.cap;
+  if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CAP) throw new Error(`${path} must set cap to a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(cap)}`);
+  return cap;
+}
+
+export const SETTINGS_SCHEMA = Object.freeze({
+  efforts: EFFORT_LEVELS,
+  waitLevels: WAIT_LEVELS,
+  claudeFallbackModels: CLAUDE_FALLBACK_MODELS,
+  seats: Object.freeze({
+    claude: Object.freeze({ models: CLAUDE_MODELS, settings: SETTING_NAMES.claude, turnCaps: Object.freeze({ ...TURN_LIMITS }) }),
+    codex: Object.freeze({ models: CODEX_MODELS, settings: SETTING_NAMES.codex }),
+  }),
+});
+
+const FETCHED_MAIN = 'refs/remotes/origin/main';
+const REGULAR_MODES = ['100644', '100755'];
+
+// The file at `path` in commit `oid`, or undefined where the commit has none. readFetchedSettings is not reused: its
+// refusals hide the cause and it reads only the settings file.
+/** @param {(args: string[], captureBytes?: (bytes: Buffer) => void) => string} git @param {string} oid @param {string} path @returns {Buffer | undefined} */
+function fileAt(git, oid, path) {
+  const unreadable = new Error(`settings state unavailable: ${path} cannot be read at fetched main ${oid}`);
+  let mode;
+  try {
+    mode = git(['ls-tree', '--full-tree', '--format=%(objectmode)', oid, '--', path]).trim();
+  } catch {
+    throw unreadable;
+  }
+  if (mode === '') return undefined;
+  if (!REGULAR_MODES.includes(mode)) throw new Error(`${path} at fetched main ${oid} is not a regular file (mode ${mode})`);
+  /** @type {Buffer | undefined} */
+  let bytes;
+  try {
+    git(['show', `${oid}:${path}`], (data) => { bytes = data; });
+  } catch {
+    throw unreadable;
+  }
+  return bytes;
+}
+
+/** @param {(args: string[]) => string} git @param {string} root @returns {string} */
+function fetchedMain(git, root) {
+  try {
+    return git(['rev-parse', '--verify', '--quiet', `${FETCHED_MAIN}^{commit}`]).trim();
+  } catch (error) {
+    const { status } = /** @type {{ status?: number | null }} */ (error);
+    if (status === 1) throw new Error(`settings state unavailable: no fetched main (${FETCHED_MAIN}); fetch origin and retry`);
+    throw new Error(`settings state unavailable: git could not read the repository at ${root} (${typeof status === 'number' ? `exit status ${status}` : 'git did not start'})`);
+  }
+}
+
+// One seat of the manifest at fetched main: its shipped values, its saved override and what differs. The integrity
+// rules apply what overriddenSeatValue (factory-sync.mjs) applies to the disk, over the bytes at `oid`.
+function readSeat(git, oid, runtime, seat, entry, named, recorded) {
+  const { path } = entry;
+  const bytes = fileAt(git, oid, path);
+  if (bytes === undefined) throw new Error(`${path} is listed by the manifest but missing at fetched main ${oid}`);
+  const names = (values) => Object.keys(values).sort().join(',');
+  const notRendered = new Error(`${path} at fetched main ${oid}: seat settings not rendered`);
+  if (names(named) !== names(recorded)) throw notRendered;
+  const restored = substituteSeatSettings(path, bytes, recorded);
+  if (!Object.entries(named).every(([name, value]) => restored.replaced[name] === value)) throw notRendered;
+  if (sha256(restored.data) !== entry.sha256) throw new Error(`${path} at fetched main ${oid} does not match its manifest fingerprint`);
+  const problems = overrideProblems(path, restored.data, bytes);
+  if (problems.length > 0) throw new Error(`${path} at fetched main ${oid}: ${problems.join('; ')}`);
+  const shipped = seatSettingValues(path, restored.data);
+  const changed = Object.keys(named).filter((name) => named[name] !== shipped[name]).sort();
+  const state = { runtime, seat, path, shipped, override: { ...named }, changed };
+  if (runtime !== 'claude') return { state, shared: restored.data };
+  const cap = TURN_LIMITS[seat];
+  if (cap !== undefined && !Number.isInteger(shipped.maxTurns)) throw new Error(`${path} at fetched main ${oid}: maxTurns is missing, so its turn cap cannot be read`);
+  return { state: { ...state, turnCap: cap === undefined ? null : Math.min(cap, shipped.maxTurns) }, shared: restored.data };
+}
+
+// The settings a project's header stands for, each at its effective value: a key left out reads as its default.
+function effectiveSettings(header) {
+  return {
+    waitForOwner: header.waitForOwner,
+    planApproval: header.settings.planApproval === true,
+    claudeReviewFallback: header.claudeReviewFallback,
+    supplementalReviewer: header.supplementalReviewer,
+    greptile: header.greptile,
+    herdr: header.herdr,
+    deliveryLane: header.deliveryLane,
+    docSweep: header.docSweep,
+    docsSite: header.docsSite,
+    crossFamilyReview: header.crossFamilyReview,
+    coordinator: header.coordinator,
+    externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
+  };
+}
+
+// Keys whose tier the card does not define: a change to one is refused rather than classified.
+const UNTIERED = ['version', 'deliveryLane', 'coordinator', 'externalReviewUnavailable'];
+
+const change = (/** @type {number} */ tier, /** @type {string | null} */ direction = null) => ({ outcome: 'change', tier, direction });
+
+// The tier and direction of a project key moving from the effective value `from` to `to`. Tightening is tier 2, loosening tier 3.
+function judge(key, from, to) {
+  switch (key) {
+    case 'waitForOwner': return WAIT_LEVELS.indexOf(to) < WAIT_LEVELS.indexOf(from) ? change(2, 'tighten') : change(3, 'loosen');
+    case 'planApproval': return to ? change(2, 'tighten') : change(3, 'loosen');
+    case 'claudeReviewFallback': return to === null ? change(2, 'tighten') : change(3, from === null ? 'loosen' : 'change');
+    case 'supplementalReviewer': return change(2);
+    default: return change(4);
+  }
+}
+
+/**
+ * Fetched main's project settings and seat values, with the time they were read.
+ * @param {{ root: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
+ */
+export async function readSettingsState({
+  root,
+  git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } }),
+  configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+  home,
+  now = Date.now,
+}) {
+  const oid = fetchedMain(git, root);
+  const settingsBytes = fileAt(git, oid, SETTINGS_PATH);
+  const settingsText = settingsBytes?.toString('utf8');
+  const manifestBytes = fileAt(git, oid, MANIFEST_PATH);
+  if (manifestBytes === undefined) throw new Error(`${MANIFEST_PATH} is missing at fetched main ${oid}`);
+  const manifest = parseManifest(manifestBytes.toString('utf8'), MANIFEST_PATH);
+  const header = readSettingsHeader(settingsText, SETTINGS_PATH);
+  const { seats: overrides } = settingsWithSeats(settingsText, manifest);
+
+  const read = RUNTIMES.filter((runtime) => header.runtimes.includes(runtime)).flatMap((runtime) => {
+    const { directory, extension } = SEATS[runtime];
+    return manifest.entries
+      .filter(({ path }) => path.startsWith(`${directory}/`) && path.endsWith(extension))
+      .map((entry) => ({ entry, seat: entry.path.slice(directory.length + 1, -extension.length) }))
+      .sort((a, b) => (a.seat < b.seat ? -1 : 1))
+      .map(({ entry, seat }) => readSeat(git, oid, runtime, seat, entry, overrides.get(entry.path) ?? {}, manifest.seatDefaults.get(entry.path) ?? {}));
+  });
+  const seats = read.map(({ state }) => state);
+
+  const capPath = join(configHome, 'fabraik', 'lead.json');
+  const cap = readCap(capPath);
+  const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
+
+  // Validates a proposed change through the readers that judge the real files, then gives its tier and direction.
+  const classify = (/** @type {Record<string, any>} */ proposal) => { // any because a proposal is untrusted input, checked below
+    const { scope, key, value } = proposal;
+    if (scope === 'machine') {
+      if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
+      if (key === 'cap') {
+        if (!Number.isInteger(value) || value < 1 || value > MAX_CAP) throw new Error(`cap must be a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(value)}`);
+        return value === cap ? { outcome: 'unchanged' } : change(1);
+      }
+      if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');
+      return JSON.stringify(value) === JSON.stringify(enrolled) ? { outcome: 'unchanged' } : change(1);
+    }
+    if (scope !== 'project') throw new Error(`unknown settings scope ${JSON.stringify(scope)}`);
+
+    const proposed = structuredClone(header.settings);
+    // Own properties only, so a name such as __proto__ is an ordinary key that reaches the readers, never a prototype write.
+    const own = (/** @type {Record<string, any>} */ target, /** @type {string} */ name) => { // any because the target is a parsed settings object
+      if (!Object.hasOwn(target, name)) Object.defineProperty(target, name, { value: {}, writable: true, enumerable: true, configurable: true });
+      return target[name];
+    };
+    const seatChange = key === 'seats';
+    const { runtime, seat, setting } = proposal;
+    const stated = seatChange ? read.find((entry) => entry.state.runtime === runtime && entry.state.seat === seat) : undefined;
+    // A removal of an address the readers would refuse is judged as that address present, so they refuse it with their own cause.
+    const known = seatChange ? stated !== undefined && SETTING_NAMES[runtime].includes(setting) : SETTINGS_KEYS.includes(key);
+    const written = value === undefined && !known ? true : value;
+    const set = (/** @type {Record<string, any>} */ target, /** @type {string} */ name) => { // any because the target is a parsed settings object
+      if (written === undefined) delete target[name];
+      else Object.defineProperty(target, name, { value: written, writable: true, enumerable: true, configurable: true });
+    };
+    if (seatChange) set(own(own(own(proposed, 'seats'), runtime), seat), setting);
+    else set(proposed, key);
+    const text = JSON.stringify(proposed);
+    const { seats: proposedSeats } = settingsWithSeats(text, manifest);
+    const after = readSettingsHeader(text, SETTINGS_PATH);
+
+    if (seatChange) {
+      // The readers refuse an unknown seat before this point, so stated is defined here.
+      const { state, shared } = /** @type {NonNullable<typeof stated>} */ (stated);
+      const values = proposedSeats.get(state.path) ?? {};
+      const problems = overrideProblems(state.path, shared, substituteSeatSettings(state.path, shared, values).data);
+      if (problems.length > 0) throw new Error(`${state.path}: ${problems.join('; ')}`);
+      return (values[setting] ?? state.shipped[setting]) === (state.override[setting] ?? state.shipped[setting]) ? { outcome: 'unchanged' } : change(2);
+    }
+    if (UNTIERED.includes(key)) throw new Error(`the tier of ${key} is not defined, so this change cannot be classified`);
+    const from = { runtimes: header.runtimes, ...effectiveSettings(header) }[key];
+    const to = { runtimes: after.runtimes, ...effectiveSettings(after) }[key];
+    return JSON.stringify(from) === JSON.stringify(to) ? { outcome: 'unchanged' } : judge(key, from, to);
+  };
+
+  // The classifier compares against its own state, so a caller editing the snapshot changes no later answer.
+  return {
+    classify,
+    snapshot: structuredClone({
+      readAt: new Date(now()).toISOString(),
+      machine: {
+        cap: { value: cap, path: capPath },
+        enrolledProjects: home === undefined
+          ? { state: 'not-applicable', cause: 'no home given' }
+          : { state: 'read', names: /** @type {string[]} */ (enrolled) },
+      },
+      project: {
+        oid,
+        runtimes: header.runtimes,
+        settings: effectiveSettings(header),
+        seats,
+      },
+    }),
+  };
+}

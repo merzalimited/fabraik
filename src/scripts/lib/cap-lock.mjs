@@ -1,11 +1,11 @@
 // The coordinator's shared cap lock.
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
-import { insideWindowsProfile, isCanonicalLeadFolder, MAX_CAP } from './pre-approved-run.mjs';
+import { insideWindowsProfile, isCanonicalLeadFolder } from './pre-approved-run.mjs';
 
 const ACL_CHANGE_RIGHTS = ['add_file', 'add_subdirectory', 'delete_child', 'delete', 'writesecurity', 'chown'];
 
@@ -20,7 +20,6 @@ export function aclGrantsOthers(listing, user, includeInheritOnly = false) {
   });
 }
 
-const DEFAULT_CAP = 4;
 const SQLITE_BUSY = 5;
 const BUSY_RETRY_MS = 100;
 
@@ -202,25 +201,4 @@ export async function lockLeadFile(path, options = {}) {
     if (lock !== undefined || performance.now() >= deadline) return lock;
     await delay(BUSY_RETRY_MS, undefined, { signal }).catch((error) => { throw signal?.aborted ? signal.reason : error; });
   }
-}
-
-// The shared cap from the file at `path`: DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
-export function readCap(path) {
-  let text;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch (error) {
-    const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
-    if (code === 'ENOENT') return DEFAULT_CAP;
-    throw new Error(`${path} cannot be read: ${code ?? message}`);
-  }
-  let settings;
-  try {
-    settings = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`${path} is not JSON: ${/** @type {Error} */ (error).message}`);
-  }
-  const cap = settings?.cap;
-  if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CAP) throw new Error(`${path} must set cap to a whole number from 1 to ${MAX_CAP}, not ${JSON.stringify(cap)}`);
-  return cap;
 }
