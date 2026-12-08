@@ -3145,13 +3145,16 @@ test('a blocked session is a Needs you card on the next render, with its waiting
   const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
   let tree = host.render();
-  assert.ok(strings(tree).includes('Inbox') && strings(tree).includes('1 need you'), `the header counts who needs you: ${strings(tree).join(' | ')}`);
+  // The plan's Visual direction: the header's hero is the count, and the tool name is an anchor apart from the command.
+  assert.ok(strings(tree).includes('1 need you'), `the header counts who needs you: ${strings(tree).join(' | ')}`);
   const card = cardOf(tree, ask.key);
   assert.ok(['Claude Code', 'project1, job 1'].every((line) => strings(card).includes(line)), `the card names its program, project and tab: ${strings(card).join(' | ')}`);
-  assert.ok(strings(card).includes('Bash: npm test'), 'the permission ask shows its command');
+  assert.ok(['Bash', 'npm test'].every((line) => strings(card).includes(line)), 'the permission ask shows its tool and command');
   assert.equal(strings(card).filter((line) => /\bwhole\b/i.test(line)).length, 1, 'and one line says the call is not shown whole');
   assert.deepEqual(itemButtons(card, ask.key).map(controlName).sort(), ['Deny', sendName(7)], 'its answers are the menu\'s');
-  assert.ok(strings(tree).includes('Running') && strings(tree).includes('Claude Code, project2, job 2'), 'the working session is a Running line');
+  const runningRow = new Map(walk(tree)).get(nodeWithId(tree, 'fabraik-queue-go-t2'));
+  assert.ok(strings(tree).includes('Running') && ['project2, job 2', 'Claude Code'].every((line) => strings(runningRow).includes(line)),
+    `the working session is a Running line: ${strings(tree).join(' | ')}`);
   assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "Herdr's next and previous agent follow the drawn order");
 
   host.agentList = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2)];
@@ -6452,9 +6455,10 @@ test("the panel's Decisions and Floor controls and the Floor's Open board open o
   const panel = await loadPanel(OK);
   const controls = buttonsIn(panel.render()).filter((button) => VIEW_BUTTONS.includes(button.elementId));
   assert.deepEqual(controls.map(nameOf), ['Decisions', 'Floor'], 'the panel draws a Decisions and a Floor control');
+  // The plan's Visual direction makes both ghost controls: a 1 px outline in foreground plus the clear alpha "00" at rest.
   for (const control of controls) {
-    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[24], 1, ['border']],
-      `${nameOf(control)} is an outlined control 24 high`);
+    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[24], 1, ['foreground00']],
+      `${nameOf(control)} is a ghost control 24 high`);
   }
   await panel.click(named(panel.render(), 'Decisions'));
   await panel.click(named(panel.render(), 'Floor'));
@@ -9212,7 +9216,8 @@ test('1126 the queue answers only the current working Codex question', async (t)
   assert.ok(strings(shown).includes('1 need you'));
   assert.equal(strings(shown).filter((line) => line === 'Use this preview?').length, 1, 'the question appears once');
   assert.deepEqual(host.agentOrders.at(-1), ['t1']);
-  const choice = buttonOf(shown, key, 'Yes, deliver');
+  // The plan's Visual direction draws the choice as an option tile named for its card, its description under its label.
+  const choice = named(shown, 'Yes, deliver for card 5');
 
   if (commandCanReadTerminal) {
     showTerminal({ ...raw, created_ms: raw.created_ms + 1 });
@@ -9283,7 +9288,8 @@ test('a running session whose held question is answered stays a plain Running ro
   host.setCache(panelCache([merge]));
   await host.started();
   await host.task(() => host.render());
-  await host.click(buttonOf(host.render(), key, 'Yes, deliver'));
+  // The plan's Visual direction draws the choice as an option tile named "<label> for <reference>".
+  await host.click(named(host.render(), 'Yes, deliver for card 5'));
   const tree = host.render();
   const drawn = strings(tree);
   assert.ok(drawn.includes('Running') && drawn.includes('Handled'), `the session runs and its receipt is Handled: ${drawn.join(' | ')}`);
@@ -9423,7 +9429,8 @@ test('1126 the queue uses the Codex Coordinator foreground generation', async (t
   await host.started();
   const shown = host.render();
   assert.equal(strings(shown).filter((line) => line === 'Use blue?').length, 1);
-  assert.equal(controlName(buttonOf(shown, 'menu:t1/' + id, 'Blue')), 'Blue');
+  // The plan's Visual direction draws the choice as an option tile named "<label> for <reference>".
+  assert.ok(named(shown, `Blue for ${basename(repository)} Coordinator`).elementId.endsWith(`-menu:t1/${id}`), 'the Blue tile answers this ask');
   await host.panel.close();
 
   if (commandCanReadTerminal) {
