@@ -3789,6 +3789,215 @@ test("the Decisions progress counts the day's handled decisions after the read c
   assert.equal(progressText(host.render()), '2 waiting, 0 handled', "a load on a later day drops the earlier day's handled card");
 });
 
+// The Decisions rail, selection, chips and detail pane (card #112, plan S3). The expectations are written by hand from the
+// card's criteria, owner decisions 1 and 2 and the Decisions section of DESIGN-SYSTEM-VIEWS.md, never read off the panel: the
+// rail has two sections, "Holding up work" (merges, questions, usage-limit stops and waiting menus) and "When you can"
+// (suggested cards and failed runs), each in queue order; a kind chip takes the Inbox's role for its kind; one card is
+// selected and drawn whole in the pane, its title at 18; j and k move the selection.
+const RAIL_NAMES = ['Holding up work', 'When you can', 'Handled'];
+const HOLDING = 'Holding up work';
+const WHEN_YOU_CAN = 'When you can';
+const RAIL_TITLES = ['Plan the thing', 'Which database', 'Build broke', 'Ship the report', 'Colour', 'Limit hit'];
+// A card of the project `folder`, whose title is its own words.
+const titled = (folder, category, card, title, fields) => inRepository(folder, category, card, { title, ...fields });
+// The six kinds across two projects, in queue order.
+const railItems = () => [
+  titled('a', 'suggested', 7, 'Plan the thing', { scope: 'Build the thing.' }),
+  titled('b', 'question', 3, 'Which database'),
+  titled('b', 'failure', 2, 'Build broke'),
+  titled('a', 'merge', 5, 'Ship the report'),
+  waitingMenu(1, { card: '4', questions: [SINGLE_QUESTION] }),
+  titled('b', 'usage-limit', 9, 'Limit hit'),
+];
+
+// The rail's rows by section, in drawn order: a button holding one of `titles` is a row of the section whose heading
+// came last before it.
+function railOf(tree, titles = RAIL_TITLES) {
+  /** @type {Record<string, string[]>} */
+  const rail = {};
+  let section = /** @type {string | null} */ (null);
+  for (const [node] of walk(tree)) {
+    const heading = RAIL_NAMES.find((name) => node.kids.includes(name));
+    if (heading !== undefined) {
+      section = heading;
+      rail[section] = [];
+      continue;
+    }
+    const title = node.kind === 'button' ? titles.find((found) => flatText(node).includes(found)) : undefined;
+    if (title !== undefined && section !== null) rail[section].push(title);
+  }
+  return rail;
+}
+
+// Each title the tree draws outside every button, which is where the detail pane draws it, since a rail row is a button,
+// with the size and weight it is drawn in.
+function paneTitles(tree, titles = RAIL_TITLES) {
+  const inButtons = new Set(buttonsIn(tree).flatMap((button) => [...walk(button)].map(([node]) => node)));
+  const parents = new Map(walk(tree));
+  return [...parents.keys()].filter((node) => !inButtons.has(node)).flatMap((node) => node.kids.filter((kid) => titles.includes(kid)).map((title) => {
+    const chain = [];
+    for (let up = node; up; up = parents.get(up)) chain.unshift(up);
+    return {
+      title,
+      size: chain.flatMap((found) => called(found, 'text_size')).at(-1)?.[0],
+      semibold: chain.some((found) => called(found, 'font_semibold').length > 0),
+    };
+  }));
+}
+// The title of the card the pane draws.
+function selectedTitle(tree, titles = RAIL_TITLES) {
+  const drawn = paneTitles(tree, titles);
+  assert.equal(drawn.length, 1, `the pane draws one card's title, found ${JSON.stringify(drawn)}`);
+  return drawn[0].title;
+}
+// A key press with the modifiers held, delivered to the view's root as the host does.
+const pressWith = (host, key, modifiers = {}) => host.task((cx) => {
+  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+  assert.ok(root, 'the panel root handles key presses');
+  root.keyDown({ key, keystroke: key, key_char: key, modifiers: { shift: false, control: false, alt: false, platform: false, function: false, ...modifiers } }, cx);
+});
+
+// new behaviour
+test('the Decisions rail splits the waiting cards into Holding up work and When you can, each in queue order', async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  assert.deepEqual(railOf(host.render()), {
+    [HOLDING]: ['Which database', 'Ship the report', 'Colour', 'Limit hit'],
+    [WHEN_YOU_CAN]: ['Plan the thing', 'Build broke'],
+  }, 'merges, questions, usage-limit stops and menus hold up work; suggested cards and failures wait; each section keeps queue order');
+
+  const onlyMerge = await decisionsScene(panelCache([titled('a', 'merge', 5, 'Ship the report')]));
+  assert.deepEqual(railOf(onlyMerge.render()), { [HOLDING]: ['Ship the report'] }, 'a section with no card is not drawn');
+  const onlySuggested = await decisionsScene(panelCache([titled('a', 'suggested', 7, 'Plan the thing', { scope: 'Build the thing.' })]));
+  assert.deepEqual(railOf(onlySuggested.render()), { [WHEN_YOU_CAN]: ['Plan the thing'] }, 'a section with no card is not drawn');
+});
+
+// new behaviour
+test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile keeps its own", async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  const tree = host.render();
+  const roles = {
+    'Merge awaiting your yes': 'ansi2',
+    'Blocking question': 'ansi5',
+    'Stopped at a usage limit': 'working',
+    'Suggested card': 'accent',
+    'Run failed': 'blocked',
+    'Waiting at a menu': 'blocked',
+  };
+  for (const [label, role] of Object.entries(roles)) {
+    const chips = [...walk(tree)].map(([node]) => node).filter((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
+    assert.ok(chips.length > 0, `a ${label} chip is drawn`);
+    for (const chip of chips) {
+      assert.deepEqual([called(chip, 'border_color').at(-1)?.[0], called(chip, 'bg').at(-1)?.[0], called(chip, 'text_color').at(-1)?.[0]],
+        [role, `${role}26`, 'foreground'], `the ${label} chip is outlined and tinted in ${role}, its label in the foreground`);
+    }
+  }
+
+  // The Floor lights its tiles from its own table, so a merge and a question there are still blocked.
+  const floor = await floorScene({ ...panelCache([]), boards: [floorBoard('a', { cards: [
+    floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }),
+    floorCard(3, 'Asks', 'Building', { waitsOn: 'question' }),
+  ] })] });
+  for (const card of [5, 3]) {
+    const tile = floorTiles(floor.render()).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
+    assert.ok(tile, `the Floor draws the tile of card ${card}`);
+    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], ['blocked', 'blocked1F'], `the Floor tile of card ${card} is lit in blocked`);
+  }
+});
+
+// new behaviour
+test('j and k move the Decisions selection and stop at each end, and do nothing while typing, with a modifier or under the sheet', async () => {
+  const titles = ['Ship alpha', 'Ask beta', 'Plan gamma'];
+  const items = [titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true }),
+    titled('a', 'suggested', 8, titles[2], { scope: 'Build the thing.' })];
+  const host = await decisionsScene(mergeCache(MERGES, items), () => reportRead(MERGES[0]));
+  const at = () => selectedTitle(host.render(), titles);
+  assert.equal(at(), titles[0], 'the first waiting card is selected as the view opens');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[0], 'k stops at the first card');
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[1], 'j selects the next card');
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[2], 'j selects the next card, across the sections');
+  await pressWith(host, 'j');
+  assert.equal(at(), titles[2], 'j stops at the last card');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[1], 'k selects the card before');
+
+  // An input that has emitted focus and not blur holds the keyboard, so j is typed text.
+  const [box] = nodesOf(host.render(), 'input');
+  host.emit(box, 'focus');
+  await pressWith(host, 'j');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[1], 'j and k move nothing while an input holds the keyboard');
+  host.emit(box, 'blur');
+
+  for (const modifier of ['control', 'alt', 'platform']) {
+    await pressWith(host, 'j', { [modifier]: true });
+    await pressWith(host, 'k', { [modifier]: true });
+    assert.equal(at(), titles[1], `j and k move nothing with ${modifier} held`);
+  }
+
+  await host.click(digestOpener(host.render(), MERGES[0]));
+  await pressWith(host, 'j');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[1], 'j and k move nothing while the sheet is open');
+  await keyIn(host, 'escape');
+  await pressWith(host, 'k');
+  assert.equal(at(), titles[0], 'k moves again once the sheet is closed');
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'act'), [], 'selecting runs no queue action');
+});
+
+// new behaviour
+test('the Decisions detail pane draws the selected card with its title at 18 and a solid Send in its answer box', async () => {
+  // The Inbox's send control stays the square arrow: a 28 wide button drawing the chevron, with no word.
+  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  const square = named(inbox.render(), sendName(7));
+  assert.deepEqual([nameOf(square), iconPaths(square), called(square, 'w').at(-1)], ['', [SEND_ICON], [28]], "the Inbox's send control is still the square arrow");
+
+  const titles = ['Ship alpha', 'Ask beta'];
+  const host = await decisionsScene(panelCache([titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true })]));
+  for (const [title, card] of [[titles[0], 5], [titles[1], 6]]) {
+    const tree = host.render();
+    assert.deepEqual(paneTitles(tree, titles), [{ title, size: 18, semibold: true }], `the pane draws only the selected card, its title at 18 in semibold`);
+    const send = named(tree, sendName(card));
+    assert.deepEqual([nameOf(send), iconPaths(send), labelOf(send)], ['Send', [], sendName(card)], `card ${card}: Send is a word, labelled with its card`);
+    assert.deepEqual([called(send, 'bg').at(-1)?.[0], called(send, 'text_color').at(-1)?.[0]], ['solid', 'solid_foreground'], `card ${card}: Send is solid`);
+    assert.ok(isDisabled(send), `card ${card}: Send is off while the box is empty`);
+    host.type(boxOf(tree, `Answer to card ${card}`), 'yes');
+    assert.ok(!isDisabled(named(host.render(), sendName(card))), `card ${card}: Send is on once the box holds words`);
+    await pressWith(host, 'j');
+  }
+});
+
+// new behaviour
+test('a handled Decisions card moves to the Handled section and the next card is selected', async () => {
+  const parked = 'Put aside; the queue confirms on its next read';
+  const titles = ['Ship alpha', 'Ask beta', 'Broke gamma'];
+  const items = [titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true }), titled('a', 'failure', 10, titles[2])];
+  const host = await decisionsScene(panelCache(items));
+  assert.equal(selectedTitle(host.render(), titles), titles[0]);
+  assert.ok(!strings(host.render()).includes('Handled'), 'no Handled section is drawn while no card is handled');
+
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  let tree = host.render();
+  const { Handled: first, ...waiting } = railOf(tree, titles);
+  assert.ok(first, 'a Handled section is drawn');
+  assert.deepEqual(waiting, { [HOLDING]: [titles[1]], [WHEN_YOU_CAN]: [titles[2]] }, 'the handled card leaves its section');
+  const text = flatText(tree);
+  assert.ok(text.indexOf('Handled') < text.indexOf(parked), `the receipt stands under the Handled heading: ${strings(tree).join(' | ')}`);
+  assert.equal(selectedTitle(tree, titles), titles[1], 'the card now in its place is selected');
+
+  await pressWith(host, 'j');
+  assert.equal(selectedTitle(host.render(), titles), titles[2]);
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  tree = host.render();
+  const { Handled: second, ...left } = railOf(tree, titles);
+  assert.ok(second, 'the Handled section stays drawn');
+  assert.deepEqual(left, { [HOLDING]: [titles[1]] }, 'the second handled card leaves its section too');
+  assert.equal(selectedTitle(tree, titles), titles[1], 'with no card after it, the last card is selected');
+});
+
 // One card the view cannot read is a problem line in its place; the cards beside it draw in full and the view still stands.
 test('a card the view cannot read is a problem line in its place, beside the cards it can', async () => {
   const valid = inRepository('a', 'merge', 5, { decisionCard: 'Ship the valid card.' });
