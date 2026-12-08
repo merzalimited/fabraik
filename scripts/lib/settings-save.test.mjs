@@ -165,7 +165,7 @@ function withSaveRemote({ canonical = false, gate = 'real' }, fn) {
     ok(repo, ['remote', 'add', 'origin', remote]);
     // No hook path is set in the checkout, so only the save's own push runs the hook.
     ok(repo, ['push', '-q', 'origin', 'HEAD:main']);
-    if (canonical) ok(repo, ['remote', 'set-url', 'origin', `git@github.com:${CANONICAL}.git`]);
+    if (canonical) ok(repo, ['remote', 'set-url', 'origin', `git@github.com:${CANONICAL}`]);
 
     const commonDir = ok(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
     const remoteMain = () => ok(remote, ['rev-parse', 'main']);
@@ -387,7 +387,8 @@ test('fetch and push use the pinned URL and object, never origin/main, with no t
     assert.equal(result.stdout, `Saved to main as ${after}\n`);
     assert.equal(ok(remote, ['rev-parse', `${after}^`]), advanced, 'the save is built on the main it fetched');
     assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText({ waitForOwner: 'always', planApproval: true })));
-    assert.equal(ok(repo, ['rev-parse', 'refs/remotes/origin/main']), stale, 'origin/main is left as it was');
+    // A push to origin's own URL lets git record the pushed commit as origin/main; the save itself never writes it.
+    assert.ok([stale, after].includes(ok(repo, ['rev-parse', 'refs/remotes/origin/main'])), 'origin/main is its prior value or the saved commit');
     assert.equal(ok(remote, ['tag', '--list']), 'remote-tag', 'no local tag is pushed');
     assert.equal(ok(repo, ['tag', '--list']), 'local-tag', 'no remote tag is fetched');
     assertNothingLeft('after the save');

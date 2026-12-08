@@ -1,6 +1,6 @@
 // settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, and the classifier of a proposed
-// change. The project half is read from the repository's fetched main; the machine half is the lead file's cap and a home's
-// enrolled projects.
+// change. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
+// is the lead file's cap and a home's enrolled projects.
 //
 // Taking a snapshot writes nothing; writeCap saves the cap under the caller's lock. Every refusal is a thrown Error naming its cause, and git's own output is never
 // echoed because it can hold credentials.
@@ -253,17 +253,19 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
 }
 
 /**
- * Fetched main's project settings and seat values, with the time they were read.
- * @param {{ root: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
+ * Fetched main's project settings and seat values, with the time they were read; with `oid`, those of that commit,
+ * which the caller has fetched, in place of fetched main.
+ * @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
  */
 export async function readSettingsState({
   root,
+  oid: pinned,
   git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } }),
   configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
   home,
   now = Date.now,
 }) {
-  const oid = fetchedMain(git, root);
+  const oid = pinned ?? fetchedMain(git, root);
   const settingsBytes = fileAt(git, oid, SETTINGS_PATH);
   const settingsText = settingsBytes?.toString('utf8');
   const manifestBytes = fileAt(git, oid, MANIFEST_PATH);

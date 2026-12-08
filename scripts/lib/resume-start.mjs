@@ -427,7 +427,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
   }
 }
 
-function checkWorktreeDestination(root, components, platform) {
+export function checkWorktreeDestination(root, components, platform) {
   let path = root;
   for (const [index, component] of components.entries()) {
     path = join(path, component);
@@ -450,14 +450,16 @@ function requireGitSuccess(read) {
   if (read.status !== 0) throw new Error(childFailure(read));
 }
 
-function fetchHomeCommit(git) {
+// Fetches the remote's main from `source`, a remote name or URL, into the ref `destination` alone, and returns the
+// commit it fetched. `destination` holds only letters, digits, `/`, `-` and `_`, so it is matched literally.
+export function fetchHomeCommit(git, { source = 'origin', destination = 'refs/remotes/origin/main' } = {}) {
   const fetch = git('fetch', '--porcelain', '--verbose', '--no-write-fetch-head', '--no-prune', '--no-prune-tags',
-    '--no-tags', '--no-recurse-submodules', '--no-auto-maintenance', '--refmap=', 'origin',
-    '+refs/heads/main:refs/remotes/origin/main');
+    '--no-tags', '--no-recurse-submodules', '--no-auto-maintenance', '--refmap=', source,
+    `+refs/heads/main:${destination}`);
   requireGitSuccess(fetch);
-  const row = /^([ +*=]) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) refs\/remotes\/origin\/main\r?\n$/.exec(fetch.stdout);
+  const row = new RegExp(`^([ +*=]) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ${destination}\\r?\\n$`).exec(fetch.stdout);
   if (!row || row[2].length !== row[3].length) {
-    throw new Error('git fetch did not return one complete success row for origin/main');
+    throw new Error(`git fetch did not return one complete success row for ${destination}`);
   }
   const commit = row[3];
   if (homeGitLine(git('rev-parse', '--verify', `${commit}^{commit}`)) !== commit) {

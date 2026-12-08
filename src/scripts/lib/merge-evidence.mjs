@@ -266,7 +266,7 @@ export function parseRequiredReports(output, required) {
 }
 
 // Read the single matching fetch/push destination without exposing remote diagnostics.
-function originRemote(git) {
+export function originRemote(git) {
   let pushUrls, fetchUrl;
   try {
     pushUrls = git(['remote', 'get-url', '--push', '--all', 'origin']).trim().split(/\r?\n/);
