@@ -56,7 +56,7 @@ Every configuration is a commit of the same workflow repository. One top-level `
 
 The configuration's bytes for `configurationPaths` then replace those paths in both trees, read from `configurationSource`. Author, date and messages are neutral. The branch name carries the case's position, never its historical number. The base is the repository's `origin/main` reference, and the repository has no remote, so `gh` resolves nothing.
 
-The sealed trees drop `.claude/settings.json`, `.claude/settings.local.json`, `.codex/config.toml` and `.mcp.json`, because a project's hooks run unprompted and hooks are not what the benchmark measures. Sealing refuses a case whose base-to-head diff touches a configuration path or a dropped path. It also refuses a case whose sealed tree, card or plan holds any leak marker or the corpus path.
+The sealed trees drop the Claude Code project settings file and its local companion, `.codex/config.toml` and `.mcp.json`, because a project's hooks run unprompted and hooks are not what the benchmark measures. Sealing refuses a case whose base-to-head diff touches a configuration path or a dropped path. It also refuses a case whose sealed tree, card or plan holds any leak marker or the corpus path.
 
 ### Run
 
