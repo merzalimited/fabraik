@@ -2421,10 +2421,10 @@ function readWindowsActivity(stdout, terminals, holders, requested) {
   const strings = (value) => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
   /** @type {Map<number, { image: string, argv: string[], children: { pid: number, workflow: string[] }[] }>} */
   const facts = new Map();
-  if (launches.length !== requested.length) throw new Error();
+  const launchPids = launches.map((launch) => launch?.pid);
+  if (!launchPids.every((pid) => typeof pid === 'number') || !isDeepStrictEqual(launchPids.sort(byNumber), [...requested].sort(byNumber))) throw new Error();
   for (const launch of launches) {
-    if (!hasKeys(launch, 'argv,children,image,pid') || !requested.includes(launch.pid) || facts.has(launch.pid)
-      || !windowsAbsolutePath(launch.image) || !strings(launch.argv) || !launch.argv.length || !Array.isArray(launch.children)
+    if (!hasKeys(launch, 'argv,children,image,pid') || !windowsAbsolutePath(launch.image) || !strings(launch.argv) || !launch.argv.length || !Array.isArray(launch.children)
       || !launch.children.every((child) => hasKeys(child, 'pid,workflow') && strings(child.workflow))) throw new Error();
     const expected = [...rows.values()].filter(({ ppid }) => ppid === launch.pid).map(({ pid }) => pid).sort(byNumber);
     if (!isDeepStrictEqual(launch.children.map(({ pid }) => pid).sort(byNumber), expected)) throw new Error();
