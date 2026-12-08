@@ -1203,6 +1203,28 @@ test('review pair command: prints the pre-review report and refuses owed evidenc
   assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
 });
 
+// new behaviour
+test('review pair command: passes its pending checks to the pre-review check', () => {
+  const fixture = makeFixture('pre-review-pending');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, encoding: 'utf8', env: cleanEnv() }).trim();
+  // The branch's change to `a.txt` owes the one check the block names, and no receipt settles it.
+  mkdirSync(join(fixture.repo, 'docs'));
+  writeFileSync(join(fixture.repo, 'docs', 'TESTING-STRATEGY.md'), ['# Testing strategy', '', '```json title="Convergence paths"',
+    JSON.stringify([{ argv: ['npm', 'run', 'lint'], owedWhen: { paths: ['a.txt'] } }]), '```', ''].join('\n'));
+  git('add', '-A');
+  git('commit', '-q', '-m', 'strategy');
+  const result = runCommand(fixture, ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan,
+    '--pending', 'the full suite and `npm run lint`', '--settled', 'none', '--evidence', 'none']);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const outputLines = result.stdout.split('\n');
+  const pending = outputLines.findIndex((line) => /^`npm run lint`: pending \(.+\)$/.test(line));
+  const ready = outputLines.indexOf('pre-review: ready');
+  const firstSeat = outputLines.findIndex((line) => /^(reviewer|reviewer-supplemental): /.test(line));
+  assert.ok(pending !== -1, `the pre-review report defers the pending check\n${result.stdout}`);
+  assert.ok(ready !== -1 && firstSeat !== -1 && ready < firstSeat, `pre-review: ready must precede the first seat line\n${result.stdout}`);
+});
+
 test('review pair command: both seats start before either exits and a valid pair exits 0', () => {
   const fixture = makeFixture('valid-pair');
   const context = join(fixture.repo, '.claude', 'worklog', 'context.md');

@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CODEX_NATIVE_CAVEAT,
@@ -2051,4 +2051,157 @@ test('subprocess wire proof: pre-review passes a clean declaration and refuses a
   assert.equal(refused.status, EXIT_OWED, refused.stderr);
   assert.match(refused.stdout, /^mutations\[0\]\.red\.diff: /m);
   assert.match(lastLine(refused.stdout), /^pre-review: owed \(1\)$/);
+});
+
+// Fixtures for the convergence block: a testing strategy whose section 6 holds an unrelated `json` block, the table and
+// the `json title="Convergence paths"` block, given as entries or as raw block text.
+const LINT_PATHS = {
+  argv: ['npm', 'run', 'lint'],
+  owedWhen: { prefixes: ['scripts/'], suffixes: ['.sh'], paths: ['package.json'] },
+  notOwedWhen: { prefixes: ['src/', 'docs/'], suffixes: ['.md'] },
+};
+const ALWAYS_SCRIPTS = { argv: ['npm', 'run', 'test:scripts'], owedWhen: 'always' };
+const DOCS_PATHS = { argv: ['npm', 'run', 'lint:docs'], owedWhen: { suffixes: ['.md'], prefixes: ['docs/'] } };
+const NO_CHECKS_DECLARED = { tests: [], mutations: [] };
+
+/** @param {object[] | string} entries */
+const convergenceStrategy = (entries) => [
+  '# Testing strategy', '', '## 6. Which suites run where', '',
+  '```json', '{"unrelated": true}', '```', '',
+  '| Convergence check | What reruns it |', '|---|---|', '| `npm run lint` | A path under `scripts/` |', '',
+  '```json title="Convergence paths"', typeof entries === 'string' ? entries : JSON.stringify(entries, null, 2), '```', '',
+].join('\n');
+
+/** @typedef {{ argv: string[], owed: boolean, owedBy: string[], uncovered: string[] }} OwedCheck */
+// Imported at run time, through unknown, so the type check passes before the export exists.
+const importOwedConvergenceChecks = async () => /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[]) => { unavailable?: string, checks: OwedCheck[] } }} */ (
+  /** @type {unknown} */ (await import('./job-evidence.mjs'))).owedConvergenceChecks;
+
+/**
+ * A `makeGitFixture` clone whose branch also commits `docs/TESTING-STRATEGY.md` and any further files.
+ * @param {string} name @param {string | null} strategy the strategy text, or null to leave the file out
+ * @param {Record<string, string>} [files]
+ */
+function convergenceFixture(name, strategy, files = {}) {
+  const fixture = makeGitFixture(name);
+  const written = strategy === null ? files : { 'docs/TESTING-STRATEGY.md': strategy, ...files };
+  for (const [path, text] of Object.entries(written)) {
+    mkdirSync(dirname(join(fixture.dir, path)), { recursive: true });
+    writeFileSync(join(fixture.dir, path), text);
+  }
+  if (Object.keys(written).length > 0) {
+    fixture.git('add', '.');
+    fixture.git('commit', '-m', 'strategy');
+  }
+  return { ...fixture, head: fixture.git('rev-parse', 'HEAD'), evidence: join(scratch, `${name}-evidence.json`) };
+}
+
+// new behaviour
+test("pre-review: owed convergence checks follow the changed paths the strategy's convergence block names", async () => {
+  const owedConvergenceChecks = await importOwedConvergenceChecks();
+  const strategy = convergenceStrategy([LINT_PATHS, ALWAYS_SCRIPTS, DOCS_PATHS]);
+  const owing = (paths) => {
+    const result = owedConvergenceChecks(strategy, paths);
+    assert.equal(result.unavailable, undefined, `${paths.join(', ')}: ${result.unavailable}`);
+    assert.deepEqual(result.checks.map(({ argv }) => argv.join(' ')), ['npm run lint', 'npm run test:scripts', 'npm run lint:docs']);
+    return result.checks;
+  };
+  const byPaths = ({ owed, owedBy, uncovered }) => ({ owed, owedBy, uncovered });
+
+  // Worked by hand: `package.json` is an exact path, `scripts/lib/a.mjs` a prefix and `src/tools/run.sh` a suffix that
+  // also matches the `src/` exclusion, which never outranks `owedWhen`; `src/package.json` is no exact `package.json`
+  // and is excluded; `docs/guide.md` is excluded; `README.txt` matches neither, so the lint entry owes it uncovered.
+  let [lint, scripts, docs] = owing(['README.txt', 'docs/guide.md', 'package.json', 'scripts/lib/a.mjs', 'src/package.json', 'src/tools/run.sh']);
+  assert.deepEqual(byPaths(lint), { owed: true, owedBy: ['package.json', 'scripts/lib/a.mjs', 'src/tools/run.sh'], uncovered: ['README.txt'] });
+  assert.deepEqual([scripts.owed, scripts.uncovered], [true, []]);
+  assert.deepEqual(byPaths(docs), { owed: true, owedBy: ['docs/guide.md'], uncovered: [] });
+
+  [lint, scripts, docs] = owing(['docs/guide.md', 'src/package.json']);
+  assert.deepEqual(byPaths(lint), { owed: false, owedBy: [], uncovered: [] });
+  assert.deepEqual([scripts.owed, scripts.uncovered], [true, []]);
+  assert.deepEqual(byPaths(docs), { owed: true, owedBy: ['docs/guide.md'], uncovered: [] });
+
+  // An uncovered path alone owes the check; an entry without `notOwedWhen` leaves an unmatched path unowed.
+  [lint, scripts, docs] = owing(['README.txt']);
+  assert.deepEqual(byPaths(lint), { owed: true, owedBy: [], uncovered: ['README.txt'] });
+  assert.deepEqual([scripts.owed, scripts.uncovered], [true, []]);
+  assert.deepEqual(byPaths(docs), { owed: false, owedBy: [], uncovered: [] });
+
+  [lint, scripts, docs] = owing([]);
+  assert.deepEqual(byPaths(lint), { owed: false, owedBy: [], uncovered: [] });
+  assert.deepEqual([scripts.owed, scripts.uncovered], [true, []]);
+  assert.deepEqual(byPaths(docs), { owed: false, owedBy: [], uncovered: [] });
+});
+
+// new behaviour
+test('pre-review: a malformed convergence block is invalid input', async () => {
+  const owedConvergenceChecks = await importOwedConvergenceChecks();
+  /** @type {[string, string][]} */
+  const malformed = [
+    ['invalid JSON', convergenceStrategy('[{"argv": ')],
+    ['unknown key', convergenceStrategy([{ ...ALWAYS_SCRIPTS, when: 'often' }])],
+    ['duplicate argv', convergenceStrategy([ALWAYS_SCRIPTS, { argv: ['npm', 'run', 'test:scripts'], owedWhen: { prefixes: ['scripts/'] } }])],
+    ['notOwedWhen beside always', convergenceStrategy([{ ...ALWAYS_SCRIPTS, notOwedWhen: { prefixes: ['docs/'] } }])],
+    ['more than one block', `${convergenceStrategy([ALWAYS_SCRIPTS])}\n${convergenceStrategy([DOCS_PATHS])}`],
+  ];
+  for (const [form, strategy] of malformed) {
+    assert.throws(() => owedConvergenceChecks(strategy, ['scripts/lib/a.mjs']),
+      (error) => error instanceof Error && error.message.startsWith('convergence block: '), form);
+  }
+
+  const fixture = convergenceFixture('pre-review-malformed-block', convergenceStrategy('[{"argv": '));
+  const result = runPreReview(fixture, NO_CHECKS_DECLARED);
+  assert.equal(result.status, EXIT_INVALID, `${result.lines.join('\n')}\n${result.stderr}`);
+  assert.match(result.stderr, /^job-evidence: .*convergence block: /m);
+  assert.deepEqual(result.lines, [], 'invalid input reports nothing else');
+});
+
+// new behaviour
+test('pre-review: a receipt settles an owed check and an exact backticked command in --pending defers it', () => {
+  const lintSite = { argv: ['npm', 'run', 'lint:site'], owedWhen: { prefixes: ['docs-site/'] } };
+  // The branch changes `scripts/lib/feature.mjs`, `docs/TESTING-STRATEGY.md` and `notes.txt`: lint is owed by the first
+  // and uncovered by the last, the script suite always, the documentation lint by the strategy and the site lint by none.
+  const fixture = convergenceFixture('pre-review-owed-checks', convergenceStrategy([
+    { argv: ['npm', 'run', 'lint'], owedWhen: { prefixes: ['scripts/'] }, notOwedWhen: { prefixes: ['docs/'] } },
+    ALWAYS_SCRIPTS, DOCS_PATHS, lintSite,
+  ]), { 'notes.txt': 'uncovered\n' });
+  mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
+  writeFileSync(join(fixture.dir, '.claude', 'worklog', 'job_1203.md'),
+    `${makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head: fixture.head })}\n`);
+  const lineFor = (result, command) => result.lines.find((line) => line.startsWith(`\`${command}\`: `)) ?? `no line for ${command}`;
+
+  const lintOwed = runPreReview(fixture, NO_CHECKS_DECLARED, ['--pending', 'the full suite and `npm run lint:docs`']);
+  const report = `${lintOwed.lines.join('\n')}\n${lintOwed.stderr}`;
+  assert.equal(lintOwed.status, EXIT_OWED, report);
+  assert.match(lineFor(lintOwed, 'npm run test:scripts'), /^`npm run test:scripts`: reusable \(.+\)$/, report);
+  assert.match(lineFor(lintOwed, 'npm run lint:docs'), /^`npm run lint:docs`: pending \(.+\)$/, report);
+  assert.match(lineFor(lintOwed, 'npm run lint'), /^`npm run lint`: owed \(.+\)$/, report);
+  assert.match(lineFor(lintOwed, 'npm run lint:site'), /^`npm run lint:site`: not owed \(.+\)$/, report);
+  assert.ok(lintOwed.lines.includes('uncovered path notes.txt for `npm run lint`: owed until investigated'), report);
+  assert.equal(lintOwed.lines.at(-1), 'pre-review: owed (1)', report);
+
+  const deferred = runPreReview(fixture, NO_CHECKS_DECLARED, ['--pending', 'the full suite, `npm run lint` and `npm run lint:docs`']);
+  const deferredReport = `${deferred.lines.join('\n')}\n${deferred.stderr}`;
+  assert.equal(deferred.status, EXIT_OK, deferredReport);
+  assert.match(lineFor(deferred, 'npm run lint'), /^`npm run lint`: pending \(.+\)$/, deferredReport);
+  assert.match(lineFor(deferred, 'npm run lint:docs'), /^`npm run lint:docs`: pending \(.+\)$/, deferredReport);
+  assert.match(lineFor(deferred, 'npm run test:scripts'), /^`npm run test:scripts`: reusable \(.+\)$/, deferredReport);
+  assert.equal(deferred.lines.at(-1), 'pre-review: ready', deferredReport);
+});
+
+// new behaviour
+test('pre-review: a strategy without a convergence block reports owed checks unavailable, never none', () => {
+  const noBlock = convergenceFixture('pre-review-no-block', [
+    '# Testing strategy', '', '```json', '{"unrelated": true}', '```', '',
+    '| Convergence check | What reruns it |', '|---|---|', '| `npm run lint` | A path under `scripts/` |', '',
+  ].join('\n'));
+  const noStrategy = convergenceFixture('pre-review-no-strategy', null);
+  for (const fixture of [noBlock, noStrategy]) {
+    const result = runPreReview(fixture, NO_CHECKS_DECLARED);
+    const report = `${fixture.dir}:\n${result.lines.join('\n')}\n${result.stderr}`;
+    assert.equal(result.status, EXIT_OK, report);
+    assert.equal(result.lines.filter((line) => /^convergence checks: unavailable \(.+\)$/.test(line)).length, 1, report);
+    assert.ok(!result.lines.some((line) => line.startsWith('`')), `no check is reported owed or settled\n${report}`);
+    assert.equal(result.lines.at(-1), 'pre-review: ready', report);
+  }
 });
