@@ -1788,6 +1788,10 @@
       "sha256": "a597e6fecd9a526ddfa21e995c975053684dca57d3183a83e736f1c5bc377df1"
     },
     {
+      "path": "scripts/lib/settings.test.mjs",
+      "sha256": "2dc197a1a683b41051d95bc7f7e216c153fbafedfb2c9de6fa43c23f222d1658"
+    },
+    {
       "path": "scripts/lib/sweep-scope-corpus.mjs",
       "sha256": "b57cd2ac0dd12babb05a3c19f12bdb1d6192640c834bb01d460607af14b67424"
     },
