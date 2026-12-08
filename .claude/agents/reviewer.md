@@ -97,8 +97,8 @@ Lenses:
    coordinator validation under `resume`'s "5. Build", including how its chronology audit under "6. Verify and review"
    settled each gap; later mutations cannot repair history. Derive base behaviour from the job base, not implementation
    earlier in the same job. A test that accepts the claimed wrong behaviour, or asserts wall-clock timing instead of the
-   behaviour, is a finding. Check each mutation receipt's `diff=` against the passing run's as
-   the `tdd` skill's "Receipts" says; a match is an unexecuted mutation, a finding.
+   behaviour, is a finding. The review runner's pre-review check has already compared each declared mutation's
+   receipts; judge whether each mutation breaks the behaviour its claim names and whether its test discriminates it.
 7. **Spec conformance**: does the diff deliver what the originating board issue asked, and only that? Where
    `scripts/lib/board-config.mjs` exports `TRACKER = "jira"`, first read `docs/JIRA-CARDS.md` and use its
    "Review snapshots" card-text substitution instead of the GitHub issue read below. Where it exports

@@ -45,15 +45,21 @@ Use the runtime-specific job-directory invocation in `resume` section 3 from a c
 
 ```sh
 node scripts/review-pair.mjs --issue <n|key> --attempt <name> --writer <claude|codex> \
-  --plan <file> --pending <text> --settled <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental]
+  --plan <file> --pending <text> --settled <file|none> --evidence <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental]
 ```
 
 Before launching a Codex seat, verify the matching hooks are active and trusted as the [Codex launcher procedure](../resume/references/codex.md#named-read-only-seat-launcher) requires. The runner starts both Codex seats directly where it can; [Codex review routes](../resume/references/codex.md#codex-review-routes) own the route rule, the exact proof and the fallback.
 
 Set `--writer` to the family that wrote the diff. Give the command a fresh attempt name. Supply the approved plan,
-the pending checks and reviews, and the settled findings described in [Freeze the inputs](#freeze-the-inputs). It freezes the base,
-head, plan, pending list, settled list and card once, starts selected seats independently and waits for all
-selected attempts before reading any result. It writes the snapshot and private seat outcomes under
+the pending checks and reviews, and the settled findings described in [Freeze the inputs](#freeze-the-inputs).
+`--evidence` names a JSON file declaring each new test with its `tdd` label and each mutation by its three run-log line
+numbers,
+`{"tests":[{"title":"<full title>","label":"new behaviour"}],"mutations":[{"test":"<full title>","pass":<line>,"red":<line>,"restored":<line>}]}`,
+or reads `none` when the job declares neither; before freezing anything the runner prints the
+`node scripts/job-evidence.mjs --pre-review` report and refuses with exit 2 while a declaration is mismatched or a
+check is owed that `--pending` does not name in backticks. It freezes the base, head, plan,
+pending list, settled list and card once, starts selected seats independently and waits for all selected attempts
+before reading any result. It writes the snapshot and private seat outcomes under
 `.claude/worklog/<branch>-cross-review/<attempt>/`. Exit 0 means every selected seat validated. Exit 1 reports a
 failure; exit 2 refuses the inputs or starting state.
 

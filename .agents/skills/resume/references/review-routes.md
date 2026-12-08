@@ -120,7 +120,7 @@ context input if supplied.
 
 ```sh
 node scripts/review-pair.mjs --issue <n|key> --attempt <fresh-name> --writer codex --seats primary --claude-fallback \
-  --card <original>/card.md --plan <original>/plan.md --settled <original>/settled.md --pending <same-text> [--context <same-file>]
+  --card <original>/card.md --plan <original>/plan.md --settled <original>/settled.md --pending <same-text> --evidence <file|none> [--context <same-file>]
 ```
 
 Read the runner's validated primary outcome from the new attempt. Keep the original supplemental output private
