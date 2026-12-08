@@ -3208,6 +3208,57 @@ test('a dismissed undelivered handoff is a Handled row with Undo, and Undo retur
   assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "and to Herdr's order");
 });
 
+// The Needs you card of the session at `address`: the nearest element above its Open control that holds the card.
+function needsCardAt(tree, address) {
+  const parents = new Map(walk(tree));
+  let node = nodeWithId(tree, `fabraik-queue-go-${address}`);
+  assert.ok(node, `the Open control of ${address} is drawn`);
+  while (node !== undefined && called(node, 'overflow_hidden').length === 0) node = parents.get(node);
+  assert.ok(node, `the card of ${address} is drawn`);
+  return node;
+}
+
+// new behaviour: each kind's bar and pill take the locked role and label of the plan's Kinds table (card 111's mapping:
+// Awaiting your yes green `done`, Permission amber `working`, Plan and Question purple `ansi5`, Blocked red `blocked`).
+test("each inbox ask draws its kind's role on its bar and pill", async () => {
+  const kinds = [
+    { why: 'a deliver ask', ask: waitingMenu(1), label: 'Awaiting your yes', role: 'done' },
+    { why: 'a permission ask', ask: waitingMenu(1, { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }), label: 'Permission', role: 'working' },
+    { why: 'a plan ask', ask: waitingMenu(1, { kind: 'plan', questions: undefined, toolName: 'ExitPlanMode', plan: '# The plan' }), label: 'Plan', role: 'ansi5' },
+    { why: 'any other question', ask: waitingMenu(1, { questions: [COLOUR_QUESTION] }), label: 'Question', role: 'ansi5' },
+    { why: 'an undelivered handoff', ask: waitingMenu(1, { questions: [COLOUR_QUESTION], delivery: 'undelivered', answerable: false, cause: 'the job did not read it' }), label: 'Blocked', role: 'blocked' },
+    { why: 'a session with no ask', ask: undefined, label: 'Blocked', role: 'blocked' },
+  ];
+  for (const { why, ask, label, role } of kinds) {
+    const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: ask ? [ask] : [], problems: [] }) });
+    const card = needsCardAt(host.render(), 't1');
+    const nodes = [...walk(card)].map(([node]) => node);
+    const bar = nodes.find((node) => called(node, 'w').some(([width]) => width === 3));
+    assert.ok(bar, `${why}: the card has its 3 wide bar`);
+    assert.equal(called(bar, 'bg').at(-1)?.[0], role, `${why}: the bar is ${role}`);
+    // The pill is a chipBox() (20 high, 7 at the sides) holding the label, led by a 6 wide dot.
+    const pill = nodes.find((node) => called(node, 'h').some(([height]) => height === 20) && called(node, 'px').some(([side]) => side === 7)
+      && strings(node).includes(label));
+    assert.ok(pill, `${why}: a pill reads ${label}: ${strings(card).join(' | ')}`);
+    const dot = [...walk(pill)].map(([node]) => node)
+      .find((node) => node !== pill && (called(node, 'size').some(([size]) => size === 6) || called(node, 'w').some(([width]) => width === 6)));
+    assert.ok(dot, `${why}: the pill leads with its dot`);
+    assert.equal(called(dot, 'bg').at(-1)?.[0], role, `${why}: the dot is ${role}`);
+  }
+});
+
+// new behaviour: the anchors take Herdr's mono setting where it is a name, else JetBrains Mono, as mods/changes/main.js does.
+test("the anchors use Herdr's mono setting and fall back when it is not a name", async () => {
+  const ask = waitingMenu(1, { card: '7', questions: [COLOUR_QUESTION] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
+  // The face `text` is drawn in: the innermost set on the path from `node`, none where `text` is not drawn.
+  const faceOf = (node, text) => (strings(node).includes(text) ? pathTo(node, text).flatMap((found) => called(found, 'font_family')).at(-1)?.[0] : undefined);
+  for (const [setting, face] of [['Geist Mono', 'Geist Mono'], [42, 'JetBrains Mono']]) {
+    host.settingsValue = { font_family: setting };
+    assert.equal(faceOf(needsCardAt(host.render(), 't1'), 'card 7'), face, `with the setting ${JSON.stringify(setting)}, the card reference is in ${face}`);
+  }
+});
+
 test("Open selects the session's space, tab and pane, from a Needs you card and from a Running line", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)] });
   await host.click(named(host.render(), 'Open Claude Code in project1, job 1'));
