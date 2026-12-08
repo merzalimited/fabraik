@@ -1,5 +1,6 @@
 // docs-route.test.mjs — the documentation check, which admits qualifying documentation or media, a setting-only seat
-// change and a Tier 2 settings save, and the product gate that admits a push to main only as a settings save: the pure
+// change and a Tier 2 settings save, and the product gate that admits a push to main only as a settings save or a
+// setting-only seat change: the pure
 // allowlist, the seat, source and manifest rules that judge changed lines, and the real wire through git.
 //
 // The seat and manifest fixtures are hand-written, never read from the real seat files or the real
