@@ -175,8 +175,8 @@ test('home check: a corrupt or edited lock is refused with its cause and exits 1
     }
     return fx;
   };
-  // The healthy lock text committed as a link: Git keeps a link's target in a blob, so its bytes parse as the lock.
-  const committedLink = (st) => {
+  // The healthy lock text committed under `mode`: Git keeps a link's target in a blob, so its bytes parse as the lock.
+  const committedAs = (mode) => (st) => {
     const fx = home(st, { committed: null });
     const git = (...args) => {
       const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: gitEnvironment() });
@@ -184,9 +184,9 @@ test('home check: a corrupt or edited lock is refused with its cause and exits 1
       return step.stdout.trim();
     };
     const object = git('hash-object', '-w', LOCK);
-    git('update-index', '--add', '--cacheinfo', `120000,${object},${LOCK}`);
-    git('-c', 'user.name=Home', '-c', 'user.email=home@example.invalid', '-c', 'commit.gpgSign=false', '-c', `core.hooksPath=${join(fx.base, 'no-hooks')}`, 'commit', '--quiet', '-m', 'lock as a link');
-    assert.match(git('ls-tree', 'HEAD', '--', LOCK), /^120000 blob /);
+    git('update-index', '--add', '--cacheinfo', `${mode},${object},${LOCK}`);
+    git('-c', 'user.name=Home', '-c', 'user.email=home@example.invalid', '-c', 'commit.gpgSign=false', '-c', `core.hooksPath=${join(fx.base, 'no-hooks')}`, 'commit', '--quiet', '-m', 'lock committed under another mode');
+    assert.match(git('ls-tree', 'HEAD', '--', LOCK), new RegExp(`^${mode} `));
     return fx;
   };
   const restore = /^lock: refused \(lock .*\); restore \.agents\/fabraik-lock\.json from Git history$/;
@@ -205,7 +205,11 @@ test('home check: a corrupt or edited lock is refused with its cause and exits 1
       make: (st) => home(st, { committed: lockText({ commit: `"${'f'.repeat(40)}"` }) }),
     },
     {
-      what: 'a lock committed at HEAD as a symlink', make: committedLink, shape: /^lock: refused /,
+      what: 'a lock committed at HEAD as a symlink', make: committedAs('120000'), shape: /^lock: refused /,
+      says: /\(the lock committed at HEAD is not a regular file\); commit \.agents\/fabraik-lock\.json as a regular file$/,
+    },
+    {
+      what: 'a lock committed at HEAD as a gitlink', make: committedAs('160000'), shape: /^lock: refused /,
       says: /\(the lock committed at HEAD is not a regular file\); commit \.agents\/fabraik-lock\.json as a regular file$/,
     },
   ];
@@ -366,6 +370,54 @@ test('home check: a committed lock Git cannot read is reported unavailable, neve
   assert.equal(unresolved.status, 4, reply(unresolved));
   assert.match(lineWith(unresolved, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(unresolved));
   assert.ok(!unresolved.lines.some((line) => /healthy/.test(line)), reply(unresolved));
+
+  // HEAD itself fails to resolve with an exit that is neither "found" nor "absent" (a corrupt ref store; an unborn branch
+  // exits 1 and reads as untracked), so a failed lookup must not read as untracked either.
+  const unreadable = home(t);
+  const branch = join(unreadable.target, '.git', readFileSync(join(unreadable.target, '.git', 'HEAD'), 'utf8').trim().slice('ref: '.length));
+  rmSync(branch);
+  writeFileSync(join(unreadable.target, '.git', 'packed-refs'), 'not a packed ref\n');
+  const head = spawnSync('git', ['-C', unreadable.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.ok(head.status !== 0 && head.status !== 1, `rev-parse exited ${head.status}`);
+  const failed = await unreadable.check(exec);
+  assert.equal(failed.status, 4, reply(failed));
+  assert.match(lineWith(failed, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(failed));
+  assert.ok(!failed.lines.some((line) => /healthy|refused/.test(line)), reply(failed));
+});
+
+test('home check: a lock committed as an executable file is the committed lock and passes', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  const git = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  git('update-index', '--chmod=+x', LOCK);
+  git('-c', 'user.name=Home', '-c', 'user.email=home@example.invalid', '-c', 'commit.gpgSign=false', '-c', `core.hooksPath=${join(fx.base, 'no-hooks')}`, 'commit', '--quiet', '-m', 'lock made executable');
+  assert.match(git('ls-tree', 'HEAD', '--', LOCK), /^100755 blob /);
+  const result = await fx.check(exec);
+  assert.equal(result.status, 0, reply(result));
+  assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
+});
+
+test('home check: a replacement view does not change the committed lock', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  const git = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_INDEX_FILE: join(fx.base, 'hidden-index') } });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  // HEAD's commit is replaced by one whose tree lacks the lock, built in an index of its own.
+  git('read-tree', 'HEAD');
+  git('update-index', '--force-remove', LOCK);
+  const head = git('rev-parse', 'HEAD');
+  git('replace', head, git('commit-tree', git('write-tree'), '-m', 'the lock hidden'));
+  assert.equal(git('ls-tree', '-r', '--name-only', 'HEAD'), '', 'the replacement view still shows the lock');
+  const result = await fx.check(exec);
+  assert.equal(result.status, 0, reply(result));
+  assert.ok(result.lines.includes(`lock: healthy; ${TAG} ${DIGEST}, attested commit ${COMMIT}`), reply(result));
 });
 
 test('home check: a lock HEAD names but the clone does not hold is reported unavailable, and nothing is fetched', async (t) => {
@@ -391,6 +443,36 @@ test('home check: a lock HEAD names but the clone does not hold is reported unav
   const named = git(clone, 'rev-parse', `HEAD:${LOCK}`);
   const local = spawnSync('git', ['-C', clone, 'cat-file', '-e', named], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } });
   assert.notEqual(local.status, 0, 'the clone already holds the lock HEAD names');
+  const objects = join(clone, '.git', 'objects');
+  const store = () => readdirSync(objects, { recursive: true }).map(String).filter((entry) => /^(pack[\\/].+|[0-9a-f]{2}[\\/][0-9a-f]+)$/.test(entry)).sort();
+  const before = store();
+
+  const lines = [];
+  const status = await runCheck({ target: clone, exec, log: (line) => lines.push(line), env: fx.env, platform: process.platform, home: fx.user });
+  const result = { status, lines, text: lines.join('\n') };
+  assert.equal(result.status, 4, reply(result));
+  assert.match(lineWith(result, 'lock: '), /^lock: unavailable \(.*Git could not read the lock committed at HEAD.*\); make the Home repository readable to Git, then check again$/, reply(result));
+  assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
+  assert.deepEqual(store(), before, 'check fetched an object');
+});
+
+test('home check: a lock whose tree the clone does not hold is reported unavailable, and nothing is fetched', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  const git = (cwd, ...args) => {
+    const step = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  const remote = join(fx.base, 'remote.git');
+  git(fx.base, 'clone', '--quiet', '--bare', fx.target, remote);
+  git(remote, 'config', 'uploadpack.allowFilter', 'true');
+  const clone = join(fx.base, 'clone');
+  git(fx.base, 'clone', '--quiet', '--no-checkout', '--filter=tree:0', pathToFileURL(remote).href, clone);
+  mkdirSync(join(clone, '.agents'));
+  writeFileSync(join(clone, LOCK), lockText());
+  const local = spawnSync('git', ['-C', clone, 'cat-file', '-e', 'HEAD^{tree}'], { encoding: 'utf8', env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } });
+  assert.notEqual(local.status, 0, 'the clone already holds the tree HEAD names');
   const objects = join(clone, '.git', 'objects');
   const store = () => readdirSync(objects, { recursive: true }).map(String).filter((entry) => /^(pack[\\/].+|[0-9a-f]{2}[\\/][0-9a-f]+)$/.test(entry)).sort();
   const before = store();

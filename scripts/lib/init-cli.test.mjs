@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
 import { gitEnvironment, parseManifest, regionText, verifyManifest } from './factory-sync.mjs';
@@ -1040,6 +1040,33 @@ test('fabraik init --home TAG refuses and writes nothing', async (t) => {
       check();
     });
   }
+});
+
+test('fabraik init --home TAG fetches nothing into a clone missing objects', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'README.md'), 'a Home\n');
+  fx.commit();
+  const git = (cwd, ...args) => {
+    const step = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: fx.env });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  const remote = join(fx.base, 'remote.git');
+  git(fx.base, 'clone', '--quiet', '--bare', fx.target, remote);
+  git(remote, 'config', 'uploadpack.allowFilter', 'true');
+  const clone = join(fx.base, 'clone');
+  git(fx.base, 'clone', '--quiet', '--no-checkout', '--filter=tree:0', pathToFileURL(remote).href, clone);
+  git(clone, 'config', 'user.name', 'Home Owner');
+  git(clone, 'config', 'user.email', 'owner@example.invalid');
+  const local = spawnSync('git', ['-C', clone, 'cat-file', '-e', 'HEAD^{tree}'], { encoding: 'utf8', env: { ...fx.env, GIT_NO_LAZY_FETCH: '1' } });
+  assert.notEqual(local.status, 0, 'the clone already holds the tree HEAD names');
+  const before = treeDigest(clone);
+
+  const result = fx.run('init', '--home', release.tag, '--target', clone);
+  assert.notEqual(result.status, 0, report(result));
+  assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
+  assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
 });
 
 test('fabraik init --home TAG refuses when the cache cannot be published and leaves no staging folder', (t) => {
