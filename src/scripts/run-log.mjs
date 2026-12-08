@@ -8,9 +8,10 @@
 // its full name, its ancestors' names and its own joined by single spaces. The recorded command gets
 // `--test-name-pattern=^(?:<title>|...)$` right after `--test`, each title's regular-expression characters escaped. A
 // missing, blank, repeated or unprintable title, or a command that would not get the outcome reporter, is refused with
-// exit 2 before anything runs. After the run, a title matching no executed test or more than one, a matched test that
-// was skipped or todo, an executed test no title names, or unread outcomes is named on one stderr line, and a command
-// that exited 0 exits 1 instead, which the receipt then reads.
+// exit 2 before anything runs, as is an `--exact-test` word after them and before the label's end. A named test covers
+// the subtests it runs. After the run, a title matching no executed test or more than one, two titles naming one test,
+// a matched test that was skipped or todo, an executed test no title names and that ran inside no named test, or unread
+// outcomes is named on one stderr line, and a command that exited 0 exits 1 instead, which the receipt then reads.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local). Each line records
 // the time, the label, the exact argument vector, the exit code the command actually returned, and
@@ -60,9 +61,9 @@
 // of the totals and each test that did not pass as `[file, name, nesting, outcome]`, percent-encoded with no backslash,
 // whitespace or brace so no handoff scan can match inside it and a paste cannot decode it. An injected run whose report
 // fails a read or consistency check, or that ended without an exit code, reads `unread` with one stderr line; its exit
-// result is unchanged. Each failure's code and first message line go only to an indented `  reasons:` line after the
-// receipt, written only into a single-link regular log inside the checkout's own real worklog folder; otherwise the
-// receipt is written alone.
+// result is unchanged, except under `--exact-test`, whose rule is above. Each failure's code and first message line go
+// only to an indented `  reasons:` line after the receipt, written only into a single-link regular log inside the
+// checkout's own real worklog folder; otherwise the receipt is written alone.
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
@@ -149,8 +150,9 @@ const REPORT_NAME = 'run-log-tests.json';
 // for an event it cannot read or a report that would pass MAX_REPORT_BYTES. It writes that line itself, new and
 // exclusive, to the path its own URL's `report` query names and yields nothing, so a report that cannot be written
 // leaves the run's output and exit result alone. With `exact=1` in that URL the report also carries `executed`, a
-// `[file, name, fullName, outcome]` row for each test (not suite) a test file reported, fullName joining its
-// ancestors' names with single spaces as Node's name pattern sees them.
+// `[file, name, fullName, outcome, id, insideIds]` row for each test (not suite) a test file reported, file being the
+// test file Node ran, fullName joining its ancestors' names with single spaces as Node's name pattern sees them, and
+// insideIds the ids, within that file, of the tests it ran inside.
 // eslint-disable-next-line require-yield -- Node requires a generator reporter; this one writes its own report file
 export default async function* testOutcomes(source) {
   const params = new URL(import.meta.url).searchParams;
@@ -179,10 +181,10 @@ export default async function* testOutcomes(source) {
       // A file that failed to load: its wrapper carries the child's own exit code and no entry file.
       else if (nesting === 0 && typeof error?.exitCode === 'number' && Object.hasOwn(error, 'exitCode') && !Object.hasOwn(data, 'entryFile')) outcome = 'unloaded';
       if (exact && Object.hasOwn(data, 'entryFile')) {
-        const { testId, parentId } = data;
-        if (!Number.isSafeInteger(testId) || !Number.isSafeInteger(parentId)) throw new Error('unreadable id');
-        if (!reported.has(file)) reported.set(file, new Map());
-        const tests = /** @type {Map<number, ReportedTest>} */ (reported.get(file));
+        const { testId, parentId, entryFile } = data;
+        if (!Number.isSafeInteger(testId) || !Number.isSafeInteger(parentId) || typeof entryFile !== 'string') throw new Error('unreadable id');
+        if (!reported.has(entryFile)) reported.set(entryFile, new Map());
+        const tests = /** @type {Map<number, ReportedTest>} */ (reported.get(entryFile));
         if (tests.has(testId)) throw new Error('unreadable id');
         tests.set(testId, { parentId, name, test: data.details?.type === 'test', outcome, nesting });
       }
@@ -209,15 +211,17 @@ export default async function* testOutcomes(source) {
     try {
       summary.executed = [];
       for (const [file, tests] of reported) {
-        for (const { parentId, name, test, outcome, nesting } of tests.values()) {
+        for (const [id, { parentId, name, test, outcome, nesting }] of tests) {
           if (!test) continue;
           const names = [name];
-          for (let ancestor = tests.get(parentId); ancestor; ancestor = tests.get(ancestor.parentId)) {
+          const inside = [];
+          for (let ancestorId = parentId, ancestor = tests.get(ancestorId); ancestor; ancestorId = ancestor.parentId, ancestor = tests.get(ancestorId)) {
             names.unshift(ancestor.name);
+            if (ancestor.test) inside.push(ancestorId);
             if (names.length > nesting + 1) break;
           }
           if (names.length !== nesting + 1) throw new Error('unreadable id');
-          const row = [file, name, names.join(' '), outcome];
+          const row = [file, name, names.join(' '), outcome, id, inside];
           budget -= Buffer.byteLength(JSON.stringify(row)) + 1;
           if (budget < 0) throw new Error('over budget');
           summary.executed.push(row);
@@ -431,6 +435,10 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
     output.error('usage: node scripts/run-log.mjs [--exact-test <title>]... <label words> -- <command> [args...]');
     return { finished: { exitCode: 2 } };
   }
+  if (rest.slice(0, separator).some((word) => word === '--exact-test' || word.startsWith('--exact-test='))) {
+    output.error('run-log: --exact-test goes before the label as `--exact-test <title>`');
+    return { finished: { exitCode: 2 } };
+  }
   const label = rest.slice(0, separator).join(' ');
   if (unprintable.test(label)) {
     output.error('run-log: label must not contain control characters or line separators');
@@ -559,8 +567,9 @@ function recordedOutcomes(read, result, cwd, exact) {
   let executed;
   if (exact && summary !== null && typeof summary === 'object' && !Array.isArray(summary)) {
     ({ executed, ...summary } = summary);
-    if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) && row.length === 4 &&
-        row.slice(0, 3).every((value) => typeof value === 'string') && ['pass', 'skip', 'todo', 'cancelled', 'fail'].includes(row[3]))) {
+    if (!Array.isArray(executed) || !executed.every((row) => Array.isArray(row) && row.length === 6 &&
+        row.slice(0, 3).every((value) => typeof value === 'string') && ['pass', 'skip', 'todo', 'cancelled', 'fail'].includes(row[3]) &&
+        Number.isSafeInteger(row[4]) && Array.isArray(row[5]) && row[5].every(Number.isSafeInteger))) {
       return { cause: 'an executed test row has the wrong shape' };
     }
   }
@@ -571,23 +580,33 @@ function recordedOutcomes(read, result, cwd, exact) {
   const field = `\`${encodeTestsField({ ...Object.fromEntries(OUTCOME_COUNTS.map((key) => [key, summary[key]])), notPassed })}\``;
   if (Buffer.byteLength(field) > 8192) return { cause: 'the recorded outcomes are over 8192 bytes' };
   return { field, reasons: notPassed.length ? summary.notPassed.map((row) => row.slice(4)) : null,
-    executed: executed?.map(([file, name, fullName, outcome]) => [written(file), name, fullName, outcome]) };
+    executed: executed?.map(([file, ...row]) => [written(file), ...row]) };
 }
 
-// What makes an exact run's selection fail: a title matching no executed test or more than one, a matched test that
-// was skipped or todo, an executed test no title names, or outcomes that could not be read.
+// What makes an exact run's selection fail: a title matching no executed test or more than one, a test two titles
+// match, a matched test that was skipped or todo, an executed test no title names and that ran inside no matched test,
+// or outcomes that could not be read.
 function exactSelectionProblems(titles, executed) {
   if (!executed) return ['the test outcomes are unread'];
   const problems = [];
   const named = new Set();
+  const titlesOf = new Map();
   for (const title of titles) {
     const matches = executed.filter(([, name, fullName]) => name === title || fullName === title);
-    matches.forEach((row) => named.add(row));
+    matches.forEach((row) => {
+      named.add(row);
+      titlesOf.set(row, [...(titlesOf.get(row) ?? []), title]);
+    });
     if (!matches.length) problems.push(`"${title}" matched no executed test`);
     if (matches.length > 1) problems.push(`"${title}" matched ${matches.length} executed tests (${matches.map(([file]) => file).join(', ')})`);
     for (const [file, , , outcome] of matches) if (outcome === 'skip' || outcome === 'todo') problems.push(`"${title}" was ${outcome} in ${file}`);
   }
-  for (const row of executed) if (!named.has(row)) problems.push(`"${row[2]}" in ${row[0]} ran but no title names it`);
+  for (const [row, names] of titlesOf) if (names.length > 1) problems.push(`${names.map((title) => `"${title}"`).join(' and ')} name the same test in ${row[0]}`);
+  const matchedIds = new Set([...named].map(([file, , , , id]) => `${file}\0${id}`));
+  for (const row of executed) {
+    const [file, , fullName, , , inside] = row;
+    if (!named.has(row) && !inside.some((id) => matchedIds.has(`${file}\0${id}`))) problems.push(`"${fullName}" in ${file} ran but no title names it`);
+  }
   return problems;
 }
 

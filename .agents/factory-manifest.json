@@ -1843,7 +1843,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "af2013d2e39db5bb1d88e9635a163f13a8f46b5df85715eb5047a2a3d44c47e5"
+      "sha256": "b182e4c6f07d4812065170cee7660ab0a6d489ebfb562fe8621014418d9bd8a1"
     },
     {
       "path": "scripts/sweep-scope-check.mjs",
