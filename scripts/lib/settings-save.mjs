@@ -27,7 +27,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { gitEnvironment, isGithubRepository, longRealpath, MANIFEST_PATH, parseManifest, renderSettings, retuneCanonicalSeats } from './factory-sync.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
@@ -131,19 +131,15 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     return result.stdout.trim();
   };
 
-  // origin's one URL as git resolves it with `cwd`'s configuration. A local path becomes the folder git reaches from
-  // the checkout, following links before any `..` as git does, which the worktree would otherwise resolve against
-  // itself. No refusal quotes the URL, which can hold a credential.
+  // origin's one URL as git resolves it with `cwd`'s configuration. A relative local path is prefixed with the
+  // checkout's folder as text, which the worktree would otherwise resolve against itself; git does every lookup, links
+  // and the .git suffix included, and both checks pass it identical text. No refusal quotes the URL, which can hold a
+  // credential.
   const destination = (cwd) => {
     const named = originRemote((args) => ok(cwd, args, 'origin remote is unreadable'));
     let resolved = named;
     if (isLocalPath(named)) {
-      try {
-        // The native resolution, since Node's own collapses each `..` before following the link ahead of it.
-        resolved = realpathSync.native(isAbsolute(named) ? named : `${root}${sep}${named}`);
-      } catch {
-        throw new Error('origin\'s folder cannot be found');
-      }
+      if (!isAbsolute(named)) resolved = `${root}${sep}${named}`;
     } else if (carriesCredentials(named)) throw new Error('origin\'s URL carries credentials; remove them from it and use a credential helper');
     // The fetch and the push name the URL itself, which git rewrites again: the fetch by `insteadOf`, the push by a
     // matching `pushInsteadOf` first.
