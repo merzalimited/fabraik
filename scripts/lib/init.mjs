@@ -101,6 +101,8 @@ const TRACKER_PATH = 'docs/ISSUE-TRACKER.md';
 const BOARD_CONFIG_PATH = 'scripts/lib/board-config.mjs';
 const PACKAGE_PATH = 'package.json';
 const WORKFLOW_PATH = '.github/workflows/tests.yml';
+// Not imported from home-release.mjs: it imports fabraik-release.mjs, which imports this module.
+const LOCK_PATH = '.agents/fabraik-lock.json';
 const IGNORE_PATH = '.gitignore';
 const ATTRIBUTES_PATH = '.gitattributes';
 const DIRECT_DOCS_GATE = 'scripts/gates/pre-push-main';
@@ -615,6 +617,7 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   }
   const settingsText = settingsBytes?.toString('utf8');
   const answers = settledAnswers(asked, settingsText);
+  if (holdsFile(target, LOCK_PATH)) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const blocked = blockedPaths(target, manifest, answers, refusals);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);
