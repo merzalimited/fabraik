@@ -532,8 +532,8 @@ folder of a git work tree. Where `.agents/factory-manifest.json` is present the 
 and the command refuses it. Such a Home runs no jobs yet; it records and verifies its release and nothing more.
 
 The command proves the release as an install does: `gh` must be installed and signed in, and the release and its asset
-`fabraik-release.json` must verify against the canonical repository the distribution's manifest names. A failed proof
-refuses with nothing written.
+`fabraik-release.json` must verify against the canonical repository the distribution's manifest names. Git 2.45 or
+later is needed too, to read the Home without fetching. A failed proof refuses with nothing written.
 
 ### The files and the commit
 
@@ -615,11 +615,8 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
   `lock differs from the lock committed at HEAD; restore .agents/fabraik-lock.json from Git history`.
 - The lock committed at `HEAD` is a link, a folder or another entry that is not a regular file:
   `the lock committed at HEAD is not a regular file; commit .agents/fabraik-lock.json as a regular file`.
-- Git is older than 2.45, so it cannot read without fetching, and the Home sets `extensions.partialClone` or a remote's
-  `partialCloneFilter`, whatever its value, or sets a remote's `promisor` to true:
-  `Git 2.45 or later is needed to read a partial clone without fetching`.
-- Git is older than 2.45 and cannot read the Home's configuration:
-  `the Git configuration could not be read to rule out a partial clone`.
+- Git is older than 2.45, so it cannot read without fetching: `Git 2.45 or later is needed to read a Home without fetching`.
+- Git cannot be run, or its probe is ended by a signal: `Git could not be run (<cause>)`.
 - The Home's current branch's ref names no commit, with or without a lock: `HEAD does not resolve to a commit`.
 - The project list or the settings file is a link, is not a regular file, or does not parse.
 - A commit is needed and there is no Git identity.
