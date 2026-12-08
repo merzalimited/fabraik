@@ -25,6 +25,8 @@ import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.m
 import { validReleaseTag } from './fabraik-release.mjs';
 import { gitEnvironment, parseManifest, regionText, verifyManifest } from './factory-sync.mjs';
 import { releaseFetchPreload } from '../integration/init-fixture.mjs';
+import { parseAnswers } from './init-answers.mjs';
+import { runInit } from './init.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 
 const CANONICAL = 'zaingulel/fabraik';
@@ -104,8 +106,8 @@ function releaseFixture(manifest, files, tag, id, assetId, publishedAt = '2026-0
 // The two attestation calls of a release, as gh lines: the verify reply, and the verify-asset digest the asset file must hash to.
 const verifyLine = ({ manifest: { canonical }, tag }) => ['release', 'verify', tag, '--repo', `github.com/${canonical}`, '--format', 'json'].join(' ');
 const verifyAssetLine = ({ manifest: { canonical }, tag }) => ['release', 'verify-asset', tag, '<asset>', '--repo', `github.com/${canonical}`].join(' ');
-function attestReplies(release) {
-  const subject = [{ uri: `pkg:github/${release.manifest.canonical}@${release.tag}`, digest: { sha1: 'a'.repeat(40) } }];
+function attestReplies(release, commit = release.commit ?? 'a'.repeat(40)) {
+  const subject = [{ uri: `pkg:github/${release.manifest.canonical}@${release.tag}`, digest: { sha1: commit } }];
   return { [verifyLine(release)]: JSON.stringify({ attestation: {}, verificationResult: { statement: { subject } } }), [verifyAssetLine(release)]: hash(release.bytes) };
 }
 function legacyReplies(release) {
@@ -145,7 +147,7 @@ function sourceRelease(source, env) {
     return { path, base64: (region === undefined ? data : Buffer.from(regionText(data.toString('utf8'), path))).toString('base64') };
   });
   const [id, assetId] = canonical === PUBLIC ? [31, 310] : [10, 100];
-  return releaseFixture({ canonical, entries }, files, tag, id, assetId);
+  return { ...releaseFixture({ canonical, entries }, files, tag, id, assetId), commit: git('rev-parse', `${tag}^{commit}`).trim() };
 }
 
 // An empty repository to install into, and a way to start the command against it with standard input closed. The
@@ -203,7 +205,7 @@ function scratch(t, options = {}) {
   };
   const index = () => git('ls-files', '--stage', '-z');
   const receipt = () => JSON.parse(readFileSync(join(target, MANIFEST), 'utf8')).release;
-  return { base, target, home, run, answersFile, release, commit, index, receipt };
+  return { base, target, home, env, run, answersFile, release, commit, index, receipt };
 }
 
 // Every folder, file and link beneath `root`, the `.git` folder included: each file as its mode and the fingerprint of
@@ -248,8 +250,8 @@ function assertInstalledFor(target, runtimes) {
 const taggedBases = [];
 /** @type {Map<string, string>} */
 const tagged = new Map();
-function taggedClone(canonical = CANONICAL) {
-  const cached = tagged.get(canonical);
+function taggedClone(canonical = CANONICAL, { fresh = false } = {}) {
+  const cached = fresh ? undefined : tagged.get(canonical);
   if (cached !== undefined) return cached;
   const taggedBase = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-tagged-'));
   taggedBases.push(taggedBase);
@@ -271,7 +273,7 @@ function taggedClone(canonical = CANONICAL) {
   git(dir, 'add', '--', MANIFEST, ...overlay);
   git(dir, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'Tag synthetic distribution');
   git(dir, 'tag', SOURCE_TAG);
-  tagged.set(canonical, dir);
+  if (!fresh) tagged.set(canonical, dir);
   return dir;
 }
 after(() => {
@@ -417,7 +419,92 @@ test('fabraik init from a copy at a release tag whose published asset digest dif
   assert.deepEqual(refused.transcript, legacyRefusal(release));
 });
 
-const BAD_DIGEST = `sha256:${'0'.repeat(64)}`;
+test('a tagged rerun on an installed target is refused when its release attestation fails', (t) => {
+  const { base, target, run, answersFile } = scratch(t, { source: taggedClone() });
+  const answers = answersFile('answers.json', ANSWERS);
+  const first = run('init', '--target', target, '--answers', answers);
+  assert.equal(first.status, 0, report(first));
+  const repliesFile = join(base, 'release-replies.json');
+  const replies = JSON.parse(readFileSync(repliesFile, 'utf8'));
+  const failing = Object.fromEntries(Object.entries(replies).filter(([line]) => !line.startsWith('release verify ')));
+  assert.notDeepEqual(failing, replies, 'the stand-in held a release verify reply to drop');
+  writeFileSync(repliesFile, JSON.stringify(failing));
+  const before = treeDigest(target);
+  const rerun = run('init', '--target', target, '--answers', answers);
+  assert.equal(rerun.status, 1, report(rerun));
+  assert.match(rerun.stdout, /cannot be proven to be that release/, report(rerun));
+  assert.deepEqual(treeDigest(target), before);
+});
+
+// An in-process install from a fresh tagged clone, GitHub answered from the release's replies. `onBoard` runs while the
+// board is read, after the source was proven; `commit` is the commit the stand-in attests.
+const DOC_LINT = 'scripts/lib/doc-lint.mjs';
+function inProcessInstall(t) {
+  const source = taggedClone(CANONICAL, { fresh: true });
+  const fx = scratch(t, { source });
+  const { release } = fx;
+  assert.ok(release, 'the tagged clone carries one release tag');
+  const git = (args, options = {}, env = fx.env) => {
+    const result = spawnSync('git', ['-C', source, ...args], { env, ...options });
+    assert.equal(result.status, 0, String(result.stderr));
+    return String(result.stdout).trim();
+  };
+  const trueBlob = spawnSync('git', ['-C', source, 'cat-file', 'blob', `${release.tag}:${DOC_LINT}`], { env: { ...fx.env, GIT_NO_REPLACE_OBJECTS: '1' } }).stdout;
+  const changed = Buffer.concat([trueBlob, Buffer.from('\n// changed after the tag\n')]);
+  const run = async ({ commit = release.commit, onBoard = () => {} } = {}) => {
+    const replies = { ...legacyReplies(release), ...attestReplies(release, commit) };
+    const exec = (args) => {
+      if (args[0] === 'api' && args[1] === 'graphql') {
+        onBoard();
+        return FAKE_BOARD;
+      }
+      const verifiesAsset = args[0] === 'release' && args[1] === 'verify-asset';
+      const line = (verifiesAsset ? args.map((arg, at) => at === 3 ? '<asset>' : arg) : args).join(' ');
+      if (!Object.hasOwn(replies, line)) throw new Error(`unexpected gh invocation: ${args.join(' ')}`);
+      if (verifiesAsset && hash(readFileSync(args[3])) !== replies[line]) throw new Error('asset digest differs from the attested digest');
+      return verifiesAsset ? '' : replies[line];
+    };
+    const lines = [];
+    const code = await runInit({ source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => lines.push(text), env: fx.env });
+    return { code, output: `exit ${code}\n${lines.join('\n')}` };
+  };
+  return { fx, source, git, trueBlob, changed, run };
+}
+
+test("a tagged install activates only the attested commit's bytes", async (t) => {
+  await t.test('a later clean commit', async (st) => {
+    const { fx, source, git, trueBlob, changed, run } = inProcessInstall(st);
+    const { code, output } = await run({
+      onBoard: () => {
+        writeFileSync(join(source, DOC_LINT), changed);
+        git(['add', '--', DOC_LINT]);
+        git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'A later commit']);
+      },
+    });
+    assert.equal(code, 0, output);
+    assert.ok(readFileSync(join(fx.target, DOC_LINT)).equals(trueBlob), `the target holds the bytes of a commit later than the attested one\n${output}`);
+  });
+
+  await t.test('a replacement object', async (st) => {
+    const { fx, git, trueBlob, changed, run } = inProcessInstall(st);
+    const replacement = git(['hash-object', '-w', '--stdin'], { input: changed });
+    const original = git(['hash-object', '--stdin'], { input: trueBlob });
+    git(['replace', original, replacement]);
+    const { code, output } = await run();
+    assert.equal(code, 0, output);
+    assert.ok(readFileSync(join(fx.target, DOC_LINT)).equals(trueBlob), `the target holds the bytes of a replacement object\n${output}`);
+  });
+
+  await t.test('a tag on another commit', async (st) => {
+    const { fx, run } = inProcessInstall(st);
+    const before = treeDigest(fx.target);
+    const { code, output } = await run({ commit: 'b'.repeat(40) });
+    assert.equal(code, 1, output);
+    assert.deepEqual(treeDigest(fx.target), before);
+  });
+});
+
+const BAD_DIGEST =`sha256:${'0'.repeat(64)}`;
 const DIGEST_REFUSAL = /release asset size or SHA-256 digest differs from canonical metadata/;
 const image = (fx) => ({ tree: treeDigest(fx.target), index: fx.index() });
 
