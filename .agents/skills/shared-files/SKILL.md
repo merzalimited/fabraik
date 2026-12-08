@@ -5,9 +5,9 @@ description: "The reference for how shared workflow files are kept, recorded and
 
 # shared-files
 
-`AGENTS.md` owns what is shared, where it is authored and how it reaches another repository, under "Shared workflow
-adoption"; this skill owns how shared files are fingerprinted, pinned and kept, and what a repository needs before it
-runs the workflow.
+This skill owns what is shared, where it is authored and how it reaches another repository, under
+[Shared workflow adoption](#shared-workflow-adoption); how shared files are fingerprinted, pinned and kept; and what a
+repository needs before it runs the workflow.
 
 **How shared files are kept.** The manifest's `canonical` repository authors each shared file under `src/` and keeps an
 installed copy at its root with its fingerprint in the same commit; a test in its suite refuses a difference. That root
@@ -44,6 +44,22 @@ The accessibility skill links to a `CONNECTORS.md` two folders up from itself. U
 `design/CONNECTORS.md`, to explain the plugin's placeholders for connected tools. It is an optional reference the
 workflow does not carry, so the link resolves to nothing by intent. From each of the skill's three copies it would
 point outside the vendored folder, at a different place each time. The accessibility audit follows no connector note.
+
+## Shared workflow adoption
+
+The files `.agents/factory-manifest.json` lists are shared workflow bytes, and `AGENTS.md` shares only the text between
+its `factory-shared` markers. Each shared file is authored only in the manifest's `canonical` repository, under
+`src/`, and reaches any other repository only through the manifest. A workflow install writes a shared file only
+where none is and leaves an identical one as it is. A workflow update uses a named release of the canonical
+repository and its verified manifest. The standalone docs command extracts only its listed builder files from the
+same verified release into a versioned folder.
+An adopter's copy of a shared file differs from the canonical bytes only in the value of a seat's model, effort or
+turn-limit line that the adopter's own committed seat settings file names. An adopter carries no file
+of a runtime its settings file does not name, of the external review add-on unless that file turns it on, of the Herdr
+add-on unless that file turns it on, or of the documentation sweep's shared files where that file turns it off.
+A file at any such path is refused like a changed byte. A shared change reaches adopters when the owner publishes a
+release and each adopter applies it on an update card; an urgent fix is authored in the canonical repository, released,
+and applied on the owner's decision.
 
 ## Canonical recording
 
