@@ -1276,6 +1276,50 @@ test('the settings an install writes name the answered runtimes and add-on, and 
   );
 });
 
+test('init compares a held settings file only on the settings the answers give, refusing a difference and keeping an agreeing or unasked value', (t) => {
+  const both = ['claude', 'codex'];
+  const OWN = { version: 1, seats: {}, greptile: false, herdr: false, docSweep: false };
+  const COORDINATOR = { runtime: 'claude', model: 'sonnet', effort: 'high' };
+  const judged = (held, raw) => {
+    const fx = fixture(t);
+    const text = `${JSON.stringify({ ...OWN, ...held })}\n`;
+    write(fx.target, SETTINGS, text);
+    const { refusals } = check(fx, validateAnswers(rawAnswersFor(raw), 'answers'));
+    assert.equal(read(fx.target, SETTINGS), text, 'the held bytes stay as they were');
+    return refusals;
+  };
+  const differs = (held, raw, key, heldValue, givenValue, what) => {
+    assert.deepEqual(judged(held, raw), [`${SETTINGS}: it holds ${key} ${heldValue}, and the answers give ${givenValue}. ${RECORD}`], what);
+  };
+  differs({ runtimes: ['claude'], waitForOwner: 'always' }, { waitForOwner: 'on-screen' }, 'waitForOwner', '"always"', '"on-screen"', 'a wait level the answers change');
+  differs({ runtimes: both, crossFamilyReview: true }, { runtimes: both, crossFamilyReview: true, gemini: true }, 'gemini', 'false', 'true', 'a reviewer the file does not name');
+  differs({ runtimes: both, herdr: true, coordinator: COORDINATOR }, { runtimes: both, crossFamilyReview: false, herdr: true, coordinator: 'codex' }, 'coordinator', '"claude"', '"codex"', 'a coordinator runtime the answers change');
+  differs({ runtimes: ['claude'] }, { planApproval: true }, 'planApproval', 'unset', 'true', 'plan approval the file does not record');
+
+  assert.deepEqual(judged({ runtimes: both, herdr: true, coordinator: COORDINATOR }, { runtimes: both, crossFamilyReview: false, herdr: true, coordinator: 'claude' }), [], 'a coordinator runtime the file holds, with its own model and effort');
+  assert.deepEqual(judged({ runtimes: both, herdr: true, coordinator: COORDINATOR, waitForOwner: 'always', planApproval: true, supplementalReviewer: { runtime: 'antigravity' }, crossFamilyReview: true }, { runtimes: both, crossFamilyReview: true, herdr: true }), [], 'an older answers file that gives none of the new settings');
+});
+
+test("init plans with a held settings file's own values where the answers leave them out", (t) => {
+  const SWEEP_WORKFLOW = '.github/workflows/sweep-scope.yml';
+  const held = `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`;
+  const planned = (answers) => {
+    const fx = fixture(t, { [SWEEP_WORKFLOW]: 'name: sweep-scope\n' });
+    write(fx.target, SETTINGS, held);
+    const { refusals, state } = check(fx, answers);
+    assert.deepEqual(refusals, []);
+    const { writes } = renderInstall({ source: fx.source, manifest: fx.manifest, target: fx.target, answers: state.answers, board: BOARD, state });
+    assert.equal(read(fx.target, SETTINGS), held, 'the held bytes stay as they were');
+    return writes;
+  };
+  const { docSweep, ...omitted } = rawAnswersFor();
+  const writes = planned(validateAnswers(omitted, 'answers'));
+  assert.ok(!pathsOf(writes).includes(SWEEP_WORKFLOW));
+  const baseline = planned(answersFor({ docSweep: false }));
+  assert.deepEqual(pathsOf(writes), pathsOf(baseline));
+  assert.equal(writes.find(({ path }) => path === 'package.json').data, baseline.find(({ path }) => path === 'package.json').data);
+});
+
 test("init writes the sweep's shared files only where the answers turn the sweep on", (t) => {
   const SWEEP_FILE = 'scripts/sweep-scope-check.mjs';
   const on = plan(fixture(t), answersFor({ docSweep: true }));
