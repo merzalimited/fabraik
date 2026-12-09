@@ -1340,12 +1340,13 @@ test('fabraik init --home TAG reports a staging folder it cannot create as a ref
   }
 });
 
-test('fabraik init --home exits 2 with an answers file, a --from tag or a malformed tag', (t) => {
+test('fabraik init --home exits 2 with an answers file, --yes, a --from tag or a malformed tag', (t) => {
   const release = homeRelease();
   const fx = homeScratch(t, release);
   const before = homeImage(fx);
   const cases = [
     { what: 'an answers file', args: ['--home', release.tag, '--answers', fx.answersFile('answers.json', ANSWERS)] },
+    { what: '--yes', args: ['--home', release.tag, '--yes'] },
     { what: 'a --from tag', args: ['--home', release.tag, '--from', 'v1.3.0'] },
     { what: 'a malformed tag', args: ['--home', 'not-a-tag'] },
   ];
