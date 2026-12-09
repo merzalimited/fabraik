@@ -2466,6 +2466,8 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     `gh api ${statuses} -f state=success -f context=FABRAIK/OWNER-DEFERRAL -f ${description}`,
     `gh api ${statuses} -f state=success -f context=Fabraik/Owner-Deferral -f ${description}`,
     `node scripts/owner-queue.mjs approve-deferral --card=7 --head=${HEAD_COMMIT} --review=${'a'.repeat(64)}`,
+    // new behaviour: a method other than GET still writes the status.
+    `gh api -X POST ${statuses} -f context=fabraik/owner-deferral`,
   ];
   const allowed = [
     `gh api ${statuses} -f state=success -f context=ci/tests -f 'description=All tests passed'`,
@@ -2475,6 +2477,10 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     // new behaviour: the script runs only where it is the segment's first word or directly follows `node`, so a node
     // option such as `--check`, which runs nothing, leaves the command open (AGENTS.md guarantee 1).
     'node --check scripts/owner-queue.mjs approve-deferral 213',
+    // new behaviour: with the GET method the fields are query parameters, so the call only reads the statuses
+    // (AGENTS.md guarantee 1).
+    `gh api -X GET ${statuses} -f context=fabraik/owner-deferral`,
+    `gh api --method get ${statuses} -f context=fabraik/owner-deferral`,
   ];
   const outcomes = (pick) => Object.fromEntries(marks.flatMap(([mark, options]) => [...refused, ...allowed].map((command) => [`${mark}: ${command}`, pick(command, options)])));
   assert.deepEqual(

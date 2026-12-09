@@ -383,6 +383,29 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const cardAboveChangedFinding = cardAbove([edit(DEFERRED_FINDING, '#214', '#215')]);
   // new behaviour: the saved body's fingerprint is that oracle, so the changed-finding row below holds on the finding.
   assert.equal(reviewFingerprint(cardAboveSaved, 'the saved write-up'), fingerprint(withoutCard), 'the fingerprint leaves out only the Decision card block');
+  // new behaviour: the card's check summaries in their before-Ready pending form leave that fingerprint unchanged.
+  const cardAbovePending = edit(cardAboveSaved, `**Checks:**\n${passedSummary}\nFailed: none\nUntested: none`,
+    '**Checks:**\nPassed: focused tests and lint.\nFailed: none\nUntested: run-before-merge');
+  assert.equal(reviewFingerprint(cardAbovePending, 'the saved write-up'), fingerprint(withoutCard), 'pending card summaries leave the fingerprint unchanged');
+
+  // new behaviour: the card block is left out only where the section holds exactly one Decision card summary line whose
+  // nearest nonblank line above starts with `<details>`; otherwise the whole section is hashed, so a missing card opener
+  // or a misplaced summary never drops the Review findings (merge-on-evidence.md: a changed finding holds `check` again).
+  // Each oracle is the SHA-256 of the whole Review section's literal lines.
+  const findingsBlock = (findings) => ['<details>', '<summary>Review findings</summary>', '', ...findings, '', '</details>'];
+  const reviewSection = (...blocks) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', ...blocks, ''].join('\n');
+  const withSection = (section) => edit(edit(DEFERRED, DEFERRED_SECTION, section),
+    `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+    [passedSummary, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, 'Untested: none', passLine].join('\n'));
+  const missingOpenerSection = (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.slice(1));
+  const missingOpener = withSection(missingOpenerSection([DEFERRED_FINDING]));
+  const missingOpenerChanged = withSection(missingOpenerSection([edit(DEFERRED_FINDING, '#214', '#215')]));
+  assert.equal(reviewFingerprint(missingOpener, 'the saved write-up'), fingerprint(missingOpenerSection([DEFERRED_FINDING])),
+    'a Decision card without its own opener leaves the whole section hashed');
+  const misplacedSection = reviewSection(...findingsBlock([DEFERRED_FINDING, '<summary>Decision card</summary>']), '', ...cardLines);
+  assert.equal(reviewFingerprint(withSection(misplacedSection), 'the saved write-up'), fingerprint(misplacedSection),
+    'a second Decision card summary inside the findings leaves the whole section hashed');
+  const wholeMissingOpener = { [head]: statusReply(head, [deferralStatus(approvalOf(1, missingOpenerSection([DEFERRED_FINDING])))]) };
 
   // new behaviour: an approval lifts only the ordinary deferred hold; a sign-off fallback needs deferred=0 whatever the
   // approval, as the pull request template and review-routes.md require.
@@ -399,6 +422,10 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     ['before merge, a changed finding above the Decision card', cardChangedFinding, beforeCard, merge, snapshot(cardChangedFinding), ['check']],
     ['before merge, a published finding below the Decision card changed at the same head and count', cardAboveSaved, aroundCard, merge, snapshot(cardAboveChangedFinding), ['check']],
     ['before merge, a Decision card above the findings with only its mirrored summaries changed from pending to passed', cardAboveSaved, aroundCard, merge, snapshot(cardAboveSaved), []],
+    // new behaviour: a Decision card missing its own opener keeps the findings covered.
+    ['before merge, a published finding changed at the same head and count beside a Decision card missing its opener', missingOpener, wholeMissingOpener, merge, snapshot(missingOpenerChanged), ['check']],
+    // new behaviour: an approval of the whole section covers a Decision card missing its opener.
+    ['before merge, an unchanged body with a Decision card missing its opener under its whole-section approval', missingOpener, wholeMissingOpener, merge, snapshot(missingOpener), []],
     ['a sign-off fallback deferring a finding under a matching approval', signOffDeferred, signOffApproved, { greptile: false }, undefined, ['check']],
   ]);
   assert.deepEqual(rows.map(([label, body, replies, options, published]) => ({ label, held: held(body, replies, options, published) })),
