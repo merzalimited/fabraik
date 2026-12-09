@@ -215,7 +215,8 @@ After preparation, use the registered physical Git worktree for that card and ru
 On restart, the coordinator resumes the recorded Codex thread. Bind again before claims or worktree changes. A job
 that was waiting on the marker first runs `node scripts/board.mjs --waits <card> --herdr`, as the resume prompt says.
 
-A Codex Herdr job reads [Wait for the marker](herdr-codex-marker.md) whole before it prepares delivery.
+A Codex Herdr job reads [Wait for the marker](herdr-codex-marker.md) whole before it prepares delivery. On the direct
+route it pushes as [Deliver directly to main](deliver-direct.md#deliver-directly-to-main) says.
 
 ### Deliver a pull request
 

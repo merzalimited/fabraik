@@ -44,5 +44,5 @@ if a ref has the same name, and `--no-follow-tags` prevents configured tag follo
 Release the reservation when the push tool finishes. On success, run `closeout`.
 
 If the preflight refuses before the squash, nothing is restored and the reservation is released. If the push fails after
-the squash, use the same recipe to verify and restore the checked pre-squash version. Either way, then prepare the
+the squash, use **After a refusal** above to verify and restore the checked pre-squash version. Either way, then prepare the
 pull request route and its review before reserving again.

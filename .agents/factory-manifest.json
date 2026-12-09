@@ -255,7 +255,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver-direct.md",
-      "sha256": "c328d639f06f5c62f55e6a8f929b16cacfbd889517a2f608a5bd1dfb26641702"
+      "sha256": "ceaef158e5ea92acbb798ce57baedc1cafd2aabba9851fdaf7cb1c82f38037b4"
     },
     {
       "path": ".agents/skills/resume/references/deliver-reserve.md",
@@ -263,7 +263,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "8af839fbe87a577e0694ffa84dc47ae2c0b2d1598d19db463e27ee1138d0e87f"
+      "sha256": "2970728326a762c9f89744f6ebe1b1cae0cc05f2d75d9d8b50f2c2a96756eeff"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -283,7 +283,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "8546bf957fd6a6978cf93bcfb8b89ca48f96e5be7fd5edac179010a3b49c0c57"
+      "sha256": "ad7a6489f638863f6abdc41f3127c153b00b9e4766f2e9d82e1175705fd8ea99"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -907,7 +907,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver-direct.md",
-      "sha256": "c328d639f06f5c62f55e6a8f929b16cacfbd889517a2f608a5bd1dfb26641702"
+      "sha256": "ceaef158e5ea92acbb798ce57baedc1cafd2aabba9851fdaf7cb1c82f38037b4"
     },
     {
       "path": ".claude/skills/resume/references/deliver-reserve.md",
@@ -915,7 +915,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "8af839fbe87a577e0694ffa84dc47ae2c0b2d1598d19db463e27ee1138d0e87f"
+      "sha256": "2970728326a762c9f89744f6ebe1b1cae0cc05f2d75d9d8b50f2c2a96756eeff"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -935,7 +935,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "8546bf957fd6a6978cf93bcfb8b89ca48f96e5be7fd5edac179010a3b49c0c57"
+      "sha256": "ad7a6489f638863f6abdc41f3127c153b00b9e4766f2e9d82e1175705fd8ea99"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",

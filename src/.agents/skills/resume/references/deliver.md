@@ -29,7 +29,8 @@ up to **Open** before reserving. Use the shared preparation here, including the 
 Once review is settled, findings are closed and nothing waits on the owner,
 [step 4](deliver-reserve.md) reserves for the final rebase, required checks and merge. Wait for readiness before that rebase. On either
 runtime follow [the merge route](herdr-job.md#the-merge-route). In Codex, use [Codex Herdr delivery](herdr-job.md#codex-herdr-jobs)
-for the marker wait, final push or merge commands, required checks and confirmation.
+for the marker wait, merge commands, required checks and confirmation, and
+[Deliver directly to main](deliver-direct.md#deliver-directly-to-main) for the final push.
 
 ### The direct route
 
@@ -211,8 +212,8 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    external review records the `greptile` skill keeps in the published body, its allowance, requests and outcomes each
    with the head it named, and makes the one `Review:` line total every local and external round and disposition so far,
    then replaces the draft's body with it through `gh pr edit <pr> --body-file <body>`; attaches each screenshot again
-   from the review folder of its head as [the visual reference](visual.md) says under **Attaching screenshots**; and
-   verifies the pull request as **Verify the pull request** in [deliver-reserve.md](deliver-reserve.md) says. On the direct route, the eligibility check, `<origin-main>`, `<head>`, the
+   from the review folder of its head as [the visual reference](visual.md) says under **Attaching screenshots**; and,
+   where it holds the reservation, verifies the pull request as **Verify the pull request** in [deliver-reserve.md](deliver-reserve.md) says. On the direct route, the eligibility check, `<origin-main>`, `<head>`, the
    receipt settlement and the squash take the base and head this rebase leaves. A refusal at that check follows **After a refusal** in [deliver-direct.md](deliver-direct.md). If the push, body update, attachment
    or verification fails, the job releases as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says and takes the **Final rebase** again on
    its next turn, starting from what GitHub shows.
