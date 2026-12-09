@@ -7255,6 +7255,151 @@ test("a themes list that throws, is not a list or holds an entry without colours
   }
 });
 
+// The shared header (S1), from the mockup's header and its compact chip: the bar, its tabs, its Board middle and its Refresh.
+const headerOf = (tree) => {
+  const bars = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 48);
+  assert.equal(bars.length, 1, `one 48 high header is drawn, found ${bars.length}`);
+  return bars[0];
+};
+const partsOf = (header) => header.kids.filter((kid) => typeof kid !== 'string');
+const padded = (node, size) => lastCall(node, 'p') === size || (lastCall(node, 'px') === size && lastCall(node, 'py') === size);
+const squared = (node, size) => lastCall(node, 'size') === size || (lastCall(node, 'w') === size && lastCall(node, 'h') === size);
+// What a node or any element under it sets by `name`.
+const setBelow = (node, name) => [...walk(node)].flatMap(([found]) => called(found, name));
+const HEADER_VIEWS = [
+  { name: 'Decisions', props: { view: 'decisions' }, tab: 0 },
+  { name: 'the Floor', props: { view: 'floor' }, tab: 1 },
+  { name: 'the Board', props: { view: 'board', repository: '/repos/a' }, tab: 2 },
+];
+const headerScene = async (view, /** @type {(host: PanelHost) => unknown} */ apply = () => {}) => {
+  const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
+  apply(host);
+  host.setCache({ ...panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]), boards: [boardOf('a', [])] });
+  await host.panel.load();
+  return host;
+};
+
+// new behaviour
+test("every view's header is a 48 high surface bar whose middle part sits between a left and a right part of equal basis", async () => {
+  for (const view of HEADER_VIEWS) {
+    const header = headerOf((await headerScene(view)).render());
+    assert.equal(lastCall(header, 'bg'), 'surface', `${view.name}: the bar is on surface`);
+    assert.equal(called(header, 'border_b').length, 1, `${view.name}: the bar has a bottom border`);
+    assert.equal(lastCall(header, 'px'), 12, `${view.name}: the bar pads 12 across`);
+    assert.equal(lastCall(header, 'gap'), 14, `${view.name}: the bar's parts are 14 apart`);
+    const parts = partsOf(header);
+    assert.equal(parts.length, 3, `${view.name}: the bar holds a left, a middle and a right part`);
+    const [left, middle, right] = parts;
+    assert.equal(called(left, 'flex_1').length, 1, `${view.name}: the left part grows from basis 0`);
+    assert.equal(called(right, 'flex_1').length, 1, `${view.name}: the right part grows from basis 0, as the left does`);
+    assert.equal(called(right, 'justify_end').length, 1, `${view.name}: the right part is justified to the end`);
+    assert.equal(called(middle, 'flex_none').length, 1, `${view.name}: the middle part keeps its own size`);
+    assert.equal(called(middle, 'flex_1').length, 0, `${view.name}: the middle part does not grow`);
+  }
+});
+
+// new behaviour
+test("the view tabs are a segmented control on canvas, the current tab raised, and the Decisions count a monospace done chip", async () => {
+  for (const view of HEADER_VIEWS) {
+    const tree = (await headerScene(view)).render();
+    const tabs = tabsOf(tree);
+    const control = [...walk(tree)].map(([node]) => node).find((node) => node.kids.includes(tabs[0]));
+    assert.ok(control, `${view.name}: the tabs share one control`);
+    assert.equal(lastCall(control, 'bg'), 'canvas', `${view.name}: the control is on canvas`);
+    assert.ok(padded(control, 2), `${view.name}: the control pads 2`);
+    assert.equal(lastCall(control, 'gap'), 2, `${view.name}: its tabs are 2 apart`);
+    assert.equal(called(control, 'border_1').length, 1, `${view.name}: the control has an outline`);
+    assert.equal(lastCall(control, 'border_color'), 'border', `${view.name}: the control is outlined in border`);
+    assert.equal(lastCall(control, 'rounded'), 7, `${view.name}: the control is rounded 7`);
+    for (const [index, tab] of tabs.entries()) {
+      assert.equal(lastCall(tab, 'h'), 26, `${view.name}: tab ${index} is 26 high`);
+      assert.equal(lastCall(tab, 'px'), 11, `${view.name}: tab ${index} pads 11`);
+      assert.equal(lastCall(tab, 'rounded'), 5, `${view.name}: tab ${index} is rounded 5`);
+      assert.equal(lastCall(tab, 'text_size'), 12, `${view.name}: tab ${index} is set at 12`);
+      if (index === view.tab) {
+        assert.equal(lastCall(tab, 'bg'), 'raised', `${view.name}: the current tab is raised`);
+        assert.equal(lastCall(tab, 'border_color'), 'border', `${view.name}: the current tab is outlined in border`);
+        assert.equal(lastCall(tab, 'text_color'), 'foreground', `${view.name}: the current tab reads in the foreground`);
+        assert.equal(called(tab, 'font_semibold').length, 1, `${view.name}: the current tab is semibold`);
+      } else {
+        assert.equal(called(tab, 'font_medium').length, 1, `${view.name}: tab ${index} is medium`);
+        assert.equal(lastCall(tab, 'text_color'), isDisabled(tab) ? 'dim' : 'muted', `${view.name}: tab ${index} reads muted`);
+      }
+    }
+  }
+
+  const { decisions } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' } }));
+  const [tab] = tabsOf(decisions);
+  const chip = [...walk(tab)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '2');
+  assert.ok(chip, 'the Decisions tab ends with its waiting count');
+  assert.deepEqual(called(chip, 'font_family').at(-1), ['Fira Code'], 'the count is set in the monospace face Herdr names');
+  assert.equal(lastCall(chip, 'px'), 5, 'the count chip pads 5');
+  assert.equal(lastCall(chip, 'rounded'), 8, 'the count chip is rounded 8');
+  assert.equal(lastCall(chip, 'text_size'), 10.5, 'the count is set at 10.5');
+  assert.equal(called(chip, 'font_semibold').length, 1, 'the count is semibold');
+  assert.equal(lastCall(chip, 'bg'), `${MOCKUP.graphite.done}29`, 'the count chip is tinted done');
+  assert.deepEqual([called(chip, 'border_1'), called(chip, 'border_color')], [[], []], 'the count chip has no outline');
+  assert.equal(lastCall(chip, 'text_color'), MOCKUP_SHADES.graphite.done, "the count reads in done's passing shade");
+});
+
+// new behaviour
+test("the Board header names its project and draws its Coordinator state as a pill in its role, and a line with no state as muted words", async () => {
+  const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
+  const withState = (state) => (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', state)],
+    machineList: [{ name: null, layout: 'ready' }] });
+  const board = HEADER_VIEWS[2];
+  const pillsOf = (middle) => [...walk(middle)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 24 && lastCall(node, 'rounded') === 12);
+
+  for (const [state, word, role] of [['blocked', 'waiting on you', 'blocked'], ['working', 'working', 'working'], ['done', 'done', 'done'],
+    ['idle', 'idle', 'idle'], [null, 'starting', 'idle']]) {
+    const host = await headerScene(board, (found) => { Object.assign(found, GRAPHITE_SCENE); withState(state)(found); });
+    const pills = pillsOf(partsOf(headerOf(host.render()))[1]);
+    assert.equal(pills.length, 1, `${state}: one pill is drawn, found ${pills.length}`);
+    const [pill] = pills;
+    assert.ok(flatText(pill).includes(word), `${state}: the pill says ${word}: ${flatText(pill)}`);
+    assert.equal(lastCall(pill, 'px'), 9, `${state}: the pill pads 9`);
+    assert.equal(lastCall(pill, 'bg'), `${MOCKUP.graphite[role]}29`, `${state}: the pill is tinted ${role}`);
+    assert.equal(lastCall(pill, 'border_color'), `${MOCKUP.graphite[role]}29`, `${state}: the pill is outlined in its tint`);
+    assert.deepEqual([...new Set(setBelow(pill, 'text_color').map(([colour]) => colour))], [MOCKUP_SHADES.graphite[role]],
+      `${state}: the pill reads in ${role}'s shade`);
+    assert.ok([...walk(pill)].some(([node]) => lastCall(node, 'size') === 6 && lastCall(node, 'bg') === MOCKUP.graphite[role]),
+      `${state}: the pill leads with a 6 dot in ${role}`);
+    assert.ok(setBelow(pill, 'text_size').some(([size]) => size === 10.5), `${state}: the pill text is 10.5`);
+    assert.ok(setBelow(pill, 'font_semibold').length > 0, `${state}: the pill text is semibold`);
+  }
+
+  const middleOf = async (apply) => partsOf(headerOf((await headerScene(board, apply)).render()))[1];
+  const working = await middleOf(withState('working'));
+  const name = [...walk(working)].map(([node]) => node).find((node) => node.kids.includes('a'));
+  assert.ok(name, 'the project is named by its folder');
+  assert.equal(lastCall(name, 'text_size'), 14, "the project's name is set at 14");
+  assert.equal(called(name, 'font_semibold').length, 1, "the project's name is semibold");
+  const bar = [...walk(working)].map(([node]) => node).find((node) => node.kids.includes('|'));
+  assert.ok(bar, 'a bar follows the name');
+  assert.equal(lastCall(bar, 'text_color'), 'dim', 'the bar is dim');
+
+  const none = await middleOf((found) => Object.assign(found, { spaceList: [], paneList: [], machineList: [{ name: null, layout: 'ready' }] }));
+  assert.deepEqual(pillsOf(none), [], 'a line with no state draws no pill');
+  assert.equal(colourOf(none, 'No Herdr space for this project'), 'muted', 'a line with no state is muted words');
+});
+
+// new behaviour
+test("a view's Refresh is the refresh icon named Refresh, 26 square, and the panel's icon files include it", async () => {
+  for (const view of HEADER_VIEWS) {
+    const refresh = nodeWithId((await headerScene(view)).render(), 'fabraik-queue-view-refresh');
+    assert.ok(refresh, `${view.name}: Refresh is drawn`);
+    assert.equal(controlName(refresh), 'Refresh', `${view.name}: the control is named Refresh`);
+    assert.equal(nameOf(refresh), '', `${view.name}: Refresh shows no word`);
+    assert.deepEqual(iconPaths(refresh), ['mods/fabraik-queue/refresh.svg'], `${view.name}: Refresh is the refresh icon`);
+    assert.equal(lastCall(nodesOf(refresh, 'svg')[0], 'size'), 14, `${view.name}: the icon is 14`);
+    assert.ok(squared(refresh, 26), `${view.name}: Refresh is 26 square`);
+    assert.equal(lastCall(refresh, 'rounded'), 5, `${view.name}: Refresh is rounded 5`);
+  }
+  const icon = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/refresh.svg', import.meta.url));
+  assert.ok(existsSync(icon), "the panel's icon folder holds refresh.svg");
+  assert.ok(readFileSync(icon, 'utf8').includes('M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5'), 'refresh.svg draws the mockup refresh path');
+});
+
 test('a release away from a column that takes the card, Esc from the press on, or a press after a release the Board never saw ends the drag with no move', async () => {
   for (const [why, end, drop] of /** @type {[string, (drag: ReturnType<typeof dragOn>, host: PanelHost) => unknown, boolean][]} */ ([
     ['a release outside every column', async (drag) => { drag.move(OUTSIDE); await drag.release(OUTSIDE); }, false],
