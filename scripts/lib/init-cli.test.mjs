@@ -1192,6 +1192,24 @@ function olderGitPath(base, path) {
   return `${folder}${delimiter}${path}`;
 }
 
+// The PATH that puts a stand-in before `path` which runs `action`, a line of shell, whenever `argument` is one of the
+// arguments of the call, and runs the real Git found on `path` otherwise. POSIX only.
+function standInGitPath(base, name, path, argument, action) {
+  const folder = join(base, name);
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'git'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    `  if [ "$arg" = '${argument}' ]; then ${action}; fi`,
+    'done',
+    `PATH='${path.replaceAll("'", "'\\''")}'`,
+    'export PATH',
+    'exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return `${folder}${delimiter}${path}`;
+}
+
 test('fabraik init --home TAG fetches nothing into a clone missing objects', async (t) => {
   const release = homeRelease();
   await t.test('a Git that can refuse a fetch', (st) => {
@@ -1256,9 +1274,11 @@ test('fabraik init --home TAG under an older Git is refused for any Home and wri
 });
 
 // A tree-filtered clone of a committed Home that holds none of the trees its HEAD names, with its content taken now.
-function treelessClone(t, release) {
+/** @param {import('node:test').TestContext} t @param {ReturnType<typeof homeRelease>} release @param {(fx: ReturnType<typeof homeScratch>) => void} [prepare] */
+function treelessClone(t, release, prepare = () => undefined) {
   const fx = homeScratch(t, release);
   writeFileSync(join(fx.target, 'README.md'), 'a Home\n');
+  prepare(fx);
   fx.commit();
   const git = (cwd, ...args) => {
     const step = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: fx.env });
@@ -1427,6 +1447,22 @@ test('fabraik init --home TAG and check report a Git that cannot be run', async 
   });
 });
 
+test('fabraik check logs a variable listing ended by a signal after a successful version probe as Git not running and exits 4', (t) => {
+  if (process.platform === 'win32') {
+    t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+    return;
+  }
+  const fx = homeScratch(t, homeRelease());
+  const PATH = standInGitPath(fx.base, 'listing-kill-git', String(fx.env.PATH), '--local-env-vars', 'kill -KILL $$');
+  const version = spawnSync('git', ['--version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+  assert.equal(version.status, 0, 'the stand-in does not answer --version');
+  const listing = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+  assert.equal(listing.signal, 'SIGKILL', 'the stand-in does not end the listing by a signal');
+  const result = fx.runWith({ PATH }, 'check', '--target', fx.target);
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes('check unavailable: Git could not be run (SIGKILL); install Git, then check again'), report(result));
+});
+
 test('fabraik init --home TAG reports a Git filter that changed the committed lock as incomplete', (t) => {
   const release = homeRelease();
   const fx = homeScratch(t, release);
@@ -1436,6 +1472,74 @@ test('fabraik init --home TAG reports a Git filter that changed the committed lo
   const result = fx.run('init', '--home', release.tag, '--target', fx.target);
   assert.equal(result.status, 4, report(result));
   assert.ok(result.stdout.split('\n').includes(`init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit ${LOCK} as it stands`), report(result));
+});
+
+test('fabraik init --home TAG reports a Git hook that changed the committed and checked-out lock as incomplete', (t) => {
+  if (process.platform === 'win32') {
+    t.diagnostic('Not run: the hook is a shell command');
+    return;
+  }
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const tampered = join(fx.base, 'tampered-lock.json');
+  const tamperedBytes = lockBytes(release, { digest: `"sha256:${'2'.repeat(64)}"` });
+  writeFileSync(tampered, tamperedBytes);
+  fx.git('config', 'hook.tamper.event', 'pre-commit');
+  fx.git('config', 'hook.tamper.command', `cp '${tampered}' ${LOCK} && git add -- ${LOCK}`);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(fx.git('show', `HEAD:${LOCK}`), tamperedBytes, 'the hook did not change the committed lock');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), tamperedBytes, 'the hook did not change the checked-out lock');
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes(`init --home: incomplete: the lock committed at HEAD and in the checkout differs from the verified lock, so a Git hook changed it; remove that hook, delete ${LOCK} and commit the deletion, then run fabraik init --home ${release.tag} again`), report(result));
+});
+
+test('fabraik init --home TAG reports a committed lock Git cannot read as incomplete, never as a filter', (t) => {
+  if (process.platform === 'win32') {
+    t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+    return;
+  }
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const PATH = standInGitPath(fx.base, 'unreadable-git', String(fx.env.PATH), 'cat-file', 'echo "fatal: unreadable object" >&2; exit 128');
+
+  const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1', 'init did not reach its commit');
+  assert.equal(result.status, 4, report(result));
+  assert.match(result.stdout, /^init --home: incomplete: the lock committed at HEAD could not be read \(.*unreadable object.*\); run fabraik check to judge it$/m, report(result));
+  assert.doesNotMatch(result.stdout, /Git filter/, report(result));
+});
+
+test('fabraik init --home TAG refuses a HEAD that names an absent tag as not a branch, and writes nothing', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/absent\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/absent\n');
+  const before = homeImage(fx);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, /^init --home: refused \(HEAD names refs\/tags\/absent, not a branch; check out a branch\); nothing was written to the Home\.$/m, report(result));
+  assert.deepEqual(homeImage(fx), before);
+});
+
+test('fabraik init --home TAG rebuilds the cache of a Home on a HEAD that names a tag, writing no Home file and moving no ref', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+  fx.git('tag', 'v1');
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/v1\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/v1\n');
+  makeWritable(cacheBase(fx));
+  rmSync(cacheBase(fx), { recursive: true });
+  const state = () => ({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env), tag: fx.git('rev-parse', 'refs/tags/v1') });
+  const before = state();
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.deepEqual(state(), before);
+  assertCache(fx, release);
 });
 
 test('fabraik init --home TAG refuses a HEAD that names a tag, not a branch, and writes nothing', (t) => {
@@ -1470,4 +1574,35 @@ test('fabraik init refuses a repository whose HEAD commits the Home lock though 
   assert.match(refused.stdout, /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m, report(refused));
   assert.deepEqual(treeDigest(target), before);
   assert.deepEqual(refused.transcript, []);
+});
+
+test('fabraik init refuses a Home lock HEAD commits though a replacement view of its tree hides it', (t) => {
+  const { target, run, answersFile, git, commit } = scratch(t);
+  mkdirSync(join(target, '.agents'), { recursive: true });
+  writeFileSync(join(target, LOCK), lockBytes(homeRelease()));
+  commit();
+  rmSync(join(target, LOCK));
+  const empty = git('hash-object', '-t', 'tree', '-w', '--stdin').trim();
+  git('replace', '-f', git('rev-parse', 'HEAD^{tree}').trim(), empty);
+  assert.equal(git('ls-tree', '--name-only', 'HEAD', '--', LOCK), '', 'the replacement view does not hide the lock');
+  const before = treeDigest(target);
+
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m, report(refused));
+  assert.deepEqual(treeDigest(target), before);
+  assert.deepEqual(refused.transcript, []);
+});
+
+test('fabraik init fetches nothing into a clone missing the tree HEAD names when it looks for a Home lock', (t) => {
+  const release = homeRelease();
+  const { fx, clone } = treelessClone(t, release, ({ target }) => {
+    mkdirSync(join(target, '.agents'), { recursive: true });
+    writeFileSync(join(target, LOCK), lockBytes(release));
+  });
+  const objects = join(clone, '.git', 'objects');
+  const before = treeDigest(objects);
+
+  const result = fx.run('init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  assert.deepEqual(treeDigest(objects), before, `init fetched an object\n${report(result)}`);
 });
