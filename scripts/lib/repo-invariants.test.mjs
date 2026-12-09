@@ -3,7 +3,7 @@
 // on the names no shared file may carry.
 // Recurring cost: two throwaway repositories, seven listings of the index, one hash pass over source files,
 // one vendor manifest comparison, one read pass over installed shared files, one parse of each shared script,
-// one parse of each eligible production module for the panel boundary, three protected-seat YAML parses and
+// one parse of each eligible production module for the panel boundary, one parse of the testing strategy, three protected-seat YAML parses and
 // two lstat calls per run; no network.
 // Run: node --test scripts/lib/repo-invariants.test.mjs
 
@@ -782,4 +782,51 @@ test('the settings file reference lists every key the settings check accepts, on
     return keys[0];
   });
   assert.deepEqual([...listed].sort(), [...SETTINGS_KEYS].sort());
+});
+
+// new behaviour
+test("the testing strategy's convergence block names exactly the convergence table's commands", async () => {
+  const strategy = readFileSync('docs/TESTING-STRATEGY.md', 'utf8');
+  const tree = fromMarkdown(strategy, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const sectionAt = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2
+    && node.children[0]?.type === 'text' && node.children[0].value.startsWith('6. '));
+  assert.notEqual(sectionAt, -1, 'the strategy has no "## 6." section');
+  const after = tree.children.slice(sectionAt + 1);
+  const sectionEnd = after.findIndex((node) => node.type === 'heading' && node.depth <= 2);
+  const section = sectionEnd === -1 ? after : after.slice(0, sectionEnd);
+  const [table] = section.flatMap((node) => (node.type === 'table' && node.children[0].children[0].children
+    .some((cell) => cell.type === 'text' && cell.value === 'Convergence check') ? [node] : []));
+  assert.ok(table, 'section 6 has no "Convergence check" table');
+  const commands = table.children.slice(1).map((row) => row.children[0].children.find((node) => node.type === 'inlineCode')?.value);
+
+  const convergenceBlocks = (nodes) => nodes.flatMap((node) => (node.type === 'code' && node.lang === 'json'
+    && node.meta === 'title="Convergence paths"' ? [node] : []));
+  assert.equal(convergenceBlocks(tree.children).length, 1, 'the strategy must hold exactly one `json title="Convergence paths"` block');
+  const [block] = convergenceBlocks(section);
+  assert.ok(block, 'the convergence block must sit in section 6 with its table');
+  assert.deepEqual(JSON.parse(block.value).map(({ argv }) => argv).sort(), commands.map((command) => command?.split(' ')).sort());
+
+  // Imported at run time, through unknown, so the type check passes before the export exists.
+  const { owedConvergenceChecks } = /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[]) => { checks: { argv: string[], owed: boolean }[] } }} */ (
+    /** @type {unknown} */ (await import('./job-evidence.mjs')));
+  const owes = (path) => Object.fromEntries(owedConvergenceChecks(strategy, [path]).checks.map(({ argv, owed }) => [argv.join(' '), owed]));
+  assert.equal(owes('src/.githooks/pre-push')['npm run lint'], true, 'a source hook owes lint despite the src/ exclusion');
+  const skill = owes('.agents/skills/tdd/SKILL.md');
+  assert.equal(skill['npm run lint:docs'], true, 'a skill page owes the documentation lint');
+  assert.equal(skill['npm run lint'], false, 'a skill page does not owe lint');
+});
+
+// new behaviour
+test('the convergence block owes lint for every path lint can read', async () => {
+  const strategy = readFileSync('docs/TESTING-STRATEGY.md', 'utf8');
+  // Imported at run time, through unknown, so the type check passes before the export exists.
+  const { owedConvergenceChecks } = /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[]) => { checks: { argv: string[], owed: boolean }[] } }} */ (
+    /** @type {unknown} */ (await import('./job-evidence.mjs')));
+  const lintOwed = (path) => owedConvergenceChecks(strategy, [path]).checks.find(({ argv }) => argv.join(' ') === 'npm run lint')?.owed;
+  for (const path of ['src/some-hook', '.github/ci-runner/windows/provision.PS1', 'docs/tool.sh', '.agents/x.ps1']) {
+    assert.equal(lintOwed(path), true, `${path} is readable by lint and owes it`);
+  }
+  for (const path of ['docs/X.md', 'src/.codex/agents/reviewer.toml']) {
+    assert.equal(lintOwed(path), false, `${path} alone does not owe lint`);
+  }
 });

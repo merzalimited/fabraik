@@ -127,9 +127,10 @@ starting fingerprint is 16 hex characters and differs from the passing run's sta
 green run's starting fingerprint equals the passing run's. A red receipt whose starting fingerprint equals the passing
 run's, or is `none`, is no mutation evidence, whatever its value after `->`. A receipt with `diff=unknown` proves no
 mutation. The comparison only
-corroborates that the tree changed before the run; the reviewed mutation names which code changed. The reviewer refuses
-a mutation receipt that fails this check as an unexecuted mutation. A pre-fix red and its unchanged-test green are not
-mutations and need no comparison beyond the rules above.
+corroborates that the tree changed before the run; the reviewed mutation names which code changed. Before any
+reviewer starts, `node scripts/job-evidence.mjs --pre-review` makes this comparison for each mutation the job declares
+and refuses one that fails it as an unexecuted mutation; the reviewer judges whether the mutation breaks the claimed
+behaviour. A pre-fix red and its unchanged-test green are not mutations and need no comparison beyond the rules above.
 
 A package binary is receipted through `npx <binary>`, for example `node scripts/run-log.mjs lint -- npx eslint .`: on
 Windows `run-log` starts bare `npm` and `npx` and no other `.cmd` shim, so a bare package binary is logged there as
