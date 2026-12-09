@@ -3955,6 +3955,54 @@ test('the selected rail row draws its meta line and wait time in foreground, and
   assert.deepEqual(secondaryColours(keyOf(5)), ['muted', 'muted'], 'an unselected row keeps them muted');
 });
 
+// new behaviour: the mockup draws an unselected rail row on `raised` with a `border` outline and a 3 wide rule in its kind's role,
+// tinting it `hover` under the pointer, on a `surface` rail whose section headings are `dim`. Roles by name: the stub gives no known theme.
+test("a Decisions rail row rests on raised with its kind's 3 wide rule and goes hover under the pointer, on a surface rail", async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  await selectCard(host, keyOf(7));
+  const tree = host.render();
+  const rail = [...walk(tree)].find(([node]) => node.elementId === 'fabraik-queue-rail')?.[1];
+  assert.ok(rail, 'the rail is drawn');
+  assert.equal(called(rail, 'bg').at(-1)?.[0], 'surface', 'the rail is on surface');
+  // The stub's dim is muted, as Herdr draws it where no known theme is shown.
+  assert.equal(colourOf(tree, WHEN_YOU_CAN), 'muted', 'the section heading is dim');
+  const hovered = (node) => called(node, 'hover').flatMap(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style.calls;
+  });
+  for (const [card, role] of [[3, 'ansi5'], [2, 'blocked'], [5, 'ansi2'], [9, 'working']]) {
+    const row = railRowOf(tree, keyOf(card));
+    assert.ok(row, `the rail row of card ${card} is drawn`);
+    assert.equal(called(row, 'bg').at(-1)?.[0], 'raised', `card ${card}: the row rests on raised`);
+    assert.equal(called(row, 'border_color').at(-1)?.[0], 'border', `card ${card}: the row is outlined in border`);
+    const rule = [...walk(row)].map(([node]) => node).find((node) => called(node, 'w').some(([width]) => width === 3));
+    assert.ok(rule, `card ${card}: the row has its 3 wide rule`);
+    assert.equal(called(rule, 'bg').at(-1)?.[0], role, `card ${card}: the rule is ${role}`);
+    assert.ok(hovered(row).some(([name, args]) => name === 'bg' && args[0] === 'hover'), `card ${card}: the row goes hover under the pointer`);
+  }
+});
+
+// new behaviour: the mockup draws the digest on `surface`, its times `dim`, its list rule 2 wide in `done` and a New chip in `done`.
+// Roles by name: the stub's done is ansi2 and its dim is muted.
+test('the Decisions digest sits on surface with dim times and a 2 wide done rule, and its New chip is done', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await decisionsScene(mergeCache());
+  const tree = host.render();
+  const [list, strip] = [...walk(tree)].find(([node]) => node.elementId === 'fabraik-queue-merged-lines') ?? [];
+  assert.ok(list && strip, 'the digest list is drawn');
+  assert.equal(called(strip, 'bg').at(-1)?.[0], 'surface', 'the digest is on surface');
+  assert.deepEqual([called(list, 'border_l').at(-1), called(list, 'border_color').at(-1)], [[2], ['ansi2']], 'the list rule is 2 wide in done');
+  for (const merge of MERGES) {
+    const opener = digestOpener(tree, merge);
+    assert.ok(opener, `${merge.subject} is drawn`);
+    assert.equal(colourOf(opener, merge.time), 'muted', `${merge.subject}: its time is dim`);
+    const chip = [...walk(opener)].map(([node]) => node).find((node) => node.kids.includes('New'));
+    assert.ok(chip, `${merge.subject}: the New chip is drawn`);
+    assert.equal(called(chip, 'border_color').at(-1)?.[0], 'ansi226', `${merge.subject}: the New chip is outlined in done`);
+  }
+});
+
 // new behaviour
 test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile keeps its own", async () => {
   const host = await decisionsScene(panelCache(railItems()));
