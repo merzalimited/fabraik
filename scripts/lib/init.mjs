@@ -77,7 +77,7 @@ import {
 } from './init-documents.mjs';
 import { createBoard, verifyBoard } from './init-board.mjs';
 import { loadRelease, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
-import { localReadEnv, requireNoFetch, unbornHead } from './home-release.mjs';
+import { gitRunFailure, localReadEnv, requireNoFetch, unbornHead } from './home-release.mjs';
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS } from './board-config.mjs';
 import { askChoice, DIRECT_DOCS_DISCLOSURE, YES_NO } from './init-answers.mjs';
 import { sameWindowsDirectory } from './init-paths.mjs';
@@ -625,7 +625,7 @@ function commitsLock(target, env, refusals) {
   }
   const run = spawnSync('git', ['-C', target, 'ls-tree', '--name-only', 'HEAD', '--', LOCK_PATH], { encoding: 'utf8', env: read });
   if (run.status !== 0) {
-    const cause = /** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n').findLast(Boolean) || `exit ${run.status}`);
+    const cause = gitRunFailure(run) ?? `exit ${run.status}`;
     refusals.push(`${LOCK_PATH}: HEAD's tree could not be read without fetching (${cause}), so init cannot rule out a Fabraik Home; fetch any missing objects or put Git right, then run init again`);
     return false;
   }
