@@ -1334,6 +1334,44 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
     safeRepair(result);
     assert.deepEqual(lockState(fx), { ...before, head: mover }, 'the staged entry or the working lock changed');
   });
+
+  // The edit lands after the activation commit and before the checkout sync, so HEAD is the update's own commit.
+  const editedDuring = [
+    {
+      what: 'a working lock overwritten while the checkout is updated is left as written, exit 4',
+      edit: (fx) => writeFileSync(join(fx.target, LOCK), lockFor(T3)),
+    },
+    {
+      what: 'a staged lock entry replaced while the checkout is updated is left as staged, exit 4',
+      edit: (fx) => {
+        const git = homeGit(fx);
+        const file = join(fx.base, 'staged-lock.json');
+        writeFileSync(file, lockFor(T3));
+        const blob = git('hash-object', '-w', file);
+        git('update-index', '--cacheinfo', `100644,${blob},${LOCK}`);
+      },
+    },
+  ];
+  for (const { what, edit } of editedDuring) {
+    await t.test(what, async (st) => {
+      const fx = updatable(st);
+      const before = lockState(fx);
+      const branch = homeGit(fx)('symbolic-ref', '--short', 'HEAD');
+      let edited;
+      const editing = (line) => {
+        if (edited === undefined && line === `update: ${branch} now locks ${T2.tag}; updating the checkout`) {
+          edit(fx);
+          edited = lockState(fx);
+        }
+      };
+      const result = await homeUpdate(fx, T2.tag, exec, editing);
+      assert.ok(edited !== undefined, `the edit never ran: ${reply(result)}`);
+      assert.notEqual(edited.head, before.head, 'HEAD is not the update commit');
+      assert.equal(result.status, 4, reply(result));
+      safeRepair(result);
+      assert.deepEqual(lockState(fx), edited, 'the edit was lost or the checkout was written');
+    });
+  }
 });
 
 // new behaviour
