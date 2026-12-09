@@ -363,13 +363,15 @@ test('shared workflow files exclude the listed product-specific terms', () => {
 // The Greptile add-on is absent from a tree whose settings do not turn it on, so any other shared file that asks for
 // the review, links to an add-on file or names one of its paths would fail or mislead there. Outside the add-on's own
 // files, vendored copies and, for AGENTS.md, text outside the shared region, only these files may name Greptile: the
-// two skills, the resume skill's deliver, review-and-push and review-routes references, the pull request template, which defines the
+// two skills, the resume skill's deliver, delivery reservation, review-and-push and review-routes references, the pull request template, which defines the
 // add-on's review line fields, and the guide that define the setting and explain the add-on, and the scripts and tests
 // that implement it or read its review line fields.
 // Every path and relative link to an add-on file holds `greptile/`, which only a script may carry.
 const GREPTILE_NAMING_PATHS = [
   '.agents/skills/resume/references/deliver.md',
   '.claude/skills/resume/references/deliver.md',
+  '.agents/skills/resume/references/deliver-reserve.md',
+  '.claude/skills/resume/references/deliver-reserve.md',
   '.agents/skills/resume/references/review-and-push.md',
   '.claude/skills/resume/references/review-and-push.md',
   '.agents/skills/resume/references/review-routes.md',

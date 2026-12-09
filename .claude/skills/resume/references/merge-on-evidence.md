@@ -233,11 +233,11 @@ declaration, matching result summaries and receipt. For an approved version, ver
 against the approval and verify this bounded change before merge. Keep the same Ready attempt and authorization
 for this settlement, with no new owner question. A reservation holder publishes while holding.
 
-A Claude Code Herdr job uses the pinned arm and held watch under **Watch a Claude Code Herdr merge** in [Deliver](deliver.md#delivery). Start the pending declared check after Ready alongside the required checks. Keep the same reservation and Ready pull request if either finishes first. The combined watch ends at 25 minutes from Ready or the card's earlier deadline.
+A Claude Code Herdr job uses the pinned arm and held watch under **Watch a Claude Code Herdr merge** in [Deliver](deliver-reserve.md). Start the pending declared check after Ready alongside the required checks. Keep the same reservation and Ready pull request if either finishes first. The combined watch ends at 25 minutes from Ready or the card's earlier deadline.
 
 Verify the result on the armed head. While that head is still Ready and the reservation is held, save the settlement and publish the matching body with `gh pr edit <pr> --body-file <body>`. Limit the edits to the declaration, result summaries and receipt. After the held watch succeeds and both copies show the pass, run `node scripts/board.mjs --waits <card> --herdr --before-merge <pr>`. Submit the existing pinned merge only on exit 0 with `merges <card>` and after the existing delivery checks.
 
-A failed result holds merge and is recorded as failed. On silence at the deadline, keep the pending record, report the missing result and pause automatic delivery. A failed watch, moved head, failed publication or holding or unreadable verdict also holds merge. Follow **Release while waiting** and **Release the reservation** in [Deliver](deliver.md#delivery). Confirm the exact draft and empty merge queue with auto-merge off before releasing. Stop any active watch and await its cleanup before ending the holder. If custody cannot be settled, use the existing stopped-delivery recovery.
+A failed result holds merge and is recorded as failed. On silence at the deadline, keep the pending record, report the missing result and pause automatic delivery. A failed watch, moved head, failed publication or holding or unreadable verdict also holds merge. Follow **Release while waiting** and **Release the reservation** in [Deliver](deliver-reserve.md). Confirm the exact draft and empty merge queue with auto-merge off before releasing. Stop any active watch and await its cleanup before ending the holder. If custody cannot be settled, use the existing stopped-delivery recovery.
 
 ### Merge or return to draft
 
@@ -259,8 +259,8 @@ report the missing result and pause automatic delivery until the cause is resolv
 that fails or does not settle, a failed publication or any holding or unreadable verdict stops submission.
 Return the exact pull request to draft with `gh pr ready <pr> --undo` and confirm an empty merge queue and auto-merge
 off before releasing any reservation. A Claude Code holder stops any active watch and awaits cleanup before
-ending the holder. Follow the custody order in [Deliver](deliver.md#delivery) under **Release while waiting**
-and **Release the reservation**. If custody cannot be settled, use [stopped delivery](herdr-job.md#recover-stopped-delivery).
+ending the holder. Follow the custody order in [Deliver](deliver-reserve.md) under **Release while waiting**
+and **Release the reservation**. If custody cannot be settled, use [stopped delivery](herdr-recovery.md).
 For a required runner confirmed offline that only the owner can start, use the existing runner recovery to ask once
 after restoring draft and releasing any reservation. Any unrelated change after Ready returns through the review
 and final-rebase route. A marker hold follows the owner route and preserves a matching same-head settlement.

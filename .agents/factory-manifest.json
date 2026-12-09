@@ -254,8 +254,16 @@
       "sha256": "8418d1882ac36032ade7b0d785feab8fe284ef7cd08dacf8bb59e9dfc93cdebf"
     },
     {
+      "path": ".agents/skills/resume/references/deliver-direct.md",
+      "sha256": "ceaef158e5ea92acbb798ce57baedc1cafd2aabba9851fdaf7cb1c82f38037b4"
+    },
+    {
+      "path": ".agents/skills/resume/references/deliver-reserve.md",
+      "sha256": "762d9a6627a7b204f34b5938a3a7be77146d9bbaddf9b0a2ef8dee74865ce29c"
+    },
+    {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "eb01d0fa064ebf4fc1f3dd31120999097177b28afb8589403a435fb5adf28591"
+      "sha256": "2970728326a762c9f89744f6ebe1b1cae0cc05f2d75d9d8b50f2c2a96756eeff"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -266,12 +274,16 @@
       "sha256": "194f0b5a85a3f9d7a74988e9d816ebee1bf4a34b30395da64d1d4121880400a1"
     },
     {
+      "path": ".agents/skills/resume/references/herdr-codex-marker.md",
+      "sha256": "6e2982814ca5dc4fb26869ade99a6211ed15187f465658462c04bb5cae101e3d"
+    },
+    {
       "path": ".agents/skills/resume/references/herdr-home.md",
       "sha256": "f1ba159a37dba6eb1144177663557939c83d8554d61e7a6da6bd394902688dfe"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "48d67eb665ec382df2032f493d0699fd0a25fd6303fd9dd110c5e740385ae237"
+      "sha256": "ad7a6489f638863f6abdc41f3127c153b00b9e4766f2e9d82e1175705fd8ea99"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -284,6 +296,10 @@
     {
       "path": ".agents/skills/resume/references/herdr-rate-limit.md",
       "sha256": "cbbc0d1f77a68ec6c0f812e2ec8af743d167c220072b6d8f816f85159e130502"
+    },
+    {
+      "path": ".agents/skills/resume/references/herdr-recovery.md",
+      "sha256": "d817d375075383b0f1bfa80d926d5961415af04b7404b79d6e0860bdfbd92211"
     },
     {
       "path": ".agents/skills/resume/references/herdr-stale-claim.md",
@@ -299,7 +315,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "699e3301a868c507b44b2309f6e4fbbd4131b6f1e03c775386da7419b2ebe42c"
+      "sha256": "fb0d68ef4f4ae254329c6120b7569ba3e06eb37607dc2bb4d7032f1adcf6c4b9"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -379,7 +395,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "b55ea384afbc694a96d440fe15d05771df2c66526e0d93a1dcd299c7697ab3fe"
+      "sha256": "0390529743347e0517bca4b70b84ee747adde707c2e8a515b50780057cf7d9bf"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -890,8 +906,16 @@
       "sha256": "8418d1882ac36032ade7b0d785feab8fe284ef7cd08dacf8bb59e9dfc93cdebf"
     },
     {
+      "path": ".claude/skills/resume/references/deliver-direct.md",
+      "sha256": "ceaef158e5ea92acbb798ce57baedc1cafd2aabba9851fdaf7cb1c82f38037b4"
+    },
+    {
+      "path": ".claude/skills/resume/references/deliver-reserve.md",
+      "sha256": "762d9a6627a7b204f34b5938a3a7be77146d9bbaddf9b0a2ef8dee74865ce29c"
+    },
+    {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "eb01d0fa064ebf4fc1f3dd31120999097177b28afb8589403a435fb5adf28591"
+      "sha256": "2970728326a762c9f89744f6ebe1b1cae0cc05f2d75d9d8b50f2c2a96756eeff"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -902,12 +926,16 @@
       "sha256": "194f0b5a85a3f9d7a74988e9d816ebee1bf4a34b30395da64d1d4121880400a1"
     },
     {
+      "path": ".claude/skills/resume/references/herdr-codex-marker.md",
+      "sha256": "6e2982814ca5dc4fb26869ade99a6211ed15187f465658462c04bb5cae101e3d"
+    },
+    {
       "path": ".claude/skills/resume/references/herdr-home.md",
       "sha256": "f1ba159a37dba6eb1144177663557939c83d8554d61e7a6da6bd394902688dfe"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "48d67eb665ec382df2032f493d0699fd0a25fd6303fd9dd110c5e740385ae237"
+      "sha256": "ad7a6489f638863f6abdc41f3127c153b00b9e4766f2e9d82e1175705fd8ea99"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -920,6 +948,10 @@
     {
       "path": ".claude/skills/resume/references/herdr-rate-limit.md",
       "sha256": "cbbc0d1f77a68ec6c0f812e2ec8af743d167c220072b6d8f816f85159e130502"
+    },
+    {
+      "path": ".claude/skills/resume/references/herdr-recovery.md",
+      "sha256": "d817d375075383b0f1bfa80d926d5961415af04b7404b79d6e0860bdfbd92211"
     },
     {
       "path": ".claude/skills/resume/references/herdr-stale-claim.md",
@@ -935,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "699e3301a868c507b44b2309f6e4fbbd4131b6f1e03c775386da7419b2ebe42c"
+      "sha256": "fb0d68ef4f4ae254329c6120b7569ba3e06eb37607dc2bb4d7032f1adcf6c4b9"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1015,7 +1047,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "b55ea384afbc694a96d440fe15d05771df2c66526e0d93a1dcd299c7697ab3fe"
+      "sha256": "0390529743347e0517bca4b70b84ee747adde707c2e8a515b50780057cf7d9bf"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
