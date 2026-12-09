@@ -444,26 +444,26 @@ and 8 between lines; a column header's 12 sides, 8 above and below, 8 between it
 the row and the column's note, its notice's 12 sides and 8 above, and its list's 8 sides, 8 above and below and 8
 between cards; a card's body of 10 sides, 8 above and below and 6 between its parts and within its meta row; a card
 footer's 6 sides, 4 above and below and 4 between its rows, 6 between its controls, which wrap, and 4 inside its lines;
-a Needs you entry's 10 sides, 8 above and below, 6 between its parts and 8 between its chip and its reference; a merged
-entry's 10 sides and 8 above and below, with 6 between its title and its bottom line and between the bottom line's
-parts, which wrap; a blocked note's 8 sides and 6 above and below. Shapes: a 40 high strip, a 24 high strip pill of 12
-radius with an 8 dot and a 16 high count chip of 4 radius and 5 sides; a column of 10 radius, equal in width to the
-others and at least 214 wide, with a 2 high rule at its top in its role; an 8 radius card, Needs you entry and merged
-entry, a 3 wide rule at the left of a card and of a Needs you entry, a 20 by 20 badge of 5 radius, a blocked note of 5
-radius, a state chip's 6 dot, a 24 high Show me first switch of 12 radius holding a 26 by 16 track of 8 radius and a 10
-knob, which sits 2 from the track's top and 2 from its left while off and 12 while on, a move control of 24 high, the
-two icon-only ones 24 wide, holding a 14 icon, the Merged column's outlined controls at least 24 by 24 of 6 radius, a 4
-radius focus outline on a title and a link, and a 2 high drop mark inset 8 from each side of a card. Each column takes
-the full height of the row, and its list scrolls inside it. Sizes: 16 for the folder name; 13.5 for a card's title, a
-Needs you entry's title and a merged entry's subject; 12.5 for the Coordinator line and a blocked note; 12 for the read
-time, the strip's lead and pills, a Needs you entry's summary, a proposal's line, a move's or Show me first's success,
-refusal or not-read line and the line under an In review card's switch and a merged entry's time; 11.5 for a column's
-note and notice, a badge's digit, the "Next" label and the switch's words; 11 for a column's title, a count chip, a
-card's reference and a Needs you entry's; 14 for the "↑" of Move up; with weight 600 for the folder name, a column's
-title, a count chip, a card's title, a merged entry's subject, a badge's digit, the "Next" label, the strip's lead and
-the switch's state word, and a 1.4 line height on a blocked note. Motion: the side sheet's slide, as on the Floor, and
-the switch knob's 120 ms slide. Opacity: 60 percent on a dragged card while a column would take it, as on a disabled
-button.
+a Needs you entry's 10 sides, 8 above and below, 6 between its parts and 8 between its chip and its reference, which
+wrap; a merged entry's 10 sides and 8 above and below, with 6 between its title and its bottom line and between the
+bottom line's parts, which wrap; a blocked note's 8 sides and 6 above and below. Shapes: a 40 high strip, a 24 high
+strip pill of 12 radius with an 8 dot and a 16 high count chip of 4 radius and 5 sides; a column of 10 radius, equal in
+width to the others and at least 214 wide, with a 2 high rule at its top in its role; an 8 radius card, Needs you entry
+and merged entry, a 3 wide rule at the left of a card and of a Needs you entry, a 20 by 20 badge of 5 radius, a blocked
+note of 5 radius, a state chip's 6 dot, a 24 high Show me first switch of 12 radius holding a 26 by 16 track of 8 radius
+and a 10 knob, which sits 2 from the track's top and 2 from its left while off and 12 while on, a move control of 24
+high, the two icon-only ones 24 wide, holding a 14 icon, the Merged column's outlined controls at least 24 by 24 of 6
+radius, a 4 radius focus outline on a title and a link, and a 2 high drop mark inset 8 from each side of a card. Each
+column takes the full height of the row, and its list scrolls inside it. Sizes: 16 for the folder name; 13.5 for a
+card's title, a Needs you entry's title and a merged entry's subject; 12.5 for the Coordinator line and a blocked note;
+12 for the read time, the strip's lead and pills, a Needs you entry's summary, a proposal's line, a move's or Show me
+first's success, refusal or not-read line and the line under an In review card's switch and a merged entry's time; 11.5
+for a column's note and notice, a badge's digit, the "Next" label and the switch's words; 11 for a column's title, a
+count chip, a card's reference and a Needs you entry's; 14 for the "↑" of Move up; with weight 600 for the folder name,
+a column's title, a count chip, a card's title, a merged entry's subject, a badge's digit, the "Next" label, the strip's
+lead and the switch's state word, and a 1.4 line height on a blocked note. Motion: the side sheet's slide, as on the
+Floor, and the switch knob's 120 ms slide. Opacity: 60 percent on a dragged card while a column would take it, as on a
+disabled button.
 
 #### Component patterns
 

@@ -2566,7 +2566,7 @@ export default class Queue extends View {
       .focus((s) => s.border_color(t.foreground))
       .child(div().flex_none().w(3).bg(role))
       .child(v_flex().flex_1().min_w(0).px(10).py(8).gap(6)
-        .child(h_flex().items_center().gap(8).child(roleChip(t, role, kindLabel(item), true))
+        .child(h_flex().flex_wrap().items_center().gap(8).child(roleChip(t, role, kindLabel(item), true))
           .child(monoSpan(floorRef(item.card)).text_size(11).text_color(t.muted)))
         .child(div().text_size(13.5).font_semibold().line_height("19px").child(item.title))
         .when(Boolean(text), (el) => el.child(div().w_full().truncate().text_size(12).text_color(t.muted).child(text))));
