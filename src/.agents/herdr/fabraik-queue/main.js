@@ -67,16 +67,15 @@ const LABELS = {
 // A weekly retro is a suggested item carrying its card drafts, and is named as its own kind.
 const isRetro = (item) => item.proposals !== undefined;
 const kindLabel = (item) => (isRetro(item) ? "Weekly retro" : isDeliver(item) ? DELIVER_CHIP : LABELS[item.category]);
+// A kind chip and a Floor tile take the same role for their kind.
 const KIND_ROLES = {
-  merge: "blocked",
-  question: "blocked",
+  merge: "done",
+  question: "ansi5",
   failure: "blocked",
   menu: "blocked",
   "usage-limit": "working",
   suggested: "accent",
 };
-// A kind chip takes the Inbox's role for its kind; the Floor lights its tiles from KIND_ROLES.
-const CHIP_ROLES = { ...KIND_ROLES, merge: "ansi2", question: "ansi5" };
 // The Decisions rail's sections: the cards that hold up work, those that wait until the owner can, and the receipts.
 const HOLDING = "Holding up work";
 const WHEN_YOU_CAN = "When you can";
@@ -188,15 +187,13 @@ const STAGES = [
   { id: "suggested", label: "Suggested", role: "accent" },
   { id: "ready", label: "Ready to build", role: "ansi5" },
   { id: "building", label: "Building", role: "working" },
-  { id: "awaiting", label: "Awaiting your yes", role: "blocked" },
+  { id: "awaiting", label: "Awaiting your yes", role: "done" },
   { id: "merged", label: "Merged today", role: "done" },
 ];
 const COLUMN_STAGES = new Map([["Ready", "ready"], ["In progress", "building"], ["In review", "building"], ["Awaiting push", "awaiting"]]);
 const PROPOSED = "Proposed: ";
 // The kinds that light a Floor tile.
 const LIT_KINDS = [...TIER_1, "suggested", "failure"];
-// 1F is 12 %, a lit tile's fill.
-const TILE_ALPHA = "1F";
 const PROJECT_WIDTH = 144;
 const UNREADABLE_ENTRY = "Board unreadable: its board entry is not one this view can read";
 const ORDER_MALFORMED = "the cache's build order is malformed";
@@ -503,6 +500,10 @@ function coordinatorLine(t, line) {
   return h_flex().child(div().text_color(t.muted).child("Coordinator ")).child(div().text_color(t.foreground).child(line.word));
 }
 
+// A Coordinator's state as a pill in the state's role, or its muted words where the line has no state.
+const coordinatorPill = (t, coordinator) => (coordinator.role === undefined ? coordinatorLine(t, coordinator).text_size(12)
+  : roleChip(t, t[coordinator.role], `Coordinator ${coordinator.word}`, true).h(24).px(9).rounded(12).text_size(10.5));
+
 // A button pressed by `onClick`, or, where it is null, a button beneath the open sheet, which takes no press and no Tab.
 const pressedBy = (button, onClick) => (onClick === null ? button.tab_stop(false) : button.on_click(onClick));
 
@@ -531,7 +532,7 @@ function solidButton(t, id, label, onClick, disabled) {
 // The item's kind: its label in its role's text shade on a tint of its role, outlined in that tint; a handled item's label is
 // muted, with no tint or outline.
 function kindChip(t, item, handled) {
-  return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[CHIP_ROLES[item.category]], kindLabel(item));
+  return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[KIND_ROLES[item.category]], kindLabel(item));
 }
 
 const chipBox = () => div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5).font_semibold();
@@ -917,14 +918,15 @@ function readStart(cache) {
 // of none is no line, since that card may need the owner.
 function countLine(t, lit, unsure) {
   if (unsure) return lit > 0 ? [div().child(`At least ${lit} need you`)] : [];
-  return [lit > 0 ? div().child(`${lit} need you`) : mutedLine(t, "Nothing for you")];
+  return [lit > 0 ? div().child(`${lit} need you`) : div().text_color(t.dim).child("Nothing for you")];
 }
 
-// A tile, lit in `role` with a fill of it or plain on `raised`; its tooltip holds what its capped title can hide. Every
-// tile is a button: a card's opens the card's side sheet and a merged tile its merge's, which Esc closes.
+// A tile, lit in `role` on a faint fill of it or plain on `raised`, outlined in `muted` on `hover`; its tooltip holds what
+// its capped title can hide. Every tile is a button: a card's opens the card's side sheet and a merged tile its merge's,
+// which Esc closes.
 function floorTile(t, element, tooltip, role) {
   return element.tooltip(tooltip).flex_none().gap(4).px(9).py(7).rounded(8).border_1()
-    .border_color(role ?? t.border).bg(role ? role + TILE_ALPHA : t.raised);
+    .border_color(role ?? t.border).bg(role ? faint(t, role) : t.raised).hover((s) => s.border_color(t.muted).bg(t.hover));
 }
 
 // Three 17 px lines at most: the kit has no line clamp, so the rest is cut with no ellipsis.
@@ -949,13 +951,13 @@ function cardTile(t, repository, { card, stage, agent, program, light }, tiles) 
     .focus((s) => s.border_color(t.foreground))
     .when(Boolean(light), (el) => el.child(div().text_size(11).font_semibold().child(light.label)))
     .child(h_flex().items_center().gap(4).when(Boolean(program), (el) => el.child(agentMark(program, quiet, 13)))
-      .child(div().text_size(11).text_color(quiet).child(ref)))
+      .child(div().text_size(11).text_color(t.muted).child(ref)))
     .child(tileTitle(title))
     .when(stage === "building" && card.column === "In review", (el) => el.child(div().text_size(11).text_color(quiet).child("Merging")))
     .when(Boolean(agent) && light?.label !== AGENT_WAITING, (el) => el.child(h_flex().items_center().gap(4).text_size(11).text_color(quiet)
-      .when(state === "working", (line) => line.child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)))
+      .when(state === "working", (line) => line.text_color(ink(t, t.working)).child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)))
       .child(AGENT_LINES.get(state))))
-    .when(Boolean(blocked), (el) => el.child(div().text_size(11).text_color(quiet).border_l(2).border_color(t.idle).pl(6).child(blocked)));
+    .when(Boolean(blocked), (el) => el.child(div().text_size(11).text_color(t.muted).border_l(2).border_color(t.blocked).pl(6).child(blocked)));
 }
 
 // Why a board's merge list cannot be drawn, or null where it can.
@@ -974,9 +976,11 @@ function mergedToday(t, repository, merged, readToday, tiles) {
     const time = clock(merge.at);
     const tooltip = `${time} ${merge.subject}`;
     const opener = tiles.opener(`${FLOOR_ID}${repository}@${merge.sha}`, { repository, sha: merge.sha, at: merge.at });
-    return floorTile(t, opener.flex().flex_col(), tooltip, null).accessibility_label(tooltip)
+    const unseen = isUnseen(repository, merge.sha);
+    return floorTile(t, opener.flex().flex_col(), tooltip, null).accessibility_label(tooltip).relative().overflow_hidden()
       .focus((s) => s.border_color(t.foreground))
-      .child(mergeRow(t, isUnseen(repository, merge.sha), div().text_size(11).text_color(t.muted).child(time)))
+      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.done))
+      .child(mergeRow(t, unseen, div().text_size(11).text_color(unseen ? t.muted : t.dim).child(time)))
       .child(tileTitle(merge.subject));
   });
 }
@@ -995,7 +999,7 @@ function floorRow(t, board, index, readToday, { ties, programs, tiles }) {
   const coordinator = coordinatorStatus(board);
   const project = (lines) => cell(1).flex_none().w(PROJECT_WIDTH).min_w(0).flex().flex_col().gap(6).px(6).py(10).text_size(12)
     .child(div().min_w(0).truncate().text_size(14).font_semibold().tooltip(name).child(name))
-    .when(Boolean(coordinator.unread || coordinator.blocked), (el) => el.child(coordinatorLine(t, coordinator)))
+    .when(Boolean(coordinator.unread || coordinator.blocked), (el) => el.child(coordinatorPill(t, coordinator)))
     .children(lines)
     .child(h_flex().child(controlButton(t, `${FLOOR_ID}open-${index}`, "Open board", tiles.openBoard(board.repository), tiles.inert)
       .accessibility_label(`Open the ${name} board`)));
@@ -1020,9 +1024,11 @@ function floorRow(t, board, index, readToday, { ties, programs, tiles }) {
       ...staged.filter(({ card, stage }) => stage === null && card.column !== null && card.column !== "Backlog")
         .map(({ card }) => problemLine(t, `Card ${floorRef(card.card)} is in ${card.column}, which has no stage here`)),
     ]))
-    .children(STAGES.map(({ id }, position) => stageCell(position + 2).children(id === "merged"
-      ? mergedToday(t, board.repository, board.merged, readToday, tiles)
-      : staged.filter(({ stage }) => stage === id).map((entry) => cardTile(t, board.repository, entry, tiles)))));
+    .children(STAGES.map(({ id }, position) => {
+      const drawn = id === "merged" ? mergedToday(t, board.repository, board.merged, readToday, tiles)
+        : staged.filter(({ stage }) => stage === id).map((entry) => cardTile(t, board.repository, entry, tiles));
+      return stageCell(position + 2).when(drawn.length === 0, (el) => el.bg(t.canvas)).children(drawn);
+    }));
 }
 
 // The grid: it fits the pane's width, since the kit has no sticky column, and only its body scrolls, under a fixed
@@ -2216,7 +2222,7 @@ export default class Queue extends View {
   fullCard(item, t) {
     try {
       return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
-        .child(div().flex_none().w(3).bg(t[CHIP_ROLES[item.category]]))
+        .child(div().flex_none().w(3).bg(t[KIND_ROLES[item.category]]))
         .child(v_flex().flex_1().min_w(0)
           .child(v_flex().px(16).pt(14).gap(8)
             .child(cardHeading(t, item))
@@ -2491,7 +2497,7 @@ export default class Queue extends View {
         .child(waitedLine(item).flex_none().text_size(11).text_color(secondary)))
       .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
       .child(div().w_full().font_family(monoFace()).text_size(11).text_color(secondary).child(`${ref}, ${agent}`))
-      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t[CHIP_ROLES[item.category]]));
+      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t[KIND_ROLES[item.category]]));
   }
 
   // The agents the Floor reads for its projects: the tied terminals (ties is null where the terminal list was not read,
@@ -2569,9 +2575,7 @@ export default class Queue extends View {
   boardHeader(t, cache) {
     const { board } = cache === null ? {} : this.shownBoard(cache);
     const coordinator = board === undefined ? null : coordinatorStatus(board);
-    const state = coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinator.role === undefined
-      ? coordinatorLine(t, coordinator).text_size(12)
-      : roleChip(t, t[coordinator.role], `Coordinator ${coordinator.word}`, true).h(24).px(9).rounded(12).text_size(10.5)];
+    const state = coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinatorPill(t, coordinator)];
     return h_flex().min_w(0).items_center().gap(10)
       .when(typeof this.repository === "string", (el) => el.child(div().min_w(0).truncate().text_size(14).font_semibold()
         .child(folderName(this.repository))))
@@ -2649,7 +2653,7 @@ export default class Queue extends View {
       .children(others.slice(0, STRIP_CHIPS).map((item) => this.sheetOpener(`${BOARD_ID}strip-${item.key}`, { repository: item.repository, card: item.card })
         .tooltip(`${kindLabel(item)}, ${cardRef(item)}, ${item.title}`).flex_none().h(24).px(9).gap(6).flex().items_center().rounded(12)
         .bg(t.raised).border_1().border_color(t.border).focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover)).text_size(12)
-        .child(div().flex_none().size(8).rounded(4).bg(t[CHIP_ROLES[item.category]]))
+        .child(div().flex_none().size(8).rounded(4).bg(t[KIND_ROLES[item.category]]))
         .child(div().text_color(t.muted).child(`${folderName(item.repository)}:`))
         .child(SHORT_KINDS[item.category])
         .child(monoSpan(floorRef(item.card)))))
@@ -2662,7 +2666,7 @@ export default class Queue extends View {
     const mark = this.marks.get(versioned(item));
     if (mark) return this.receipt(item, mark, t);
     const text = summary(item);
-    const role = t[CHIP_ROLES[item.category]];
+    const role = t[KIND_ROLES[item.category]];
     return this.sheetOpener(`${BOARD_ID}needs-${item.key}`, { repository: item.repository, card: item.card })
       .accessibility_label(`${kindLabel(item)}, card ${item.card}, ${item.title}`)
       .w_full().flex().items_stretch().overflow_hidden().rounded(8).bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.popover))

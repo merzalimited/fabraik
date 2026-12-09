@@ -4005,7 +4005,7 @@ test('the Decisions digest sits on surface with dim times and a 2 wide done rule
 });
 
 // new behaviour
-test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile keeps its own", async () => {
+test("a Decisions chip and a Floor tile take the Inbox's role for their kind", async () => {
   const host = await decisionsScene(panelCache(railItems()));
   const tree = host.render();
   const roles = {
@@ -4025,15 +4025,15 @@ test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile kee
     }
   }
 
-  // The Floor lights its tiles from its own table, so a merge and a question there are still blocked.
+  // The Floor lights its tiles from the same table, so a merge there is done and a question ansi5, each on its faint fill.
   const floor = await floorScene({ ...panelCache([]), boards: [floorBoard('a', { cards: [
     floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }),
     floorCard(3, 'Asks', 'In progress', { waitsOn: 'question' }),
   ] })] });
-  for (const card of [5, 3]) {
+  for (const [card, role] of [[5, 'ansi2'], [3, 'ansi5']]) {
     const tile = floorTiles(floor.render()).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
     assert.ok(tile, `the Floor draws the tile of card ${card}`);
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], ['blocked', 'blocked1F'], `the Floor tile of card ${card} is lit in blocked`);
+    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], [role, `${role}14`], `the Floor tile of card ${card} is lit in ${role}`);
   }
 });
 
@@ -4548,10 +4548,10 @@ test('the Floor places every card of every project in the cell of its stage', as
   }
   const [projectA] = floorRows(tree)[0];
   assert.ok([...walk(projectA)].some(([node]) => tooltipOf(node) === 'a'), "the project's name carries its full name as a tooltip");
-  const lit = { '/repos/a#1': 'accent', '/repos/a#3': 'working', '/repos/a#9': 'blocked', '/repos/a#5': 'blocked' };
+  const lit = { '/repos/a#1': 'accent', '/repos/a#3': 'working', '/repos/a#9': 'ansi5', '/repos/a#5': 'ansi2' };
   for (const tile of tiles) {
     const role = lit[tile.elementId.slice(FLOOR_ID.length)];
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], role ? [role, `${role}1F`] : ['border', 'raised'],
+    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], role ? [role, `${role}14`] : ['border', 'raised'],
       `${tile.elementId} is ${role ? `lit in ${role}` : 'plain'}`);
   }
 
@@ -5281,7 +5281,7 @@ const CODEX_MARK = { kind: 'image', path: 'icons/codex.svg', label: 'Codex' };
 const CLAUDE_ICON = { ...CLAUDE_MARK, label: undefined };
 const CODEX_ICON = { ...CODEX_MARK, label: undefined };
 const PLAIN = ['border', 'raised'];
-const litIn = (role) => [role, `${role}1F`];
+const litIn = (role) => [role, `${role}14`];
 const worktreeIn = (project, card) => `/repos/${project}/.claude/worktrees/job-${card}`;
 // A terminal as Herdr's terminals() gives it: `cwd` is the folder it was launched in, `live` its running program's folder,
 // and a null `state` is no report.
@@ -5523,7 +5523,7 @@ test('each Floor card shows the agent Herdr shows on it and whether it works now
   const shows = (lines, marks, spins, lit) => ({ strings: lines, marks, spins, lit });
   for (const [id, expected, why] of [
     ['/repos/p#20', shows(['#20', 'Card 20', 'Building now'], [CLAUDE_MARK], [900], PLAIN), "its live folder under the worktree ties t1 before its launch folder in #21's, and Herdr beats the claim"],
-    ['/repos/p#21', shows(['Merge awaiting your yes', '#21', 'Card 21', 'Agent idle'], [CODEX_MARK], [], litIn('blocked')), 'its launch folder ties t2 where its live folder does not'],
+    ['/repos/p#21', shows(['Merge awaiting your yes', '#21', 'Card 21', 'Agent idle'], [CODEX_MARK], [], litIn('ansi2')), 'its launch folder ties t2 where its live folder does not'],
     ['/repos/p#22', shows(['Agent waiting on you', '#22', 'Card 22'], [CLAUDE_MARK], [], litIn('blocked')), 'its live folder in the worktree ties t3'],
     ['/repos/p#23', shows(['#23', 'Card 23', 'Building now'], [CLAUDE_MARK], [900], PLAIN), 'working outranks done and error'],
     ['/repos/p#24', shows(['#24', 'Card 24'], [CODEX_MARK], [], PLAIN), "no terminal is in its worktree, so its claim names Codex"],
@@ -5606,7 +5606,7 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
   const view = (lines, spins, lit, marks) => ({ strings: lines, marks, spins, lit });
   const read = [
     view(['Agent waiting on you', '#40', 'Waits alone'], [], litIn('blocked'), [CLAUDE_MARK]),
-    view(['Blocking question', '#41', 'Asks too', 'Agent waiting on you'], [], litIn('blocked'), [CLAUDE_MARK]),
+    view(['Blocking question', '#41', 'Asks too', 'Agent waiting on you'], [], litIn('ansi5'), [CLAUDE_MARK]),
     view(['#42', 'Builds', 'Building now'], [900], PLAIN, [CLAUDE_MARK]),
     view(['Stopped at a usage limit', '#43', 'Paused', 'Agent waiting on you'], [], litIn('working'), [CLAUDE_MARK]),
   ];
@@ -5619,7 +5619,7 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
   const unread = (await agentScene([floorBoard('r', { cards })], new Error('herdr is starting'))).render();
   assert.deepEqual(tilesOf(unread), [
     view(['#40', 'Waits alone'], [], PLAIN, []),
-    view(['Blocking question', '#41', 'Asks too'], [], litIn('blocked'), []),
+    view(['Blocking question', '#41', 'Asks too'], [], litIn('ansi5'), []),
     view(['#42', 'Builds'], [], PLAIN, []),
     view(['Stopped at a usage limit', '#43', 'Paused'], [], litIn('working'), []),
   ], 'with no terminal list each card shows only its own kind, and no claim names an agent');
@@ -5649,10 +5649,10 @@ test('the Floor lights and counts a waiting merge whose answer was relayed', asy
     [],
   ]], 'both merges stay in Awaiting your yes and both are counted');
   assert.deepEqual(tileView(tree, '/repos/r#60'), {
-    strings: ['Merge awaiting your yes', '#60', 'Relayed merge', 'Building now'], marks: [CLAUDE_MARK], spins: [900], lit: litIn('blocked'),
+    strings: ['Merge awaiting your yes', '#60', 'Relayed merge', 'Building now'], marks: [CLAUDE_MARK], spins: [900], lit: litIn('ansi2'),
   }, 'the relayed merge is lit as a merge and keeps its agent line');
   assert.deepEqual(tileView(tree, '/repos/r#61'), {
-    strings: ['Merge awaiting your yes', '#61', 'Waiting merge'], marks: [], spins: [], lit: litIn('blocked'),
+    strings: ['Merge awaiting your yes', '#61', 'Waiting merge'], marks: [], spins: [], lit: litIn('ansi2'),
   }, 'the other merge is lit as before');
 });
 
@@ -5920,19 +5920,19 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   }
 });
 
-test('a coordinator line draws its label muted and its state word in the foreground, on the Floor row and the Decisions dock row, which draws a Coordinator not waiting on you wholly muted, and the Board header draws it as one pill', async () => {
+test('a coordinator line draws its label muted and its state word in the foreground on the Decisions dock row, which draws a Coordinator not waiting on you wholly muted, and the Board header and the Floor row draw it as one pill', async () => {
   const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
   // A blocked Coordinator, since the Floor row draws a coordinator line only when it waits on the owner.
   const scene = (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'blocked')], machineList: [{ name: null, layout: 'ready' }] });
   const board = scene(await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [])] })).render();
   const floor = scene(await floorScene({ ...panelCache([]), boards: [floorBoard('a')] })).render();
   const decisions = scene(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] })).render();
-  for (const [why, tree] of [['the Floor row', floorRows(floor)[0][0]], ['the Decisions dock row', decisions]]) {
-    assert.equal(colourOf(tree, 'Coordinator '), 'muted', `${why}: the label is muted`);
-    assert.equal(colourOf(tree, 'waiting on you'), 'foreground', `${why}: the state word is in the foreground`);
+  assert.equal(colourOf(decisions, 'Coordinator '), 'muted', 'the Decisions dock row: the label is muted');
+  assert.equal(colourOf(decisions, 'waiting on you'), 'foreground', 'the Decisions dock row: the state word is in the foreground');
+  // The Board header's and the Floor row's pill read in their role's text shade, which is the foreground on Herdr's own colours.
+  for (const [why, tree] of [['the Board header', board], ['the Floor row', floorRows(floor)[0][0]]]) {
+    assert.equal(colourOf(tree, 'Coordinator waiting on you'), 'foreground', `${why}: the pill reads label and state as one`);
   }
-  // The Board header's pill reads in its role's text shade, which is the foreground on Herdr's own colours.
-  assert.equal(colourOf(board, 'Coordinator waiting on you'), 'foreground', 'the Board header: the pill reads label and state as one');
   // The Decisions dock row draws a Coordinator that is not waiting on the owner wholly muted.
   const working = Object.assign(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] }),
     { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'working')], machineList: [{ name: null, layout: 'ready' }] }).render();
