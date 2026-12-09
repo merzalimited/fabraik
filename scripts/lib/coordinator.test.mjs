@@ -10984,8 +10984,8 @@ test('coordinator home: an enrolled start refuses an origin that is not the enro
       refusal: () => 'Card 5 not started: admission origin must not contain credentials' },
     { label: 'a GitHub repository of another name', nameWithOwner: `${ENROLLED_OWNER}/other`, lookups: 1,
       refusal: (root) => `Card 5 not started: the origin of ${root} is ${repository} on GitHub as ${ENROLLED_OWNER}/other, not the enrolled ${repository}.` },
-    { label: 'an origin naming another repository that GitHub redirects to the enrolled one', origin: `https://github.com/${ENROLLED_OWNER}/renamed.git`, lookups: 1,
-      refusal: (root) => `Card 5 not started: the origin of ${root} is ${ENROLLED_OWNER}/renamed on GitHub as ${repository}, not the enrolled ${repository}.` },
+    { label: 'an origin naming another repository that GitHub redirects to the enrolled one', origin: `https://github.com/${ENROLLED_OWNER}/renamed.git`, lookups: 0,
+      refusal: (root) => `Card 5 not started: the origin of ${root} is ${ENROLLED_OWNER}/renamed, not the enrolled ${repository}.` },
     { label: 'a workflow version without the marker', marker: null,
       refusal: (root) => `Card 5 not started: its workflow version ${pinGit(root, 'rev-parse', 'refs/heads/main')} predates project-bound publication.` },
   ]) {
@@ -12202,9 +12202,9 @@ test('ANTI-REGRESSION: unfinished reports a closed draft-only card as unknown wi
   assert.deepEqual(classified, []);
 });
 
-// The bound hook finds a job's registered checkout through a real Git run exactly as its `gitAt` builds it: the inventory
-// holds a prunable sibling whose folder is gone, and Git prints its own spelling of the paths (forward slashes on native
-// Windows) while the root and the expected worktree are native paths.
+// The bound hook finds a job's registered checkout through a real Git run: the inventory holds a prunable sibling whose
+// folder is gone, and Git prints its own spelling of the paths (forward slashes on native Windows) while the root and the
+// expected worktree are native paths. This checks the registered-checkout lookup against a real Git worktree inventory.
 test('a bound job\'s registered checkout is found in Git\'s own path spelling beside a prunable sibling worktree', (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-registered-')));
   t.after(() => {
