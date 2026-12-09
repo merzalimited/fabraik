@@ -17,7 +17,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -1268,6 +1268,19 @@ test('ANTI-REGRESSION: home update activates a verified release with a one-file 
     assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T2).trim());
   });
 
+  // new behaviour
+  await t.test('an unchanged lock activates where Git does not refresh the index for a comparison', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const git = homeGit(fx);
+    git('config', 'diff.autoRefreshIndex', 'false');
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(join(fx.target, LOCK), later, later);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T2).trim());
+  });
+
   await t.test("the written lock takes the account's file-creation mask", { skip: process.platform === 'win32' && 'Windows has no POSIX file-creation mask' }, async (st) => {
     const exec = serve(st);
     const fx = updatable(st);
@@ -1407,6 +1420,7 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
     assert.ok(result.text.includes(LEFTOVER), reply(result));
   };
   const headOnT2 = (fx) => commitLockAside(fx, lockFor(T2));
+  let index;
   const states = [
     { what: 'HEAD on T2 with the index and the working lock on T1', tag: T2.tag, make: headOnT2 },
     { what: 'a T3 update from HEAD on T2 with the index and the working lock on T1 leaves the ref unchanged', tag: T3.tag, make: headOnT2 },
@@ -1451,6 +1465,44 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
       make: (fx) => {
         homeGit(fx)('config', 'core.autocrlf', 'false');
         writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n', '\r\n'));
+      },
+    },
+    {
+      what: 'an assume-unchanged executable-bit change is kept', tag: T2.tag, skip: process.platform === 'win32' && 'Git on Windows does not observe a file mode in the checkout',
+      make: (fx) => {
+        const git = homeGit(fx);
+        git('config', 'core.fileMode', 'true');
+        git('update-index', '--assume-unchanged', LOCK);
+        chmodSync(join(fx.target, LOCK), 0o755);
+      },
+      kept: (fx) => assert.equal(statSync(join(fx.target, LOCK)).mode & 0o100, 0o100, 'the working lock lost its executable bit'),
+    },
+    {
+      what: 'an assume-unchanged CR LF rewrite where Git converts no line endings is kept', tag: T2.tag,
+      make: (fx) => {
+        const git = homeGit(fx);
+        git('config', 'core.autocrlf', 'false');
+        git('update-index', '--assume-unchanged', LOCK);
+        writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n', '\r\n'));
+      },
+    },
+    {
+      what: 'a lock with a clean filter is refused without running it', tag: T2.tag,
+      make: (fx) => {
+        const marker = join(fx.base, 'clean-filter-ran');
+        const filter = join(fx.base, 'clean-filter.mjs');
+        writeFileSync(filter, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, '');\nprocess.stdin.pipe(process.stdout);\n`);
+        const quote = (path) => `"${path.replaceAll('\\', '/')}"`;
+        homeGit(fx)('config', 'filter.probe.clean', `${quote(process.execPath)} ${quote(filter)}`);
+        appendFileSync(join(fx.target, '.git', 'info', 'attributes'), `${LOCK} filter=probe\n`);
+        // The working lock keeps its bytes but no longer matches the index's recorded stat data.
+        const later = new Date(Date.now() + 60_000);
+        utimesSync(join(fx.target, LOCK), later, later);
+        index = readFileSync(join(fx.target, '.git', 'index'));
+      },
+      kept: (fx) => {
+        assert.equal(existsSync(join(fx.base, 'clean-filter-ran')), false, 'the clean filter ran');
+        assert.deepEqual(readFileSync(join(fx.target, '.git', 'index')), index, 'the index changed');
       },
     },
   ];
