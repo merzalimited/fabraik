@@ -25,7 +25,8 @@
 // whose cards open the same side sheet and, on a GitHub board, carry the moves Move to Ready, Back to Backlog and Move
 // up, which run `queue.mjs move` with the card's key, the move and the version drawn, as dragging the card between Backlog and Ready to build or to a place within it does, adding the place, and on a Ready to build or In progress
 // card, and in that card's Board sheet, a Show me first switch, which runs `queue.mjs show-first` with the card's key and
-// the state pressed. The inbox's Decisions and Floor controls, the Board strip's last control and the Floor's Open board
+// the state pressed; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
+// `queue.mjs act` drop or keep with the item's key and the version drawn. The inbox's Decisions and Floor controls, the Board strip's last control and the Floor's Open board
 // control on a project open their view over the window in Herdr's one window overlay keyed `fabraik-queue-view`, which a
 // later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Decisions runtime controls
 // leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's header shows when it read,
@@ -349,6 +350,18 @@ const sentReceipt = (item) => (isHeldMenu(item) ? "Answer queued" : `Sent; waiti
 const menuRecipient = (item) => (isCoordinatorMenu(item) ? `${folderName(item.repository)} Coordinator` : `card ${item.card}`);
 const cardRef = (item) => (item.category === "menu" ? menuRecipient(item) : `${folderName(item.repository)} card ${item.card}`);
 const firstLine = (text) => text.split("\n").map(oneLine).find(Boolean) ?? "";
+// A suggested card's scope as a Needs you entry shows it: up to its first three non-blank lines, each on one line, and
+// whether a further one follows; no lines where the scope is absent, not text or only blank.
+function scopeExcerpt(scope) {
+  const lines = typeof scope === "string" ? scope.split("\n").map(oneLine).filter(Boolean) : [];
+  return { lines: lines.slice(0, 3), more: lines.length > 3 };
+}
+// What a suggested card offers: Reject always, and Accept only beside an excerpt of its scope, so the card accepted is the
+// one shown.
+function suggestedChoices(item) {
+  const excerpt = scopeExcerpt(item.scope);
+  return { excerpt, accept: excerpt.lines.length > 0 };
+}
 // The key a mark and a draft are kept by: the item as drawn, at the version the owner saw.
 const versioned = (item) => `${item.key}@${item.version ?? item.askId}`;
 const sameKeys = (a, b) => a.size === b.size && [...a].every((key) => b.has(key));
@@ -521,10 +534,13 @@ function ghostButton(t, id, label, onClick, disabled = false) {
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).child(label);
 }
 
+// The main answer's solid face: filled and outlined in `solid`, in `accent` on focus.
+const solidFace = (t, button) => button.px(12).flex().items_center().justify_center().rounded(6).bg(t.solid).border_1()
+  .border_color(t.solid).text_color(t.solid_foreground).font_medium()
+  .focus((s) => s.bg(t.accent).border_color(t.accent).text_color(t.accent_foreground));
+
 function solidButton(t, id, label, onClick, disabled) {
-  return pressedBy(Button.new(id).min_h(28).px(12).flex().items_center().justify_center().rounded(6).bg(t.solid).border_1()
-    .border_color(t.solid).text_color(t.solid_foreground).text_size(13).font_medium()
-    .focus((s) => s.bg(t.accent).border_color(t.accent).text_color(t.accent_foreground)).disabled(disabled), onClick)
+  return pressedBy(solidFace(t, Button.new(id).min_h(28)).text_size(13).disabled(disabled), onClick)
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer()).when(disabled, (el) => el.opacity(0.6)).child(label);
 }
 
@@ -1985,7 +2001,8 @@ export default class Queue extends View {
   }
 
   // Whether the Decisions view's own controls lie beneath the open sheet, which holds none of them, so that each takes no
-  // press and no Tab. The Floor and the Board draw their items' controls inside the sheet, and the inbox opens none.
+  // press and no Tab. The Floor and the Board draw their items' controls inside the sheet, and the inbox opens none; a Board
+  // Needs you entry's own Accept and Reject are made inert by `needsFooter`.
   beneathSheet() {
     return this.sheetOpen && this.view === "decisions";
   }
@@ -2201,9 +2218,10 @@ export default class Queue extends View {
       };
     }
     if (item.category === "suggested") {
+      const { accept } = suggestedChoices(item);
       return {
-        lines: item.scope ? [] : [mutedLine(t, NO_SCOPE_LINE)],
-        buttons: [...(item.scope ? [written("keep", "Accept card", act("keep"), RECEIPTS.keep, true)] : []), written("drop", "Reject", act("drop"), RECEIPTS.drop)],
+        lines: accept ? [] : [mutedLine(t, NO_SCOPE_LINE)],
+        buttons: [...(accept ? [written("keep", "Accept card", act("keep"), RECEIPTS.keep, true)] : []), written("drop", "Reject", act("drop"), RECEIPTS.drop)],
       };
     }
     if (item.category === "failure") {
@@ -2668,23 +2686,64 @@ export default class Queue extends View {
       .when(more > 0, (el) => el.child(div().flex_1()).child(ghostButton(t, `${BOARD_ID}more`, `${more} more`, () => openView("decisions")).flex_none()))];
   }
 
-  // An item of this project waiting on the owner, as a Needs you entry that opens its card's sheet, under a 3 wide rule
-  // and a dotted kind chip in its kind's role; its receipt once handled.
+  // An item of this project waiting on the owner, as a Needs you entry under a 3 wide rule in its kind's role: its
+  // monospace card number and dotted kind chip, its title, which opens its card's sheet, and its summary; a suggestion's
+  // scope excerpt; the line naming a refused action; and its footer, where its kind has one. Its receipt once handled.
   needsEntry(t, item) {
     const mark = this.marks.get(versioned(item));
     if (mark) return this.receipt(item, mark, t);
     const text = summary(item);
     const role = t[KIND_ROLES[item.category]];
-    return this.sheetOpener(`${BOARD_ID}needs-${item.key}`, { repository: item.repository, card: item.card })
-      .accessibility_label(`${kindLabel(item)}, card ${item.card}, ${item.title}`)
-      .w_full().flex().items_stretch().overflow_hidden().rounded(8).bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.popover))
-      .focus((s) => s.border_color(t.foreground))
+    const opener = { repository: item.repository, card: item.card };
+    const refused = this.failures.get(item.key);
+    const choices = item.category === "suggested" ? suggestedChoices(item) : null;
+    const footer = this.needsFooter(t, item, opener, choices);
+    return h_flex().id(`${BOARD_ID}needs-entry-${item.key}`).w_full().items_stretch().overflow_hidden().rounded(6).bg(t.raised)
+      .border_1().border_color(t.border).border_l(0)
       .child(div().flex_none().w(3).bg(role))
-      .child(v_flex().flex_1().min_w(0).px(10).py(8).gap(6)
-        .child(h_flex().flex_wrap().items_center().gap(8).child(roleChip(t, role, kindLabel(item), true))
-          .child(monoSpan(floorRef(item.card)).text_size(11).text_color(t.muted)))
-        .child(div().text_size(13.5).font_semibold().line_height("19px").child(item.title))
-        .when(Boolean(text), (el) => el.child(div().w_full().truncate().text_size(12).text_color(t.muted).child(text))));
+      .child(v_flex().flex_1().min_w(0)
+        .child(v_flex().pt(7).px(9).pb(8).gap(5)
+          .child(h_flex().flex_wrap().items_center().gap(6).child(monoSpan(floorRef(item.card)).text_size(11).text_color(t.dim))
+            .child(roleChip(t, role, kindLabel(item), true)))
+          .child(this.sheetOpener(`${BOARD_ID}needs-${item.key}`, opener).accessibility_label(`${kindLabel(item)}, card ${item.card}, ${item.title}`)
+            .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
+            .focus((s) => s.border_color(t.foreground))
+            .child(div().text_size(13.5).font_semibold().line_height("19px").child(item.title)))
+          .when(Boolean(text), (el) => el.child(div().w_full().truncate().text_size(11.5).text_color(t.muted).child(text)))
+          .children(choices === null ? [] : this.scopeLines(t, item, opener, choices.excerpt))
+          .when(Boolean(refused), (el) => el.child(problemLine(t, refused).text_size(12))))
+        .when(footer !== null, (el) => el.child(footer)));
+  }
+
+  // A suggestion's scope excerpt in 11.5 `muted`, each line held to one clipped line and the third ending in "…" where more
+  // follows, then the accent Full scope link to its card's sheet; with no excerpt, the line saying why there is no Accept.
+  scopeLines(t, item, opener, { lines, more }) {
+    if (lines.length === 0) return [mutedLine(t, NO_SCOPE_LINE).text_size(11.5)];
+    return [
+      ...lines.map((line, at) => div().w_full().min_w(0).whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(11.5)
+        .text_color(t.muted).child(more && at === lines.length - 1 ? `${line} …` : line)),
+      h_flex().child(this.sheetOpener(`${BOARD_ID}scope-${item.key}`, opener).rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
+        .focus((s) => s.border_color(t.foreground)).text_size(11.5).text_color(t.accent).child("Full scope")),
+    ];
+  }
+
+  // A Needs you entry's footer row on `popover`: a merge's solid Review merge, which opens its card's sheet, or a
+  // suggestion's outlined Accept, drawn only beside its excerpt, and ghost Reject, each running its written action with its
+  // receipt; none for any other kind. `choices` is a suggestion's, from the read its excerpt shows. Every control is inert
+  // while the sheet is open.
+  needsFooter(t, item, opener, choices) {
+    const choice = (action, label, receipt, build) => this.response(t, item, `board-${action}`, label,
+      this.sheetOpen ? null : (_event, cx) => this.press(item, label, ["act", item.key, action, item.version], receipt, cx), false, false, build)
+      .text_size(11.5).accessibility_label(`${label} card ${item.card}`);
+    const controls = item.category === "merge"
+      ? [solidFace(t, this.sheetOpener(`${BOARD_ID}review-${item.key}`, opener)).min_h(24).text_size(11.5).child("Review merge")]
+      : choices !== null
+        ? [...(choices.accept ? [choice("keep", "Accept", RECEIPTS.keep, controlButton)] : []),
+          choice("drop", "Reject", RECEIPTS.drop, ghostButton)]
+        : [];
+    if (controls.length === 0) return null;
+    return h_flex().flex_wrap().items_center().gap(2).min_h(30).py(3).px(6).bg(t.popover).border_t(1).border_color(t.border)
+      .children(controls);
   }
 
   // A merge of this project's last day, as a Merged entry: its title, which opens its merge's sheet, and under it the line

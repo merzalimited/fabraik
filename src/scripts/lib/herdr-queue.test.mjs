@@ -6540,18 +6540,18 @@ test("the Board Needs you column lists this project's waiting items and their re
   assert.ok(strings(boardColumnOf(empty.render(), 'needs')).includes('Nothing waiting on you'), 'a project with nothing waiting says so');
 });
 
-// new behaviour: a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role, and its card number in
-// monospace; its name, title and summary stay as they were.
-test("a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role and its card number in monospace", async () => {
+// new behaviour: a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role, led by its card number in
+// monospace `dim`, as the mockup's Needs you cards lead with "#n"; its title, which opens its sheet, keeps the entry's name.
+test("a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role, led by its card number in monospace", async () => {
   const items = [queueItem('merge', 5), queueItem('failure', 7)];
   const boards = [boardOf('a', [boardCard(7, 'Broke', 'In progress', 1, { waitsOn: 'failure' }), boardCard(5, 'Ship it', 'Awaiting push', 2, { waitsOn: 'merge' })])];
   const host = await boardScene('/repos/a', { ...panelCache(items), boards });
   host.settingsValue = { font_family: 'Fira Code' };
   const tree = host.render();
   for (const [card, kind, role, text] of [[5, 'Merge awaiting your yes', 'ansi2', 'Ship it.'], [7, 'Run failed', 'blocked', 'stopped']]) {
-    const entry = nodeWithId(tree, `${BOARD_ID}needs-${keyOf(card)}`);
+    const entry = nodeWithId(tree, `${BOARD_ID}needs-entry-${keyOf(card)}`);
     assert.ok(entry, `the entry for card ${card} is drawn`);
-    assert.ok(called(entry, 'h_flex').length > 0 || (called(entry, 'flex').length > 0 && called(entry, 'flex_col').length === 0),
+    assert.ok(entry.kind === 'h_flex' || (called(entry, 'flex').length > 0 && called(entry, 'flex_col').length === 0),
       `card ${card}: the entry lays out in a row`);
     const first = entry.kids[0];
     assert.ok(typeof first !== 'string' && lastCall(first, 'w') === 3, `card ${card}: the entry's first kid is a 3 wide rule`);
@@ -6560,24 +6560,32 @@ test("a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind
     const ref = `#${card}`;
     assert.equal(pathTo(entry, ref).flatMap((found) => called(found, 'font_family')).at(-1)?.[0], 'Fira Code', `card ${card}: ${ref} is monospace`);
     assert.equal(sizeOf(entry, ref), 11, `card ${card}: ${ref} is 11`);
-    assert.equal(colourOf(entry, ref), 'muted', `card ${card}: ${ref} is muted`);
     assert.ok(!strings(entry).includes(`card ${card}`), `card ${card}: ${ref} replaces card ${card}`);
-    assert.equal(labelOf(entry), `${kind}, card ${card}, a${card}`, `card ${card}: the entry keeps its name`);
+    const shown = strings(entry);
+    assert.ok(shown.indexOf(ref) < shown.indexOf(kind), `card ${card}: ${ref} comes before the kind chip: ${shown.join(' | ')}`);
+    assert.equal(labelOf(nodeWithId(tree, `${BOARD_ID}needs-${keyOf(card)}`)), `${kind}, card ${card}, a${card}`, `card ${card}: the title keeps the entry's name`);
     for (const line of [`a${card}`, text]) assert.ok(strings(entry).includes(line), `card ${card}: the entry shows ${line}`);
+  }
+  // The mockup draws "#n" in `dim`, which Herdr's own colours draw as `muted`; the graphite scene tells the two apart.
+  Object.assign(host, GRAPHITE_SCENE);
+  const graphite = host.render();
+  for (const card of [5, 7]) {
+    assert.equal(colourOf(nodeWithId(graphite, `${BOARD_ID}needs-entry-${keyOf(card)}`), `#${card}`), MOCKUP.graphite.dim, `card ${card}: #${card} is dim`);
   }
 });
 
-// new behaviour: an entry in a column narrowed to its minimum keeps its card number whole by wrapping it under the kind chip.
-test('a Needs you entry lets its card number wrap below its kind chip, so a narrow column never clips it', async () => {
+// new behaviour: an entry in a column narrowed to its minimum keeps its card number and kind chip whole by wrapping the
+// chip under the number.
+test('a Needs you entry lets its kind chip wrap below its card number, so a narrow column never clips either', async () => {
   const boards = [boardOf('a', [boardCard(5, 'Ship it', 'Awaiting push', 2, { waitsOn: 'merge' })])];
   const host = await boardScene('/repos/a', { ...panelCache([queueItem('merge', 5)]), boards });
-  const entry = nodeWithId(host.render(), `${BOARD_ID}needs-${keyOf(5)}`);
+  const entry = nodeWithId(host.render(), `${BOARD_ID}needs-entry-${keyOf(5)}`);
   assert.ok(entry, 'the entry for card 5 is drawn');
   const chipPath = pathTo(entry, 'Merge awaiting your yes');
   const refPath = pathTo(entry, '#5');
   const row = chipPath.filter((node, at) => refPath[at] === node).at(-1);
-  assert.notEqual(row, entry, 'the kind chip and the card number sit in a row inside the entry');
-  assert.equal(called(row, 'flex_wrap').length, 1, 'the row holding the kind chip and the card number wraps');
+  assert.notEqual(row, entry, 'the card number and the kind chip sit in a row inside the entry');
+  assert.equal(called(row, 'flex_wrap').length, 1, 'the row holding the card number and the kind chip wraps');
 });
 
 test("the Board's Needs you claims no count and nothing waiting while some cards were not read", async () => {
@@ -8238,6 +8246,12 @@ test('ANTI-REGRESSION: on the Board only Move to Ready on a Backlog card marks a
   // The positive control: the presses reached Show me first on and off, each with its own card's key.
   const marks = presses.flatMap(({ host }) => showFirstCalls(host).map(({ args }) => `${args[2]} ${args[3]}`));
   assert.deepEqual(marks.sort(), [`${keyOf(4)} off`, `${keyOf(5)} on`, `${keyOf(6)} on`, `${keyOf(8)} off`], 'the presses reached Show me first on and off');
+  // The one item action the Board admits (owner decision point 1): a suggestion's Accept or Reject, each at its drawn version.
+  const acts = presses.flatMap(({ name, host }) => ran(host).filter(({ args }) => args[1] === 'act').map(({ args }) => ({ name, act: args.slice(2, 5) })));
+  assert.deepEqual(acts, [
+    { name: 'Accept card 2', act: [keyOf(2), 'keep', versionOf(2)] },
+    { name: 'Reject card 2', act: [keyOf(2), 'drop', versionOf(2)] },
+  ], 'the only item actions are the suggestion\'s Accept and Reject');
 
   const marksReady = (host) => ran(host).filter(({ args }) => args.some((arg) => /ready/i.test(arg)));
   const readying = presses.filter(({ host }) => marksReady(host).length > 0);
