@@ -603,22 +603,18 @@ export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
 const DEFERRAL_DESCRIPTION = /^Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings) at review ([0-9a-f]{64})$/;
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 
-// The lowercase hex SHA-256 of the write-up's readable Review section lines joined with a line feed, so any change to
-// a finding, its disposition or its count changes it. The collapsed Decision card block is left out, since its
-// mirrored check summaries change after Ready on the same review, only where the section holds exactly one
-// `<summary>Decision card</summary>` line, the nearest nonblank line above it starts with `<details>` at column zero,
-// as the pull request template writes it, and a `</details>` line follows it: from that opener through the first such
-// closer. Any other section is hashed whole, so a missing opener or a misplaced summary never drops the
-// findings.
+// The lowercase hex SHA-256 of the write-up from its one `## Review` line through its end, line endings read as line
+// feeds, so any change to a finding, disposition, count or later text changes it; the template keeps Review last and
+// the Decision card in Evidence. It throws unless that line is the Review heading the readers use.
 export const reviewFingerprint = (body, source) => {
-  const lines = sectionLines(readable(body), 'Review', source) ?? [];
-  const summaries = lines.flatMap((line, at) => (line.trim() === '<summary>Decision card</summary>' ? [at] : []));
-  const summary = summaries.length === 1 ? summaries[0] : -1;
-  const above = lines.findLastIndex((line, at) => at < summary && line.trim() !== '');
-  const open = above !== -1 && lines[above].startsWith('<details>') ? above : -1;
-  const close = open === -1 ? -1 : lines.findIndex((line, at) => at > summary && line.trim() === '</details>');
-  const kept = close === -1 ? lines : [...lines.slice(0, open), ...lines.slice(close + 1)];
-  return createHash('sha256').update(kept.join('\n')).digest('hex');
+  const lines = body.split(/\r?\n/);
+  const start = lines.indexOf('## Review');
+  if (start === -1 || lines.lastIndexOf('## Review') !== start
+    || sectionLines(readable(body), 'Review', source) === undefined
+    || sectionLines(readable(lines.with(start, '').join('\n')), 'Review', source) !== undefined) {
+    throw new Error(`${source} needs exactly one ## Review line, the heading its Review section is read from`);
+  }
+  return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
 };
 
 // The owner's approval at `head` as { count, fingerprint }, or null where no status has the deferral context or its
@@ -720,9 +716,9 @@ const reviewedCommit = (text, source) => {
 // Mask comments to keep their contents from joining pieces of a declaration into a line the reader never saw.
 const literalEvidence = (body) => withoutFences(body.replace(HTML_COMMENT, (comment) => comment.replace(/[^\r\n]/g, ' ')));
 
-const signOffFallbackVisible = (body, text, source, review, greptile, claudeReviewFallback, deferralLifted) => {
+const signOffFallbackVisible = (body, text, source, review, greptile, claudeReviewFallback) => {
   const literal = literalEvidence(body);
-  const { reviewLine, fallback, greptileSkip } = reviewSettled(literal, source, greptile, claudeReviewFallback, deferralLifted);
+  const { reviewLine, fallback, greptileSkip } = reviewSettled(literal, source, greptile, claudeReviewFallback);
   const headLine = reviewedCommitLine(literal, source);
   return reviewLine === review.reviewLine && fallback !== undefined && fallback === review.fallback
     && greptileSkip === review.greptileSkip && headLine !== undefined && headLine === reviewedCommitLine(text, source)
@@ -819,7 +815,7 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   const deferralLifted = deferralApproval !== undefined && deferralCovered(body, source, deferralApproval);
   let review = reviewSettled(text, source, greptile, claudeReviewFallback, deferralLifted);
   if (review.acceptedSignOffFallback
-    && !signOffFallbackVisible(body, text, source, review, greptile, claudeReviewFallback, deferralLifted)) review = { settled: false };
+    && !signOffFallbackVisible(body, text, source, review, greptile, claudeReviewFallback)) review = { settled: false };
   // Mask comments so pieces of a code-tier declaration cannot join into fallback evidence.
   if (!review.acceptedSignOffFallback && review.fallback !== undefined
     && reviewSettled(literalEvidence(body), source, greptile, claudeReviewFallback, deferralLifted).fallback !== review.fallback) {
