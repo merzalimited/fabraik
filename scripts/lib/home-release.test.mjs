@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -58,11 +58,11 @@ function lockText(fields = {}) {
 }
 
 // The release served the way GitHub serves it: attestation through `exec`, metadata and asset through fetch.
-function serve(t) {
+function serve(t, { metadata = METADATA, asset = payload } = {}) {
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = String(input);
-    if (url === `${RELEASES}/tags/${TAG}`) return new Response(METADATA);
-    if (url === `${RELEASES}/assets/${ASSET_ID}`) return new Response(payload);
+    if (url === `${RELEASES}/tags/${TAG}`) return new Response(metadata);
+    if (url === `${RELEASES}/assets/${ASSET_ID}`) return new Response(asset);
     throw new Error(`unexpected fetch ${url}`);
   });
   return (args) => {
@@ -145,6 +145,21 @@ function home(t, { lock = lockText(), committed = lock, cache = true, refFormat 
     }
   };
   return { base, target, user, env, folder, check, edit };
+}
+
+// Whether this Git has `git refs migrate`; -h prints the usage with no pager or manual, and an older Git has no such command.
+const CAN_MIGRATE = /^usage: git refs migrate/.test(spawnSync('git', ['refs', 'migrate', '-h'], { encoding: 'utf8', env: gitEnvironment() }).stdout);
+
+// Every entry under `root` with its type, mode and file bytes, to compare a folder before and after a refused command.
+function snapshot(root) {
+  const out = {};
+  const walk = (path, key) => {
+    const stat = lstatSync(path);
+    out[key] = `${stat.mode.toString(8)} ${stat.isDirectory() ? 'dir' : stat.isSymbolicLink() ? 'link' : readFileSync(path, 'utf8')}`;
+    if (stat.isDirectory()) for (const name of readdirSync(path).sort()) walk(join(path, name), `${key}/${name}`);
+  };
+  walk(root, '.');
+  return out;
 }
 
 const reply = (result) => `exit ${result.status}\n${result.text}`;
@@ -625,6 +640,80 @@ test('home check: a linked cache parent is refused with the link to replace and 
   assert.deepEqual(readdirSync(outside), []);
 });
 
+// The cache folder as a symbolic link to a valid cache copy kept beside the cache, whose snapshot is returned.
+function linkCacheFolder(t, fx) {
+  const outside = join(fx.base, 'cache', 'outside-copy');
+  chmodSync(fx.folder, 0o755);
+  renameSync(fx.folder, outside);
+  chmodSync(outside, 0o555);
+  try {
+    symlinkSync(outside, fx.folder, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+    t.diagnostic('Skipped the linked cache folder because Windows denied link creation');
+    return null;
+  }
+  return { outside, before: snapshot(outside) };
+}
+
+test('home check: a linked cache folder is refused with the link to remove and exits 1, and the copy it links to is unchanged', async (t) => {
+  const exec = serve(t);
+  const fx = home(t);
+  const linked = linkCacheFolder(t, fx);
+  if (linked === null) return;
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.deepEqual(result.lines.filter((line) => line.startsWith('cache:')), [`cache: ${fx.folder} is a link; remove the link itself, removing nothing through it, then run fabraik init --home ${TAG}`], reply(result));
+  assert.deepEqual(snapshot(linked.outside), linked.before);
+});
+
+test('home init: a linked cache folder is refused with the link to remove, and the copy it links to is unchanged', async (t) => {
+  const exec = serve(t);
+  const fx = home(t, { lock: null, cache: true });
+  const linked = linkCacheFolder(t, fx);
+  if (linked === null) return;
+  const lines = [];
+  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec, log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
+  assert.equal(status, 1, lines.join('\n'));
+  assert.ok(lines.some((line) => line.includes(`the cache folder ${fx.folder} is a link; remove the link itself, removing nothing through it, and run again`)), lines.join('\n'));
+  assert.deepEqual(snapshot(linked.outside), linked.before);
+  assert.ok(lstatSync(fx.folder).isSymbolicLink(), 'the link is left in place');
+});
+
+test('home check: a cache entry whose name is not UTF-8 is refused by name and exits 1', async (t) => {
+  // A release listing a file whose name holds U+FFFD; the cache holds it and an entry whose name has a 0xFF byte there.
+  const files = [FILES[0], { path: 'docs/home-fixture\uFFFD.md', bytes: '# Replacement\n' }, FILES[2]];
+  const own = JSON.stringify({
+    format: 1, tag: TAG, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [],
+    manifest: { canonical: CANONICAL, entries: files.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) })) },
+    files: files.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') })),
+  });
+  const digest = `sha256:${hash(own)}`;
+  const metadata = JSON.stringify({ ...JSON.parse(METADATA), assets: [{ ...JSON.parse(METADATA).assets[0], size: Buffer.byteLength(own), digest }] });
+  const exec = serve(t, { metadata, asset: own });
+  const fx = home(t, { lock: lockText({ digest: `"${digest}"` }), cache: false });
+  const folder = join(dirname(fx.folder), digest.replace(':', '-'));
+  for (const { path, bytes, executable } of files) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), bytes);
+    chmodSync(join(folder, path), executable ? 0o555 : 0o444);
+  }
+  try {
+    writeFileSync(Buffer.concat([Buffer.from(`${join(folder, 'docs')}/home-fixture`), Buffer.from([0xff]), Buffer.from('.md')]), 'x\n');
+  } catch (error) {
+    t.diagnostic(`Skipped the invalid name because this filesystem refuses it (${/** @type {NodeJS.ErrnoException} */ (error).code})`);
+    return;
+  }
+  if (process.platform !== 'win32') {
+    for (const path of FOLDERS) chmodSync(join(folder, path), 0o555);
+    chmodSync(folder, 0o555);
+  }
+  const result = await fx.check(exec);
+  assert.equal(result.status, 1, reply(result));
+  assert.ok(result.lines.some((line) => line.startsWith('cache: ') && line.includes('name is not UTF-8') && line.includes('home-fixture\uFFFD.md')), reply(result));
+  assert.ok(!result.lines.some((line) => line.startsWith('cache: ') && /healthy/.test(line)), reply(result));
+});
+
 test('home check: an unborn Home whose refs are kept in the reftable format reads its lock as uncommitted and exits 1', async (t) => {
   const exec = serve(t);
   const fx = home(t, { committed: null, refFormat: 'reftable' });
@@ -723,7 +812,7 @@ test('home check: a Git probe ended by a signal is reported as Git not running, 
   assert.ok(!result.lines.some((line) => /healthy/.test(line)), reply(result));
 });
 
-test('home check: a reftable Home whose current branch names a tree is reported unavailable as HEAD not resolving to a commit, exit 4', async (t) => {
+test('home check: a reftable Home whose current branch names a tree is reported unavailable as HEAD not resolving to a commit, exit 4', { skip: !CAN_MIGRATE && 'this Git has no git refs migrate to build the fixture' }, async (t) => {
   const exec = serve(t);
   const fx = home(t, { refFormat: 'files' });
   const git = (...args) => {
@@ -833,12 +922,16 @@ test("Git's existence check finds no branch only where the current branch is new
   assert.deepEqual(statuses(reftableMissing), [0, 0], 'a reftable branch naming a missing commit');
 
   // Built as a loose file, then migrated, because Git refuses to write a branch naming a tree.
-  const reftableTree = committed('reftable-tree', 'files');
-  writeFileSync(join(reftableTree, '.git', branchOf(reftableTree)), `${git(reftableTree, 'rev-parse', 'HEAD^{tree}')}\n`);
-  git(reftableTree, 'refs', 'migrate', '--ref-format=reftable');
-  assert.equal(git(reftableTree, 'rev-parse', '--show-ref-format'), 'reftable');
-  assert.equal(git(reftableTree, 'cat-file', '-t', 'HEAD'), 'tree');
-  assert.deepEqual(statuses(reftableTree), [0, 0], 'a reftable branch naming a tree');
+  if (CAN_MIGRATE) {
+    const reftableTree = committed('reftable-tree', 'files');
+    writeFileSync(join(reftableTree, '.git', branchOf(reftableTree)), `${git(reftableTree, 'rev-parse', 'HEAD^{tree}')}\n`);
+    git(reftableTree, 'refs', 'migrate', '--ref-format=reftable');
+    assert.equal(git(reftableTree, 'rev-parse', '--show-ref-format'), 'reftable');
+    assert.equal(git(reftableTree, 'cat-file', '-t', 'HEAD'), 'tree');
+    assert.deepEqual(statuses(reftableTree), [0, 0], 'a reftable branch naming a tree');
+  } else {
+    t.diagnostic('Skipped the reftable tree fixture because this Git has no git refs migrate');
+  }
 });
 
 test("unbornHead decides by Git's existence check once HEAD names an unlisted branch", () => {
@@ -858,6 +951,8 @@ test("unbornHead decides by Git's existence check once HEAD names an unlisted br
   assert.equal(unbornHead(runner({ 'symbolic-ref -q HEAD': { ...done(''), stdout: Buffer.concat([Buffer.from('refs/heads/'), Buffer.from([0xff, 0x0a])]) } })), false, 'a HEAD name that is not UTF-8');
   assert.equal(unbornHead(runner({ ...unlisted, [`for-each-ref --format=%(refname) ${ref}`]: done(`${ref}/x\n`) })), false, 'a listing naming a ref below the branch');
   assert.equal(unbornHead(runner({ 'symbolic-ref -q HEAD': done('', 1) })), false, 'a failed symbolic-ref');
+  assert.equal(unbornHead(runner({ 'symbolic-ref -q HEAD': done('refs/tags/v1\n') })), false, 'a symbolic ref outside refs/heads/');
+  assert.equal(unbornHead(runner({ ...unlisted, [`for-each-ref --format=%(refname) ${ref}`]: done('', 128) })), false, 'a listing that exits 128 with no output');
 });
 
 test('localReadEnv removes every spelling of the six Git read variables and sets the three it needs', () => {
