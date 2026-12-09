@@ -68,7 +68,7 @@ with no leading zeros. It is settled when `raised` equals `fixed` plus `dismisse
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
 A Herdr job's verdict lifts the `deferred` hold alone, and only where the owner's approval at HEAD covers that review:
-the `fabraik/owner-deferral` status on HEAD names the same deferred count and the fingerprint of the body from its one `## Review` line through its end. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
+the `fabraik/owner-deferral` status on HEAD names the same deferred count and the fingerprint of the body from its one `## Review` line through its end. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
 `--before-merge` and the guard require it of both the saved write-up and the published body, so a new commit or a
 changed, added or dropped finding holds `check` again. Every other `check` cause holds as before.
 [The merge route](herdr-job.md#the-merge-route) gives the delivery sequence.
@@ -146,8 +146,7 @@ no visual change shows `no visual change` in place of a screenshot, as its decis
 **What the guard checks.** At a run session's `gh pr ready` and `gh pr merge` the guard reads only the card's
 `show-me-first` marker, refusing while the card carries it or its labels cannot be read. For a Herdr job it also
 refuses unless the pull request's head is `HEAD` and the saved write-up and the published body each name `HEAD` on
-their one `Reviewed commit:` line. It reads no wait reason: the session judges those, and only the fresh review and
-the published body show that the write-up is true.
+their one `Reviewed commit:` line. At a Herdr merge it also refuses an owner-deferred finding the owner's approval at `HEAD` does not cover, as **The `check` contract** above says. It reads no other wait reason: the session judges those, and only the fresh review and the published body show that the write-up is true.
 
 ## Fallback revalidation
 

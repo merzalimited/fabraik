@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "666a1f4e793937ed2bba5393adc6ba98910b05944738e7f389cac814b2b99e72"
+      "sha256": "50efd2c78e107075372ee37b8895821b9fd63035b2e70dbe08bb08be4c30c3a0"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -319,7 +319,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "f12546b9c7a6d5ed2021cc5d68afe6ec55dc3b160f81430d0a368590638e9335"
+      "sha256": "f98cf6b954e226c3a348616c414579470bcdc68234f03474e523ccfb58592248"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "666a1f4e793937ed2bba5393adc6ba98910b05944738e7f389cac814b2b99e72"
+      "sha256": "50efd2c78e107075372ee37b8895821b9fd63035b2e70dbe08bb08be4c30c3a0"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "f12546b9c7a6d5ed2021cc5d68afe6ec55dc3b160f81430d0a368590638e9335"
+      "sha256": "f98cf6b954e226c3a348616c414579470bcdc68234f03474e523ccfb58592248"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1222,7 +1222,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "063a0d8c8c2f414e9faa716a41462edb31705661556dd2e9225254ab5fa103f7"
+      "sha256": "e8624716731b0d86904f94130a6faa877c7943f20c742bd96f1f7f534d6dc14c"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
