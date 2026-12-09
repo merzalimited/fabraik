@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "b2f4e004ef89eee58d05c7aabaae075032378cdbd3d4ac12ca03d640e1d39734"
+      "sha256": "03b22f4f337c6e045858b1d8c68eaa5245df4ee221d27fa2e76e828910c10790"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1913,7 +1913,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "29222a3302fc51813dcc6a1d699cf99e63d4df458b46f21a7a3448aab7e4fcb5"
+      "sha256": "4bf37a5a9d03e0a0ee1df1f13590d586e78a102a1cc31c43957e11792c5a61d1"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",

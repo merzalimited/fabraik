@@ -604,9 +604,14 @@ const DEFERRAL_DESCRIPTION = /^Owner approved (?:(1) deferred finding|([2-9]|[1-
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 
 // The lowercase hex SHA-256 of the write-up's readable Review section lines joined with a line feed, so any change to
-// a finding, its disposition or its count changes it.
-export const reviewFingerprint = (body, source) =>
-  createHash('sha256').update((sectionLines(readable(body), 'Review', source) ?? []).join('\n')).digest('hex');
+// a finding, its disposition or its count changes it. The lines stop before the `<details>` line that opens the
+// collapsed Decision card block, whose mirrored check summaries change after Ready on the same review.
+export const reviewFingerprint = (body, source) => {
+  const lines = sectionLines(readable(body), 'Review', source) ?? [];
+  const summary = lines.findIndex((line) => line.trim() === '<summary>Decision card</summary>');
+  const card = lines.findLastIndex((line, at) => at < summary && line.startsWith('<details>'));
+  return createHash('sha256').update(lines.slice(0, card === -1 ? undefined : card).join('\n')).digest('hex');
+};
 
 // The owner's approval at `head` as { count, fingerprint }, or null where no status has the deferral context or its
 // latest state is not success. It throws a one-line reason for a reply it cannot trust, so an unreadable approval never
@@ -634,12 +639,12 @@ export function readDeferralApproval(head, { exec, repository }) {
   return { count: BigInt(fields[1] ?? fields[2]), fingerprint: fields[3] };
 }
 
-// Whether the write-up defers no finding, or `approval` names its deferred count and its review fingerprint.
+// Whether `approval` names the write-up's deferred count and its review fingerprint. Once any body defers a finding,
+// a body deferring none or with an unreadable review line is not covered, since an approval counts at least one.
 /** @param {{ count: bigint, fingerprint: string } | null} approval */
 export function deferralCovered(body, source, approval) {
-  const deferred = deferredFindings(readable(body), source);
-  return deferred === 0n
-    || (approval !== null && approval.count === deferred && approval.fingerprint === reviewFingerprint(body, source));
+  return approval !== null && approval.count === deferredFindings(readable(body), source)
+    && approval.fingerprint === reviewFingerprint(body, source);
 }
 
 // `deferralLifted` is whether the owner's approval covers the write-up's deferred findings, the one cause it lifts.
@@ -677,7 +682,8 @@ const reviewSettled = (text, source, greptile, claudeReviewFallback, deferralLif
   // The external review cannot account for the Antigravity primary round.
   const afterExternal = declared?.antigravity === true && signOff && greptile === true && onRounds > 0n && rounds > onRounds
     && declarations.length === 1 && greptileMarkers.length === 0;
-  const evidence = (eligible || afterExternal) && declared?.evidence;
+  // An owner's deferral approval never settles a sign-off fallback, which needs deferred=0.
+  const evidence = (eligible || afterExternal) && !(signOff && deferred !== 0n) && declared?.evidence;
   if (evidence && PLAIN_EVIDENCE_START.test(evidence) && !INVISIBLE_EVIDENCE.test(evidence)
     && lines.find((line) => line.trim() !== '') === reviewLine && detailsBalancedBefore(text, 'Review')) {
     return { settled: true, reviewLine, fallback, greptileSkip, acceptedSignOffFallback: signOff };
@@ -945,6 +951,8 @@ function pullReviewHolds(saved, { body: published, bytes }, number, assessment, 
     decodeReviewText(published, source);
   }
   const held = new Set([...reasons, ...publishedReview.reasons]);
+  // An approval read for the saved write-up's deferral must cover the published body too, so dropping a finding holds.
+  if (assessment.deferralApproval !== undefined && !deferralCovered(published, source, assessment.deferralApproval)) held.add('check');
   if (beforeMerge ? saved.postReady?.record !== publishedReview.postReady?.record : publishedReview.postReady !== undefined) held.add('check');
   if (saved.fallback !== publishedReview.fallback || saved.greptileSkip !== publishedReview.greptileSkip) held.add('check');
   const matchReviewLine = [saved, publishedReview].some((review) => review.acceptedSignOffFallback
