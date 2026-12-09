@@ -7,18 +7,17 @@ its `home-projects.json` marks a project `"coordinated": true`; its bold section
 One coordinator per machine, run from the home, starts, lists, forwards for and follows every project that the
 home's `home-projects.json` marks `"coordinated": true`; a project runs no coordinator of its own, and no
 coordinator relays to another. The home reads a project's board as data, from its entry, and never runs a board
-script of the project's. Every command below runs from the home root and names the entry's `name` after `--project`,
-which stands straight after the subcommand on `coordinator.mjs`. A name that no entry carries, an entry not marked
-coordinated and a clone whose origin is not the entry's `repository` are each refused, naming the cause, before any
-Herdr call.
+script of the project's. The route table gives each command's working directory. On `coordinator.mjs`,
+`--project <name>` stands straight after the subcommand and names the entry. The table's coordinator commands
+refuse an unknown name, an entry without `"coordinated": true` or a clone whose origin differs from the listed
+`repository`. They report the cause before any Herdr call.
 
-Mark one project at a time, and only after these hold: the entry has the list format that
-[shared-files](../../shared-files/SKILL.md) gives; the clone's origin is the entry's `repository`; Claude Code is
-installed; the project's settings hold `"herdr": true`, so its jobs deliver as coordinated jobs; the board's Status
-columns and routing field and options are the home's, since the home reads it with its own configuration and a
-board that differs makes every read fail; and the clone's folder name gives a key no other coordinated entry has,
-the key being that name lowercased, with each character other than a letter, digit, `_` or `-` as `-`, cut to 16
-characters. After marking a project, rerun the Herdr add-on's setup at the home root, which disables that project's own
+Run `node scripts/coordinator.mjs check-enrollment --project <name>` from the home root for the listed project.
+Resolve each failed prerequisite before marking that one project `"coordinated": true` in the reviewed
+project-list change. Resolve any Coordinator or retained Codex job warnings before launching the project's jobs
+from Home.
+
+After marking a project, rerun the Herdr add-on's setup at the home root, which disables that project's own
 startup unit on Linux or deletes its Run value on Windows. A project with no Herdr space gets one with
 `herdr-app do space.new --name <folder name> --folder <clone path>`, and its job tabs open there; the Coordinator tab
 stays in the home's space.
@@ -37,8 +36,7 @@ stays in the home's space.
 
 `board.mjs --project` serves the listing modes, `--closeout`, `--intake` and `--waits`;
 `board-move.mjs --project` moves one card with `<N> <Status>` or `--top` and refuses `--lane`. Both refuse a home whose
-own tracker is not GitHub. Only the coordinator refuses an entry not marked coordinated: the board scripts serve any
-listed project, as [home-job.md](home-job.md) item 4a says.
+own tracker is not GitHub. The board scripts serve any listed project, as [home-job.md](home-job.md) item 4a says.
 
 - **Which project.** A command, card number or answer belongs to the project its words name. Where the owner's words
   fit more than one waiting job, the home's own and any enrolled project's alike, such as `release #5` with a card 5
