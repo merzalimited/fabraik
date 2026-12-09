@@ -5363,7 +5363,12 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       throw deliveryError('the live Codex binding does not match the delivery job.');
     }
     // A Claude job the Home bound to an enrolled project delivers only where its origin verifies as that repository id.
-    const bound = env.PRE_APPROVED_RUN_REPO;
+    // The binding is the one on the job's own Herdr record; an environment mark may repeat it but never drop or change it.
+    const recordedRepository = labels['fabraik.repository'];
+    if (recordedRepository !== undefined && env.PRE_APPROVED_RUN_REPO !== undefined && env.PRE_APPROVED_RUN_REPO !== recordedRepository) {
+      throw deliveryError('the delivery environment names a repository other than the one the job record is bound to.');
+    }
+    const bound = recordedRepository ?? env.PRE_APPROVED_RUN_REPO;
     const verifyOrigin = () => verifyDeliveryOrigin({ git, gh, origin, slug, binding, bound });
 
     const processIdentity = { pid, start: readProcessStart(pid) };
