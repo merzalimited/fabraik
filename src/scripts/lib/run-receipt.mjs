@@ -24,6 +24,8 @@ export function outcomeSummaryProblem(summary, columns) {
   return null;
 }
 
+const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff=\S+$)/;
+
 // A receipt line's decoded fields, or null when it is not a whole valid receipt of this writer. The command is decoded
 // from the writer's final fixed fields, so permitted label delimiters cannot supply it; the label is what lies before them.
 // `tests` is null for a receipt without the field, `"unread"`, or the decoded outcomes.
@@ -45,4 +47,14 @@ export function parseReceipt(line) {
   } catch {
     return null;
   }
+}
+
+// `parseReceipt` plus the scope the writer recorded: `root`, or `unknown` when run-log.mjs ran from a subdirectory. The
+// unknown form is anchored to the fixed trailer so a label containing `| scope=unknown |` is never altered instead.
+export function parseReceiptAnyScope(line) {
+  const root = parseReceipt(line);
+  if (root) return { ...root, scope: 'root' };
+  if (!UNKNOWN_SCOPE_TRAILER_RE.test(line)) return null;
+  const asRoot = parseReceipt(line.replace(UNKNOWN_SCOPE_TRAILER_RE, ' | scope=root | '));
+  return asRoot && { ...asRoot, scope: 'unknown' };
 }

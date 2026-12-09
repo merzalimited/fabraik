@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
-import { parseReceipt } from './run-receipt.mjs';
+import { parseReceiptAnyScope } from './run-receipt.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { readFetchedSettings } from './merge-evidence.mjs';
 import {
@@ -49,7 +49,6 @@ const HEALTHY_DRIFT = 'drift: healthy; no action needed';
 const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ATTEMPT_NAME_RE = /^[\w][\w.-]*$/;
 const RECEIPT_LINE_START_RE = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| /;
-const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff=\S+$)/;
 const FROZEN_PROMPT_RE = /^Review frozen base ([0-9a-f]{40}|[0-9a-f]{64}) and head ([0-9a-f]{40}|[0-9a-f]{64}) for issue #(\d+)\./m;
 const FOCUSED_FOLLOW_UP_RE = /^Mode:\s*focused follow-up\b/im;
 
@@ -60,7 +59,7 @@ const SEAT_SPECS = Object.freeze([
 
 class InputError extends Error {}
 
-/** @typedef {NonNullable<ReturnType<typeof parseReceipt>> & { scope: 'root' | 'unknown', raw: string, line: number }} ReceiptEntry */
+/** @typedef {NonNullable<ReturnType<typeof parseReceiptAnyScope>> & { raw: string, line: number }} ReceiptEntry */
 /** @typedef {{ kind: 'rebase', from: string, to: string } |
  *   { kind: 'commit-on-top', from: string, to: string, changedPaths: string[] } |
  *   { kind: 'rebase-then-commit', from: string, to: string, via: string, changedPaths: string[] }} Carry */
@@ -107,21 +106,9 @@ export function parseWorklog(text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!RECEIPT_LINE_START_RE.test(line)) continue;
-    const rootParsed = parseReceipt(line);
-    if (rootParsed) {
-      receipts.push({ ...rootParsed, scope: 'root', raw: line, line: i + 1 });
-      continue;
-    }
-    // run-log.mjs legitimately appends scope=unknown when invoked from a subdirectory; anchor strictly to the
-    // fixed trailer so a receipt label containing `| scope=unknown |` is never altered instead of the scope field.
-    if (UNKNOWN_SCOPE_TRAILER_RE.test(line)) {
-      const asRoot = parseReceipt(line.replace(UNKNOWN_SCOPE_TRAILER_RE, ' | scope=root | '));
-      if (asRoot) {
-        receipts.push({ ...asRoot, scope: 'unknown', raw: line, line: i + 1 });
-        continue;
-      }
-    }
-    return { receipts: [], error: `malformed receipt at line ${i + 1}` };
+    const parsed = parseReceiptAnyScope(line);
+    if (!parsed) return { receipts: [], error: `malformed receipt at line ${i + 1}` };
+    receipts.push({ ...parsed, raw: line, line: i + 1 });
   }
   return { receipts, error: null };
 }

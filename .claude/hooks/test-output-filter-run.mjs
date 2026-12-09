@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Runs one recognised test runner and prints what a filtered run should surface: argv is exactly
+// Runs one recognised test runner and prints what a filtered run should surface (on green, the summary
+// plus a logged run's receipt line): argv is exactly
 // the runner command. Only invoked from the command rewrite in scripts/lib/test-output-filter.mjs,
 // which owns the decision logic; this file is the wire. It refuses anything that is not a
 // recognised runner, and it always exits with the runner's own status — a filter that failed must
@@ -41,7 +42,7 @@ child.on('close', (code, signal) => {
   const status = signal ? 128 + (constants.signals[signal] ?? 0) : code;
   const raw = Buffer.concat(chunks).toString('utf8');
   try {
-    process.stdout.write(filterRunnerOutput(raw, status));
+    process.stdout.write(filterRunnerOutput(raw, status, runner));
   } catch {
     process.stdout.write(raw);
   }

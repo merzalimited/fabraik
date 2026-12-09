@@ -667,7 +667,7 @@
     },
     {
       "path": ".claude/hooks/test-output-filter-run.mjs",
-      "sha256": "adb754e854fe764271eb9f924f2ed110a300890e14f8711ddaa353c11f198ec1"
+      "sha256": "312fe919af662a3ae2b4af82a7c30c5ce3ca82b50b12d2375722d9566c076b1c"
     },
     {
       "path": ".claude/hooks/verify-green.sh",
@@ -1369,7 +1369,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "b62e194442f6fe795cadd3adbbe0e4fb972c8d60778ddbc8985520e371306a64"
+      "sha256": "79782692098758c3d6b5cba092d682891a456b73c10462fa76a90f5b6e30caf9"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "c353f4dac7553582b2b08c06aaa97d8d90a4164055e0c4fde975b3faf498af9a"
+      "sha256": "783d94066474274e7fb022d2d7afc7f6099da839dd310b751d31cb594b9e1f96"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/run-receipt.mjs",
-      "sha256": "bf8401caedf991e6249fc3dff2e29f8af26c55871a3f6189fc83a6e8858baaf4"
+      "sha256": "dbf0ca05f4391e8bd3b3ad171f7b07d1b159e33f1ea7945efd5b12a63c7931f3"
     },
     {
       "path": "scripts/lib/runtimes.mjs",
@@ -1817,11 +1817,11 @@
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
-      "sha256": "332faac29af995b85fa4b7a9e88d5c367b1bbc48afe5b8c6dadffcd504a7c0b5"
+      "sha256": "83df5c30140f261e4537d08fe6c29a61d0619a9a26f3bde45850c92188f0a732"
     },
     {
       "path": "scripts/lib/test-output-filter.test.mjs",
-      "sha256": "30a97812131eacade0e8e8e17d9c02126b7e448719ec514f6685097f545a3c6d"
+      "sha256": "36a980eaef5de1e9ade0d737818b3650e81ae9924ec5c45b788e20bb9f6ba1e7"
     },
     {
       "path": "scripts/lib/tracker.mjs",
@@ -1891,7 +1891,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "c3d7a2e2566f3f18e325e24c2d65d9097d223166e62044bd3c1b00771db27634"
+      "sha256": "a301268d33bd5b33bf7bc4bbeaf7cc802926b3453b16ce64ab1cb0998b7a11b3"
     },
     {
       "path": "scripts/settings.mjs",

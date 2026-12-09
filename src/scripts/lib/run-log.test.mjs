@@ -855,6 +855,22 @@ test('ANTI-REGRESSION: run-log rejects receipt-forging label controls before exe
   }));
 });
 
+test('ANTI-REGRESSION: run-log rejects a label holding a receipt start before execution', async (t) => {
+  for (const [name, label] of [
+    ['start inside the label', 'Verify rerun of - 2026-12-08T23:18:13.000Z | focus'],
+    ['start at the label end', 'x - 2026-12-08T23:18:13.000Z'],
+  ]) {
+    await t.test(name, () => withDir((dir) => {
+      const { spawnSync: spawn, calls } = fakeSpawn();
+      const result = runMain(dir, [label, '--', 'npm', 'run', 'lint'], { spawnSync: spawn });
+      assert.equal(result.exitCode, 2, result.stderr);
+      assert.match(result.stderr, /run-log: label must not contain a receipt start/);
+      assert.deepEqual(calls, [], 'reject before Git or child execution');
+      assert.equal(existsSync(join(dir, '.claude')), false, 'reject before creating the worklog');
+    }));
+  }
+});
+
 test('local verification receipts match only the latest applicable repository state', async (t) => {
   const module = await import(pathToFileURL(SCRIPT).href);
   assert.equal(typeof module.reusableLocalChecks, 'function', 'run-log exposes the approved applicability seam');

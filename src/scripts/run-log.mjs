@@ -415,6 +415,8 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
 
   // eslint-disable-next-line no-control-regex -- receipt labels and exact titles must reject every control character.
   const unprintable = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+  // A receipt start inside the label would let a reader taking the rightmost start on a line (the test output filter) surface a truncated receipt.
+  const receiptStart = /- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z(?: \||$)/;
   const exactTitles = [];
   let rest = args;
   while (rest[0] === '--exact-test') {
@@ -443,6 +445,10 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
   const label = rest.slice(0, separator).join(' ');
   if (unprintable.test(label)) {
     output.error('run-log: label must not contain control characters or line separators');
+    return { finished: { exitCode: 2 } };
+  }
+  if (receiptStart.test(label)) {
+    output.error('run-log: label must not contain a receipt start');
     return { finished: { exitCode: 2 } };
   }
   let command = rest.slice(separator + 1);

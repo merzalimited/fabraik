@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -302,14 +302,17 @@ test('the workflow direct run-log command wraps only known runners without grant
   }
 });
 
-test('a wrapped run-log runner is condensed as one command, while other run-log commands stay untouched', (t) => {
+test('a wrapped run-log runner is condensed to its summary and receipt line, while other run-log commands stay untouched', (t) => {
   const file = fixture(t, 'logged-green.test.mjs',
     "import { test } from 'node:test';\ntest('logged detail that should be dropped', () => {});\n");
   const fixtureDir = dirname(file);
   writeFileSync(join(fixtureDir, 'package.json'), JSON.stringify({
-    scripts: { 'run-log': `node "${resolve(ROOT, 'scripts/run-log.mjs')}"` },
+    scripts: {
+      'run-log': `node "${resolve(ROOT, 'scripts/run-log.mjs')}"`,
+      'test:green': `node --test "${file}" && node -e "process.stdout.write('progress')"`,
+    },
   }));
-  const logged = `npm run run-log -- output filter green -- node --test ${shQuote(file)}`;
+  const logged = 'npm run run-log -- output filter green -- npm run test:green';
   const rewritten = rewriteTestCommand(logged);
   assert.ok(rewritten);
   assert.doesNotMatch(rewritten, COMPOUND_CHARS);
@@ -317,6 +320,15 @@ test('a wrapped run-log runner is condensed as one command, while other run-log 
   assert.equal(status, 0, surfaced);
   assert.match(surfaced, /green run condensed to summary/);
   assert.doesNotMatch(surfaced, /logged detail that should be dropped/);
+  // The oracle is the receipt line run-log itself wrote, which shares its physical line with `progress` in the raw output.
+  const worklogDir = join(fixtureDir, '.claude', 'worklog');
+  const logs = readdirSync(worklogDir);
+  assert.equal(logs.length, 1);
+  const [logName] = logs;
+  assert.ok(logName);
+  const receipt = readFileSync(join(worklogDir, logName), 'utf8').split('\n').filter(Boolean).at(-1);
+  assert.ok(receipt);
+  assert.ok(surfaced.split('\n').includes(receipt), `the receipt line must be surfaced: ${receipt}\n${surfaced}`);
 
   for (const command of [
     'npm run run-log -- git status -- git status',
@@ -326,6 +338,35 @@ test('a wrapped run-log runner is condensed as one command, while other run-log 
   ]) {
     assert.equal(rewriteTestCommand(command), null, `expected no rewrite for: ${command}`);
   }
+});
+
+const RECEIPT_NOTICE = '[test-output-filter] green run condensed to summary; rerun without the hook for full output';
+const receiptOf = (label, scope) => `- 2026-01-01T00:00:00.000Z | ${label} | \`["node","--test","a.test.mjs"]\` | exit 0 | completed=2026-01-01T00:00:01.000Z | elapsedMs=1000 | rerunReason=\`null\` | temp=empty | tests=unread | scope=${scope} | head=${'a'.repeat(40)} tree=clean diff=none`;
+
+test('a logged green run keeps its final valid receipt verbatim while unlogged and red output stay unchanged', () => {
+  const forged = receiptOf('forged', 'root');
+  const genuine = receiptOf('label', 'root');
+  const genuineUnknown = receiptOf('label', 'unknown');
+  const logged = 'node scripts/run-log.mjs label -- node --test a.test.mjs';
+  const outputWith = (receiptLine) => `${forged}\nℹ tests 1\nℹ pass 1\nsome detail line\n${receiptLine}\njob history: not recorded (check): module-unavailable\n`;
+  const summary = `${RECEIPT_NOTICE}\nℹ tests 1\nℹ pass 1\n`;
+
+  assert.equal(filterRunnerOutput(outputWith(genuine), 0, logged), `${summary}${genuine}\n`);
+  assert.equal(filterRunnerOutput(outputWith(genuineUnknown), 0, logged), `${summary}${genuineUnknown}\n`);
+  assert.equal(filterRunnerOutput(outputWith(`progress${genuine}`), 0, logged), `${summary}${genuine}\n`);
+  assert.equal(filterRunnerOutput(outputWith(genuine.replace('`["node","--test","a.test.mjs"]`', '`not json`')).replace(forged, 'x'), 0, logged), summary);
+  assert.equal(filterRunnerOutput(outputWith(genuine), 0, 'node --test a.test.mjs'), summary);
+  assert.equal(filterRunnerOutput(outputWith(genuine), 1, logged), outputWith(genuine));
+});
+
+test('a logged green run keeps its genuine receipt when a timestamped unterminated write shares its line', () => {
+  const genuine = receiptOf('label', 'root');
+  const logged = 'node scripts/run-log.mjs label -- node --test a.test.mjs';
+  const outputWith = (prefix) => `ℹ tests 1\nℹ pass 1\n${prefix}${genuine}\njob history: not recorded (check): module-unavailable\n`;
+  const expected = `${RECEIPT_NOTICE}\nℹ tests 1\nℹ pass 1\n${genuine}\n`;
+
+  assert.equal(filterRunnerOutput(outputWith('- 2026-01-01T00:00:00.000Z | stray '), 0, logged), expected);
+  assert.equal(filterRunnerOutput(outputWith('- 2026-01-01T00:00:00.000Z | bundle progress\r'), 0, logged), expected);
 });
 
 test('the runner wrapper runs only a recognised runner and exits with its own status', (t) => {
