@@ -67,8 +67,9 @@ Maintainers author each shared file under `src/`, and a copy step installs it at
 [How shared files travel](workflow/AI-WORKFLOW-runtimes.md#how-shared-files-travel) explains that layout, and
 [`AGENTS.md`](AGENTS.md#hard-constraints) holds its rules under "Hard constraints".
 
-Every documentation page lives in this repository and reads directly on GitHub. To build and read the documentation
-site on your own machine, follow [Build and read](docs/HTML-RENDERING.md#build-and-read). The hosted mirror at
+Every Markdown document in this repository reads directly on GitHub. To build and read the documentation site,
+including its generated reference tables, on your own machine, follow
+[Build and read](docs/HTML-RENDERING.md#build-and-read). The hosted site at
 [fabraik-docs.pages.dev](https://fabraik-docs.pages.dev/) is private to approved readers.
 [The access manual](docs/DOCS-ACCESS.md) owns reader access, and the site operator holds the private hosting records.
 
