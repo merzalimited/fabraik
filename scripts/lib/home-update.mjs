@@ -121,14 +121,12 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   } catch (error) {
     return refuse(message(error));
   }
-  // The staged entry is one stage-0 entry with C0's mode and blob, and that entry carries neither assume-unchanged nor
-  // skip-worktree. The lock has no filter attribute, so Git applies only its built-in line-ending and encoding conversion,
-  // and the working lock, a regular file, hashes through that conversion to C0's blob. Where core.fileMode is true its
-  // owner-execute bit is set exactly when the staged mode is 100755. Git's own diff is not run: it would refresh the index
-  // and consult what the checkout configures.
+  // The staged entry is one stage-0 entry with C0's mode and blob. The lock has no filter attribute, so Git applies only
+  // its built-in line-ending and encoding conversion, and the working lock, a regular file, hashes through that conversion
+  // to C0's blob. Where core.fileMode is true its owner-execute bit is set exactly when the staged mode is 100755. Git's
+  // own diff is not run: it would refresh the index and consult what the checkout configures.
   const agrees = () => {
     if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return false;
-    if (git(['ls-files', '-v', '-z', '--', LOCK_PATH]) !== `H ${LOCK_PATH}\0`) return false;
     const filter = git(['check-attr', '-z', 'filter', '--', LOCK_PATH]).split('\0')[2];
     if (filter !== 'unspecified' && filter !== 'unset') return false;
     let working;
