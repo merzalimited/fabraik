@@ -1137,7 +1137,7 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  *   pinnedNumber?: number, gitTop?: string, objectFormat?: string, localHead?: string,
  *   pinnedReads?: string[], issue?: Record<string, unknown>, comments?: object[], viewer?: string, repositoryId?: string,
  *   graphqlError?: string, settingOid?: string, answeredAncestor?: boolean, squash?: Partial<SquashFixture>, cwd?: string,
- *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null
+ *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>
  * }} PreApprovedFixture
  */
 
@@ -1174,6 +1174,7 @@ function preApprovedRun({
   pullBody = CLEAR,
   platform = 'linux',
   pushTarget = 'origin/job/7',
+  statuses,
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1311,6 +1312,9 @@ function preApprovedRun({
       if (pullBody instanceof Error) throw pullBody;
       return JSON.stringify({ body: pullBody });
     }
+    // Given `statuses`, the commit status of a sha answers its reply there, or no status for a sha it holds none for.
+    const status = /^gh api repos\/acme\/widgets\/commits\/([0-9a-f]{40})\/status\?per_page=100$/.exec(call);
+    if (statuses !== undefined && status) return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
     if (isGraphql(call)) {
       if (pinnedReads) {
         const query = args[3]?.replace(/\s/g, '') ?? '';
@@ -2299,6 +2303,58 @@ test('967 a Herdr publication needs the head its review named', (t) => {
       expected[`${mark}: the saved write-up ${label}`] = outcome;
       actual[`${mark}: the published body ${label}`] = judge(CLEAR, body);
       expected[`${mark}: the published body ${label}`] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: a Herdr job, under either mark, merges a write-up that defers findings to the owner only where the
+// owner's approval at HEAD, the commit status `fabraik/owner-deferral`, names the deferred count and the review
+// fingerprint of both the saved write-up and the published body: the SHA-256 of each one's Review section lines joined
+// with a line feed, computed here over the fixture's literal section. A missing approval, one on another head, a
+// published review that differs from the approved one, and an unreadable status reply each refuse; marking ready and a
+// merge deferring nothing read no status. The expected outcomes come from card #213's acceptance criteria 1 and 2.
+test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner's approval of that review at HEAD", (t) => {
+  const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
+  const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
+  const deferredSection = (finding) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '',
+    '<details>', '<summary>Review findings</summary>', '', finding, '', '</details>', ''].join('\n');
+  const finding = '- The retry message names no cause; deferred to #214.';
+  const section = deferredSection(finding);
+  const deferred = edit(edit(CLEAR, 'Nothing', finding), `## Review\n\n${REVIEW_LINE}\n`, `## Review\n${section}`);
+  const replaced = edit(deferred, section, deferredSection('- The cache key ignores the locale; deferred to #215.'));
+  const approval = (sha) => JSON.stringify({ sha, total_count: 2, statuses: [
+    { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null },
+    { context: 'fabraik/owner-deferral', state: 'success', target_url: null,
+      description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(section).digest('hex')}` },
+  ] });
+  const approved = { [HEAD_COMMIT]: approval(HEAD_COMMIT) };
+  const statusRead = /^gh api repos\/acme\/widgets\/commits\/[0-9a-f]{40}\/status\?per_page=100$/;
+  const pinnedMerge = { pinnedPull: PINNED_PULL };
+  // Each row: its label, the command, its pull request, the saved write-up, the published body, the status replies, the
+  // outcome, and whether the guard reads a commit status.
+  const rows = /** @type {[string, string, PreApprovedFixture, string, string, Record<string, string>, string, boolean][]} */ ([
+    ['an approval at HEAD covering both bodies', PINNED_MERGE, pinnedMerge, deferred, deferred, approved, 'admitted', true],
+    ['no approval at HEAD', PINNED_MERGE, pinnedMerge, deferred, deferred, {}, 'held', true],
+    ['an approval on another head only', PINNED_MERGE, pinnedMerge, deferred, deferred, { [ANSWERED_COMMIT]: approval(ANSWERED_COMMIT) }, 'held', true],
+    ['a published review that differs from the approved one', PINNED_MERGE, pinnedMerge, deferred, replaced, approved, 'held', true],
+    ['an unreadable status reply', PINNED_MERGE, pinnedMerge, deferred, deferred, { [HEAD_COMMIT]: 'not JSON' }, 'unreadable', true],
+    ['marking ready with no approval', READY, { pinnedPull: { ...PINNED_PULL, isDraft: true } }, deferred, deferred, {}, 'admitted', false],
+    ['a merge deferring nothing', PINNED_MERGE, pinnedMerge, CLEAR, CLEAR, {}, 'admitted', false],
+  ]);
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (reason === HOLD) return 'held';
+    return reason.startsWith(PRE_APPROVED) && reason.includes(UNREADABLE) ? 'unreadable' : reason;
+  };
+  const actual = {};
+  const expected = {};
+  for (const [mark, options] of HERDR_MARKS) {
+    for (const [label, command, fixture, saved, published, statuses, outcome, reads] of rows) {
+      const cwd = sessionDirectory({ 'body.md': saved }, (remove) => t.after(remove));
+      const { reason, calls } = pinnedDelivery(command, { ...fixture, cwd, pullBody: published, statuses }, options);
+      actual[`${mark}: ${label}`] = { verdict: verdict(reason), statusRead: calls.some((call) => statusRead.test(call)) };
+      expected[`${mark}: ${label}`] = { verdict: outcome, statusRead: reads };
     }
   }
   assert.deepEqual(actual, expected);
