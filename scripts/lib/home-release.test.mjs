@@ -17,9 +17,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { lockLeadFile } from './cap-lock.mjs';
 import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, deliveryWorld } from './coordinator-fixtures.mjs';
@@ -1687,6 +1689,42 @@ test('ANTI-REGRESSION: home update comparing a stat-dirty working lock runs no f
   git('update-index', '--add', '--cacheinfo', `100644,${git('rev-parse', `HEAD:${LOCK}`)},hook-control.json`);
   git('status', '--porcelain');
   assert.deepEqual(names.filter((name) => existsSync(marker(name))), names, 'the hooks do not run in this Home');
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update treats a denied rename as taken only where the target folder exists', async (t) => {
+  // Linux never denies a rename over an existing folder, so the denial is forced on the staged rename on every platform.
+  const denyStagedRename = (st) => {
+    const original = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (basename(String(from)).startsWith('.staging-')) throw Object.assign(new Error(`EACCES: permission denied, rename '${from}' -> '${to}'`), { code: 'EACCES' });
+      return original(from, to);
+    };
+    syncBuiltinESMExports();
+    st.after(() => { fs.renameSync = original; syncBuiltinESMExports(); });
+  };
+
+  await t.test('a denied rename over an existing folder reuses and verifies it', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    writeCache(dirname(fx.folder), T2);
+    denyStagedRename(st);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockFor(T2));
+  });
+
+  await t.test('a denied rename with no folder there refuses with the denial, lock unchanged', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const before = lockState(fx);
+    denyStagedRename(st);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(result.lines.some((line) => line.includes('EACCES')), reply(result));
+    assert.ok(!result.text.includes('already taken'), reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
 });
 
 // new behaviour
