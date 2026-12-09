@@ -448,7 +448,7 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Findings\n'), 'the saved write-up'), ONE_LINE,
     'a lone literal ## Review line inside a fence and no Review heading');
   // new behaviour: a link or footnote definition above Review is refused, since it would change what Review shows.
-  const DEFINES = /defines a link or footnote above its ## Review line/;
+  const DEFINES = /holds `\]:` above its ## Review line/;
   const CARD_LINK = '[card]: https://github.com/o/r/issues/214';
   for (const [label, lines] of /** @type {[string, string][]} */ ([
     ['a link reference definition above Review', CARD_LINK],

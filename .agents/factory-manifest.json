@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "50efd2c78e107075372ee37b8895821b9fd63035b2e70dbe08bb08be4c30c3a0"
+      "sha256": "2c795ed23f061476ef91c4e16c908c65b7719ed889286a2d1475dac50675cb59"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "50efd2c78e107075372ee37b8895821b9fd63035b2e70dbe08bb08be4c30c3a0"
+      "sha256": "2c795ed23f061476ef91c4e16c908c65b7719ed889286a2d1475dac50675cb59"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -1222,7 +1222,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "e8624716731b0d86904f94130a6faa877c7943f20c742bd96f1f7f534d6dc14c"
+      "sha256": "73ab3f2ec7bac5592bbc4ce7c612def2b6dedb86b83c4c43a698d6a7ab6f08de"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
@@ -1437,11 +1437,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "750e661fae8642c498cb06bce3c1295a25606ac3040dc21f2705a02cfe406a13"
+      "sha256": "b3294ead19bafd492e9d346335b916c2069944cdb991c5d78ae99a422aa38c39"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "924d37823e10d95772c55aece19275dba0f4654abecb1ba973475a49415b29c5"
+      "sha256": "6c8db3c5a6b5ba5e978b0c1ecdda6b26679e02fe291a05e0282d35ed3a9cfae5"
     },
     {
       "path": "scripts/lib/azure-api.mjs",

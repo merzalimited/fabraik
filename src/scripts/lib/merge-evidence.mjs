@@ -615,7 +615,7 @@ export const reviewFingerprint = (body, source) => {
     throw new Error(`${source} needs exactly one ## Review line, the heading its Review section is read from`);
   }
   if (lines.slice(0, start).some((line) => line.includes(']:'))) {
-    throw new Error(`${source} defines a link or footnote above its ## Review line, which an approval cannot cover`);
+    throw new Error(`${source} holds \`]:\` above its ## Review line, as a link or footnote definition does, which an approval cannot cover`);
   }
   return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
 };

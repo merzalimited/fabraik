@@ -219,10 +219,10 @@ The job holds no reservation while it waits for the owner. The queue route follo
 its final fetch and rebase going on to Ready where the head is unchanged and otherwise asking again. The direct route
 covers no deferral, since the approval is a status on a pushed commit.
 
-A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question, except that a job holding an owner-deferred finding returns to step 1 of the deferral steps above, since an approval covers only the head it names. A job never clears
+A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question, except that a job holding an owner-deferred finding reruns the verdict and returns to step 1 of the deferral steps above where the owner's approval no longer covers it. A job never clears
 the marker itself; where the card carries it, the job moves the card to `Awaiting push`, releases the reservation the
 same way where it holds it and asks once through its
-question menu for the answer `I removed the marker`, as [A Herdr job](owner-answer.md#a-herdr-job) gives. That answer carries through every later repair except a deferral's.
+question menu for the answer `I removed the marker`, as [A Herdr job](owner-answer.md#a-herdr-job) gives. That answer carries through every later repair, a deferral's only while its approval still covers the head and review.
 
 ## Codex Herdr jobs
 
