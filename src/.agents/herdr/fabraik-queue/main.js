@@ -375,7 +375,7 @@ function askKind(ask) {
   if (ask === undefined) return { label: "Blocked", role: "blocked", anchors: [] };
   const anchors = [ask.kind === "permission" && ask.delivery !== "undelivered" ? ask.toolName : menuRecipient(ask), waitedText(ask)];
   if (ask.delivery === "undelivered") return { label: "Blocked", role: "blocked", anchors };
-  if (isDeliver(ask)) return { label: DELIVER_CHIP, role: "ansi2", anchors };
+  if (isDeliver(ask)) return { label: DELIVER_CHIP, role: "done", anchors };
   if (ask.kind === "permission") return { label: "Permission", role: "working", anchors };
   if (ask.kind === "plan") return { label: "Plan", role: "ansi5", anchors };
   return { label: "Question", role: "ansi5", anchors };
@@ -1996,7 +1996,7 @@ export default class Queue extends View {
       const word = sending ? h_flex().items_center().gap(6).child(svg(SPINNER).size(14).flex_none().text_color(t.solid_foreground).spin(900)).child("Send") : "Send";
       return box.child(solidButton(t, id, word, inert ? null : (_event, cx) => send(cx), off).flex_none().accessibility_label(name));
     }
-    const icon = svg(sending ? SPINNER : CHEVRON_RIGHT).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.foreground);
+    const icon = svg(sending ? SPINNER : CHEVRON_RIGHT).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.muted);
     return box
       .child(pressedBy(Button.new(id).accessibility_label(name).w(28).flex_none()
         .flex().items_center().justify_center().rounded(6).border_1().border_color(t.border)
@@ -2007,7 +2007,7 @@ export default class Queue extends View {
 
   answerInput(t, key, label) {
     return Input.new(this.drafts.get(key)).accessibility_label(label).flex_1().min_w(0).min_h(28).px(8).rounded(6).border_1()
-      .border_color(t.muted).bg(t.background).when(this.beneathSheet(), (el) => el.tab_stop(false).disabled(true));
+      .border_color(t.input).bg(t.background).when(this.beneathSheet(), (el) => el.tab_stop(false).disabled(true));
   }
 
   // A waiting menu's open card: a deliver question shows the decision card and screenshots of the merge item of its own
@@ -2116,11 +2116,11 @@ export default class Queue extends View {
     const off = running !== undefined;
     return pressedBy(Button.new(`fabraik-queue-choice-${index}-${item.key}`).accessibility_label(`${label} for ${menuRecipient(item)}`)
       .w_full().px(10).py(8).flex().flex_col().items_start().gap(2).rounded(6).border_1()
-      .border_color(preferred ? t.ansi5 : t.border).bg(preferred ? tint(t, t.ansi5) : t.surface)
+      .border_color(preferred ? t.ansi5 : t.border).bg(preferred ? faint(t, t.ansi5) : t.surface)
       .focus((s) => s.border_color(t.foreground)).disabled(off), (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx))
       .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
       .child(div().text_size(12.5).font_semibold().text_color(off ? t.dim : t.foreground).child(running === label ? "Working" : label))
-      .when(typeof description === "string" && description !== "", (el) => el.child(div().text_size(11.5).text_color(off ? t.dim : preferred ? t.foreground : t.muted).child(description)));
+      .when(typeof description === "string" && description !== "", (el) => el.child(div().text_size(11.5).text_color(off ? t.dim : t.muted).child(description)));
   }
 
   // One question of a waiting menu that takes several or several picks: its text, its options' descriptions, a line saying
@@ -2244,14 +2244,14 @@ export default class Queue extends View {
     if (panel) {
       return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
         .child(h_flex().w_full().items_center().gap(6)
-          .child(svg(CHECK).size(14).flex_none().text_color(t.ansi2))
+          .child(svg(CHECK).size(14).flex_none().text_color(t.done))
           .child(div().flex_none().font_family(monoFace()).text_size(11).text_color(t.muted).child(cardRef(item)))
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(titleOf(item)))
           .when(undoable, (el) => el.child(undo())))
         .child(v_flex().w_full().min_w(0).pl(20).gap(3)
           .child(div().w_full().min_w(0).text_size(12).child(mark.receipt))
           .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
-          .when(!undoable, (el) => el.child(mutedLine(t, why).w_full().min_w(0).text_size(11.5))));
+          .when(!undoable, (el) => el.child(mutedLine(t, why).text_color(t.dim).w_full().min_w(0).text_size(11.5))));
     }
     return v_flex().w_full().gap(4).px(12).py(10).rounded(10).border_1().border_color(t.border)
       .child(h_flex().w_full().items_center().gap(8)
@@ -3175,7 +3175,7 @@ export default class Queue extends View {
     if (ask.kind === "permission") {
       return [
         well([h_flex().w_full().items_start().font_family(monoFace())
-          .when(ask.toolName === "Bash", (el) => el.child(div().flex_none().text_color(t.muted).child("$ ")))
+          .when(ask.toolName === "Bash", (el) => el.child(div().flex_none().text_color(ink(t, t.working)).child("$ ")))
           .child(div().flex_1().min_w(0).child(oneLine(ask.input ?? "")))]),
         ...(ask.whole === true ? [] : [mutedLine(t, MENU_NOT_WHOLE)]),
       ];
@@ -3205,7 +3205,7 @@ export default class Queue extends View {
     const face = monoFace();
     return card(t.raised).child(v_flex().flex_1().min_w(0)
       .child(v_flex().w_full().px(12).py(10).gap(6)
-        .child(head(anchors.map((anchor) => div().font_family(face).text_size(11).text_color(t.muted).child(anchor)), this.goControl(t, agent)))
+        .child(head(anchors.map((anchor, at) => div().font_family(face).text_size(11).text_color(at === anchors.length - 1 ? t.dim : t.muted).child(anchor)), this.goControl(t, agent)))
         .when(typeof title === "string" && title !== "", (el) => el.child(div().text_size(14).font_semibold().line_height(1.32).child(title)))
         .child(meta)
         .children(body))
@@ -3271,7 +3271,7 @@ export default class Queue extends View {
     // A Handled or Running section: its heading with its count at the right, over its flat rows.
     const section = (name, rows) => v_flex()
       .child(h_flex().w_full().justify_between().items_center().px(2).pb(6).border_b(1).border_color(t.border)
-        .child(div().text_size(12.5).font_semibold().child(name))
+        .child(div().text_size(12.5).font_semibold().text_color(t.muted).child(name))
         .child(div().font_family(monoFace()).text_size(11).text_color(t.muted).child(String(rows.length))))
       .children(rows);
     return [

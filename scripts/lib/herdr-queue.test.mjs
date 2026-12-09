@@ -3496,12 +3496,12 @@ test("the Inbox draws its wait times and No Undo line dim, its command prompt in
   }
 });
 
-// new behaviour: a preferred option tile draws its description in `foreground`, as `muted` on its tint is below 4.5:1; a plain tile keeps `muted`.
-test("a preferred option tile's description is in foreground, a plain tile's in muted", async () => {
+// new behaviour: a preferred option tile draws its description in `muted`, as a plain tile does, on the mockup's fainter tint.
+test("a preferred option tile's description is muted, as a plain tile's is", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR] })], problems: [] }) });
   const tree = host.render();
   // The first option is the preferred tile, Red; Blue is a plain tile.
-  assert.equal(colourOf(tree, 'The warm one'), 'foreground', 'the preferred tile draws its description in foreground');
+  assert.equal(colourOf(tree, 'The warm one'), 'muted', 'the preferred tile draws its description in muted');
   assert.equal(colourOf(tree, 'The cool one'), 'muted', 'a plain tile draws its description in muted');
 });
 
@@ -3513,14 +3513,13 @@ test('the Inbox list has its background on canvas', async () => {
   assert.equal(called(list, 'bg').at(-1)?.[0], 'canvas', 'the list is on canvas');
 });
 
-// new behaviour: an answer box's outline is `muted`, which meets WCAG 2.1 SC 1.4.11's 3:1 against the popover, where `input` does not
-// (1.30 to 1.41:1); its background stays `background`.
-test("an answer box's outline is muted on a background fill", async () => {
+// new behaviour: an answer box's outline is `input`, as the mockup draws it; its background stays `background`.
+test("an answer box's outline is input on a background fill", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR_QUESTION] })], problems: [] }) });
   const boxes = nodesOf(host.render(), 'input');
   assert.ok(boxes.length > 0, 'an answer box is drawn');
   for (const box of boxes) {
-    assert.equal(called(box, 'border_color').at(-1)?.[0], 'muted', 'the outline is muted');
+    assert.equal(called(box, 'border_color').at(-1)?.[0], 'input', 'the outline is input');
     assert.equal(called(box, 'bg').at(-1)?.[0], 'background', 'the background is background');
   }
 });
