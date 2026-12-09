@@ -3473,6 +3473,29 @@ test("a Handled row's check icon is drawn in ansi2", async () => {
   assert.equal(called(checks[0], 'text_color').at(-1)?.[0], 'ansi2', "the check is the theme's ansi2");
 });
 
+// new behaviour: the mockup draws the Inbox's wait times and No Undo line `dim`, the command's "$" in the `working` text shade
+// and the Handled and Running headings `muted`, in each mockup theme.
+test("the Inbox draws its wait times and No Undo line dim, its command prompt in the working text shade and its section headings muted, in the mockup's colours under graphite and paper", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'paper', scene: PAPER_SCENE }]) {
+    const asks = [1, 2].map((n) => waitingMenu(n, { card: String(6 + n), kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }));
+    const host = await loadPanel(menusPrint(() => ({ items: asks, problems: [] })), {}, { lifecycle: true });
+    Object.assign(host, scene);
+    host.agentList = [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('t3', 'working', 3)];
+    host.setCache(panelCache([]));
+    await host.started();
+    await host.click(buttonOf(host.render(), asks[1].key, 'Allow once'));
+    const tree = host.render();
+    const mockup = MOCKUP[name];
+    const waited = strings(cardOf(tree, asks[0].key)).find((line) => line.startsWith('waiting since'));
+    assert.ok(waited, `${name}: the card draws its wait time`);
+    assert.equal(colourOf(tree, waited), mockup.dim, `${name}: the wait time is dim`);
+    assert.equal(colourOf(tree, '$ '), MOCKUP_SHADES[name].working, `${name}: the command prompt is working's text shade`);
+    assert.equal(colourOf(tree, 'Handled'), mockup.muted, `${name}: the Handled heading is muted`);
+    assert.equal(colourOf(tree, 'Running'), mockup.muted, `${name}: the Running heading is muted`);
+    assert.equal(colourOf(tree, 'No Undo: the job may already have acted, so correct it in its tab'), mockup.dim, `${name}: the No Undo line is dim`);
+  }
+});
+
 // new behaviour: a preferred option tile draws its description in `foreground`, as `muted` on its tint is below 4.5:1; a plain tile keeps `muted`.
 test("a preferred option tile's description is in foreground, a plain tile's in muted", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR] })], problems: [] }) });
