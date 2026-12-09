@@ -1380,11 +1380,12 @@ function readDeclaration(evidence, cwd) {
  * The owed fields of one mutation triplet, as [field, reason] pairs, and whether its test selection went unchecked.
  * An out-of-order triplet reports only its order, since the other fields compare the wrong receipts.
  * @param {string} test @param {ReceiptEntry} pass @param {ReceiptEntry} red @param {ReceiptEntry} restored
- * @returns {{ problems: [string, string][], unchecked: boolean }}
+ * `redUnchecked` is set when the red run recorded only a nested failure sharing the declared test's leaf name.
+ * @returns {{ problems: [string, string][], unchecked: boolean, redUnchecked: boolean }}
  */
 function mutationProblems(test, pass, red, restored) {
   if (!(pass.line < red.line && red.line < restored.line)) {
-    return { problems: [['order', `the receipts are lines ${pass.line}, ${red.line} and ${restored.line}, not pass then red then restored`]], unchecked: false };
+    return { problems: [['order', `the receipts are lines ${pass.line}, ${red.line} and ${restored.line}, not pass then red then restored`]], unchecked: false, redUnchecked: false };
   }
   /** @type {[string, string][]} */
   const problems = [];
@@ -1406,10 +1407,21 @@ function mutationProblems(test, pass, red, restored) {
   if (patterns.length > 0 && !selected) problems.push(['selection', `no --test-name-pattern in the pass run's command matches the test "${test}"`]);
   /** @type {unknown} */
   const redTests = red.tests;
+  let redUnchecked = false;
   if (redTests === 'unread') problems.push(['red.tests', 'the red run did not record its test outcomes (unread)']);
   else if (isRecord(redTests) && redTests.fail === 0) problems.push(['red.tests', 'the red run recorded no failing test']);
-  else if (isRecord(redTests) && Array.isArray(redTests.notPassed) && !redTests.notPassed.some((row) => Array.isArray(row) && row[1] === test)) {
-    problems.push(['red.tests', `the red run's recorded failures do not include the declared test "${test}"`]);
+  else if (isRecord(redTests) && Array.isArray(redTests.notPassed)) {
+    const rows = redTests.notPassed.filter(Array.isArray);
+    const own = rows.filter((row) => row[1] === test);
+    if (own.some((row) => row[3] === 'fail')) {
+      // The red run caught the declared test.
+    } else if (own.length > 0) {
+      problems.push(['red.tests', `the red run recorded the declared test "${test}" as ${own[0][3]}, not failed`]);
+    } else if (rows.some((row) => row[2] > 0 && row[3] === 'fail' && test.endsWith(` ${row[1]}`))) {
+      redUnchecked = true;
+    } else {
+      problems.push(['red.tests', `the red run's recorded failures do not include the declared test "${test}"`]);
+    }
   }
   if (![pass, red, restored].every(({ head }) => isCommitId(head) && head === pass.head)) {
     problems.push(['head', `the receipts ran on ${[pass, red, restored].map(({ head }) => shortHead(head)).join(', ')}, not on one commit`]);
@@ -1430,7 +1442,7 @@ function mutationProblems(test, pass, red, restored) {
   if (restoredStart === null || restoredStart !== passStart) {
     problems.push(['restored.diff', `the restored run did not start from the pass run's tree (diff=${restored.diff})`]);
   }
-  return { problems, unchecked: patterns.length === 0 };
+  return { problems, unchecked: patterns.length === 0, redUnchecked };
 }
 
 const CONVERGENCE_FENCE = '```json title="Convergence paths"';
@@ -1563,9 +1575,10 @@ function runPreReview({ evidence, pending, worklog }, before, { cwd, env, output
     }
   });
   for (const { mutation, index, pass, red, restored } of triplets) {
-    const { problems, unchecked } = mutationProblems(mutation.test, pass, red, restored);
+    const { problems, unchecked, redUnchecked } = mutationProblems(mutation.test, pass, red, restored);
     for (const [field, reason] of problems) refuse(`mutations[${index}].${field}`, reason);
     if (unchecked) lines.push(`mutations[${index}].selection: not machine-checked`);
+    if (redUnchecked) lines.push(`mutations[${index}].red.tests: not machine-checked`);
     if (problems.length === 0) {
       lines.push(`mutation "${mutation.test}": proven (pass line ${mutation.pass}, red line ${mutation.red}, restored line ${mutation.restored})`);
     }
