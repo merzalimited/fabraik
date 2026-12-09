@@ -707,6 +707,22 @@ test('home check: a linked cache parent is refused with the link to replace and 
   assert.deepEqual(readdirSync(outside), []);
 });
 
+// Attaches index and fsmonitor probes to the Home and returns their marker path function.
+function indexAndFsmonitorProbe(fx) {
+  const git = homeGit(fx);
+  const hooks = join(fx.base, 'hooks');
+  mkdirSync(hooks);
+  const marker = (name) => join(fx.base, `${name}-ran`);
+  const script = (name) => `#!/bin/sh\n: > '${marker(name).replaceAll('\\', '/')}'\n`;
+  writeFileSync(join(hooks, 'post-index-change'), script('post-index-change'), { mode: 0o755 });
+  const monitor = join(fx.base, 'fsmonitor');
+  writeFileSync(monitor, script('fsmonitor'), { mode: 0o755 });
+  git('config', 'core.hooksPath', hooks);
+  // A shell runs the hook command, so its path takes forward slashes to survive Windows.
+  git('config', 'core.fsmonitor', monitor.replaceAll('\\', '/'));
+  return marker;
+}
+
 // Attaches a clean filter that records its run to the lock, leaves the working lock's bytes, and returns the marker's path.
 function cleanFilterProbe(fx) {
   const marker = join(fx.base, 'clean-filter-ran');
@@ -1440,16 +1456,60 @@ test('ANTI-REGRESSION: home update loses a competing activation', async (t) => {
 });
 
 // new behaviour
+test('ANTI-REGRESSION: home update gives a working repair for an encoded lock', async (t) => {
+  const exec = serve(t);
+  const fx = updatable(t);
+  const git = homeGit(fx);
+  git('config', 'core.autocrlf', 'false');
+  const filterMarker = cleanFilterProbe(fx);
+  appendFileSync(join(fx.target, '.git', 'info', 'attributes'), `${LOCK} working-tree-encoding=UTF-16LE\n`);
+  const encoded = Buffer.from(lockFor(T1), 'utf16le');
+  writeFileSync(join(fx.target, LOCK), encoded);
+  const before = lockState(fx);
+  const index = readFileSync(join(fx.target, '.git', 'index'));
+  const marker = indexAndFsmonitorProbe(fx);
+
+  const result = await homeUpdate(fx, T2.tag, exec);
+  assert.equal(result.status, 1, reply(result));
+  for (const file of [filterMarker, marker('post-index-change'), marker('fsmonitor')]) {
+    assert.equal(existsSync(file), false, `${file} ran during refusal`);
+  }
+  assert.deepEqual(readFileSync(join(fx.target, LOCK)), encoded, 'the encoded lock changed');
+  assert.deepEqual(readFileSync(join(fx.target, '.git', 'index')), index, 'the index changed');
+  assert.deepEqual(lockState(fx), before, 'the ref, staged entry or working lock changed');
+
+  const fallback = await homeUpdate(fx, T2.tag, exec, undefined, { env: { ...process.env, ...fx.env, GIT_ATTR_SOURCE: 'missing-tree' } });
+  assert.equal(fallback.status, 1, reply(fallback));
+  assert.deepEqual(fallback.lines, ['update: refused (the lock committed at HEAD, its staged entry and the lock in the checkout disagree); wait for any running `fabraik update` to finish; review the lock with `git diff --cached` and `git diff`, saving any edit you mean to keep; then run `git restore --staged --worktree -- .agents/fabraik-lock.json`. A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs.']);
+
+  assert.ok(result.text.includes('working-tree-encoding'), reply(result));
+  const instructions = ['git rev-parse --git-path info/attributes', '.agents/fabraik-lock.json !working-tree-encoding', 'git restore --staged --worktree -- .agents/fabraik-lock.json'];
+  let previous = -1;
+  for (const instruction of instructions) {
+    const at = result.text.indexOf(instruction, previous + 1);
+    assert.ok(at > previous, reply(result));
+    previous = at;
+  }
+  const attributes = git('rev-parse', '--git-path', 'info/attributes');
+  appendFileSync(join(fx.target, attributes), `${LOCK} !working-tree-encoding\n`);
+  git('restore', '--staged', '--worktree', '--', LOCK);
+  const updated = await homeUpdate(fx, T2.tag, exec);
+  assert.equal(updated.status, 0, reply(updated));
+  assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T2).trim());
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockFor(T2));
+});
+
+// new behaviour
 test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair message', async (t) => {
   const exec = serve(t);
   const safeRepair = (result) => {
     assert.match(result.text, SAFE_REPAIR, reply(result));
     assert.ok(result.text.includes(LEFTOVER), reply(result));
+    assert.ok(!result.text.includes('working-tree-encoding'), reply(result));
   };
   const headOnT2 = (fx) => commitLockAside(fx, lockFor(T2));
   let index;
   let marker;
-  let utf16;
   const states = [
     { what: 'HEAD on T2 with the index and the working lock on T1', tag: T2.tag, make: headOnT2 },
     { what: 'a T3 update from HEAD on T2 with the index and the working lock on T1 leaves the ref unchanged', tag: T3.tag, make: headOnT2 },
@@ -1511,18 +1571,6 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
         assert.equal(existsSync(marker), false, 'the clean filter ran');
         assert.deepEqual(readFileSync(join(fx.target, '.git', 'index')), index, 'the index changed');
       },
-    },
-    // new behaviour
-    {
-      what: 'a working lock checked out in another text encoding is refused', tag: T2.tag,
-      make: (fx) => {
-        const git = homeGit(fx);
-        appendFileSync(join(fx.target, '.git', 'info', 'attributes'), `${LOCK} working-tree-encoding=UTF-16LE\n`);
-        utf16 = Buffer.from(lockFor(T1), 'utf16le');
-        writeFileSync(join(fx.target, LOCK), utf16);
-        git('config', 'core.autocrlf', 'false');
-      },
-      kept: (fx) => assert.deepEqual(readFileSync(join(fx.target, LOCK)), utf16, 'the UTF-16LE working lock was replaced'),
     },
   ];
   for (const { what, tag, make, skip, kept } of states) {
@@ -1666,16 +1714,7 @@ test('ANTI-REGRESSION: home update comparing a stat-dirty working lock runs no f
   const exec = serve(t);
   const fx = updatable(t);
   const git = homeGit(fx);
-  const hooks = join(fx.base, 'hooks');
-  mkdirSync(hooks);
-  const marker = (name) => join(fx.base, `${name}-ran`);
-  const script = (name) => `#!/bin/sh\n: > '${marker(name).replaceAll('\\', '/')}'\n`;
-  writeFileSync(join(hooks, 'post-index-change'), script('post-index-change'), { mode: 0o755 });
-  const monitor = join(fx.base, 'fsmonitor');
-  writeFileSync(monitor, script('fsmonitor'), { mode: 0o755 });
-  git('config', 'core.hooksPath', hooks);
-  // A shell runs the hook command, so its path takes forward slashes to survive Windows.
-  git('config', 'core.fsmonitor', monitor.replaceAll('\\', '/'));
+  const marker = indexAndFsmonitorProbe(fx);
   // The working lock keeps its bytes but no longer matches the index's recorded stat data.
   const later = new Date(Date.now() + 60_000);
   utimesSync(join(fx.target, LOCK), later, later);

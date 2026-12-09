@@ -296,7 +296,10 @@ unreadable Herdr reply or a committed project list that does not parse, the upda
 ##### Repair and rollback
 
 When the lock committed at `HEAD`, its staged entry and the lock in the checkout disagree, the update refuses before the
-write (exit 1) or reports the state after it (exit 4), and prints:
+write (exit 1) or reports the state after it (exit 4).
+
+If the refusal names `working-tree-encoding`, follow the printed steps to clear it for the lock before you
+restore and retry. For other mismatches, the update prints:
 
 ```text title="Output"
 wait for any running `fabraik update` to finish; review the lock with `git diff --cached` and `git diff`, saving any edit you mean to keep; then run `git restore --staged --worktree -- .agents/fabraik-lock.json`. A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs
