@@ -27,7 +27,7 @@ import { basename, join } from 'node:path';
 // A test run inside a coordinated Herdr job would otherwise hand the job's own markers to the child,
 // which then takes the coordinated-job route.
 const isJobVariable = (name) =>
-  ['FABRAIK_COORDINATED_JOB', 'FABRAIK_WORKFLOW_ROOT', 'PRE_APPROVED_RUN_SESSION', 'PRE_APPROVED_RUN_CARD'].includes(name) ||
+  ['FABRAIK_COORDINATED_JOB', 'FABRAIK_WORKFLOW_ROOT', 'PRE_APPROVED_RUN_SESSION', 'PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO'].includes(name) ||
   name.startsWith('HC_') ||
   name.startsWith('HERDR_');
 

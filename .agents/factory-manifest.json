@@ -679,7 +679,7 @@
     },
     {
       "path": ".claude/hooks/block-unsafe-git.mjs",
-      "sha256": "bb9a192081b5f475fa7e7289c72430429fcd5ede981af380559136d2d9e0487a"
+      "sha256": "fa3179b7a30ea64e1cad3bd38f36539267420a0de960ebe71e178cf3d100de7d"
     },
     {
       "path": ".claude/hooks/check-builder-handoff.mjs",
@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "b3294ead19bafd492e9d346335b916c2069944cdb991c5d78ae99a422aa38c39"
+      "sha256": "ff1b25704db61bfa35e9cac917c762fa27a3a4d216ef9cb29a8d18b164f63844"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1661,7 +1661,7 @@
     },
     {
       "path": "scripts/lib/fake-gh.mjs",
-      "sha256": "3c81df0a042f598581e8ada25e2182fa46e047a14401b9926a7a598599911991"
+      "sha256": "5e661ab6bee41aff6a7b0423c2a10ff2172018d440f10961aa2babab7fb5e739"
     },
     {
       "path": "scripts/lib/gh-exec.mjs",
@@ -1917,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "30c02721cfe38efdc3c4ee46bc3af7359c79d71d2f75d554aca428d96c5034d8"
+      "sha256": "922ac52951b8e153712a95f5a2c5c5a8c473717eafaab857f5649bfdda4a0ccd"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
