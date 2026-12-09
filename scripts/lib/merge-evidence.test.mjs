@@ -410,6 +410,11 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const cardThenSecondSummary = reviewSection(...cardLines, '', ...findingsBlock([DEFERRED_FINDING, '<summary>Decision card</summary>']));
   assert.equal(reviewFingerprint(withSection(cardThenSecondSummary), 'the saved write-up'), fingerprint(cardThenSecondSummary),
     'a well-formed card followed by a second Decision card summary leaves the whole section hashed');
+  // new behaviour: the opener counts only where `<details>` starts the line itself; a card indented by four spaces is a
+  // literal code block on GitHub, so its lines stay in the hash.
+  const indentedCard = reviewSection(...findingsBlock([DEFERRED_FINDING]), '', ...cardLines.map((line) => `    ${line}`));
+  assert.equal(reviewFingerprint(withSection(indentedCard), 'the saved write-up'), fingerprint(indentedCard),
+    'an indented Decision card leaves the whole section hashed');
   const wholeMissingOpener = { [head]: statusReply(head, [deferralStatus(approvalOf(1, missingOpenerSection([DEFERRED_FINDING])))]) };
 
   // new behaviour: an approval lifts only the ordinary deferred hold; a sign-off fallback needs deferred=0 whatever the
