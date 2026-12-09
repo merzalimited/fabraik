@@ -6531,6 +6531,11 @@ test('the Board strip sits on canvas with a blocked count chip and round pills, 
   assert.ok(strip, `the strip is drawn: ${strings(tree).join(' | ')}`);
   assert.equal(lastCall(strip, 'bg'), 'canvas', 'the strip is on canvas');
   assert.ok(!called(strip, 'bg').some(([role]) => role === 'blocked14'), 'the strip is not tinted blocked');
+  assert.deepEqual([lastCall(strip, 'h'), lastCall(strip, 'px'), lastCall(strip, 'gap')], [38, 12, 6], 'the strip is 38 high, pads 12 across and sets its parts 6 apart');
+  assert.equal(called(strip, 'overflow_x_scrollbar').length, 1, 'the strip scrolls across');
+  const lead = pathTo(strip, 'Also waiting on you').at(-1);
+  assert.deepEqual([lastCall(lead, 'text_size'), called(lead, 'font_medium').length, called(lead, 'font_semibold').length], [11.5, 1, 0], 'the lead is 11.5 and medium, not semibold');
+  assert.ok(pathTo(strip, 'Also waiting on you').some((found) => lastCall(found, 'text_color') === 'muted'), 'the lead is in the muted role');
   const chip = [...walk(strip)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '4');
   assert.ok(chip, 'the count 4 is drawn alone');
   assert.equal(lastCall(chip, 'bg'), 'blocked26', 'the count chip is tinted in the blocked role');
@@ -6540,13 +6545,18 @@ test('the Board strip sits on canvas with a blocked count chip and round pills, 
     const name = nameOf(pill);
     assert.equal(lastCall(pill, 'rounded'), 12, `${name}: the pill is round`);
     assert.equal(lastCall(pill, 'h'), 24, `${name}: the pill is 24 high`);
+    assert.equal(lastCall(pill, 'px'), 9, `${name}: the pill pads 9 across`);
+    assert.equal(lastCall(pill, 'bg'), 'surface', `${name}: the pill is on surface`);
+    assert.deepEqual([called(pill, 'border_1').length, lastCall(pill, 'border_color')], [1, 'border'], `${name}: the pill has a border`);
+    assert.equal(lastCall(pill, 'text_size'), 11.5, `${name}: the pill text is 11.5`);
     const dot = pill.kids.find((kid) => typeof kid !== 'string' && kid.kids.length === 0);
     assert.ok(dot, `${name}: the pill leads with a dot`);
     assert.equal(lastCall(dot, 'bg'), role, `${name}: the dot is in the ${role} role`);
+    assert.equal(lastCall(dot, 'size'), 6, `${name}: the dot is 6`);
     assert.deepEqual(called(pathTo(pill, ref).at(-1), 'font_family').at(-1), ['Fira Code'], `${name}: the card number is monospace`);
     assert.equal(pill.kids.at(-1) === ref || textOf(pill.kids.at(-1)).trim() === ref, true, `${name}: the card number ends the pill`);
   }
-  assert.equal(called(named(tree, '1 more'), 'border_color')[0]?.[0], 'foreground00', 'the 1 more control is a ghost control');
+  assert.equal(called(named(tree, '1 more →'), 'border_color')[0]?.[0], 'foreground00', 'the 1 more control is a ghost control');
 });
 
 test("the Board strip counts other projects' waiting items and opens each in place", async () => {
