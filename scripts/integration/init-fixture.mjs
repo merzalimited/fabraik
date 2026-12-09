@@ -491,6 +491,16 @@ export function omittedOn(name, platform = process.platform) {
   return scoped && scoped.profile !== name ? scoped.label : null;
 }
 
+// Child-suite titles whose outcome each profile reports, so every lane shows them ran.
+const LANE_TITLES = new Set([
+  '929 refuses unverifiable Codex Herdr bind callbacks',
+  "a coordinated job bound to its project's repository publishes only where its origin carries that repository id",
+  'a coordinated job bound to its project publishes only from its registered job checkout',
+  "answer-menu writes only the named ask's answer and refuses a changed, answered or no longer waiting ask",
+  "homeJobWorktrees lists a job worktree linked to its enrolled clone and leaves out a substitute clone's job worktree with the same branch and origin",
+  'checks wait: origin, repository, identity and default-branch refusals stop before the reads they guard',
+]);
+
 export function assertInstalledSuite(t, sample, name, platform = process.platform) {
   const pkg = JSON.parse(readFileSync(join(sample.target, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts['test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
@@ -506,6 +516,6 @@ export function assertInstalledSuite(t, sample, name, platform = process.platfor
   const counts = childSuiteCounts(suite.stdout, suite.diagnostic);
   t.diagnostic(`installed child suite ${name}: ${JSON.stringify(counts)}`);
   reportChildSuiteTimings(t, `installed child suite ${name}`, suite.stdout);
-  const wanted = (title) => title.startsWith('cap lock: ') || title === '929 refuses unverifiable Codex Herdr bind callbacks';
+  const wanted = (title) => title.startsWith('cap lock: ') || LANE_TITLES.has(title);
   childSuiteOutcomes(suite.stdout, wanted).forEach(({ title, result }) => t.diagnostic(`installed child suite ${name} outcome: ${result} ${title}`));
 }
