@@ -1389,7 +1389,7 @@ test('ANTI-REGRESSION: home update refuses a damaged cache, lock unchanged', asy
     const fx = updatable(st);
     // The cache root's `releases` folder moved aside whole, so the link reaches byte-identical, verifying contents.
     const releases = dirname(fx.folder);
-    const outside = join(fx.base, 'cache', 'outside-releases');
+    const outside = join(dirname(releases), '..', 'outside-releases');
     renameSync(releases, outside);
     try {
       symlinkSync(outside, releases, process.platform === 'win32' ? 'junction' : 'dir');
@@ -1672,7 +1672,8 @@ test('ANTI-REGRESSION: home update comparing a stat-dirty working lock runs no f
   const monitor = join(fx.base, 'fsmonitor');
   writeFileSync(monitor, script('fsmonitor'), { mode: 0o755 });
   git('config', 'core.hooksPath', hooks);
-  git('config', 'core.fsmonitor', monitor);
+  // A shell runs the hook command, so its path takes forward slashes to survive Windows.
+  git('config', 'core.fsmonitor', monitor.replaceAll('\\', '/'));
   // The working lock keeps its bytes but no longer matches the index's recorded stat data.
   const later = new Date(Date.now() + 60_000);
   utimesSync(join(fx.target, LOCK), later, later);

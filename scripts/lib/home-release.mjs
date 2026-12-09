@@ -329,7 +329,10 @@ export function buildCache({ release, root, platform }) {
     return { folder, built: true };
   } catch (error) {
     discard(staging);
-    if (!TAKEN.includes(/** @type {NodeJS.ErrnoException} */ (error).code ?? '')) throw error;
+    const code = /** @type {NodeJS.ErrnoException} */ (error).code ?? '';
+    // macOS answers a rename over an existing read-only folder with EACCES; with nothing there it is a real denial.
+    const taken = TAKEN.includes(code) || (code === 'EACCES' && lstatSync(folder, { throwIfNoEntry: false }) !== undefined);
+    if (!taken) throw error;
   }
   const problems = verifyCache({ release, folder, platform });
   if (problems[0]?.cause === 'a link, not a folder') {
