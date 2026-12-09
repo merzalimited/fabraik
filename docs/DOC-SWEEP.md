@@ -110,10 +110,7 @@ Three things hold it, and none of them is GitHub:
 1. This manual's rules: merge only the sweep's own pull request, only under the landing rule in the procedure;
    never push to `main`; never skip the hooks.
 2. The pre-push gate, `scripts/gates/pre-push-main`, which runs only where `npm ci` has armed the hooks and the
-   push did not skip them. It admits to `main` only qualifying documentation and setting-only seat changes, and
-   among the documentation it admits are the permitted glossary/README paths, `docs/EXTRACTION-RECORD.md` and other
-   qualifying documents under `docs/`. For admitted documentation paths the rule never to push to `main` is still
-   the routine's only limit.
+   push did not skip them. It admits to `main` only a Tier 2 settings save and a setting-only change of Fabraik's own seats, so it refuses every documentation path the routine could write.
 3. The branch name. The check judges only a branch whose name begins `docs-sweep/` or `docs-triage/`, which GitHub
    compares without regard to letter case, and the routine opens its pull request under the owner's identity, so a
    run steered off that prefix would land on `test` alone: the branch name in the procedure's first step is part of

@@ -9,6 +9,10 @@
       "Bash(gh pr merge --auto --squash --delete-branch *)",
       "Bash(gh pr merge --squash --delete-branch --match-head-commit *)",
       "Bash(git worktree add .claude/worktrees/*)"
+    ],
+    "ask": [
+      "Bash(node scripts/settings.mjs main *)",
+      "Bash(node ./scripts/settings.mjs main *)"
     ]
   },
   "hooks": {

@@ -226,7 +226,7 @@ The repository checks are `npm run test:scripts`, `npm run lint` and `npm run li
 
 ## Architecture seams
 
-All `merzalimited/fabraik` jobs use reviewed pull requests. Its
+All `merzalimited/fabraik` jobs use reviewed pull requests; a Tier 2 settings save goes straight to `main`. Its
 [Herdr delivery route](.agents/skills/resume/references/herdr-job.md#deliver-through-the-native-merge-queue) uses
 GitHub's native queue.
 

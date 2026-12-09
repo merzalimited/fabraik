@@ -1,6 +1,6 @@
 // settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, and the classifier of a proposed
-// change. The project half is read from the repository's fetched main; the machine half is the lead file's cap and a home's
-// enrolled projects.
+// change. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
+// is the lead file's cap and a home's enrolled projects.
 //
 // Taking a snapshot writes nothing; writeCap saves the cap under the caller's lock. Every refusal is a thrown Error naming its cause, and git's own output is never
 // echoed because it can hold credentials.
@@ -14,7 +14,7 @@ import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from 
 import { coordinatedHomeProjects } from './home-project.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, isRecord, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, WAIT_LEVELS } from './runtimes.mjs';
+import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
 import { overrideProblems, SETTING_NAMES, seatSettingValues, substituteSeatSettings } from './seat-settings.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -252,53 +252,17 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
   return { state: { ...state, turnCap: cap === undefined ? null : Math.min(cap, shipped.maxTurns) }, shared: restored.data };
 }
 
-// The settings a project's header stands for, each at its effective value: a key left out reads as its default.
-function effectiveSettings(header) {
-  return {
-    waitForOwner: header.waitForOwner,
-    planApproval: header.settings.planApproval === true,
-    claudeReviewFallback: header.claudeReviewFallback,
-    supplementalReviewer: header.supplementalReviewer,
-    greptile: header.greptile,
-    herdr: header.herdr,
-    deliveryLane: header.deliveryLane,
-    docSweep: header.docSweep,
-    docsSite: header.docsSite,
-    crossFamilyReview: header.crossFamilyReview,
-    coordinator: header.coordinator,
-    externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
-    jobHistory: header.jobHistory,
-  };
-}
-
-// Keys whose tier the card does not define: a change to one is refused rather than classified.
-const UNTIERED = ['version', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'jobHistory'];
-
-const change = (/** @type {number} */ tier, /** @type {string | null} */ direction = null) => ({ outcome: 'change', tier, direction });
-
-// The tier and direction of a project key moving from the effective value `from` to `to`. Tightening is tier 2, loosening tier 3.
-function judge(key, from, to) {
-  switch (key) {
-    case 'waitForOwner': return WAIT_LEVELS.indexOf(to) < WAIT_LEVELS.indexOf(from) ? change(2, 'tighten') : change(3, 'loosen');
-    case 'planApproval': return to ? change(2, 'tighten') : change(3, 'loosen');
-    case 'claudeReviewFallback': return to === null ? change(2, 'tighten') : change(3, from === null ? 'loosen' : 'change');
-    case 'supplementalReviewer': return change(2);
-    default: return change(4);
-  }
-}
-
 /**
- * Fetched main's project settings and seat values, with the time they were read.
- * @param {{ root: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
+ * The project half of readSettingsState, which reads nothing of the machine: fetched main's, or commit `oid`'s, stored
+ * settings, the repository its manifest names canonical, its project snapshot and the classifier of a project change.
+ * @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string }} options
  */
-export async function readSettingsState({
+export function readProjectSettings({
   root,
+  oid: pinned,
   git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } }),
-  configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
-  home,
-  now = Date.now,
 }) {
-  const oid = fetchedMain(git, root);
+  const oid = pinned ?? fetchedMain(git, root);
   const settingsBytes = fileAt(git, oid, SETTINGS_PATH);
   const settingsText = settingsBytes?.toString('utf8');
   const manifestBytes = fileAt(git, oid, MANIFEST_PATH);
@@ -317,23 +281,9 @@ export async function readSettingsState({
   });
   const seats = read.map(({ state }) => state);
 
-  const capPath = leadFilePath({ XDG_CONFIG_HOME: configHome });
-  const cap = readCap(capPath);
-  const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
-
-  // Validates a proposed change through the readers that judge the real files, then gives its tier and direction.
+  // Validates a proposed project change through the readers that judge the real files, then gives its tier and direction.
   const classify = (/** @type {Record<string, any>} */ proposal) => { // any because a proposal is untrusted input, checked below
     const { scope, key, value } = proposal;
-    if (scope === 'machine') {
-      if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
-      if (key === 'cap') {
-        const problem = capProblem(value);
-        if (problem) throw new Error(problem);
-        return value === cap ? { outcome: 'unchanged' } : change(1);
-      }
-      if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');
-      return JSON.stringify(value) === JSON.stringify(enrolled) ? { outcome: 'unchanged' } : change(1);
-    }
     if (scope !== 'project') throw new Error(`unknown settings scope ${JSON.stringify(scope)}`);
 
     const proposed = structuredClone(header.settings);
@@ -372,7 +322,46 @@ export async function readSettingsState({
     return JSON.stringify(from) === JSON.stringify(to) ? { outcome: 'unchanged' } : judge(key, from, to);
   };
 
-  // The classifier compares against its own state, so a caller editing the snapshot changes no later answer.
+  // The classifier compares against its own state, so a caller editing what is returned changes no later answer.
+  return {
+    classify,
+    stored: structuredClone(header.settings),
+    canonical: manifest.canonical,
+    snapshot: structuredClone({ oid, runtimes: header.runtimes, settings: effectiveSettings(header), seats }),
+  };
+}
+
+/**
+ * Fetched main's project settings and seat values, with the time they were read; with `oid`, those of that commit,
+ * which the caller has fetched, in place of fetched main.
+ * @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string, configHome?: string, home?: string, now?: () => number }} options
+ */
+export async function readSettingsState({
+  root,
+  oid,
+  git,
+  configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+  home,
+  now = Date.now,
+}) {
+  const project = readProjectSettings({ root, oid, git });
+  const capPath = leadFilePath({ XDG_CONFIG_HOME: configHome });
+  const cap = readCap(capPath);
+  const enrolled = home === undefined ? undefined : coordinatedHomeProjects(home).map(({ name }) => name);
+
+  const classify = (/** @type {Record<string, any>} */ proposal) => { // any because a proposal is untrusted input, checked below
+    const { scope, key, value } = proposal;
+    if (scope !== 'machine') return project.classify(proposal);
+    if (key !== 'cap' && key !== 'enrolledProjects') throw new Error(`unknown machine setting ${JSON.stringify(key)}`);
+    if (key === 'cap') {
+      const problem = capProblem(value);
+      if (problem) throw new Error(problem);
+      return value === cap ? { outcome: 'unchanged' } : change(1);
+    }
+    if (!Array.isArray(value) || value.some((name) => typeof name !== 'string' || name === '') || new Set(value).size !== value.length) throw new Error('enrolledProjects must be a list of distinct project names');
+    return JSON.stringify(value) === JSON.stringify(enrolled) ? { outcome: 'unchanged' } : change(1);
+  };
+
   return {
     classify,
     snapshot: structuredClone({
@@ -383,12 +372,7 @@ export async function readSettingsState({
           ? { state: 'not-applicable', cause: 'no home given' }
           : { state: 'read', names: /** @type {string[]} */ (enrolled) },
       },
-      project: {
-        oid,
-        runtimes: header.runtimes,
-        settings: effectiveSettings(header),
-        seats,
-      },
+      project: project.snapshot,
     }),
   };
 }

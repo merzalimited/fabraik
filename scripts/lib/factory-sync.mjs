@@ -50,7 +50,9 @@
 // `release` record among them, with `seatDefaults` directly before `entries` and left out when no seat is
 // overridden. It returns the seats it wrote and whether it rewrote the manifest, so a settings file whose
 // values equal the shared defaults, which changes the manifest alone, is told from a run that wrote nothing. A second
-// run writes nothing.
+// run writes nothing. renderedSeats is its render without the disk: the seats and manifest a settings text gives over
+// seat bytes its caller reads, which a push gate compares with a pushed commit. retuneCanonicalSeats is the canonical
+// repository's counterpart, which edits the seat files themselves.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -505,6 +507,41 @@ export function recordIndexModes(root, entries, attempting) {
   }
 }
 
+/**
+ * The render of `settingsText`, a settings file's text or undefined for none, over a tree whose parsed manifest is
+ * `manifest`, as { files, manifestText }: `files` maps each seat path whose bytes the render changes to its rendered
+ * { data, mode }, keeping the mode `read` gave, and `manifestText` is the manifest the render records. `read(path)`
+ * gives a seat's { data, mode } in that tree, refusing anything but a regular file; it is asked only for a seat the
+ * settings file or seatDefaults names whose runtime the settings keep. It writes nothing and refuses as renderSettings
+ * does, apart from the origin, which only a tree on disk has.
+ */
+export function renderedSeats({ manifest, settingsText, read }) {
+  const settings = settingsWithSeats(settingsText, manifest);
+  const { seats: overrides } = settings;
+  const recorded = manifest.seatDefaults;
+
+  const defaults = new Map();
+  const files = new Map();
+  for (const path of [...new Set([...overrides.keys(), ...recorded.keys()])].sort()) {
+    if (leftOutCause(settings, path) !== null) continue;
+    const { data, mode } = read(path);
+    const restored = substituteSeatSettings(path, data, recorded.get(path) ?? {});
+    if (sha256(restored.data) !== manifest.entries.find((entry) => entry.path === path).sha256) {
+      throw new Error(`${path}: its bytes outside its setting lines are not the shared file the manifest records, so no settings can be rendered into it; put the seat file back as the last update or render left it, then run node scripts/factory-sync.mjs --render`);
+    }
+    const rendered = renderSeat(path, restored.data, overrides.get(path) ?? {});
+    if (overrides.has(path)) defaults.set(path, rendered.replaced);
+    if (!rendered.data.equals(data)) files.set(path, { data: rendered.data, mode });
+  }
+  const pairs = [];
+  for (const [key, value] of Object.entries(manifest)) {
+    if (key === 'seatDefaults') continue;
+    if (key === 'entries' && defaults.size > 0) pairs.push(['seatDefaults', seatsRecord(defaults)]);
+    pairs.push([key, value]);
+  }
+  return { files, manifestText: `${JSON.stringify(Object.fromEntries(pairs), null, 2)}\n` };
+}
+
 // Applies the settings file of the tree at root to its seats, per the contract at the top of this file. Returns the
 // seat paths whose bytes it changed, sorted, and whether it rewrote the manifest, as { seats, manifest }.
 export function renderSettings(root) {
@@ -516,35 +553,54 @@ export function renderSettings(root) {
   if (isGithubRepository(origin, manifest.canonical)) {
     throw new Error(`the origin is the canonical github.com/${manifest.canonical}, whose seat lines are the defaults: a retune there edits the seat file, and no settings file is rendered`);
   }
-  const settings = settingsWithSeats(readSettingsFile(tree), manifest);
-  const { seats: overrides } = settings;
-  const recorded = manifest.seatDefaults;
+  const { files, manifestText } = renderedSeats({
+    manifest,
+    settingsText: readSettingsFile(tree),
+    read: (path) => ({ mode: checkRegularFile(tree, path).mode & 0o777, data: readFileSync(join(tree, path)) }),
+  });
 
-  const defaults = new Map();
-  const changed = new Map();
-  for (const path of [...new Set([...overrides.keys(), ...recorded.keys()])].sort()) {
-    if (leftOutCause(settings, path) !== null) continue;
-    const mode = checkRegularFile(tree, path).mode & 0o777;
-    const full = join(tree, path);
-    const data = readFileSync(full);
-    const restored = substituteSeatSettings(path, data, recorded.get(path) ?? {});
-    if (sha256(restored.data) !== manifest.entries.find((entry) => entry.path === path).sha256) {
-      throw new Error(`${path}: its bytes outside its setting lines are not the shared file the manifest records, so no settings can be rendered into it; put the seat file back as the last update or render left it, then run node scripts/factory-sync.mjs --render`);
+  for (const [path, { data, mode }] of files) writeRegular(join(tree, path), data, mode);
+  const manifestChanged = manifestText !== readFileSync(join(tree, MANIFEST_PATH), 'utf8');
+  if (manifestChanged) writeRegular(join(tree, MANIFEST_PATH), manifestText, 0o644);
+  return { seats: [...files.keys()], manifest: manifestChanged };
+}
+
+/**
+ * Retunes seats in the canonical repository at root, whose seat lines are the defaults: `seats` maps each seat path
+ * to the values it takes. Each seat's installed copy and its source under src/ must be identical and the bytes its
+ * manifest entry records; both get the new values in their setting lines, and the manifest gets the seat's new hash on
+ * its hash line, so no other byte changes. Refuses a tree whose origin is not the manifest's canonical, and a value
+ * that gives the seat a problem its bytes do not have, before any write. Returns every path it wrote.
+ */
+export function retuneCanonicalSeats(root, seats) {
+  // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, the root the seats are read under
+  const tree = realpathSync(root);
+  checkRegularFile(tree, MANIFEST_PATH);
+  const manifestText = readFileSync(join(tree, MANIFEST_PATH), 'utf8');
+  const manifest = parseManifest(manifestText, MANIFEST_PATH);
+  if (!isGithubRepository(git(tree, 'remote', 'get-url', 'origin'), manifest.canonical)) {
+    throw new Error(`the origin is not the canonical github.com/${manifest.canonical}: a seat there is retuned through its settings file`);
+  }
+  const lines = manifestText.split('\n');
+  const writes = [];
+  for (const [path, values] of seats) {
+    const entry = manifest.entries.find((candidate) => candidate.path === path && !('region' in candidate));
+    if (!entry) throw new Error(`${path} is not a file entry of ${MANIFEST_PATH}`);
+    const source = `src/${path}`;
+    const modes = [checkRegularFile(tree, path).mode & 0o777, checkRegularFile(tree, source).mode & 0o777];
+    const data = readFileSync(join(tree, path));
+    if (!data.equals(readFileSync(join(tree, source))) || sha256(data) !== entry.sha256) {
+      throw new Error(`${path}: its source, its installed copy and its manifest record differ, so it cannot be retuned`);
     }
-    const rendered = renderSeat(path, restored.data, overrides.get(path) ?? {});
-    if (overrides.has(path)) defaults.set(path, rendered.replaced);
-    if (!rendered.data.equals(data)) changed.set(path, { full, data: rendered.data, mode });
+    const rendered = substituteSeatSettings(path, data, values).data;
+    const problems = overrideProblems(path, data, rendered);
+    if (problems.length > 0) throw new Error(`${path}: the retune introduces: ${problems.join('; ')}`);
+    const at = lines.indexOf(`      "path": ${JSON.stringify(path)},`);
+    if (at === -1 || lines[at + 1] !== `      "sha256": "${entry.sha256}"`) throw new Error(`${MANIFEST_PATH}: no hash line found for ${path}`);
+    lines[at + 1] = `      "sha256": "${sha256(rendered)}"`;
+    writes.push([path, rendered, modes[0]], [source, rendered, modes[1]]);
   }
-  const pairs = [];
-  for (const [key, value] of Object.entries(manifest)) {
-    if (key === 'seatDefaults') continue;
-    if (key === 'entries' && defaults.size > 0) pairs.push(['seatDefaults', seatsRecord(defaults)]);
-    pairs.push([key, value]);
-  }
-  const text = `${JSON.stringify(Object.fromEntries(pairs), null, 2)}\n`;
-
-  for (const { full, data, mode } of changed.values()) writeRegular(full, data, mode);
-  const manifestChanged = text !== readFileSync(join(tree, MANIFEST_PATH), 'utf8');
-  if (manifestChanged) writeRegular(join(tree, MANIFEST_PATH), text, 0o644);
-  return { seats: [...changed.keys()], manifest: manifestChanged };
+  for (const [path, data, mode] of writes) writeRegular(join(tree, path), data, mode);
+  writeRegular(join(tree, MANIFEST_PATH), lines.join('\n'), checkRegularFile(tree, MANIFEST_PATH).mode & 0o777);
+  return [...writes.map(([path]) => path), MANIFEST_PATH];
 }

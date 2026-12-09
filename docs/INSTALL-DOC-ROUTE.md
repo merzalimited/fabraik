@@ -8,7 +8,7 @@ The documentation route is a local gate that lets a documentation-only change re
 pull request. It matters when you answer the documentation-gate question at install and before you rely on a direct
 push.
 
-A fresh install offers this gate for documentation-only pushes to `main`, except with Azure Boards, which requires the
+A fresh install offers this gate for documentation-only pushes and settings saves to `main`, except with Azure Boards, which requires the
 pull request route. Its two files belong to your project, not the shared manifest, so a named-release update preserves
 them. Their actual presence and content determine the route. The
 [`directDocs` answer](INSTALL-INIT-REFERENCE.md#the-questions) only decides whether init creates missing files.
@@ -26,14 +26,16 @@ It excludes every manifest-listed shared file and any `AGENTS.md` or `CLAUDE.md`
 pages `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `docs/DESIGN-SYSTEM.md`, `docs/ISSUE-TRACKER.md`,
 `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` and `docs/LOCAL-CI.md`. The
 [generated wrapper](../scripts/lib/init-project-files.mjs) also passes each existing standards path named in your
-answers as an exclusion. Instruction and shared-file exclusions ignore letter case.
+answers as an exclusion. Instruction and shared-file exclusions ignore letter case. The default also admits a Tier 2 settings save equal to the
+full render: a change to the settings file whose every changed setting is Tier 2, with every other changed path exactly
+the seat files and manifest records that file renders.
 
 The default checks every introduced commit against every parent, including merge parents, with rename detection
 disabled. So a code change followed by a restoration, or code renamed into `docs/`, still requires a pull request. The
-default requires a fast-forward with a documentation change, a pushed tree that matches the checked-out tree, and a
-clean tracked index and working tree. Invalid paths, unreadable manifests and failed Git reads refuse the route, with a
-cause and advice to use a pull request. Seat settings, code, tests, hooks and the gate or helper itself require a pull
-request. This describes the generated customer default; a preserved custom gate has its own policy.
+default requires a fast-forward with a documentation change or a Tier 2 settings save, a pushed tree that matches the
+checked-out tree, and a clean tracked index and working tree. Invalid paths, unreadable manifests and failed Git reads
+refuse the route, with a cause and advice to use a pull request. Seat edits outside a valid render, code, tests, hooks
+and the gate or helper itself require a pull request. This describes the generated customer default; a preserved custom gate has its own policy.
 
 The pre-push hook evaluates the gate and helper as they stand on the remote's `main`. So a branch cannot admit itself by changing
 its own policy. The initial installation therefore merges through a pull request first, as

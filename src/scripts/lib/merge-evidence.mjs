@@ -265,12 +265,13 @@ export function parseRequiredReports(output, required) {
   return { checks, unreported };
 }
 
-// Read the single matching fetch/push destination without exposing remote diagnostics.
-function originRemote(git) {
+// Read the single matching fetch/push destination without exposing remote diagnostics. Only the line terminator is
+// removed, since a local path may begin or end with a space.
+export function originRemote(git) {
   let pushUrls, fetchUrl;
   try {
-    pushUrls = git(['remote', 'get-url', '--push', '--all', 'origin']).trim().split(/\r?\n/);
-    fetchUrl = git(['remote', 'get-url', 'origin']).trim();
+    pushUrls = git(['remote', 'get-url', '--push', '--all', 'origin']).replace(/\r?\n$/, '').split(/\r?\n/);
+    fetchUrl = git(['remote', 'get-url', 'origin']).replace(/\r?\n$/, '');
   } catch { throw new Error('origin remote is unreadable'); }
   if (pushUrls.length !== 1 || pushUrls[0] !== fetchUrl) {
     throw new Error('origin does not have exactly one push destination matching the repository it fetches from');

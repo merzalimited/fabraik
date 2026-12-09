@@ -40,7 +40,7 @@ For files Fabraik carries, the table gives the path in this repository. It descr
 | `scripts/lib/repo-invariants.test.mjs` | Fabraik's own counterpart. It carries the line-ending case without exceptions, the two `node_modules` ignore cases, the two source tests and the scan for names no shared file may carry. These tests run independently of the source repository's helper library. |
 | `package.json`, `package-lock.json`, `eslint.config.mjs`, `.gitignore`, `.gitattributes` | Fabraik's own counterparts. |
 | `stop`, `pre-commit`, `gates.test.mjs` | Stayed with the source repository to enforce and test the dashboard build. Fabraik carried the shared optional hooks and their tests. Fabraik supplies no turn-end gate. Its local commit gate records canonical fingerprints under [the sync instructions](../.agents/skills/shared-files/SKILL.md#canonical-recording). |
-| `scripts/gates/pre-push-main`, `scripts/lib/docs-route.mjs`, `scripts/lib/docs-route.test.mjs` | Fabraik's own counterparts. The gate has its own header. The classifier and test cover Fabraik's two routes for documentation paths and setting-only seat changes. The seat's source under `src/` must match its installed copy at both commits. The three files stay outside the manifest and `src/` so a release update preserves the adopter's own gate and classifier. |
+| `scripts/gates/pre-push-main`, `scripts/lib/docs-route.mjs`, `scripts/lib/docs-route.test.mjs` | Fabraik's own counterparts. The gate has its own header. The classifier and test cover Fabraik's routes for documentation paths, setting-only seat changes and settings saves. The seat's source under `src/` must match its installed copy at both commits. The three files stay outside the manifest and `src/` so a release update preserves the adopter's own gate and classifier. |
 | `node-floor.mjs` | Stayed with the source repository. No shared file imports it, and none of the carried tests lists a directory recursively. Fabraik declares the same floor in `package.json`. |
 | `merge-generated.mjs`, the `merge.generated` driver and product-specific `.gitattributes` rules | Stayed with the source repository as dashboard build wiring. |
 | `playwright.rules` | Stayed with the source repository. Fabraik's script suite starts no browser. See the [repository profile](../.agents/REPOSITORY.md#conventions) for current visual verification. |
@@ -113,8 +113,9 @@ the rule and `close` when the extraction added it.
 
 - **Gates.** Fabraik has no turn-end gate. Its local commit gate records canonical fingerprints; [the sync
   instructions](../.agents/skills/shared-files/SKILL.md#canonical-recording) own staging and recovery.
-- **Direct route to `main`.** Fabraik's route admits two kinds of change: documentation, judged by path, and a
-  setting-only seat change, judged by changed lines.
+- **Direct route to `main`.** Fabraik's gate admits only a settings save, a Tier 2 settings change or a
+  setting-only seat change. Its classifier still judges documentation by path, whose admission is the `document` tier
+  and reaches `main` through a pull request, and a setting-only seat change by changed lines.
   - Admitted by path: `README.md`, `GLOSSARY.md`, and a file under `docs/` with a documentation or media extension
     that is neither an instruction document nor a manifest entry. Today that is `docs/README.md` and this record,
     plus any document or media file later added under `docs/`.
@@ -181,7 +182,7 @@ checkout. The stop hook probe is one unused variable added to a shared script an
   - a retro run that recognises its own earlier proposals;
   - a GraphQL request from a cloud session, which the platform documents as refused;
   - which of the repository's hooks run in a cloud session.
-- Nothing on GitHub limits the direct route to the documents and setting-only seat changes the gate admits. A push can
+- Nothing on GitHub limits the direct route to the settings saves and setting-only seat changes the gate admits. A push can
   skip the pre-push hook, or come from a checkout whose copy of the hook was changed. It can come from a machine where
   the git configuration or attribute files git reads for that push were changed, at any level. It can also come from
   a clone where `npm ci` never armed the hooks. Such a push by the owner, by a cloud routine acting as the owner or by

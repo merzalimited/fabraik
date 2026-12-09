@@ -1,16 +1,15 @@
 #!/bin/sh
 # Fabraik's gate for a push to main, run as `pre-push-main <remote sha> <local sha>` by .githooks/pre-push
 # from a copy of the remote main's tree, with `GIT_DIR` and `GIT_WORK_TREE` naming the pushing repository
-# and replacement references off, and by the `resume` skill's checks from the repository root. It admits
-# only a fast-forward whose every path changed by any pushed commit is qualifying documentation or media,
-# or a seat file changed only in the model, effort or turn-limit lines of its settings block, with its
-# identical source under src/ and the manifest hash that follows it, which scripts/lib/docs-route.mjs
-# judges for each pushed commit against its first parent and for the whole push against the remote
-# main; everything else goes through a pull request. The pushed commit must also be the checked-out
-# content with no uncommitted tracked change, because the hook's script suite judges the working
-# tree. Exit 0 admits the push, exit 1 refuses it with the reason on stderr. An admitted push whose every
-# pushed commit and whole push the classifier marks setting-only prints `setting-only` on stdout, and
-# nothing else ever reaches stdout.
+# and replacement references off, and by the `resume` skill's checks from the repository root. Public Fabraik
+# takes only a settings save directly: it admits only a fast-forward whose every pushed commit, against its first
+# parent, and whole push, against the remote main, scripts/lib/docs-route.mjs marks `settings` (a change to the
+# settings file whose every changed setting is Tier 2, with at most a setting-only seat change beside it) or
+# `setting-only` (a change to Fabraik's own seat files only, each changed in setting lines alone). A push may mix
+# commits of the two kinds. Documentation, media and everything else go through a pull request. The pushed commit must also be the checked-out
+# content with no uncommitted tracked change, because the hook's script suite judges the working tree. Exit 0
+# admits the push and prints `setting-only` on stdout, so the hook skips lint; exit 1 refuses it with the reason
+# on stderr, and nothing else ever reaches stdout.
 set -e
 remote_sha=$1
 local_sha=$2
@@ -31,7 +30,7 @@ command -v node >/dev/null 2>&1 || refuse "node is not on PATH, so the changed p
 # and restore it are still judged, by path and by changed lines alike. The first refused commit ends the gate.
 commits=$(git rev-list --reverse "$remote_sha..$local_sha") || refuse "listing the pushed commits failed"
 [ -n "$commits" ] || refuse "the push carries no commit"
-every_commit=setting-only
+qualifies=yes
 for commit in $commits; do
   parent=$(git rev-parse --verify --quiet "$commit^") || refuse "a pushed commit has no parent"
   # Captured before node sees it: POSIX sh has no pipefail, so a piped listing that failed after printing
@@ -41,13 +40,13 @@ for commit in $commits; do
     --no-show-signature --ignore-submodules=none "$commit") \
     || refuse "listing the changed paths failed"
   verdict=$(printf '%s\n' "$changed" | node scripts/lib/docs-route.mjs "$parent" "$commit") || exit 1
-  [ "$verdict" = setting-only ] || every_commit=
+  case $verdict in (settings | setting-only) ;; (*) qualifies= ;; esac
 done
 
 # A merge can keep its first parent's tree while its other parent brought a change to main, so every
 # commit qualifies and the push still undoes that change: the whole push must qualify too. Captured
 # before node sees it, as above. An empty listing is a push whose commits cancel out, each judged above,
-# and is never marked setting-only.
+# and never qualifies.
 effect=$(git -c core.quotePath=false diff-tree -r --name-only --no-renames --ignore-submodules=none \
   "$remote_sha" "$local_sha") \
   || refuse "listing the paths the whole push changes on main failed"
@@ -56,6 +55,7 @@ if [ -n "$effect" ]; then
   whole_push=$(printf '%s\n' "$effect" | node scripts/lib/docs-route.mjs "$remote_sha" "$local_sha") \
     || refuse "the whole push, from the remote main to the pushed commit, does not qualify"
 fi
+case $whole_push in (settings | setting-only) ;; (*) qualifies= ;; esac
 
 pushed_tree=$(git rev-parse "$local_sha^{tree}" 2>/dev/null) \
   && head_tree=$(git rev-parse "HEAD^{tree}" 2>/dev/null) \
@@ -63,5 +63,5 @@ pushed_tree=$(git rev-parse "$local_sha^{tree}" 2>/dev/null) \
   || refuse "the pushed commit is not the checked-out content, so the local checks ran on something else"
 git diff --quiet HEAD \
   || refuse "the working tree has uncommitted changes, so the local checks ran on something else"
-# An if, not an && list: a false test as the script's last command would make the gate exit 1.
-if [ "$every_commit" = setting-only ] && [ "$whole_push" = setting-only ]; then echo setting-only; fi
+[ "$qualifies" = yes ] || refuse "public Fabraik takes only a settings save directly"
+echo setting-only
