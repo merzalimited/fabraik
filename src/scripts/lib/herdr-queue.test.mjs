@@ -4005,6 +4005,56 @@ test('the Decisions digest sits on surface with dim times and a 2 wide done rule
   }
 });
 
+// new behaviour: a role's ink on the selected row's tint measured 4.07 to 4.92:1 in the mockup themes, under the 4.5:1 of WCAG 2.1
+// success criterion 1.4.3, so the selected row's kind chip reads in `foreground`; an unselected row keeps the role's ink shade.
+test("a selected Decisions rail row draws its kind chip's label in foreground, in every mockup theme", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'ink', scene: presetScene('ink', '20') }, { name: 'paper', scene: PAPER_SCENE }]) {
+    const host = await loadPanel(OK, DECISIONS);
+    Object.assign(host, scene);
+    host.setCache(panelCache(railItems()));
+    await host.panel.load();
+    await selectCard(host, keyOf(7));
+    const tree = host.render();
+    const chipLabel = (card, label) => {
+      const row = railRowOf(tree, keyOf(card));
+      assert.ok(row, `${name}: the rail row of card ${card} is drawn`);
+      const chip = [...walk(row)].map(([node]) => node).find((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
+      assert.ok(chip, `${name}: card ${card} draws its ${label} chip`);
+      return lastCall(chip, 'text_color');
+    };
+    assert.equal(chipLabel(7, 'Suggested card'), MOCKUP[name].foreground, `${name}: the selected row's chip label is foreground`);
+    assert.equal(chipLabel(3, 'Blocking question'), MOCKUP_SHADES[name].ansi5, `${name}: an unselected row's chip label keeps its role's ink shade`);
+  }
+});
+
+// new behaviour: `dim` on `hover` measured 4.26 to 4.30:1, under 4.5:1 (WCAG 2.1 success criterion 1.4.3); `muted` passes at 5.16:1 or better.
+test("a Decisions digest line's time reads in muted, which keeps AA contrast on hover", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  // The stub's dim is muted, so the graphite scene, whose dim and muted differ, tells the two apart.
+  const host = await loadPanel(OK, DECISIONS);
+  Object.assign(host, GRAPHITE_SCENE);
+  host.setCache(mergeCache());
+  await host.panel.load();
+  const tree = host.render();
+  for (const merge of MERGES) {
+    const opener = digestOpener(tree, merge);
+    assert.ok(opener, `${merge.subject} is drawn`);
+    const time = [...walk(opener)].map(([node]) => node).find((node) => node.kids.includes(merge.time));
+    assert.ok(time, `${merge.subject}: its time is drawn`);
+    assert.equal(lastCall(time, 'text_color'), MOCKUP.graphite.muted, `${merge.subject}: its time is drawn in muted, not dim`);
+  }
+});
+
+// new behaviour: the rail sits on `surface`, so a `canvas` outline shows as a box; the dock heading is a ghost control,
+// outlined clear at rest and in the foreground on focus, as the design system's ghost outline says.
+test('the Projects & Coordinators dock heading is outlined in the ghost outline', async () => {
+  const host = await dockScene();
+  const heading = dockHeadings(host.render())[0];
+  assert.ok(heading, 'the dock heading is drawn');
+  assert.equal(lastCall(heading, 'border_color'), 'foreground00', 'the heading rests in the ghost outline, the foreground at the ghost alpha');
+  assert.equal(declared(heading).filter(([call]) => call === 'border_color').at(-1)?.[1][0], 'foreground', 'the heading is outlined in foreground on focus');
+});
+
 // new behaviour
 test("a Decisions chip and a Floor tile take the Inbox's role for their kind", async () => {
   const host = await decisionsScene(panelCache(railItems()));
