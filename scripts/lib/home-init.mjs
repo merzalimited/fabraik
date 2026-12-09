@@ -226,7 +226,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
           working = undefined;
         }
         if (state !== 'same' || !isDeepStrictEqual(working, verified)) {
-          log(`init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the verified lock; run fabraik check, which names the difference`);
+          log(`init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the lock this run verified; find what changed it before you rely on this Home`);
           status = 4;
         }
       }

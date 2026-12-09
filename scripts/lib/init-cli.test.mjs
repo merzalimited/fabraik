@@ -1678,7 +1678,7 @@ test('fabraik init refuses a Home lock HEAD commits though a replacement view of
 });
 
 // What init prints, and exits 1 on, where HEAD's tree cannot be read without a fetch, so it cannot rule out a Home.
-const UNREAD_TREE_LINE = /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \(.+\), so init cannot rule out a Fabraik Home; fetch the missing objects, then run init again$/m;
+const UNREAD_TREE_LINE = /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \(.+\), so init cannot rule out a Fabraik Home; fetch any missing objects or put Git right, then run init again$/m;
 
 // The trace's first line that starts a fetch, or -1.
 const fetchAt = (lines) => lines.findIndex((line) => / fetch( |$)/.test(line));

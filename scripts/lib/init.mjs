@@ -77,7 +77,7 @@ import {
 } from './init-documents.mjs';
 import { createBoard, verifyBoard } from './init-board.mjs';
 import { loadRelease, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
-import { localReadEnv, requireNoFetch } from './home-release.mjs';
+import { localReadEnv, requireNoFetch, unbornHead } from './home-release.mjs';
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS } from './board-config.mjs';
 import { askChoice, DIRECT_DOCS_DISCLOSURE, YES_NO } from './init-answers.mjs';
 import { sameWindowsDirectory } from './init-paths.mjs';
@@ -607,7 +607,8 @@ function judgeUntracked(target, env, linked, refusals) {
 
 // Whether HEAD's tree holds an entry at the lock path, read with no replacement view and no fetch. A Git older than
 // 2.45 cannot refuse a fetch, so it reads nothing here and the working-copy check decides: a known limit. An unborn
-// HEAD commits nothing; a tree Git cannot read adds a refusal, since it could hold a lock.
+// HEAD commits nothing; a HEAD that does not resolve, or a tree Git cannot read, adds a refusal, since either could
+// hold a lock.
 function commitsLock(target, env, refusals) {
   const read = localReadEnv(env);
   try {
@@ -616,11 +617,16 @@ function commitsLock(target, env, refusals) {
     return false;
   }
   const head = spawnSync('git', ['-C', target, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { env: read });
-  if (head.status !== 0) return false;
+  if (head.status !== 0) {
+    if (!unbornHead((args) => spawnSync('git', ['-C', target, ...args], { env: read }))) {
+      refusals.push(`${LOCK_PATH}: HEAD does not resolve to a commit, so init cannot rule out a Fabraik Home; repair HEAD, then run init again`);
+    }
+    return false;
+  }
   const run = spawnSync('git', ['-C', target, 'ls-tree', '--name-only', 'HEAD', '--', LOCK_PATH], { encoding: 'utf8', env: read });
   if (run.status !== 0) {
-    const cause = run.stderr.trim().split('\n')[0] || `exit ${run.status}`;
-    refusals.push(`${LOCK_PATH}: HEAD's tree could not be read without fetching (${cause}), so init cannot rule out a Fabraik Home; fetch the missing objects, then run init again`);
+    const cause = /** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n').findLast(Boolean) || `exit ${run.status}`);
+    refusals.push(`${LOCK_PATH}: HEAD's tree could not be read without fetching (${cause}), so init cannot rule out a Fabraik Home; fetch any missing objects or put Git right, then run init again`);
     return false;
   }
   return run.stdout !== '';
@@ -641,7 +647,8 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   const answers = settledAnswers(asked, settingsText);
   const blocked = blockedPaths(target, manifest, answers, refusals);
   // Any entry at the lock path marks a Home. A linked or file .agents blocks the manifest path above, so nothing is read through it.
-  // A lock HEAD commits but the checkout deleted marks one too; any other answer of Git leaves the decision to the working-copy check, a known limit.
+  // A lock HEAD commits but the checkout deleted marks one too. An older Git or an unborn HEAD leaves the decision to
+  // the working-copy check, a known limit; a HEAD that does not resolve, or a tree that cannot be read, refuses.
   if (!blocked.has(MANIFEST_PATH) && (lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined || commitsLock(target, env, refusals))) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);
