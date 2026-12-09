@@ -8,6 +8,8 @@ Close icon.
 
 - `board.columns`: the five columns, each with its cards or its empty line.
 - `board.card`: each open card under its column; In progress, In review and Awaiting push cards sit under "In progress".
+- `board.strip`: the "Also waiting on you" strip under the header: a count chip, up to three pills for other projects' waiting items and "<n> more →".
+- `board.needs-actions`: a Needs you entry's footer and excerpt: Review merge on a merge, the scope excerpt with "Full scope" and Accept on a suggestion.
 - `board.missing`: "No board read for this project" where the read holds no board for the project.
 
 ## How to get to it (user POV)
@@ -23,17 +25,155 @@ progress on the board.
   seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The Floor overlay is replaced by
   the Board.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-board -- herdr-app shot $R/board/view.png`.
-- Frozen observation: the five columns "Needs you", "Backlog", "Ready to build", "In progress" and "Merged", card `<n>`
-  under "In progress" by its title, since a Board card shows no number, no "No board read for this project", and
-  Refresh drawn at full strength.
+- Themes: Graphite and Ink are dark and Paper is light; `app.theme` sets only the theme for its own lightness, and the
+  window shows the one for its appearance. For Graphite and Ink run `herdr-app do app.theme --name graphite` (then
+  `ink`); for Paper run `herdr-app do app.theme --name paper` and set `"appearance": "light"` in
+  `$P/home/settings.json`. After each, take a fresh `shot` and check it shows that theme, then run
+  `node scripts/run-log.mjs <slice>-board-<theme> -- herdr-app shot $R/board/view-<theme>.png`. Set the appearance
+  and theme the run started in back afterwards.
+- Frozen observation: the five column heads in capitals, "NEEDS YOU", "BACKLOG", "READY TO BUILD", "IN PROGRESS" and
+  "MERGED", each followed by its count except that, while a problem line shows, such as the expected "files differ from
+  release <tag>", NEEDS YOU shows "Not every card was read, so more may be waiting on you" in place of its count, card
+  `<n>` under "IN PROGRESS", found by its `#<n>` reference, no "No board read for this project", and Refresh drawn at
+  full strength.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
   unreadable. That fails the proof even with the columns drawn.
-- Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.
+- Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
+
+## The combined scene, with read-only stand-in boards
+
+The combined scene shows the strip, the proposal, the Needs you entries, the blocker box, the Merged column and the long
+name on one Board, with no live write. The private Herdr reads two stand-in boards in place of the live board, each one
+`scripts/owner-queue.mjs` that prints one fixed queue document and refuses every write. The recipes are written into the
+drive's private run folder `$R` and deleted at Cleanup; they are never committed code. A stand-in that drifts from the
+queue document fails loudly as "the queue reader failed: its output is not a queue document".
+
+Recipe A, for the Board shown, is `$R/standin-a-long-project-name-for-the-header/scripts/owner-queue.mjs`. Each raw
+column numbers its cards from 1 in list order, every card has `showFirst`, and 901 and 902 carry `waitsOn`:
+
+```js
+// Stand-in queue reader A for the private drive: prints one fixed read and refuses every write.
+if (process.argv.length > 2) { process.stderr.write('stand-in: refuses every write\n'); process.exit(1); }
+const version = (n) => n.toString(16).padStart(64, '0');
+const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+const card = (n, title, column, order, extra = {}) => ({ card: n, title, column, order, blockers: [], showFirst: false, version: version(n), ...extra });
+const scope = 'Pass one terminal snapshot through refresh instead of reading the terminals three times per overlay render, so a refresh costs one poll and the overlay never draws from two different reads.\n\n- One terminals() call per refresh.\n- The queue tests pass.\n- The overlay draws once.\n- No new setting.';
+process.stdout.write(JSON.stringify({
+  format: 1, release: null, host: 'stand-in', readAt: ago(0), fetchedAt: null,
+  sources: [{ name: 'board', ok: true }],
+  items: [
+    { card: 901, title: 'Stand-in merge', category: 'merge', decisionCard: 'Stand-in decision card.', visual: 'none', version: version(901) },
+    { card: 902, title: 'Stand-in question', category: 'question', question: 'Which theme first?', version: version(902) },
+    { card: 903, title: 'Stand-in failed run', category: 'failure', reason: 'Stand-in failure.', version: version(903) },
+    { card: 904, title: 'Stand-in usage limit', category: 'usage-limit', reason: 'Stand-in limit.', version: version(904) },
+    { card: 905, title: 'Proposed: Stand-in suggestion', category: 'suggested', reason: 'Found during a stand-in review.', scope, version: version(905) },
+  ],
+  digest: [1, 2, 3, 4].map((n) => ({ sha: String(n).repeat(40), subject: `Stand-in merge ${n} (#${920 + n})`, at: ago(n * 30) })),
+  board: { moves: true, places: true, cards: [
+    card(901, 'Stand-in merge', 'Awaiting push', 1, { waitsOn: 'merge' }),
+    card(902, 'Stand-in question', 'In progress', 1, { waitsOn: 'question' }),
+    card(903, 'Stand-in failed run', 'In progress', 2),
+    card(904, 'Stand-in usage limit', 'In progress', 3),
+    card(905, 'Proposed: Stand-in suggestion', 'Backlog', 1),
+    card(906, 'Stand-in blocked first', 'Ready', 1, { blockers: [908], showFirst: true }),
+    card(907, 'Stand-in second', 'Ready', 2),
+    card(908, 'Stand-in in review', 'In review', 1),
+    card(909, 'Stand-in backlog card', 'Backlog', 2),
+  ] },
+}));
+```
+
+Recipe B, for the strip's waiting pills, is `$R/standin-b/scripts/owner-queue.mjs`. It is the same text with `card` and
+`scope` kept, its items 911 to 915 and its digest empty:
+
+```js
+// Stand-in queue reader B for the private drive: prints one fixed read and refuses every write.
+if (process.argv.length > 2) { process.stderr.write('stand-in: refuses every write\n'); process.exit(1); }
+const version = (n) => n.toString(16).padStart(64, '0');
+const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+const card = (n, title, column, order, extra = {}) => ({ card: n, title, column, order, blockers: [], showFirst: false, version: version(n), ...extra });
+const scope = 'Pass one terminal snapshot through refresh instead of reading the terminals three times per overlay render, so a refresh costs one poll and the overlay never draws from two different reads.\n\n- One terminals() call per refresh.\n- The queue tests pass.\n- The overlay draws once.\n- No new setting.';
+process.stdout.write(JSON.stringify({
+  format: 1, release: null, host: 'stand-in', readAt: ago(0), fetchedAt: null,
+  sources: [{ name: 'board', ok: true }],
+  items: [
+    { card: 911, title: 'Stand-in merge', category: 'merge', decisionCard: 'Stand-in decision card.', visual: 'none', version: version(911) },
+    { card: 912, title: 'Stand-in question', category: 'question', question: 'Which theme first?', version: version(912) },
+    { card: 913, title: 'Stand-in failed run', category: 'failure', reason: 'Stand-in failure.', version: version(913) },
+    { card: 914, title: 'Stand-in usage limit', category: 'usage-limit', reason: 'Stand-in limit.', version: version(914) },
+    { card: 915, title: 'Proposed: Stand-in suggestion', category: 'suggested', reason: 'Found during a stand-in review.', scope, version: version(915) },
+  ],
+  digest: [],
+  board: { moves: true, places: true, cards: [
+    card(911, 'Stand-in merge', 'Awaiting push', 1, { waitsOn: 'merge' }),
+    card(912, 'Stand-in question', 'In progress', 1, { waitsOn: 'question' }),
+    card(913, 'Stand-in failed run', 'In progress', 2),
+    card(914, 'Stand-in usage limit', 'In progress', 3),
+    card(915, 'Proposed: Stand-in suggestion', 'Backlog', 1),
+  ] },
+}));
+```
+
+Enrol both folders in the private window with `node scripts/fabraik.mjs herdr <tag> --repository
+$R/standin-a-long-project-name-for-the-header --repository $R/standin-b`, then copy the panel per
+[SKILL.md](../SKILL.md) Launch step 8. Where the launch also enrols the worktree's repository, its live items may join
+the strip, and the observed pills are recorded.
+
+Expected omissions: "files differ from release <tag>" holds throughout. The Decisions tab shows no count, and Needs you
+shows "Not every card was read, so more may be waiting on you". A populated count in either fails the proof. The strip's
+count is drawn.
+
+On A's Board, opened from its Floor row, in each of Graphite, Ink and Paper, the scene shows:
+
+- The strip: a count of at least 5, three pills that include B's cards, and "<count - 3> more →".
+- On the same screen:
+  - Proposal 905, dashed.
+  - Needs you 901, with Review merge.
+  - Needs you 905, with its excerpt of three single lines, the long first one clipped with "…" and the third ending "…",
+    and "Full scope".
+  - Ready 906: badge 1, Next, and the box naming "#908" with its second line.
+  - Ready 907, with ↑ then ↶.
+  - In review 908, with its note.
+- The Merged column collapsed: "4 new", three New entries and "Show all 4 merges".
+- The long name clips short of Refresh and Close.
+
+Steps, each capture through `node scripts/run-log.mjs`:
+
+1. In each theme, capture the scene, then:
+   - Floor: the header, the 901 tile lit green, the 902 tile purple and the merged tiles' green rule.
+   - Press a strip pill: B's sheet opens, its body on `canvas` and its footer on `popover`. Esc returns focus to the pill.
+   - Press the strip's "more": Decisions shows a `surface` rail, `raised` rows with rules, and the green digest rule and
+     New chips.
+2. In Graphite only:
+   - Press "Full scope" on 905: the sheet shows the whole scope. Press Esc.
+   - Press Review merge on 901, then Esc.
+   - Press Accept on 905: it shows the refusal "stand-in: refuses every write".
+   - Press "Show all 4 merges": the fourth entry and "Show fewer" appear. Press it again.
+3. In Moss, run `herdr-app do app.theme --name moss` and capture the Board once: it shows the fallback with green merges.
+   Set the starting theme back afterwards.
+4. Last, in Paper, press the check named "Mark as seen" on one merge: it shows "merged at hh:mm" and a muted title. This
+   writes only the private seen store, which Cleanup removes with the run folder.
+5. In Graphite, Tab to a strip pill, "Full scope", Move to Ready on 909, ↑ on 907 and the switch on 907. Each shows the
+   `foreground` outline and acts on Enter or Space, a write meeting the stand-in's refusal, and each sheet returns focus
+   to its opener. A name or pressed state the drive cannot read is recorded as Untested.
+6. In all three themes, audit per `.agents/skills/resume/references/visual.md` "Driving visual work and the accessibility
+   audit":
+   - WCAG 2.1 AA contrast for each shaded text, chip, the excerpt, the proposal line and the blocker box.
+   - Non-text contrast (3:1) of the switch's track, knob and focus outline, in both states.
+   - 24 by 24 targets for the strip pills, the suggestion title, "Full scope", ↑, ↶, the Mark as seen check, Show all,
+     Refresh, Close and the switch.
+   - A text shade under 4.5:1 returns to the planner with the measured pair. A switch-state failure under the mockup
+     colours goes to the owner, because fixing it changes a mockup colour.
+7. The private launch has no native agent, so the Inbox draws no ask ([inbox.md](inbox.md)). Its populated view and live
+   contrast are recorded as Untested.
+
+The drive stops if either stand-in is unread, a write reaches anything but a stand-in, or a live contrast fails.
 
 ## Gotchas
 
 - Move to Ready, Back to Backlog, Move up, a drag between columns and the Show me first switch write to the live
-  board. They are unverified here: the run cannot safely write to live data.
+  board. They are unverified against it: the run cannot safely write to live data. Against the stand-in boards a write
+  meets the stand-in's refusal and changes nothing.
 - A press that starts on a card and moves begins a drag. Press and release at the same position.
 - The Merged column's note "Not every hidden merge has been checked, ..." is the panel's own caution about collapsed
   merges, not a problem line.

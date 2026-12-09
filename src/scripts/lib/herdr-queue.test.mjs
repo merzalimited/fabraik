@@ -1920,7 +1920,8 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 // in `runs` and returns null, as Herdr's does, so a panel that imports it shows each command it ran; `openOverlay` records
 // each spec in `overlays` and returns `overlay-<n>`, and `closeOverlay` records each id in `closedOverlays` and returns null.
 // `shared()` reads `sharedState` and `setShared()` writes it, each write recorded in `sets`. `settings()` gives `settingsValue`,
-// live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it.
+// live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it. `theme()` gives `theme`, live,
+// or each role's own name unless a test sets it, and `themes()` gives `themes`, live, or no preset.
 // `timers` records each `cx.timer.every` as `{ ms, handler, cancelled, cancel }`, which a test runs through `host.cx`.
 // `terminals()` gives `terminalList` and `knownAgents()` resolves `agentPrograms`, each an empty list unless a test sets it,
 // and each throws or rejects with it when it is an Error, as Herdr's do; `agents()` gives `agentList`, live, as Herdr's
@@ -2041,7 +2042,8 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
       if (host.refusedWatches.has(path)) entry.reject(new Error(host.refusedWatches.get(path)));
       return watch;
     },
-    theme: () => new Proxy({}, { get: (_target, name) => String(name) }),
+    theme: () => host.theme ?? new Proxy({}, { get: (_target, name) => String(name) }),
+    themes: () => host.themes ?? [],
     readTextFile: async (path) => {
       if (path !== '/herdr/home/fabraik-queue/queue.json') return host.files[path] ?? null;
       assert.notEqual(cacheText, undefined, 'the test set no cache for the panel to read');
@@ -2652,7 +2654,8 @@ test('a view runs one refresh per press of its Refresh control, which is off whi
   const panel = await loadPanel(OK, {}, { lifecycle: true });
   panel.setCache(panelCache([queueItem('merge', 5)]));
   await panel.started();
-  assert.ok(!buttonsIn(panel.render()).some((button) => nameOf(button) === 'Refresh'), 'the panel draws no Refresh control');
+  assert.ok(!buttonsIn(panel.render()).some((button) => controlName(button) === 'Refresh' || iconPaths(button).includes('mods/fabraik-queue/refresh.svg')),
+    'the panel draws no Refresh control');
 });
 
 test('a view shows when it read as a clock time, with the date when that was not today', async (t) => {
@@ -2730,18 +2733,18 @@ test("every view's header carries the Decisions, Floor and Board tabs, the curre
 });
 
 // new behaviour
-test("a view's Close is the x icon labelled Close, and Refresh stays a word", async () => {
+test("a view's Close is the x icon labelled Close overlay, with the tooltip Close (Esc)", async () => {
   for (const view of LIFECYCLE_VIEWS) {
     const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
     host.setCache(panelCache([queueItem('merge', 5)]));
     await host.panel.load();
     const tree = host.render();
-    const close = buttonsIn(tree).filter((button) => labelOf(button) === 'Close');
-    assert.equal(close.length, 1, `${view.name}: one control is labelled Close`);
+    const close = buttonsIn(tree).filter((button) => labelOf(button) === 'Close overlay');
+    assert.equal(close.length, 1, `${view.name}: one control is labelled Close overlay`);
     assert.deepEqual([...walk(close[0])].map(([node]) => node).filter((node) => node.kind === 'svg').map((node) => node.path),
       ['mods/workspace-chrome/x.svg'], `${view.name}: Close is the x icon`);
     assert.equal(nameOf(close[0]), '', `${view.name}: Close shows no word`);
-    assert.equal(nameOf(named(tree, 'Refresh')), 'Refresh', `${view.name}: Refresh is still the word`);
+    assert.equal(tooltipOf(close[0]), 'Close (Esc)', `${view.name}: Close carries the tooltip Close (Esc)`);
   }
 });
 
@@ -3471,12 +3474,35 @@ test("a Handled row's check icon is drawn in ansi2", async () => {
   assert.equal(called(checks[0], 'text_color').at(-1)?.[0], 'ansi2', "the check is the theme's ansi2");
 });
 
-// new behaviour: a preferred option tile draws its description in `foreground`, as `muted` on its tint is below 4.5:1; a plain tile keeps `muted`.
-test("a preferred option tile's description is in foreground, a plain tile's in muted", async () => {
+// new behaviour: the mockup draws the Inbox's wait times and No Undo line `dim`, the command's "$" in the `working` text shade
+// and the Handled and Running headings `muted`, in each mockup theme.
+test("the Inbox draws its wait times and No Undo line dim, its command prompt in the working text shade and its section headings muted, in the mockup's colours under graphite and paper", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'paper', scene: PAPER_SCENE }]) {
+    const asks = [1, 2].map((n) => waitingMenu(n, { card: String(6 + n), kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }));
+    const host = await loadPanel(menusPrint(() => ({ items: asks, problems: [] })), {}, { lifecycle: true });
+    Object.assign(host, scene);
+    host.agentList = [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('t3', 'working', 3)];
+    host.setCache(panelCache([]));
+    await host.started();
+    await host.click(buttonOf(host.render(), asks[1].key, 'Allow once'));
+    const tree = host.render();
+    const mockup = MOCKUP[name];
+    const waited = strings(cardOf(tree, asks[0].key)).find((line) => line.startsWith('waiting since'));
+    assert.ok(waited, `${name}: the card draws its wait time`);
+    assert.equal(colourOf(tree, waited), mockup.dim, `${name}: the wait time is dim`);
+    assert.equal(colourOf(tree, '$ '), MOCKUP_SHADES[name].working, `${name}: the command prompt is working's text shade`);
+    assert.equal(colourOf(tree, 'Handled'), mockup.muted, `${name}: the Handled heading is muted`);
+    assert.equal(colourOf(tree, 'Running'), mockup.muted, `${name}: the Running heading is muted`);
+    assert.equal(colourOf(tree, 'No Undo: the job may already have acted, so correct it in its tab'), mockup.dim, `${name}: the No Undo line is dim`);
+  }
+});
+
+// new behaviour: a preferred option tile draws its description in `muted`, as a plain tile does, on the mockup's fainter tint.
+test("a preferred option tile's description is muted, as a plain tile's is", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR] })], problems: [] }) });
   const tree = host.render();
   // The first option is the preferred tile, Red; Blue is a plain tile.
-  assert.equal(colourOf(tree, 'The warm one'), 'foreground', 'the preferred tile draws its description in foreground');
+  assert.equal(colourOf(tree, 'The warm one'), 'muted', 'the preferred tile draws its description in muted');
   assert.equal(colourOf(tree, 'The cool one'), 'muted', 'a plain tile draws its description in muted');
 });
 
@@ -3488,9 +3514,9 @@ test('the Inbox list has its background on canvas', async () => {
   assert.equal(called(list, 'bg').at(-1)?.[0], 'canvas', 'the list is on canvas');
 });
 
-// new behaviour: an answer box's outline is `muted`, which meets WCAG 2.1 SC 1.4.11's 3:1 against the popover, where `input` does not
-// (1.30 to 1.41:1); its background stays `background`.
-test("an answer box's outline is muted on a background fill", async () => {
+// new behaviour: an answer box's outline is `muted`, not the mockup's `input`: `input` measured 1.45:1 against the card, below
+// the 3:1 non-text contrast of WCAG 1.4.11. Its background stays `background`.
+test("an answer box's outline is muted on a background fill, so its edge passes non-text contrast", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR_QUESTION] })], problems: [] }) });
   const boxes = nodesOf(host.render(), 'input');
   assert.ok(boxes.length > 0, 'an answer box is drawn');
@@ -3931,8 +3957,106 @@ test('the selected rail row draws its meta line and wait time in foreground, and
   assert.deepEqual(secondaryColours(keyOf(5)), ['muted', 'muted'], 'an unselected row keeps them muted');
 });
 
+// new behaviour: the mockup draws an unselected rail row on `raised` with a `border` outline and a 3 wide rule in its kind's role,
+// tinting it `hover` under the pointer, on a `surface` rail whose section headings are `dim`. Roles by name: the stub gives no known theme.
+test("a Decisions rail row rests on raised with its kind's 3 wide rule and goes hover under the pointer, on a surface rail", async () => {
+  const host = await decisionsScene(panelCache(railItems()));
+  await selectCard(host, keyOf(7));
+  const tree = host.render();
+  const rail = [...walk(tree)].find(([node]) => node.elementId === 'fabraik-queue-rail')?.[1];
+  assert.ok(rail, 'the rail is drawn');
+  assert.equal(called(rail, 'bg').at(-1)?.[0], 'surface', 'the rail is on surface');
+  // The stub's dim is muted, as Herdr draws it where no known theme is shown.
+  assert.equal(colourOf(tree, WHEN_YOU_CAN), 'muted', 'the section heading is dim');
+  const hovered = (node) => called(node, 'hover').flatMap(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style.calls;
+  });
+  for (const [card, role] of [[3, 'ansi5'], [2, 'blocked'], [5, 'ansi2'], [9, 'working']]) {
+    const row = railRowOf(tree, railItems().find((item) => item.card === card).key);
+    assert.ok(row, `the rail row of card ${card} is drawn`);
+    assert.equal(called(row, 'bg').at(-1)?.[0], 'raised', `card ${card}: the row rests on raised`);
+    assert.equal(called(row, 'border_color').at(-1)?.[0], 'border', `card ${card}: the row is outlined in border`);
+    const rule = [...walk(row)].map(([node]) => node).find((node) => called(node, 'w').some(([width]) => width === 3));
+    assert.ok(rule, `card ${card}: the row has its 3 wide rule`);
+    assert.equal(called(rule, 'bg').at(-1)?.[0], role, `card ${card}: the rule is ${role}`);
+    assert.ok(hovered(row).some(([name, args]) => name === 'bg' && args[0] === 'hover'), `card ${card}: the row goes hover under the pointer`);
+  }
+});
+
+// new behaviour: the mockup draws the digest on `surface`, its times `dim`, its list rule 2 wide in `done` and a New chip in `done`.
+// Roles by name: the stub's done is ansi2 and its dim is muted.
+test('the Decisions digest sits on surface with dim times and a 2 wide done rule, and its New chip is done', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await decisionsScene(mergeCache());
+  const tree = host.render();
+  const [list, strip] = [...walk(tree)].find(([node]) => node.elementId === 'fabraik-queue-merged-lines') ?? [];
+  assert.ok(list && strip, 'the digest list is drawn');
+  assert.equal(called(strip, 'bg').at(-1)?.[0], 'surface', 'the digest is on surface');
+  assert.deepEqual([called(list, 'border_l').at(-1), called(list, 'border_color').at(-1)], [[2], ['ansi2']], 'the list rule is 2 wide in done');
+  for (const merge of MERGES) {
+    const opener = digestOpener(tree, merge);
+    assert.ok(opener, `${merge.subject} is drawn`);
+    assert.equal(colourOf(opener, merge.time), 'muted', `${merge.subject}: its time is dim`);
+    const chip = [...walk(opener)].map(([node]) => node).find((node) => node.kids.includes('New'));
+    assert.ok(chip, `${merge.subject}: the New chip is drawn`);
+    assert.equal(called(chip, 'border_color').at(-1)?.[0], 'ansi226', `${merge.subject}: the New chip is outlined in done`);
+  }
+});
+
+// new behaviour: a role's ink on the selected row's tint measured 4.07 to 4.92:1 in the mockup themes, under the 4.5:1 of WCAG 2.1
+// success criterion 1.4.3, so the selected row's kind chip reads in `foreground`; an unselected row keeps the role's ink shade.
+test("a selected Decisions rail row draws its kind chip's label in foreground, in every mockup theme", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'ink', scene: presetScene('ink', '20') }, { name: 'paper', scene: PAPER_SCENE }]) {
+    const host = await loadPanel(OK, DECISIONS);
+    Object.assign(host, scene);
+    host.setCache(panelCache(railItems()));
+    await host.panel.load();
+    await selectCard(host, keyOf(7));
+    const tree = host.render();
+    const chipLabel = (key, label) => {
+      const row = railRowOf(tree, key);
+      assert.ok(row, `${name}: the rail row of ${key} is drawn`);
+      const chip = [...walk(row)].map(([node]) => node).find((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
+      assert.ok(chip, `${name}: ${key} draws its ${label} chip`);
+      return lastCall(chip, 'text_color');
+    };
+    assert.equal(chipLabel(keyOf(7), 'Suggested card'), MOCKUP[name].foreground, `${name}: the selected row's chip label is foreground`);
+    assert.equal(chipLabel('/repos/b#3', 'Blocking question'), MOCKUP_SHADES[name].ansi5, `${name}: an unselected row's chip label keeps its role's ink shade`);
+  }
+});
+
+// new behaviour: `dim` on `hover` measured 4.26 to 4.30:1, under 4.5:1 (WCAG 2.1 success criterion 1.4.3); `muted` passes at 5.16:1 or better.
+test("a Decisions digest line's time reads in muted, which keeps AA contrast on hover", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  // The stub's dim is muted, so the graphite scene, whose dim and muted differ, tells the two apart.
+  const host = await loadPanel(OK, DECISIONS);
+  Object.assign(host, GRAPHITE_SCENE);
+  host.setCache(mergeCache());
+  await host.panel.load();
+  const tree = host.render();
+  for (const merge of MERGES) {
+    const opener = digestOpener(tree, merge);
+    assert.ok(opener, `${merge.subject} is drawn`);
+    const time = [...walk(opener)].map(([node]) => node).find((node) => node.kids.includes(merge.time));
+    assert.ok(time, `${merge.subject}: its time is drawn`);
+    assert.equal(lastCall(time, 'text_color'), MOCKUP.graphite.muted, `${merge.subject}: its time is drawn in muted, not dim`);
+  }
+});
+
+// new behaviour: the rail sits on `surface`, so a `canvas` outline shows as a box; the dock heading is a ghost control,
+// outlined clear at rest and in the foreground on focus, as the design system's ghost outline says.
+test('the Projects & Coordinators dock heading is outlined in the ghost outline', async () => {
+  const host = await dockScene();
+  const heading = dockHeadings(host.render())[0];
+  assert.ok(heading, 'the dock heading is drawn');
+  assert.equal(lastCall(heading, 'border_color'), 'foreground00', 'the heading rests in the ghost outline, the foreground at the ghost alpha');
+  assert.equal(declared(heading).filter(([call]) => call === 'border_color').at(-1)?.[1][0], 'foreground', 'the heading is outlined in foreground on focus');
+});
+
 // new behaviour
-test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile keeps its own", async () => {
+test("a Decisions chip and a Floor tile take the Inbox's role for their kind", async () => {
   const host = await decisionsScene(panelCache(railItems()));
   const tree = host.render();
   const roles = {
@@ -3948,19 +4072,19 @@ test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile kee
     assert.ok(chips.length > 0, `a ${label} chip is drawn`);
     for (const chip of chips) {
       assert.deepEqual([called(chip, 'border_color').at(-1)?.[0], called(chip, 'bg').at(-1)?.[0], called(chip, 'text_color').at(-1)?.[0]],
-        [role, `${role}26`, 'foreground'], `the ${label} chip is outlined and tinted in ${role}, its label in the foreground`);
+        [`${role}26`, `${role}26`, 'foreground'], `the ${label} chip is outlined and tinted in ${role}, its label in the foreground`);
     }
   }
 
-  // The Floor lights its tiles from its own table, so a merge and a question there are still blocked.
+  // The Floor lights its tiles from the same table, so a merge there is done and a question ansi5, each on its faint fill.
   const floor = await floorScene({ ...panelCache([]), boards: [floorBoard('a', { cards: [
     floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }),
     floorCard(3, 'Asks', 'In progress', { waitsOn: 'question' }),
   ] })] });
-  for (const card of [5, 3]) {
+  for (const [card, role] of [[5, 'ansi2'], [3, 'ansi5']]) {
     const tile = floorTiles(floor.render()).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
     assert.ok(tile, `the Floor draws the tile of card ${card}`);
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], ['blocked', 'blocked1F'], `the Floor tile of card ${card} is lit in blocked`);
+    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], [role, `${role}14`], `the Floor tile of card ${card} is lit in ${role}`);
   }
 });
 
@@ -4280,8 +4404,9 @@ test("the Decisions dock closes from its heading, names its state, and keeps a w
   assert.deepEqual(alertsOf(tree, 'a'), [], 'the line under the heading goes with the dock open');
 });
 
-// Card #112 criterion 1: "a centered waiting · handled progress bar". The Floor's middle part keeps its alignment.
-test("the Decisions progress block is centred in the header, and the Floor's middle part is not", async () => {
+// Card #112 criterion 1: "a centered waiting · handled progress bar". The Floor's middle part is centred too, as the
+// header centres every view's middle slot between a left and a right part of equal basis.
+test("the Decisions progress block is centred in the header, and so is the Floor's middle part", async () => {
   // The header's middle slot is its second child; its first child is the middle part itself.
   const middleOf = (tree, text) => {
     const parents = new Map(walk(tree));
@@ -4301,7 +4426,9 @@ test("the Decisions progress block is centred in the header, and the Floor's mid
 
   const floor = await floorScene(panelCache([inRepository('a', 'merge', 1)]));
   const middle = middleOf(floor.render(), /^Coloured cards need you\.$/);
-  assert.deepEqual([middle.block, middle.slot].map(centred), [false, false], "the Floor's middle part and its slot are not centred");
+  const parts = middle.header.kids.filter((kid) => typeof kid !== 'string');
+  assert.ok(called(middle.slot, 'flex_none').length > 0 && [parts[0], parts.at(-1)].every((part) => called(part, 'flex_1').length > 0),
+    "the Floor's middle slot keeps its size between a left and a right part that grow from the same basis");
 });
 
 // new behaviour: each row opens its own Coordinator controls, which still open a Coordinator, and its line wraps on its own row.
@@ -4472,10 +4599,10 @@ test('the Floor places every card of every project in the cell of its stage', as
   }
   const [projectA] = floorRows(tree)[0];
   assert.ok([...walk(projectA)].some(([node]) => tooltipOf(node) === 'a'), "the project's name carries its full name as a tooltip");
-  const lit = { '/repos/a#1': 'accent', '/repos/a#3': 'working', '/repos/a#9': 'blocked', '/repos/a#5': 'blocked' };
+  const lit = { '/repos/a#1': 'accent', '/repos/a#3': 'working', '/repos/a#9': 'ansi5', '/repos/a#5': 'ansi2' };
   for (const tile of tiles) {
     const role = lit[tile.elementId.slice(FLOOR_ID.length)];
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], role ? [role, `${role}1F`] : ['border', 'raised'],
+    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], role ? [role, `${role}14`] : ['border', 'raised'],
       `${tile.elementId} is ${role ? `lit in ${role}` : 'plain'}`);
   }
 
@@ -4506,7 +4633,7 @@ const SHEET_CARDS = [floorCard(2, 'Build it', 'Ready'), floorCard(5, 'Ship it', 
 const sheetCache = (cards) => ({ ...panelCache([]), boards: [floorBoard('a', { cards, merged: [{ sha: 'm2', at: localTime(12, 0, 1), subject: 'Merged one (#10)' }] })] });
 const nodeWithId = (tree, id) => [...walk(tree)].map(([node]) => node).find((node) => node.elementId === id);
 const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}/repos/a#${card}`);
-const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chrome99'));
+const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;
 const onlyRefreshes = (host) => ran(host).every(({ args }) => args[1] === 'refresh');
 
@@ -4577,6 +4704,7 @@ test('a Floor sheet slides in from the right and closes at once', async (t) => {
 
   const opening = host.click(cardTileOf(host.render(), 2));
   assert.equal(called(nodeWithId(host.render(), SHEET_ID), 'bg').length, 0, 'the clipping sheet itself has no fill');
+  assert.equal(lastCall(nodeWithId(host.render(), SHEET_BODY_ID), 'bg'), 'canvas', 'the sheet body fill is canvas');
   assert.deepEqual(called(panelOf(), 'left').at(-1), [420], 'the first draw is the panel off the sheet right edge');
   assert.deepEqual(called(panelOf(), 'transition').at(-1), ['left', slide], 'the panel transitions its left offset over 150 ms, ease-out');
   await opening;
@@ -5055,13 +5183,7 @@ test('the open Floor sheet takes the keyboard when a read changes or removes the
 
 test('a focused tile or outlined control gains a foreground border and a focused solid button turns to the accent fill', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  // Each focus declare applied to a fresh element, as the kit applies it while the element has focus.
-  const declared = (node) => called(node, 'focus').flatMap(([declare]) => {
-    const style = element('div');
-    declare(style);
-    return style.calls;
-  });
-  const sets = (calls, name, value) => calls.some(([found, args]) => found === name && args[0] === value);
+  const sets =(calls, name, value) => calls.some(([found, args]) => found === name && args[0] === value);
   const host = await floorScene(sheetCache(SHEET_CARDS));
   await host.click(cardTileOf(host.render(), 2));
   const tree = host.render();
@@ -5211,7 +5333,7 @@ const CODEX_MARK = { kind: 'image', path: 'icons/codex.svg', label: 'Codex' };
 const CLAUDE_ICON = { ...CLAUDE_MARK, label: undefined };
 const CODEX_ICON = { ...CODEX_MARK, label: undefined };
 const PLAIN = ['border', 'raised'];
-const litIn = (role) => [role, `${role}1F`];
+const litIn = (role) => [role, `${role}14`];
 const worktreeIn = (project, card) => `/repos/${project}/.claude/worktrees/job-${card}`;
 // A terminal as Herdr's terminals() gives it: `cwd` is the folder it was launched in, `live` its running program's folder,
 // and a null `state` is no report.
@@ -5453,7 +5575,7 @@ test('each Floor card shows the agent Herdr shows on it and whether it works now
   const shows = (lines, marks, spins, lit) => ({ strings: lines, marks, spins, lit });
   for (const [id, expected, why] of [
     ['/repos/p#20', shows(['#20', 'Card 20', 'Building now'], [CLAUDE_MARK], [900], PLAIN), "its live folder under the worktree ties t1 before its launch folder in #21's, and Herdr beats the claim"],
-    ['/repos/p#21', shows(['Merge awaiting your yes', '#21', 'Card 21', 'Agent idle'], [CODEX_MARK], [], litIn('blocked')), 'its launch folder ties t2 where its live folder does not'],
+    ['/repos/p#21', shows(['Merge awaiting your yes', '#21', 'Card 21', 'Agent idle'], [CODEX_MARK], [], litIn('ansi2')), 'its launch folder ties t2 where its live folder does not'],
     ['/repos/p#22', shows(['Agent waiting on you', '#22', 'Card 22'], [CLAUDE_MARK], [], litIn('blocked')), 'its live folder in the worktree ties t3'],
     ['/repos/p#23', shows(['#23', 'Card 23', 'Building now'], [CLAUDE_MARK], [900], PLAIN), 'working outranks done and error'],
     ['/repos/p#24', shows(['#24', 'Card 24'], [CODEX_MARK], [], PLAIN), "no terminal is in its worktree, so its claim names Codex"],
@@ -5536,7 +5658,7 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
   const view = (lines, spins, lit, marks) => ({ strings: lines, marks, spins, lit });
   const read = [
     view(['Agent waiting on you', '#40', 'Waits alone'], [], litIn('blocked'), [CLAUDE_MARK]),
-    view(['Blocking question', '#41', 'Asks too', 'Agent waiting on you'], [], litIn('blocked'), [CLAUDE_MARK]),
+    view(['Blocking question', '#41', 'Asks too', 'Agent waiting on you'], [], litIn('ansi5'), [CLAUDE_MARK]),
     view(['#42', 'Builds', 'Building now'], [900], PLAIN, [CLAUDE_MARK]),
     view(['Stopped at a usage limit', '#43', 'Paused', 'Agent waiting on you'], [], litIn('working'), [CLAUDE_MARK]),
   ];
@@ -5549,7 +5671,7 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
   const unread = (await agentScene([floorBoard('r', { cards })], new Error('herdr is starting'))).render();
   assert.deepEqual(tilesOf(unread), [
     view(['#40', 'Waits alone'], [], PLAIN, []),
-    view(['Blocking question', '#41', 'Asks too'], [], litIn('blocked'), []),
+    view(['Blocking question', '#41', 'Asks too'], [], litIn('ansi5'), []),
     view(['#42', 'Builds'], [], PLAIN, []),
     view(['Stopped at a usage limit', '#43', 'Paused'], [], litIn('working'), []),
   ], 'with no terminal list each card shows only its own kind, and no claim names an agent');
@@ -5579,10 +5701,10 @@ test('the Floor lights and counts a waiting merge whose answer was relayed', asy
     [],
   ]], 'both merges stay in Awaiting your yes and both are counted');
   assert.deepEqual(tileView(tree, '/repos/r#60'), {
-    strings: ['Merge awaiting your yes', '#60', 'Relayed merge', 'Building now'], marks: [CLAUDE_MARK], spins: [900], lit: litIn('blocked'),
+    strings: ['Merge awaiting your yes', '#60', 'Relayed merge', 'Building now'], marks: [CLAUDE_MARK], spins: [900], lit: litIn('ansi2'),
   }, 'the relayed merge is lit as a merge and keeps its agent line');
   assert.deepEqual(tileView(tree, '/repos/r#61'), {
-    strings: ['Merge awaiting your yes', '#61', 'Waiting merge'], marks: [], spins: [], lit: litIn('blocked'),
+    strings: ['Merge awaiting your yes', '#61', 'Waiting merge'], marks: [], spins: [], lit: litIn('ansi2'),
   }, 'the other merge is lit as before');
 });
 
@@ -5621,10 +5743,10 @@ test('the Board heads its project and places each card in its column, a proposal
   const shown = strings(tree);
   assert.ok(shown.includes('a'), `the header shows a: ${shown.join(' | ')}`);
   assert.ok([...walk(tree)].some(([node]) => /^Read at \d\d:\d\d$/.test(flatText(node))), 'the header shows when the queue was read');
-  assert.equal(sizeOf(tree, 'a'), 16, 'the folder name is 16');
+  assert.equal(sizeOf(tree, 'a'), 14, 'the folder name is 14');
 
   assert.deepEqual(boardColumns(tree).map((column) => strings(column).slice(0, 2)),
-    [['Needs you', '0'], ['Backlog', '4'], ['Ready to build', '1'], ['In progress', '3'], ['Merged', '0 new']], 'five columns in order, each with its count');
+    [['NEEDS YOU', '0'], ['BACKLOG', '4'], ['READY TO BUILD', '1'], ['IN PROGRESS', '3'], ['MERGED', '0 new']], 'five columns in order, each with its count');
   assert.deepEqual(titlesIn(boardColumnOf(tree, 'backlog')), ['Later', 'Add a thing', 'Unsorted', 'Ready idea'],
     'Backlog holds Backlog, no column and every proposal, in board order');
   assert.deepEqual(titlesIn(boardColumnOf(tree, 'ready')), ['Build it'], 'Ready holds the Ready card that is no proposal');
@@ -5638,6 +5760,131 @@ test('the Board heads its project and places each card in its column, a proposal
   assert.equal(colourOf(tree, unknown), 'foreground', 'the problem line is in the foreground');
   assert.ok(!boardColumns(tree).some((column) => strings(column).includes(unknown)), 'the problem line is in no column');
   assert.ok(!titlesIn(tree).includes('Odd') && !titlesIn(tree).includes('Elsewhere'), "neither that card nor another project's is drawn");
+});
+
+// new behaviour: the Board's columns are wells, each under a 2 high rule in its role, with an uppercase muted title and a tinted monospace count.
+test("the Board's columns are five equal-width wells on surface, each under a 2 high rule in its role, with an uppercase muted title named in sentence case and a tinted monospace count", async () => {
+  const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [boardCard(1, 'Later', 'Backlog', 1)])] });
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  const expected = [
+    ['needs', 'blocked', 'Needs you', '0'], ['backlog', 'idle', 'Backlog', '1'], ['ready', 'ansi5', 'Ready to build', '0'],
+    ['progress', 'working', 'In progress', '0'], ['merged', 'ansi2', 'Merged', '0 new'],
+  ];
+  assert.equal(boardColumns(tree).length, 5, 'five columns');
+  for (const [id, role, label, count] of expected) {
+    const column = boardColumnOf(tree, id);
+    assert.equal(called(column, 'flex_1').length, 1, `${label}: the well shares the width equally`);
+    assert.deepEqual(called(column, 'flex_basis').at(-1), [0], `${label}: the well starts from no width, so its content never widens it`);
+    assert.equal(lastCall(column, 'min_w'), 214, `${label}: the well is at least 214 wide`);
+    assert.equal(lastCall(column, 'bg'), 'surface', `${label}: the well is on surface`);
+    assert.equal(lastCall(column, 'rounded'), 8, `${label}: the well is rounded 8`);
+    assert.equal(called(column, 'w').length, 0, `${label}: the well has no fixed width`);
+    const rule = column.kids[0];
+    assert.equal(lastCall(rule, 'h'), 2, `${label}: the first kid is a 2 high rule`);
+    assert.equal(lastCall(rule, 'bg'), role, `${label}: the rule is in the ${role} role`);
+
+    const title = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === label.toUpperCase());
+    assert.ok(title, `${label}: the title is drawn in capitals: ${strings(column).join(' | ')}`);
+    assert.equal(lastCall(title, 'text_size'), 11, `${label}: the title is 11`);
+    assert.equal(called(title, 'font_semibold').length, 1, `${label}: the title is semibold`);
+    assert.equal(lastCall(title, 'text_color'), 'muted', `${label}: the title is muted`);
+    assert.equal(lastCall(title, 'accessibility_label'), label, `${label}: the title is named in sentence case`);
+
+    const chip = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === count);
+    assert.ok(chip, `${label}: the count ${count} is drawn alone`);
+    assert.equal(lastCall(chip, 'bg'), `${role}26`, `${label}: the count is tinted in the role`);
+    assert.equal(lastCall(chip, 'text_color'), 'foreground', `${label}: the count is in the foreground`);
+    assert.equal(lastCall(chip, 'h'), 16, `${label}: the count is a 16 high compact chip`);
+    assert.deepEqual(called(chip, 'font_family').at(-1), ['Fira Code'], `${label}: the count is monospace`);
+  }
+  const kanban = [...walk(tree)].map(([node]) => node).find((node) => node.kids.includes(boardColumnOf(tree, 'needs')));
+  assert.equal(lastCall(kanban, 'p'), 10, 'the columns sit in 10 of padding');
+  assert.equal(lastCall(kanban, 'gap'), 8, 'the columns are 8 apart');
+});
+
+// new behaviour: a column narrowed to its minimum keeps its header action whole by wrapping it to a second line.
+test('a Board column header lets its action wrap below its title and count, so a narrow column never clips it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await seenScene(MERGE_VIEW_PROPS[2], mergeCache(), OK, {});
+  const column = boardColumnOf(host.render(), 'merged');
+  const action = nodeWithId(column, `${BOARD_ID}merged-seen-all`);
+  assert.ok(action, 'the Merged column draws Mark all seen');
+  const title = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === 'MERGED');
+  assert.ok(title, 'the Merged column draws its title');
+  const row = [...walk(column)].map(([node]) => node).filter((node) => drawnIn(node, title) && drawnIn(node, action)).at(-1);
+  assert.ok(row && row !== column, 'the title and Mark all seen share a header row inside the column');
+  assert.equal(lastCall(column, 'min_w'), 214, 'the column is at least 214 wide');
+  assert.equal(called(row, 'flex_wrap').length, 1, 'the header row wraps, so Mark all seen drops below the title and count instead of being clipped');
+});
+
+// new behaviour: the mockup's unseen Merged card (.brd-card.l-done) leads its body with the "New" chip, the bare time in `dim`
+// monospace and a ghost "✓" named for its merge and tooltipped "Mark as seen", under a `done` rule at its left; a seen card
+// holds "merged at hh:mm" in `dim` and a muted title (`.brd-tbtn.muted`). Run on the graphite scene, where `dim` and `muted`
+// differ; the 24 by 24 size of the check stays as the existing mark-seen test holds it.
+test('a Merged entry not yet seen carries a done rule, a New chip, its time and a check to mark it seen, and a seen one its merge time and a muted title', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [unseen, seen] = MERGES;
+  const host = await seenScene(MERGE_VIEW_PROPS[2], mergeCache(), OK, { [SEEN_KEY]: { [mergeKey(seen)]: SEEN_NOW } });
+  Object.assign(host, GRAPHITE_SCENE);
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  const mockup = MOCKUP.graphite;
+  const entryOf = (merge) => nodeWithId(tree, `${BOARD_ID}merged-entry-${merge.sha}`);
+  const ruleOf = (entry) => [...walk(entry)].map(([node]) => node).find((node) => called(node, 'w').some(([width]) => width === 3));
+
+  const open = entryOf(unseen);
+  assert.ok(open, 'the unseen merge is drawn');
+  const rule = ruleOf(open);
+  assert.ok(rule, 'an unseen entry has a 3 wide rule');
+  assert.equal(lastCall(rule, 'bg'), mockup.done, 'the rule is done');
+  const chip = [...walk(open)].map(([node]) => node).find((node) => node.kids.includes('New'));
+  assert.ok(chip, 'an unseen entry draws its New chip');
+  const check = nodeWithId(tree, `${BOARD_ID}merged-seen-${unseen.sha}`);
+  assert.ok(check, 'an unseen entry draws its check');
+  assert.deepEqual(flowOf(nodeWithId(tree, `${BOARD_ID}merged-line-${unseen.sha}`)), ['New', unseen.time, '✓'],
+    'the line reads the chip, the bare time, then the check');
+  assert.equal(colourOf(open, unseen.time), mockup.dim, 'the time is dim');
+  assert.equal(sizeOf(open, unseen.time), 11, 'the time is 11');
+  assert.equal(pathTo(open, unseen.time).flatMap((found) => called(found, 'font_family')).at(-1)?.[0], 'Fira Code', 'the time is monospace');
+  assert.deepEqual(strings(check), ['✓'], 'the check holds the glyph alone');
+  assert.equal(labelOf(check), `Mark ${unseen.subject} as seen`, 'the check is named for its merge');
+  assert.equal(tooltipOf(check), 'Mark as seen', 'the check is tooltipped Mark as seen');
+  assert.equal(lastCall(check, 'border_color'), `${mockup.foreground}00`, 'the check is a ghost control, its outline clear at rest');
+  assert.equal(colourOf(open, unseen.subject), mockup.foreground, 'an unseen title is in foreground');
+
+  const done = entryOf(seen);
+  assert.ok(done, 'the seen merge is drawn');
+  assert.equal(ruleOf(done), undefined, 'a seen entry has no rule');
+  assert.ok(![...walk(done)].some(([node]) => node.kids.includes('New')), 'a seen entry has no New chip');
+  assert.equal(colourOf(done, `merged at ${seen.time}`), mockup.dim, 'a seen entry holds its merge time in dim');
+  assert.equal(colourOf(done, seen.subject), mockup.muted, 'a seen title is muted');
+});
+
+// new behaviour: the mockup's Merged column ends in a footer slot (.brd-cfoot: 8 by 6 padding, a top border) holding a
+// full-width outlined "Show all n merges" of at least 26 high; the control no longer sits in the list.
+test("the Merged column's Show all control fills a footer below its list", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merges = [...MERGES, mergeOf('a'.repeat(40), 'Third merge (#14)', '09:30'), mergeOf('b'.repeat(40), 'Fourth merge (#15)', '09:40')];
+  const host = await seenScene(MERGE_VIEW_PROPS[2], mergeCache(merges), OK, {});
+  Object.assign(host, GRAPHITE_SCENE);
+  const tree = host.render();
+  const mockup = MOCKUP.graphite;
+  const column = boardColumnOf(tree, 'merged');
+  const list = nodeWithId(tree, `${BOARD_ID}list-merged`);
+  const more = nodeWithId(tree, `${BOARD_ID}merged-more`);
+  assert.ok(list && more, 'the column draws its list and its Show all control');
+  assert.equal(nameOf(more), 'Show all 4 merges', 'the control names the whole count');
+  assert.ok(!drawnIn(list, more), 'the control is not in the list');
+  const footer = column.kids.find((kid) => typeof kid !== 'string' && drawnIn(kid, more));
+  assert.ok(footer, 'the control sits in a footer of the column');
+  assert.ok(column.kids.indexOf(footer) > column.kids.indexOf(list), 'the footer follows the list');
+  assert.deepEqual(called(footer, 'border_t').at(-1), [1], 'the footer has a 1 high top border');
+  assert.equal(lastCall(footer, 'border_color'), mockup.border, 'the footer border is in border');
+  assert.deepEqual([lastCall(footer, 'px'), lastCall(footer, 'py')], [8, 6], 'the footer pads 8 across and 6 down');
+  assert.equal(lastCall(more, 'min_h'), 26, 'the control is at least 26 high');
+  assert.equal(called(more, 'w_full').length, 1, 'the control fills the footer');
+  assert.equal(lastCall(more, 'border_color'), mockup.border, 'the control is outlined in border');
 });
 
 // Every Coordinator line card 858's plan writes, so a test can see that a view draws exactly one of them.
@@ -5799,17 +6046,23 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   }
 });
 
-test('a coordinator line draws its label muted and its state word in the foreground, on the Board header, the Floor row and the Decisions dock row', async () => {
+test('a coordinator line draws its label muted and its state word in the foreground on the Decisions dock row, which draws a Coordinator not waiting on you wholly muted, and the Board header and the Floor row draw it as one pill', async () => {
   const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
   // A blocked Coordinator, since the Floor row draws a coordinator line only when it waits on the owner.
   const scene = (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'blocked')], machineList: [{ name: null, layout: 'ready' }] });
   const board = scene(await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [])] })).render();
   const floor = scene(await floorScene({ ...panelCache([]), boards: [floorBoard('a')] })).render();
   const decisions = scene(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] })).render();
-  for (const [why, tree] of [['the Board header', board], ['the Floor row', floorRows(floor)[0][0]], ['the Decisions dock row', decisions]]) {
-    assert.equal(colourOf(tree, 'Coordinator '), 'muted', `${why}: the label is muted`);
-    assert.equal(colourOf(tree, 'waiting on you'), 'foreground', `${why}: the state word is in the foreground`);
+  assert.equal(colourOf(decisions, 'Coordinator '), 'muted', 'the Decisions dock row: the label is muted');
+  assert.equal(colourOf(decisions, 'waiting on you'), 'foreground', 'the Decisions dock row: the state word is in the foreground');
+  // The Board header's and the Floor row's pill read in their role's text shade, which is the foreground on Herdr's own colours.
+  for (const [why, tree] of [['the Board header', board], ['the Floor row', floorRows(floor)[0][0]]]) {
+    assert.equal(colourOf(tree, 'Coordinator waiting on you'), 'foreground', `${why}: the pill reads label and state as one`);
   }
+  // The Decisions dock row draws a Coordinator that is not waiting on the owner wholly muted.
+  const working = Object.assign(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] }),
+    { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'working')], machineList: [{ name: null, layout: 'ready' }] }).render();
+  assert.equal(colourOf(working, 'Coordinator working'), 'muted', 'the Decisions dock row: a working Coordinator is muted');
 });
 
 test('929 dispatches one coordinator open from a registered project', async (t) => {
@@ -6096,35 +6349,195 @@ test('the Board badges Ready cards by build rank, proposals unranked, and marks 
   const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
   const ready = boardColumnOf(tree, 'ready');
   assert.deepEqual(titlesIn(ready), ['Top work', 'Second work', 'Third work'], 'Ready holds its cards in build order');
-  assert.deepEqual(strings(ready).filter((line) => BADGE.test(line)), ['Next, card 4', 'Card 2', 'Card 6'], 'the first ranked card is next');
-  for (const [card, rank, fill, text] of [[4, '1', 'accent', 'accent_foreground'], [2, '2', 'selected', 'foreground'], [6, '3', 'selected', 'foreground']]) {
+  assert.deepEqual([4, 2, 6].map((card) => strings(boardCardOf(tree, card)).includes('Next')), [true, false, false], 'the first ranked card alone is next');
+  assert.deepEqual(strings(ready).filter((line) => BADGE.test(line)), [], 'no card carries a Card <n> label');
+  for (const [card, rank, fill, text] of [[4, '1', 'ansi526', 'foreground'], [2, '2', 'surface', 'foreground'], [6, '3', 'surface', 'foreground']]) {
     const badge = pathTo(boardCardOf(tree, card), rank).at(-1);
     assert.deepEqual([called(badge, 'bg').at(-1)?.[0], called(badge, 'text_color').at(-1)?.[0]], [fill, text], `card ${card} carries rank ${rank} in ${fill}`);
   }
-  assert.equal(colourOf(boardCardOf(tree, 4), 'Next, card 4'), 'foreground', 'the next label is in the foreground');
+  assert.equal(colourOf(boardCardOf(tree, 4), 'Next'), 'foreground', 'the next label is in the foreground');
   assert.deepEqual(strings(boardColumnOf(tree, 'backlog')).filter((line) => BADGE.test(line) || /^\d+$/.test(line)), ['2'],
     'no card outside Ready carries a rank, the proposal included: the one number in Backlog is its count');
+});
+
+const lastCall = (node, name) => called(node, name).at(-1)?.[0];
+// Each focus declare applied to a fresh element, as the kit applies it while the element has focus.
+const declared = (node) => called(node, 'focus').flatMap(([declare]) => {
+  const style = element('div');
+  declare(style);
+  return style.calls;
+});
+// The chip in `node` reading `label`: its label in the foreground on a tint of `role`, outlined in that tint and led by a dot in `role`.
+function assertDottedChip(node, label, role, what) {
+  const chip = pathTo(node, label).at(-1);
+  assert.equal(lastCall(chip, 'bg'), `${role}26`, `${what}: the ${label} chip is tinted in the ${role} role`);
+  assert.equal(lastCall(chip, 'border_color'), `${role}26`, `${what}: the ${label} chip is outlined in the ${role} role`);
+  assert.equal(lastCall(chip, 'text_color'), 'foreground', `${what}: the ${label} chip reads in the foreground`);
+  const dot = chip.kids.find((kid) => typeof kid !== 'string' && kid.kids.length === 0 && lastCall(kid, 'bg') === role);
+  assert.ok(dot, `${what}: the ${label} chip is led by a dot in the ${role} role`);
+}
+
+// new behaviour: a Board card's meta row leads with its monospace reference, after a Ready card's rank badge, and names
+// a blocked, merging or awaiting card's state as a dotted chip in its role.
+test('a Board card leads with its monospace reference, a Ready card after its rank badge, the first in the Ready role and labelled Next, a blocked one ending in a Blocked chip and a card in review or awaiting push with its state as a chip', async () => {
+  const cards = [
+    boardCard(1, 'Later', 'Backlog', 1),
+    boardCard(4, 'Top work', 'Ready', 1),
+    boardCard(2, 'Second work', 'Ready', 2, { blockers: [4] }),
+    boardCard(6, 'Third work', 'Ready', 3),
+    boardCard(7, 'Merging one', 'In review', 1),
+    boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+  ];
+  const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] });
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  const faceOf = (node, text) => pathTo(node, text).flatMap((found) => called(found, 'font_family')).at(-1)?.[0];
+  const assertReference = (card) => {
+    const node = boardCardOf(tree, card);
+    assert.ok(node, `card ${card} is drawn`);
+    const ref = `#${card}`;
+    assert.equal(faceOf(node, ref), 'Fira Code', `card ${card}: ${ref} is monospace`);
+    assert.equal(sizeOf(node, ref), 11, `card ${card}: ${ref} is 11`);
+    assert.equal(colourOf(node, ref), 'muted', `card ${card}: ${ref} is muted`);
+    return node;
+  };
+
+  for (const { card, rank, fill, outline, lead } of [{ card: 4, rank: '1', fill: 'ansi526', outline: 'ansi5', lead: ['1', 'Next', '#4'] },
+    { card: 2, rank: '2', fill: 'surface', outline: 'border', lead: ['2', '#2', 'Blocked'] }, { card: 6, rank: '3', fill: 'surface', outline: 'border', lead: ['3', '#6'] }]) {
+    const node = assertReference(card);
+    assert.deepEqual(strings(node).slice(0, lead.length), lead, `card ${card}: the meta row reads ${lead.join(' ')}`);
+    const badge = pathTo(node, rank).at(-1);
+    const side = lastCall(badge, 'size') ?? (lastCall(badge, 'w') === lastCall(badge, 'h') ? lastCall(badge, 'w') : undefined);
+    assert.equal(side, 20, `card ${card}: the badge is 20 x 20`);
+    assert.equal(lastCall(badge, 'rounded'), 5, `card ${card}: the badge is rounded 5`);
+    assert.equal(faceOf(node, rank), 'Fira Code', `card ${card}: the rank digit is monospace`);
+    assert.equal(sizeOf(node, rank), 11, `card ${card}: the rank digit is 11`);
+    assert.ok(pathTo(node, rank).some((found) => called(found, 'font_semibold').length > 0), `card ${card}: the rank digit is semibold`);
+    assert.equal(colourOf(node, rank), 'foreground', `card ${card}: the rank digit is in the foreground`);
+    assert.equal(lastCall(badge, 'bg'), fill, `card ${card}: the badge is on ${fill}`);
+    assert.ok(called(badge, 'border_1').length > 0, `card ${card}: the badge is outlined`);
+    assert.equal(lastCall(badge, 'border_color'), outline, `card ${card}: the badge is outlined in ${outline}`);
+    assert.equal(strings(node).includes('Next'), card === 4, `card ${card}: only the first ranked card says Next`);
+  }
+  const next = boardCardOf(tree, 4);
+  assert.equal(sizeOf(next, 'Next'), 10, 'Next is 10');
+  assert.ok(pathTo(next, 'Next').some((found) => called(found, 'font_bold').length > 0), 'Next is bold');
+  assert.equal(colourOf(next, 'Next'), 'foreground', 'Next is in the foreground');
+  const blocked = boardCardOf(tree, 2);
+  assertDottedChip(blocked, 'Blocked', 'blocked', 'card 2');
+  assert.ok(pathTo(blocked, 'Blocked').some((found) => called(found, 'ml_auto').length > 0), 'card 2: the Blocked chip ends the meta row');
+
+  for (const { card, lead } of [{ card: 1, lead: ['#1', 'Later'] }, { card: 7, lead: ['#7', 'Merging'] }, { card: 8, lead: ['#8', 'Awaiting your yes'] }]) {
+    const node = assertReference(card);
+    assert.deepEqual(strings(node).slice(0, 2), lead, `card ${card}: the card leads with ${lead.join(' ')}`);
+  }
+  assertDottedChip(boardCardOf(tree, 7), 'Merging', 'working', 'card 7');
+  assertDottedChip(boardCardOf(tree, 8), 'Awaiting your yes', 'ansi2', 'card 8');
+});
+
+// new behaviour: a Board card marks its state with a 3 wide rule at its left, a proposal is dashed on surface, and a
+// blocked note is a tinted box.
+test('a Board card marks its state with a 3 wide rule at its left, a proposal is a dashed card on surface, and a blocked note is a tinted box', async () => {
+  const cards = [
+    boardCard(1, 'Later', 'Backlog', 1),
+    boardCard(2, 'Proposed: Add a thing', 'Backlog', 2, { waitsOn: 'suggested' }),
+    boardCard(3, 'Proposed: Blocked idea', 'Backlog', 3, { blockers: [1] }),
+    boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] }),
+    boardCard(6, 'Second work', 'Ready', 2),
+    boardCard(5, 'Running', 'In progress', 1),
+    boardCard(7, 'Merging one', 'In review', 1),
+    boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+    boardCard(9, 'Stuck merge', 'In review', 2, { blockers: [6] }),
+  ];
+  const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  const suggested = 'Suggested card: accept or reject it in Needs you';
+  for (const [card, rule, proposal] of [[1, null, false], [2, 'accent26', true], [3, 'accent26', true], [4, 'blocked', false],
+    [6, null, false], [5, null, false], [7, 'working', false], [8, 'ansi2', false], [9, 'blocked', false]]) {
+    const node = boardCardOf(tree, card);
+    assert.ok(node, `card ${card} is drawn`);
+    assert.equal(lastCall(node, 'rounded'), 6, `card ${card}: the card is rounded 6`);
+    assert.ok(called(node, 'border_1').length > 0, `card ${card}: the card is outlined`);
+    assert.equal(lastCall(node, 'border_color'), 'border', `card ${card}: the card is outlined in border`);
+    assert.equal(lastCall(node, 'bg'), proposal ? 'surface' : 'raised', `card ${card}: the card is on ${proposal ? 'surface' : 'raised'}`);
+    assert.equal(called(node, 'border_dashed').length > 0, proposal, `card ${card}: ${proposal ? 'a proposal is dashed' : 'the card is not dashed'}`);
+    const first = node.kids[0];
+    const ruled = typeof first !== 'string' && lastCall(first, 'w') === 3;
+    if (rule === null) {
+      assert.ok(!ruled, `card ${card}: the card carries no left rule`);
+      continue;
+    }
+    assert.ok(ruled, `card ${card}: the first kid is a 3 wide rule`);
+    assert.equal(lastCall(first, 'bg'), rule, `card ${card}: the rule is in ${rule}`);
+    assert.ok(called(node, 'border_l').some(([width]) => width === 0), `card ${card}: the card draws no left outline beside its rule`);
+  }
+  for (const card of [2, 3]) {
+    const node = boardCardOf(tree, card);
+    assert.equal(colourOf(node, suggested), 'accent', `card ${card}: the proposal line is in accent`);
+    assert.equal(sizeOf(node, suggested), 12, `card ${card}: the proposal line is 12`);
+  }
+
+  const next = boardCardOf(tree, 4);
+  const box = [...walk(next)].map(([node]) => node).find((node) => lastCall(node, 'bg') === 'blocked14');
+  assert.ok(box, `card 4: the blocked note is a box tinted blocked14: ${strings(next).join(' | ')}`);
+  assert.equal(lastCall(box, 'px'), 7, 'the blocked note box is px 7');
+  assert.equal(lastCall(box, 'py'), 6, 'the blocked note box is py 6');
+  assert.equal(lastCall(box, 'rounded'), 5, 'the blocked note box is rounded 5');
+  assert.ok(called(box, 'border_1').length > 0, 'the blocked note box is outlined');
+  assert.equal(lastCall(box, 'border_color'), 'blocked26', 'the blocked note box is outlined in blocked26');
+  assert.ok(flatText(box).includes('Blocked: waits for card '), 'the blocked note box holds its blocker line');
+  assert.ok(strings(box).includes('Skipped until these blockers merge.'), 'the blocked note box holds its skipped line');
+});
+
+// existing behaviour: a proposal names itself a suggested card and never takes a column's state, as the Board did before the redesign.
+test('a Board proposal carries no column state chip, whatever its tracker column', async () => {
+  const cards = [
+    boardCard(1, 'Proposed: Review idea', 'In review', 1, { waitsOn: 'suggested' }),
+    boardCard(2, 'Proposed: Push idea', 'Awaiting push', 1, { waitsOn: 'suggested' }),
+    boardCard(3, 'Merging one', 'In review', 1),
+  ];
+  const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  for (const card of [1, 2]) {
+    const lines = strings(boardCardOf(tree, card));
+    assert.ok(lines.includes('Suggested card: accept or reject it in Needs you'), `card ${card} is a suggested card`);
+    assert.ok(!lines.includes('Merging') && !lines.includes('Awaiting your yes'), `card ${card}: a proposal carries no column state chip`);
+  }
+  assert.ok(strings(boardCardOf(tree, 3)).includes('Merging'), 'card 3: an In review card still carries its state chip');
+});
+
+// new behaviour: a Board card's title and its blocker link rest with a clear outline and take a foreground outline on
+// keyboard focus, so no box shows around them on a proposal's surface or inside a blocked note's tinted box.
+test("a Board card's title and blocker link rest with a clear outline and outline in the foreground on focus", async () => {
+  const cards = [
+    boardCard(1, 'Later', 'Backlog', 1),
+    boardCard(2, 'Proposed: Add a thing', 'Backlog', 2, { waitsOn: 'suggested' }),
+    boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] }),
+  ];
+  const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  const blockerLink = buttonsIn(boardCardOf(tree, 4)).find((button) => button.elementId === `${BOARD_ID}blocker-4-1`);
+  for (const [name, node] of [["card 2's title", titleOf(tree, 2)], ["card 4's title", titleOf(tree, 4)], ["card 4's blocker link", blockerLink]]) {
+    assert.ok(node, `${name} is found`);
+    assert.equal(called(node, 'border_color').at(-1)?.[0], 'foreground00', `${name} rests with a clear outline`);
+    assert.ok(declared(node).some(([found, args]) => found === 'border_color' && args[0] === 'foreground'), `${name} outlines in the foreground on focus`);
+  }
 });
 
 test('a Board blocker on the board links to its sheet, and one off the board is named without a link', async () => {
   const long = 'Base work '.repeat(12).trim();
   const cards = [boardCard(11, 'Needs both', 'Ready', 1, { blockers: [12, 3] }), boardCard(12, long, 'In progress', 1)];
   const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] });
+  host.settingsValue = { font_family: 'Fira Code' };
   const tree = host.render();
   const card = boardCardOf(tree, 11);
-  const offBoard = 'card 3, not on this board, so the panel cannot open it';
+  const offBoard = 'Blocked: waits for card #3 to merge first. It is not on this board, so the panel cannot open it.';
   const shown = strings(card);
   for (const line of [offBoard, 'Blocked', 'Skipped until these blockers merge.']) assert.ok(shown.includes(line), `card 11 shows ${line}: ${shown.join(' | ')}`);
+  const onBoard = `Blocked: waits for card #12, ${long} to merge first.`;
+  assert.ok(flatText(card).replace(/\s+/g, ' ').includes(onBoard), `card 11 shows ${onBoard}: ${flatText(card)}`);
   const links = buttonsIn(card).filter((button) => button.elementId !== `${BOARD_ID}title-11`);
-  const linkText = `card 12, ${long}`;
-  assert.deepEqual(links.map(nameOf), [linkText], 'one link, to the blocker on the board');
-  assert.ok(called(links[0], 'underline').length > 0, 'the link is underlined');
-  assert.equal(colourOf(card, linkText), 'foreground', 'the link is in the foreground');
-  assert.equal(called(links[0], 'max_w_full').length, 1, 'a name longer than the note is bounded by the note, not as wide as its text');
-  assert.ok(!links[0].kids.includes(linkText) && links[0].kids.some((kid) => typeof kid !== 'string' && kid.kids.includes(linkText)),
-    'the link holds its text in a child node that wraps inside the link');
-  assert.deepEqual(called(pathTo(links[0], linkText).at(-1), 'line_height').at(-1), [1.4],
-    "the link's text keeps the blocked note's line height, which the kit button resets");
+  assert.deepEqual(links.map(nameOf), ['#12'], 'one link, to the blocker on the board, covering only its number');
+  assert.equal(colourOf(card, '#12'), 'foreground', 'the link reads in the blocked role text shade');
+  assert.ok(pathTo(card, '#12').some((found) => called(found, 'font_semibold').length > 0), 'the link is semibold');
+  assert.equal(pathTo(card, '#12').flatMap((found) => called(found, 'font_family')).at(-1)?.[0], 'Fira Code', 'the link is monospace');
   assert.ok(!buttonsIn(tree).some((button) => textOf(button).includes(offBoard)), 'the blocker off the board is no control');
   assert.equal(labelOf(titleOf(tree, 11)), '#11 Needs both. Blocked: waits for 12, 3', "the card's title names what it waits for");
   await host.click(links[0]);
@@ -6139,14 +6552,63 @@ test("every title on the Board wraps at the card title's line height", async () 
   const host = await boardScene('/repos/a', { ...panelCache([queueItem('merge', 5)]), boards: [boardOf('a', cards, { merged })] });
   const tree = host.render();
   const titles = [
-    ['a Board card', nodeWithId(tree, `${BOARD_ID}title-4`), 'Top work'],
-    ['a Needs you entry', nodeWithId(tree, `${BOARD_ID}needs-${keyOf(5)}`), 'a5'],
-    ['a merged entry', nodeWithId(tree, `${BOARD_ID}merged-m2`), 'Merged one (#10)'],
+    ['a Board card', nodeWithId(tree, `${BOARD_ID}title-4`), 'Top work', '17px'],
+    ['a Needs you entry', nodeWithId(tree, `${BOARD_ID}needs-${keyOf(5)}`), 'a5', '19px'],
+    ['a merged entry', nodeWithId(tree, `${BOARD_ID}merged-m2`), 'Merged one (#10)', '19px'],
   ];
-  for (const [what, opener, text] of titles) {
+  for (const [what, opener, text, height] of titles) {
     assert.ok(opener, `${what} is drawn`);
-    assert.deepEqual(called(pathTo(opener, text).at(-1), 'line_height').at(-1), ['19px'], `${what} wraps at the card title's line height`);
+    assert.deepEqual(called(pathTo(opener, text).at(-1), 'line_height').at(-1), [height], `${what} wraps at the card title's line height`);
   }
+});
+
+// new behaviour: the strip sits on canvas under a blocked count chip, and each pill is round, led by a dot in its kind's role and ending in its monospace card number.
+test('the Board strip sits on canvas with a blocked count chip and round pills, each led by a dot in its kind\'s role and ending in its monospace card number', async () => {
+  const items = [
+    inRepository('a', 'merge', 1),
+    inRepository('b', 'merge', 5),
+    inRepository('b', 'question', 6),
+    inRepository('c', 'usage-limit', 2),
+    inRepository('c', 'failure', 3),
+  ];
+  const boards = [
+    boardOf('a', [boardCard(1, 'Ship a', 'Awaiting push', 1, { waitsOn: 'merge' })]),
+    boardOf('b', [boardCard(5, 'Ship b', 'Awaiting push', 1, { waitsOn: 'merge' }), boardCard(6, 'Ask b', 'In progress', 1, { waitsOn: 'question' })]),
+    boardOf('c', [boardCard(2, 'Stopped c', 'In progress', 1, { waitsOn: 'usage-limit' }), boardCard(3, 'Broke c', 'In progress', 2, { waitsOn: 'failure' })]),
+  ];
+  const host = await boardScene('/repos/a', { ...panelCache(items), boards });
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  const strip = [...walk(tree)].find(([node]) => node.elementId?.startsWith(`${BOARD_ID}strip-`))?.[1];
+  assert.ok(strip, `the strip is drawn: ${strings(tree).join(' | ')}`);
+  assert.equal(lastCall(strip, 'bg'), 'canvas', 'the strip is on canvas');
+  assert.ok(!called(strip, 'bg').some(([role]) => role === 'blocked14'), 'the strip is not tinted blocked');
+  assert.deepEqual([lastCall(strip, 'h'), lastCall(strip, 'px'), lastCall(strip, 'gap')], [38, 12, 6], 'the strip is 38 high, pads 12 across and sets its parts 6 apart');
+  assert.equal(called(strip, 'overflow_x_scrollbar').length, 1, 'the strip scrolls across');
+  const lead = pathTo(strip, 'Also waiting on you').at(-1);
+  assert.deepEqual([lastCall(lead, 'text_size'), called(lead, 'font_medium').length, called(lead, 'font_semibold').length], [11.5, 1, 0], 'the lead is 11.5 and medium, not semibold');
+  assert.ok(pathTo(strip, 'Also waiting on you').some((found) => lastCall(found, 'text_color') === 'muted'), 'the lead is in the muted role');
+  const chip = [...walk(strip)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '4');
+  assert.ok(chip, 'the count 4 is drawn alone');
+  assert.equal(lastCall(chip, 'bg'), 'blocked26', 'the count chip is tinted in the blocked role');
+  const pills = buttonsIn(strip).filter((button) => button.elementId?.startsWith(`${BOARD_ID}strip-`));
+  assert.equal(pills.length, 3, 'three pills');
+  for (const [pill, role, ref] of [[pills[0], 'ansi2', '#5'], [pills[1], 'ansi5', '#6'], [pills[2], 'working', '#2']]) {
+    const name = nameOf(pill);
+    assert.equal(lastCall(pill, 'rounded'), 12, `${name}: the pill is round`);
+    assert.equal(lastCall(pill, 'h'), 24, `${name}: the pill is 24 high`);
+    assert.equal(lastCall(pill, 'px'), 9, `${name}: the pill pads 9 across`);
+    assert.equal(lastCall(pill, 'bg'), 'surface', `${name}: the pill is on surface`);
+    assert.deepEqual([called(pill, 'border_1').length, lastCall(pill, 'border_color')], [1, 'border'], `${name}: the pill has a border`);
+    assert.equal(lastCall(pill, 'text_size'), 11.5, `${name}: the pill text is 11.5`);
+    const dot = pill.kids.find((kid) => typeof kid !== 'string' && kid.kids.length === 0);
+    assert.ok(dot, `${name}: the pill leads with a dot`);
+    assert.equal(lastCall(dot, 'bg'), role, `${name}: the dot is in the ${role} role`);
+    assert.equal(lastCall(dot, 'size'), 6, `${name}: the dot is 6`);
+    assert.deepEqual(called(pathTo(pill, ref).at(-1), 'font_family').at(-1), ['Fira Code'], `${name}: the card number is monospace`);
+    assert.equal(pill.kids.at(-1) === ref || textOf(pill.kids.at(-1)).trim() === ref, true, `${name}: the card number ends the pill`);
+  }
+  assert.equal(called(named(tree, '1 more →'), 'border_color')[0]?.[0], 'foreground00', 'the 1 more control is a ghost control');
 });
 
 test("the Board strip counts other projects' waiting items and opens each in place", async () => {
@@ -6165,9 +6627,10 @@ test("the Board strip counts other projects' waiting items and opens each in pla
   ];
   const host = await boardScene('/repos/a', { ...panelCache(items), boards });
   const tree = host.render();
-  assert.ok(strings(tree).includes('Also waiting on you 4'), `the strip counts the other projects' waiting items: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('Also waiting on you'), `the strip leads with its words: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('4'), `the strip counts the other projects' waiting items apart from its words: ${strings(tree).join(' | ')}`);
   const chips = (drawn) => buttonsIn(drawn).filter((button) => button.elementId?.startsWith(`${BOARD_ID}strip-`));
-  assert.deepEqual(chips(tree).map(nameOf), ['b: merge card 5', 'b: question card 6', 'c: stopped card 2'], 'three chips, by short kind');
+  assert.deepEqual(chips(tree).map(nameOf), ['b: merge #5', 'b: question #6', 'c: stopped #2'], 'three chips, by short kind');
   assert.deepEqual(chips(tree).map(tooltipOf), ['Merge awaiting your yes, b card 5, b5', 'Blocking question, b card 6, b6', 'Stopped at a usage limit, c card 2, c2'],
     'each chip carries its full label as its tooltip');
   named(tree, '1 more');
@@ -6183,6 +6646,57 @@ test("the Board strip counts other projects' waiting items and opens each in pla
   assert.ok(!strings(alone.render()).some((line) => line.startsWith('Also waiting on you')), 'no strip while nothing else waits');
 });
 
+// new behaviour: the plan's Header section follows the Also waiting lead with a compact blocked count, the compact count chip
+// outlined in its tint, 6 sides and 10.5 text, where the plain chip has no outline, 5 sides and 11.
+test("the Board's Also waiting strip counts its items in the compact count chip", async () => {
+  const items = [inRepository('a', 'merge', 1), inRepository('b', 'merge', 5)];
+  const boards = [
+    boardOf('a', [boardCard(1, 'Ship a', 'Awaiting push', 1, { waitsOn: 'merge' })]),
+    boardOf('b', [boardCard(5, 'Ship b', 'Awaiting push', 1, { waitsOn: 'merge' })]),
+  ];
+  const strip = [...walk((await boardScene('/repos/a', { ...panelCache(items), boards })).render())]
+    .find(([node]) => node.elementId?.startsWith(`${BOARD_ID}strip-`))?.[1];
+  assert.ok(strip, 'the strip is drawn');
+  const chip = [...walk(strip)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '1');
+  assert.ok(chip, 'the count 1 is drawn alone');
+  assert.equal(lastCall(chip, 'border_color'), 'blocked26', 'the count chip is outlined in the blocked tint');
+  assert.equal(lastCall(chip, 'px'), 6, 'the compact count chip has 6 at its sides');
+  assert.equal(lastCall(chip, 'text_size'), 10.5, 'the compact count chip text is 10.5');
+});
+
+// new behaviour: the plan's "Every interactive target is at least 24x24" and WCAG 2.2 target size minimum (2.5.8): each Board
+// card title, Needs you entry title and Full scope link is at least 24 high, and a blocker link at least 24 wide as well.
+test('every Board text control is at least 24 high, and a blocker link at least 24 wide', async () => {
+  const cards = [boardCard(1, 'Stand-in in review', 'In review', 1), boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] })];
+  const host = await boardScene('/repos/a', { ...needsCache([queueItem('suggested', 8, { scope: 'Scope one' })]), boards: [boardOf('a', cards)] });
+  const tree = host.render();
+  const size = (node, axis) => Math.max(0, ...[axis, `min_${axis}`].flatMap((name) => called(node, name).map(([value]) => value)));
+  const controls = [
+    ['a card title', nodeWithId(tree, `${BOARD_ID}title-4`)],
+    ['a Needs you entry title', nodeWithId(tree, `${BOARD_ID}needs-${keyOf(8)}`)],
+    ['the Full scope link', nodeWithId(tree, `${BOARD_ID}scope-${keyOf(8)}`)],
+    ['a blocker link', nodeWithId(tree, `${BOARD_ID}blocker-4-1`)],
+  ];
+  for (const [what, node] of controls) {
+    assert.ok(node, `${what} is drawn`);
+    assert.ok(size(node, 'h') >= 24, `${what} is at least 24 high`);
+  }
+  assert.ok(size(controls[3][1], 'w') >= 24, 'a blocker link is at least 24 wide');
+});
+
+// new behaviour: the plan's Card body title rule underlines a Board card's title on hover.
+test("a Board card's title is underlined on hover", async () => {
+  const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [boardCard(4, 'Top work', 'Ready', 1)])] });
+  const title = nodeWithId(host.render(), `${BOARD_ID}title-4`);
+  assert.ok(title, 'the card title is drawn');
+  const hovered = called(title, 'hover').flatMap(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style.calls;
+  });
+  assert.ok(hovered.some(([name]) => name === 'underline'), `the hover style underlines: ${JSON.stringify(hovered.map(([name]) => name))}`);
+});
+
 test("the Board Needs you column lists this project's waiting items and their receipts", async () => {
   const items = [queueItem('merge', 5), queueItem('failure', 7), inRepository('b', 'question', 3)];
   const boards = [
@@ -6193,7 +6707,7 @@ test("the Board Needs you column lists this project's waiting items and their re
   const needs = () => boardColumnOf(host.render(), 'needs');
   const entries = (column) => buttonsIn(column).filter((button) => button.elementId?.startsWith(`${BOARD_ID}needs-`));
   assert.deepEqual(entries(needs()).map(labelOf), ['Merge awaiting your yes, card 5, a5', 'Run failed, card 7, a7'], "this project's items, in queue order");
-  assert.deepEqual(strings(needs()).slice(0, 2), ['Needs you', '2'], 'the column counts them');
+  assert.deepEqual(strings(needs()).slice(0, 2), ['NEEDS YOU', '2'], 'the column counts them');
   for (const line of ['Ship it.', 'stopped']) assert.ok(strings(needs()).includes(line), `an item shows its summary ${line}`);
 
   await host.click(entries(needs())[1]);
@@ -6202,10 +6716,58 @@ test("the Board Needs you column lists this project's waiting items and their re
   await host.press('escape');
   assert.deepEqual(entries(needs()).map(labelOf), ['Merge awaiting your yes, card 5, a5'], 'a handled item is no longer an entry');
   for (const line of ['a card 7, a7', 'Dismissed']) assert.ok(strings(needs()).includes(line), `its receipt shows ${line}`);
-  assert.deepEqual(strings(needs()).slice(0, 2), ['Needs you', '1'], 'the count leaves the handled item out');
+  assert.deepEqual(strings(needs()).slice(0, 2), ['NEEDS YOU', '1'], 'the count leaves the handled item out');
 
   const empty = await boardScene('/repos/a', { ...panelCache([inRepository('b', 'question', 3)]), boards });
   assert.ok(strings(boardColumnOf(empty.render(), 'needs')).includes('Nothing waiting on you'), 'a project with nothing waiting says so');
+});
+
+// new behaviour: a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role, led by its card number in
+// monospace `dim`, as the mockup's Needs you cards lead with "#n"; its title, which opens its sheet, keeps the entry's name.
+test("a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role, led by its card number in monospace", async () => {
+  const items = [queueItem('merge', 5), queueItem('failure', 7)];
+  const boards = [boardOf('a', [boardCard(7, 'Broke', 'In progress', 1, { waitsOn: 'failure' }), boardCard(5, 'Ship it', 'Awaiting push', 2, { waitsOn: 'merge' })])];
+  const host = await boardScene('/repos/a', { ...panelCache(items), boards });
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  for (const [card, kind, role, text] of [[5, 'Merge awaiting your yes', 'ansi2', 'Ship it.'], [7, 'Run failed', 'blocked', 'stopped']]) {
+    const entry = nodeWithId(tree, `${BOARD_ID}needs-entry-${keyOf(card)}`);
+    assert.ok(entry, `the entry for card ${card} is drawn`);
+    assert.ok(entry.kind === 'h_flex' || (called(entry, 'flex').length > 0 && called(entry, 'flex_col').length === 0),
+      `card ${card}: the entry lays out in a row`);
+    const first = entry.kids[0];
+    assert.ok(typeof first !== 'string' && lastCall(first, 'w') === 3, `card ${card}: the entry's first kid is a 3 wide rule`);
+    assert.equal(lastCall(first, 'bg'), role, `card ${card}: the rule is in the ${role} role`);
+    assertDottedChip(entry, kind, role, `card ${card}`);
+    const ref = `#${card}`;
+    assert.equal(pathTo(entry, ref).flatMap((found) => called(found, 'font_family')).at(-1)?.[0], 'Fira Code', `card ${card}: ${ref} is monospace`);
+    assert.equal(sizeOf(entry, ref), 11, `card ${card}: ${ref} is 11`);
+    assert.ok(!strings(entry).includes(`card ${card}`), `card ${card}: ${ref} replaces card ${card}`);
+    const shown = strings(entry);
+    assert.ok(shown.indexOf(ref) < shown.indexOf(kind), `card ${card}: ${ref} comes before the kind chip: ${shown.join(' | ')}`);
+    assert.equal(labelOf(nodeWithId(tree, `${BOARD_ID}needs-${keyOf(card)}`)), `${kind}, card ${card}, a${card}`, `card ${card}: the title keeps the entry's name`);
+    for (const line of [`a${card}`, text]) assert.ok(strings(entry).includes(line), `card ${card}: the entry shows ${line}`);
+  }
+  // The mockup draws "#n" in `dim`, which Herdr's own colours draw as `muted`; the graphite scene tells the two apart.
+  Object.assign(host, GRAPHITE_SCENE);
+  const graphite = host.render();
+  for (const card of [5, 7]) {
+    assert.equal(colourOf(nodeWithId(graphite, `${BOARD_ID}needs-entry-${keyOf(card)}`), `#${card}`), MOCKUP.graphite.dim, `card ${card}: #${card} is dim`);
+  }
+});
+
+// new behaviour: an entry in a column narrowed to its minimum keeps its card number and kind chip whole by wrapping the
+// chip under the number.
+test('a Needs you entry lets its kind chip wrap below its card number, so a narrow column never clips either', async () => {
+  const boards = [boardOf('a', [boardCard(5, 'Ship it', 'Awaiting push', 2, { waitsOn: 'merge' })])];
+  const host = await boardScene('/repos/a', { ...panelCache([queueItem('merge', 5)]), boards });
+  const entry = nodeWithId(host.render(), `${BOARD_ID}needs-entry-${keyOf(5)}`);
+  assert.ok(entry, 'the entry for card 5 is drawn');
+  const chipPath = pathTo(entry, 'Merge awaiting your yes');
+  const refPath = pathTo(entry, '#5');
+  const row = chipPath.filter((node, at) => refPath[at] === node).at(-1);
+  assert.notEqual(row, entry, 'the card number and the kind chip sit in a row inside the entry');
+  assert.equal(called(row, 'flex_wrap').length, 1, 'the row holding the card number and the kind chip wraps');
 });
 
 test("the Board's Needs you claims no count and nothing waiting while some cards were not read", async () => {
@@ -6221,7 +6783,7 @@ test("the Board's Needs you claims no count and nothing waiting while some cards
   ])) {
     const needs = boardColumnOf((await boardScene('/repos/a', { ...panelCache(items), ...cacheFields, boards: [boardOf('a', cards, fields)] })).render(), 'needs');
     const shown = strings(needs);
-    assert.deepEqual(shown.slice(0, 2), ['Needs you', incomplete], `${why}: no count is drawn, the notice follows the header: ${shown.join(' | ')}`);
+    assert.deepEqual(shown.slice(0, 2), ['NEEDS YOU', incomplete], `${why}: no count is drawn, the notice follows the header: ${shown.join(' | ')}`);
     assert.equal(colourOf(needs, incomplete), 'foreground', `${why}: the notice is a problem line`);
     assert.ok(!shown.includes('Nothing waiting on you'), `${why}: no column says nothing waits`);
   }
@@ -6232,7 +6794,7 @@ test("the Board's Needs you claims no count and nothing waiting while some cards
 
   const waiting = await boardScene('/repos/a', { ...panelCache([queueItem('failure', 7)]), boards: [boardOf('a', [unreadCard])] });
   const column = boardColumnOf(waiting.render(), 'needs');
-  assert.deepEqual(strings(column).slice(0, 2), ['Needs you', incomplete], 'with an item waiting the count is still left out');
+  assert.deepEqual(strings(column).slice(0, 2), ['NEEDS YOU', incomplete], 'with an item waiting the count is still left out');
   assert.equal(buttonsIn(column).filter((button) => button.elementId?.startsWith(`${BOARD_ID}needs-`)).length, 1, 'the waiting item still draws');
 });
 
@@ -6249,11 +6811,197 @@ test('closing a sheet opened from a Needs you entry that became a receipt gives 
   assert.ok(host.handles[0].is_focused(), 'the view holds the keyboard');
 });
 
+// The Needs you action tests' expectations are written by hand from the plan's S5 section and Visual direction Needs you
+// entry, after the mockup's Needs you cards (a .btn-solid "Review merge"; an outlined Accept and a ghost Reject) and the
+// owner's scope excerpt. Every scope line these tests draw begins "Scope", which tells an excerpt line from the summary.
+const NO_SCOPE = 'Accept needs its What to build and acceptance criteria: answer it in chat';
+const NEEDS_CARDS = [boardCard(5, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+  ...[8, 9, 10].map((card) => boardCard(card, `Proposed: Idea ${card}`, 'Backlog', card, { waitsOn: 'suggested' }))];
+const needsCache = (items) => ({ ...panelCache(items), boards: [boardOf('a', NEEDS_CARDS)] });
+const needsScene = (items, /** @type {Exec} */ execResult = OK) => boardScene('/repos/a', needsCache(items), execResult);
+// The elements of `node` drawn as one clipped line of a scope excerpt.
+const excerptLines = (node) => [...walk(node)].map(([found]) => found).filter((found) => flatText(found).startsWith('Scope')
+  && ['whitespace_nowrap', 'overflow_hidden', 'text_ellipsis'].every((name) => called(found, name).length > 0));
+// The Needs you entry `control` belongs to: the innermost element above it that also holds the entry's title `title`.
+function entryHolding(tree, control, title) {
+  const parents = new Map(walk(tree));
+  let node = parents.get(control);
+  while (node && !strings(node).includes(title)) node = parents.get(node);
+  assert.ok(node, `the entry titled ${title} holds its control`);
+  return node;
+}
+
+// new behaviour: a merge entry's footer is the mockup's solid "Review merge", which opens the card's sheet in place.
+test("a Needs you merge offers Review merge, which opens its card's sheet and runs only the sheet's read", async () => {
+  const host = await needsScene([queueItem('merge', 5)]);
+  const column = boardColumnOf(host.render(), 'needs');
+  const review = named(column, 'Review merge');
+  assert.ok(called(review, 'bg').some(([role]) => role === 'solid'), 'Review merge is solid');
+  assert.ok(!buttonsIn(column).some((button) => ['Full scope', 'Accept', 'Reject'].includes(nameOf(button))), 'a merge offers no suggestion control');
+  await host.click(review);
+  assert.equal(labelOf(nodeWithId(host.render(), SHEET_ID)), 'a card #5', "Review merge opens its card's sheet");
+  assert.deepEqual(host.runs, [], 'it runs no Herdr command');
+  assert.ok(onlyRefreshes(host), `it runs no queue command but a refresh: ${JSON.stringify(ran(host))}`);
+});
+
+// new behaviour: the owner's scope excerpt, up to three of the scope's non-blank lines, each one clipped visual line, the
+// third ending in "…" where more follows, then the accent "Full scope" link to the sheet.
+test('a Needs you suggestion shows its scope\'s first three lines, each held to one line with an ellipsis, the third ending in an ellipsis where more follows, and a Full scope link that opens its sheet', async () => {
+  const long = `Scope ${'x'.repeat(594)}`;
+  for (const [why, scope, lines, more] of /** @type {[string, string, string[], boolean][]} */ ([
+    ['a five-line scope', 'Scope one\n\n  Scope   two\nScope three\nScope four\nScope five', ['Scope one', 'Scope two', 'Scope three'], true],
+    ['a two-line scope', 'Scope one\nScope two', ['Scope one', 'Scope two'], false],
+    ['a scope of one 600-character line', long, [long], false],
+  ])) {
+    const host = await needsScene([queueItem('suggested', 8, { scope })]);
+    const column = boardColumnOf(host.render(), 'needs');
+    const drawn = excerptLines(column).map(flatText);
+    assert.deepEqual(drawn.map((text) => text.replace(/\s*…$/, '')), lines, `${why}: its first non-blank lines, one clipped line each: ${strings(column).join(' | ')}`);
+    assert.deepEqual(drawn.map((text) => text.endsWith('…')), lines.map((_line, at) => more && at === 2), `${why}: only a third line with more after it ends in an ellipsis`);
+    const link = named(column, 'Full scope');
+    assert.equal(colourOf(link, 'Full scope'), 'accent', `${why}: Full scope is an accent link`);
+    await host.click(link);
+    assert.equal(labelOf(nodeWithId(host.render(), SHEET_ID)), 'a card #8', `${why}: Full scope opens its card's sheet`);
+    assert.deepEqual(host.runs, [], `${why}: Full scope runs no Herdr command`);
+    assert.ok(onlyRefreshes(host), `${why}: Full scope runs no queue command but a refresh`);
+  }
+});
+
+// new behaviour: Accept is drawn only beside a scope's excerpt, from the same read, so it accepts the version shown;
+// Reject is always offered, and a scope that is absent, not text or blank says why there is no Accept, in Decisions too.
+test('Accept on a scoped Needs you suggestion runs keep for the version whose excerpt it shows, and one with no scope or a blank one offers Reject and says why', async () => {
+  const host = await needsScene([queueItem('suggested', 8, { scope: 'Scope old' })]);
+  assert.deepEqual(excerptLines(boardColumnOf(host.render(), 'needs')).map(flatText), ['Scope old'], 'the first read shows its scope');
+  host.setCache(needsCache([queueItem('suggested', 8, { scope: 'Scope new', version: CHANGED })]));
+  await host.panel.load();
+  const column = boardColumnOf(host.render(), 'needs');
+  assert.deepEqual(excerptLines(column).map(flatText), ['Scope new'], 'the re-read shows its new scope');
+  const accept = named(column, 'Accept card 8');
+  assert.equal(lastCall(accept, 'border_color'), 'border', 'Accept is outlined in border');
+  assert.ok(!called(accept, 'bg').some(([role]) => role === 'solid'), 'Accept is not solid');
+  named(column, 'Reject card 8');
+  await host.click(accept);
+  assert.deepEqual(ran(host), [queueCall('act', keyOf(8), 'keep', CHANGED)], 'Accept keeps the version whose scope it shows');
+  assert.ok(strings(boardColumnOf(host.render(), 'needs')).includes('Accepted; the queue confirms on its next read'), 'the entry becomes its receipt');
+
+  for (const [why, fields] of [['no scope', {}], ['a scope that is not text', { scope: 7 }], ['a blank scope', { scope: ' \n\t\n ' }]]) {
+    const unscoped = await needsScene([queueItem('suggested', 9, fields)]);
+    const needs = boardColumnOf(unscoped.render(), 'needs');
+    assert.ok(!buttonsIn(needs).some((button) => labelOf(button) === 'Accept card 9' || nameOf(button) === 'Accept'), `${why}: no Accept`);
+    const reject = named(needs, 'Reject card 9');
+    assert.equal(lastCall(reject, 'border_color'), 'foreground00', `${why}: Reject is a ghost control`);
+    assert.ok(strings(needs).includes(NO_SCOPE), `${why}: the entry says why there is no Accept: ${strings(needs).join(' | ')}`);
+    await unscoped.click(reject);
+    assert.deepEqual(ran(unscoped), [queueCall('act', keyOf(9), 'drop', versionOf(9))], `${why}: Reject drops the item`);
+  }
+
+  const decisions = (await itemScene([queueItem('suggested', 10, { scope: ' \n\t\n ' })])).render();
+  assert.deepEqual(itemNames(decisions, keyOf(10)), ['Reject'], 'Decisions offers only Reject for a blank scope');
+  assert.ok(strings(decisions).includes(NO_SCOPE), 'Decisions says why there is no Accept for a blank scope');
+});
+
+// new behaviour: a weekly retro is a suggested item that carries card drafts; the design system gives a retro no footer on the
+// Board, as it gives a question, a usage-limit stop and a failure none, and the plan's S5 keeps its actions in its side sheet.
+test("a weekly retro in the Board's Needs you has no scope lines and no footer, so it is answered only in its sheet", async () => {
+  const cards = [boardCard(60, 'Weekly retro', 'Backlog', 1, { waitsOn: 'suggested' })];
+  const host = await boardScene('/repos/a', { ...panelCache([retroItem()]), boards: [boardOf('a', cards)] });
+  const column = boardColumnOf(host.render(), 'needs');
+  const entry = nodeWithId(column, `${BOARD_ID}needs-entry-${keyOf(60)}`);
+  assert.ok(entry, 'the retro is drawn as a Needs you entry');
+  assert.ok(strings(entry).includes('Weekly retro'), `the entry names its kind: ${strings(entry).join(' | ')}`);
+  const title = nodeWithId(entry, `${BOARD_ID}needs-${keyOf(60)}`);
+  assert.ok(title, 'its title is the control that opens its sheet');
+  assert.ok(!strings(entry).includes(NO_SCOPE), `the retro does not say a scope is missing: ${strings(entry).join(' | ')}`);
+  assert.deepEqual(buttonsIn(entry).filter((button) => button !== title).map(controlName), [], 'the retro offers no Accept, Reject or other footer control');
+  assert.equal([...walk(entry)].filter(([node]) => called(node, 'bg').some(([role]) => role === 'popover')).length, 0, 'the retro draws no footer row');
+  await host.click(title);
+  assert.ok(nodeWithId(host.render(), SHEET_ID), 'its title opens its sheet');
+});
+
+// new behaviour: the Board's chips are the compact chip, 19 high with 6 sides, 4 radius and 10.5 text (the plan's Compact chip
+// section and the Board's design system page), and a kind chip keeps its dot.
+test("a Board Needs you entry's kind chip is the compact chip, 19 high with 6 sides, 4 radius and 10.5 text", async () => {
+  const host = await needsScene([queueItem('suggested', 8, { scope: 'Scope one' })]);
+  const entry = nodeWithId(boardColumnOf(host.render(), 'needs'), `${BOARD_ID}needs-entry-${keyOf(8)}`);
+  const chip = pathTo(entry, 'Suggested card').at(-1);
+  assert.ok([...walk(chip)].some(([node]) => called(node, 'size').some(([size]) => size === 6)), 'the kind chip keeps its dot');
+  assert.equal(lastCall(chip, 'h'), 19, 'the chip is 19 high');
+  assert.equal(lastCall(chip, 'px'), 6, 'the chip has 6 at its sides');
+  assert.equal(lastCall(chip, 'rounded'), 4, 'the chip has a 4 radius');
+  assert.equal(lastCall(chip, 'text_size'), 10.5, 'the chip text is 10.5');
+});
+
+// new behaviour: a pressed button disables while its command runs and drops the keyboard, as a Board move's does, which keeps
+// it on the card's title; with the sheet closed the entry's title holds it, and the view takes it once a success replaces
+// the entry with its receipt.
+test("an inline Accept or Reject on a Board Needs you entry keeps the keyboard on its entry's title, and gives it to the view once the entry becomes a receipt", async () => {
+  const titleId = `${BOARD_ID}needs-${keyOf(8)}`;
+  for (const [button, refused] of [['Accept', false], ['Reject', false], ['Accept', true], ['Reject', true]]) {
+    const name = `${button} ${refused ? 'refused' : 'accepted'}`;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const host = await needsScene([queueItem('suggested', 8, { scope: 'Scope one' })], async () => {
+      if (lastCommand(host) !== 'act') return OK;
+      await gate;
+      return refused ? { code: 1, stdout: '', stderr: 'the item changed\n' } : OK;
+    });
+    const held = () => trackedFocused(nodeWithId(host.render(), titleId));
+    assert.ok(nodeWithId(host.render(), titleId), `${name}: the entry's title is drawn`);
+    assert.ok(!held(), `${name}: before the press the title does not hold the keyboard`);
+    const pressing = host.click(named(boardColumnOf(host.render(), 'needs'), `${button} card 8`));
+    assert.ok(held(), `${name}: the press gives the title the keyboard while the command runs`);
+    release();
+    await pressing;
+    if (refused) {
+      assert.ok(strings(host.render()).some((text) => text.includes(`${button} failed`)), `${name}: the refusal is named on the entry`);
+      assert.ok(held(), `${name}: the title keeps the keyboard after the refusal`);
+    } else {
+      assert.equal(nodeWithId(host.render(), titleId), undefined, `${name}: the entry has become its receipt`);
+      assert.ok(host.handles[0].is_focused(), `${name}: the view holds the keyboard`);
+    }
+  }
+});
+
+// new behaviour: an entry's own controls lie beneath the open sheet, taking no press and no Tab, while the sheet's work.
+test("a Needs you entry's buttons are off and out of the Tab order while a sheet is open, and the sheet's own stay live", async () => {
+  const host = await needsScene([queueItem('merge', 5), queueItem('suggested', 8, { scope: 'Scope one' })]);
+  await host.click(titleOf(host.render(), 8));
+  const tree = host.render();
+  const sheet = nodeWithId(tree, SHEET_ID);
+  assert.equal(labelOf(sheet), 'a card #8', "card 8's sheet is open");
+  const column = boardColumnOf(tree, 'needs');
+  for (const name of ['Review merge', 'Full scope', 'Accept card 8', 'Reject card 8']) {
+    const control = named(column, name);
+    assert.equal(control.click, null, `${name} takes no press while the sheet is open`);
+    assert.equal(lastCall(control, 'tab_stop'), false, `${name} is no tab stop while the sheet is open`);
+  }
+  const reject = named(sheet, 'Reject');
+  assert.ok(reject.click !== null && !isDisabled(reject) && lastCall(reject, 'tab_stop') !== false, "the sheet's Reject is live");
+  await host.click(reject);
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] !== 'refresh'), [queueCall('act', keyOf(8), 'drop', versionOf(8))],
+    "the sheet's Reject drops the item, beside the sheet's own read");
+});
+
+// new behaviour: a refused Accept or Reject leaves the entry open, its reason drawn on that entry and on no other.
+test('a refused Needs you action names its reason on its entry', async () => {
+  const items = [queueItem('suggested', 8, { scope: 'Scope one' }), queueItem('suggested', 9, { scope: 'Scope two' })];
+  const host = await needsScene(items, { code: 1, stdout: '', stderr: 'the item changed\n' });
+  await host.click(named(boardColumnOf(host.render(), 'needs'), 'Accept card 8'));
+  const column = boardColumnOf(host.render(), 'needs');
+  assert.deepEqual(ran(host), [queueCall('act', keyOf(8), 'keep', versionOf(8))], 'Accept ran once');
+  const entry = entryHolding(column, named(column, 'Accept card 8'), 'a8');
+  assert.ok(strings(entry).some((text) => text.includes('the item changed')), `the refusal is on its entry: ${strings(entry).join(' | ')}`);
+  const other = entryHolding(column, named(column, 'Accept card 9'), 'a9');
+  assert.ok(!strings(other).some((text) => text.includes('the item changed')), 'the refusal is on no other entry');
+  named(column, 'Reject card 8');
+  assert.ok(!strings(column).includes('Accepted; the queue confirms on its next read'), 'a refused action leaves no receipt');
+});
+
 test("the Board Merged column lists the last day's merges and names a merge list it cannot read", async () => {
   const merged = [{ sha: 'm2', at: localTime(12, 9, 5), subject: 'Merged one (#10)' }, { sha: 'm1', at: localTime(11, 23, 59), subject: 'Old one (#11)' }];
   const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [], { merged })] });
   assert.deepEqual(strings(boardColumnOf(host.render(), 'merged')),
-    ['Merged', '2 new', 'Mark all seen', 'Merged one (#10)', 'New', 'merged at 09:05', 'Mark as seen', 'Old one (#11)', 'New', 'merged at 23:59', 'Mark as seen'],
+    ['MERGED', '2 new', '✓✓ Mark all', 'New', '09:05', '✓', 'Merged one (#10)', 'New', '23:59', '✓', 'Old one (#11)'],
     'each merge of the last day with its time, the count of those still New and the controls that mark them seen');
   const titles = merged.map(({ sha }) => nodeWithId(host.render(), `${BOARD_ID}merged-${sha}`));
   assert.equal(titles.length, 2, 'the Merged column draws a title button for each merge');
@@ -6719,6 +7467,529 @@ test('while a card is dragged over a column that would take it the column is out
   assert.deepEqual(ran(host), [], 'a release over a column that would not take the card runs nothing');
 });
 
+// The mockup's colours for each theme, written by hand from the theme variables of the Queue panel's master prototype
+// under Herdr's role names, never read off the panel: `ansi2` is the theme's `done`, and `dim` is its passing shade from
+// the Herdr design system page's text shade table.
+const MOCKUP = {
+  graphite: {
+    surface: '#1b1d21', canvas: '#14161a', raised: '#22252b', popover: '#262a31', chrome: '#16181c', selected: '#2c313a',
+    hover: '#2a2e36', background: '#121417', foreground: '#e6e8ec', muted: '#98a0ad', dim: '#89919e', border: '#313640',
+    input: '#3c4350', accent: '#6aa6ff', accent_foreground: '#0d131d', blocked: '#f06a6a', working: '#e6b450', done: '#56c288',
+    idle: '#7b8494', ansi5: '#b48ef7', solid: '#e6e8ec', solid_foreground: '#14161a', ansi2: '#56c288',
+  },
+  ink: {
+    surface: '#151c27', canvas: '#0f151e', raised: '#1c2533', popover: '#212c3c', chrome: '#111722', selected: '#253347',
+    hover: '#233043', background: '#0c1118', foreground: '#e7eef8', muted: '#93a6be', dim: '#8393a9', border: '#2a394e',
+    input: '#374a64', accent: '#7cc4fa', accent_foreground: '#0c1520', blocked: '#f27474', working: '#f0be67', done: '#58c996',
+    idle: '#7c90aa', ansi5: '#c19bf8', solid: '#e7eef8', solid_foreground: '#0f151e', ansi2: '#58c996',
+  },
+  paper: {
+    surface: '#ffffff', canvas: '#f4f6f9', raised: '#ffffff', popover: '#f8f9fb', chrome: '#eef1f5', selected: '#e5eaf1',
+    hover: '#edf0f5', background: '#ffffff', foreground: '#182230', muted: '#556375', dim: '#637284', border: '#d5dce6',
+    input: '#bcc6d4', accent: '#1864ab', accent_foreground: '#ffffff', blocked: '#c92a2a', working: '#b4690e', done: '#1f7a4c',
+    idle: '#68778a', ansi5: '#7048e8', solid: '#182230', solid_foreground: '#ffffff', ansi2: '#1f7a4c',
+  },
+};
+// Each role's passing text shade, from the plan's text shade table.
+const MOCKUP_SHADES = {
+  graphite: { blocked: '#f28181', working: '#e6b450', done: '#56c288', accent: '#6fa9ff', idle: '#9ba2ae', ansi5: '#b995f8' },
+  ink: { blocked: '#f48484', working: '#f0be67', done: '#58c996', accent: '#7cc4fa', idle: '#96a6bb', ansi5: '#c19bf8' },
+  paper: { blocked: '#bc2727', working: '#93560b', done: '#1d7247', accent: '#1864ab', idle: '#596576', ansi5: '#6b41e7' },
+};
+// Every colour role Herdr's `theme()` names (gpui-kit.d.ts).
+const HERDR_ROLES = ['background', 'surface', 'canvas', 'chrome', 'popover', 'raised', 'hover', 'selected', 'border', 'input',
+  'foreground', 'muted', 'dim', 'accent', 'accent_foreground', 'solid', 'solid_foreground', 'selection', 'working', 'blocked',
+  'done', 'idle', 'unknown', ...Array.from({ length: 16 }, (_, index) => `ansi${index}`)];
+// Herdr made to show its preset `name`: `theme()` gives that preset's colours and `themes()` lists it. Each role has its
+// own hex led by `lead`, which no mockup colour or shade uses, so a drawn colour names the role and its source.
+const presetScene = (name, lead) => {
+  const colors = Object.fromEntries(HERDR_ROLES.map((role, index) => [role, `#${lead}00${index.toString(16).padStart(2, '0')}`]));
+  return { theme: { ...colors }, themes: [{ name, light: name === 'paper', colors }] };
+};
+const GRAPHITE_SCENE = presetScene('graphite', '10');
+const PAPER_SCENE = presetScene('paper', '30');
+// Each role's own name, which the stub's `theme()` gives by default, as a preset's colours.
+const ROLE_NAMES = Object.fromEntries(HERDR_ROLES.map((role) => [role, role]));
+
+// new behaviour: the mockup lights a merge awaiting your yes in `done` and a question in `ansi5`, each on its role's faint fill
+// with its ref in `muted`, and draws a merged tile with a 3 wide `done` rule. Run on the graphite scene: faint is `1f` there.
+test('a Floor tile lights merge in done and a question in ansi5 on a faint fill, and a merged tile carries a 3 wide done rule', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await loadPanel(OK, FLOOR);
+  Object.assign(host, GRAPHITE_SCENE);
+  host.setCache({ ...panelCache([]), boards: [floorBoard('a', {
+    cards: [floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }), floorCard(3, 'Asks', 'In progress', { waitsOn: 'question' })],
+    merged: [{ sha: 'm1', at: localTime(12, 9, 5), subject: 'Merged one (#10)' }],
+  })] });
+  await host.panel.load();
+  const tree = host.render();
+  const mockup = MOCKUP.graphite;
+  for (const [card, role] of [[5, 'done'], [3, 'ansi5']]) {
+    const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
+    assert.ok(tile, `the Floor draws the tile of card ${card}`);
+    assert.deepEqual([lastCall(tile, 'border_color'), lastCall(tile, 'bg')], [mockup[role], `${mockup[role]}1f`], `card ${card}: the tile is outlined in ${role} on its faint fill`);
+    assert.equal(colourOf(tile, `#${card}`), mockup.muted, `card ${card}: the ref reads in muted`);
+  }
+  const merged = floorTiles(tree).find((found) => found.elementId?.startsWith(`${FLOOR_ID}/repos/a@`));
+  assert.ok(merged, 'the Floor draws the merged tile');
+  const rule = [...walk(merged)].map(([node]) => node).find((node) => called(node, 'w').some(([width]) => width === 3));
+  assert.ok(rule, 'the merged tile has a 3 wide rule');
+  assert.equal(lastCall(rule, 'bg'), mockup.done, 'the merged tile rule is done');
+});
+
+// new behaviour: the mockup's side sheet sits its body on `canvas` under a `surface` head, draws "merged at" and the "Read at"
+// stamp in `dim`, and sits a merge sheet's footer on `popover`. Run on the graphite scene, whose colours are the mockup's.
+test("a side sheet's body sits on canvas under a surface head, its times dim and its footer on popover", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const mockup = MOCKUP.graphite;
+  // The fill a part is drawn on: the innermost bg on the path from the sheet's panel down to it, within one tree.
+  const fillOf = (tree, part) => {
+    assert.ok(part, 'the sheet part is drawn');
+    return [...walk(nodeWithId(tree, SHEET_PANEL_ID))].map(([node]) => node)
+      .filter((node) => node === part || [...walk(node)].some(([kid]) => kid === part)).flatMap((node) => called(node, 'bg')).at(-1)?.[0];
+  };
+  const headIn = (tree) => nodeWithId(tree, SHEET_PANEL_ID).kids.find((kid) => typeof kid !== 'string' && called(kid, 'border_b').length > 0);
+
+  const card = await floorScene(sheetCache(SHEET_CARDS));
+  Object.assign(card, GRAPHITE_SCENE);
+  await card.panel.load();
+  await card.click(cardTileOf(card.render(), 2));
+  const cardTree = card.render();
+  const cardHead = headIn(cardTree);
+  assert.equal(fillOf(cardTree, cardHead), mockup.surface, 'a card sheet head sits on surface');
+  assert.equal(fillOf(cardTree, nodeWithId(cardTree, SHEET_BODY_ID)), mockup.canvas, 'a card sheet body sits on canvas');
+  const readAt = strings(cardHead).find((line) => /^Read\b/.test(line));
+  const readClock = strings(cardHead).find((line) => /^\d{1,2}:\d{2}$/.test(line));
+  assert.ok(readAt && readClock, `the card sheet head draws a Read at stamp: ${strings(cardHead).join(' | ')}`);
+  assert.equal(colourOf(cardHead, readAt), mockup.dim, 'the Read at words are dim');
+  assert.equal(colourOf(cardHead, readClock), mockup.dim, 'the Read at time is dim');
+
+  const [merge] = MERGES;
+  const merged = await floorScene(mergeCache(), () => reportRead(merge));
+  Object.assign(merged, GRAPHITE_SCENE);
+  await merged.panel.load();
+  await merged.click(floorTileOf(merged.render(), merge));
+  const mergedTree = merged.render();
+  const mergedHead = headIn(mergedTree);
+  assert.equal(fillOf(mergedTree, mergedHead), mockup.surface, 'a merge sheet head sits on surface');
+  assert.equal(fillOf(mergedTree, nodeWithId(mergedTree, SHEET_BODY_ID)), mockup.canvas, 'a merge sheet body sits on canvas');
+  assert.equal(colourOf(mergedHead, 'merged at 09:05'), mockup.dim, 'merged at is dim');
+  const footer = nodeWithId(mergedTree, SHEET_PULL_ID);
+  assert.ok(footer, 'a merge sheet draws its seen control in its footer');
+  const footerRow = [...walk(nodeWithId(mergedTree, SHEET_PANEL_ID))].map(([node]) => node)
+    .find((node) => called(node, 'border_t').length > 0 && [...walk(node)].some(([kid]) => kid === footer));
+  assert.ok(footerRow, 'a merge sheet draws its footer row');
+  assert.equal(lastCall(footerRow, 'bg'), mockup.popover, 'a merge sheet footer sits on popover');
+});
+
+// Every colour a tree draws, its focus and hover styles included.
+const coloursDrawn = (tree) => [...walk(tree)].map(([node]) => node).flatMap((node) => [node,
+  ...['focus', 'hover'].flatMap((name) => called(node, name).filter(([declare]) => typeof declare === 'function').map(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style;
+  }))])
+  .flatMap((node) => ['bg', 'text_color', 'border_color'].flatMap((name) => called(node, name).map(([colour]) => colour)));
+// A hex colour without its alpha.
+const opaque = (colour) => (/^#[0-9a-f]{8}$/i.test(colour) ? colour.slice(0, 7) : colour);
+const PALETTE_CARDS = [
+  boardCard(1, 'Later', 'Backlog', 1),
+  boardCard(3, 'Proposed: Add a thing', 'Backlog', 2, { waitsOn: 'suggested' }),
+  boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] }),
+  boardCard(2, 'Second work', 'Ready', 2, { blockers: [4] }),
+  boardCard(5, 'Running', 'In progress', 1),
+  boardCard(7, 'Merging one', 'In review', 1),
+  boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+];
+// The trees `apply` draws, run on each host before it loads: a Board of every card state, Decisions with two waiting
+// merges, which draws the progress, and Decisions with nothing read, whose Board tab is off.
+async function paletteTrees(apply) {
+  const board = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  const decisions = await loadPanel(OK, { view: 'decisions' });
+  const empty = await loadPanel(OK, { view: 'decisions' });
+  for (const host of [board, decisions, empty]) apply(host);
+  board.setCache({ ...panelCache([]), boards: [boardOf('a', PALETTE_CARDS)] });
+  decisions.setCache(panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]));
+  empty.setCache(panelCache([]));
+  for (const host of [board, decisions, empty]) await host.panel.load();
+  return { board: board.render(), decisions: decisions.render(), empty: empty.render() };
+}
+// The panel on Herdr's own colours, each a role's name in these scenes or `override` where the theme sets it: `done` drawn as
+// `ansi2`, `dim` as `muted`, a chip's label in the foreground, and no mockup colour.
+function assertHerdrColours({ board, decisions, empty }, why, override) {
+  const drawn = [board, decisions, empty].flatMap(coloursDrawn);
+  assert.deepEqual(drawn.filter((colour) => colour.startsWith('done') || colour.startsWith('dim')), [],
+    `${why}: done reads as ansi2 and dim as muted`);
+  assert.equal(lastCall(nodeWithId(empty, 'fabraik-queue-view-tab-board'), 'text_color'), 'muted', `${why}: the off Board tab is muted`);
+  assert.equal(lastCall(nodesOf(decisions, 'progress-indicator')[0], 'bg'), 'ansi2', `${why}: the progress fills in ansi2`);
+  for (const [card, label] of [[2, 'Blocked'], [7, 'Merging'], [8, 'Awaiting your yes']]) {
+    assert.equal(colourOf(boardCardOf(board, card), label), 'foreground', `${why}: card ${card}'s ${label} chip reads in the foreground`);
+  }
+  assert.deepEqual([...new Set(drawn.filter((colour) => colour.startsWith('#')).map(opaque))], override === undefined ? [] : [override],
+    `${why}: the only hex drawn is the theme's own`);
+}
+
+// new behaviour: a theme that is a mockup theme's preset draws the mockup's colours in place of Herdr's.
+test("under a theme named graphite, ink or paper whose colours match its preset, the panel draws the mockup's colour for every role, green for done and ansi2, and its passing shade for dim", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'ink', scene: presetScene('ink', '20') },
+    { name: 'paper', scene: PAPER_SCENE }]) {
+    const mockup = MOCKUP[name];
+    const { board, decisions, empty } = await paletteTrees((host) => Object.assign(host, scene));
+    const drawn = new Set([board, decisions, empty].flatMap(coloursDrawn).map(opaque));
+    const replaced = Object.keys(mockup);
+    const herdrDrawn = replaced.filter((role) => drawn.has(scene.theme[role]));
+    assert.deepEqual(herdrDrawn, [], `${name}: no role the mockup names is drawn in Herdr's colour`);
+    const allowed = new Set([...Object.values(mockup), ...Object.values(MOCKUP_SHADES[name]),
+      ...HERDR_ROLES.filter((role) => !replaced.includes(role)).map((role) => scene.theme[role])]);
+    assert.deepEqual([...drawn].filter((colour) => !allowed.has(colour)), [], `${name}: every colour drawn is the mockup's, a shade or a role it leaves`);
+    const boardDrawn = new Set(coloursDrawn(board).map(opaque));
+    const inReview = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+    Object.assign(inReview, scene);
+    inReview.setCache(moveCache(SHOW_CARDS));
+    await inReview.panel.load();
+    const queuedDrawn = new Set(coloursDrawn(inReview.render()).map(opaque));
+    for (const role of ['canvas', 'raised', 'surface', 'popover', 'border', 'foreground', 'muted', 'blocked', 'working', 'done', 'idle', 'ansi5', 'accent']) {
+      assert.ok((role === 'popover' ? queuedDrawn : boardDrawn).has(mockup[role]), `${name}: the Board draws ${role} as the mockup's ${mockup[role]}`);
+    }
+    assert.equal(lastCall(nodesOf(decisions, 'progress-indicator')[0], 'bg'), mockup.done, `${name}: ansi2 is the mockup's green done`);
+    assert.equal(lastCall(nodesOf(decisions, 'progress-track')[0], 'bg'), mockup.selected, `${name}: the track is the mockup's selected`);
+    assert.equal(lastCall(nodeWithId(empty, 'fabraik-queue-view-tab-board'), 'text_color'), mockup.dim,
+      `${name}: the off Board tab is dim's passing shade`);
+  }
+});
+
+// new behaviour: in a known theme a chip, a blocker note and a drag target take the mockup's tints, and a chip's label
+// its role's passing shade.
+test("a chip, a Board blocker note and a drag target in a known theme take their role's mockup tints, and a chip its passing shade for text", async () => {
+  const mockup = MOCKUP.graphite;
+  const shades = MOCKUP_SHADES.graphite;
+  const { board } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE));
+  for (const [card, label, role] of [[2, 'Blocked', 'blocked'], [7, 'Merging', 'working'], [8, 'Awaiting your yes', 'done']]) {
+    const chip = pathTo(boardCardOf(board, card), label).at(-1);
+    assert.equal(lastCall(chip, 'bg'), `${mockup[role]}29`, `card ${card}: the ${label} chip is tinted ${role} at 29`);
+    assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `card ${card}: the ${label} chip is outlined in its tint`);
+    assert.equal(lastCall(chip, 'text_color'), shades[role], `card ${card}: the ${label} chip reads in ${role}'s passing shade`);
+  }
+  const note = [...walk(boardCardOf(board, 4))].map(([node]) => node).filter((node) => flatText(node).includes('Blocked: waits for card ')
+    && called(node, 'border_1').length > 0).at(-1);
+  assert.ok(note, 'card 4 draws its blocker note box');
+  assert.equal(lastCall(note, 'bg'), `${mockup.blocked}1f`, 'the blocker note is tinted blocked at 1f');
+  assert.equal(lastCall(note, 'border_color'), `${mockup.blocked}29`, 'the blocker note is outlined in blocked at 29');
+
+  const host = await boardScene('/repos/a', moveCache());
+  Object.assign(host, GRAPHITE_SCENE);
+  const drag = dragOn(host);
+  drag.press(1, centreOf(1));
+  drag.move(IN_READY);
+  assert.equal(lastCall(nodeWithId(drag.tree, `${BOARD_ID}list-ready`), 'bg'), `${mockup.accent}1f`, 'the drag target is tinted accent at 1f');
+});
+
+// new behaviour: the mockup's compact chip on the Board is 19 high and its column count 16 high, each tinted in its role for fill and
+// outline with its passing shade for text. Run on the graphite scene, whose colours are the mockup's.
+test("a Board chip is 19 high and a Board count chip 16 high, with its role's tint for fill and outline and its passing shade for text", async () => {
+  const mockup = MOCKUP.graphite;
+  const shades = MOCKUP_SHADES.graphite;
+  const { board } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE));
+  for (const [card, label, role] of [[2, 'Blocked', 'blocked'], [7, 'Merging', 'working'], [8, 'Awaiting your yes', 'done']]) {
+    const chip = pathTo(boardCardOf(board, card), label).at(-1);
+    assert.equal(lastCall(chip, 'h'), 19, `card ${card}: the ${label} chip is 19 high`);
+    assert.equal(lastCall(chip, 'bg'), `${mockup[role]}29`, `card ${card}: the ${label} chip is filled with ${role}'s tint`);
+    assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `card ${card}: the ${label} chip is outlined in its tint`);
+    assert.equal(lastCall(chip, 'text_color'), shades[role], `card ${card}: the ${label} chip reads in ${role}'s passing shade`);
+  }
+  for (const [id, role, shade] of [['needs', 'blocked', 'blocked'], ['backlog', 'idle', 'idle'], ['ready', 'ansi5', 'ansi5'],
+    ['progress', 'working', 'working'], ['merged', 'ansi2', 'done']]) {
+    const column = boardColumnOf(board, id);
+    const count = strings(column)[1];
+    const chip = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === count);
+    assert.ok(chip, `${id}: the count ${count} is drawn alone`);
+    assert.equal(lastCall(chip, 'h'), 16, `${id}: the count chip is 16 high`);
+    assert.equal(lastCall(chip, 'bg'), `${mockup[role]}29`, `${id}: the count chip is filled with ${role}'s tint`);
+    assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `${id}: the count chip is outlined in its tint`);
+    assert.equal(lastCall(chip, 'text_color'), shades[shade], `${id}: the count chip reads in ${shade}'s passing shade`);
+  }
+});
+
+// new behaviour: a Board card's body is its title at 13 medium on raised with no hover fill, and the first Ready card's rank
+// badge is tinted in the Ready role (ansi5) beside a NEXT mark in its passing shade, 10 bold and named Next. Run on the
+// graphite scene, whose colours are the mockup's.
+test("a Board card's body is a 13 medium title on raised with no hover fill, and its first Ready badge is tinted in the Ready role beside a NEXT mark named Next", async () => {
+  const mockup = MOCKUP.graphite;
+  const shades = MOCKUP_SHADES.graphite;
+  const { board } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE));
+  const card = boardCardOf(board, 4);
+  assert.equal(lastCall(card, 'bg'), mockup.raised, 'the card sits on raised');
+  assert.equal(called(card, 'hover').length, 0, 'the card has no hover fill');
+  const title = pathTo(card, 'Top work');
+  assert.equal(sizeOf(card, 'Top work'), 13, 'the title is 13');
+  assert.ok(title.some((found) => called(found, 'font_medium').length > 0), 'the title is medium');
+  assert.ok(!title.some((found) => called(found, 'font_semibold').length > 0), 'the title is not semibold');
+
+  const badge = pathTo(card, '1').at(-1);
+  assert.equal(lastCall(badge, 'bg'), `${mockup.ansi5}29`, 'the first Ready badge is tinted ansi5');
+  assert.equal(lastCall(badge, 'border_color'), mockup.ansi5, 'the badge is outlined in ansi5');
+  assert.equal(colourOf(card, '1'), shades.ansi5, "the badge digit reads in ansi5's passing shade");
+  assert.ok(strings(card).includes('Next'), 'the card draws a Next mark');
+  assert.equal(colourOf(card, 'Next'), shades.ansi5, "the Next mark reads in ansi5's passing shade");
+  assert.equal(sizeOf(card, 'Next'), 10, 'the Next mark is 10');
+  assert.ok(pathTo(card, 'Next').some((found) => called(found, 'font_bold').length > 0), 'the Next mark is bold');
+  assert.ok(pathTo(card, 'Next').some((found) => labelOf(found) === 'Next'), 'the Next mark is named Next');
+});
+
+// new behaviour: the note that a queued merge is not stopped sits in the card's body as a box on popover with a border,
+// rounded 5, in 11 muted with Disable auto-merge in semibold, in place of a line in the card's footer.
+test('a card in review carries its queued-merge note as a muted box in its body, naming Disable auto-merge', async () => {
+  const mockup = MOCKUP.graphite;
+  const host = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  Object.assign(host, GRAPHITE_SCENE);
+  host.setCache(moveCache(SHOW_CARDS));
+  await host.panel.load();
+  const card = boardCardOf(host.render(), 7);
+  const nodes = [...walk(card)].map(([node]) => node);
+  const note = nodes.filter((node) => called(node, 'border_1').length > 0 && textOf(node).replace(/\s+/g, ' ').includes('Disable auto-merge')).at(-1);
+  assert.ok(note, 'the card draws its queued-merge note as an outlined box');
+  const footer = nodes.find((node) => called(node, 'border_t').length > 0 && [...walk(node)].some(([kid]) => kid === note));
+  assert.equal(footer, undefined, 'the note is in the card body, not its footer');
+  assert.equal(lastCall(note, 'bg'), mockup.popover, 'the note is on popover');
+  assert.equal(lastCall(note, 'border_color'), mockup.border, 'the note is outlined in border');
+  assert.equal(lastCall(note, 'rounded'), 5, 'the note is rounded 5');
+  assert.equal(lastCall(note, 'text_size'), 11, 'the note is 11');
+  assert.equal(lastCall(note, 'text_color'), mockup.muted, 'the note is muted');
+  for (const word of ['Disable', 'auto-merge']) assert.ok(drawnSemibold(note, word), `${word} is semibold`);
+});
+
+// Whether the node of `root` holding a string with `word` in it, or one of its ancestors below `root`, is drawn semibold.
+function drawnSemibold(root, word) {
+  const parents = new Map([...walk(root)].map(([node, parent]) => [node, parent]));
+  let node = [...parents.keys()].find((found) => found.kids.some((kid) => typeof kid === 'string' && kid.includes(word)));
+  assert.ok(node, `${word} is drawn`);
+  for (; node !== root; node = parents.get(node)) if (called(node, 'font_semibold').length > 0) return true;
+  return false;
+}
+
+// new behaviour: Herdr wraps a row only between its children, so the Board's blocker line and the queued-merge note hold each
+// plain run as one child per word, and the blocker link keeps the comma after it in one unit no line can break inside.
+test('a Board blocker line and a queued-merge note wrap between words: each plain run is one word per child, and a blocker link keeps its comma', async () => {
+  const cards = [boardCard(1, 'Stand-in in review', 'In review', 1), boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] })];
+  const board = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  const link = buttonsIn(boardCardOf(board, 4)).find((button) => button.elementId === `${BOARD_ID}blocker-4-1`);
+  assert.ok(link, 'card 4 draws its blocker link');
+  const row = [...walk(boardCardOf(board, 4))].map(([node]) => node)
+    .find((node) => called(node, 'flex_wrap').length > 0 && flatText(node).startsWith('Blocked: waits for card '));
+  assert.ok(row, 'card 4 draws its blocker line as a wrapping row');
+  assert.equal(flatText(row), 'Blocked: waits for card #1, Stand-in in review to merge first.', 'the blocker line reads as it did');
+  const wordsOf = (node) => [...walk(node)].flatMap(([found]) => found.kids.filter((kid) => typeof kid === 'string'));
+  for (const text of wordsOf(row)) assert.ok(!/\s/.test(text.trim()), `the blocker line holds one word per child, not ${JSON.stringify(text)}`);
+  const unit = [...walk(row)].find(([node]) => node.kids.includes(link))?.[0];
+  assert.ok(unit && unit !== row && called(unit, 'flex_wrap').length === 0, 'the blocker link sits in a unit that is neither the wrapping row nor wraps itself');
+  assert.equal(flatText(unit).trim(), '#1,', 'the unit holds the link and the comma after it');
+
+  const host = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  host.setCache(moveCache(SHOW_CARDS));
+  await host.panel.load();
+  const note = [...walk(boardCardOf(host.render(), 7))].map(([node]) => node)
+    .filter((node) => called(node, 'border_1').length > 0 && flatText(node).replace(/\s+/g, ' ').trim() === SHOW_FIRST_QUEUED).at(-1);
+  assert.ok(note, 'card 7 draws its queued-merge note');
+  assert.equal(flatText(note), SHOW_FIRST_QUEUED, 'the queued-merge note reads as it did');
+  for (const text of wordsOf(note)) assert.ok(!/\s/.test(text.trim()), `the queued-merge note holds one word per child, not ${JSON.stringify(text)}`);
+  for (const word of ['Disable', 'auto-merge']) assert.ok(drawnSemibold(note, word), `${word} is semibold`);
+});
+
+// new behaviour: a theme the mockup does not draw, or one whose replaced roles the person changed, keeps Herdr's colours.
+test("a theme that matches no mockup theme, or a mockup theme with a role it replaces overridden, draws Herdr's colours with done as ansi2, dim as muted and role text in the foreground", async () => {
+  const mockupPresets = [GRAPHITE_SCENE, presetScene('ink', '20'), PAPER_SCENE].flatMap((scene) => scene.themes);
+  // Herdr's documented layout override of Graphite's accent: every other role as the Graphite preset has it.
+  const accent = '#a7b4c6';
+  const overridden = (host) => {
+    host.theme = new Proxy({}, { get: (_target, name) => (name === 'accent' ? accent : String(name)) });
+    host.themes = [{ name: 'graphite', light: false, colors: ROLE_NAMES }];
+  };
+  for (const [why, apply, override] of [
+    ['Moss', (host) => { host.themes = [{ name: 'moss', light: false, colors: ROLE_NAMES }, ...mockupPresets]; }, undefined],
+    ['a custom theme', (host) => { host.themes = mockupPresets; }, undefined],
+    ['Graphite with its accent overridden', overridden, accent],
+  ]) {
+    const trees = await paletteTrees(apply);
+    assertHerdrColours(trees, why, override);
+    if (override !== undefined) assert.ok(coloursDrawn(trees.board).map(opaque).includes(accent), `${why}: the Board draws ${accent}`);
+  }
+});
+
+// new behaviour: a themes list the panel cannot read leaves it on Herdr's colours and never stops a view drawing.
+test("a themes list that throws, is not a list or holds an entry without colours leaves the panel on Herdr's colours", async () => {
+  for (const [why, apply] of [
+    ['a list that throws', (host) => { Object.defineProperty(host, 'themes', { get() { throw new Error('no themes'); } }); }],
+    ['a list that is not a list', (host) => { host.themes = { name: 'graphite', light: false, colors: ROLE_NAMES }; }],
+    ['an entry without colours', (host) => { host.themes = [{ name: 'graphite', light: false }]; }],
+  ]) {
+    assertHerdrColours(await paletteTrees(apply), why);
+  }
+});
+
+// The shared header (S1), from the mockup's header and its compact chip: the bar, its tabs, its Board middle and its Refresh.
+const headerOf = (tree) => {
+  const bars = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 48);
+  assert.equal(bars.length, 1, `one 48 high header is drawn, found ${bars.length}`);
+  return bars[0];
+};
+const partsOf = (header) => header.kids.filter((kid) => typeof kid !== 'string');
+const padded = (node, size) => lastCall(node, 'p') === size || (lastCall(node, 'px') === size && lastCall(node, 'py') === size);
+const squared = (node, size) => lastCall(node, 'size') === size || (lastCall(node, 'w') === size && lastCall(node, 'h') === size);
+// What a node or any element under it sets by `name`.
+const setBelow = (node, name) => [...walk(node)].flatMap(([found]) => called(found, name));
+const HEADER_VIEWS = [
+  { name: 'Decisions', props: { view: 'decisions' }, tab: 0 },
+  { name: 'the Floor', props: { view: 'floor' }, tab: 1 },
+  { name: 'the Board', props: { view: 'board', repository: '/repos/a' }, tab: 2 },
+];
+const headerScene = async (view, /** @type {(host: PanelHost) => unknown} */ apply = () => {}) => {
+  const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
+  apply(host);
+  host.setCache({ ...panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]), boards: [boardOf('a', [])] });
+  await host.panel.load();
+  return host;
+};
+
+// new behaviour
+test("every view's header draws its Read at stamp wholly in monospace at 11, in dim", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
+  for (const view of HEADER_VIEWS) {
+    const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
+    Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' } });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]), boards: [boardOf('a', [])],
+      refreshedAt: new Date(2026, 10, 19, 14, 2).toISOString() });
+    await host.panel.load();
+    const stamps = [...walk(headerOf(host.render()))].map(([node]) => node)
+      .filter((node) => node.kids.some((kid) => typeof kid === 'string') && flatText(node) === 'Read at 14:02');
+    assert.equal(stamps.length, 1, `${view.name}: the header holds one Read at stamp, found ${stamps.length}`);
+    const [stamp] = stamps;
+    assert.equal(lastCall(stamp, 'text_size'), 11, `${view.name}: the stamp is set at 11`);
+    assert.equal(lastCall(stamp, 'text_color'), MOCKUP.graphite.dim, `${view.name}: the stamp reads in dim`);
+    assert.deepEqual(called(stamp, 'font_family').at(-1), ['Fira Code'], `${view.name}: the stamp, its words included, is set in the monospace face`);
+  }
+});
+
+// new behaviour
+test("every view's header is a 48 high surface bar whose middle part sits between a left and a right part of equal basis", async () => {
+  for (const view of HEADER_VIEWS) {
+    const header = headerOf((await headerScene(view)).render());
+    assert.equal(lastCall(header, 'bg'), 'surface', `${view.name}: the bar is on surface`);
+    assert.equal(called(header, 'border_b').length, 1, `${view.name}: the bar has a bottom border`);
+    assert.equal(lastCall(header, 'px'), 12, `${view.name}: the bar pads 12 across`);
+    assert.equal(lastCall(header, 'gap'), 14, `${view.name}: the bar's parts are 14 apart`);
+    const parts = partsOf(header);
+    assert.equal(parts.length, 3, `${view.name}: the bar holds a left, a middle and a right part`);
+    const [left, middle, right] = parts;
+    assert.equal(called(left, 'flex_1').length, 1, `${view.name}: the left part grows from basis 0`);
+    assert.equal(called(right, 'flex_1').length, 1, `${view.name}: the right part grows from basis 0, as the left does`);
+    assert.equal(called(right, 'justify_end').length, 1, `${view.name}: the right part is justified to the end`);
+    assert.equal(called(middle, 'flex_none').length, 1, `${view.name}: the middle part keeps its own size`);
+    assert.equal(called(middle, 'flex_1').length, 0, `${view.name}: the middle part does not grow`);
+  }
+});
+
+// new behaviour
+test("the view tabs are a segmented control on canvas, the current tab raised, and the Decisions count a monospace done chip", async () => {
+  for (const view of HEADER_VIEWS) {
+    const tree = (await headerScene(view)).render();
+    const tabs = tabsOf(tree);
+    const control = [...walk(tree)].map(([node]) => node).find((node) => node.kids.includes(tabs[0]));
+    assert.ok(control, `${view.name}: the tabs share one control`);
+    assert.equal(lastCall(control, 'bg'), 'canvas', `${view.name}: the control is on canvas`);
+    assert.ok(padded(control, 2), `${view.name}: the control pads 2`);
+    assert.equal(lastCall(control, 'gap'), 2, `${view.name}: its tabs are 2 apart`);
+    assert.equal(called(control, 'border_1').length, 1, `${view.name}: the control has an outline`);
+    assert.equal(lastCall(control, 'border_color'), 'border', `${view.name}: the control is outlined in border`);
+    assert.equal(lastCall(control, 'rounded'), 7, `${view.name}: the control is rounded 7`);
+    for (const [index, tab] of tabs.entries()) {
+      assert.equal(lastCall(tab, 'h'), 26, `${view.name}: tab ${index} is 26 high`);
+      assert.equal(lastCall(tab, 'px'), 11, `${view.name}: tab ${index} pads 11`);
+      assert.equal(lastCall(tab, 'rounded'), 5, `${view.name}: tab ${index} is rounded 5`);
+      assert.equal(lastCall(tab, 'text_size'), 12, `${view.name}: tab ${index} is set at 12`);
+      if (index === view.tab) {
+        assert.equal(lastCall(tab, 'bg'), 'raised', `${view.name}: the current tab is raised`);
+        assert.equal(lastCall(tab, 'border_color'), 'border', `${view.name}: the current tab is outlined in border`);
+        assert.equal(lastCall(tab, 'text_color'), 'foreground', `${view.name}: the current tab reads in the foreground`);
+        assert.equal(called(tab, 'font_semibold').length, 1, `${view.name}: the current tab is semibold`);
+      } else {
+        assert.equal(called(tab, 'font_medium').length, 1, `${view.name}: tab ${index} is medium`);
+        assert.equal(lastCall(tab, 'text_color'), isDisabled(tab) ? 'dim' : 'muted', `${view.name}: tab ${index} reads muted`);
+      }
+    }
+  }
+
+  const { decisions } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' } }));
+  const [tab] = tabsOf(decisions);
+  const chip = [...walk(tab)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '2');
+  assert.ok(chip, 'the Decisions tab ends with its waiting count');
+  assert.deepEqual(called(chip, 'font_family').at(-1), ['Fira Code'], 'the count is set in the monospace face Herdr names');
+  assert.equal(lastCall(chip, 'px'), 5, 'the count chip pads 5');
+  assert.equal(lastCall(chip, 'rounded'), 8, 'the count chip is rounded 8');
+  assert.equal(lastCall(chip, 'text_size'), 10.5, 'the count is set at 10.5');
+  assert.equal(called(chip, 'font_semibold').length, 1, 'the count is semibold');
+  assert.equal(lastCall(chip, 'bg'), `${MOCKUP.graphite.done}29`, 'the count chip is tinted done');
+  assert.deepEqual([called(chip, 'border_1'), called(chip, 'border_color')], [[], []], 'the count chip has no outline');
+  assert.equal(lastCall(chip, 'text_color'), MOCKUP_SHADES.graphite.done, "the count reads in done's passing shade");
+});
+
+// new behaviour
+test("the Board header names its project and draws its Coordinator state as a pill in its role, and a line with no state as muted words", async () => {
+  const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
+  const withState = (state) => (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', state)],
+    machineList: [{ name: null, layout: 'ready' }] });
+  const board = HEADER_VIEWS[2];
+  const pillsOf = (middle) => [...walk(middle)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 24 && lastCall(node, 'rounded') === 12);
+
+  for (const [state, word, role] of [['blocked', 'waiting on you', 'blocked'], ['working', 'working', 'working'], ['done', 'done', 'done'],
+    ['idle', 'idle', 'idle'], [null, 'starting', 'idle']]) {
+    const host = await headerScene(board, (found) => { Object.assign(found, GRAPHITE_SCENE); withState(state)(found); });
+    const pills = pillsOf(partsOf(headerOf(host.render()))[1]);
+    assert.equal(pills.length, 1, `${state}: one pill is drawn, found ${pills.length}`);
+    const [pill] = pills;
+    assert.ok(flatText(pill).includes(word), `${state}: the pill says ${word}: ${flatText(pill)}`);
+    assert.equal(lastCall(pill, 'px'), 9, `${state}: the pill pads 9`);
+    assert.equal(lastCall(pill, 'bg'), `${MOCKUP.graphite[role]}29`, `${state}: the pill is tinted ${role}`);
+    assert.equal(lastCall(pill, 'border_color'), `${MOCKUP.graphite[role]}29`, `${state}: the pill is outlined in its tint`);
+    assert.deepEqual([...new Set(setBelow(pill, 'text_color').map(([colour]) => colour))], [MOCKUP_SHADES.graphite[role]],
+      `${state}: the pill reads in ${role}'s shade`);
+    assert.ok([...walk(pill)].some(([node]) => lastCall(node, 'size') === 6 && lastCall(node, 'bg') === MOCKUP.graphite[role]),
+      `${state}: the pill leads with a 6 dot in ${role}`);
+    assert.ok(setBelow(pill, 'text_size').some(([size]) => size === 10.5), `${state}: the pill text is 10.5`);
+    assert.ok(setBelow(pill, 'font_semibold').length > 0, `${state}: the pill text is semibold`);
+  }
+
+  const middleOf = async (apply) => partsOf(headerOf((await headerScene(board, apply)).render()))[1];
+  const working = await middleOf(withState('working'));
+  const name = [...walk(working)].map(([node]) => node).find((node) => node.kids.includes('a'));
+  assert.ok(name, 'the project is named by its folder');
+  assert.equal(lastCall(name, 'text_size'), 14, "the project's name is set at 14");
+  assert.equal(called(name, 'font_semibold').length, 1, "the project's name is semibold");
+  const bar = [...walk(working)].map(([node]) => node).find((node) => node.kids.includes('|'));
+  assert.ok(bar, 'a bar follows the name');
+  assert.equal(lastCall(bar, 'text_color'), 'muted', 'the bar is dim, which is muted on Herdr\'s own colours');
+
+  const none = await middleOf((found) => Object.assign(found, { spaceList: [], paneList: [], machineList: [{ name: null, layout: 'ready' }] }));
+  assert.deepEqual(pillsOf(none), [], 'a line with no state draws no pill');
+  assert.equal(colourOf(none, 'No Herdr space for this project'), 'muted', 'a line with no state is muted words');
+});
+
+// new behaviour
+test("a view's Refresh is the refresh icon named Refresh, 26 square, and the panel's icon files include it", async () => {
+  for (const view of HEADER_VIEWS) {
+    const refresh = nodeWithId((await headerScene(view)).render(), 'fabraik-queue-view-refresh');
+    assert.ok(refresh, `${view.name}: Refresh is drawn`);
+    assert.equal(controlName(refresh), 'Refresh', `${view.name}: the control is named Refresh`);
+    assert.equal(nameOf(refresh), '', `${view.name}: Refresh shows no word`);
+    assert.deepEqual(iconPaths(refresh), ['mods/fabraik-queue/refresh.svg'], `${view.name}: Refresh is the refresh icon`);
+    assert.equal(lastCall(nodesOf(refresh, 'svg')[0], 'size'), 14, `${view.name}: the icon is 14`);
+    assert.ok(squared(refresh, 26), `${view.name}: Refresh is 26 square`);
+    assert.equal(lastCall(refresh, 'rounded'), 5, `${view.name}: Refresh is rounded 5`);
+  }
+  const icon = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/refresh.svg', import.meta.url));
+  assert.ok(existsSync(icon), "the panel's icon folder holds refresh.svg");
+  assert.ok(readFileSync(icon, 'utf8').includes('M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5'), 'refresh.svg draws the mockup refresh path');
+});
+
 test('a release away from a column that takes the card, Esc from the press on, or a press after a release the Board never saw ends the drag with no move', async () => {
   for (const [why, end, drop] of /** @type {[string, (drag: ReturnType<typeof dragOn>, host: PanelHost) => unknown, boolean][]} */ ([
     ['a release outside every column', async (drag) => { drag.move(OUTSIDE); await drag.release(OUTSIDE); }, false],
@@ -6845,9 +8116,8 @@ const SHOW_MOVES = ['Move card 1 to Ready', 'Move card 4 back to Backlog', 'Move
 const markedAs = (number, showFirst) => SHOW_CARDS.map((card) => (card.card === number ? { ...card, showFirst } : card));
 const switchesIn = (node) => nodesOf(node, 'toggle');
 const checkedOf = (toggle) => called(toggle, 'pressed').at(-1)?.[0];
-// A switch's words, its parts joined: "Show me first: on", "Show me first: off" or "Working".
+// A switch's words, its parts joined: "Show me first" or "Working"; its state is in its name and its pressed state.
 const switchText = (toggle) => strings(toggle).join(' ').replace(/\s+/g, ' ').trim();
-const isSemibold = (node, text) => pathTo(node, text).some((found) => called(found, 'font_semibold').length > 0);
 const drawOrder = (tree, node) => [...walk(tree)].findIndex(([found]) => found === node);
 const showFirstCalls = (host) => ran(host).filter(({ args }) => args[1] === 'show-first');
 
@@ -6876,18 +8146,16 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
     const toggle = switchOf(tree, card);
     const word = on ? 'on' : 'off';
     assert.equal(checkedOf(toggle), on, `card ${card}'s switch is ${word}, as its read gives`);
-    assert.equal(switchText(toggle), `Show me first: ${word}`, `card ${card}'s switch says its state in words`);
-    assert.ok(isSemibold(toggle, word), `card ${card}'s state word is semibold`);
-    assert.ok(!isSemibold(toggle, strings(toggle).find((text) => text.trim().startsWith('Show me first'))), `card ${card}'s switch name is not`);
-    assert.equal(labelOf(toggle), `Show me first for card ${card}`, `card ${card}'s switch is named for its card`);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}'s switch shows its words`);
+    assert.equal(labelOf(toggle), `Show me first for card ${card}, ${word}`, `card ${card}'s switch is named for its card and state`);
     assert.ok(!isDisabled(toggle), `card ${card}'s switch is on while nothing runs`);
     const [, row] = [...walk(boardCardOf(tree, card))].find(([node]) => node === toggle);
     assert.equal(row.kids.at(-1), toggle, `card ${card}'s switch is last in its control row`);
     assert.ok(called(row, 'flex_wrap').length > 0 && called(row, 'gap').at(-1)?.[0] === 6, `card ${card}'s control row wraps with a gap of 6`);
   }
   const [, row6] = [...walk(boardCardOf(tree, 6))].find(([node]) => node === switchOf(tree, 6));
-  assert.deepEqual(buttonsIn(row6).map(accessibleName), ['Move card 6 back to Backlog', 'Move card 6 up to place 1'], "card 6's switch shares the row of its moves");
-  assert.deepEqual(switchesIn(tree).map(labelOf).sort(), SWITCH_CARDS.map((card) => `Show me first for card ${card}`),
+  assert.deepEqual(buttonsIn(row6).map(accessibleName), ['Move card 6 up to place 1', 'Move card 6 back to Backlog'], "card 6's switch shares the row of its moves");
+  assert.deepEqual(switchesIn(tree).map(labelOf).sort(), SWITCH_CARDS.map((card) => `Show me first for card ${card}, ${[4, 8].includes(card) ? 'on' : 'off'}`),
     'only the Ready to build and In progress cards whose marker was read carry a switch: none on Backlog, the proposal or card 5');
 
   const unread = boardCardOf(tree, 5);
@@ -6898,11 +8166,15 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
   assert.equal(strings(tree).filter((text) => text.startsWith('Show me first not read')).length, 1, 'only card 5 says its marker was not read');
 
   const merging = boardCardOf(tree, 7);
-  const queued = pathTo(merging, SHOW_FIRST_QUEUED).at(-1);
-  assert.equal(colourOf(merging, SHOW_FIRST_QUEUED), 'muted', 'the In review line is muted');
-  assert.equal(sizeOf(merging, SHOW_FIRST_QUEUED), 12, 'the In review line is 12');
-  assert.ok(drawOrder(merging, queued) > drawOrder(merging, switchOf(tree, 7)), 'the In review line is under its switch');
-  assert.equal(strings(tree).filter((text) => text === SHOW_FIRST_QUEUED).length, 1, 'only the In review card says a queued merge is not stopped');
+  const queuedNotes = (node) => [...walk(node)].map(([found]) => found)
+    .filter((found) => called(found, 'border_1').length > 0 && textOf(found).replace(/\s+/g, ' ').trim() === SHOW_FIRST_QUEUED);
+  const [queued] = queuedNotes(merging);
+  assert.ok(queued, 'the In review card draws the queued-merge note, its text whole across its nodes');
+  assert.equal(lastCall(queued, 'text_color'), 'muted', 'the In review note is muted');
+  assert.equal(lastCall(queued, 'text_size'), 11, 'the In review note is 11');
+  assert.ok(![...walk(merging)].some(([found]) => called(found, 'border_t').length > 0 && [...walk(found)].some(([kid]) => kid === queued)),
+    'the In review note is in the card body, not its footer');
+  assert.equal(queuedNotes(tree).length, 1, 'only the In review card says a queued merge is not stopped');
   for (const line of [NOT_GITHUB, OLD_READER, SHOW_FIRST_OLD_READER]) assert.ok(!strings(tree).includes(line), `a board whose cards all carry their marker draws no "${line}"`);
 
   for (const [why, cards, fields, line, switches] of /** @type {[string, object[], object, string, number[]][]} */ ([
@@ -6916,7 +8188,7 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
     for (const other of [NOT_GITHUB, OLD_READER, SHOW_FIRST_OLD_READER].filter((text) => text !== line)) {
       assert.ok(!strings(notes).includes(other), `${why}: no "${other}"`);
     }
-    assert.deepEqual(switchesIn(notes).map(labelOf).sort(), switches.map((card) => `Show me first for card ${card}`), `${why}: the switches drawn`);
+    assert.deepEqual(switchesIn(notes).map(labelOf).sort(), switches.map((card) => `Show me first for card ${card}, ${card === 6 || card === 7 ? 'off' : 'on'}`), `${why}: the switches drawn`);
   }
 
   for (const showFirst of ['on', null, { unread: 3 }, { unread: 'x', more: true }]) {
@@ -6924,6 +8196,123 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
     assert.ok(strings(malformed).includes(UNREADABLE_ENTRY), `a marker of ${JSON.stringify(showFirst)} makes the board unreadable: ${strings(malformed).join(' | ')}`);
     assert.deepEqual(boardColumns(malformed), [], `a marker of ${JSON.stringify(showFirst)}: no column is drawn`);
   }
+});
+
+// The element that holds `node` in `tree`, which must be drawn there.
+function holderOf(tree, node, what) {
+  const found = [...walk(tree)].find(([kid]) => kid === node);
+  assert.ok(found?.[1], `${what} is drawn inside the tree`);
+  return found[1];
+}
+
+// new behaviour: a Board card's moves sit on a popover footer, Move to Ready outlined with its words and an arrow, Move up
+// and Back to Backlog ghost glyphs. The expected roles, sizes and glyphs are written by hand from the plan's Visual
+// direction Card footer and Moves bullets; the names and tooltips are the existing `cardMoves` ones.
+test("a Board card's move controls sit on its popover footer, Move to Ready outlined with its words, Back to Backlog and Move up ghost glyphs, each named and tooltipped", async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  // Card 1 in Backlog, then cards 4 and 6 ranked 1 and 2 in Ready, each Ready card ending its row with its switch.
+  for (const { card, moves, toggle } of [{ card: 1, moves: [['Move card 1 to Ready', 'Move to Ready']], toggle: false },
+    { card: 4, moves: [['Move card 4 back to Backlog', 'Back to Backlog']], toggle: true },
+    { card: 6, moves: [['Move card 6 up to place 1', 'Move up'], ['Move card 6 back to Backlog', 'Back to Backlog']], toggle: true }]) {
+    const node = boardCardOf(tree, card);
+    assert.ok(node, `card ${card} is drawn`);
+    const buttons = moves.map(([name]) => named(node, name));
+    const row = holderOf(node, buttons[0], `card ${card}'s first move`);
+    const expected = toggle ? [...buttons, switchOf(tree, card)] : buttons;
+    assert.deepEqual(row.kids, expected, `card ${card}'s control row holds its moves in order${toggle ? ', then its switch' : ''}`);
+    if (toggle) assert.ok(called(switchOf(tree, card), 'ml_auto').length > 0, `card ${card}'s switch is pushed to the row's end`);
+    const footer = holderOf(node, row, `card ${card}'s control row`);
+    assert.equal(footer.kind, 'v_flex', `card ${card}'s control row sits in a column footer`);
+    assert.equal(lastCall(footer, 'bg'), 'popover', `card ${card}'s footer is on popover`);
+    assert.deepEqual(called(footer, 'border_t').at(-1), [1], `card ${card}'s footer has a 1 high top border`);
+    assert.equal(lastCall(footer, 'border_color'), 'border', `card ${card}'s footer border is in border`);
+
+    for (const [index, [name, label]] of moves.entries()) {
+      const button = buttons[index];
+      assert.equal(labelOf(button), name, `${name}: named for its card and move`);
+      assert.equal(tooltipOf(button), label, `${name}: tooltipped ${label}`);
+      assert.deepEqual(nodesOf(button, 'svg'), [], `${name}: draws no icon`);
+      if (label === 'Move to Ready') {
+        assert.equal(lastCall(button, 'border_color'), 'border', `${name}: outlined in border`);
+        assert.deepEqual(strings(button).map((text) => text.trim()), ['Move to Ready →'], `${name}: holds its words and arrow`);
+      } else {
+        const glyph = label === 'Back to Backlog' ? '↶' : '↑';
+        assert.equal(lastCall(button, 'border_color'), 'foreground00', `${name}: a ghost control, its outline clear at rest`);
+        assert.deepEqual(strings(button), [glyph], `${name}: the ${glyph} glyph`);
+        assert.equal(sizeOf(button, glyph), 14, `${name}: the glyph is 14`);
+        assert.equal(lastCall(button, 'w'), 24, `${name}: 24 wide`);
+      }
+    }
+  }
+});
+
+// new behaviour: the mockup's footer (.btn-sec "Move to Ready →"; ghost "↑" and "↶" before the switch). Herdr's own role
+// names stand for the mockup's colours: the outlined button is outlined in `border`, a ghost one is clear at rest.
+test("a Backlog card's footer holds the outlined Move to Ready, and a rank-two Ready card's holds Move up then Back to Backlog before its switch", async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  const ready = named(boardCardOf(tree, 1), 'Move card 1 to Ready');
+  assert.equal(lastCall(ready, 'border_color'), 'border', 'Move to Ready is outlined in border');
+  assert.ok(!called(ready, 'bg').some(([role]) => role === 'solid'), 'Move to Ready is not solid');
+  assert.deepEqual(nodesOf(ready, 'svg'), [], 'Move to Ready draws no icon');
+  assert.deepEqual(strings(ready).map((text) => text.trim()).filter(Boolean), ['Move to Ready →'], 'Move to Ready reads with its arrow');
+
+  const node = boardCardOf(tree, 6);
+  const up = named(node, 'Move card 6 up to place 1');
+  const back = named(node, 'Move card 6 back to Backlog');
+  assert.equal(lastCall(up, 'border_color'), 'foreground00', 'Move up is a ghost control');
+  assert.equal(lastCall(back, 'border_color'), 'foreground00', 'Back to Backlog is a ghost control');
+  assert.deepEqual(strings(up).map((text) => text.trim()), ['↑'], 'Move up is the up arrow');
+  assert.deepEqual([strings(back).map((text) => text.trim()), nodesOf(back, 'svg')], [['↶'], []], 'Back to Backlog is the undo glyph, no icon');
+  assert.deepEqual(holderOf(node, up, 'its first move').kids, [up, back, switchOf(tree, 6)], 'the row holds Move up, then Back to Backlog, then the switch');
+});
+
+// new behaviour: the mockup's switch shows only "Show me first"; its state is the accessible name's ", on|off" and its pressed state.
+test('the Show me first switch shows only its words, and its name and pressed state say on or off', async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  for (const [card, on] of [[4, true], [6, false]]) {
+    const toggle = switchOf(tree, card);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}'s switch shows only its words`);
+    assert.equal(labelOf(toggle), `Show me first for card ${card}, ${on ? 'on' : 'off'}`, `card ${card}'s switch is named with its state`);
+    assert.equal(checkedOf(toggle), on, `card ${card}'s switch is ${on ? 'pressed' : 'not pressed'}`);
+  }
+});
+
+// new behaviour: the Show me first switch is a sliding knob on a track. The expected roles, sizes, offsets and
+// transition are written by hand from the plan's Visual direction Switch bullet, which transcribes the driven preview's
+// CSS and card criterion 4; the words are the ones the ANTI-REGRESSION test above pins.
+test('the Show me first switch slides its knob right on an accent track while on, rests left on a muted track while off, and keeps its words', async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  for (const [card, on] of [[4, true], [6, false]]) {
+    const word = on ? 'on' : 'off';
+    const toggle = switchOf(tree, card);
+    assert.equal(lastCall(toggle, 'h'), 24, `card ${card}'s switch is 24 high`);
+    assert.equal(lastCall(toggle, 'rounded'), 12, `card ${card}'s switch is rounded 12`);
+    assert.equal(lastCall(toggle, 'border_color'), 'foreground00', `card ${card}'s switch outline is clear at rest`);
+    const track = [...walk(toggle)].map(([node]) => node).find((node) => lastCall(node, 'w') === 26 && lastCall(node, 'h') === 16);
+    assert.ok(track, `card ${card}'s switch holds a 26 x 16 track`);
+    assert.equal(lastCall(track, 'rounded'), 8, `card ${card}'s track is rounded 8`);
+    assert.ok(called(track, 'border_1').length > 0, `card ${card}'s track is outlined`);
+    assert.equal(lastCall(track, 'border_color'), on ? 'accent' : 'muted', `card ${card}'s track, ${word}, is outlined in ${on ? 'accent' : 'muted'}`);
+    assert.equal(lastCall(track, 'bg'), on ? 'accent' : 'input', `card ${card}'s track, ${word}, is filled ${on ? 'accent' : 'input'}`);
+    const knob = nodeWithId(track, `${BOARD_ID}show-first-${card}-knob`);
+    assert.ok(knob, `card ${card}'s track holds a knob with its own id`);
+    assert.ok(called(knob, 'absolute').length > 0, `card ${card}'s knob is placed absolutely`);
+    assert.equal(lastCall(knob, 'size'), 10, `card ${card}'s knob is 10`);
+    assert.equal(lastCall(knob, 'left'), on ? 12 : 2, `card ${card}'s knob, ${word}, sits ${on ? 'right' : 'left'}`);
+    assert.equal(lastCall(knob, 'bg'), on ? 'accent_foreground' : 'muted', `card ${card}'s knob, ${word}, is ${on ? 'accent_foreground' : 'muted'}`);
+    assert.deepEqual(called(knob, 'transition'), [['left', 120]], `card ${card}'s knob slides its left over 120`);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}'s switch keeps its words`);
+  }
+});
+
+// new behaviour: the switch's words sit together in one label beside its track.
+test('a Board Show me first switch keeps its words together beside its track', async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  const toggle = switchOf(tree, 6);
+  assert.equal(toggle.kids.length, 2, 'the switch holds its track and one label');
+  const [track, label] = toggle.kids;
+  assert.equal(label, 'Show me first', 'the label is its words in one string');
+  assert.equal(lastCall(track, 'w'), 26, 'the switch track is 26 wide');
 });
 
 test("a Show me first press runs queue show-first with the card's key and the state pressed, keeps the keyboard on its title, then refreshes", async () => {
@@ -6978,7 +8367,7 @@ test('while Show me first runs or its line shows every Board control is off and 
   const stale = host.render();
   assert.ok(strings(boardCardOf(stale, 6)).includes(TURNED_ON), `the success line shows on card 6: ${strings(stale).join(' | ')}`);
   assert.equal(checkedOf(switchOf(stale, 6)), true, 'the switch draws the written state, on, though the read still gives off');
-  assert.equal(switchText(switchOf(stale, 6)), 'Show me first: on', 'the switch says the written state');
+  assert.equal(labelOf(switchOf(stale, 6)), 'Show me first for card 6, on', 'the switch is named for the written state');
   assertOff(stale, true, 'through a read begun before the write ended');
   await host.task((cx) => host.panel.refresh(cx));
   const landed = host.render();
@@ -7018,14 +8407,14 @@ test('while Show me first runs or its line shows every Board control is off and 
   });
   const moving = pressMove(marked, 'Move card 6 up to place 1');
   const running = marked.render();
-  assert.equal(switchText(switchOf(running, 6)), 'Show me first: on', 'a move of card 6 leaves its switch saying its state, not Working');
+  assert.equal(switchText(switchOf(running, 6)), 'Show me first', 'a move of card 6 leaves its switch showing its words, not Working');
   assert.ok(isDisabled(switchOf(running, 6)), "card 6's switch is off while its move runs");
   releaseMove();
   await moving;
   const moved = marked.render();
   assert.ok(strings(moved).includes('Moved up; the board confirms on its next read'), `the move's line shows: ${strings(moved).join(' | ')}`);
   assert.equal(checkedOf(switchOf(moved, 6)), true, "through the move's success line card 6's switch still draws on");
-  assert.equal(switchText(switchOf(moved, 6)), 'Show me first: on', "through the move's success line card 6's switch still says on");
+  assert.equal(labelOf(switchOf(moved, 6)), 'Show me first for card 6, on', "through the move's success line card 6's switch is still named on");
 });
 
 test('a refused Show me first names its reason on its card', async () => {
@@ -7052,9 +8441,9 @@ test("the side sheet of a Board card in Ready or In progress offers Show me firs
     const tree = host.render();
     const sheet = nodeWithId(tree, SHEET_ID);
     const toggle = sheetSwitchOf(tree);
-    assert.equal(labelOf(toggle), `Show me first for card ${card}`, `card ${card}: the sheet's switch is named for its card`);
+    assert.equal(labelOf(toggle), `Show me first for card ${card}, ${on ? 'on' : 'off'}`, `card ${card}: the sheet's switch is named for its card and state`);
     assert.equal(checkedOf(toggle), on, `card ${card}: the sheet's switch draws the read state`);
-    assert.equal(switchText(toggle), `Show me first: ${on ? 'on' : 'off'}`, `card ${card}: the sheet's switch says its state`);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}: the sheet's switch shows its words`);
     assert.ok(!isDisabled(toggle), `card ${card}: the sheet's switch is on while its sheet is open`);
     const stage = pathTo(sheet, `Column: ${column}`).at(-1);
     const blockers = pathTo(sheet, 'No open blockers').at(-1);
@@ -7137,6 +8526,12 @@ test('ANTI-REGRESSION: on the Board only Move to Ready on a Backlog card marks a
   // The positive control: the presses reached Show me first on and off, each with its own card's key.
   const marks = presses.flatMap(({ host }) => showFirstCalls(host).map(({ args }) => `${args[2]} ${args[3]}`));
   assert.deepEqual(marks.sort(), [`${keyOf(4)} off`, `${keyOf(5)} on`, `${keyOf(6)} on`, `${keyOf(8)} off`], 'the presses reached Show me first on and off');
+  // The one item action the Board admits (owner decision point 1): a suggestion's Accept or Reject, each at its drawn version.
+  const acts = presses.flatMap(({ name, host }) => ran(host).filter(({ args }) => args[1] === 'act').map(({ args }) => ({ name, act: args.slice(2, 5) })));
+  assert.deepEqual(acts, [
+    { name: 'Accept card 2', act: [keyOf(2), 'keep', versionOf(2)] },
+    { name: 'Reject card 2', act: [keyOf(2), 'drop', versionOf(2)] },
+  ], 'the only item actions are the suggestion\'s Accept and Reject');
 
   const marksReady = (host) => ran(host).filter(({ args }) => args.some((arg) => /ready/i.test(arg)));
   const readying = presses.filter(({ host }) => marksReady(host).length > 0);
@@ -7264,7 +8659,7 @@ test('a view in an overlay takes the keyboard, keeps presses from dragging the w
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-7'], 'the next Esc closes the overlay');
   const close = nodeWithId(host.render(), 'fabraik-queue-view-close');
-  assert.equal(controlName(close), 'Close', 'the header draws Close');
+  assert.equal(controlName(close), 'Close overlay', 'the header draws Close');
   await host.click(close);
   assert.deepEqual(host.closedOverlays, ['overlay-7', 'overlay-7'], 'Close closes the overlay');
   assert.deepEqual(host.runs.filter(([name]) => SPACE_COMMANDS.includes(name)), [], 'closing makes, shows or closes no space or tab');
@@ -7705,7 +9100,7 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
     'Seen',
     'Open pull request #12',
   ], "the report is laid out in the owner's order");
-  assert.equal(chipRole(host, 'Merged, nothing needed you'), 'done', 'the chip is outlined in done');
+  assert.equal(chipRole(host, 'Merged, nothing needed you'), 'ansi226', 'the chip is outlined in done');
   const text = flow.join('\n');
   assert.ok(!text.includes('Show the report'), "the card was read, so its title leads, not the pull request's");
   assert.ok(!text.includes('Test results') && !text.includes('No visual change'), 'a merge with a screen shows no test results');
@@ -7795,14 +9190,14 @@ test('a merge with no screen shows its test results, and each report state says 
   let host = await openedReport(reportOf({ outcome: 'waited', level: undefined, waiting }));
   let flow = sheetFlow(host);
   assertInOrder(flow, ['Merged after it waited for you', 'Merged work shows its report', 'What changed', 'Why it waited', waiting, 'Seen', 'Open pull request #12'], 'a merge that waited shows the record');
-  assert.equal(chipRole(host, 'Merged after it waited for you'), 'done', 'the waited chip is outlined in done');
+  assert.equal(chipRole(host, 'Merged after it waited for you'), 'ansi226', 'the waited chip is outlined in done');
   assert.ok(!flow.join('\n').includes('Why it did not wait') && !flow.join('\n').includes('unless something needs you'), 'a merge that waited is given no reason it did not');
 
   // The record does not add up: its holds are named, and the chip is blocked.
   host = await openedReport(reportOf({ outcome: 'disagrees', level: 'always', holds: ['sign-off', 'no screenshot'] }));
   flow = sheetFlow(host);
   assertInOrder(flow, ['Merged, but its record does not add up', 'Why it did not wait', 'Not known: its write-up holds sign-off; no screenshot and its card has no Waiting for you comment.'], 'a merge whose record disagrees names its holds');
-  assert.equal(chipRole(host, 'Merged, but its record does not add up'), 'blocked', 'the disagreeing chip is outlined in blocked');
+  assert.equal(chipRole(host, 'Merged, but its record does not add up'), 'blocked26', 'the disagreeing chip is outlined in blocked');
 
   // Its reasons could not be read: the cause under the heading, and no chip says how it went.
   const cause = 'its card could not be read: the tracker answered HTTP 502';
@@ -7930,12 +9325,12 @@ function chipRowOf(view, host, merge) {
   assert.ok(found, `${view.name}: ${merge.subject} draws its chip row`);
   return found;
 }
-// The chip is the one element holding the word New, outlined in accent and leading its chip row.
+// The chip is the one element holding the word New, outlined in done's tint and leading its chip row.
 function assertNew(row, marked, message) {
   const chips = [...walk(row)].map(([node]) => node).filter((node) => node.kids.includes('New'));
   assert.equal(chips.length, marked ? 1 : 0, `${message}: ${marked ? 'marked New' : 'not marked New'}`);
   if (!marked) return;
-  assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'accent', `${message}: the chip is outlined in accent`);
+  assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'ansi226', `${message}: the chip is outlined in done`);
   assert.equal(flowOf(row)[0], 'New', `${message}: the chip leads its row`);
 }
 const seenWrites = (host) => host.sets.filter(([key]) => key === SEEN_KEY).map(([, value]) => value);
@@ -8166,7 +9561,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   const controls = (host) => [...MERGES.map((drawn) => nodeWithId(host.render(), idOf('seen', drawn))), all(host)].filter(Boolean);
   const header = (host) => {
     const column = strings(boardColumnOf(host.render(), 'merged'));
-    return column.slice(0, column.indexOf(merge.subject));
+    return column.slice(0, column.findIndex((text) => text === 'New' || text.startsWith('merged at') || text === merge.subject));
   };
 
   // 1. The card: the title alone on the top row at full width, then the bottom line with the chip, the time and the control.
@@ -8184,7 +9579,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(title, 'w_full').length, 1, `${drawn.subject}: the title takes the entry's full width`);
     assert.deepEqual(strings(title), [drawn.subject], `${drawn.subject}: the title holds the subject alone`);
     assert.equal(labelOf(title), `New, ${drawn.subject}, merged at ${drawn.time}`, `${drawn.subject}: the title is named for the screen reader, New first`);
-    assert.deepEqual(flowOf(line), ['New', `merged at ${drawn.time}`, 'Mark as seen'], `${drawn.subject}: the bottom line reads chip, time, control`);
+    assert.deepEqual(flowOf(line), ['New', drawn.time, '✓'], `${drawn.subject}: the bottom line reads chip, time, control`);
     assert.equal(called(line, 'flex_wrap').length, 1, `${drawn.subject}: the bottom line wraps on a narrow column`);
     const chip = [...walk(line)].map(([node]) => node).find((node) => node.kids.includes('New'));
     assert.equal(called(chip, 'flex_none').length, 1, `${drawn.subject}: the chip keeps its size`);
@@ -8192,7 +9587,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(seen, 'min_w').at(-1)?.[0], 24, `${drawn.subject}: Mark as seen is 24 wide at least`);
     assert.equal(labelOf(seen), `Mark ${drawn.subject} as seen`, `${drawn.subject}: Mark as seen names its merge`);
   }
-  assert.deepEqual(header(host), ['Merged', '2 new', 'Mark all seen'], 'the header counts the merges still New and offers Mark all seen');
+  assert.deepEqual(header(host), ['MERGED', '2 new', '✓✓ Mark all'], 'the header counts the merges still New and offers Mark all seen');
   assert.equal(called(all(host), 'h').at(-1)?.[0], 24, 'Mark all seen is 24 high');
   assert.equal(called(all(host), 'min_w').at(-1)?.[0], 24, 'Mark all seen is 24 wide at least');
 
@@ -8208,7 +9603,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   assert.deepEqual(flowOf(chipRowOf(view, host, other)), [`merged at ${other.time}`], 'a seen merge keeps its time alone');
   assert.equal(nodeWithId(host.render(), idOf('seen', other)), undefined, 'a seen merge offers no Mark as seen');
   assert.equal(labelOf(openerOf(view, host, other)), `${other.subject}, merged at ${other.time}`, 'a seen merge title no longer leads with New');
-  assert.deepEqual(header(host), ['Merged', '1 new', 'Mark all seen'], 'the count falls to the merges still New');
+  assert.deepEqual(header(host), ['MERGED', '1 new', '✓✓ Mark all'], 'the count falls to the merges still New');
 
   // 3. Mark all seen: one write for the unseen merge, focus on the first title, then no New and no control remain.
   await host.click(all(host));
@@ -8217,7 +9612,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, 'Mark all seen opens no sheet');
   assert.deepEqual(ran(host), [], 'Mark all seen runs no command');
   assert.ok(trackedFocused(openerOf(view, host, merge)), 'focus moves to the first title');
-  assert.deepEqual(header(host), ['Merged', '0 new'], 'the header counts none and offers no Mark all seen');
+  assert.deepEqual(header(host), ['MERGED', '0 new'], 'the header counts none and offers no Mark all seen');
   assert.deepEqual(controls(host), [], 'no Mark as seen is drawn once every merge is seen');
   for (const drawn of MERGES) assertNew(chipRowOf(view, host, drawn), false, `${drawn.subject} after Mark all seen`);
 
@@ -8225,7 +9620,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   const restarted = await seenScene(props, mergeCache(), OK, JSON.parse(JSON.stringify(host.sharedState)));
   for (const drawn of MERGES) assertNew(chipRowOf(view, restarted, drawn), false, `${drawn.subject} after a restart`);
   assert.deepEqual(controls(restarted), [], 'a restarted copy draws no control');
-  assert.deepEqual(header(restarted), ['Merged', '0 new'], 'a restarted copy counts none');
+  assert.deepEqual(header(restarted), ['MERGED', '0 new'], 'a restarted copy counts none');
 
   // 5. Mark all seen writes once, marks every unseen listed merge, drops a mark of 49 hours and keeps one of 47.
   const aged = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: { [stale]: hoursBefore(49), [recent]: hoursBefore(47) } });

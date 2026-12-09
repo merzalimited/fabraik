@@ -16,9 +16,9 @@ project's Coordinator line.
 - The Decisions control in the Inbox header.
 - "Read it in Decisions" on a deliver menu that holds no decision card. Unverified here: the private core runs no
   agent, so no deliver menu waits.
-- "N more" at the end of the Board's "Also waiting on you" strip, shown when more than three items from other
-  projects wait on the owner and are not yet handled, waiting menus left out. Unverified here: the run reads one
-  project, so the strip never shows.
+- "<n> more →" at the end of the Board's "Also waiting on you" strip, shown when more than three items from other
+  projects wait on the owner and are not yet handled, waiting menus left out. The stand-in boards in
+  [board.md](board.md) show the strip and reach Decisions through it.
 
 ## Driving it with the private sway seat
 
@@ -33,9 +33,12 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   line but the expected "files differ from release <tag>", with Refresh drawn at full strength.
 - Failed read: a fresh "Read at" with any other `Problem:` line, or "Coordinator state unread: ...". That fails the
   proof even with the dock row drawn.
+- Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`
+  rows outlined in `border`, each row's left rule in its kind's role, and the digest's lines carry a green `done` rule
+  and the New chip while their merge is unseen.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
-- Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.
+- Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## Gotchas
 

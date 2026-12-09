@@ -28,8 +28,11 @@ this page was proved.
 - Close the sheet: `wtype -k Escape` on the private display. The sheet goes, the Floor shows again and the tile holds
   the focus ring.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-floor -- herdr-app shot $R/floor/view.png`.
-- Frozen observation: the header's "Read at" time, a row named `<folder>`, and card `<n>`'s tile under "Building", with
-  Refresh drawn at full strength and no `Problem:` line.
+- Frozen observation: the shared header, a 48 high row on `surface` holding the Decisions, Floor and Board tabs, the
+  "Read at" time, Refresh and Close, a row named `<folder>`, and card `<n>`'s tile under "Building", with Refresh drawn
+  at full strength and no `Problem:` line. Where the read lists a merge of today, its tile under "Merged today" shows a
+  green rule at its left; where a merge waits on the owner, its tile under "Awaiting your yes" is lit green. The stand-in
+  scene in [board.md](board.md) shows both.
 - Failed read: a fresh "Read at" with a `Problem:` line, or a `<folder>` row whose stage cell is a problem line such as
   "Board unreadable: ...". That fails the proof even with the grid drawn.
 

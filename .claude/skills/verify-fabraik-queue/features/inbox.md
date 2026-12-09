@@ -32,7 +32,8 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   <slice>-inbox -- herdr-app shot $R/inbox/view.png`, and look at the picture.
 - Frozen observation: the hero "Inbox", the "Decisions" and "Floor" ghost controls, "Nobody needs you. 0 running." at
   the top of the recessed list, since the private core runs no agent, and no problem line. A Handled or Running
-  heading is drawn only when it has a row. This proves the entry point and the empty display only: the Inbox draws the
+  heading is drawn only when it has a row. Where a deliver ask waits, its "Awaiting your yes" chip is green, and a chip's text
+  is in its role's text shade on the chip tint. This proves the entry point and the empty display only: the Inbox draws the
   same text before its waiting-menu read returns, so that read is unverified here.
 - Failed read: a problem line such as "Queue cache unreadable: ..." or "Waiting menus unread: ..." in place of or above
   the list. That fails the proof even with the header drawn.
@@ -46,6 +47,8 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 
 ## Gotchas
 
+- The stand-in scene in [board.md](board.md) has no native agent, so the Inbox draws no ask. Record the populated Inbox
+  and its live contrast as Untested.
 - The default private core runs no agent, so Needs you and Handled are empty unless the drive adds stand-in sessions
   with saved asks. An answer through a waiting menu writes to a live session and is unverified here: the run cannot
   safely meet a waiting agent without starting one against the live board.

@@ -38,39 +38,101 @@ Up and Down follow visible delivery controls in row order, Enter or Space activa
 These patterns govern the Herdr add-on's queue panel, the Inbox, whose implementation lives in
 [main.js](../src/.agents/herdr/fabraik-queue/main.js). The Decisions, Floor and Board [views over the
 window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window) are drawn by the same mod. Herdr's theme roles, read through its `theme()`, stand in for
-tokens, so the panel follows the owner's light or dark Herdr theme and adds no colour value of its own. It uses
+tokens, so the panel follows the owner's light or dark Herdr theme and adds no colour value of its own beyond [the per-theme palette](#per-theme-palette). It uses
 Herdr's interface font, except the monospace parts that the rule under [component patterns](#component-patterns)
 names, and sets only sizes and weights.
 
+### Per-theme palette
+
+The panel draws Graphite, Ink and Paper in the owner's mockup colours, each value under the Herdr role name it replaces,
+and every other theme in Herdr's own colours. At each render the panel draws a palette only where Herdr's list of
+presets holds a preset named `graphite`, `ink` or `paper` whose colours equal Herdr's current colours in every role the
+table below names. A theme that is renamed, or that changes any one of those roles, draws Herdr's own colours, and so
+does a list of presets that cannot be read, is not a list or holds an entry with no colours.
+
+On Herdr's own colours the panel draws `done` as `ansi2`, `dim` as `muted` and a role's text in `foreground`. In a
+palette `done` is the mockup's green and `dim` its grey that reaches 4.5:1. Only the three palettes carry the 4.5:1
+limit on the text shades and tints below; on any other theme the pairs are the theme's own.
+
+| Role | Graphite | Ink | Paper |
+|---|---|---|---|
+| `surface` | `#1b1d21` | `#151c27` | `#ffffff` |
+| `canvas` | `#14161a` | `#0f151e` | `#f4f6f9` |
+| `raised` | `#22252b` | `#1c2533` | `#ffffff` |
+| `popover` | `#262a31` | `#212c3c` | `#f8f9fb` |
+| `chrome` | `#16181c` | `#111722` | `#eef1f5` |
+| `selected` | `#2c313a` | `#253347` | `#e5eaf1` |
+| `hover` | `#2a2e36` | `#233043` | `#edf0f5` |
+| `background` | `#121417` | `#0c1118` | `#ffffff` |
+| `foreground` | `#e6e8ec` | `#e7eef8` | `#182230` |
+| `muted` | `#98a0ad` | `#93a6be` | `#556375` |
+| `dim` | `#89919e` | `#8393a9` | `#637284` |
+| `border` | `#313640` | `#2a394e` | `#d5dce6` |
+| `input` | `#3c4350` | `#374a64` | `#bcc6d4` |
+| `accent` | `#6aa6ff` | `#7cc4fa` | `#1864ab` |
+| `accent_foreground` | `#0d131d` | `#0c1520` | `#ffffff` |
+| `blocked` | `#f06a6a` | `#f27474` | `#c92a2a` |
+| `working` | `#e6b450` | `#f0be67` | `#b4690e` |
+| `done`, `ansi2` | `#56c288` | `#58c996` | `#1f7a4c` |
+| `idle` | `#7b8494` | `#7c90aa` | `#68778a` |
+| `ansi5` | `#b48ef7` | `#c19bf8` | `#7048e8` |
+| `solid` | `#e6e8ec` | `#e7eef8` | `#182230` |
+| `solid_foreground` | `#14161a` | `#0f151e` | `#ffffff` |
+
+A role the panel tints or shades has a text shade, which carries the words of a chip, a count chip, the "Next" label
+and a blocker link, and two tints, written as alphas appended to the role:
+
+| Role | Graphite shade | Ink shade | Paper shade |
+|---|---|---|---|
+| `blocked` | `#f28181` | `#f48484` | `#bc2727` |
+| `working` | `#e6b450` | `#f0be67` | `#93560b` |
+| `done` | `#56c288` | `#58c996` | `#1d7247` |
+| `accent` | `#6fa9ff` | `#7cc4fa` | `#1864ab` |
+| `idle` | `#9ba2ae` | `#96a6bb` | `#596576` |
+| `ansi5` | `#b995f8` | `#c19bf8` | `#6b41e7` |
+
+- The chip tint, which fills and outlines a chip, is alpha `29` on every role in Graphite and Ink. Paper's is `24`,
+  except `working` at `26` and `idle` at `29`.
+- The faint tint, which fills a blocked note, a lit tile, a preferred option tile, a dock row waiting on the owner and
+  a column a card would land in, is alpha `1f` on every role in Graphite and Ink. Paper's is `1a`, except `working` at
+  `1c` and `idle` at `1f`.
+- On Herdr's own colours the chip tint is alpha `26`, 15 percent, the faint tint alpha `14`, 8 percent, and a role's
+  text shade is `foreground`.
+
+The values above are the only colour literals in the panel. They live in `MOCKUP_THEMES` in
+[main.js](../src/.agents/herdr/fabraik-queue/main.js); every other colour is a Herdr role read through the palette, a
+tint of one or a text shade of one.
+
 ### Theme roles
+
 
 | Role | Use |
 |---|---|
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows |
 | `surface` | The Inbox header's background, a compact Needs you card's and an option tile's background; the outline of a digest line at rest |
-| `foreground` | Text, including the Inbox hero, a preferred option tile's description, every problem line, which its label leads, a kind chip's label and an enabled send control's icon; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
-| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title and its no-Undo line, "No visual change", the empty-digest line, the "<folder> card <n>" text and its wait time, a handled item's chip, and an answer box's outline at rest |
-| `dim` | A disabled control, a disabled send control's icon included |
+| `foreground` | Text, including the Inbox hero, every problem line, which its label leads, and a chip's label on Herdr's own colours; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
+| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, and a Handled or Running heading and its count |
+| `dim` | A disabled control, a disabled send control's icon included; a wait time and the no-Undo line of a Handled row |
 | `raised` | Background of a Needs you card with an ask and of a card drawn whole |
-| `popover` | Background of a card's response footer band, and of a digest line under the pointer |
-| `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with a 60 percent alpha appended |
+| `popover` | Background of a card's response footer band |
+| `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with the alpha `a6`, 65 percent, appended |
 | `selected` | The Inbox button while the Inbox is open |
 | `border` | Outline of a Needs you card, a detail well, an option tile, a card drawn whole, a receipt; the digest strip's upper edge, the Inbox header's bottom edge, a section heading's and each Handled and Running row's bottom edge, the footer's top edge; the send control and the outlined controls (Clear, Open Decisions, a compact card's Open) |
-| `accent` | The outline and the base of the 15 percent fill of a suggested card's chip and of the New chip on an unseen merge; a focused main answer's background and outline |
+| `accent` | The chip tint of a suggested card's chip; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
-| `blocked` | The bar and pill of a Blocked card; the outline and the base of the 15 percent fill of a merge's, a question's, a waiting menu's and a failure's chip |
-| `working` | A Running row's dot; the bar and pill of a Permission card; the outline and the base of the 15 percent fill of a usage-limit stop's chip; the send control's spinner |
+| `blocked` | The bar and pill of a Blocked card; the chip tint of a waiting menu's and a failure's chip |
+| `working` | A Running row's dot; the bar and pill of a Permission card; the chip tint of a usage-limit stop's chip; the text shade of a permission's "$ " prompt; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `background` | Background of an answer box and of a Needs you card's detail well |
-| `hover` | Background of an outlined, ghost or send control, and of an option tile, under the pointer |
-| `ansi2` | The bar and pill of an Awaiting your yes card; a Handled row's check; the digest's marker bar |
-| `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and the base of its 15 percent fill |
+| `hover` | Background of an outlined, ghost or send control, of an option tile and of a digest line, under the pointer |
+| `done` | The bar and pill of an Awaiting your yes card; the chip tint of a merge's chip and of the New chip on an unseen merge; a Handled row's check; the digest's marker bar |
+| `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and, as its faint tint, its fill |
 
-A chip's fill is its role with a 15 percent alpha appended, and its outline is the role itself. Chip text and card references are held to 4.5:1, so the role colour carries the kind through the outline and fill rather than the text. Herdr gives a mod no focus ring, so focus changes colour: a focused outlined control's outline turns `foreground`, and a focused main answer turns `accent` with `accent_foreground` text, since `solid` and `foreground` are the same colour in Herdr's reference themes. The tolerated literals are the spacing, the sizes, the window overlay's share of the window and the
+A chip's fill is its role's chip tint and its outline is that same tint; its text is the role's text shade, which reaches 4.5:1 on the tint, so the kind shows through the tint and the words, never the role colour as text. Herdr gives a mod no focus ring, so focus changes colour: a focused outlined control's outline turns `foreground`, and a focused main answer turns `accent` with `accent_foreground` text, since `solid` and `foreground` are the same colour in Herdr's reference themes. The tolerated literals are the spacing, the sizes, the window overlay's share of the window and the
 screenshot height cap. The Inbox's are in the table below. Spacing elsewhere: 8 between cards in a list; a card drawn
 whole's 16 sides, 14 above its head, 12 above and below its body and 14 below its footer, with 8 between their parts; 6
 between buttons; 8 between the digest's parts; 4 between digest lines, whose own padding is
-6 at the sides with a 24 minimum height, and between a receipt's rows and 8 before a marker bar's 3 width. Shapes: 10 card radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7 horizontal
+6 at the sides with a 24 minimum height, and between a receipt's rows and 8 before a marker bar's 2 width. Shapes: 10 card radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7 horizontal
 padding, a solid button of at least 28 high with 12 horizontal padding, a box at least 28 high with 8 horizontal
 padding, a send control 28 wide with a 14 icon, and the outlined controls' 24 minimum height and width with 8
 horizontal padding. Sizes: 11 for the "<folder> card <n>" text and its wait time, 11.5 for the chip, 12 for the fetch
@@ -109,12 +171,10 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's
   role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line and
   the detail well. The head row holds the kind's pill, then the anchors, then a ghost "Open" named "Open <program> in
-  <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in
-  `foreground`. The anchors are in monospace 11 and `muted`: the recipient and the wait time, or a permission's tool name
-  and the wait time. The title is 14 semibold: a deliver ask's merge title where the saved queue holds that merge, or a
+  <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's merge title where the saved queue holds that merge, or a
   single question's own text, and none for any other ask. The meta line is "<space>, <tab>, <program>" in `muted`, the
   recipient replacing the space and tab for a Coordinator question. The well sits on `background` in a `border`
-  outline: a deliver ask's decision card, a permission's input in monospace with a muted "$ " before a Bash command,
+  outline: a deliver ask's decision card, a permission's input in monospace with a "$ " in the text shade of `working` before a Bash command,
   or a plan as Markdown; a question has none, since its text is the title. Under the body a footer band on `popover`
   under a `border` top edge holds the ask's answers as the patterns below draw them, and a card with no answers has
   no footer. For a single-question menu or an undelivered handoff the footer's row comes first, then any problem line,
@@ -127,16 +187,16 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 
   | Kind | Role |
   |---|---|
-  | Awaiting your yes | `ansi2` |
+  | Awaiting your yes | `done` |
   | Blocked, Run failed, Coordinator waiting | `blocked` |
   | Question, Plan | `ansi5` |
   | Permission | `working` |
   | Suggested | `accent` |
 
-  Herdr's `done` is blue in its themes, so green is `ansi2`, a theme role as `ansi5` is for purple.
+  Herdr's `done` is blue in its themes, so the panel draws `done` as a known palette's green, else as `ansi2`, a theme role as `ansi5` is for purple.
 
   The Inbox draws Awaiting your yes, Permission, Plan, Question and Blocked; a handoff that was not delivered is
-  Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text. Decisions' kind chips take this table's roles for the same kinds: a merge awaiting a yes in `ansi2`, a blocking
+  Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text. Decisions' kind chips take this table's roles for the same kinds: a merge awaiting a yes in `done`, a blocking
   question in `ansi5`, a usage-limit stop in `working`, a suggested card in `accent`, and a failed run and a waiting
   menu in `blocked`.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
@@ -144,16 +204,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it. The outlined controls in the footer and in the views keep their `border` outline; the views' header controls are
   ghost controls, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
-  body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its
-  description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline and fill, and
-  its description is in `foreground`, since `muted` on that fill falls under 4.5:1. A tile is named "<choice> for
+  body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline on a faint `ansi5` fill, and keeps its `muted` description. A tile is named "<choice> for
   <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a disabled or running tile is
   `dim`. The card's footer then holds only the visible label and the answer box.
 - A Handled section lists the asks the owner has answered, each as a flat row on `canvas` over a `border` bottom edge,
-  not a card. Its first line is a 14 check in `ansi2`, the reference in monospace 11, the title in `muted` cut short,
+  not a card. Its first line is a 14 check in `done`, the reference in monospace 11, the title in `muted` cut short,
   and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the reference, are the
-  receipt, any problem line, and the muted no-Undo reason. It has no Open control. A section heading is the name at 12.5
-  semibold with its count in monospace 11 `muted` at the right, over a `border` bottom edge.
+  receipt, any problem line, and the `dim` no-Undo reason. It has no Open control. A section heading is the name at 12.5 semibold in `muted` with its count in monospace 11 `muted` at the right, over a `border` bottom edge.
 - A Running row is flat on `canvas` over a `border` bottom edge: a 6 `working` dot, "<space>, <tab>" in semibold
   `foreground`, the program in `muted` cut when too long, and a ghost "Open". A Running row offers no answers: a
   working session whose question can be answered is in Needs you instead. A Running section with no session is not
@@ -162,7 +219,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   and a view opened while another shows takes its place. The Inbox's Decisions and Floor controls, the Board strip's
   "<n> more" control and a project's Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its tabs switch between the
   views, and it ends with the time of its read, "Read at 14:02", or "Read 18 Nov, 14:02" for a read from another
-  day, then the ghost control "Refresh", which is off while a read runs, and the Close icon. Esc ends a drag, else closes the open sheet, else closes the overlay, as Close
+  day, then the Refresh icon, which is off while a read runs, and the Close icon. Esc ends a drag, else closes the open sheet, else closes the overlay, as Close
   does. Inbox Open selects the agent's space, tab and pane. A runtime press in Decisions uses the project's locked
   Coordinator opener, which can open a space or replace a stopped Coordinator tab. See
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).
@@ -184,8 +241,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     record.
 - The footer's main answer is the one solid button, first in the row, where the card has one; the other answers are
   outlined controls, all in one wrapping row. The answer box is one box spanning the footer's width, outlined in
-  `muted` so its edge meets 3:1, with a square send control flush at its right end, as high as the box and 28 wide,
-  outlined in `border`, with the chevron-right icon at 14 from Herdr's workspace-chrome icons and no text arrow. The
+  `muted`, with a square send control flush at its right end, as high as the box and 28 wide,
+  outlined in `border`, with the chevron-right icon at 14 in `muted` from Herdr's workspace-chrome icons and no text arrow. The
   control is labelled "Send answer for card <n>", is off and in `dim` while the box is empty or a command of the card
   runs, and shows the spinner while the answer is sent; Enter in the box presses it. In a view's card the send control is instead a solid "Send" at the box's height, with the same label, off state
   and key, and the spinner before its word while the answer is sent. A complete merge has that box on every tracker, labelled "Answer to card <n>", with the
@@ -249,12 +306,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     that control in the row with the muted line under it, while a menu of several questions has the muted line above
     its control alone. A choice sends at once; typed words send as the answer.
   - A menu of several questions, or of a multi-select question, draws for each question its text, its options'
-    descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping row
-    of Toggles (the Show me first switch's pattern, each named "<choice> for <reference>") and its own answer box with no
-    send control, placeholder "Or type your own answer", labelled "Other answer to <header>", that name shown as a line
-    above the box; a single-select question keeps one pick, and a pick and typed words take each other's place. One solid
-    "Send answers" button ends the footer, off until every question has a choice or words, and Enter in any box presses
-    it. The press runs one `queue.mjs answer-menu`, keyed by Codex's native question IDs, the Antigravity hook's `q<n>` IDs or Claude Code's question text.
+    descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping
+    row of Toggles (each 24 high and rounded 6, outlined in `accent` on `accent26` when on and in `muted` when off,
+    named "<choice> for <reference>") and its own answer box with no send control, placeholder "Or type your own
+    answer", labelled "Other answer to <header>", that name shown as a line above the box; a single-select question
+    keeps one pick, and a pick and typed words take each other's place. One solid "Send answers" button ends the
+    footer, off until every question has a choice or words, and Enter in any box presses it. The press runs one
+    `queue.mjs answer-menu`, keyed by Codex's native question IDs, the Antigravity hook's `q<n>` IDs or Claude Code's
+    question text.
   - Under the answers, the muted Codex and Antigravity line "Answer queued" records the initial answer write and takes away the
     controls. "Sent to Codex" and "Sent to Antigravity" record the hook's successful output write. It confirms that write alone. For Claude
     Code, "Sent; waiting for the job to take it" takes away the controls, and "Delivered to the job" requires a
@@ -276,11 +335,10 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   outlined control at least 24 by 24, sits at the end of the heading only while the digest has a line, and the key `c`
   does the same while no box holds the keyboard and no sheet is open. A digest line reads "<repository folder>:
   <subject>, <hh:mm>", newest first, under the marker bar. Each line is a button, at least 24 high with 6 at its sides
-  and a 6 radius, outlined in `surface` at rest and `foreground` when focused, on `popover` under the pointer, that
+  and a 6 radius, outlined in `surface` at rest and `foreground` when focused, on `hover` under the pointer, that
   opens its merge's sheet: the [Floor's side sheet](DESIGN-SYSTEM-VIEWS.md#floor-view), in the Floor's roles, over a shade on the view. A
-  merge the owner has not seen carries the New chip first on its line, 6 before the text: the chip pattern, "New" in
-  `foreground` on a 15 percent fill of `accent`, outlined in `accent`. The Floor's merged tiles and the Decisions view's
-  digest lines carry it the same way, on their first row; a Board merged entry carries it first on its bottom line. It
+  merge the owner has not seen carries the New chip first on its line, 6 before the text: the chip pattern in `done`. The Floor's merged tiles and the Decisions view's
+  digest lines carry it the same way, on their first row; a Board merged entry carries it first on its first line. It
   clears once the merge's report has loaded in its open sheet, or on Mark as seen, which a report that failed to load
   still offers, or on a Board merged entry's Mark as seen or the Merged column's Mark all seen; the sheet's footer then
   shows the word "Seen" in `muted` in place of Mark as seen. The marks are kept by Herdr, not by the panel, so every

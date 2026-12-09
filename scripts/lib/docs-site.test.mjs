@@ -1892,6 +1892,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
     '.agents/herdr/fabraik-queue/main.js',
     '.agents/herdr/fabraik-queue/mod.json',
     '.agents/herdr/fabraik-queue/queue.mjs',
+    '.agents/herdr/fabraik-queue/refresh.svg',
     '.agents/skills/herdr-setup/SKILL.md',
     '.agents/skills/herdr-setup/references/local-retro.md',
     '.agents/skills/herdr-setup/references/windows.md',
