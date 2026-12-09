@@ -2580,11 +2580,11 @@ export default class Queue extends View {
 
   // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close. The middle
   // keeps its own size between a left and a right part that grow from the same basis, so it sits centred.
-  viewHeader(t, cache, readAge, middle) {
+  viewHeader(t, cache, middle) {
     return h_flex().flex_none().h(48).px(12).gap(14).items_center().bg(t.surface).border_b(1).border_color(t.border)
       .child(h_flex().flex_1().min_w(0).items_center().child(this.viewTabs(t, cache)))
       .child(h_flex().flex_none().items_center().child(middle))
-      .child(this.headerEnd(t, cache, readAge));
+      .child(this.headerEnd(t, cache));
   }
 
   // The project the Board tab opens from Decisions or the Floor: in Decisions the selected card's, else the first the
@@ -2624,9 +2624,9 @@ export default class Queue extends View {
 
   // A view header's right end: the read's time once a read is loaded, the Refresh icon, which is off while a refresh runs,
   // then, in an overlay, the Close icon. Both are beneath the sheet, so inert, while one is open.
-  headerEnd(t, cache, readAge) {
+  headerEnd(t, cache) {
     return h_flex().flex_1().justify_end().items_center().gap(4)
-      .when(cache !== null, (el) => el.child(readAge().text_size(12)))
+      .when(cache !== null, (el) => el.child(stampLine("Read", cache.refreshedAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
       .child(ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none(),
         this.sheetOpen ? null : (_event, cx) => this.refresh(cx), this.refreshing).w(26).h(26).px(0).rounded(5)
         .accessibility_label("Refresh"))
@@ -3329,7 +3329,7 @@ export default class Queue extends View {
     // the digest, which the Floor does not draw.
     if (this.view === "floor") {
       return page
-        .child(this.viewHeader(t, cache, readAge, div().min_w(0).text_size(13).text_color(t.muted).child("Coloured cards need you.")))
+        .child(this.viewHeader(t, cache, div().min_w(0).text_size(13).text_color(t.muted).child("Coloured cards need you.")))
         .child(v_flex().flex_1().min_h(0).px(20).pt(12).gap(8).text_size(13).line_height(1.35)
           .children(failures).children(this.body(t)))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
@@ -3339,7 +3339,7 @@ export default class Queue extends View {
     if (this.view === "board") {
       const lines = cache ? [] : this.body(t);
       return page
-        .child(this.viewHeader(t, cache, readAge, this.boardHeader(t, cache)))
+        .child(this.viewHeader(t, cache, this.boardHeader(t, cache)))
         .when(Boolean(cache), (el) => el.children(this.boardStrip(t, cache)))
         // The Board follows the pointer through a drag. A release over Backlog or Ready to build reaches that column first,
         // which ends the drag; any other release, Esc, a press other than the one that began it, as after a release the
@@ -3359,7 +3359,7 @@ export default class Queue extends View {
       const lines = this.body(t);
       const notes = [...failures, ...(cache ? [] : lines)];
       return page
-        .child(this.viewHeader(t, cache, readAge, v_flex().w_full().min_w(0).max_w(420).mx_auto().gap(6).text_size(13).children(progress)))
+        .child(this.viewHeader(t, cache, v_flex().w_full().min_w(0).max_w(420).mx_auto().gap(6).text_size(13).children(progress)))
         .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
           .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
           .children(cache ? lines : []))
