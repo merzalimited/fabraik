@@ -683,8 +683,10 @@ function markedDeliveryFixture(t, runtime) {
   git('worktree', 'add', '-q', '-b', 'job/7', worktree);
   symlinkSync(join(ROOT, 'scripts/lib/coordinator.mjs'), join(root, 'scripts/lib/coordinator.mjs'));
   const gh = standInGh(dir);
-  const env = (marks) => ({ PATH: `${gh.bin}${delimiter}${process.env.PATH}`, PRE_APPROVED_RUN_SESSION: RUN_START, ...marks });
-  return { gh, push: (marks) => hookRaw(JSON.stringify(GUARDS[runtime].payload(worktree, 'git push -u origin job/7')), env(marks)) };
+  // `from` is the checkout the push is issued in, and `ahead` a PATH prefix; the hook process runs in the integration checkout.
+  const env = (marks, ahead) => ({ PATH: `${ahead}${gh.bin}${delimiter}${process.env.PATH}`, PRE_APPROVED_RUN_SESSION: RUN_START, ...marks });
+  const push = (marks, { from = worktree, ahead = '' } = {}) => hookRaw(JSON.stringify(GUARDS[runtime].payload(from, 'git push -u origin job/7')), env(marks, ahead));
+  return { dir, root, git, gh, push };
 }
 
 function assertAdmitsMarkedDeliveryPush(t, runtime) {
@@ -1447,18 +1449,42 @@ test('ANTI-REGRESSION: the real Codex hook admits a marked delivery push for its
 // only where its origin carries that id, from its registered job checkout, and its own push is unchanged.
 // Recurring cost: one disposable Git fixture with a linked worktree and two hook starts with a stand-in gh, no network.
 test('the real Claude hook refuses a marked delivery push outside its bound repository and registered checkout', { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'coordinator.mjs')) && 'the Herdr Coordinator module is absent') }, (t) => {
-  const { gh, push } = markedDeliveryFixture(t, 'claude');
+  const { dir, root, git, gh, push } = markedDeliveryFixture(t, 'claude');
   const BOUND = 'a pre-approved run session publishes only in its bound origin repository';
-  // Each start's exit code, and whether its stderr names BOUND, or the stderr whole where it does not.
-  const outcome = (run) => ({ status: run.status, stderr: run.stderr.includes(BOUND) ? BOUND : run.stderr });
+  const REGISTERED = 'a pre-approved run session publishes only from its registered job checkout';
+  const bound = { PRE_APPROVED_RUN_CARD: '7', PRE_APPROVED_RUN_REPO: gh.id };
+  // Each start's exit code, and which of the two refusals its stderr names, or the stderr whole where it names neither.
+  const outcome = (run) => ({ status: run.status, stderr: [BOUND, REGISTERED].find((text) => run.stderr.includes(text)) ?? run.stderr });
+  // A clone of the same origin on the same job branch, which is not the registered linked worktree.
+  const clone = join(dir, 'clone');
+  mkdirSync(clone);
+  git('-C', clone, 'init', '-q', '-b', 'job/7');
+  git('-C', clone, 'remote', 'add', 'origin', 'https://github.com/o/fixture.git');
+  git('-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'clone');
 
   assert.deepEqual({
-    own: outcome(push({ PRE_APPROVED_RUN_CARD: '7', PRE_APPROVED_RUN_REPO: gh.id })),
-    other: outcome(push({ PRE_APPROVED_RUN_CARD: '7', PRE_APPROVED_RUN_REPO: 'R_other' })),
+    own: outcome(push(bound)),
+    other: outcome(push({ ...bound, PRE_APPROVED_RUN_REPO: 'R_other' })),
+    unregistered: outcome(push(bound, { from: clone })),
   }, {
     own: { status: 0, stderr: '' },
     other: { status: 2, stderr: BOUND },
+    unregistered: { status: 2, stderr: REGISTERED },
   });
+
+  // The hook runs only an absolutely resolved Git: a relative PATH entry ahead of the real Git, and a program named git in
+  // the hook's working directory, must not run that program. Oracle: libuv and POSIX execvp search PATH entries in order,
+  // so `.` resolves against the working directory.
+  const marker = join(root, 'planted-ran');
+  const planted = join(root, 'git');
+  writeFileSync(planted, `#!/bin/sh\n: > ${JSON.stringify(marker)}\nexit 1\n`);
+  chmodSync(planted, 0o755);
+  t.after(() => {
+    rmSync(planted, { force: true });
+    rmSync(marker, { force: true });
+  });
+  push(bound, { ahead: `.${delimiter}` });
+  assert.equal(existsSync(marker), false, 'the hook ran the program named git in its working directory');
 });
 
 // The independent oracle is card #1285's agreed design: from a home, a --repo merge pinned to a home job worktree's HEAD
