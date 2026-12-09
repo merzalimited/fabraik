@@ -58,7 +58,7 @@ no owner question unless the card carries `show-me-first`, and that removing the
 coordinated job pushes `main` directly. The guard marks a Herdr job by the launch mark of the eighth entry or by the
 Codex Herdr binding it verifies, and for that job only:
 
-- It holds only the marker and the head its review named. It reads no wait reason, `waitForOwner` level, review tier,
+- It holds only the marker, the head its review named and, at a merge, an owner-deferred finding the owner's approval at that head does not cover. It reads no other wait reason, `waitForOwner` level, review tier,
   note, receipt, menu answer, card comment or fix line: the session judges `check` and `screenshot` from
   `node scripts/board.mjs --waits <card> --herdr`, and GitHub's required checks gate the merge. Only its own card's
   labels count, so a marker the owner removed carries through every later repair, and a marker added again holds again.

@@ -5,6 +5,7 @@
 // Git and GitHub reads are injected at the command boundary and default to a 15 s timeout per read.
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -578,21 +579,95 @@ const fallbackEvidence = (line, claudeReviewFallback) => {
   return CLAUDE_FALLBACK_MODELS.includes(model) && model === claudeReviewFallback?.model ? { evidence, antigravity: true } : undefined;
 };
 
-// Carry the validated fallback declarations for comparison between the saved and published bodies.
-/** @param {boolean} [greptile] @param {ClaudeReviewFallback} [claudeReviewFallback] */
-const reviewSettled = (text, source, greptile, claudeReviewFallback) => {
-  const lines = sectionLines(text, 'Review', source) ?? [];
+// The Review section's single review line and its fields, which are null where it has none, several or a malformed one.
+const reviewFields = (lines) => {
   const reviewLines = lines.filter((line) => line.startsWith('Review: '));
-  const fields = reviewLines.length === 1 ? REVIEW_LINE.exec(reviewLines[0].trimEnd()) : null;
+  return { reviewLine: reviewLines[0], fields: reviewLines.length === 1 ? REVIEW_LINE.exec(reviewLines[0].trimEnd()) : null };
+};
+
+// The deferred count of the readable write-up's review line, 0n where the line cannot be read.
+const deferredFindings = (text, source) => BigInt(reviewFields(sectionLines(text, 'Review', source) ?? []).fields?.[6] ?? 0);
+
+// The deferred count of the write-up's review line, or null where the line cannot be read or its raised count is not
+// its fixed, dismissed and deferred counts together.
+export const balancedDeferred = (body, source) => {
+  const { fields } = reviewFields(sectionLines(readable(body), 'Review', source) ?? []);
+  if (!fields) return null;
+  const [raised, fixed, dismissed, deferred] = fields.slice(3, 7).map(BigInt);
+  return raised === fixed + dismissed + deferred ? deferred : null;
+};
+
+// The owner's approval of deferred findings: a commit status of this context on the approved head.
+export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
+const DEFERRAL_DESCRIPTION = /^Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings) at review ([0-9a-f]{64})$/;
+const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
+
+// The lowercase hex SHA-256 of the write-up from its one `## Review` line through its end, line endings read as line
+// feeds, so any change to a finding, disposition, count or later text changes it; the template keeps Review last and
+// the Decision card in Evidence. It throws unless that line is the Review heading the readers use. It also throws where a
+// line above that line holds `]:`, since a link or footnote defined there would change what Review shows.
+export const reviewFingerprint = (body, source) => {
+  const lines = body.split(/\r?\n/);
+  const start = lines.indexOf('## Review');
+  if (start === -1 || lines.lastIndexOf('## Review') !== start
+    || sectionLines(readable(body), 'Review', source) === undefined
+    || sectionLines(readable(lines.with(start, '').join('\n')), 'Review', source) !== undefined) {
+    throw new Error(`${source} needs exactly one ## Review line, the heading its Review section is read from`);
+  }
+  if (lines.slice(0, start).some((line) => line.includes(']:'))) {
+    throw new Error(`${source} holds \`]:\` above its ## Review line, as a link or footnote definition does, which an approval cannot cover`);
+  }
+  return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
+};
+
+// The owner's approval at `head` as { count, fingerprint }, or null where no status has the deferral context or its
+// latest state is not success. It throws a one-line reason for a reply it cannot trust, so an unreadable approval never
+// reads as given or as absent.
+/** @returns {{ count: bigint, fingerprint: string } | null} */
+export function readDeferralApproval(head, { exec, repository }) {
+  const unreadable = `the commit status of ${head} is unreadable`;
+  let reply;
+  try {
+    reply = JSON.parse(decodeReviewText(exec(['api', `repos/${repository.nameWithOwner}/commits/${head}/status?per_page=100`]), 'the commit status'));
+  } catch {
+    throw new Error(unreadable);
+  }
+  const statuses = reply?.statuses;
+  if (reply?.sha !== head || !Number.isInteger(reply.total_count) || reply.total_count < 0 || reply.total_count > 100
+    || !Array.isArray(statuses) || statuses.length !== reply.total_count
+    || !statuses.every((status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state))) {
+    throw new Error(unreadable);
+  }
+  const entries = statuses.filter((status) => status.context.toLowerCase() === DEFERRAL_CONTEXT);
+  if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${DEFERRAL_CONTEXT} entry`);
+  if (entries[0]?.state !== 'success') return null;
+  const fields = isText(entries[0].description) ? DEFERRAL_DESCRIPTION.exec(entries[0].description) : null;
+  if (!fields) throw new Error(`the ${DEFERRAL_CONTEXT} status of ${head} has a malformed description`);
+  return { count: BigInt(fields[1] ?? fields[2]), fingerprint: fields[3] };
+}
+
+// Whether `approval` names the write-up's deferred count and its review fingerprint. Once any body defers a finding,
+// a body deferring none or with an unreadable review line is not covered, since an approval counts at least one.
+/** @param {{ count: bigint, fingerprint: string } | null} approval */
+export function deferralCovered(body, source, approval) {
+  return approval !== null && approval.count === deferredFindings(readable(body), source)
+    && approval.fingerprint === reviewFingerprint(body, source);
+}
+
+// Carry the validated fallback declarations for comparison between the saved and published bodies.
+// `deferralLifted` is whether the owner's approval covers the write-up's deferred findings, the one cause it lifts.
+/** @param {boolean} [greptile] @param {ClaudeReviewFallback} [claudeReviewFallback] @param {boolean} [deferralLifted] */
+const reviewSettled = (text, source, greptile, claudeReviewFallback, deferralLifted = false) => {
+  const lines = sectionLines(text, 'Review', source) ?? [];
+  const { reviewLine, fields } = reviewFields(lines);
   if (!fields) return { settled: false };
   const [rounds, raised, fixed, dismissed, deferred, onRounds = 0n, onRaised = 0n, onTrue = 0n] = fields.slice(2).filter((count) => count !== undefined).map(BigInt);
   const nested = onRounds <= rounds && onTrue <= onRaised && onTrue <= fixed + deferred
     && onRaised - onTrue <= dismissed && (onRounds > 0n || onRaised === 0n);
-  if (rounds < 1n || raised !== fixed + dismissed + deferred || deferred !== 0n || !nested) {
+  if (rounds < 1n || raised !== fixed + dismissed + deferred || (deferred !== 0n && !deferralLifted) || !nested) {
     return { settled: false };
   }
 
-  const reviewLine = reviewLines[0];
   const after = lines.indexOf(reviewLine) + 1;
   const collapsed = lines.findIndex((line, at) => at >= after && line.startsWith('<details>'));
   const declarations = lines.slice(after, collapsed === -1 ? undefined : collapsed).filter((line) => line.trim() !== '');
@@ -615,7 +690,8 @@ const reviewSettled = (text, source, greptile, claudeReviewFallback) => {
   // The external review cannot account for the Antigravity primary round.
   const afterExternal = declared?.antigravity === true && signOff && greptile === true && onRounds > 0n && rounds > onRounds
     && declarations.length === 1 && greptileMarkers.length === 0;
-  const evidence = (eligible || afterExternal) && declared?.evidence;
+  // An owner's deferral approval never settles a sign-off fallback, which needs deferred=0.
+  const evidence = (eligible || afterExternal) && !(signOff && deferred !== 0n) && declared?.evidence;
   if (evidence && PLAIN_EVIDENCE_START.test(evidence) && !INVISIBLE_EVIDENCE.test(evidence)
     && lines.find((line) => line.trim() !== '') === reviewLine && detailsBalancedBefore(text, 'Review')) {
     return { settled: true, reviewLine, fallback, greptileSkip, acceptedSignOffFallback: signOff };
@@ -721,10 +797,12 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 
 // A fallback without a known delivery head is a historical candidate whose delivery eligibility is unproven.
 // `claudeReviewFallback` is the eligible setting from validated repository settings.
-/** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback }} ReviewAssessment */
+// `deferralApproval` is the owner's approval readDeferralApproval read at the head, which lifts only the deferral cause.
+/** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback,
+ *   deferralApproval?: { count: bigint, fingerprint: string } | null }} ReviewAssessment */
 /** @param {ReviewAssessment} options */
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
-  const { signOffFallback, head, beforeReady, claudeReviewFallback } = options;
+  const { signOffFallback, head, beforeReady, claudeReviewFallback, deferralApproval } = options;
   if (hasUnclosedHtmlComment(body)) throw new Error(`${source} has an unclosed HTML comment`);
   const text = readable(body);
   const failed = lineValues(text, 'Failed', source);
@@ -738,11 +816,13 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   const historical = signOffFallback !== undefined && signOffFallback.head === undefined && reviewed !== undefined && body.isWellFormed();
   const current = signOffFallback?.head !== undefined && reviewed === signOffFallback.head;
   const greptile = current || historical ? signOffFallback?.greptile : undefined;
-  let review = reviewSettled(text, source, greptile, claudeReviewFallback);
-  if (review.acceptedSignOffFallback && !signOffFallbackVisible(body, text, source, review, greptile, claudeReviewFallback)) review = { settled: false };
+  const deferralLifted = deferralApproval !== undefined && deferralCovered(body, source, deferralApproval);
+  let review = reviewSettled(text, source, greptile, claudeReviewFallback, deferralLifted);
+  if (review.acceptedSignOffFallback
+    && !signOffFallbackVisible(body, text, source, review, greptile, claudeReviewFallback)) review = { settled: false };
   // Mask comments so pieces of a code-tier declaration cannot join into fallback evidence.
   if (!review.acceptedSignOffFallback && review.fallback !== undefined
-    && reviewSettled(literalEvidence(body), source, greptile, claudeReviewFallback).fallback !== review.fallback) {
+    && reviewSettled(literalEvidence(body), source, greptile, claudeReviewFallback, deferralLifted).fallback !== review.fallback) {
     review = { settled: false };
   }
   const { settled, reviewLine, fallback, greptileSkip, acceptedSignOffFallback } = review;
@@ -796,9 +876,10 @@ export function decodeReviewText(value, source) {
   throw new Error(`${source} is not valid UTF-8`);
 }
 
-// Read the saved card's review folder, screenshot names and body assessment for the given head.
-/** @param {ReviewAssessment} assessment */
-function savedCard(card, cwd, head, assessment, strictText) {
+// Read the saved card's review folder, screenshot names and body assessment for the given head. Given `deferral`, a
+// write-up that defers a finding is assessed with the approval it reads, which the result carries as deferralApproval.
+/** @param {ReviewAssessment} assessment @param {() => ReviewAssessment['deferralApproval']} [deferral] */
+function savedCard(card, cwd, head, assessment, strictText, deferral) {
   const folder = reviewFolder(card, head);
   const bodyFile = join(cwd, folder, 'body.md');
   let bytes;
@@ -811,9 +892,10 @@ function savedCard(card, cwd, head, assessment, strictText) {
   }
   const screenshots = screenshotNames(names);
   const body = strictText ? decodeReviewText(bytes, SAVED_WRITE_UP) : bytes.toString('utf8');
-  const review = assessReviewBody(body, screenshots, SAVED_WRITE_UP, assessment);
+  const deferralApproval = deferral && deferredFindings(readable(body), SAVED_WRITE_UP) > 0n ? deferral() : undefined;
+  const review = assessReviewBody(body, screenshots, SAVED_WRITE_UP, { ...assessment, deferralApproval });
   if (!strictText && review.acceptedSignOffFallback) decodeReviewText(bytes, `saved write-up ${bodyFile}`);
-  return { folder, screenshots, ...review };
+  return { folder, screenshots, ...review, deferralApproval };
 }
 
 // The identity of the saved card of card `card` at `head` in `cwd`: the `git hash-object --no-filters` values of its
@@ -836,19 +918,22 @@ export function savedIdentity(card, cwd, head, git) {
 // also match for Antigravity or with Greptile off. Work on screen, declared by either copy, waits under screenshot while an image
 // `screenshot-<k> <hash>` of the folder is missing from that body, as unattachedAlt reads it. The work is on screen
 // where the write-up, or given `pull` either copy, does not say no visual change. withHolds adds what wait level
-// `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. It throws for a
-// folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, or a write-up or
-// published body the assessor cannot read.
-/** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback }} WaitEvidenceOptions */
+// `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. In Herdr mode a
+// saved write-up that defers a finding reads the owner's approval at HEAD from the origin repository, and every body
+// assessed is judged with it; otherwise no status is read. It throws for a folder with no readable write-up, a head
+// other than HEAD, a published body it cannot fetch, a write-up or published body the assessor cannot read, or an
+// approval reply it cannot trust.
+/** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, herdr?: boolean }} WaitEvidenceOptions */
 
 /** @type {(card, cwd, runners: { git, exec? }, pull, options: WaitEvidenceOptions) =>
  * { reasons: string[], onScreen: boolean, readyStatus?: 'pending' | 'passed' }} */
-export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, beforeMerge, greptile, claudeReviewFallback }) {
+export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr }) {
   const head = git(['rev-parse', 'HEAD']).trim();
   if (pull && pull.headRefOid !== head) throw new Error(`pull request #${pull.number} head ${pull.headRefOid} does not match the checked HEAD ${head}`);
   const signOffFallback = greptile === undefined ? undefined : { greptile, head };
   const assessment = { signOffFallback, head, beforeReady, claudeReviewFallback };
-  const saved = savedCard(card, cwd, head, assessment, beforeReady || beforeMerge !== undefined);
+  const deferral = herdr ? () => readDeferralApproval(head, { exec, repository: originRepository({ git, exec }) }) : undefined;
+  const saved = savedCard(card, cwd, head, assessment, beforeReady || beforeMerge !== undefined, deferral);
   const { reasons, onScreen, postReady } = saved;
   const checkHeld = { reasons: ['check', ...reasons], onScreen, readyStatus: undefined };
   if (beforeReady) return postReady?.status === 'pending' || postReady?.status === 'passed'
@@ -859,7 +944,7 @@ export function reviewHolds(card, cwd, { git, exec }, pull, { beforeReady, befor
   if (number === undefined) return { reasons, onScreen, readyStatus: undefined };
   const published = beforeMerge === undefined ? publishedBody(number, exec) : postReadyPull(card, number, head, { git, exec });
   if (published === undefined) return checkHeld;
-  const merged = pullReviewHolds(saved, published, number, assessment, beforeMerge !== undefined, () =>
+  const merged = pullReviewHolds(saved, published, number, { ...assessment, deferralApproval: saved.deferralApproval }, beforeMerge !== undefined, () =>
     git(['hash-object', '--no-filters', '--', ...saved.screenshots.map((name) => `${saved.folder}/${name}`)]).trim().split(/\r?\n/));
   return { ...merged, readyStatus: undefined };
 }
@@ -874,6 +959,8 @@ function pullReviewHolds(saved, { body: published, bytes }, number, assessment, 
     decodeReviewText(published, source);
   }
   const held = new Set([...reasons, ...publishedReview.reasons]);
+  // An approval read for the saved write-up's deferral must cover the published body too, so dropping a finding holds.
+  if (assessment.deferralApproval !== undefined && !deferralCovered(published, source, assessment.deferralApproval)) held.add('check');
   if (beforeMerge ? saved.postReady?.record !== publishedReview.postReady?.record : publishedReview.postReady !== undefined) held.add('check');
   if (saved.fallback !== publishedReview.fallback || saved.greptileSkip !== publishedReview.greptileSkip) held.add('check');
   const matchReviewLine = [saved, publishedReview].some((review) => review.acceptedSignOffFallback
@@ -932,9 +1019,9 @@ function boundedBytes(file) {
   }
 }
 
-// The commit the saved write-up of card `card` at `head`, in the review folder below `cwd`, names as the one its review
-// covered, or undefined where it names no single one; a throw names the folder where it holds no readable write-up.
-function savedReviewedCommit(card, cwd, head) {
+// The saved write-up of card `card` at `head`, in the review folder below `cwd`, as text; a throw names the folder where
+// it holds no readable write-up.
+function savedWriteUp(card, cwd, head) {
   const folder = reviewFolder(card, head);
   const bodyFile = join(cwd, folder, 'body.md');
   let bytes;
@@ -943,7 +1030,7 @@ function savedReviewedCommit(card, cwd, head) {
   } catch (error) {
     throw new Error(`${folder} holds no readable saved write-up (${/** @type {Error} */ (error).message})`);
   }
-  return reviewedCommit(readable(decodeReviewText(bytes, `saved write-up ${bodyFile}`)), SAVED_WRITE_UP);
+  return decodeReviewText(bytes, `saved write-up ${bodyFile}`);
 }
 
 // The version deliver.md's squash showed, read in the session checkout by `git` with replacement refs disabled, as the
@@ -1064,9 +1151,10 @@ function readPinnedPull(number, origin, exec) {
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
-// push also need the head its review named. `cwd` is the directory the publish runs in, and an injected `git` receives
-// it as its second argument. Given `repository`, the owner/name a home ready or merge names, gh acts on that repository
-// and `cwd`'s origin must be it. Withdrawal to draft need not satisfy the publication policy.
+// push also need the head its review named, and its merge of owner-deferred findings the owner's approval at HEAD.
+// `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
+// `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
+// Withdrawal to draft need not satisfy the publication policy.
 /** @type {(kind, segment, options: PublicationOptions) => string} */
 export function publishCheck(kind, segment, options) {
   return publicationDecision(kind, segment, options);
@@ -1180,7 +1268,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       const ungated = gateLapse(runners.git, { platform, executable, listHooks });
       if (ungated !== undefined) return refuse(`pushes main only where the pre-push hook on the remote's main judges it: ${ungated}`);
       // The saved write-up of the version the squash was made from names that version as the one its review covered.
-      const lapse = reviewLapse(SAVED_WRITE_UP, savedReviewedCommit(card, reviewBase(), shown.head), shown.head);
+      const lapse = reviewLapse(SAVED_WRITE_UP, reviewedCommit(readable(savedWriteUp(card, reviewBase(), shown.head)), SAVED_WRITE_UP), shown.head);
       if (lapse) return refuse(lapse);
       heldAction = `pushes nothing to main while a wait reason holds for ${shown.head}`;
     } else if (herdr) {
@@ -1192,12 +1280,23 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       const localHead = runners.git(['rev-parse', 'HEAD']).trim();
       if (pr.headRefOid !== localHead) throw new Error(`pull request #${number} head ${pr.headRefOid} does not match the checked HEAD ${localHead}`);
       // The saved write-up and the published body each name the one commit their review covered, and it is HEAD.
-      const saved = savedReviewedCommit(card, reviewBase(), localHead);
+      const saved = savedWriteUp(card, reviewBase(), localHead);
       const publishedSource = `the published body of pull request #${number}`;
-      const published = readable(decodeReviewText(publishedBody(number, runners.exec).body, publishedSource));
-      const lapse = reviewLapse(SAVED_WRITE_UP, saved, localHead) ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), localHead);
+      const publishedText = decodeReviewText(publishedBody(number, runners.exec).body, publishedSource);
+      const published = readable(publishedText);
+      const lapse = reviewLapse(SAVED_WRITE_UP, reviewedCommit(readable(saved), SAVED_WRITE_UP), localHead)
+        ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), localHead);
       if (lapse) return refuse(lapse);
       if (!hasPublishedReceipt(published)) return refuse(`publishes nothing: ${publishedSource} carries no run-log receipt`);
+      // A merge of owner-deferred findings needs the owner's approval at HEAD of the exact review each body carries; a
+      // merge deferring nothing reads no status.
+      const bodies = [[SAVED_WRITE_UP, saved], [publishedSource, publishedText]];
+      if (kind === 'merge' && bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
+        const approval = readDeferralApproval(localHead, { exec: runners.exec, repository: origin });
+        if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
+          return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
+        }
+      }
     }
     let read;
     try {

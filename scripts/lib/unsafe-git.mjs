@@ -47,6 +47,12 @@
 //                                command is read without `-R` or `--repo`. Judged only for a
 //                                `coordinated` or `codexHerdr` job, or a Codex Herdr terminal whose
 //                                binding could not be read.
+//   a Herdr job's command that approves its own deferred findings
+//                            -> only the owner approves them: `gh api` on a repository's
+//                                `statuses/<sha>` with a `-f`, `-F`, `--field` or `--raw-field`
+//                                value `context=` the owner-deferral context in any letter case, and
+//                                the `approve-deferral` form of scripts/owner-queue.mjs; read and
+//                                judged as the show-me-first rule above.
 //   git commit --no-verify   -> skips the pre-commit gates
 //   git push --no-verify     -> skips the lint pre-push hook
 //   git -c core.hooksPath=… / git --config-env core.hooksPath=… (or `--config-env=…`)
@@ -131,7 +137,7 @@
 // is an unset, because git takes a unique prefix of a long option. An edit of the configuration
 // file itself and a `git config` that removes or renames the whole `core` section are not judged.
 import { posix, win32 } from 'node:path';
-import { COMMIT_TEXT, publishCheck, SHOW_FIRST } from './merge-evidence.mjs';
+import { COMMIT_TEXT, DEFERRAL_CONTEXT, publishCheck, SHOW_FIRST } from './merge-evidence.mjs';
 
 export const CODEX_HERDR_UNAVAILABLE = 'a Codex Herdr job binding is unavailable';
 const REASON_ADMIN = 'gh pr merge --admin merges past the required checks: drop --admin so the checks gate the merge';
@@ -145,6 +151,7 @@ const HOME_READY = new RegExp(String.raw`^gh pr ready (?:--undo )?--repo ${HOME_
 const HOME_MERGE = new RegExp(String.raw`^gh pr merge --squash --delete-branch --match-head-commit ([0-9a-f]{64}|[0-9a-f]{40}) --repo ${HOME_REPOSITORY} [1-9]\d*$`);
 const PINNED_PUSH = new RegExp(String.raw`^git push --no-follow-tags origin (${COMMIT_TEXT})\^\{object\}:refs/heads/main$`);
 const NEVER_CLEARS_MARKER = `a Herdr job never clears the ${SHOW_FIRST} marker: the owner removes it`;
+const NEVER_APPROVES_DEFERRAL = 'a Herdr job never approves its own deferred findings: the owner does';
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
 
 // Whether a Herdr job's command, split into `segments` of words, clears its card's show-me-first marker, as the forms
@@ -154,9 +161,8 @@ const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
 function clearsMarker(segments) {
   return segments.some((segment) => {
     let words = segment;
-    if (/^(?:\S*\/)?gh$/i.test(words[0] ?? '')) {
-      const repo = (word) => word === '-R' || word === '--repo';
-      words = words.filter((word, at) => !repo(word) && !repo(words[at - 1]) && !word.startsWith('--repo='));
+    if (isGh(words)) {
+      words = withoutRepo(words);
       const [, noun, verb, ...rest] = words;
       if (noun === 'issue' && verb === 'edit') {
         return rest.some((word, at) => {
@@ -177,6 +183,38 @@ function clearsMarker(segments) {
     }
     const operands = after.filter((word, at) => !word.startsWith('-') && after[at - 1] !== '--home');
     return operands[0] === 'show-first' && operands.includes('off');
+  });
+}
+
+const isGh = (words) => /^(?:\S*\/)?gh$/i.test(words[0] ?? '');
+
+// A gh segment's words without gh's `-R` or `--repo` option wherever it sits.
+const withoutRepo = (words) => {
+  const repo = (word) => word === '-R' || word === '--repo';
+  return words.filter((word, at) => !repo(word) && !repo(words[at - 1]) && !word.startsWith('--repo='));
+};
+
+const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
+const STATUSES_ENDPOINT = /^\/?repos\/[^/]+\/[^/]+\/statuses\/[^/?#]+(?:[?#][\s\S]*)?$/;
+
+// Whether a Herdr job's command, split into `segments` as clearsMarker takes them, gives the owner's approval of its
+// deferred findings: a `gh api` call to a commit's statuses whose method is not GET and whose field value `context=` is
+// DEFERRAL_CONTEXT in any letter case, or a segment that runs owner-queue.mjs `approve-deferral`, by `node` with the
+// script as its first argument or by the script path itself. An accident-catcher (AGENTS.md guarantee 1). Known
+// limit: a context sent through `--input`, a glued field flag, a glued method flag, a node option before the script
+// and other spellings it does not read.
+function approvesDeferral(segments) {
+  return segments.some((segment) => {
+    if (isGh(segment)) {
+      const words = withoutRepo(segment);
+      return words[1] === 'api' && words.some((word) => STATUSES_ENDPOINT.test(word))
+        && !words.some((word, at) => ['-X', '--method'].includes(words[at - 1]) && word.toUpperCase() === 'GET')
+        && words.some((word, at) => FIELD_FLAGS.includes(words[at - 1]) && word.startsWith('context=')
+          && word.slice('context='.length).toLowerCase() === DEFERRAL_CONTEXT);
+    }
+    const script = /(?:^|\/)node$/.test(segment[0] ?? '') ? 1 : 0;
+    return /(?:^|\/)owner-queue\.mjs$/.test(segment[script] ?? '')
+      && segment.slice(script + 1).find((word) => !word.startsWith('-')) === 'approve-deferral';
   });
 }
 
@@ -366,6 +404,7 @@ export function blockReason(cmd, checkout, {
       else if (/** @type {string[]} */ (segments.at(-1)).length || !/^\w+=/.test(word)) /** @type {string[]} */ (segments.at(-1)).push(unquoteWord(word));
     }
     if (clearsMarker(segments)) return NEVER_CLEARS_MARKER;
+    if (approvesDeferral(segments)) return NEVER_APPROVES_DEFERRAL;
   }
   const sanitized = deheredoc.replace(new RegExp(String.raw`${ESCAPED}|${QUOTED_SPAN}`, 'g'), (span, offset, whole) => {
     if (span[0] === '\\') return span;

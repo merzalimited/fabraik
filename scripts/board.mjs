@@ -179,7 +179,7 @@ async function waitsLine(card, { herdr, beforeReady, beforeMerge }, tracker, boa
     const run = defaultRunner(command === 'gh' ? ghExecutable() : command, 'gh.exe', { cwd: checkout, strictUtf8: true });
     return run([...prefix, ...args]);
   };
-  const assessment = reviewHolds(card, checkout, { git, exec }, undefined, { beforeReady, beforeMerge, greptile, claudeReviewFallback });
+  const assessment = reviewHolds(card, checkout, { git, exec }, undefined, { beforeReady, beforeMerge, greptile, claudeReviewFallback, herdr });
   const { items } = await readItems(tracker, boardReads);
   const marked = markerOf(card, items.map(normalizeItem));
   const reasons = withHolds(assessment.reasons, { level, marked, herdr, onScreen: assessment.onScreen });

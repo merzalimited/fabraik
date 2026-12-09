@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, WAIT_REASONS, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, WAIT_REASONS, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
 
 /** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, level: string, marked: boolean, herdr?: boolean }} options */
 function heldReasons(card, cwd, runners, pull, options) {
@@ -257,6 +257,258 @@ test('ANTI-REGRESSION: post-ready evidence permits Ready and holds merge until b
 
   assert.deepEqual(held(passed, merge, {}, () => snapshot(passed)), [], 'only matching passes on HEAD clear merge');
   assert.deepEqual(calls, ['origin', 'pull request'], 'one verified pull request snapshot');
+});
+
+// ── owner-deferred findings ──────────────────────────────────────────────────
+// The owner's approval of deferred findings is the commit status `fabraik/owner-deferral` on HEAD, whose description
+// names the deferred count and the review fingerprint: the SHA-256 of the write-up from its one `## Review` line through
+// its end, line endings read as line feeds. The gh fake answers `repos/example/project/commits/<sha>/status?per_page=100`
+// per sha, with no status for a sha it holds no reply for. Each expected fingerprint is computed here over the literal
+// suffix `REVIEW_OF(section)` the fixture ends with.
+const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
+const DEFERRAL_ORIGIN = 'https://github.com/example/project.git';
+const DEFERRAL_REPOSITORY = { id: 'R_project', nameWithOwner: 'example/project', defaultBranchRef: { name: 'main' } };
+const STATUS_ENDPOINT = /^repos\/example\/project\/commits\/([0-9a-f]{40})\/status\?per_page=100$/;
+const DEFERRED_FINDING = '- The retry message names no cause; deferred to #214.';
+const OTHER_FINDING = '- The cache key ignores the locale; deferred to #215.';
+// The text after the `## Review` heading line of a write-up with `count` deferred findings, listed in its collapsed block.
+const deferredSection = (count, findings) => ['', `Review: tier=code rounds=1 raised=${count} fixed=0 dismissed=0 deferred=${count}`, '',
+  '<details>', '<summary>Review findings</summary>', '', ...findings, '', '</details>', ''].join('\n');
+const DEFERRED_SECTION = deferredSection(1, [DEFERRED_FINDING]);
+const DEFERRED = edit(edit(CLEAR, 'Nothing', DEFERRED_FINDING), `## Review\n\n${REVIEW}\n`, `## Review\n${DEFERRED_SECTION}`);
+// The literal suffix of a write-up whose Review section, after its heading line, is `section`.
+const REVIEW_OF = (section) => `## Review\n${section}`;
+const fingerprint = (text) => createHash('sha256').update(text).digest('hex');
+const approvalOf = (count, text) => `Owner approved ${count === 1 ? '1 deferred finding' : `${count} deferred findings`} at review ${fingerprint(text)}`;
+const deferralStatus = (description, state = 'success', context = DEFERRAL_CONTEXT) => ({ context, state, description, target_url: null });
+const CI_STATUS = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
+const statusReply = (sha, statuses, total = statuses.length) => JSON.stringify({ sha, total_count: total, statuses });
+
+// The held reasons of card 7 whose saved write-up is `saved`, in Herdr mode unless `options` says otherwise, where the
+// status endpoint answers `replies[sha]`, a sha it holds none for answering no status, and `published` answers the
+// pull request snapshot; `calls` records each gh read.
+function deferralFixture(t) {
+  const { head, cwd, folder, git } = reviewFolder(t);
+  const calls = [];
+  const held = (saved, replies, options = {}, published = /** @type {() => string} */ (() => assert.fail('unexpected pull request read'))) => {
+    writeFileSync(join(folder, 'body.md'), saved);
+    calls.length = 0;
+    return heldReasons(7, cwd, {
+      git: (args) => args[0] === 'remote' ? DEFERRAL_ORIGIN : git(args),
+      exec: (args) => {
+        if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${DEFERRAL_ORIGIN}`) {
+          calls.push('origin');
+          return JSON.stringify(DEFERRAL_REPOSITORY);
+        }
+        if (args[0] === 'api' && args[1] === 'graphql') {
+          calls.push('pull request');
+          return published();
+        }
+        const sha = args[0] === 'api' ? args.map((arg) => STATUS_ENDPOINT.exec(arg)?.[1]).find(Boolean) : undefined;
+        assert.ok(sha, `unexpected gh call: ${args.join(' ')}`);
+        calls.push(`status ${sha}`);
+        return replies[sha] ?? statusReply(sha, []);
+      },
+    }, undefined, { level: 'when-needed', marked: false, herdr: true, ...options });
+  };
+  return { head, held, calls };
+}
+
+// new behaviour: in a Herdr assessment the owner's approval at HEAD lifts the deferral cause of check, and only where its
+// count and fingerprint match the assessed write-up; every other cause of check still holds, and so does an assessment
+// outside Herdr mode, which reads no status.
+test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under check until the owner's approval at HEAD covers that exact review", (t) => {
+  const { head, held, calls } = deferralFixture(t);
+  // new behaviour: the fingerprint is the SHA-256 of the write-up from its one `## Review` line through its end.
+  // `covers` checks the write-up ends with the literal suffix the oracle hashes before comparing the digest with it.
+  const covers = (body, section, label) => {
+    assert.ok(body.endsWith(REVIEW_OF(section)), `${label}: the write-up ends with its Review section`);
+    assert.equal(reviewFingerprint(body, 'the saved write-up'), fingerprint(REVIEW_OF(section)), label);
+  };
+  covers(DEFERRED, DEFERRED_SECTION, 'the fingerprint covers the body from its ## Review line through its end');
+  const approved = { [head]: statusReply(head, [CI_STATUS, deferralStatus(approvalOf(1, REVIEW_OF(DEFERRED_SECTION)))]) };
+
+  assert.deepEqual(held(DEFERRED, approved), [], 'an approval at HEAD covering the count and the review lifts the deferral');
+
+  const replaced = edit(DEFERRED, DEFERRED_SECTION, deferredSection(1, [OTHER_FINDING]));
+  const added = edit(DEFERRED, DEFERRED_SECTION, deferredSection(2, [DEFERRED_FINDING, OTHER_FINDING]));
+  const otherHead = '1'.repeat(40);
+  const holding = /** @type {[string, string, Record<string, string>][]} */ ([
+    ['no approval status', DEFERRED, {}],
+    ['an approval that is not success', DEFERRED, { [head]: statusReply(head, [deferralStatus(approvalOf(1, REVIEW_OF(DEFERRED_SECTION)), 'failure')]) }],
+    ['an approval on another head only', DEFERRED, { [otherHead]: statusReply(otherHead, [deferralStatus(approvalOf(1, REVIEW_OF(DEFERRED_SECTION)))]) }],
+    ['an approval of another count', DEFERRED, { [head]: statusReply(head, [deferralStatus(approvalOf(2, REVIEW_OF(DEFERRED_SECTION)))]) }],
+    ['a finding replaced at the same head', replaced, approved],
+    ['a finding added at the same head', added, { [head]: statusReply(head, [deferralStatus(approvalOf(2, REVIEW_OF(DEFERRED_SECTION)))]) }],
+    ['an approved deferral with a failed check', edit(DEFERRED, 'Failed: none', 'Failed: lint, cause unknown'), approved],
+  ]);
+  for (const [label, saved, replies] of holding) assert.deepEqual(held(saved, replies), ['check'], label);
+
+  assert.deepEqual(held(DEFERRED, approved, { herdr: false }), ['check', 'beyond-card'], 'without Herdr mode an approved deferral holds as before');
+  assert.deepEqual(calls, [], 'without Herdr mode no status is read');
+
+  const passLine = `Run-before-merge: Windows comparison | passed | ${head} | https://github.com/example/project/actions/runs/123`;
+  const pendingLine = 'Run-before-merge: Windows comparison | pending';
+  const passedSummary = 'Passed: focused tests, lint and Windows comparison.';
+  const pendingSummary = 'Passed: focused tests and lint.';
+  // The post-ready write-up of the post-ready test above, rebuilt here over a deferred write-up, with the Decision card
+  // at the end of Evidence as the pull request template places it: its declared check `record` and its summaries.
+  const withEvidence = (body, record, passed, untested) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+    [passed, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, untested, record, '', '<details>',
+      '<summary>Decision card</summary>', '', '**Checks:**', passed, 'Failed: none', untested, '', '</details>'].join('\n'));
+  const mergeReady = (body) => withEvidence(body, passLine, passedSummary, 'Untested: none');
+  const readyPending = (body) => withEvidence(body, pendingLine, pendingSummary, 'Untested: run-before-merge');
+  const snapshot = (body) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
+    number: 12, body, headRefOid: head, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
+    isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
+  } } } });
+  const saved = mergeReady(DEFERRED);
+  const pending = readyPending(DEFERRED);
+  const ready = { beforeReady: true };
+  const merge = { beforeMerge: 12 };
+  // new behaviour: with the Decision card in Evidence, its pending and passed forms share the one approved fingerprint.
+  covers(pending, DEFERRED_SECTION, 'the pending Decision card in Evidence is outside the fingerprint');
+  covers(saved, DEFERRED_SECTION, 'the passed Decision card in Evidence is outside the fingerprint');
+  assert.deepEqual(held(pending, approved, ready), [], 'at Ready, the approval lifts the deferral of the pending form');
+  assert.deepEqual(held(saved, approved, merge, snapshot(saved)), [], 'before merge, the same approval lifts the deferral of the passed form');
+  assert.deepEqual(held(saved, approved, merge, snapshot(mergeReady(replaced))), ['check'], 'before merge, a published body whose review differs holds');
+  // new behaviour: a finding changed in either copy alone holds before merge.
+  const changedFinding = mergeReady(edit(DEFERRED, DEFERRED_SECTION, deferredSection(1, [edit(DEFERRED_FINDING, '#214', '#215')])));
+  assert.deepEqual(held(changedFinding, approved, merge, snapshot(saved)), ['check'], 'before merge, a finding changed in the saved copy only holds');
+  assert.deepEqual(held(saved, approved, merge, snapshot(changedFinding)), ['check'], 'before merge, a finding changed in the published copy only holds');
+
+  // new behaviour: once either body defers a finding, both must carry the approved count and fingerprint.
+  const dropped = mergeReady(edit(DEFERRED, DEFERRED_SECTION, deferredSection(0, [])));
+
+  // new behaviour: whatever shape a Review section takes, a Decision card in it included, every one of its lines is in
+  // the fingerprint, so a changed finding or card summary changes it. Each oracle is the SHA-256 of the literal suffix.
+  const cardLines = ['<details>', '', '<summary>Decision card</summary>', '', '**Checks:**', passedSummary, 'Failed: none', 'Untested: none', '', '</details>'];
+  const findingsBlock = (findings) => ['<details>', '<summary>Review findings</summary>', '', ...findings, '', '</details>'];
+  const reviewSection = (...blocks) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', ...blocks, ''].join('\n');
+  const withSection = (section) => edit(edit(DEFERRED, DEFERRED_SECTION, section),
+    `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+    [passedSummary, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, 'Untested: none', passLine].join('\n'));
+  const missingOpenerSection = (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.slice(1));
+  const cardAboveSection = (findings) => reviewSection(...cardLines, '', ...findingsBlock(findings));
+  const cardBelowSection = (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines);
+  // Each shape: its label and its Review section built over the given findings.
+  const shapes = /** @type {[string, (findings: string[]) => string][]} */ ([
+    ['a Decision card above the findings', cardAboveSection],
+    ['a Decision card below the findings', cardBelowSection],
+    ['a Decision card missing its opener', missingOpenerSection],
+    ['a second Decision card summary inside the findings above a card', (findings) => reviewSection(...findingsBlock([...findings, '<summary>Decision card</summary>']), '', ...cardLines)],
+    ['a card followed by a second Decision card summary inside the findings', (findings) => reviewSection(...cardLines, '', ...findingsBlock([...findings, '<summary>Decision card</summary>']))],
+    ['a Decision card indented by four spaces', (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.map((line) => `    ${line}`))],
+    ['a tab before the Decision card opener', (findings) => reviewSection(...findingsBlock(findings), '', `\t${cardLines[0]}`, ...cardLines.slice(1))],
+    ...[' ', '  ', '   '].map((indent) => /** @type {[string, (findings: string[]) => string]} */ ([
+      `a Decision card opener after ${indent.length} leading spaces`,
+      (findings) => reviewSection(...findingsBlock(findings), '', `${indent}${cardLines[0]}`, ...cardLines.slice(1)),
+    ])),
+    ['a Decision card inside a list-contained code fence', (findings) => reviewSection(...findingsBlock(findings), '', '- The card as drafted:', '',
+      '  ```text', ...cardLines.map((line) => (line === '' ? '' : `  ${line}`)), '  ```')],
+    ['a Decision card with no closer', (findings) => reviewSection(...findingsBlock(findings), '', ...cardLines.slice(0, -1))],
+    ['a Decision card with no closer above a findings block with its own', (findings) => reviewSection(...cardLines.slice(0, -1), '', ...findingsBlock(findings))],
+    ['a Review findings opener line followed by the Decision card summary', (findings) => reviewSection('<details><summary>Review findings</summary>',
+      '<summary>Decision card</summary>', '', ...findings, '', '</details>')],
+  ]);
+  const changedFindings = [edit(DEFERRED_FINDING, '#214', '#215')];
+  for (const [label, shape] of shapes) {
+    covers(withSection(shape([DEFERRED_FINDING])), shape([DEFERRED_FINDING]), `${label}: the fingerprint covers the whole section`);
+    assert.notEqual(reviewFingerprint(withSection(shape(changedFindings)), 'the saved write-up'),
+      reviewFingerprint(withSection(shape([DEFERRED_FINDING])), 'the saved write-up'), `${label}: a changed finding changes the fingerprint`);
+  }
+  // new behaviour: a well-formed Decision card left in Review is covered too, so its summaries moving from pending to
+  // passed change the fingerprint.
+  for (const [label, shape] of /** @type {[string, (findings: string[]) => string][]} */ ([['above the findings', cardAboveSection], ['below the findings', cardBelowSection]])) {
+    const passedForm = withSection(shape([DEFERRED_FINDING]));
+    const pendingForm = edit(passedForm, `**Checks:**\n${passedSummary}\nFailed: none\nUntested: none`, `**Checks:**\n${pendingSummary}\nFailed: none\nUntested: run-before-merge`);
+    assert.notEqual(reviewFingerprint(pendingForm, 'the saved write-up'), reviewFingerprint(passedForm, 'the saved write-up'),
+      `a Decision card ${label} whose summaries changed from pending to passed changes the fingerprint`);
+  }
+  // new behaviour: text the reader skips, an HTML comment or a fenced example, is still covered.
+  const annotated = (note, example) => withSection(reviewSection(...findingsBlock([DEFERRED_FINDING]), '', `<!-- ${note} -->`, '', '```text', example, '```'));
+  const annotatedPrint = reviewFingerprint(annotated('the reviewer note', 'an example line'), 'the saved write-up');
+  assert.notEqual(reviewFingerprint(annotated('another reviewer note', 'an example line'), 'the saved write-up'), annotatedPrint, 'an edit inside an HTML comment changes the fingerprint');
+  assert.notEqual(reviewFingerprint(annotated('the reviewer note', 'another example line'), 'the saved write-up'), annotatedPrint, 'an edit inside a fenced example changes the fingerprint');
+  // new behaviour: a later heading does not end what is covered.
+  const withNotes = (findings) => withSection(`${DEFERRED_SECTION}\n## Notes\n\n${findingsBlock(findings).join('\n')}\n`);
+  assert.notEqual(reviewFingerprint(withNotes(changedFindings), 'the saved write-up'), reviewFingerprint(withNotes([DEFERRED_FINDING]), 'the saved write-up'),
+    'an edit below a later ## Notes heading changes the fingerprint');
+  // regression guard: line endings are read as line feeds.
+  assert.equal(reviewFingerprint(DEFERRED.replaceAll('\n', '\r\n'), 'the saved write-up'), fingerprint(REVIEW_OF(DEFERRED_SECTION)), 'a CRLF write-up has the line feed fingerprint');
+  // new behaviour: a body without exactly one `## Review` line that is the heading its Review section is read from is
+  // refused, so no fenced literal can move the start of what an approval covers.
+  const fencedLiteral = `${DEFERRED_SECTION}\n\`\`\`text\n## Review\n\`\`\`\n`;
+  const ONE_LINE = /needs exactly one ## Review line/;
+  assert.throws(() => reviewFingerprint(withSection(fencedLiteral), 'the saved write-up'), ONE_LINE, 'a second ## Review line inside a fence below the findings');
+  assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Review \n'), 'the saved write-up'), ONE_LINE,
+    'a ## Review heading with a trailing space above a fenced literal ## Review line');
+  assert.throws(() => reviewFingerprint(edit(DEFERRED, '## Review\n', '## Review \n'), 'the saved write-up'), ONE_LINE,
+    'a ## Review heading with a trailing space and no literal ## Review line');
+  assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Findings\n'), 'the saved write-up'), ONE_LINE,
+    'a lone literal ## Review line inside a fence and no Review heading');
+  // new behaviour: a link or footnote definition above Review is refused, since it would change what Review shows.
+  const DEFINES = /holds `\]:` above its ## Review line/;
+  const CARD_LINK = '[card]: https://github.com/o/r/issues/214';
+  for (const [label, lines] of /** @type {[string, string][]} */ ([
+    ['a link reference definition above Review', CARD_LINK],
+    ['a definition inside a block quote above Review', `> ${CARD_LINK}`],
+    ['a footnote definition above Review', '[^1]: card 214'],
+    ['a definition whose label spans two lines above Review', '[a\nb]: https://github.com/o/r/issues/214'],
+  ])) {
+    assert.throws(() => reviewFingerprint(edit(DEFERRED, '## Review\n', `${lines}\n\n## Review\n`), 'the saved write-up'), DEFINES, label);
+  }
+  // new behaviour: the verdict stops as unreadable on such a body, though an approval matches its Review section.
+  assert.throws(() => held(edit(DEFERRED, '## Review\n', `${CARD_LINK}\n\n## Review\n`), approved), DEFINES,
+    'a definition above Review stops the verdict, though the approval at HEAD matches its Review section');
+  const belowReview = (address) => `${DEFERRED}\n[card]: ${address}\n`;
+  assert.notEqual(reviewFingerprint(belowReview('https://github.com/o/r/issues/214'), 'the saved write-up'),
+    reviewFingerprint(belowReview('https://github.com/o/r/issues/215'), 'the saved write-up'), 'a definition below Review is covered');
+
+  const missingOpener = withSection(missingOpenerSection([DEFERRED_FINDING]));
+  const missingOpenerChanged = withSection(missingOpenerSection(changedFindings));
+  const wholeMissingOpener = { [head]: statusReply(head, [deferralStatus(approvalOf(1, REVIEW_OF(missingOpenerSection([DEFERRED_FINDING]))))]) };
+
+  // new behaviour: an approval lifts only the ordinary deferred hold; a sign-off fallback needs deferred=0 whatever the
+  // approval, as the pull request template and review-routes.md require.
+  const declaration = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
+  const signOffSection = ['', 'Review: tier=sign-off rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', declaration, '',
+    '<details>', '<summary>Review findings</summary>', '', DEFERRED_FINDING, '', '</details>', ''].join('\n');
+  const signOffDeferred = edit(edit(CLEAR, 'Untested: none', `Untested: none\nReviewed commit: ${head}`), `## Review\n\n${REVIEW}\n`, `## Review\n${signOffSection}`);
+  const signOffApproved = { [head]: statusReply(head, [deferralStatus(approvalOf(1, REVIEW_OF(signOffSection)))]) };
+
+  // Each row: its label, the saved write-up, the status replies, the options, the published body and the held reasons.
+  const rows = /** @type {[string, string, Record<string, string>, object, (() => string) | undefined, string[]][]} */ ([
+    ['before merge, a published body dropping the finding to a balanced deferred=0', saved, approved, merge, snapshot(dropped), ['check']],
+    // new behaviour: a Decision card missing its own opener keeps the findings covered.
+    ['before merge, a published finding changed at the same head and count beside a Decision card missing its opener', missingOpener, wholeMissingOpener, merge, snapshot(missingOpenerChanged), ['check']],
+    // new behaviour: an approval of the whole suffix covers a Decision card missing its opener.
+    ['before merge, an unchanged body with a Decision card missing its opener under its whole-section approval', missingOpener, wholeMissingOpener, merge, snapshot(missingOpener), []],
+    ['a sign-off fallback deferring a finding under a matching approval', signOffDeferred, signOffApproved, { greptile: false }, undefined, ['check']],
+  ]);
+  assert.deepEqual(rows.map(([label, body, replies, options, published]) => ({ label, held: held(body, replies, options, published) })),
+    rows.map(([label, , , , , expected]) => ({ label, held: expected })));
+});
+
+// new behaviour: a status reply the reader cannot trust throws with a one-line reason, so an unreadable approval is
+// never read as given or as absent.
+test('ANTI-REGRESSION: an unreadable deferral approval reply throws and never reads as approved or absent', (t) => {
+  const { head, held } = deferralFixture(t);
+  const approval = deferralStatus(approvalOf(1, REVIEW_OF(DEFERRED_SECTION)));
+  assert.deepEqual(held(DEFERRED, { [head]: statusReply(head, []) }), ['check'], 'a readable reply with no approval holds');
+
+  const unreadable = /** @type {[string, string][]} */ ([
+    ['a reply that is not JSON', 'not JSON'],
+    ['a reply for another sha', statusReply('1'.repeat(40), [approval])],
+    ['a reply with no total_count', JSON.stringify({ sha: head, statuses: [approval] })],
+    ['a total_count of 101', statusReply(head, [approval, ...Array.from({ length: 100 }, (_, at) => ({ ...CI_STATUS, context: `ci/${at}` }))])],
+    ['a statuses list shorter than total_count', statusReply(head, [approval], 2)],
+    ['two deferral entries', statusReply(head, [approval, deferralStatus(approvalOf(1, REVIEW_OF(DEFERRED_SECTION)), 'success', 'Fabraik/Owner-Deferral')])],
+    ['a malformed success description', statusReply(head, [deferralStatus(`Owner approved 1 deferred findings at review ${fingerprint(REVIEW_OF(DEFERRED_SECTION))}`)])],
+  ]);
+  for (const [label, reply] of unreadable) {
+    assert.throws(() => held(DEFERRED, { [head]: reply }), (error) => error instanceof Error && !error.message.includes('\n'), label);
+  }
 });
 
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {

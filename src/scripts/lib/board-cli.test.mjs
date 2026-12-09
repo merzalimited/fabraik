@@ -12,6 +12,7 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,7 +48,8 @@ const UNQUALIFIED_CLEAN = 'board: no drift found.';
 // from FAKE_DETAILS when a test sets it; unset, the call is unexpected, which is how a
 // test makes the detail read fail.
 // The waits fixture uses FAKE_WAITS_ORIGIN for the exact origin lookup and FAKE_WAITS_PULL
-// for the scoped GraphQL read of example/project pull request 12. Unexpected calls fail with exit 2.
+// for the scoped GraphQL read of example/project pull request 12. FAKE_WAITS_STATUS maps a commit sha to the reply of
+// the example/project commit status read for that sha. Unexpected calls fail with exit 2.
 // Every invocation is logged as a JSON line so a caller can assert that GitHub was never reached.
 // Where a test sets FAKE_GH_FLIGHT to a folder, an answered read first marks itself in flight there and holds
 // its answer until the folder holds as many marks of its group as the test expects (the two opening reads, or
@@ -69,6 +71,7 @@ async function hold(group, expected) {
 }
 import(${JSON.stringify(pathToFileURL(toolkit.script('lib/board-fixtures.mjs')).href)}).then(async ({ boardRequestKind }) => {
   const kind = boardRequestKind(args);
+  const statusSha = args.map((arg) => /^repos\\/example\\/project\\/commits\\/([0-9a-f]{40})\\/status\\?per_page=100$/.exec(arg)?.[1]).find(Boolean);
   if (kind === 'board' && args[0] === 'api' && args[1] === 'graphql' && args.includes('--paginate') && args.includes('--slurp')) {
     await hold('opening', 2);
     process.stdout.write(process.env.FAKE_BOARD);
@@ -84,6 +87,9 @@ import(${JSON.stringify(pathToFileURL(toolkit.script('lib/board-fixtures.mjs')).
     args.some((arg) => /^query=.*pullRequest\\s*\\(/s.test(arg)) &&
     args.includes('owner=example') && args.includes('name=project') && args.includes('number=12')) {
     process.stdout.write(process.env.FAKE_WAITS_PULL);
+  } else if (process.env.FAKE_WAITS_STATUS && args[0] === 'api' && statusSha !== undefined &&
+    JSON.parse(process.env.FAKE_WAITS_STATUS)[statusSha] !== undefined) {
+    process.stdout.write(JSON.parse(process.env.FAKE_WAITS_STATUS)[statusSha]);
   } else if (kind === 'other' && args[0] === 'api' && args[1] === 'graphql' && !args.includes('--paginate') && process.env.FAKE_DETAILS) {
     await hold('detail', Number(process.env.FAKE_GH_FLIGHT_DETAILS));
     process.stdout.write(process.env.FAKE_DETAILS);
@@ -699,6 +705,48 @@ test('967 board --waits --herdr prints the Herdr verdict', () => {
     assert.deepEqual(run, { status: 0, stdout, stderr: '' }, row);
     assert.ok(readsBoardOnly(calls), `${row}: ${JSON.stringify(calls)}`);
   }
+});
+
+// new behaviour: with --herdr a write-up whose only hold is a deferred finding merges where the commit status
+// fabraik/owner-deferral at HEAD approves its count and review fingerprint, the SHA-256 of the write-up from its one
+// `## Review` line through its end, computed here over the literal suffix the fixture ends with, and waits on check
+// without it; a write-up with no deferred finding reads no status.
+test('213 board --waits --herdr merges a card whose only hold is an owner-approved deferral', () => {
+  const origin = 'https://github.com/example/project.git';
+  const finding = '- The retry message names no cause; deferred to #214.';
+  const section = ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '',
+    '<details>', '<summary>Review findings</summary>', '', finding, '', '</details>', ''].join('\n');
+  const deferred = WAIT_CLEAR.replace('Nothing', finding).replace(`## Review\n\n${WAIT_REVIEW}\n`, `## Review\n${section}`);
+  assert.ok(deferred.endsWith(`## Review\n${section}`), 'the deferred write-up ends with its Review section');
+  const approval = {
+    context: 'fabraik/owner-deferral', state: 'success', target_url: null,
+    description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(`## Review\n${section}`).digest('hex')}`,
+  };
+  const run = (writeUp, statuses) => {
+    let head = '';
+    const folder = waitsRepository({ origin, settings: waitSettings('when-needed'), writeUp: (commit) => {
+      head = commit;
+      return writeUp;
+    } });
+    return runWaits(['--waits', '7', '--herdr'], folder, {
+      ...waitsBoard([7, []]),
+      FAKE_WAITS_ORIGIN: JSON.stringify({ id: 'R_project', nameWithOwner: 'example/project', defaultBranchRef: { name: 'main' } }),
+      FAKE_WAITS_STATUS: JSON.stringify({ [head]: JSON.stringify({ sha: head, total_count: statuses.length, statuses }) }),
+    });
+  };
+
+  const rows = /** @type {[string, string, object[], string][]} */ ([
+    ['an approved deferral', deferred, [approval], 'merges 7\n'],
+    ['a deferral with no approval', deferred, [], 'waits 7: check\n'],
+  ]);
+  for (const [row, writeUp, statuses, stdout] of rows) {
+    const { status, stdout: printed, stderr } = run(writeUp, statuses);
+    assert.deepEqual({ status, stdout: printed, stderr }, { status: 0, stdout, stderr: '' }, row);
+  }
+
+  const { calls, ...settled } = run(WAIT_CLEAR, [approval]);
+  assert.deepEqual(settled, { status: 0, stdout: 'merges 7\n', stderr: '' }, 'no deferred finding');
+  assert.ok(readsBoardOnly(calls), `no deferred finding reads only the board: ${JSON.stringify(calls)}`);
 });
 
 // new behaviour: an unmarked Herdr job can deliver current sign-off fallback with Greptile off.

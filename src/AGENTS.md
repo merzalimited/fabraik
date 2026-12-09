@@ -107,7 +107,7 @@ Every rule this file does not hold in full has one home:
    "7. Push authorisation" holds, and reports the result with its screenshots after the merge. A Herdr coordinator's job ignores `waitForOwner` on either runtime and follows [the Herdr merge
    route](.agents/skills/resume/references/herdr-job.md#the-merge-route). It merges the exact reviewed head, or
    the head a clean final rebase carried that review to, as `Review carried from:` records. Only `show-me-first`
-   waits for owner approval. The owner removes that marker or asks the Herdr coordinator to remove it. A note,
+   waits for owner approval. The owner removes that marker or asks the Herdr coordinator to remove it. Where a Herdr job's only hold is a true review finding the owner deferred, the job raises that marker itself, and the owner's release through the coordinator also records his approval of those findings for the exact commit and review he was shown. A note,
    comment or menu answer cannot replace that approval. Work that waits
    names its reason and waits for one yes to its decision card and screenshot; any owner instruction to push is that yes, and it covers
    the whole deliver sequence with no fresh yes. A material limit missing from the card has not been

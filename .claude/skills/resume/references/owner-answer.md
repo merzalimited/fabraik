@@ -34,15 +34,32 @@ session follows as a written rule:
 
 A Herdr job reads no card comment, local file or menu answer as approval, on either runtime and at
 every review level. The `show-me-first` marker on its card is the only hold the owner clears, and removing it is the
-only approval. The owner removes it on the Queue panel's switch or on the tracker, or tells the coordinator to, as
+only approval, except for a deferral, which **The deferral approval** below covers. The owner removes it on the
+Queue panel's switch or on the tracker, or tells the coordinator to, as
 [herdr-lead.md](herdr-lead.md) says under **Releasing a marked job**; the guard refuses a job's own plainly
 written attempt with `a Herdr job never clears the show-me-first marker: the owner removes it`. Once the marker is gone
 every later repair merges when its checks and review are clear, with no further question, and adding it again holds
-again.
+again; a deferral asks again on a moved head, as **A deferral question** says.
 
 - **The question.** A job whose card still carries the marker asks one question through its question menu,
   AskUserQuestion on Claude Code and `request_user_input` on Codex, with the answer `I removed the marker` as its first
   choice. The answer admits nothing to the guard and only wakes the job.
+- **A deferral question.** Where the only hold is a true review finding the owner deferred, the job asks the same
+  question with its first answer `I removed the marker`. It names the card, the full head, the deferred count with
+  each follow-up card and the review fingerprint, which the job prints from its saved write-up with
+  `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
+  the lowercase 64 hex SHA-256 of the body from its one `## Review` line through its end, with line endings read as
+  line feeds.
+  The coordinator's step below records the owner's approval; the guard refuses a job's own plainly written attempt with `a Herdr job never
+  approves its own deferred findings: the owner does`. A moved head or a changed finding asks again.
+- **The deferral approval.** On the owner's own message releasing that card, before `show-first --state=off`, the
+  coordinator runs `node scripts/owner-queue.mjs approve-deferral --card=<card> --head=<head> --review=<fingerprint>`
+  with the head and fingerprint copied from the question the owner answered, never from the current draft. It writes the
+  `fabraik/owner-deferral` status on that head and refuses a stale head, a changed review or a review with no
+  deferral. For an enrolled project it runs that command from the project's clone, as [herdr-home.md](herdr-home.md)
+  gives. Only after its exit 0 does the coordinator release the marker and relay `I removed the marker`; on any other
+  exit it leaves the marker on, runs no `show-first --state=off`, answers nothing and tells the owner what printed. A
+  marker removed on the panel alone approves no deferral, and the job asks again.
 - **What the job does with it.** It runs `node scripts/board.mjs --waits <card> --herdr` once. On `merges <card>` it
   carries on to delivery. A declared check uses [Before Ready](merge-on-evidence.md#before-ready) for this
   judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` it asks

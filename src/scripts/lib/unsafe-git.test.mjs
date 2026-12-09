@@ -1137,7 +1137,7 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  *   pinnedNumber?: number, gitTop?: string, objectFormat?: string, localHead?: string,
  *   pinnedReads?: string[], issue?: Record<string, unknown>, comments?: object[], viewer?: string, repositoryId?: string,
  *   graphqlError?: string, settingOid?: string, answeredAncestor?: boolean, squash?: Partial<SquashFixture>, cwd?: string,
- *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null
+ *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>
  * }} PreApprovedFixture
  */
 
@@ -1174,6 +1174,7 @@ function preApprovedRun({
   pullBody = CLEAR,
   platform = 'linux',
   pushTarget = 'origin/job/7',
+  statuses,
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1311,6 +1312,9 @@ function preApprovedRun({
       if (pullBody instanceof Error) throw pullBody;
       return JSON.stringify({ body: pullBody });
     }
+    // Given `statuses`, the commit status of a sha answers its reply there, or no status for a sha it holds none for.
+    const status = /^gh api repos\/acme\/widgets\/commits\/([0-9a-f]{40})\/status\?per_page=100$/.exec(call);
+    if (statuses !== undefined && status) return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
     if (isGraphql(call)) {
       if (pinnedReads) {
         const query = args[3]?.replace(/\s/g, '') ?? '';
@@ -2304,6 +2308,67 @@ test('967 a Herdr publication needs the head its review named', (t) => {
   assert.deepEqual(actual, expected);
 });
 
+// new behaviour: a Herdr job, under either mark, merges a write-up that defers findings to the owner only where the
+// owner's approval at HEAD, the commit status `fabraik/owner-deferral`, names the deferred count and the review
+// fingerprint of both the saved write-up and the published body: the SHA-256 of each one from its one `## Review` line
+// through its end, computed here over the literal suffix the fixture ends with. A missing approval, one on another
+// head, a published review that differs from the approved one, and an unreadable status reply each refuse; marking
+// ready and a merge deferring nothing read no status. The expected outcomes come from card #213's acceptance
+// criteria 1 and 2.
+test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner's approval of that review at HEAD", (t) => {
+  const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
+  const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
+  const deferredSection = (finding) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '',
+    '<details>', '<summary>Review findings</summary>', '', finding, '', '</details>', ''].join('\n');
+  const finding = '- The retry message names no cause; deferred to #214.';
+  const section = deferredSection(finding);
+  const deferred = edit(edit(CLEAR, 'Nothing', finding), `## Review\n\n${REVIEW_LINE}\n`, `## Review\n${section}`);
+  assert.ok(deferred.endsWith(`## Review\n${section}`), 'the deferred write-up ends with its Review section');
+  const replaced = edit(deferred, section, deferredSection('- The cache key ignores the locale; deferred to #215.'));
+  const deferredLine = 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1';
+  // new behaviour: once either body defers a finding, both must carry the approved count and fingerprint, so a published
+  // body that drops the finding to a balanced deferred=0, or whose review line is unreadable, is refused.
+  const dropped = edit(deferred, section, ['', REVIEW_LINE, ''].join('\n'));
+  const unreadableLine = edit(deferred, `${deferredLine}\n`, '');
+  const approval = (sha) => JSON.stringify({ sha, total_count: 2, statuses: [
+    { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null },
+    { context: 'fabraik/owner-deferral', state: 'success', target_url: null,
+      description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(`## Review\n${section}`).digest('hex')}` },
+  ] });
+  const approved = { [HEAD_COMMIT]: approval(HEAD_COMMIT) };
+  const statusRead = /^gh api repos\/acme\/widgets\/commits\/[0-9a-f]{40}\/status\?per_page=100$/;
+  const pinnedMerge = { pinnedPull: PINNED_PULL };
+  // Each row: its label, the command, its pull request, the saved write-up, the published body, the status replies, the
+  // outcome, and whether the guard reads a commit status.
+  const rows = /** @type {[string, string, PreApprovedFixture, string, string, Record<string, string>, string, boolean][]} */ ([
+    ['an approval at HEAD covering both bodies', PINNED_MERGE, pinnedMerge, deferred, deferred, approved, 'admitted', true],
+    ['no approval at HEAD', PINNED_MERGE, pinnedMerge, deferred, deferred, {}, 'held', true],
+    ['an approval on another head only', PINNED_MERGE, pinnedMerge, deferred, deferred, { [ANSWERED_COMMIT]: approval(ANSWERED_COMMIT) }, 'held', true],
+    ['a published review that differs from the approved one', PINNED_MERGE, pinnedMerge, deferred, replaced, approved, 'held', true],
+    ['a published body dropping the approved finding to a balanced deferred=0', PINNED_MERGE, pinnedMerge, deferred, dropped, approved, 'held', true],
+    ['a published body whose review line is unreadable', PINNED_MERGE, pinnedMerge, deferred, unreadableLine, approved, 'held', true],
+    ['an unreadable status reply', PINNED_MERGE, pinnedMerge, deferred, deferred, { [HEAD_COMMIT]: 'not JSON' }, 'unreadable', true],
+    ['marking ready with no approval', READY, { pinnedPull: { ...PINNED_PULL, isDraft: true } }, deferred, deferred, {}, 'admitted', false],
+    ['a merge deferring nothing', PINNED_MERGE, pinnedMerge, CLEAR, CLEAR, {}, 'admitted', false],
+  ]);
+  const verdict = (reason) => {
+    if (reason === '') return 'admitted';
+    if (reason === HOLD) return 'held';
+    return reason.startsWith(PRE_APPROVED) && reason.includes(UNREADABLE) ? 'unreadable' : reason;
+  };
+  const actual = {};
+  const expected = {};
+  for (const [mark, options] of HERDR_MARKS) {
+    for (const [label, command, fixture, saved, published, statuses, outcome, reads] of rows) {
+      const cwd = sessionDirectory({ 'body.md': saved }, (remove) => t.after(remove));
+      const { reason, calls } = pinnedDelivery(command, { ...fixture, cwd, pullBody: published, statuses }, options);
+      actual[`${mark}: ${label}`] = { verdict: verdict(reason), statusRead: calls.some((call) => statusRead.test(call)) };
+      expected[`${mark}: ${label}`] = { verdict: outcome, statusRead: reads };
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // new behaviour: a Herdr job's direct push to main, under either mark and in that mark's own direct form, publishes only
 // the head its review named: the saved write-up of the version the squash was made from carries one `Reviewed commit:`
 // line equal to that version, a line naming another commit refuses naming both, and a missing or doubled line refuses
@@ -2379,6 +2444,59 @@ test('ANTI-REGRESSION: a Herdr job never clears the show-me-first marker in its 
     outcomes((command) => (refused.includes(command) ? NEVER : '')),
   );
   assert.equal(pinnedDelivery('gh issue edit 7 --remove-label show-me-first', { cwd }, { verified: false }).reason, '', 'a session without the Herdr mark');
+});
+
+// new behaviour: only the owner approves a job's deferred findings, so a Herdr job's plainly written write of the commit
+// status `fabraik/owner-deferral`, through each field flag and in any letter case, and its `approve-deferral` command,
+// are refused with one message, while a status of another context stays open and a session without the Herdr mark,
+// such as the coordinator relaying the owner's answer, is not refused this way. The expected outcomes come from card
+// #213's acceptance criterion 2: a job's own attempt to give the approval is refused.
+test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its plain forms', (t) => {
+  const NEVER = 'a Herdr job never approves its own deferred findings: the owner does';
+  const cwd = sessionDirectory({ 'body.md': CLEAR }, (remove) => t.after(remove));
+  const statuses = `repos/acme/widgets/statuses/${HEAD_COMMIT}`;
+  const description = `'description=Owner approved 1 deferred finding at review ${'a'.repeat(64)}'`;
+  const marks = [
+    ['a coordinated Claude Code job', { verified: false, coordinated: true }],
+    ['a Codex Herdr job', {}],
+  ];
+  const refused = [
+    `gh api ${statuses} -f state=success -f context=fabraik/owner-deferral -f ${description}`,
+    `gh api ${statuses} -F state=success -F context=fabraik/owner-deferral -F ${description}`,
+    `gh api ${statuses} --field state=success --field context=fabraik/owner-deferral --field ${description}`,
+    `gh api ${statuses} --raw-field state=success --raw-field context=fabraik/owner-deferral --raw-field ${description}`,
+    `gh api ${statuses} -f state=success -f context=FABRAIK/OWNER-DEFERRAL -f ${description}`,
+    `gh api ${statuses} -f state=success -f context=Fabraik/Owner-Deferral -f ${description}`,
+    `node scripts/owner-queue.mjs approve-deferral --card=7 --head=${HEAD_COMMIT} --review=${'a'.repeat(64)}`,
+    // new behaviour: a method other than GET still writes the status.
+    `gh api -X POST ${statuses} -f context=fabraik/owner-deferral`,
+  ];
+  const allowed = [
+    `gh api ${statuses} -f state=success -f context=ci/tests -f 'description=All tests passed'`,
+    // new behaviour: the refusal reads the command only where the segment runs the script, never where it is mere text
+    // (AGENTS.md guarantee 1: a refusal that refuses more than its guarantee needs is a finding).
+    'echo scripts/owner-queue.mjs approve-deferral 213',
+    // new behaviour: the script runs only where it is the segment's first word or directly follows `node`, so a node
+    // option such as `--check`, which runs nothing, leaves the command open (AGENTS.md guarantee 1).
+    'node --check scripts/owner-queue.mjs approve-deferral 213',
+    // new behaviour: a path to the script that a grep only names runs nothing, so the mention stays open (AGENTS.md
+    // guarantee 1).
+    'grep approve-deferral scripts/owner-queue.mjs',
+    // new behaviour: with the GET method the fields are query parameters, so the call only reads the statuses
+    // (AGENTS.md guarantee 1).
+    `gh api -X GET ${statuses} -f context=fabraik/owner-deferral`,
+    `gh api --method get ${statuses} -f context=fabraik/owner-deferral`,
+  ];
+  const outcomes = (pick) => Object.fromEntries(marks.flatMap(([mark, options]) => [...refused, ...allowed].map((command) => [`${mark}: ${command}`, pick(command, options)])));
+  assert.deepEqual(
+    outcomes((command, options) => pinnedDelivery(command, { cwd }, options).reason),
+    outcomes((command) => (refused.includes(command) ? NEVER : '')),
+  );
+  assert.deepEqual(
+    Object.fromEntries(refused.map((command) => [command, pinnedDelivery(command, { cwd }, { verified: false }).reason])),
+    Object.fromEntries(refused.map((command) => [command, ''])),
+    'a session without the Herdr mark',
+  );
 });
 
 test('929 pins a Codex Herdr direct push to the checked squash', (t) => {

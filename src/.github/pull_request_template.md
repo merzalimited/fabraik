@@ -20,7 +20,7 @@ Reach:
 
 <!-- A before and an after. For a visual change they are representative screenshots per [Review and visual verification](../AGENTS.md#review-and-visual-verification), driven in the built artifact over local HTTP, and the accessibility audit's result follows them, as the resume skill specifies under "6. Verify and review"; say "no visual change" when true. For any other change the before is the output or the failing run and the after is the output or the passing run. Then the three plain lines the card copies, written as the outcome-reporting paragraph of AGENTS.md says: group related passes, naming the review and its tier, and leave the log's path to chat, because this body is published; state each failure's cause or say it is unknown; name each check that will not have run when the pull request merges, why, and what follows, leaving out a check the required `test` check runs. Where a line has nothing to say, it reads none. Insert or refresh exactly one visible rendered `Reviewed commit: <full lowercase commit ID>` in the saved and published Evidence, naming the current delivery head. Keep the authored Before/After, visuals, Passed/Failed/Untested and their Decision card mirrors, review-carry and hosted or declared check records. Use [Evidence for publication](../.agents/skills/resume/references/deliver.md#evidence-for-publication) for rendering. Apply its output in the slots described here.
 
-If the card declares a check that runs after Ready, follow [Run before merge](../.agents/skills/resume/references/merge-on-evidence.md#run-before-merge). Put the full reviewed commit and exactly one unindented declaration in this Evidence section, outside comments, fences and collapsed sections. Use the real values and mirror the three check summaries in the Decision card. Keep the declaration visible here alone. The pending example is:
+If the card declares a check that runs after Ready, follow [Run before merge](../.agents/skills/resume/references/merge-on-evidence.md#run-before-merge). Put the full reviewed commit and exactly one unindented declaration in this Evidence section, outside comments, fences and collapsed sections. Use the real values and mirror the three check summaries in the Decision card at the end of this section. Keep the declaration visible here alone. The pending example is:
 
 ```text title="Pending evidence"
 Reviewed commit: 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e
@@ -60,9 +60,17 @@ Carried receipts:
 
 </details>
 
+<details>
+
+<summary>Decision card</summary>
+
+<!-- Blocks 1 to 5 of the card, word for word as chat shows them, as the resume skill says under "7. Push authorisation". For a declared check, name the pending check in plain language and mirror the three check summaries. It never copies or quotes the review line, a Reviewed commit or Run-before-merge line, the closing line or the carried-receipt lines, because what reads those takes a second copy for an error. -->
+
+</details>
+
 ## Review
 
-<!-- Insert or refresh one visible Review line from full rendering, or retain the validated line with evidence-only rendering. The line comes first, in the format below, for example `Review: tier=sign-off rounds=7 raised=16 fixed=13 dismissed=2 deferred=1`. Where the repository has turned the external review add-on on, the add-on's three fields follow `deferred`, as below. Any declaration the resume skill requires of how a review ran, such as a pass on the writer's own family or an external review recorded as unavailable, follows the line here, outside the collapsed section. A failed or missing pass counts as neither clean nor a completed round.
+<!-- Insert or refresh one visible Review line from full rendering, or retain the validated line with evidence-only rendering. The line comes first, in the format below, for example `Review: tier=sign-off rounds=7 raised=16 fixed=13 dismissed=2 deferred=1`. Where the repository has turned the external review add-on on, the add-on's three fields follow `deferred`, as below. Any declaration the resume skill requires of how a review ran, such as a pass on the writer's own family or an external review recorded as unavailable, follows the line here, outside the collapsed section. A failed or missing pass counts as neither clean nor a completed round. Keep Review the body's last section and its heading the only line reading `## Review`, with no line above it holding `]:`, as a link or footnote definition does, since an owner's approval of a deferred finding covers the body from that line to its end.
 
 ```text title="Review line, base form"
 Review: tier=sign-off rounds=7 raised=16 fixed=13 dismissed=2 deferred=1
@@ -141,13 +149,5 @@ Review: tier= rounds= raised= fixed= dismissed= deferred=
 <summary>Review findings</summary>
 
 <!-- Insert or refresh validated structured seat and usage output from full rendering here. Keep the authored verdicts and each finding with its disposition, plan-review and remaining usage proof, and each repair settlement with its source or passing test and covered head. Dispositions are fixed, dismissed with reason, deferred as the review line's `deferred` field defines it above, or, for an upstream finding, the link of its card in the canonical repository. Then come the usage and plan-review lines the cross-review skill specifies. Where the external review add-on is on, its threads are resolved on the pull request itself. -->
-
-</details>
-
-<details>
-
-<summary>Decision card</summary>
-
-<!-- Blocks 1 to 5 of the card, word for word as chat shows them, as the resume skill says under "7. Push authorisation". For a declared check, name the pending check in plain language and mirror the three check summaries. It never copies or quotes the review line, a Reviewed commit or Run-before-merge line, the closing line or the carried-receipt lines, because what reads those takes a second copy for an error. -->
 
 </details>

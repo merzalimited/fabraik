@@ -1981,7 +1981,7 @@ test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as 
 });
 
 // What the entry prints for any argument shape it refuses.
-const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off>]';
+const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off> | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
 
 test('ANTI-REGRESSION: Undo refuses a record the panel did not write and any other request shape, before any read', async () => {
   const hex = (digit) => digit.repeat(64);
@@ -2413,6 +2413,127 @@ test('the show-first command refuses any other argument shape with exit 2 before
     return { args, code, errors, logged };
   });
   assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, errors: [READER_USAGE], logged: [] })));
+});
+
+// The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the open pull request read
+// of `job/<card>` in the configured repository and the commit status read of the pull request's head from the
+// DEFERRAL_REPLIES JSON, answers a status write to that repository, refuses any other call, a login read included, and
+// records each call in DEFERRAL_CALLS as a read or a write.
+const DEFERRAL_GH = String.raw`
+const { appendFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const { slug, card, head, pulls, status } = JSON.parse(process.env.DEFERRAL_REPLIES);
+const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+let reply;
+if (args[0] === 'pr' && args[1] === 'list' && after('--repo') === slug && after('--head') === 'job/' + card && after('--state') === 'open') reply = JSON.stringify(pulls);
+else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
+const kind = reply === undefined ? 'write' : 'read';
+if (args[0] === 'api' && args.some((arg) => arg.startsWith('repos/' + slug + '/statuses/'))) reply = '{}';
+appendFileSync(process.env.DEFERRAL_CALLS, JSON.stringify({ kind, args }) + '\n');
+if (reply === undefined) {
+  process.stderr.write('fake gh: unexpected call ' + args.join(' '));
+  process.exitCode = 1;
+} else process.stdout.write(reply);
+`;
+
+// new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
+// `approve-deferral` writes on the pull request head he was shown, its description naming the deferred count and the
+// review fingerprint: the SHA-256 of the published body from its one `## Review` line through its end, computed here
+// over the literal suffix the fixture ends with. A stale head, a fingerprint that differs, a write-up deferring nothing
+// and one with a second `## Review` line each exit 1 writing nothing; a repeat whose approval is already the latest
+// writes nothing; a malformed argument exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer that
+// the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
+// repository's open-branch read, `gh pr list --repo <repository> --head job/<card> --state open`.
+test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the exact head and review he was shown", async (t) => {
+  const fake = installFakeGh('owner-queue-deferral-', DEFERRAL_GH);
+  t.after(() => fake.cleanup());
+  const HEAD = 'd'.repeat(40);
+  const STALE = 'e'.repeat(40);
+  const reviewSection = (review) => ['', review, '', '<details>', '<summary>Review findings</summary>', '',
+    '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
+  const deferredSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1');
+  const settledSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0');
+  // The fingerprint of a body that ends with `## Review` and then `section`, as `bodyWith` writes it.
+  const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section}`).digest('hex');
+  const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Review\n${section}`;
+  // A second `## Review` line inside a fence after the findings, so the body's readers see one Review section.
+  const fencedSecondSection = `${deferredSection}\n\`\`\`text\n## Review\n\`\`\`\n`;
+  const description = `Owner approved 1 deferred finding at review ${fingerprintOf(deferredSection)}`;
+  const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
+  const approvalStatus = { context: 'fabraik/owner-deferral', state: 'success', description, target_url: null };
+  const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
+  // A status write as its endpoint and the fields it sends, whatever flags order it.
+  const statusWrite = (args) => ({
+    endpoint: args.find((arg) => arg.startsWith('repos/')),
+    fields: Object.fromEntries(args.flatMap((arg, at) => (FIELD_FLAGS.includes(args[at - 1]) ? [arg.split(/=(.*)/s, 2)] : []))),
+  });
+  const run = async (args, { body = bodyWith(deferredSection), statuses = [otherStatus] } = {}) => {
+    const calls = fake.newCallsFile();
+    const pull = {
+      number: 913, url: `https://github.com/${BOARD_SLUG}/pull/913`, state: 'OPEN', isDraft: true, isCrossRepository: false,
+      headRefName: 'job/7', headRefOid: HEAD, baseRefName: 'main', body,
+    };
+    const replies = { slug: BOARD_SLUG, card: 7, head: HEAD, pulls: [pull], status: { sha: HEAD, total_count: statuses.length, statuses } };
+    const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, DEFERRAL_REPLIES: JSON.stringify(replies), DEFERRAL_CALLS: calls };
+    const saved = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, set);
+    const logged = [];
+    const errors = [];
+    try {
+      const code = await readerMain(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) });
+      const recorded = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+      return { code, logged, errors, calls: recorded.length, writes: recorded.filter(({ kind }) => kind === 'write').map(({ args: written }) => statusWrite(written)) };
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  };
+  const approve = (head, review) => ['approve-deferral', '--card=7', `--head=${head}`, `--review=${review}`];
+
+  // Each row: its label, the command, the pull request body and head statuses, and the exit code, the writes and, on
+  // exit 0, what it says. A refusal is one `owner-queue: ` line on stderr, matching the row's `stderr` where it has one.
+  const rows = [
+    { row: 'the exact head and review', args: approve(HEAD, fingerprintOf(deferredSection)), code: 0,
+      writes: [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral', description } }],
+      said: `owner-queue: card 7: deferral approved at ${HEAD}` },
+    { row: 'a stale head', args: approve(STALE, fingerprintOf(deferredSection)), code: 1 },
+    { row: 'a review fingerprint that differs', args: approve(HEAD, 'f'.repeat(64)), code: 1 },
+    { row: 'a write-up deferring nothing', args: approve(HEAD, fingerprintOf(settledSection)), fixture: { body: bodyWith(settledSection) }, code: 1 },
+    { row: 'a repeat whose approval is already the latest', args: approve(HEAD, fingerprintOf(deferredSection)),
+      fixture: { statuses: [otherStatus, approvalStatus] }, code: 0, said: 'already approved' },
+    { row: 'a second `## Review` line inside a fence after the findings', args: approve(HEAD, fingerprintOf(fencedSecondSection)),
+      fixture: { body: bodyWith(fencedSecondSection) }, code: 1, stderr: /needs exactly one ## Review line/ },
+  ];
+  const observed = [];
+  for (const { row, args, fixture, code: expectedCode, stderr } of rows) {
+    const { code, logged, errors, writes } = await run(args, fixture);
+    const last = logged.at(-1) ?? '';
+    observed.push({
+      row, code, writes,
+      said: code === 0 ? (/already approved/.test(last) ? 'already approved' : last) : undefined,
+      refused: expectedCode === 1 ? errors.length === 1 && errors[0].startsWith('owner-queue: ') && (stderr?.test(errors[0]) ?? true) : errors,
+    });
+  }
+  assert.deepEqual(observed, rows.map(({ row, code, writes = [], said }) => ({ row, code, writes, said, refused: code === 1 ? true : [] })));
+
+  // A malformed argument exits 2 with the usage line before any read.
+  const shapes = [
+    approve(HEAD.slice(1), fingerprintOf(deferredSection)),
+    approve(HEAD.toUpperCase(), fingerprintOf(deferredSection)),
+    approve(HEAD, fingerprintOf(deferredSection).slice(1)),
+    approve(HEAD, fingerprintOf(deferredSection).toUpperCase()),
+    ['approve-deferral', '--card=7', `--head=${HEAD}`],
+    ['approve-deferral', '--card=0', `--head=${HEAD}`, `--review=${fingerprintOf(deferredSection)}`],
+    [...approve(HEAD, fingerprintOf(deferredSection)), 'extra'],
+  ];
+  const entered = [];
+  for (const args of shapes) {
+    const { code, logged, errors, calls } = await run(args);
+    entered.push({ args, code, logged, usage: errors.length === 1 && errors[0].startsWith('usage: node scripts/owner-queue.mjs'), calls });
+  }
+  assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, logged: [], usage: true, calls: 0 })));
 });
 
 // The wire pair runs the panel's real commands,`queue.mjs refresh` and then `queue.mjs act`, on a Herdr home whose

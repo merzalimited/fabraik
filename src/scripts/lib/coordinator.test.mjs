@@ -6060,7 +6060,8 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
   const command = (fixture, { overlap = false, unbound = '', repositoryId = repo.id, pullChanges = {},
     marked = false, markerRepositoryId = repo.id, markerCard = fixture.card,
     paginatedLabels = false, partialCard = false, busyCard = false, originUnavailable = false, reports = checks,
-    savedHead = fixture.head, publishedHead = fixture.head, method = 'SQUASH', noRequiredChecks = false,
+    savedHead = fixture.head, publishedHead = fixture.head, method = 'SQUASH', noRequiredChecks = false, review = '',
+    statuses = /** @type {Record<string, string> | undefined} */ (undefined),
     workflowLabel = '', missingWorkflowRoot = false,
     existingJob = /** @type {ReturnType<ReturnType<typeof deliveryWorld>['job']> | undefined} */ (undefined),
     mode = '--queue-submit', entryId = '', admissionReceipt = '', enqueueReply = '', dequeueReply = '',
@@ -6080,11 +6081,12 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     if (missingWorkflowRoot) delete env?.FABRAIK_WORKFLOW_ROOT;
     const folder = join(job.worktree, '.claude', 'worklog', `job_${card}-review-${head}`);
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, 'body.md'), reviewBody(savedHead));
+    // `review` is a Review section both the saved write-up and the published body end with.
+    writeFileSync(join(folder, 'body.md'), reviewBody(savedHead) + review);
     const pull = {
       ...OPEN_PR, id, number, url: `https://github.com/example/one/pull/${number}`, headRefName: `job/${card}`, headRefOid: head,
       headRepository: { id: repo.id }, repository: { id: repo.id }, isInMergeQueue: false, isMergeQueueEnabled: true, mergeQueueEntry: null,
-      body: reviewBody(publishedHead), ...pullChanges,
+      body: reviewBody(publishedHead) + review, ...pullChanges,
     };
     const seen = new Set();
     const queueCalls = [];
@@ -6176,6 +6178,13 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
             ...(!noRequiredChecks ? [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'sweep-scope' }] } }] : []),
           ];
           return JSON.stringify(args.includes('--slurp') ? [rules] : rules);
+        }
+        // Given `statuses`, the commit status of a sha answers its reply there, or no status for a sha it holds none for.
+        const status = /\/commits\/([0-9a-f]{40})\/status\?per_page=100$/u.exec(route);
+        if (status && route === `repos/${DELIVERY_REPO}${status[0]}`) {
+          assert.ok(statuses, `unexpected commit status read: ${args.join(' ')}`);
+          seen.add('deferral approval');
+          return statuses[status[1]] ?? JSON.stringify({ sha: status[1], total_count: 0, statuses: [] });
         }
         assert.ok(route.endsWith('/branches/main'), args.join(' '));
         seen.add('protection');
@@ -6350,6 +6359,38 @@ test('ANTI-REGRESSION: bound Herdr jobs submit two checked queue entries without
       assert.equal(invocationHistory().some(({ phase }) => phase === 'stopped'), false);
     }
   }
+  assertNoReservation();
+});
+
+// new behaviour: a bound Herdr job whose write-up defers one finding to the owner submits its queue entry only where the
+// owner's approval at its head, the commit status `fabraik/owner-deferral`, names that count and the review fingerprint:
+// the SHA-256 of the write-up from its one `## Review` line through its end, computed here over the literal suffix
+// both the saved write-up and the published body end with. An entry without it is refused before any enqueue. The
+// expected outcomes come from card #213's acceptance criteria 1 and 2.
+test("213 a bound Herdr job's queue submit enqueues an owner-approved deferral and refuses an unapproved one", async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const HOLD = "merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD";
+  const [approvedPull, unapprovedPull] = QUEUE_PULLS;
+  const { command, mutationAttempts, assertNoReservation, unexpectedCalls } = queueDeliveryWorld(t);
+  const section = ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>',
+    '<summary>Review findings</summary>', '', '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
+  const suffix = `## Review\n${section}`;
+  const review = `\n\n${suffix}`;
+  const approval = (sha) => JSON.stringify({ sha, total_count: 1, statuses: [{ context: 'fabraik/owner-deferral', state: 'success', target_url: null,
+    description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(suffix).digest('hex')}` }] });
+
+  const approved = command(approvedPull, { review, statuses: { [approvedPull.head]: approval(approvedPull.head) } });
+  assert.equal(await approved.result, 0, approved.job.output.join('\n'));
+  assert.match(approved.job.output.join('\n'), /\benqueued\b/i);
+  assert.equal(mutationAttempts.length, 1, 'the approved entry is enqueued');
+
+  const unapproved = command(unapprovedPull, { review, statuses: {} });
+  assert.equal(await unapproved.result, 1, unapproved.job.output.join('\n'));
+  assert.ok(unapproved.job.output.join('\n').includes(HOLD), unapproved.job.output.join('\n'));
+  assert.equal(mutationAttempts.length, 1, 'the unapproved entry makes no enqueue mutation');
+  assert.deepEqual(unapproved.queueCalls.filter(({ operation }) => operation === 'enqueue'), []);
+  assert.deepEqual(unexpectedCalls, []);
+  assert.ok(mutationAttempts[0].seen.includes('deferral approval'), 'the approval is read before enqueue');
   assertNoReservation();
 });
 
