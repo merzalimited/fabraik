@@ -7133,6 +7133,32 @@ const PAPER_SCENE = presetScene('paper', '30');
 // Each role's own name, which the stub's `theme()` gives by default, as a preset's colours.
 const ROLE_NAMES = Object.fromEntries(HERDR_ROLES.map((role) => [role, role]));
 
+// new behaviour: the mockup lights a merge awaiting your yes in `done` and a question in `ansi5`, each on its role's faint fill
+// with its ref in `muted`, and draws a merged tile with a 3 wide `done` rule. Run on the graphite scene: faint is `1f` there.
+test('a Floor tile lights merge in done and a question in ansi5 on a faint fill, and a merged tile carries a 3 wide done rule', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await loadPanel(OK, FLOOR);
+  Object.assign(host, GRAPHITE_SCENE);
+  host.setCache({ ...panelCache([]), boards: [floorBoard('a', {
+    cards: [floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' }), floorCard(3, 'Asks', 'In progress', { waitsOn: 'question' })],
+    merged: [{ sha: 'm1', at: localTime(12, 9, 5), subject: 'Merged one (#10)' }],
+  })] });
+  await host.panel.load();
+  const tree = host.render();
+  const mockup = MOCKUP.graphite;
+  for (const [card, role] of [[5, 'done'], [3, 'ansi5']]) {
+    const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
+    assert.ok(tile, `the Floor draws the tile of card ${card}`);
+    assert.deepEqual([lastCall(tile, 'border_color'), lastCall(tile, 'bg')], [mockup[role], `${mockup[role]}1f`], `card ${card}: the tile is outlined in ${role} on its faint fill`);
+    assert.equal(colourOf(tile, `#${card}`), mockup.muted, `card ${card}: the ref reads in muted`);
+  }
+  const merged = floorTiles(tree).find((found) => found.elementId?.startsWith(`${FLOOR_ID}/repos/a@`));
+  assert.ok(merged, 'the Floor draws the merged tile');
+  const rule = [...walk(merged)].map(([node]) => node).find((node) => called(node, 'w').some(([width]) => width === 3));
+  assert.ok(rule, 'the merged tile has a 3 wide rule');
+  assert.equal(lastCall(rule, 'bg'), mockup.done, 'the merged tile rule is done');
+});
+
 // Every colour a tree draws, its focus and hover styles included.
 const coloursDrawn = (tree) => [...walk(tree)].map(([node]) => node).flatMap((node) => [node,
   ...['focus', 'hover'].flatMap((name) => called(node, name).filter(([declare]) => typeof declare === 'function').map(([declare]) => {
