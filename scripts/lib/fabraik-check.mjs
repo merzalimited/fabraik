@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MANIFEST_PATH, gitEnvironment, parseManifest, regionText, renderSeat, settingsWithSeats, verifyManifest } from './factory-sync.mjs';
 import { listReleases, loadRelease, quote, requireReleaseRepository, validateReceipt, validReleaseTag } from './fabraik-release.mjs';
-import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, lockProblem, parseLock, verifyCache } from './home-release.mjs';
+import { LOCK_PATH, cacheParentProblem, cacheRoot, committedLockState, gitRunFailure, lockProblem, parseLock, verifyCache } from './home-release.mjs';
 import { STARTER_MARKER, starterPages } from './init-documents.mjs';
 import { sameDirectory, sameEntries } from './init.mjs';
 import { MANUAL_LIMIT } from './repository-shape.mjs';
@@ -84,6 +84,10 @@ async function checkHome({ root, exec, log, env, platform, home, gitEnv }) {
     log(`cache: absent at ${folder}; run fabraik init --home ${lock.tag} to rebuild it`);
     return 1;
   }
+  if (findings.length === 1 && findings[0].path === '.' && findings[0].cause === 'a link, not a folder') {
+    log(`cache: ${folder} is a link; remove the link itself, removing nothing through it, then run fabraik init --home ${lock.tag}`);
+    return 1;
+  }
   for (const { path, cause } of findings) log(`cache: ${quote(path)} ${cause}; ${remedy}`);
   if (findings.length > 0) return 1;
   log(`cache: healthy; ${folder} verified, ${release.manifest.entries.length} files read-only`);
@@ -97,8 +101,9 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
   let gitEnv;
   // A Git that cannot be spawned or is ended by a signal is its own cause, whichever Git call meets it first.
   const probe = spawnSync('git', ['--version']);
-  if (probe.error !== undefined || probe.status === null) {
-    log(`check unavailable: Git could not be run (${/** @type {NodeJS.ErrnoException | undefined} */ (probe.error)?.code ?? probe.signal}); install Git, then check again`);
+  const cannotRun = gitRunFailure(probe);
+  if (cannotRun !== null) {
+    log(`check unavailable: Git could not be run (${cannotRun}); install Git, then check again`);
     return 4;
   }
   try {

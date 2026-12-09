@@ -11,10 +11,11 @@
 //   verifyCache({ release, folder, platform }): every way `folder` differs from the release, as { path, cause }[];
 //     what it cannot read is a finding, never a throw.
 //   localReadEnv(env): `env` for a Git read of a Home: no replacement view, no lazy fetch, and every pathspec literal.
+//   gitRunFailure(run): the cause of a Git run that could not be spawned or was ended by a signal, or null.
 //   requireNoFetch(env): throws where Git cannot be run, or is older than 2.45 and so cannot refuse a lazy fetch.
 //   unbornHead(git): whether HEAD is a symbolic ref to a branch Git's own existence check finds absent, read through
-//     `git`, a runner for one Git command in the Home; needs Git 2.43 or later, which the floor guarantees; a read Git
-//     cannot make answers false.
+//     `git`, a runner for one Git command in the Home; a symbolic ref outside refs/heads/ is no branch; needs Git 2.43
+//     or later, which the floor guarantees; a read Git cannot make answers false.
 //   committedLockState(root, env, lock): 'untracked' where HEAD is unborn or commits no lock, 'irregular' where it
 //     commits the lock as other than a regular file, else 'differs' or 'same' as its record compares with `lock`; reads
 //     only local objects, with no replacement view, and throws where HEAD names no commit or Git cannot read them.
@@ -85,15 +86,22 @@ export function localReadEnv(env) {
   return { ...Object.fromEntries(kept), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
 }
 
+// The error code, or the signal, of a Git run that could not be spawned or was ended by a signal; null for any run
+// that ended with an exit status.
+/** @param {{ error?: Error, status: number | null, signal: string | null }} run */
+export function gitRunFailure(run) {
+  if (run.error === undefined && run.status !== null) return null;
+  return String(/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? run.signal);
+}
+
 // A Git older than 2.45 rejects --no-lazy-fetch and ignores GIT_NO_LAZY_FETCH, so it cannot refuse a lazy fetch, and a
 // read of a missing object could fetch it. Such a Git is refused before any read of a Home.
 /** @param {Record<string, string | undefined>} env */
 export function requireNoFetch(env) {
   const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { env });
   if (probe.status === 0) return;
-  if (probe.error !== undefined || probe.status === null) {
-    throw new Error(`Git could not be run (${/** @type {NodeJS.ErrnoException | undefined} */ (probe.error)?.code ?? probe.signal})`);
-  }
+  const cause = gitRunFailure(probe);
+  if (cause !== null) throw new Error(`Git could not be run (${cause})`);
   throw new Error('Git 2.45 or later is needed to read a Home without fetching');
 }
 
@@ -114,7 +122,7 @@ export function unbornHead(git) {
   const target = git(['symbolic-ref', '-q', 'HEAD']);
   if (target.status !== 0) return false;
   const ref = named(target);
-  if (ref === null) return false;
+  if (ref === null || !ref.startsWith('refs/heads/')) return false;
   const listed = git(['for-each-ref', '--format=%(refname)', ref]);
   if (listed.status !== 0 || listed.stdout.length > 0) return false;
   return git(['show-ref', '--exists', ref]).status === 2;
@@ -187,6 +195,7 @@ export function verifyCache({ release, folder, platform }) {
   } catch (error) {
     return [{ path: '.', cause: readCause(error) }];
   }
+  if (top?.isSymbolicLink()) return [{ path: '.', cause: 'a link, not a folder' }];
   if (top === undefined || !top.isDirectory()) return [{ path: '.', cause: top === undefined ? 'missing' : 'not a folder' }];
   const posix = platform !== 'win32';
   const entries = new Map(release.manifest.entries.map((entry) => [entry.path, entry]));
@@ -211,14 +220,19 @@ export function verifyCache({ release, folder, platform }) {
     if (posix && stat.mode & 0o222) findings.push({ path, cause: 'folder writable' });
     let names;
     try {
-      names = readdirSync(full).sort();
+      names = readdirSync(full, { encoding: 'buffer' }).map((bytes) => ({ bytes, name: bytes.toString() })).sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)));
     } catch (error) {
       findings.push({ path, cause: readCause(error) });
       unread.push(path);
       return;
     }
-    for (const name of names) {
+    for (const { bytes, name } of names) {
       const child = path === '.' ? name : `${path}/${name}`;
+      // Bytes that do not survive a UTF-8 round trip cannot be matched to a release path, so the entry is not judged.
+      if (!Buffer.from(name).equals(bytes)) {
+        findings.push({ path: child, cause: 'name is not UTF-8' });
+        continue;
+      }
       const childFull = join(full, name);
       const isFolder = folders.has(child);
       if (!isFolder && !entries.has(child)) {
@@ -318,6 +332,9 @@ export function buildCache({ release, root, platform }) {
     if (!TAKEN.includes(/** @type {NodeJS.ErrnoException} */ (error).code ?? '')) throw error;
   }
   const problems = verifyCache({ release, folder, platform });
+  if (problems[0]?.cause === 'a link, not a folder') {
+    throw new Error(`the cache folder ${folder} is a link; remove the link itself, removing nothing through it, and run again`);
+  }
   if (problems.length > 0) {
     throw new Error(`the cache folder ${folder} is already taken and does not verify (${describe(problems[0])}); make it writable, remove it, and run again`);
   }
