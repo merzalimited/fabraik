@@ -21,7 +21,7 @@ node scripts/review-bench.mjs score --corpus {{CORPUS_DIR}} --configuration {{CO
 
 - `check` seals every case without running it and reports each refusal. It exits 0 when none refuses.
 - `run` seals one case, drives the configuration's runner in it and collects the outputs into `results/`.
-- `score` prints the public summary and exits 0. It exits 3 and writes a blind sheet while any finding lacks a verdict.
+- `score` prints the score summary and exits 0. The summary names cases, defects and run causes, so it stays in the operator's corpus. The record's results are written from it by hand, with no identifier. It exits 3 and writes a blind sheet while any finding lacks a verdict.
 
 ## What the benchmark measures
 
@@ -69,9 +69,11 @@ The sealed trees drop the Claude Code project settings file and its local compan
 
 The runner gets `--writer claude`. `run` copies the attempt folder into the reserved folder, with the runner's standard output as `runner.log`. For a Claude seat it also copies the session transcript found by its session id. It then writes `run.json`, which records the schema, writer, configuration id, commit, patch path and its SHA-256, case, pass, integration root, start, exit and elapsed time, and the runner's exit status. It then removes its temporary folders. Parallel invocations are supported: each makes its own temporary folders and writes only its own result folder. A candidate patch applies only inside a temporary copy, so the invoking checkout never changes.
 
+If a seat stalls, stop it by hand. Then remove its result folder before the pass runs again, because the reserved folder refuses a second run.
+
 ### Leak detection
 
-The sealed inputs hold no marker, so any occurrence in a seat's events, result or transcript of a leak marker, the corpus path, the source path or the source repository name marks the run `contaminated: <marker kind>`. A seat's recorded output that names the integration root's `scripts/` marks it `contaminated: integration checkout read`. A missing or unreadable transcript marks it `leak-check unavailable: <cause>`. These kinds are excluded from the aggregates and named.
+The sealed inputs hold no marker, so any occurrence in a seat's events, result or transcript of a leak marker, the corpus path or the source path marks the run `contaminated: <marker kind>`. The operator supplies the source repository's name as a leak marker when they want it scanned. A seat's recorded output that names the integration root's `scripts/` marks it `contaminated: integration checkout read`. A missing or unreadable transcript marks it `leak-check unavailable: <cause>`. These kinds are excluded from the aggregates and named.
 
 A known limit: Codex child-thread transcripts outside the events file are not scanned, and a read of the integration root's scripts by a relative path after a `cd` is not seen. The configuration source is the public workflow repository, which holds no answer, so its path is not a marker.
 
@@ -89,7 +91,7 @@ Each verdict carries a one-line reason. Identical findings reuse their verdict, 
 
 ### Metrics
 
-Metrics are computed per configuration, with the tuning and holdout splits apart. A third aggregate, `clean`, covers every case of both splits that is not mixed, computed from the case source's base-to-head diff against the manifest's configuration paths. Configurations are compared on `clean`, and the target below is still decided on the two splits. The public summary prints `clean` and the count of mixed cases, and no case detail.
+Metrics are computed per configuration, with the tuning and holdout splits apart. A third aggregate, `clean`, covers every case of both splits that is not mixed, computed from the case source's base-to-head diff against the manifest's configuration paths. Configurations are compared on `clean`, and the target below is still decided on the two splits. The score summary prints `clean` and the count of mixed cases.
 
 | Metric | Definition |
 |---|---|
@@ -106,7 +108,7 @@ A seat is valid when its `outcome.json` records `valid: true`. Any other seat is
 
 Tokens and wall time are the cost metrics. They are reported and compared between configurations. They carry no threshold.
 
-Run metrics describe how the included runs ran, and carry no threshold. `writers` and `directions` read each run's `run.json`; a direction is the writer with each seat's runtime, and the primary's transport when it records one. `invalidAttempts` counts every invalid seat with its case, pass and cause. `unresolvedCases` names each case with no included run or with a run holding an invalid seat. `elapsedMs` sums the runs' wall time. A run without a readable `run.json` makes the writer, direction and elapsed metrics unavailable, naming it. The public summary prints these after the splits.
+Run metrics describe how the included runs ran, and carry no threshold. `writers` and `directions` read each run's `run.json`; a direction is the writer with each seat's runtime, and the primary's transport when it records one. `invalidAttempts` counts every invalid seat with its case, pass and cause. `unresolvedCases` names each case with no included run or with a run holding an invalid seat. `elapsedMs` sums the runs' wall time. A run without a readable `run.json` makes the writer, direction and elapsed metrics unavailable, naming it. The score summary prints these after the splits.
 
 ## Pre-declared target
 
@@ -139,6 +141,7 @@ Every configuration is labelled by its id, its commit and, for a candidate, its 
 - The run trusts one project hook, the configuration's handoff hook, so hook-dependent behaviour beyond it is outside the measurement.
 - Historical plans were never committed, so every run uses one neutral plan stub.
 - A seat that reports no usage makes its tokens, and the pair's tokens, unavailable instead of lower.
+- One card snapshot carries one comment, posted 7 minutes after its head, with no defect content.
 - The benchmark does not run in `npm run test:scripts` or in continuous integration, which hold only the benchmark's own tests.
 
 ## Results
@@ -182,7 +185,7 @@ Each column covers that configuration's resolved cases.
 | False positives per control review | 2.5 | 3 | 3 |
 | Unique catches in tuning, primary / supplemental | 20 / 19 | 15 / 14 | 12 / 12 |
 | New real findings, tuning + holdout | 38 + 20 | 29 + 23 | 28 + 25 |
-| Median pair wall time in tuning, ms | 571116 | 564929 | 548833 |
+| Median pair wall time in tuning, ms | 571116 | 564928 | 548833 |
 | Tokens in tuning, primary / supplemental | 20246083 / 4125962 | 19383791 / 3744434 | 16813974 / 3277251 |
 | Tokens in holdout, primary / supplemental | 11589871 / 1704791 | 12220881 / 1708450 | 11772506 / 1684366 |
 
@@ -229,6 +232,8 @@ The read-only Antigravity seat read the reviewer files and the 7 tuning defects 
 1. Trace failure, stop and recovery transitions end to end. It targets 4 of 7 misses. This is the `candidate-h1` patch.
 2. Judge only the supplied inputs, and refocus Evidence on whether committed tests discriminate. It targets the input-artifact false-positive class, about half of all false positives, and should cut tokens.
 3. Extend the "is it TRUE?" check to changed comments and link targets. It targets 2 of 7 misses.
+
+Against the 7 tuning misses in the class table, hypothesis 1 covers 3 (the dropped stop or failure value and the two procedural-manual misses). Hypothesis 3 covers 2 (the comment or link misses), so the ranking holds on the valid pass.
 
 The next step is to measure hypothesis 2 as the next candidate, because false positives are the target's largest gap.
 
