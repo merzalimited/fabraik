@@ -1709,7 +1709,7 @@ test('fabraik init under an older Git in a clone missing the tree HEAD names fet
   const lines = readFileSync(trace, 'utf8').split('\n');
   // The install step's workflow read below is a pre-existing lazy fetch outside this test, filed as a follow-up.
   const read = lines.findIndex((line) => line.includes('rev-parse --verify --quiet HEAD:.github/workflows/tests.yml'));
-  assert.notEqual(read, -1, `init never reached its workflow read\n${report(result)}`);
   const fetch = fetchAt(lines);
-  assert.ok(fetch === -1 || fetch > read, `init fetched before its workflow read\n${lines.slice(0, read + 1).join('\n')}`);
+  assert.ok(fetch === -1 || (read !== -1 && fetch > read), `init fetched before its workflow read\n${lines.slice(0, fetch + 1).join('\n')}`);
+  assert.notEqual(read, -1, `init never reached its workflow read\n${report(result)}`);
 });
