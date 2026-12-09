@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "ea1c4af1b89684520235924e26ee09e624336b36c0330aa190fc8f337535fdd9"
+      "sha256": "be8700c3ff653689136bf7c0f27fdf6392eeb2f1af6fe7675360020cf33275d0"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "788ef2ec8e7f88df725e86137144560f0556ee82f3aeae232ae6f2dc2e969954"
+      "sha256": "9c15caad9c675b17410f621a99994fb8a25197c697577db86a9c87037ddf3133"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "4c6d70356d764865c686e921145afdd5cdff162557b3bf5c8cc544e5a0cfd058"
+      "sha256": "35a6738b0d4c8201bba4a85728a51b1de44101647c8bfcc347e0c060d6ec6d18"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

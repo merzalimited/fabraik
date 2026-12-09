@@ -906,7 +906,8 @@ function observedDirectory(path) {
     birthtimeNs: entry.birthtimeNs > 0n ? String(entry.birthtimeNs) : null };
 }
 
-function witnessHookFixture(t, runtime, { automatedStartup = false } = {}) {
+/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string }} [options] */
+function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main');
   const root = realpathSync.native(join(dir, 'repo'));
   // Install the hook's optional dependency graph, including the witness module once it ships.
@@ -972,7 +973,9 @@ function witnessHookFixture(t, runtime, { automatedStartup = false } = {}) {
   const codex = runtime === 'codex';
   const sessionId = '123e4567-e89b-42d3-a456-426614174000';
   const foreignId = '123e4567-e89b-42d3-a456-426614174001';
-  const runMarks = { PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7', FABRAIK_COORDINATED_JOB: '1' };
+  // A job bound to `boundRepository` carries its id after its card, in its launch environment and its retained argv alike.
+  const runMarks = { PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7',
+    ...(boundRepository === undefined ? {} : { PRE_APPROVED_RUN_REPO: boundRepository }), FABRAIK_COORDINATED_JOB: '1' };
   const pin = join(workflowStore(root), commit);
   if (!codex) {
     const log = t.mock.method(console, 'log', () => {});
@@ -1165,6 +1168,12 @@ test('ANTI-REGRESSION: guarded Bash witnesses the exact Herdr checkout generatio
         assert.equal(namedWitnesses().length, 1, `${kind} state must not produce a replacement witness`);
         if (linked) rmSync(old);
       }
+      if (runtime !== 'claude') return;
+      // A Claude job the coordinator bound to its project's repository is witnessed the same way.
+      const bound = witnessHookFixture(child, runtime, { boundRepository: 'R_fixture' });
+      const { stderr } = bound.hook();
+      assertPrivateWitness(bound.witness, `${JSON.stringify(bound.record)}\n`,
+        `claude accepted git rev-parse HEAD in a job bound to its repository but did not record the authenticated checkout witness: ${stderr}`);
     });
   }
 });

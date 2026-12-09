@@ -42,7 +42,7 @@ import { STORE, repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflo
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { SCRIPTS, COMMAND, OFF_LINUX, OID, settingsText, gitFor, ROOT, space, withCoordinator, cardDetail, RESET_SECONDS, SESSION, RUN_AT,
   committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit, LANE_CONTRACT, writable, pinnedRoot, pinMark,
-  WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
+  WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, BOUND_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
   DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS, READY, OPEN_PR, deliveryWorld, nodeProcessFixture,
   WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
@@ -174,10 +174,11 @@ const CLAIM_HERE = 'Claim: here, Claude Code, 2026-11-18T09:00Z';
 // (`drafts`) answers `drafts`, each `{ number, headRefName }`. Where `details` or `drafts` is a function, its read answers what
 // the function returns, or fails with what it throws. A direct read of one card's issue (`issue` in the log) answers that card's
 // state from `issues` by card number, only for the exact `--repo <board repository> --json state` form, and fails as GitHub does for a card it does not name.
+// With `repository`, `repo view --json id,nameWithOwner,defaultBranchRef -- <url>` answers its id and nameWithOwner on the default branch main.
 /** @typedef {Record<number, string[] | { newest: string[], older: number }> | ((args: string[]) => string)} DetailReplies */
 /** @typedef {{ number: number, headRefName: string }[] | ((args: string[]) => string)} DraftReplies */
-/** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string> }} options */
-function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, refuseOlder = false, details = {}, drafts = [], issues = {} }) {
+/** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, repository?: { id: string, nameWithOwner: string } }} options */
+function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, refuseOlder = false, details = {}, drafts = [], issues = {}, repository }) {
   const paged = onePageAtATime(boardReadExec({ board: pages }).exec);
   /** @type {{ gh: string[], calls: string[][] }} */
   const log = { gh: [], calls: [] };
@@ -188,6 +189,9 @@ function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, re
     if (args[1] === 'rate_limit') {
       log.gh.push('probe');
       return JSON.stringify({ resources: { graphql: { limit: 5000, remaining: refuseSecondPage || refuseDetails || refuseOlder ? 0 : 4999, reset: RESET_SECONDS } } });
+    }
+    if (repository && args.slice(0, 5).join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef --' && args.length === 6) {
+      return JSON.stringify({ ...repository, defaultBranchRef: { name: 'main' } });
     }
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--draft')) {
       log.gh.push('drafts');
@@ -308,8 +312,8 @@ test('a refused coordinator read prints its reset time and exits 6 without waiti
 // A test changes `terminals` and `details` between starts. `start` runs from coordinator terminal t0 unless its options say
 // otherwise, with the injected clock, session id, host name `here`, transcript lookup, model and effort a coordinator
 // wires; the repository holds the job branches `branches` and job worktrees `worktrees` (see gitFor), and the tracker answers
-// the card comments `details` and the draft pull requests `drafts` (see trackerFor). `unfinished` lists the unfinished jobs over
-// the same tools.
+// the card comments `details` and the draft pull requests `drafts` and the origin's repository `repository` (see trackerFor),
+// and the origin URL reads as `origin` (see gitFor). `unfinished` lists the unfinished jobs over the same tools.
 // The transcript lookup answers what `{id}.jsonl` is in a Claude project folder: 'file' a regular file, 'link' a symbolic
 // link, undefined none; by default there is none.
 const JOB_PROMPT = (card) => `Run the resume skill for card #${card} as a Herdr job.`;
@@ -319,9 +323,9 @@ const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card)} ${CO
 // `text` as a regular expression that matches it literally.
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
-function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], tabNew, onLaunch }) {
-  const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues });
+/** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], origin?: string, repository?: { id: string, nameWithOwner: string }, tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
+function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
+  const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
   const fixture = { terminals: /** @type {{ address: string, state?: string, labels?: Record<string, string>, [field: string]: unknown }[]} */ ([]),
     details: /** @type {Record<string, any>} */ ({ t0: { ...liveRecord({ foregroundPid: 100 }), address: 't0', cwd: root } }), // any because a typed record fails tsc where tests read `details.t7.labels` (TS18048 at 680, 1045 and 1051 if optional) and the liveRecord and listing builders set `labels` on none or `status` to null (TS2322 at 1640 and 1776 if required)
     coordinatorAddresses: ['t0'], app: /** @type {string[][]} */ ([]), helpPanes: new Set(),
@@ -409,7 +413,7 @@ function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refu
     }
     return fixture.launch;
   };
-  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, worktrees });
+  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, worktrees, origin });
   // The options a coordinator wires beyond the tracker tools are typed loosely so the fake hands startJob what the command does.
   fixture.herdrApp = herdrApp;
   fixture.hc = hc;
@@ -451,9 +455,16 @@ const jobRunArgs = (name, card, tab, root) => {
     'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high', 'claude', '--permission-mode', 'auto', '--session-id', SESSION, '--', JOB_PROMPT(card)];
 };
 // A clone of workflowRepository's repository in a folder named `name`, fabraik unless given, so its jobs carry ROOT's job
-// names; the clone's path.
-function fabraikRepository(t, name = 'fabraik') {
+// names; the clone's path. With `marker`, the repository first commits it as its capability marker.
+/** @param {import('node:test').TestContext} t @param {string} [name] @param {string | null} [marker] */
+function fabraikRepository(t, name = 'fabraik', marker = null) {
   const source = workflowRepository(t);
+  if (marker !== null) {
+    writeFileSync(join(source, WORKFLOW_CAPABILITIES), marker);
+    pinGit(source, 'add', WORKFLOW_CAPABILITIES);
+    pinGit(source, 'commit', '-m', 'Workflow capabilities');
+    pinGit(source, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
   pinGit(source, 'clone', '--quiet', source, name);
   return join(source, name);
 }
@@ -10744,8 +10755,10 @@ test('the launch-job command starts claude with the job marks in its environment
 
 // The home coordinator runs each enrolled project from the home: the owner of every enrolled project below, its board number
 // 7, and an enrolled clone whose origin reads as that owner's GitHub repository of the clone's name while fetches stay local.
-function enrolledRepository(t, name) {
-  const clone = fabraikRepository(t, name);
+// Its workflow version carries the capability marker `marker`, BOUND_CAPABILITIES unless given, or none where null.
+/** @param {import('node:test').TestContext} t @param {string} name @param {string | null} [marker] */
+function enrolledRepository(t, name, marker = BOUND_CAPABILITIES) {
+  const clone = fabraikRepository(t, name, marker);
   const origin = `https://github.com/${ENROLLED_OWNER}/${name}.git`;
   pinGit(clone, 'remote', 'set-url', 'origin', origin);
   pinGit(clone, 'config', `url.${dirname(clone)}.insteadOf`, origin);
@@ -10754,10 +10767,13 @@ function enrolledRepository(t, name) {
 // A home beside the clone `clone`: a repository of one empty commit named home.
 const homeBeside = (clone) => committedRoot(join(dirname(clone), 'home'));
 // A start of the clone `root` from `home`: the home space holds the Coordinator t0, running from the home, and an empty tab
-// job 5 tbhomejob5; `project` is the clone's own space and `others` the further spaces listed between them.
-/** @param {{ root: string, home: string, project: object, others?: object[], pages?: unknown, branches?: number[] }} options */
-function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(), branches = [] }) {
-  const job = jobFixture({ root, coordinatorFolder: home, pages, branches,
+// job 5 tbhomejob5; `project` is the clone's own space and `others` the further spaces listed between them. The clone's origin
+// reads as `origin`, its enrolled GitHub repository unless given, and GitHub names that origin's repository R_<folder> as
+// `nameWithOwner`, the enrolled owner's repository of the folder's name unless given.
+/** @param {{ root: string, home: string, project: object, others?: object[], pages?: unknown, branches?: number[], origin?: string, nameWithOwner?: string }} options */
+function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(), branches = [],
+  origin = `https://github.com/${ENROLLED_OWNER}/${basename(root)}.git`, nameWithOwner = `${ENROLLED_OWNER}/${basename(root)}` }) {
+  const job = jobFixture({ root, coordinatorFolder: home, pages, branches, origin, repository: { id: `R_${basename(root)}`, nameWithOwner },
     spaces: [space('sphome', 'home', [['tbhomejob5', 'job 5']], null, home), ...others, project] });
   job.details.t0.cwd = home;
   return job;
@@ -10780,9 +10796,10 @@ test("coordinator home: two enrolled projects each start card 5 under the home's
   Object.assign(next.terminals[0], { name: 'enrolled-job-5', cwd: enrolled });
   next.details.t20.name = 'enrolled-job-5';
   next.launch = { code: 0, stdout: JSON.stringify({ address: 't21' }), stderr: '' };
+  const bound = [];
   for (const { job, root, projectSpace, name } of [{ job: first, root: enrolled, projectSpace: 'spenrolled', name: 'enrolled-job-5' },
     { job: next, root: second, projectSpace: 'spsecond', name: 'second-job-5' }]) {
-    assert.equal(await job.start(5, { coordinatorRoot: home }), 0, `${name}: ${job.lines.join('\n')}`);
+    assert.equal(await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/${basename(root)}` }), 0, `${name}: ${job.lines.join('\n')}`);
     const runs = job.runs();
     assert.equal(runs.length, 1, name);
     const [run] = runs;
@@ -10794,6 +10811,73 @@ test("coordinator home: two enrolled projects each start card 5 under the home's
       assert.ok(labels.includes(label), `${name}: ${label} in ${labels.join(' ')}`);
     }
     assert.ok(!job.app.some((args) => args[1] === 'tab.new'), `${name}: the project's open tab job 5 is reused`);
+    // The job is bound to its own project's repository id, in its launch environment and on its record.
+    const id = `R_${basename(root)}`;
+    const launched = run.slice(run.indexOf('--json') + 2);
+    assert.deepEqual(launched.filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), [`PRE_APPROVED_RUN_REPO=${id}`], `${name}: ${launched.join(' ')}`);
+    assert.deepEqual(labels.filter((label) => label.startsWith('fabraik.repository=')), [`fabraik.repository=${id}`], `${name}: ${labels.join(' ')}`);
+    bound.push(id);
+  }
+  assert.notEqual(bound[0], bound[1], 'each project binds its own repository id');
+});
+
+// new behaviour
+test('coordinator home: an enrolled start refuses an origin that is not the enrolled github.com repository and a workflow version without project-bound publication', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  for (const { label, marker, origin, nameWithOwner, refusal } of [
+    { label: 'an origin on another host', origin: `https://gitlab.com/${repository}.git`,
+      refusal: () => 'Card 5 not started: Delivery stopped: the origin is not an explicit github.com repository.' },
+    { label: 'a GitHub repository of another name', nameWithOwner: `${ENROLLED_OWNER}/other`,
+      refusal: (root) => `Card 5 not started: the origin of ${root} is ${repository} on GitHub as ${ENROLLED_OWNER}/other, not the enrolled ${repository}.` },
+    { label: 'a workflow version without the marker', marker: null,
+      refusal: (root) => `Card 5 not started: its workflow version ${pinGit(root, 'rev-parse', 'refs/heads/main')} predates project-bound publication.` },
+  ]) {
+    const enrolled = enrolledRepository(t, 'enrolled', marker);
+    const home = homeBeside(enrolled);
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
+      origin, nameWithOwner });
+    assert.equal(await job.start(5, { coordinatorRoot: home, repository }), 1, `${label}: ${job.lines.join('\n')}`);
+    assert.equal(job.lines.at(-1), refusal(enrolled), label);
+    assert.deepEqual(changingCalls(job), [], `${label}: no label, send or run`);
+  }
+});
+
+// new behaviour
+test('coordinator home: an enrolled recorded session resumes only under its recorded repository binding', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = homeBeside(enrolled);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const main = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
+  const refusal = (bound) => `Card 5's session ${KEPT_SESSION} could not be resumed: its record is bound to ${bound}, not ${repository} (R_enrolled); `
+    + 'nothing was started. hc rm t11 lets start begin card 5 afresh.';
+  for (const { label, binding, refused } of [
+    { label: 'another repository id', binding: 'R_old', refused: refusal('R_old') },
+    { label: 'no repository label', binding: undefined, refused: refusal('no repository') },
+    { label: 'the enrolled repository id', binding: 'R_enrolled', refused: undefined },
+  ]) {
+    // Card 5's finished job of the enrolled project, kept in its tab job 5 with its session, run start and binding.
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches: [5] });
+    const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' };
+    addKept(job, 't11', 5, 'finished', { ...keptLabels(5), ...scope, ...(binding === undefined ? {} : { 'fabraik.repository': binding }) });
+    Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
+    Object.assign(job.details.t11, { cwd: enrolled, name: 'enrolled-job-5' });
+    launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
+    const status = await job.start(5, { coordinatorRoot: home, repository, ...resumeOptions('file') });
+    const said = `${label}: ${job.lines.join('\n')}`;
+    if (refused) {
+      assert.equal(status, 1, said);
+      assert.equal(job.lines.at(-1), refused, said);
+      assert.deepEqual(job.calls.filter(([verb]) => ['run', 'kill', 'rm'].includes(verb)), [], `${label}: nothing is started or removed`);
+    } else {
+      assert.equal(status, 0, said);
+      const [run, ...more] = job.runs();
+      assert.deepEqual(more, [], said);
+      assert.ok(run.includes('--resume') && run.includes(KEPT_SESSION), `${label}: ${run.join(' ')}`);
+      assert.deepEqual(run.slice(run.indexOf('--json') + 2).filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), ['PRE_APPROVED_RUN_REPO=R_enrolled'], `${label}: ${run.join(' ')}`);
+      assert.ok(runLabels(run).includes('fabraik.repository=R_enrolled'), `${label}: ${run.join(' ')}`);
+    }
   }
 });
 
@@ -10969,6 +11053,7 @@ test("coordinator home: start --project starts only on the project's own Ready s
     if (started) {
       assert.equal(ran.status, 0, said);
       assert.equal(launches.length, 1, said);
+      assert.ok(launches[0].args.includes('PRE_APPROVED_RUN_REPO=R_enrolled'), `${said}\n${launches[0].args.join(' ')}`);
     } else {
       assert.equal(ran.status, 1, said);
       assert.ok(ran.stdout.split('\n').includes('Card 5 is not a startable Ready card.'), said);
@@ -11166,7 +11251,8 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // The job belongs to the second of two coordinated projects, the first being idle. Its folder is only compared between its
   // listing and its record, so any one absolute path serves. A live job holds the home's root while fetched main changes
-  // the home's project list, here the first project's board number; a retained one while it changes a shared contract.
+  // the home's project list, here the first project's board number; a retained one while it changes a shared contract,
+  // the capability marker included.
   const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
     space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
     space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
@@ -11183,6 +11269,14 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
         mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
         writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin\n');
         pinGit(root, 'add', 'scripts/lib/workflow-pin.mjs');
+        pinGit(root, 'commit', '-m', 'Fetched main');
+      } },
+    { label: 'capability', status: 7, report: /retained job record t5\b/,
+      replies: { [jobKey]: listed('finished'), 'get:t5:--json': record('finished') },
+      commit: (root) => {
+        mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+        writeFileSync(join(root, WORKFLOW_CAPABILITIES), BOUND_CAPABILITIES);
+        pinGit(root, 'add', WORKFLOW_CAPABILITIES);
         pinGit(root, 'commit', '-m', 'Fetched main');
       } },
     { label: 'idle', status: 0, report: ROOT_ADVANCED, replies: {}, commit: empty },
@@ -11676,8 +11770,8 @@ test('coordinator home: a home Coordinator runtime the project does not install 
   ]) {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
     job.details.t0 = { ...record, address: 't0', cwd: home };
-    const status = await job.start(5, { coordinatorRoot: home, runtimeOverride,
-      git: gitFor(settingsText({ runtimes: ['claude'] }), [], { root: enrolled, branches: [] }) });
+    const status = await job.start(5, { coordinatorRoot: home, runtimeOverride, repository: `${ENROLLED_OWNER}/enrolled`,
+      git: gitFor(settingsText({ runtimes: ['claude'] }), [], { root: enrolled, branches: [], origin: `https://github.com/${ENROLLED_OWNER}/enrolled.git` }) });
     assert.equal(status, 0, `${label}: ${job.lines.join('\n')}`);
     const runs = job.runs();
     assert.equal(runs.length, 1, label);

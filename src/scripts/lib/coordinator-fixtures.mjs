@@ -26,8 +26,9 @@ export const settingsText = (extra = {}) => JSON.stringify({ version: 1, herdr: 
 // branches and worktrees as `for-each-ref` and `worktree list --porcelain` print them: `repository.branches` the cards with a
 // branch job/N, `repository.worktrees` the cards with a worktree <root>/.claude/worktrees/job-N, on job/N where that branch
 // exists and detached where it does not; `registered` adds independently named paths. The main worktree is the root.
-/** @type {(text: string, calls: string[][], repository?: { root?: string, branches?: number[], worktrees?: number[], registered?: { path: string, branch?: string, head?: string }[] }) => (args: string[]) => string} */
-export function gitFor(text, calls, { root = ROOT, branches = [], worktrees = [], registered = [] } = {}) {
+// With `origin` it answers both reads of the origin's URL, `remote get-url --push --all origin` and `remote get-url origin`, with it.
+/** @type {(text: string, calls: string[][], repository?: { root?: string, branches?: number[], worktrees?: number[], registered?: { path: string, branch?: string, head?: string }[], origin?: string }) => (args: string[]) => string} */
+export function gitFor(text, calls, { root = ROOT, branches = [], worktrees = [], registered = [], origin } = {}) {
   /** @type {{ path: string, branch?: string, head?: string }[]} */
   const records = [
     { path: root, branch: 'refs/heads/main' },
@@ -43,6 +44,7 @@ export function gitFor(text, calls, { root = ROOT, branches = [], worktrees = []
       return records.map(({ path, branch, head = OID }) => [`worktree ${path}`, `HEAD ${head}`, branch ? `branch ${branch}` : 'detached', '', ''].join(separator)).join('');
     }
     if (line === 'fetch --no-prune origin main') return '';
+    if (origin !== undefined && (line === 'remote get-url --push --all origin' || line === 'remote get-url origin')) return `${origin}\n`;
     if (args[0] === 'rev-parse') return `${OID}\n`;
     if (args[0] === 'ls-tree') return '100644\n';
     if (args[0] === 'show') return text;
@@ -74,10 +76,17 @@ export const RESET_SECONDS = 600;
 export const SESSION = '11111111-1111-4111-8111-111111111111';
 export const RUN_AT = '2026-11-19T12:00:00Z';
 
-// Makes the folder `root` a repository whose main and origin/main hold one empty commit, so a start can pin its workflow; `root`.
-export function committedRoot(root, git = pinGit) {
+// Makes the folder `root` a repository whose main and origin/main hold one commit, so a start can pin its workflow; `root`.
+// The commit holds `files`, each repository-relative path with its text, and is otherwise empty.
+/** @type {(root: string, git?: (cwd: string, ...args: string[]) => string, files?: Record<string, string>) => string} */
+export function committedRoot(root, git = pinGit, files = {}) {
   mkdirSync(root, { recursive: true });
   git(root, 'init', '-b', 'main');
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  if (Object.keys(files).length > 0) git(root, 'add', '--', ...Object.keys(files));
   git(root, 'commit', '--allow-empty', '-m', 'root');
   git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   return root;
@@ -127,6 +136,8 @@ export const pinMark = (root, commit) => `FABRAIK_WORKFLOW_ROOT=${pinnedRoot(roo
 
 export const WORKFLOW_CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
 export const SETTLED_CAPABILITIES = '{"capabilities":["settled-root-advance"]}\n';
+// A workflow version's marker that also declares project-bound publication, which an enrolled start requires.
+export const BOUND_CAPABILITIES = '{"capabilities":["settled-root-advance","project-bound-publish"]}\n';
 
 // The native process reads of one follow-main pass over `rows`: each a process with its parent, group, foreground
 // group, tty, session, device, start tick and time, and where given its terminal address, folder, executable, argv and
@@ -229,9 +240,10 @@ export function externalLockProbe(path) {
 // `rate_limit` probe with an allowance left. If `tracker.emptyMergedHead` names a branch, its merged pull request list is empty;
 // any other call fails. When enabled, the fake Codex records the app-server
 // working directory and the incoming messages in the same log as Herdr.
-// Each of `projects` is a repository of one empty commit beside the project folder, under that name, whose origin is the
-// enrolled owner's GitHub repository of that name: the fake git passes a read of a folder's origin, and the top-level and
-// common-directory reads made inside such a repository, through to the real git. The fake gh answers a board listing that
+// Each of `projects` is a repository beside the project folder, under that name, of one commit holding only the marker
+// BOUND_CAPABILITIES, whose origin is the enrolled owner's GitHub repository of that name: the fake git passes a read of a
+// folder's origin, and the top-level, common-directory and origin URL reads made inside such a repository, through to the
+// real git. The fake gh answers `repo view` of a github.com origin URL with the id R_<name> and that owner/name, a board listing that
 // names an owner `tracker.boards` holds with that owner's page, `api users/<owner> --jq .type` with User, and a card's
 // issue read with its state in `tracker.issues`, whose cards have no comments. With `ownerQuota` that owner read is refused,
 // and the `rate_limit` probe answers that the REST allowance is spent until RESET_SECONDS. Each of `linked` is a linked
@@ -249,7 +261,7 @@ export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordin
     { cwd, env: gitEnv, encoding: 'utf8' }).trim() : pinGit;
   const main = git(committedRoot(root, git), 'rev-parse', 'refs/heads/main');
   const clones = projects.map((name) => {
-    const clone = committedRoot(join(dirname(root), name), git);
+    const clone = committedRoot(join(dirname(root), name), git, { [WORKFLOW_CAPABILITIES]: BOUND_CAPABILITIES });
     git(clone, 'remote', 'add', 'origin', `https://github.com/${ENROLLED_OWNER}/${name}.git`);
     return clone;
   });
@@ -281,7 +293,7 @@ export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordin
   fake('git', `const line = args.join(' ');
 const say = (text) => process.stdout.write(text);
 const originRead = args[0] === '-C' && args.slice(2).join(' ') === 'config --get remote.origin.url';
-const inClone = ${JSON.stringify([...clones, ...worktrees])}.includes(process.cwd()) && (line.includes('--show-toplevel') || line.includes('--git-common-dir'));
+const inClone = ${JSON.stringify([...clones, ...worktrees])}.includes(process.cwd()) && (line.includes('--show-toplevel') || line.includes('--git-common-dir') || line.startsWith('remote get-url '));
 if (process.env.FABRAIK_TEST_FOLLOW_MAIN_GIT === '1' || originRead || inClone || line.includes('--end-of-options') || ['merge-base', 'cat-file'].includes(args[0]) || line === 'rev-parse --show-object-format') {
   const done = require('node:child_process').spawnSync(${JSON.stringify(realGit)}, args, { input: require('node:fs').readFileSync(0), maxBuffer: 64 * 1024 * 1024 });
   process.stdout.write(done.stdout);
@@ -349,6 +361,11 @@ else if (replies.emptyMergedHead && args[0] === 'pr' && args[1] === 'list' &&
 else if (args[0] === 'api' && /^users\\/[^/]+$/.test(args[1]) && args.slice(2).join(' ') === '--jq .type') {
   if (${ownerQuota}) { process.stderr.write('gh: API rate limit exceeded for user ID 12345. (HTTP 403)'); process.exit(1); }
   process.stdout.write('User\\n');
+}
+else if (args.slice(0, 5).join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef --' && args.length === 6
+  && /^https:\\/\\/github\\.com\\/[^/]+\\/[^/]+\\.git$/.test(args[5])) {
+  const [owner, name] = args[5].slice('https://github.com/'.length, -'.git'.length).split('/');
+  say({ id: 'R_' + name, nameWithOwner: owner + '/' + name, defaultBranchRef: { name: 'main' } });
 }
 else if (args[0] === 'issue' && args[1] === 'view' && replies.issueStates[args[2]] !== undefined) say({ state: replies.issueStates[args[2]] });
 else if (query.includes('fragment CardDetails')) say({ data: { repository: Object.fromEntries([...query.matchAll(/\\bi(\\d+): issue\\(number:/g)].map(([, n]) => ['i' + n, replies.details[n] ?? null])) } });
