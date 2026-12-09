@@ -13,7 +13,7 @@ and Floor controls, the Board strip's "<n> more" control and the Floor's Open bo
 draw the [Inbox](DESIGN-SYSTEM-HERDR.md#queue-panel). Each view reads the saved queue as the Inbox's deliver menus do and the tracker once as it
 opens and at each Refresh, and takes the [panel's theme roles](DESIGN-SYSTEM-HERDR.md#queue-panel), so it follows the owner's Herdr theme and
 adds no colour value of its own. Each uses Herdr's interface font and sets only sizes and weights, except the monospace parts that the
-[shared header](#the-shared-header) names.
+[shared header](#the-shared-header) names, and the Board's column titles, which are capitals.
 
 ### The shared header
 
@@ -29,7 +29,8 @@ runs, and a 24 by 24 ghost control holding the 14 x icon from Herdr's workspace-
 Herdr's terminal font, sets only digits, clock times and card references: the header's counts and clock time, a side
 sheet's read time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the
 detail card's reference and a digest line's time, each at 11 except the header's, a dock row's count at 12 and a digest
-line's time at 13.
+line's time at 13. On the Board, monospace also sets a column's count chip, the strip's count chip and a pill's card
+number, a card's and a Needs you entry's reference and a Ready card's rank digit, at 11 except the rank digit at 11.5.
 
 ### Decisions view
 
@@ -407,7 +408,7 @@ Motion: the spinner turns once in 900 milliseconds, and the side sheet slides in
 
 The Board is one project's steering board: five columns, Needs you, Backlog, Ready to build, In progress and Merged. It
 says what is approved and in which order the coordinator builds it. Each card's title is a button that opens the card's side
-sheet, the Floor's sheet; a Needs you entry, a blocker that is on the board and a strip chip open theirs the same way; a
+sheet, the Floor's sheet; a Needs you entry, a blocker that is on the board and a strip pill open theirs the same way; a
 Merged entry's title opens its merge's sheet; and on a GitHub board a card's move controls, or dragging the card,
 change its column or its place, and its Show me first switch sets or removes its show-me-first marker.
 
@@ -415,41 +416,52 @@ change its column or its place, and its Show me first switch sets or removes its
 
 | Role | Use |
 |---|---|
-| `surface` | View background |
-| `canvas` | A column's background |
-| `raised` | A card's, a Needs you entry's, a merged entry's and a strip chip's background |
-| `popover` | A Needs you entry under the pointer |
-| `border` | The header's lower edge and the strip's; the outline of a column, a card, a Needs you entry, a merged entry and a strip chip |
-| `foreground` | Text, including every problem line, which its label leads; the "Next" label and a blocker link's text; the outline of a focused title, link, entry, chip, move control, Merged column control or Show me first switch |
-| `muted` | Secondary text: the read time, a Coordinator line's label, a column's count and note, a card's line, a rank label other than the first, the line explaining why the rank 1 card is skipped, a merged entry's text and an empty column's line, a line saying moves, Show me first or dragging within Ready to build are not offered and the line under an In review card's switch; the outline of the Show me first switch while it is off |
-| `blocked` | The Needs you column's dot and strip; the Also waiting strip's fill, with an 8 percent alpha appended |
-| `idle` | The Backlog column's dot and strip; the rule at the left of a blocked note |
-| `ansi5` | The Ready to build column's dot and strip |
-| `working` | The In progress column's dot and strip |
-| `done` | The Merged column's dot and strip |
-| `accent`, `accent_foreground` | The rank 1 badge's background and its number; `accent` also the outline and the base of the 15 percent fill of the New chip on an unseen merged entry; `accent` also the outline of the Show me first switch while it is on and the base of its 15 percent fill; `accent` also the outline of a column a dragged card would land in, the base of the 8 percent fill of that column's list, and the 2 high mark where the card would go in Ready to build |
-| `selected` | The background of a badge of any other rank |
-| `input` | The outline of the "Blocked" pill |
+| `surface` | View background; a proposal card's background and the background of a badge of rank 2 or later |
+| `canvas` | A column's background and the strip's |
+| `raised` | A card's, a Needs you entry's, a merged entry's and a strip pill's background |
+| `popover` | A card's and a Needs you entry's background under the pointer, and a card's footer |
+| `hover` | A strip pill's background under the pointer, and the Show me first switch's while it is off and enabled |
+| `border` | The header's lower edge, the strip's and a column header's; the outline of a column, a card, a Needs you entry, a merged entry, a strip pill and a badge of rank 2 or later; a card footer's upper edge |
+| `foreground` | Text, including every problem line, which its label leads; a count chip's, a kind chip's and a state chip's text; every badge's digit, the "Next" label and a blocker link's text; the Show me first switch's words while it is on; the outline of a focused title, link, entry, pill, move control, Merged column control or Show me first switch |
+| `muted` | Secondary text: the read time, a Coordinator line's label, a column's title and note, a card's reference, a Needs you entry's reference and a proposal's title; a merged entry's text and an empty column's line; a line saying moves, Show me first or dragging within Ready to build are not offered, the line explaining why the rank 1 card is skipped and the line under an In review card's switch; the Show me first switch's words, track outline and knob while it is off |
+| `dim` | The Show me first switch's words while it is disabled |
+| `blocked` | The Needs you column's rule and count chip and the strip's count chip; a blocked card's left rule and its "Blocked" chip; a blocked note's fill, with an 8 percent alpha appended, and its outline, with a 15 percent alpha |
+| `idle` | The Backlog column's rule and count chip |
+| `ansi5` | The Ready to build column's rule and count chip; the rank 1 badge's outline and, with a 15 percent alpha, its fill |
+| `working` | The In progress column's rule and count chip; an In review card's left rule and its "Merging" chip |
+| `done` | The Merged column's rule and count chip; an Awaiting push card's left rule and its "Awaiting your yes" chip |
+| `accent`, `accent_foreground` | A proposal's left rule, with a 15 percent alpha, and its line; the outline and the base of the 15 percent fill of the New chip on an unseen merged entry; the Show me first switch's track border and fill while it is on, and its knob in `accent_foreground`; the outline of a column a dragged card would land in, the base of the 8 percent fill of that column's list, and the 2 high mark where the card would go in Ready to build |
+| `input` | The Show me first switch's track fill while it is off |
+
+A Needs you entry's rule and kind chip, and a strip pill's dot, take the role of the item's kind, as Decisions' kind
+chips do.
 
 The side sheet takes the Floor's roles. The tolerated literals are the spacing, the sizes and the shapes. Spacing: the
-the strip's 16 sides and 8 between its parts; the columns' 12 sides, 12 above
-and below and 10 between columns; the lines above the columns' 16 sides, 12 above and 8 between lines; a column header's
-12 sides and 8 between its parts, 8 between it and the column's note, its note's and notice's 12 sides and 8 below, and
-its list's 8 sides, 8 below and 8 between cards; a card's 10 sides, 8 above and below and 6 between its parts and
-between its move controls and switch, which wrap; a Needs you entry's and a merged entry's 10 sides and 8 above and
-below, with 6 between a merged entry's title and its bottom line and between the bottom line's parts, which wrap; a
-blocked note's 8 inset beside its 2 wide rule. Shapes: a 40 high strip and column header, a 280 wide column of 10
-radius, an 8 dot and a 2 high strip below the column header, in the column's role, an 8 radius card, Needs you entry and
-merged entry, a 20 by 20 badge of 5 radius, a "Blocked" pill of 4 radius, a 24 high strip chip of 6 radius, a 24 high
-Show me first switch of 6 radius and at least 24 wide, the Merged column's outlined controls at least 24 by 24 of 6
-radius, a 4 radius focus outline on a title and a link, and a 2 high drop mark inset 8 from each side of a card. Each
-column takes the full height of the row, and its list scrolls inside it. Sizes: 16 for the folder name; 13.5 for a column's title, a card's title, a Needs you entry's title
-and a merged entry's subject; 12.5 for the Coordinator line and a blocked note; 12 for the read time, a Needs you entry's
-summary, a card's line, a move's or Show me first's success, refusal or not-read line and the line under an In review
-card's switch and a merged entry's time; 11.5 for a column's note and notice, a badge and its label; 11 for a card
-reference and the "Blocked" pill; with weight 600 for the folder name, a column's title, a card's title, a merged
-entry's subject, a rank label and the strip's count, and a 1.4 line height on a blocked note. Motion: the side sheet's
-slide, as on the Floor. Opacity: 60 percent on a dragged card while a column would take it, as on a disabled button.
+strip's 16 sides, 8 between its parts and 6 between its lead and its count chip; a pill's 9 sides and 6 between its
+parts; the columns' 12 sides, 12 above and below and 10 between columns; the lines above the columns' 16 sides, 12 above
+and 8 between lines; a column header's 12 sides, 8 above and below, 8 between its row's parts and 4 between the row and
+the column's note, its notice's 12 sides and 8 above, and its list's 8 sides, 8 above and below and 8 between cards; a
+card's body of 10 sides, 8 above and below and 6 between its parts and within its meta row; a card footer's 6 sides, 4
+above and below and 4 between its rows, 6 between its controls, which wrap, and 4 inside its lines; a Needs you entry's
+10 sides, 8 above and below, 6 between its parts and 8 between its chip and its reference; a merged entry's 10 sides and
+8 above and below, with 6 between its title and its bottom line and between the bottom line's parts, which wrap; a
+blocked note's 8 sides and 6 above and below. Shapes: a 40 high strip, a 24 high strip pill of 12 radius with an 8 dot
+and a 16 high count chip of 4 radius and 5 sides; a column of 10 radius, equal in width to the others and at least 214
+wide, with a 2 high rule at its top in its role; an 8 radius card, Needs you entry and merged entry, a 3 wide rule at the
+left of a card and of a Needs you entry, a 20 by 20 badge of 5 radius, a blocked note of 5 radius, a state chip's 6 dot,
+a 24 high Show me first switch of 12 radius holding a 26 by 16 track of 8 radius and a 10 knob, which sits 2 from the
+track's top and 2 from its left while off and 12 while on, a move control of 24 high, the two icon-only ones 24 wide,
+holding a 14 icon, the Merged column's outlined controls at least 24 by 24 of 6 radius, a 4 radius focus outline on a
+title and a link, and a 2 high drop mark inset 8 from each side of a card. Each column takes the full height of the row,
+and its list scrolls inside it. Sizes: 16 for the folder name; 13.5 for a card's title, a Needs you entry's title and a
+merged entry's subject; 12.5 for the Coordinator line and a blocked note; 12 for the read time, the strip's lead and
+pills, a Needs you entry's summary, a proposal's line, a move's or Show me first's success, refusal or not-read line and
+the line under an In review card's switch and a merged entry's time; 11.5 for a column's note and notice, a badge's digit,
+the "Next" label and the switch's words; 11 for a column's title, a count chip, a card's reference and a Needs you
+entry's; 14 for the "↑" of Move up; with weight 600 for the folder name, a column's title, a count chip, a card's title,
+a merged entry's subject, a badge's digit, the "Next" label, the strip's lead and the switch's state word, and a 1.4 line
+height on a blocked note. Motion: the side sheet's slide, as on the Floor, and the switch knob's 120 ms slide. Opacity: 60
+percent on a dragged card while a column would take it, as on a disabled button.
 
 #### Component patterns
 
@@ -460,12 +472,18 @@ slide, as on the Floor. Opacity: 60 percent on a dragged card while a column wou
   only once a cache has been read. Under them, above the columns, come the failure lines, the project's own problem
   lines, the lines of the whole machine, never another project's, and, in `muted`, the lines saying moves, Show me first or dragging within Ready to build are not
   offered.
-- A strip under the header, drawn only while other projects have items waiting on the owner that are not handled. It
-  reads "Also waiting on you <n>" and then up to three chips, "<folder>: <kind> card <n>", where the kind is merge,
-  question, stopped, suggested or failed run. A chip's tooltip holds the kind's full name, the card and its title, and a press opens that card's side
-  sheet in place. An outlined "<n> more" control opens the Decisions view over the window in place of the Board.
-- Five columns side by side, in this order, with a horizontal scroll where the pane is narrower than they are; each
-  column scrolls its cards vertically, and a column's header holds a dot in its role, its title and a `muted` count.
+- A strip under the header, on `canvas` with a `border` lower edge, drawn only while other projects have items waiting
+  on the owner that are not handled. It reads "Also waiting on you" in semibold, then a `blocked` count chip holding
+  <n>, then up to three pills, each a rounded `raised` pill outlined in `border` holding a dot in the item's kind role,
+  "<folder>:" in `muted`, the kind (merge, question, stopped, suggested or failed run) and the card's number in
+  monospace, "#<n>". A pill is named "<folder>: <kind> #<n>"; its tooltip holds the kind's full name, the card and its
+  title, and a press opens that card's side sheet in place. A ghost "<n> more" control at the strip's right end opens
+  the Decisions view over the window in place of the Board.
+- Five equal-width wells side by side, in this order, with a horizontal scroll where the pane is narrower than they
+  are; each well is a `canvas` box starting with a 2 high rule in its column's role, and scrolls its cards vertically.
+  A well's header is a row on a `border` lower edge: the title in capitals, in `muted` semibold, named in sentence
+  case, then a count chip in the column's role, the count in monospace on a 15 percent fill of the role with
+  `foreground` text, then the column's action at the row's right end; its note sits under the row in `muted`.
 
   | Column | Role | Holds |
   |---|---|---|
@@ -473,20 +491,29 @@ slide, as on the Floor. Opacity: 60 percent on a dragged card while a column wou
   | Backlog | `idle` | Cards in Backlog, cards with no column and cards titled "Proposed: ", whatever their column |
   | Ready to build | `ansi5` | Cards in Ready, in build order |
   | In progress | `working` | Cards in In progress, In review and Awaiting push |
-  | Merged | `done` | The project's merges of the last day, newest first: the newest three and every merge whose record does not add up until "Show all <n> merges" is pressed; its count reads "<n> new" |
+  | Merged | `done` | The project's merges of the last day, newest first: the newest three and every merge whose record does not add up until "Show all <n> merges" is pressed; its count chip reads "<n> new" |
 
   Any other column is not drawn; the Board says "Card <ref> is in <column>, which has no column here" above the
   columns, one line for each such card.
-- A Needs you entry shows the kind chip, "card <n>", the title in semibold at a card title's line height and a `muted`
-  summary cut with an ellipsis. Its name is "<kind>, card <n>, <title>". An entry the owner has handled shows its
-  receipt in the panel's form.
-- A card is a rounded `raised` box. Its parts come in this order: a Ready card's rank badge and label, the title button,
-  the move controls, a refusal line, a success line, the card's line and the blocked note. A proposal's title is shown
-  without its "Proposed: " prefix.
-  - The rank is the card's place among the Ready cards whose titles do not start "Proposed: ", in board order. Rank 1 is
-    a badge in `accent` with `accent_foreground`, labelled "Next, card <n>" in `foreground`; every other rank is a
-    `selected` badge with `foreground` digits, labelled "Card <n>" in `muted`. A blocked card shows a "Blocked" pill after the label,
-    where a badge is drawn; a blocked card with no badge shows its blocked note and no pill.
+- A Needs you entry is a `raised` box of 8 radius with a 3 wide rule at its left in its kind's role. Its first row
+  holds the kind chip, led by a dot in that role, and the card's number in monospace, "#<n>", in `muted`; under it come
+  the title in semibold at a card title's line height and a `muted` summary cut with an ellipsis. Its name is "<kind>,
+  card <n>, <title>". An entry the owner has handled shows its receipt in the panel's form.
+- A card is a rounded `raised` box whose background turns `popover` under the pointer. Its parts come in this order: a
+  left rule where its state has one, a meta row, the title button, a proposal's line, the blocked note, and the footer
+  holding the move controls and the switch, then a Show me first line, a refusal line and a success line. A proposal's
+  title is shown without its "Proposed: " prefix.
+  - A card's left rule is 3 wide and takes the first state that fits: a proposal `accent` at 15 percent, a blocked card
+    `blocked`, an In review card `working`, an Awaiting push card `done`; any other card has none. A proposal is also
+    dashed and on `surface`, its title in `muted`, and its line "Suggested card: accept or reject it in Needs you" in
+    `accent`.
+  - The meta row of a ranked card holds the rank badge, then "Next" in `foreground` semibold on the rank 1 card, then
+    the card's reference "#<n>" in monospace `muted`, and ends with a "Blocked" chip where the card is blocked. An
+    unranked card's row holds the reference, then "Merging" on a card in review or "Awaiting your yes" on a card
+    awaiting push, as a chip in the state's role. A blocked card with no badge shows its blocked note and no chip.
+  - The rank is the card's place among the Ready cards whose titles do not start "Proposed: ", in board order. A badge
+    is a monospace digit in `foreground`: rank 1 on a 15 percent `ansi5` fill outlined `ansi5`, every other rank on
+    `surface` outlined `border`.
   - A badge is drawn only where the order is read. The order is read where the cache does not mark it unread, every
     card's `order` is a positive whole number, and each column's cards, the column of no name included, carry 1, 2, 3
     and on with no gap and no repeat, in the order the cache lists them. Otherwise the Ready column's note is followed
@@ -494,14 +521,14 @@ slide, as on the Floor. Opacity: 60 percent on a dragged card while a column wou
   - The title button opens the side sheet. Its outline shows only on focus, when it turns `foreground`, the title is cut
     at three lines with the tooltip holding all of it, and its name is "<ref> <title>. <blocked line>". It takes no
     press while the sheet is open.
-  - The card's line is "Suggested card: accept or reject it in Needs you" on a proposal, "Merging" on a card in review,
-    and "Awaiting your yes" on a card awaiting push.
-  - A blocked note has a 2 wide `idle` rule at its left and one line for each blocker: "Blocked: waits for card <n>,
-    <title> to merge first." A blocker on this board is an underlined `foreground` link that opens its own sheet; it is
-    never wider than the note, and a name longer than the note wraps onto further lines inside the card at the note's
-    line height. A blocker that is not on this board reads "card <n>, not on this board, so the panel cannot open it"
-    and is no control, because the read keeps a blocker's number and not its project. The rank 1 card adds
+  - A blocked note is a box tinted `blocked` and outlined in it, with one line for each blocker: "Blocked: waits for
+    card <n>, <title> to merge first." A blocker on this board is an underlined `foreground` link that opens its own
+    sheet; it is never wider than the note, and a name longer than the note wraps onto further lines inside the card at
+    the note's line height. A blocker that is not on this board reads "card <n>, not on this board, so the panel cannot
+    open it" and is no control, because the read keeps a blocker's number and not its project. The rank 1 card adds
     "Skipped until these blockers merge."
+  - The footer is a `popover` row on a `border` upper edge, drawn where the card has a control or a line to hold. Its
+    control row holds the move controls, then the switch at the row's right end.
 - A column's note and its empty line. Backlog reads "Moving a card to Ready approves it to be built." and, empty,
   "Nothing in the backlog"; Ready to build reads "Cards start from the top." and, empty, "Nothing ready to
   build"; Needs you, empty, reads "Nothing waiting on you", and nothing where some cards or sources were not read; In
@@ -522,18 +549,21 @@ slide, as on the Floor. Opacity: 60 percent on a dragged card while a column wou
   merges' reports itself, one at a time and newest first after each queue read, so it knows which merges do not add up.
   While a hidden merge's report has not been read, or could not say how the merge went, the column's notice reads "Not
   every hidden merge has been checked, so one whose record does not add up may be among them".
-- Move controls, on a GitHub board only, sit in a row under a card's title button and never inside it, on a card that is
-  not a proposal and whose version the read gives:
-  - Backlog, and a card with no column, which is drawn there: "Move to Ready", named "Move card <n> to Ready". It approves the card to be built and places it last in
-    the build order.
-  - Ready to build: "Back to Backlog", named "Move card <n> back to Backlog", and, from rank 2, "Move up", named "Move
-    card <n> up to place <k>", where <k> is the place above it. Move up is the only control that sets the order; dragging
-    sets it too.
+- Move controls, on a GitHub board only, sit in a row in a card's footer, never inside its title button, on a card that
+  is not a proposal and whose version the read gives. Each is a ghost control, named as below and carrying its label as
+  its tooltip:
+  - Backlog, and a card with no column, which is drawn there: "Move to Ready", the chevron-right icon from Herdr's
+    workspace-chrome icons at 14 and its words, named "Move card <n> to Ready". It approves the card to be built and
+    places it last in the build order.
+  - Ready to build: "Back to Backlog", the chevron-left icon alone in a 24 wide control, named "Move card <n> back to
+    Backlog", and, from rank 2, "Move up", the glyph "↑" alone in a 24 wide control, named "Move card <n> up to place
+    <k>", where <k> is the place above it. Move up is the only control that sets the order; dragging sets it too.
   - Where the order is not read, Ready to build offers no Move up and Backlog no Move to Ready; Back to Backlog stays. A
     card the read marks unread offers no control.
   - A move runs `queue.mjs move`, which the reader refuses unless the board read again still holds the card as the
-    Board drew it. The pressed control reads "Working", and every move control is off while a move runs, while its
-    success line shows and while the side sheet is open. Focus moves at the press to the card's title button.
+    Board drew it. The pressed control reads "Working" at its natural width, and every move control is off while a move
+    runs, while its success line shows and while the side sheet is open. Focus moves at the press to the card's title
+    button.
   - A success line, "Moved to Ready; the board confirms on its next read", "Moved back to Backlog; the board confirms on
     its next read" or "Moved up; the board confirms on its next read", shows on the card until a read that began at or
     after the move ended lands or a refresh fails. A refusal shows "<control> failed: <reason>" on the card until that card's
@@ -550,28 +580,33 @@ slide, as on the Floor. Opacity: 60 percent on a dragged card while a column wou
   which has no control, shows "Moved to place <k>; the board confirms on its next read" or "Move to place <k> failed:
   <reason>". A release anywhere else or Esc ends the drag with no move, and after a release outside the panel the next
   press ends it with no move. The move controls stay the keyboard route.
-- The Show me first switch, on a GitHub board only, sits last in a Ready to build or In progress card's control row, on a
-  card that is not a proposal and whose read gives its marker, and in that card's side sheet under the stage line. It
-  reads "Show me first: on" or "Show me first: off", the state word in semibold, and is named "Show me first for card
-  <n>", announced as a toggle button, pressed while on. Off is a `muted` outline with no fill; on is an `accent` outline on a 15
-  percent `accent` fill, so the word and the fill carry the state, never colour alone. A press runs
-  `queue.mjs show-first` with the state pressed, which the reader writes only on a card still in Ready to build or In
-  progress. The switch reads "Working" while it runs. It and every move control are off while a move or switch runs,
-  while a success line shows and, on the Board, while the side sheet is open. Focus moves at a Board press to the card's
-  title button, and stays in the sheet at a sheet press. "Show me first turned on; the board confirms on its next read"
-  or "Show me first turned off; the board confirms on its next read" shows, with the switch drawing the written state,
-  until a read that began at or after the write ended lands or a refresh fails. A refusal shows "Show me first failed:
-  <reason>" until that card's next press. An In review card adds "If its merge is already queued, Show me first does not
-  stop it: use Disable auto-merge on its pull request".
+- The Show me first switch, on a GitHub board only, sits at the right end of a Ready to build or In progress card's
+  control row, on a card that is not a proposal and whose read gives its marker, and in that card's side sheet under
+  the stage line. It is a 24 high pill with a clear `foreground` outline at rest, holding a track and its words. The
+  track is a 26 by 16 pill with a knob that slides over 120 ms: on, the track is `accent` outlined and filled in
+  `accent` with an `accent_foreground` knob at the right; off, a `muted` outline on an `input` fill with a `muted` knob
+  at the left. The words read "Show me first: on" or "Show me first: off", the state word in semibold, in `foreground`
+  while on, `muted` while off and `dim` while disabled; the switch is named "Show me first for card <n>", announced as a
+  toggle button, pressed while on. Its background turns `hover` under the pointer only while it is off and enabled.
+  The track, the knob and the words carry the state, never colour alone. A press runs `queue.mjs show-first` with the
+  state pressed, which the reader writes only on a card still in Ready to build or In progress. The switch reads
+  "Working" while it runs. It and every move control are off while a move or switch runs, while a success line shows
+  and, on the Board, while the side sheet is open. Focus moves at a Board press to the card's title button, and stays
+  in the sheet at a sheet press. "Show me first turned on; the board confirms on its next read" or "Show me first turned
+  off; the board confirms on its next read" shows, with the switch drawing the written state, until a read that began at
+  or after the write ended lands or a refresh fails. A refusal shows "Show me first failed: <reason>" until that card's
+  next press. An In review card adds "If its merge is already queued, Show me first does not stop it: use Disable
+  auto-merge on its pull request".
 - The side sheet is the Floor's, a card's with the stage line "Column: <column>", or "Column: none" where the card has
   none, and a merge's as on the Floor. Esc, Close or a press outside gives focus back to the element that opened it
   while that element, and for a card its card, are still drawn, and to the Board otherwise, as where a Needs you entry
   has become a receipt. While the sheet is open, every control that opens a sheet, and every Merged column control,
   takes no press and no Tab.
-- Colour never carries meaning alone: a problem line starts with its label, and the badge, the kind chip and the
-  "Blocked" pill each say it in words. Herdr gives a mod no focus ring, so focus changes an outline's colour.
-- No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes, and no monospace beyond what the
-  shared header names.
+- Colour never carries meaning alone: a problem line starts with its label, and the badge, the kind chip, the state
+  chips and the "Blocked" chip each say it in words. Herdr gives a mod no focus ring, so focus changes an outline's colour.
+- No eyebrows, middle-dot meta strings or arrow suffixes. The Board alone sets a column's title in capitals and sets
+  card references, counts and rank numerals in monospace, and nothing else: no other all-caps label and no other
+  monospace beyond what the shared header names.
 
 #### States
 
@@ -596,7 +631,7 @@ slide, as on the Floor. Opacity: 60 percent on a dragged card while a column wou
 | A card's details or a source not read | "Not every card was read, so more may be waiting on you" under the Needs you header, with no count and no "Nothing waiting on you"; its waiting items still draw |
 | A tracker that offers no moves | "Moves and Show me first not offered: the panel changes cards only on a GitHub board; change them in your tracker" once above the columns, in `muted`, and no move control or switch |
 | A reader that predates moves | "Moves and Show me first not offered: this project's queue reader predates them" once above the columns, in `muted`, and no move control or switch |
-| A blocked Ready card with no order read | Its blocked note, with no badge and no "Blocked" pill |
+| A blocked Ready card with no order read | Its blocked note, with no badge and no "Blocked" chip |
 | A move running | "Working" on the pressed control, and every move control off |
 | A move done | Its success line on the card, every move control off, until a read that began at or after the move ended lands or a refresh fails |
 | A move refused | "<control> failed: <reason>" on the card until that card's next move |
