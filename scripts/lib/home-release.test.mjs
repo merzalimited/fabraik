@@ -17,7 +17,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -294,7 +294,7 @@ test('home check: a corrupt or edited lock is refused with its cause and exits 1
       symlinkSync(outside, join(fx.target, LOCK), 'file');
     } catch (error) {
       if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
-      st.diagnostic('Skipped the linked lock because Windows denied symbolic link creation');
+      st.skip('Windows denied symbolic link creation');
       return undefined;
     }
     return fx;
@@ -695,7 +695,7 @@ test('home check: a linked cache parent is refused with the link to replace and 
     symlinkSync(outside, parent, process.platform === 'win32' ? 'junction' : 'dir');
   } catch (error) {
     if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
-    t.diagnostic('Skipped the linked cache parent because Windows denied link creation');
+    t.skip('Windows denied link creation');
     return;
   }
   const result = await fx.check(exec);
@@ -724,7 +724,7 @@ function linkCacheFolder(t, fx) {
     symlinkSync(outside, fx.folder, process.platform === 'win32' ? 'junction' : 'dir');
   } catch (error) {
     if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
-    t.diagnostic('Skipped the linked cache folder because Windows denied link creation');
+    t.skip('Windows denied link creation');
     return null;
   }
   return { outside, before: snapshot(outside) };
@@ -1203,6 +1203,31 @@ test('ANTI-REGRESSION: home update activates a verified release with a one-file 
     assert.equal(result.status, 0, reply(result));
     assert.equal(git('status', '--porcelain'), '', 'the checkout differs from the update commit');
   });
+
+  // existing behaviour
+  await t.test('a working lock checked out with CR LF line endings activates', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const git = homeGit(fx);
+    git('config', 'core.autocrlf', 'true');
+    writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n', '\r\n'));
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T2).trim());
+  });
+
+  await t.test("the written lock takes the account's file-creation mask", { skip: process.platform === 'win32' && 'Windows has no POSIX file-creation mask' }, async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const previous = process.umask(0o077);
+    try {
+      const result = await homeUpdate(fx, T2.tag, exec);
+      assert.equal(result.status, 0, reply(result));
+    } finally {
+      process.umask(previous);
+    }
+    assert.equal(statSync(join(fx.target, LOCK)).mode & 0o777, 0o600);
+  });
 });
 
 // new behaviour
@@ -1280,7 +1305,7 @@ test('ANTI-REGRESSION: home update refuses a damaged cache, lock unchanged', asy
       symlinkSync(outside, releases, process.platform === 'win32' ? 'junction' : 'dir');
     } catch (error) {
       if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
-      st.diagnostic('Skipped the linked cache parent because Windows denied link creation');
+      st.skip('Windows denied link creation');
       return;
     }
     const before = lockState(fx);
@@ -1354,6 +1379,13 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
     { what: 'a staged mode-only change', tag: T2.tag, make: (fx) => homeGit(fx)('update-index', '--chmod=+x', LOCK) },
     // The same record indented by four spaces instead of two, the index still on C0.
     { what: 'a reformatted working lock with an equal record is kept', tag: T2.tag, make: (fx) => writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n  "', '\n    "')) },
+    {
+      what: 'an assume-unchanged reformatted working lock is kept', tag: T2.tag,
+      make: (fx) => {
+        writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n  "', '\n    "'));
+        homeGit(fx)('update-index', '--assume-unchanged', LOCK);
+      },
+    },
   ];
   for (const { what, tag, make } of states) {
     await t.test(what, async (st) => {
@@ -1437,6 +1469,35 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
       assert.deepEqual(lockState(fx), edited, 'the edit was lost or the checkout was written');
     });
   }
+
+  // new behaviour
+  await t.test('a lock re-staged after the checkout is updated exits 4', { skip: process.platform === 'win32' && 'the stand-in for git is a shell script' }, async (st) => {
+    const fx = updatable(st);
+    const git = homeGit(fx);
+    const c0 = git('rev-parse', 'HEAD');
+    const c0Blob = git('rev-parse', `HEAD:${LOCK}`);
+    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const t2Bytes = join(fx.base, 't2-lock.json');
+    writeFileSync(t2Bytes, lockFor(T2));
+    const bin = join(fx.base, 'bin');
+    mkdirSync(bin);
+    // Once the working lock holds T2's bytes, the next stage listing is preceded by C0's blob being staged again.
+    writeFileSync(join(bin, 'git'), `#!/bin/sh
+case " $* " in
+  *" ls-files --stage "*)
+    if cmp -s '${join(fx.target, LOCK)}' '${t2Bytes}'; then
+      '${real}' -C '${fx.target}' update-index --cacheinfo '100644,${c0Blob},${LOCK}'
+    fi;;
+esac
+exec '${real}' "$@"
+`, { mode: 0o755 });
+    const standIn = { ...fx, env: { ...fx.env, PATH: `${bin}${delimiter}${process.env.PATH}` } };
+    const result = await homeUpdate(standIn, T2.tag, exec);
+    assert.equal(result.status, 4, reply(result));
+    assert.match(result.text, /is not the lock this run verified/, reply(result));
+    assert.notEqual(git('rev-parse', 'HEAD'), c0, 'HEAD did not move to the update commit');
+    assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T2).trim());
+  });
 });
 
 // new behaviour
@@ -1458,6 +1519,35 @@ test('ANTI-REGRESSION: home update runs no index or ref hook', async (t) => {
   // Git's own index and ref writes in this Home run both hooks, so their silence above is the update's.
   git('update-ref', 'refs/heads/hook-control', 'HEAD');
   git('update-index', '--add', '--cacheinfo', `100644,${git('rev-parse', `HEAD:${LOCK}`)},hook-control.json`);
+  assert.deepEqual(names.filter((name) => existsSync(marker(name))), names, 'the hooks do not run in this Home');
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update comparing a stat-dirty working lock runs no fsmonitor or index hook', async (t) => {
+  const exec = serve(t);
+  const fx = updatable(t);
+  const git = homeGit(fx);
+  const hooks = join(fx.base, 'hooks');
+  mkdirSync(hooks);
+  const marker = (name) => join(fx.base, `${name}-ran`);
+  const script = (name) => `#!/bin/sh\n: > '${marker(name).replaceAll('\\', '/')}'\n`;
+  writeFileSync(join(hooks, 'post-index-change'), script('post-index-change'), { mode: 0o755 });
+  const monitor = join(fx.base, 'fsmonitor');
+  writeFileSync(monitor, script('fsmonitor'), { mode: 0o755 });
+  git('config', 'core.hooksPath', hooks);
+  git('config', 'core.fsmonitor', monitor);
+  // The working lock keeps its bytes but no longer matches the index's recorded stat data.
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(join(fx.target, LOCK), later, later);
+  const names = ['post-index-change', 'fsmonitor'];
+
+  const result = await homeUpdate(fx, T2.tag, exec);
+  const ran = names.filter((name) => existsSync(marker(name)));
+  assert.equal(result.status, 0, reply(result));
+  assert.deepEqual(ran, [], 'a hook ran while the working lock was compared');
+  // Git's own index write and status in this Home run both, so their silence above is the update's.
+  git('update-index', '--add', '--cacheinfo', `100644,${git('rev-parse', `HEAD:${LOCK}`)},hook-control.json`);
+  git('status', '--porcelain');
   assert.deepEqual(names.filter((name) => existsSync(marker(name))), names, 'the hooks do not run in this Home');
 });
 
