@@ -389,7 +389,7 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   assert.equal(reviewFingerprint(cardAbovePending, 'the saved write-up'), fingerprint(withoutCard), 'pending card summaries leave the fingerprint unchanged');
 
   // new behaviour: the card block is left out only where the section holds exactly one Decision card summary line whose
-  // nearest nonblank line above starts with `<details>` after at most three spaces; otherwise the whole section is hashed,
+  // nearest nonblank line above starts with `<details>` at column zero; otherwise the whole section is hashed,
   // so a missing card opener or a misplaced summary never drops the Review findings (merge-on-evidence.md: a changed
   // finding holds `check` again).
   // Each oracle is the SHA-256 of the whole Review section's literal lines.
@@ -411,25 +411,21 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const cardThenSecondSummary = reviewSection(...cardLines, '', ...findingsBlock([DEFERRED_FINDING, '<summary>Decision card</summary>']));
   assert.equal(reviewFingerprint(withSection(cardThenSecondSummary), 'the saved write-up'), fingerprint(cardThenSecondSummary),
     'a well-formed card followed by a second Decision card summary leaves the whole section hashed');
-  // new behaviour: the opener counts only where `<details>` follows at most three leading spaces; a card indented by four
-  // spaces is a literal code block on GitHub, so its lines stay in the hash.
+  // new behaviour: the opener counts only where `<details>` starts at column zero; a card indented by four spaces is
+  // also a literal code block on GitHub, so its lines stay in the hash.
   const indentedCard = reviewSection(...findingsBlock([DEFERRED_FINDING]), '', ...cardLines.map((line) => `    ${line}`));
   assert.equal(reviewFingerprint(withSection(indentedCard), 'the saved write-up'), fingerprint(indentedCard),
     'an indented Decision card leaves the whole section hashed');
-  // regression guard: a tab before the opener expands to column 4 under GitHub Flavored Markdown's tab stops
-  // (https://github.github.com/gfm/#tabs), so the tabbed card is a literal code block and the whole section stays hashed.
+  // regression guard: the opener must start at column zero, so a tab before it leaves the whole section hashed.
   const tabCard = reviewSection(...findingsBlock([DEFERRED_FINDING]), '', '\t' + cardLines[0], ...cardLines.slice(1));
   assert.equal(reviewFingerprint(withSection(tabCard), 'the saved write-up'), fingerprint(tabCard),
     'a tab before the Decision card opener leaves the whole section hashed');
-  // new behaviour: GitHub Flavored Markdown still starts an HTML block whose opener has one to three leading spaces
-  // (https://github.github.com/gfm/#html-blocks), so that card block is left out. The oracle is the SHA-256 of the
-  // section's literal lines with the card block's lines removed.
-  const sectionWithoutCard = fingerprint(reviewSection(...findingsBlock([DEFERRED_FINDING]), ''));
+  // new behaviour: only the column-zero opener the pull request template writes counts, so a card whose opener has one
+  // to three leading spaces is hashed whole. The oracle is the SHA-256 of the whole section's literal lines.
   for (const indent of [' ', '  ', '   ']) {
     const cardSection = reviewSection(...findingsBlock([DEFERRED_FINDING]), '', `${indent}${cardLines[0]}`, ...cardLines.slice(1));
-    const cardFingerprint = reviewFingerprint(withSection(cardSection), 'the saved write-up');
-    assert.equal(cardFingerprint, sectionWithoutCard, `a Decision card opener after ${indent.length} leading spaces leaves out the card block`);
-    assert.notEqual(cardFingerprint, fingerprint(cardSection), `a Decision card opener after ${indent.length} leading spaces is not hashed whole`);
+    assert.equal(reviewFingerprint(withSection(cardSection), 'the saved write-up'), fingerprint(cardSection),
+      `a Decision card opener after ${indent.length} leading spaces leaves the whole section hashed`);
   }
   const wholeMissingOpener = { [head]: statusReply(head, [deferralStatus(approvalOf(1, missingOpenerSection([DEFERRED_FINDING])))]) };
 
