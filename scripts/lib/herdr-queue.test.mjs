@@ -6267,6 +6267,29 @@ test('a Board card marks its state with a 3 wide rule at its left, a proposal is
   }
 });
 
+// new behaviour: a Board card's title and its blocker link rest with a clear outline and take a foreground outline on
+// keyboard focus, so no box shows around them on a proposal's surface or inside a blocked note's tinted box.
+test("a Board card's title and blocker link rest with a clear outline and outline in the foreground on focus", async () => {
+  const cards = [
+    boardCard(1, 'Later', 'Backlog', 1),
+    boardCard(2, 'Proposed: Add a thing', 'Backlog', 2, { waitsOn: 'suggested' }),
+    boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] }),
+  ];
+  const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  // Each focus declare applied to a fresh element, as the kit applies it while the element has focus.
+  const declared = (node) => called(node, 'focus').flatMap(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style.calls;
+  });
+  const blockerLink = buttonsIn(boardCardOf(tree, 4)).find((button) => button.elementId === `${BOARD_ID}blocker-4-1`);
+  for (const [name, node] of [["card 2's title", titleOf(tree, 2)], ["card 4's title", titleOf(tree, 4)], ["card 4's blocker link", blockerLink]]) {
+    assert.ok(node, `${name} is found`);
+    assert.equal(called(node, 'border_color').at(-1)?.[0], 'foreground00', `${name} rests with a clear outline`);
+    assert.ok(declared(node).some(([found, args]) => found === 'border_color' && args[0] === 'foreground'), `${name} outlines in the foreground on focus`);
+  }
+});
+
 test('a Board blocker on the board links to its sheet, and one off the board is named without a link', async () => {
   const long = 'Base work '.repeat(12).trim();
   const cards = [boardCard(11, 'Needs both', 'Ready', 1, { blockers: [12, 3] }), boardCard(12, long, 'In progress', 1)];
