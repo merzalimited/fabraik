@@ -1437,7 +1437,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "5db1d343ccd8d554c696f8606492e44c96f64738524945102c3a419593e827d1"
+      "sha256": "b2f4e004ef89eee58d05c7aabaae075032378cdbd3d4ac12ca03d640e1d39734"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1761,11 +1761,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "77ca58aa04467e21fff399e167149732c4a6e68273e480d45099123c664c97ff"
+      "sha256": "e3aef7e1032dcbac5bf8b912f0b5a23b425f7172df75cc25cfb2290a171e7bce"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "813097f4094ac8e684b502cc085d8f51ed0f633b836d88646c3dcb0501f96d61"
+      "sha256": "81a1f290324895593104e9f785bee78eacf039f89cbb891449e0e9f37e16df90"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1913,7 +1913,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "8e9814728f464420aa341cdd68e97739b74137fff94487c186b276b84305e685"
+      "sha256": "29222a3302fc51813dcc6a1d699cf99e63d4df458b46f21a7a3448aab7e4fcb5"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
@@ -1954,7 +1954,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "9f0d8cf1d032cd09e9e6d1940668a3cc712bec643b6609c81fb49f78c0bded00",
+      "sha256": "c83d683ebfcf131ff648e6bc82f3bb142e3491223b231e918d8885669c86a731",
       "executable": true
     },
     {

@@ -2,8 +2,9 @@
 // owner-queue.mjs — prints what waits on the owner in this repository as one JSON document (format 1) on stdout, or,
 // with `act`, writes one queue panel answer to a card, with `relay`, sends the owner's answer to a waiting merge to the
 // project's coordinator, with `undo`, takes a put-aside, accepted or rejected card
-// back, with `move`, moves a card on the board, with `show-first`, sets or removes a card's show-me-first marker, or,
-// with `report`, prints the report of one merge commit as one JSON document. Run from the repository root.
+// back, with `move`, moves a card on the board, with `show-first`, sets or removes a card's show-me-first marker, with
+// `approve-deferral`, writes the owner's approval of a job's deferred findings, or, with `report`, prints the report of
+// one merge commit as one JSON document. Run from the repository root.
 //
 //   node scripts/owner-queue.mjs
 //   node scripts/owner-queue.mjs act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>]
@@ -11,6 +12,7 @@
 //   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json>
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>]
 //   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>
+//   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex>
 //
 // Without an argument, and with `report`, it writes nothing. `act` writes only the action's route, and only where the queue read again
@@ -20,13 +22,16 @@
 // sends the queue panel answer line to the one receptive coordinator terminal with `hc send`. `undo` takes that record and writes the action's inverse only where the card is
 // still as the action left it. `move` writes the move only where the board read again still holds card <n> at the
 // version <v> the board section drew and the move fits it. `show-first` writes the marker only where the board read again
-// holds card <n> in a column it applies to and the marker is not in that state already. scripts/lib/owner-queue.mjs holds the reading and the
+// holds card <n> in a column it applies to and the marker is not in that state already. `approve-deferral` writes the
+// fabraik/owner-deferral commit status on <head> only where the one open pull request from job/<n> is at <head>, its
+// body's review fingerprint is <review> and its review line balances and defers a finding, and not where that approval
+// is already the latest; the coordinator copies <head> and <review> from the question the owner answered. scripts/lib/owner-queue.mjs holds the reading and the
 // routes. Each verb but `report` reads the GitHub account with `gh api user --jq .login`; a failed read, or output that
-// is not one login, leaves the account unknown, which the document tolerates, `act` and `undo` refuse and `move` and
-// `show-first` do not need.
+// is not one login, leaves the account unknown, which the document tolerates, `act` and `undo` refuse and `move`,
+// `show-first` and `approve-deferral` do not need.
 //
-// Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card or set the marker. 1: it could not, or
-// `act`, `relay`, `undo`, `move` or `show-first` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
+// Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
+// `act`, `relay`, `undo`, `move`, `show-first` or `approve-deferral` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
 // the usage line, `report`'s own for a `report` shape. The queue panel the Herdr add-on installs runs this command in
 // each repository it lists.
 
@@ -44,12 +49,12 @@ import { herdrCommand } from './lib/board-claim.mjs';
 import { relayToCoordinator } from './lib/coordinator.mjs';
 import { linearExec } from './lib/linear-api.mjs';
 import { readCoordinator } from './lib/merge-evidence.mjs';
-import { ACTIONS, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } from './lib/owner-queue.mjs';
+import { ACTIONS, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 import { JIRA_IDENTIFIER, LINEAR_IDENTIFIER, isAzureIdentifier } from './lib/tracker.mjs';
 
-const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off>]';
+const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off> | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
 const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' } };
 const RELAY_OPTIONS = { card: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' } };
 const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, record: { type: 'string' } };
@@ -57,9 +62,11 @@ const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, rec
 const REPORT_USAGE = 'usage: node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex>';
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' } };
 const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' } };
+const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' } };
 const REPORT_OPTIONS = { sha: { type: 'string' } };
 const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
+const HEAD = /^[0-9a-f]{40}$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 // The values of `args` as `options` names them, or null where it holds any other option or an operand.
@@ -135,6 +142,16 @@ function readShowFirst(args) {
   return { card: Number(card), state };
 }
 
+// The `approve-deferral` request, or null for any other shape: a positive card number, a head of 40 lowercase hex and a
+// review fingerprint of 64 lowercase hex, with no other option or operand.
+function readApproveDeferral(args) {
+  const values = strictValues(args, APPROVE_DEFERRAL_OPTIONS);
+  if (values === null) return null;
+  const { card, head, review } = values;
+  if (!CARD.test(card ?? '') || !HEAD.test(head ?? '') || !DIGEST.test(review ?? '')) return null;
+  return { card: Number(card), head: /** @type {string} */ (head), review: /** @type {string} */ (review) };
+}
+
 // The `report` request, or null for any other shape: one merge commit of 40 or 64 lowercase hex, with no other option
 // or operand.
 function readReport(args) {
@@ -166,6 +183,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb === 'undo') request = readUndo(args.slice(1));
   else if (verb === 'move') request = readMove(args.slice(1));
   else if (verb === 'show-first') request = readShowFirst(args.slice(1));
+  else if (verb === 'approve-deferral') request = readApproveDeferral(args.slice(1));
   else if (verb === 'report') request = readReport(args.slice(1));
   if (request === null) {
     output.error(verb === 'report' ? REPORT_USAGE : USAGE);
@@ -212,6 +230,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       output.log(JSON.stringify(document, null, 2));
     } else if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (request), output });
     else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (request), output });
+    else if (verb === 'approve-deferral') approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (request), output, executor: ghExec });
     else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (request), output });
     else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (request), output });
     return 0;

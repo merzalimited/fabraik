@@ -64,7 +64,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { assessReviewBody, authorizedClaudeReviewFallback, COMMIT_TEXT, decodeReviewText, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readFetchedSettings, REPLY_MAX, redact, saysNoVisualChange, SCREENSHOT, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery } from './board-move.mjs';
@@ -835,6 +835,50 @@ export function markShowFirst({ card, state, output, ...readers }) {
     throw new Error(`card ${card}: ${SHOW_FIRST} was not turned ${state}: ${cause(error)}${fix}`);
   }
   output.log(`owner-queue: card ${card}: ${SHOW_FIRST} ${state} written`);
+}
+
+/**
+ * Writes the owner's approval of card `card`'s deferred findings: the commit status DEFERRAL_CONTEXT on `head`, its
+ * description naming the deferred count and `review`, the fingerprint of the write-up the owner was shown. It reads the
+ * one open pull request from `job/<card>` in the configured repository and writes only where that pull request's head
+ * is `head`, its body's review fingerprint is `review` and its review line balances and defers a finding. Logs
+ * `owner-queue: card <n>: deferral approved at <head>`, or `already approved` where the latest status at `head` already
+ * approves that review and it wrote nothing. Throws one line, writing nothing, for any other pull request, head or
+ * review, an unreadable reply, or a failed write.
+ * @param {{ card: number, head: string, review: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor }} request
+ */
+export function approveDeferral({ card, head, review, output, executor }) {
+  const nameWithOwner = `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
+  const branch = `job/${card}`;
+  let pulls;
+  try {
+    pulls = JSON.parse(executor(['pr', 'list', '--repo', nameWithOwner, '--head', branch, '--state', 'open', '--json', 'headRefName,headRefOid,isCrossRepository,body']));
+  } catch (error) {
+    throw new Error(`the open pull request of ${branch} cannot be read: ${cause(error)}`);
+  }
+  if (!Array.isArray(pulls)) throw new Error(`the pull-request list for ${branch} is malformed`);
+  const own = pulls.filter((pull) => pull?.headRefName === branch && pull.isCrossRepository === false);
+  if (own.length !== 1) throw new Error(`${branch} has ${own.length} open pull requests in ${nameWithOwner}, not one`);
+  const [{ headRefOid, body }] = own;
+  if (typeof headRefOid !== 'string' || typeof body !== 'string') throw new Error(`the pull request of ${branch} is malformed`);
+  if (headRefOid !== head) throw new Error(`the pull request of ${branch} is at ${headRefOid}, not ${head}: ask the owner about its current head`);
+  const source = `the pull request body of ${branch}`;
+  const deferred = balancedDeferred(body, source);
+  if (deferred === null) throw new Error(`${source} has no review line that balances`);
+  if (deferred === 0n) throw new Error(`${source} defers no finding`);
+  if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
+  const repository = { nameWithOwner };
+  if (deferralCovered(body, source, readDeferralApproval(head, { exec: executor, repository }))) {
+    output.log(`owner-queue: card ${card}: deferral already approved at ${head}`);
+    return;
+  }
+  const description = `Owner approved ${deferred} deferred finding${deferred > 1n ? 's' : ''} at review ${review}`;
+  try {
+    executor(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${DEFERRAL_CONTEXT}`, '-f', `description=${description}`]);
+  } catch (error) {
+    throw new Error(`card ${card}: the deferral approval was not written: ${cause(error)}`);
+  }
+  output.log(`owner-queue: card ${card}: deferral approved at ${head}`);
 }
 
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);

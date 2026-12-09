@@ -1981,7 +1981,7 @@ test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as 
 });
 
 // What the entry prints for any argument shape it refuses.
-const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off>]';
+const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off> | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
 
 test('ANTI-REGRESSION: Undo refuses a record the panel did not write and any other request shape, before any read', async () => {
   const hex = (digit) => digit.repeat(64);

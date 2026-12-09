@@ -589,6 +589,15 @@ const reviewFields = (lines) => {
 // The deferred count of the readable write-up's review line, 0n where the line cannot be read.
 const deferredFindings = (text, source) => BigInt(reviewFields(sectionLines(text, 'Review', source) ?? []).fields?.[6] ?? 0);
 
+// The deferred count of the write-up's review line, or null where the line cannot be read or its raised count is not
+// its fixed, dismissed and deferred counts together.
+export const balancedDeferred = (body, source) => {
+  const { fields } = reviewFields(sectionLines(readable(body), 'Review', source) ?? []);
+  if (!fields) return null;
+  const [raised, fixed, dismissed, deferred] = fields.slice(3, 7).map(BigInt);
+  return raised === fixed + dismissed + deferred ? deferred : null;
+};
+
 // The owner's approval of deferred findings: a commit status of this context on the approved head.
 export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
 const DEFERRAL_DESCRIPTION = /^Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings) at review ([0-9a-f]{64})$/;
