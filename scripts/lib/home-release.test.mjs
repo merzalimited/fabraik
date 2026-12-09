@@ -6,7 +6,9 @@
 // by the production code under test.
 // One in-process runHomeInit test publishes a competing lock mid-run, the update tests move the Home's branch or lock
 // from inside the `exec` and `log` doubles, two unit tests call localReadEnv and unbornHead directly, and one runs Git's
-// own existence check on scratch repositories of both ref formats.
+// own existence check on scratch repositories of both ref formats. The hold tests enrol one real project clone in the
+// Home's committed list and answer its Herdr space, job terminals and origin identity through injected `herdrApp`, `hc`
+// and `gh` doubles, with real delivery-lane records and locks under a scratch delivery state.
 // Run: node --test scripts/lib/home-release.test.mjs
 //
 // Price tag: a few dozen scratch git repositories and small cache folders; no test reaches GitHub.
@@ -19,6 +21,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { lockLeadFile } from './cap-lock.mjs';
+import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, deliveryWorld } from './coordinator-fixtures.mjs';
 import { runCheck } from './fabraik-check.mjs';
 import { runUpdate } from './fabraik-update.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
@@ -69,6 +73,19 @@ const T3 = release({
   tag: 'v1.5.0', id: 42, assetId: 420, commit: '3'.repeat(40), publishedAt: '2026-03-01T00:00:00Z',
   files: [FILES[0], { path: 'docs/home-fixture.md', bytes: '# Home fixture, release three\n' }, FILES[2]],
 });
+// The hold's releases ship both contract files an activation is judged by: DELIVERY_LANE_CONTRACT (workflow-pin.mjs) and
+// HOME_COORDINATOR_CONTRACT (coordinator.mjs). Against HOLD_BASE, each of the next two changes one contract alone and the
+// last changes neither.
+const LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
+const HOME_CONTRACT = 'scripts/lib/herdr-cleanup.mjs';
+const holdRelease = (tag, id, publishedAt, { lane = '// lane v1\n', coordinator = '// coordinator v1\n', docs = '# Home fixture, contracts\n' } = {}) => release({
+  tag, id, assetId: id * 10, commit: `${'c'.repeat(38)}${id}`, publishedAt,
+  files: [FILES[0], { path: 'docs/home-fixture.md', bytes: docs }, FILES[2], { path: LANE_CONTRACT, bytes: lane }, { path: HOME_CONTRACT, bytes: coordinator }],
+});
+const HOLD_BASE = holdRelease('v2.0.0', 50, '2026-04-01T00:00:00Z');
+const LANE_ONLY = holdRelease('v2.1.0', 51, '2026-04-02T00:00:00Z', { lane: '// lane v2\n' });
+const COORDINATOR_ONLY = holdRelease('v2.2.0', 52, '2026-04-03T00:00:00Z', { coordinator: '// coordinator v2\n' });
+const NEITHER = holdRelease('v2.3.0', 53, '2026-04-04T00:00:00Z', { docs: '# Home fixture, contracts, edited\n' });
 const { payload, digest: DIGEST, metadata: METADATA, folderName: FOLDER_NAME, folders: FOLDERS } = T1;
 const OTHER_DIGEST = `sha256:${'1'.repeat(64)}`;
 
@@ -84,7 +101,7 @@ const lockFor = (locked) => lockText({ tag: `"${locked.tag}"`, commit: `"${locke
 // The releases served the way GitHub serves them: attestation through `exec`, metadata, assets and the one catalog
 // page through fetch. `metadata` and `asset` replace T1's; `catalog` lists the releases the catalog page holds.
 function serve(t, { metadata = METADATA, asset = payload, catalog = [T1, T2, T3] } = {}) {
-  const others = [T2, T3];
+  const others = [T2, T3, HOLD_BASE, LANE_ONLY, COORDINATOR_ONLY, NEITHER];
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = String(input);
     if (url === `${RELEASES}/tags/${TAG}`) return new Response(metadata);
@@ -1056,14 +1073,15 @@ function updatable(t, options) {
   return fx;
 }
 
-// runUpdate on the Home, in process, for `tag` (none where undefined); `log` sees each line as it is logged.
-async function homeUpdate(fx, tag, exec, log = (_line) => {}) {
+// runUpdate on the Home, in process, for `tag` (none where undefined); `log` sees each line as it is logged, and
+// `runners` adds the Herdr, gh and delivery-state runners the hold reads.
+async function homeUpdate(fx, tag, exec, log = (_line) => {}, runners = {}) {
   const lines = [];
   const options = {
     target: fx.target, canonical: LEGACY, tag, exec, log: (line) => { lines.push(line); log(line); },
-    env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user,
+    env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user, ...runners,
   };
-  // Cast through unknown: the options carry an absent tag and the Home's environment, which the installed update's type need not admit.
+  // Cast through unknown: the options carry an absent tag, the Home's environment and the hold's runners, which the installed update's type need not admit.
   const status = await runUpdate(/** @type {Parameters<typeof runUpdate>[0]} */ (/** @type {unknown} */ (options)));
   return { status, lines, text: lines.join('\n') };
 }
@@ -1361,4 +1379,120 @@ test("ANTI-REGRESSION: home update rolls back through update <older tag>, reusin
   const check = await fx.check(exec);
   assert.equal(check.status, 0, reply(check));
   assert.ok(check.lines.some((line) => line.startsWith('cache: healthy; ') && line.includes(FOLDER_NAME)), reply(check));
+});
+
+// ── home update hold ─────────────────────────────────────────────────────────
+const HOME_LIST = '.agents/home-projects.json';
+// Why a case reading a locked delivery lane skips: only Linux and Windows keep one.
+const UNLOCKED_LANE = process.platform === 'linux' || process.platform === 'win32' ? undefined : `only Linux and Windows keep a locked delivery lane, not ${process.platform}`;
+
+// A Home locked to `locked` whose list committed at HEAD enrols one coordinated project, a real clone whose origin is
+// the delivery lane's repository. Herdr lists that project's space with `job` in it: 'live', 'finished' (listed only with
+// --all) or none. `list` replaces the committed list's bytes. Returns the Home, the delivery world and the runners the
+// update takes.
+/** @param {import('node:test').TestContext} t @param {{ locked: ReturnType<typeof release>, job?: 'live' | 'finished', list?: string }} options */
+function coordinatedHome(t, { locked, job, list }) {
+  const fx = updatable(t, { locked });
+  const git = homeGit(fx);
+  const project = join(fx.base, 'one');
+  for (const args of [['init', '--quiet', project], ['-C', project, 'remote', 'add', 'origin', DELIVERY_ORIGIN]]) {
+    const step = spawnSync('git', args, { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+  }
+  const entry = { name: 'one', path: project, repository: DELIVERY_REPO, board: { tracker: 'github', owner: 'example', project: 1 }, coordinated: true };
+  writeFileSync(join(fx.target, HOME_LIST), list ?? `${JSON.stringify({ projects: [entry] }, null, 2)}\n`);
+  git('add', '--', HOME_LIST);
+  git('-c', 'commit.gpgSign=false', '-c', noHooks(fx), 'commit', '--quiet', '-m', 'enrol one project');
+  const world = deliveryWorld(t);
+  /** @param {string[]} args */
+  const herdrApp = async (args) => (args.length === 1 && args[0] === 'ls'
+    ? { code: 0, stdout: JSON.stringify({ spaces: [{ id: 'spone', name: 'one', folder: project, machine: null, active: false, tabs: [] }] }), stderr: '' }
+    : { code: 1, stdout: '', stderr: `unexpected herdr-app ${args.join(' ')}` });
+  /** @param {string[]} args */
+  const hc = async (args) => {
+    if (args[0] !== 'ls' || !args.includes('fabraik.space=spone')) return { code: 1, stdout: '', stderr: `unexpected hc ${args.join(' ')}` };
+    const listed = job === 'live' || (job === 'finished' && args.includes('--all'));
+    return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, terminals: listed ? [{ address: 't5', state: job, cwd: project }] : [] }), stderr: '' };
+  };
+  /** @param {string[]} args */
+  const gh = (args) => {
+    assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', DELIVERY_ORIGIN]);
+    return JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } });
+  };
+  const deliveryState = { platform: process.platform, accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir };
+  return { fx, world, runners: { herdrApp, hc, gh, deliveryState } };
+}
+
+// new behaviour
+test('ANTI-REGRESSION: home update holds an incompatible activation while a job or delivery remains', async (t) => {
+  const exec = serve(t);
+  // Runs `update <target>` on the coordinated Home and checks it ended with `status` and left the lock as it was; a hold
+  // (exit 7) has staged the target's cache folder.
+  /** @param {ReturnType<typeof coordinatedHome>} home @param {ReturnType<typeof release>} target @param {number} status */
+  const refused = async ({ fx, runners }, target, status) => {
+    const before = lockState(fx);
+    const result = await homeUpdate(fx, target.tag, exec, undefined, runners);
+    assert.equal(result.status, status, reply(result));
+    assert.deepEqual(lockState(fx), before, 'the ref, the staged entry or the working lock changed');
+    if (status === 7) assert.ok(existsSync(join(dirname(fx.folder), target.folderName)), `the held target's cache was not staged: ${reply(result)}`);
+    return result;
+  };
+
+  await t.test('the delivery-lane contract changed alone holds while a live job remains', async (st) => {
+    await refused(coordinatedHome(st, { locked: HOLD_BASE, job: 'live' }), LANE_ONLY, 7);
+  });
+
+  await t.test('the home coordinator contract changed alone holds while a live job remains', async (st) => {
+    await refused(coordinatedHome(st, { locked: HOLD_BASE, job: 'live' }), COORDINATOR_ONLY, 7);
+  });
+
+  await t.test('an incompatible rollback to an older release holds while a retained job remains', async (st) => {
+    await refused(coordinatedHome(st, { locked: LANE_ONLY, job: 'finished' }), HOLD_BASE, 7);
+  });
+
+  await t.test('an enrolment committed at HEAD but deleted in the checkout still holds', async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE, job: 'live' });
+    rmSync(join(home.fx.target, HOME_LIST));
+    await refused(home, COORDINATOR_ONLY, 7);
+  });
+
+  await t.test('a delivery readiness record with no job holds', { skip: UNLOCKED_LANE }, async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE });
+    const ready = join(home.world.lockRoot, DELIVERY_LOCK_LEAF, 'ready.json');
+    mkdirSync(dirname(ready), { recursive: true, mode: 0o700 });
+    writeFileSync(ready, '{}', { mode: 0o600 });
+    await refused(home, LANE_ONLY, 7);
+  });
+
+  await t.test('a held delivery lock exits 4', { skip: UNLOCKED_LANE }, async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE });
+    const lane = join(home.world.lockRoot, DELIVERY_LOCK_LEAF);
+    mkdirSync(lane, { mode: 0o700 });
+    const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
+    assert.ok(lock, 'the test holds the lane delivery lock');
+    try {
+      const result = await refused(home, LANE_ONLY, 4);
+      assert.match(result.text, /finish the current delivery/i, reply(result));
+    } finally {
+      lock.release();
+    }
+  });
+
+  await t.test('a change to neither contract activates while a live job remains', async (st) => {
+    const { fx, runners } = coordinatedHome(st, { locked: HOLD_BASE, job: 'live' });
+    const result = await homeUpdate(fx, NEITHER.tag, exec, undefined, runners);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(homeGit(fx)('show', `HEAD:${LOCK}`), lockFor(NEITHER).trim());
+    assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockFor(NEITHER));
+  });
+
+  await t.test('an unreadable Herdr listing exits 4', async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE, job: 'live' });
+    home.runners.herdrApp = async () => ({ code: 1, stdout: '', stderr: 'herdr-app is not running' });
+    await refused(home, LANE_ONLY, 4);
+  });
+
+  await t.test('a corrupt committed project list exits 4', async (st) => {
+    await refused(coordinatedHome(st, { locked: HOLD_BASE, job: 'live', list: '{ "projects": [\n' }), LANE_ONLY, 4);
+  });
 });
