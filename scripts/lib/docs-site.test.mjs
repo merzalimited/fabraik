@@ -562,6 +562,12 @@ test('site profile refuses a missing, malformed or hostile .agents/docs-site.jso
   assert.throws(() => readSiteProfile(dir), refusing('brand.folder'), 'read refuses a brand folder that links outside the root');
 });
 
+test('navbar title names the logo link independently of either theme image', async () => {
+  const config = await canonicalConfig();
+  assert.equal(Reflect.get(config.themeConfig.navbar, 'title'), 'Fabraik documentation');
+  assert.ok(!config.themeConfig.navbar.logo.alt);
+});
+
 test('site config keeps strict link checks and renders each skill once', async () => {
   const config = await canonicalConfig();
   const sitePackage = JSON.parse(readFileSync(path.join(root, 'docs-site/package.json'), 'utf8'));
