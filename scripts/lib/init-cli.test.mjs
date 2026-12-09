@@ -1447,11 +1447,11 @@ test('fabraik init --home TAG and check report a Git that cannot be run', async 
   });
 });
 
+// What init prints, and exits 4 on, where the commit or the checkout does not hold the verified lock.
+const LOCK_MISMATCH_LINE = 'init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the verified lock; run fabraik check, which names the difference';
+
 test('fabraik check logs a variable listing ended by a signal after a successful version probe as Git not running and exits 4', (t) => {
-  if (process.platform === 'win32') {
-    t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
-    return;
-  }
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
   const fx = homeScratch(t, homeRelease());
   const PATH = standInGitPath(fx.base, 'listing-kill-git', String(fx.env.PATH), '--local-env-vars', 'kill -KILL $$');
   const version = spawnSync('git', ['--version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
@@ -1471,34 +1471,99 @@ test('fabraik init --home TAG reports a Git filter that changed the committed lo
 
   const result = fx.run('init', '--home', release.tag, '--target', fx.target);
   assert.equal(result.status, 4, report(result));
-  assert.ok(result.stdout.split('\n').includes(`init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit ${LOCK} as it stands`), report(result));
+  assert.ok(result.stdout.split('\n').includes(LOCK_MISMATCH_LINE), report(result));
 });
 
-test('fabraik init --home TAG reports a Git hook that changed the committed and checked-out lock as incomplete', (t) => {
-  if (process.platform === 'win32') {
-    t.diagnostic('Not run: the hook is a shell command');
-    return;
-  }
+test('fabraik check runs no program from the target through a relative PATH entry, and judges the Home normally', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
   const release = homeRelease();
   const fx = homeScratch(t, release);
-  const tampered = join(fx.base, 'tampered-lock.json');
-  const tamperedBytes = lockBytes(release, { digest: `"sha256:${'2'.repeat(64)}"` });
-  writeFileSync(tampered, tamperedBytes);
-  fx.git('config', 'hook.tamper.event', 'pre-commit');
-  fx.git('config', 'hook.tamper.command', `cp '${tampered}' ${LOCK} && git add -- ${LOCK}`);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+  const marker = join(fx.base, 'target-git-ran');
+  mkdirSync(join(fx.target, 'bin'));
+  writeFileSync(join(fx.target, 'bin', 'git'), `#!/bin/sh\necho ran >'${marker}'\nexit 1\n`, { mode: 0o755 });
 
-  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
-  assert.equal(fx.git('show', `HEAD:${LOCK}`), tamperedBytes, 'the hook did not change the committed lock');
-  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), tamperedBytes, 'the hook did not change the checked-out lock');
+  const result = fx.runWith({ PATH: `bin${delimiter}${fx.env.PATH}` }, 'check', '--target', fx.target);
+  assert.equal(existsSync(marker), false, `check ran the Git program in the target\n${report(result)}`);
+  assert.equal(result.status, 0, report(result));
+  assert.ok(result.stdout.split('\n').includes(`lock: healthy; ${release.tag} ${release.receipt.digest}, attested commit ${release.commit}`), report(result));
+});
+
+test('fabraik check on a target that is a regular file names it as no worktree root, never as a program that cannot be run', (t) => {
+  const fx = homeScratch(t, homeRelease());
+  const file = join(fx.base, 'a-file');
+  writeFileSync(file, 'not a folder\n');
+
+  const result = fx.run('check', '--target', file);
   assert.equal(result.status, 4, report(result));
-  assert.ok(result.stdout.split('\n').includes(`init --home: incomplete: the lock committed at HEAD and in the checkout differs from the verified lock, so a Git hook changed it; remove that hook, delete ${LOCK} and commit the deletion, then run fabraik init --home ${release.tag} again`), report(result));
+  assert.match(result.stdout, /^check unavailable: .*target is not a git-worktree root.*; name the top folder of an accessible git worktree with --target DIR$/m, report(result));
+  assert.doesNotMatch(result.stdout, /Git could not be run/, report(result));
+});
+
+test('fabraik check with GIT_TRACE set reports no incomplete listing and judges the Home normally', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+
+  const result = fx.runWith({ GIT_TRACE: '1' }, 'check', '--target', fx.target);
+  assert.doesNotMatch(result.stdout, /incomplete list/, report(result));
+  assert.equal(result.status, 0, report(result));
+  assert.ok(result.stdout.split('\n').includes(`lock: healthy; ${release.tag} ${release.receipt.digest}, attested commit ${release.commit}`), report(result));
+});
+
+test('fabraik check reports the diagnostic of a variable listing that ends with exit 128', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const fx = homeScratch(t, homeRelease());
+  const PATH = standInGitPath(fx.base, 'listing-diagnostic-git', String(fx.env.PATH), '--local-env-vars', 'echo "fatal: stand-in diagnostic" >&2; exit 128');
+  const listing = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+  assert.equal(listing.status, 128, 'the stand-in does not end the listing with exit 128');
+
+  const result = fx.runWith({ PATH }, 'check', '--target', fx.target);
+  assert.equal(result.status, 4, report(result));
+  assert.match(result.stdout, /^check unavailable: .*fatal: stand-in diagnostic/m, report(result));
+});
+
+// The stand-in `commit` tests below place the verified lock's twin, another digest, in the checkout.
+const tamperedLock = (fx, release) => {
+  const path = join(fx.base, 'tampered-lock.json');
+  const bytes = lockBytes(release, { digest: `"sha256:${'2'.repeat(64)}"` });
+  writeFileSync(path, bytes);
+  return { path, bytes };
+};
+
+test('fabraik init --home TAG reports a commit that holds another lock in both HEAD and the checkout as incomplete', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const tampered = tamperedLock(fx, release);
+  const PATH = standInGitPath(fx.base, 'both-copies-git', String(fx.env.PATH), 'commit', `cp '${tampered.path}' '${join(fx.target, LOCK)}' && git -C '${fx.target}' add -- ${LOCK}`);
+
+  const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(fx.git('show', `HEAD:${LOCK}`), tampered.bytes, 'the stand-in did not change the committed lock');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), tampered.bytes, 'the stand-in did not change the checked-out lock');
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes(LOCK_MISMATCH_LINE), report(result));
+});
+
+test('fabraik init --home TAG reports a checked-out lock another than the verified one, under a commit that holds the verified one, as incomplete', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const tampered = tamperedLock(fx, release);
+  const real = String(fx.env.PATH).replaceAll("'", "'\\''");
+  const PATH = standInGitPath(fx.base, 'checkout-only-git', String(fx.env.PATH), 'commit', `(PATH='${real}'; export PATH; git "$@") || exit $?; cp '${tampered.path}' '${join(fx.target, LOCK)}'; exit 0`);
+
+  const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(fx.git('show', `HEAD:${LOCK}`), lockBytes(release), 'the commit does not hold the verified lock');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), tampered.bytes, 'the stand-in did not change the checked-out lock');
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes(LOCK_MISMATCH_LINE), report(result));
 });
 
 test('fabraik init --home TAG reports a committed lock Git cannot read as incomplete, never as a filter', (t) => {
-  if (process.platform === 'win32') {
-    t.diagnostic('Not run: a shell script cannot stand in for git on Windows');
-    return;
-  }
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
   const release = homeRelease();
   const fx = homeScratch(t, release);
   const PATH = standInGitPath(fx.base, 'unreadable-git', String(fx.env.PATH), 'cat-file', 'echo "fatal: unreadable object" >&2; exit 128');
@@ -1513,6 +1578,21 @@ test('fabraik init --home TAG reports a committed lock Git cannot read as incomp
 test('fabraik init --home TAG refuses a HEAD that names an absent tag as not a branch, and writes nothing', (t) => {
   const release = homeRelease();
   const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/absent\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/absent\n');
+  const before = homeImage(fx);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, /^init --home: refused \(HEAD names refs\/tags\/absent, not a branch; check out a branch\); nothing was written to the Home\.$/m, report(result));
+  assert.deepEqual(homeImage(fx), before);
+});
+
+test('fabraik init --home TAG refuses a HEAD that names an absent tag as not a branch though a valid lock is uncommitted, and writes nothing', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  mkdirSync(join(fx.target, '.agents'), { recursive: true });
+  writeFileSync(join(fx.target, LOCK), lockBytes(release));
   writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/absent\n');
   assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/absent\n');
   const before = homeImage(fx);
@@ -1594,19 +1674,42 @@ test('fabraik init refuses a Home lock HEAD commits though a replacement view of
   assert.deepEqual(refused.transcript, []);
 });
 
-test('fabraik init fetches nothing for its Home lock probe in a clone missing the tree HEAD names', (t) => {
+// What init prints, and exits 1 on, where HEAD's tree cannot be read without a fetch, so it cannot rule out a Home.
+const UNREAD_TREE_LINE = /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \(.+\), so init cannot rule out a Fabraik Home; fetch the missing objects, then run init again$/m;
+
+// The trace's first line that starts a fetch, or -1.
+const fetchAt = (lines) => lines.findIndex((line) => / fetch( |$)/.test(line));
+
+test('fabraik init refuses a clone missing the tree HEAD names, since it cannot rule out a Home, and fetches nothing', (t) => {
+  const release = homeRelease();
+  const { fx, clone, before } = treelessClone(t, release);
+  const trace = join(fx.base, 'git-trace.txt');
+
+  const result = fx.runWith({ GIT_TRACE: trace }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const lines = readFileSync(trace, 'utf8').split('\n');
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, UNREAD_TREE_LINE, report(result));
+  assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone');
+  assert.equal(fetchAt(lines), -1, `init fetched\n${lines.join('\n')}`);
+});
+
+test('fabraik init under an older Git in a clone missing the tree HEAD names fetches nothing before its workflow read', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
   const release = homeRelease();
   const { fx, clone } = treelessClone(t, release, ({ target }) => {
     mkdirSync(join(target, '.agents'), { recursive: true });
     writeFileSync(join(target, LOCK), lockBytes(release));
   });
+  const PATH = olderGitPath(fx.base, String(fx.env.PATH));
+  const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+  assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
   const trace = join(fx.base, 'git-trace.txt');
 
-  const result = fx.runWith({ GIT_TRACE: trace }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const result = fx.runWith({ PATH, GIT_TRACE: trace }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
   const lines = readFileSync(trace, 'utf8').split('\n');
   // The install step's workflow read below is a pre-existing lazy fetch outside this test, filed as a follow-up.
   const read = lines.findIndex((line) => line.includes('rev-parse --verify --quiet HEAD:.github/workflows/tests.yml'));
   assert.notEqual(read, -1, `init never reached its workflow read\n${report(result)}`);
-  const fetch = lines.findIndex((line) => / fetch( |$)/.test(line));
-  assert.ok(fetch === -1 || fetch > read, `init fetched before its Home lock probe finished\n${lines.slice(0, read + 1).join('\n')}`);
+  const fetch = fetchAt(lines);
+  assert.ok(fetch === -1 || fetch > read, `init fetched before its workflow read\n${lines.slice(0, read + 1).join('\n')}`);
 });
