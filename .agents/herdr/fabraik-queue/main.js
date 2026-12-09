@@ -2735,7 +2735,7 @@ export default class Queue extends View {
             .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true).ml_auto()))
             .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true)] : []))
           .child(this.sheetOpener(`${BOARD_ID}title-${card.card}`, { repository: board.repository, card: card.card }).accessibility_label(name).tooltip(name)
-            .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.raised)
+            .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
             .focus((s) => s.border_color(t.foreground))
             .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
             .child(div().text_size(13.5).font_semibold().line_height("19px").max_h(57).overflow_hidden()
@@ -2762,7 +2762,7 @@ export default class Queue extends View {
         const what = found === undefined
           ? div().min_w(0).child(`card ${blocker}, not on this board, so the panel cannot open it`)
           : this.sheetOpener(`${BOARD_ID}blocker-${card.card}-${blocker}`, { repository: board.repository, card: blocker }).min_w(0).max_w_full().flex().flex_col().items_start()
-            .rounded(4).border_1().border_color(t.raised).focus((s) => s.border_color(t.foreground)).text_color(t.foreground).underline()
+            .rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground)).text_color(t.foreground).underline()
             .child(div().line_height(1.4).child(`card ${blocker}, ${floorTitle(found.title)}`));
         return h_flex().flex_wrap().items_center().gap(4).child("Blocked: waits for").child(what).child("to merge first.");
       }))
