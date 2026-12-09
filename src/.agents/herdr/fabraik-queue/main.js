@@ -36,7 +36,7 @@ import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { v_flex, h_flex, TextView, Button, Toggle, InputState, Input, Progress, ProgressTrack, ProgressIndicator, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, props, shared, setShared, openOverlay, closeOverlay, settings } from "herdr";
+import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings } from "herdr";
 
 // Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once.
 const EXEC_OPTIONS = { timeout: 600000 };
@@ -46,7 +46,7 @@ const EXEC_OPTIONS = { timeout: 600000 };
 const SHOT_MAX_HEIGHT = 360;
 const CACHE_FORMAT = 2;
 const MAX_ANSWER = 500;
-// The kit takes an alpha as a last hex pair: 26 is 15 %.
+// The kit takes an alpha as a last hex pair: 26 is 15 %, a chip's tint on Herdr's own colours.
 const CHIP_ALPHA = "26";
 // 00 is fully clear: a ghost control's outline at rest.
 const GHOST_ALPHA = "00";
@@ -179,8 +179,8 @@ const SHEET_MAX_WIDTH = "92%";
 // The sheet's slide in: its length, and the wait that lets the off-edge draw paint first, two frames at 60 Hz.
 const SLIDE_MS = 150;
 const SLIDE_WAIT_MS = 32;
-// 99 is 60 %, the shade over the Floor or the Board behind the sheet.
-const SHADE_ALPHA = "99";
+// a6 is 65 %, the shade over the Floor or the Board behind the sheet.
+const SHADE_ALPHA = "a6";
 // The Floor's columns after the project's, each named with a dot and an underline in its role.
 const STAGES = [
   { id: "suggested", label: "Suggested", role: "accent" },
@@ -223,8 +223,88 @@ const CARD_STATES = new Map([["In review", { role: "working", label: "Merging" }
 // The strip's chips name each kind shortly; it shows three at most.
 const SHORT_KINDS = { merge: "merge", question: "question", "usage-limit": "stopped", suggested: "suggested", failure: "failed run" };
 const STRIP_CHIPS = 3;
-// 14 is 8 %, the fill of a blocked note and of a column list a dragged card would land in.
+// 14 is 8 %, the faint tint on Herdr's own colours: the fill of a blocked note and of a column list a dragged card would
+// land in.
 const FAINT_ALPHA = "14";
+// The owner's mockup draws its Graphite, Ink and Paper themes in its own colours, each under its Herdr role name, with
+// `ansi2` as its `done` and `dim` as the shade of it that reaches 4.5:1. `shades` is each role's text shade, `chip` and
+// `faint` its two tints as alphas.
+const TINTED_ROLES = ["blocked", "working", "done", "accent", "idle", "ansi5"];
+const everyRole = (alpha) => Object.fromEntries(TINTED_ROLES.map((role) => [role, alpha]));
+const MOCKUP_THEMES = {
+  graphite: {
+    roles: {
+      surface: "#1b1d21", canvas: "#14161a", raised: "#22252b", popover: "#262a31", chrome: "#16181c", selected: "#2c313a",
+      hover: "#2a2e36", background: "#121417", foreground: "#e6e8ec", muted: "#98a0ad", dim: "#89919e", border: "#313640",
+      input: "#3c4350", accent: "#6aa6ff", accent_foreground: "#0d131d", blocked: "#f06a6a", working: "#e6b450", done: "#56c288",
+      idle: "#7b8494", ansi5: "#b48ef7", solid: "#e6e8ec", solid_foreground: "#14161a", ansi2: "#56c288",
+    },
+    shades: { blocked: "#f28181", working: "#e6b450", done: "#56c288", accent: "#6fa9ff", idle: "#9ba2ae", ansi5: "#b995f8" },
+    chip: everyRole("29"),
+    faint: everyRole("1f"),
+  },
+  ink: {
+    roles: {
+      surface: "#151c27", canvas: "#0f151e", raised: "#1c2533", popover: "#212c3c", chrome: "#111722", selected: "#253347",
+      hover: "#233043", background: "#0c1118", foreground: "#e7eef8", muted: "#93a6be", dim: "#8393a9", border: "#2a394e",
+      input: "#374a64", accent: "#7cc4fa", accent_foreground: "#0c1520", blocked: "#f27474", working: "#f0be67", done: "#58c996",
+      idle: "#7c90aa", ansi5: "#c19bf8", solid: "#e7eef8", solid_foreground: "#0f151e", ansi2: "#58c996",
+    },
+    shades: { blocked: "#f48484", working: "#f0be67", done: "#58c996", accent: "#7cc4fa", idle: "#96a6bb", ansi5: "#c19bf8" },
+    chip: everyRole("29"),
+    faint: everyRole("1f"),
+  },
+  paper: {
+    roles: {
+      surface: "#ffffff", canvas: "#f4f6f9", raised: "#ffffff", popover: "#f8f9fb", chrome: "#eef1f5", selected: "#e5eaf1",
+      hover: "#edf0f5", background: "#ffffff", foreground: "#182230", muted: "#556375", dim: "#637284", border: "#d5dce6",
+      input: "#bcc6d4", accent: "#1864ab", accent_foreground: "#ffffff", blocked: "#c92a2a", working: "#b4690e", done: "#1f7a4c",
+      idle: "#68778a", ansi5: "#7048e8", solid: "#182230", solid_foreground: "#ffffff", ansi2: "#1f7a4c",
+    },
+    shades: { blocked: "#bc2727", working: "#93560b", done: "#1d7247", accent: "#1864ab", idle: "#596576", ansi5: "#6b41e7" },
+    chip: { blocked: "24", accent: "24", done: "24", ansi5: "24", working: "26", idle: "29" },
+    faint: { blocked: "1a", accent: "1a", done: "1a", ansi5: "1a", working: "1c", idle: "1f" },
+  },
+};
+// The palette's own key for the mockup theme it draws, which `tint`, `faint` and `ink` read; none on Herdr's colours.
+const MOCKUP = Symbol("mockup theme");
+
+// Herdr's presets, or none where it cannot list them, so a failed list never stops a view drawing.
+function presetThemes() {
+  try {
+    return themes();
+  } catch {
+    return [];
+  }
+}
+
+// The colours the panel draws: a mockup theme's where Herdr shows its preset of that name unchanged in every role the
+// mockup replaces, else Herdr's own with `done` as `ansi2` (green) and `dim` as `muted`.
+/** @returns {Record<string, string>} */
+function palette(colours, presets) {
+  const mockup = Array.isArray(presets) ? Object.entries(MOCKUP_THEMES).find(([name, { roles }]) => presets.some((preset) =>
+    preset?.name === name && typeof preset.colors === "object" && preset.colors !== null
+    && Object.keys(roles).every((role) => colours[role] === preset.colors[role])))?.[1] : undefined;
+  const drawn = mockup === undefined ? { done: colours.ansi2, dim: colours.muted } : mockup.roles;
+  // An empty target: Herdr's own object may hold its roles fixed, which a proxy over it could not answer differently.
+  return new Proxy({}, { get: (_target, name) => (name === MOCKUP ? mockup : drawn[name] ?? colours[name]) });
+}
+
+// The role a mockup theme draws in `colour`: every colour the panel tints or shades is one of TINTED_ROLES.
+const tintedRole = (mockup, colour) => /** @type {string} */ (TINTED_ROLES.find((role) => mockup.roles[role] === colour));
+// `colour` at the tint the mockup theme gives the role it draws, keyed by its value, or at Herdr's `alpha` on its own colours.
+const tinted = (t, colour, kind, alpha) => {
+  const mockup = t[MOCKUP];
+  return colour + (mockup === undefined ? alpha : mockup[kind][tintedRole(mockup, colour)]);
+};
+const tint = (t, colour) => tinted(t, colour, "chip", CHIP_ALPHA);
+const faint = (t, colour) => tinted(t, colour, "faint", FAINT_ALPHA);
+// The text shade of the role `colour` draws, which reaches 4.5:1 on the mockup's grounds and tints; `foreground` on
+// Herdr's own colours, whose pairs are the theme's.
+const ink = (t, colour) => {
+  const mockup = t[MOCKUP];
+  return mockup === undefined ? t.foreground : mockup.shades[tintedRole(mockup, colour)];
+};
 // What a Board write's success line adds to its words, and the lines for a board that takes no moves or no Show me first.
 const MOVE_CONFIRMS = "; the board confirms on its next read";
 const MOVES_NOT_GITHUB = "Moves and Show me first not offered: the panel changes cards only on a GitHub board; change them in your tracker";
@@ -446,7 +526,7 @@ function solidButton(t, id, label, onClick, disabled) {
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer()).when(disabled, (el) => el.opacity(0.6)).child(label);
 }
 
-// The item's kind: its label in the foreground on a tint of its role, outlined in that role; a handled item's label is
+// The item's kind: its label in its role's text shade on a tint of its role, outlined in that tint; a handled item's label is
 // muted, with no tint or outline.
 function kindChip(t, item, handled) {
   return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[CHIP_ROLES[item.category]], kindLabel(item));
@@ -454,13 +534,13 @@ function kindChip(t, item, handled) {
 
 const chipBox = () => div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5).font_semibold();
 
-// A chip's label in the foreground on a tint of `role`, outlined in that role, led where `dotted` by a dot in that role.
-const roleChip = (t, role, label, dotted = false) => chipBox().text_color(t.foreground).bg(role + CHIP_ALPHA).border_1().border_color(role)
+// A chip's label in `role`'s text shade on a tint of `role`, outlined in that tint, led where `dotted` by a dot in that role.
+const roleChip = (t, role, label, dotted = false) => chipBox().text_color(ink(t, role)).bg(tint(t, role)).border_1().border_color(tint(t, role))
   .when(dotted, (el) => el.gap(5).child(div().flex_none().size(6).rounded(3).bg(role))).child(label);
 
 // A count in the foreground, monospace, on a tint of `role`.
 const countChip = (t, role, text) => div().flex_none().h(16).px(5).rounded(4).flex().items_center().justify_center().font_family(monoFace())
-  .text_size(11).font_semibold().text_color(t.foreground).bg(role + CHIP_ALPHA).child(text);
+  .text_size(11).font_semibold().text_color(t.foreground).bg(tint(t, role)).child(text);
 
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
@@ -1044,7 +1124,7 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
       .when(Boolean(note), (el) => el.child(mutedLine(t, note).text_size(11.5))))
     .when(Boolean(notice), (el) => el.child(notice.flex_none().text_size(11.5).px(12).pt(8)))
     .child(v_flex().id(`${BOARD_ID}list-${id}`).flex_1().min_h(0).overflow_y_scrollbar().px(8).pt(8).pb(8).gap(BOARD_LIST_GAP)
-      .when(drop?.marked === true, (el) => el.bg(t.accent + FAINT_ALPHA))
+      .when(drop?.marked === true, (el) => el.bg(faint(t, t.accent)))
       .children(list.length === 0 && empty !== null ? [mutedLine(t, empty)] : list));
 }
 
@@ -1052,7 +1132,7 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
 // outlined in it, the others on `surface` outlined in `border`.
 const rankBadge = (t, rank) => div().flex_none().size(20).rounded(5).flex().items_center().justify_center().font_family(monoFace())
   .text_size(11.5).font_semibold().text_color(t.foreground).border_1()
-  .border_color(rank === 1 ? t.ansi5 : t.border).bg(rank === 1 ? t.ansi5 + CHIP_ALPHA : t.surface).child(String(rank));
+  .border_color(rank === 1 ? t.ansi5 : t.border).bg(rank === 1 ? tint(t, t.ansi5) : t.surface).child(String(rank));
 
 // Opens `view` over the window in Herdr's one window overlay of this key, so a view opened while another shows takes its
 // place there.
@@ -2036,7 +2116,7 @@ export default class Queue extends View {
     const off = running !== undefined;
     return pressedBy(Button.new(`fabraik-queue-choice-${index}-${item.key}`).accessibility_label(`${label} for ${menuRecipient(item)}`)
       .w_full().px(10).py(8).flex().flex_col().items_start().gap(2).rounded(6).border_1()
-      .border_color(preferred ? t.ansi5 : t.border).bg(preferred ? t.ansi5 + CHIP_ALPHA : t.surface)
+      .border_color(preferred ? t.ansi5 : t.border).bg(preferred ? tint(t, t.ansi5) : t.surface)
       .focus((s) => s.border_color(t.foreground)).disabled(off), (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx))
       .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
       .child(div().text_size(12.5).font_semibold().text_color(off ? t.dim : t.foreground).child(running === label ? "Working" : label))
@@ -2053,7 +2133,7 @@ export default class Queue extends View {
       return Toggle.new(`fabraik-queue-choice-${index}-${key}`).pressed(on).disabled(off).accessibility_label(`${label} for ${menuRecipient(item)}`)
         .h(24).min_w(24).px(8).flex().items_center().rounded(6).border_1().border_color(on ? t.accent : t.muted)
         .focus((s) => s.border_color(t.foreground)).text_color(off ? t.dim : t.foreground)
-        .when(on, (el) => el.bg(t.accent + CHIP_ALPHA))
+        .when(on, (el) => el.bg(tint(t, t.accent)))
         .when(!off, (el) => el.cursor_pointer())
         .when(!off && !on, (el) => el.hover((s) => s.bg(t.hover)))
         .on_change((checked, cx) => this.choose(item, q, key, label, checked, cx))
@@ -2704,7 +2784,7 @@ export default class Queue extends View {
     const name = blocked ? `${ref} ${title}. ${blocked}` : `${ref} ${title}`;
     const proposal = card.title.startsWith(PROPOSED);
     const state = proposal ? undefined : CARD_STATES.get(card.column);
-    const rule = proposal ? t.accent + CHIP_ALPHA : blocked ? t.blocked : state === undefined ? null : t[state.role];
+    const rule = proposal ? tint(t, t.accent) : blocked ? t.blocked : state === undefined ? null : t[state.role];
     const key = `${board.repository}#${card.card}`;
     const moves = cardMoves(board, card, rank, ordered);
     const off = this.boardMove !== null || this.boardMoved !== null || this.sheetOpen;
@@ -2755,7 +2835,7 @@ export default class Queue extends View {
   // link opening its own sheet, one off it is named with why it does not open. The next card says it is skipped until
   // the blockers merge.
   blockerNote(t, board, card, next) {
-    return v_flex().gap(2).px(8).py(6).rounded(5).bg(t.blocked + FAINT_ALPHA).border_1().border_color(t.blocked + CHIP_ALPHA)
+    return v_flex().gap(2).px(8).py(6).rounded(5).bg(faint(t, t.blocked)).border_1().border_color(tint(t, t.blocked))
       .text_size(12.5).line_height(1.4)
       .children(card.blockers.map((blocker) => {
         const found = board.cards.find((other) => other.card === blocker);
@@ -3208,7 +3288,7 @@ export default class Queue extends View {
   }
 
   render(cx) {
-    const t = theme();
+    const t = palette(theme(), presetThemes());
     const cache = this.state.kind === "read" ? this.state.cache : null;
     const readAge = () => stampLine("Read", cache.refreshedAt).text_color(t.muted);
     const failures = [

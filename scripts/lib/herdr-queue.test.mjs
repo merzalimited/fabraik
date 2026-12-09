@@ -3950,7 +3950,7 @@ test("a Decisions chip takes the Inbox's role for its kind, and a Floor tile kee
     assert.ok(chips.length > 0, `a ${label} chip is drawn`);
     for (const chip of chips) {
       assert.deepEqual([called(chip, 'border_color').at(-1)?.[0], called(chip, 'bg').at(-1)?.[0], called(chip, 'text_color').at(-1)?.[0]],
-        [role, `${role}26`, 'foreground'], `the ${label} chip is outlined and tinted in ${role}, its label in the foreground`);
+        [`${role}26`, `${role}26`, 'foreground'], `the ${label} chip is outlined and tinted in ${role}, its label in the foreground`);
     }
   }
 
@@ -4508,7 +4508,7 @@ const SHEET_CARDS = [floorCard(2, 'Build it', 'Ready'), floorCard(5, 'Ship it', 
 const sheetCache = (cards) => ({ ...panelCache([]), boards: [floorBoard('a', { cards, merged: [{ sha: 'm2', at: localTime(12, 0, 1), subject: 'Merged one (#10)' }] })] });
 const nodeWithId = (tree, id) => [...walk(tree)].map(([node]) => node).find((node) => node.elementId === id);
 const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}/repos/a#${card}`);
-const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chrome99'));
+const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;
 const onlyRefreshes = (host) => ran(host).every(({ args }) => args[1] === 'refresh');
 
@@ -5643,7 +5643,7 @@ test("the Board's columns are five equal-width wells on canvas, each under a 2 h
   const tree = host.render();
   const expected = [
     ['needs', 'blocked', 'Needs you', '0'], ['backlog', 'idle', 'Backlog', '1'], ['ready', 'ansi5', 'Ready to build', '0'],
-    ['progress', 'working', 'In progress', '0'], ['merged', 'done', 'Merged', '0 new'],
+    ['progress', 'working', 'In progress', '0'], ['merged', 'ansi2', 'Merged', '0 new'],
   ];
   assert.equal(boardColumns(tree).length, 5, 'five columns');
   for (const [id, role, label, count] of expected) {
@@ -6161,11 +6161,11 @@ const declared = (node) => called(node, 'focus').flatMap(([declare]) => {
   declare(style);
   return style.calls;
 });
-// The chip in `node` reading `label`: its label in the foreground on a tint of `role`, outlined in `role` and led by a dot in it.
+// The chip in `node` reading `label`: its label in the foreground on a tint of `role`, outlined in that tint and led by a dot in `role`.
 function assertDottedChip(node, label, role, what) {
   const chip = pathTo(node, label).at(-1);
   assert.equal(lastCall(chip, 'bg'), `${role}26`, `${what}: the ${label} chip is tinted in the ${role} role`);
-  assert.equal(lastCall(chip, 'border_color'), role, `${what}: the ${label} chip is outlined in the ${role} role`);
+  assert.equal(lastCall(chip, 'border_color'), `${role}26`, `${what}: the ${label} chip is outlined in the ${role} role`);
   assert.equal(lastCall(chip, 'text_color'), 'foreground', `${what}: the ${label} chip reads in the foreground`);
   const dot = chip.kids.find((kid) => typeof kid !== 'string' && kid.kids.length === 0 && lastCall(kid, 'bg') === role);
   assert.ok(dot, `${what}: the ${label} chip is led by a dot in the ${role} role`);
@@ -6226,7 +6226,7 @@ test('a Board card leads with its monospace reference, a Ready card after its ra
     assert.deepEqual(strings(node).slice(0, 2), lead, `card ${card}: the card leads with ${lead.join(' ')}`);
   }
   assertDottedChip(boardCardOf(tree, 7), 'Merging', 'working', 'card 7');
-  assertDottedChip(boardCardOf(tree, 8), 'Awaiting your yes', 'done', 'card 8');
+  assertDottedChip(boardCardOf(tree, 8), 'Awaiting your yes', 'ansi2', 'card 8');
 });
 
 // new behaviour: a Board card marks its state with a 3 wide rule at its left, a proposal is dashed on surface, and a
@@ -6246,7 +6246,7 @@ test('a Board card marks its state with a 3 wide rule at its left, a proposal is
   const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
   const suggested = 'Suggested card: accept or reject it in Needs you';
   for (const [card, rule, proposal] of [[1, null, false], [2, 'accent26', true], [3, 'accent26', true], [4, 'blocked', false],
-    [6, null, false], [5, null, false], [7, 'working', false], [8, 'done', false], [9, 'blocked', false]]) {
+    [6, null, false], [5, null, false], [7, 'working', false], [8, 'ansi2', false], [9, 'blocked', false]]) {
     const node = boardCardOf(tree, card);
     assert.ok(node, `card ${card} is drawn`);
     assert.equal(lastCall(node, 'rounded'), 8, `card ${card}: the card is rounded 8`);
@@ -7136,8 +7136,8 @@ test("a chip, a Board blocker note and a drag target in a known theme take their
     assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `card ${card}: the ${label} chip is outlined in its tint`);
     assert.equal(lastCall(chip, 'text_color'), shades[role], `card ${card}: the ${label} chip reads in ${role}'s passing shade`);
   }
-  const note = [...walk(boardCardOf(board, 4))].map(([node]) => node).find((node) => strings(node).includes('Blocked: waits for')
-    && called(node, 'border_1').length > 0);
+  const note = [...walk(boardCardOf(board, 4))].map(([node]) => node).filter((node) => strings(node).includes('Blocked: waits for')
+    && called(node, 'border_1').length > 0).at(-1);
   assert.ok(note, 'card 4 draws its blocker note box');
   assert.equal(lastCall(note, 'bg'), `${mockup.blocked}1f`, 'the blocker note is tinted blocked at 1f');
   assert.equal(lastCall(note, 'border_color'), `${mockup.blocked}29`, 'the blocker note is outlined in blocked at 29');
@@ -8267,7 +8267,7 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
     'Seen',
     'Open pull request #12',
   ], "the report is laid out in the owner's order");
-  assert.equal(chipRole(host, 'Merged, nothing needed you'), 'done', 'the chip is outlined in done');
+  assert.equal(chipRole(host, 'Merged, nothing needed you'), 'ansi226', 'the chip is outlined in done');
   const text = flow.join('\n');
   assert.ok(!text.includes('Show the report'), "the card was read, so its title leads, not the pull request's");
   assert.ok(!text.includes('Test results') && !text.includes('No visual change'), 'a merge with a screen shows no test results');
@@ -8357,14 +8357,14 @@ test('a merge with no screen shows its test results, and each report state says 
   let host = await openedReport(reportOf({ outcome: 'waited', level: undefined, waiting }));
   let flow = sheetFlow(host);
   assertInOrder(flow, ['Merged after it waited for you', 'Merged work shows its report', 'What changed', 'Why it waited', waiting, 'Seen', 'Open pull request #12'], 'a merge that waited shows the record');
-  assert.equal(chipRole(host, 'Merged after it waited for you'), 'done', 'the waited chip is outlined in done');
+  assert.equal(chipRole(host, 'Merged after it waited for you'), 'ansi226', 'the waited chip is outlined in done');
   assert.ok(!flow.join('\n').includes('Why it did not wait') && !flow.join('\n').includes('unless something needs you'), 'a merge that waited is given no reason it did not');
 
   // The record does not add up: its holds are named, and the chip is blocked.
   host = await openedReport(reportOf({ outcome: 'disagrees', level: 'always', holds: ['sign-off', 'no screenshot'] }));
   flow = sheetFlow(host);
   assertInOrder(flow, ['Merged, but its record does not add up', 'Why it did not wait', 'Not known: its write-up holds sign-off; no screenshot and its card has no Waiting for you comment.'], 'a merge whose record disagrees names its holds');
-  assert.equal(chipRole(host, 'Merged, but its record does not add up'), 'blocked', 'the disagreeing chip is outlined in blocked');
+  assert.equal(chipRole(host, 'Merged, but its record does not add up'), 'blocked26', 'the disagreeing chip is outlined in blocked');
 
   // Its reasons could not be read: the cause under the heading, and no chip says how it went.
   const cause = 'its card could not be read: the tracker answered HTTP 502';
@@ -8492,12 +8492,12 @@ function chipRowOf(view, host, merge) {
   assert.ok(found, `${view.name}: ${merge.subject} draws its chip row`);
   return found;
 }
-// The chip is the one element holding the word New, outlined in accent and leading its chip row.
+// The chip is the one element holding the word New, outlined in accent's tint and leading its chip row.
 function assertNew(row, marked, message) {
   const chips = [...walk(row)].map(([node]) => node).filter((node) => node.kids.includes('New'));
   assert.equal(chips.length, marked ? 1 : 0, `${message}: ${marked ? 'marked New' : 'not marked New'}`);
   if (!marked) return;
-  assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'accent', `${message}: the chip is outlined in accent`);
+  assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'accent26', `${message}: the chip is outlined in accent`);
   assert.equal(flowOf(row)[0], 'New', `${message}: the chip leads its row`);
 }
 const seenWrites = (host) => host.sets.filter(([key]) => key === SEEN_KEY).map(([, value]) => value);
