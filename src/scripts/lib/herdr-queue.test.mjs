@@ -7154,6 +7154,92 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
   }
 });
 
+// The element that holds `node` in `tree`, which must be drawn there.
+function holderOf(tree, node, what) {
+  const found = [...walk(tree)].find(([kid]) => kid === node);
+  assert.ok(found?.[1], `${what} is drawn inside the tree`);
+  return found[1];
+}
+
+// new behaviour: a Board card's moves are ghost controls on a popover footer, two of them icons. The expected roles,
+// sizes, icon paths and glyph are written by hand from the plan's Visual direction Card footer and Moves bullets, which
+// transcribe the driven preview's CSS and card criterion 4; the names and tooltips are the existing `cardMoves` ones.
+test("a Board card's move controls are ghost controls on its popover footer, Move to Ready with the chevron-right icon and its words, Back to Backlog the chevron-left icon and Move up the up arrow, each named and tooltipped", async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  const chevronRight = 'mods/workspace-chrome/chevron-right.svg';
+  const chevronLeft = 'mods/workspace-chrome/chevron-left.svg';
+  // Card 1 in Backlog, then cards 4 and 6 ranked 1 and 2 in Ready, each Ready card ending its row with its switch.
+  for (const { card, moves, toggle } of [{ card: 1, moves: [['Move card 1 to Ready', 'Move to Ready']], toggle: false },
+    { card: 4, moves: [['Move card 4 back to Backlog', 'Back to Backlog']], toggle: true },
+    { card: 6, moves: [['Move card 6 back to Backlog', 'Back to Backlog'], ['Move card 6 up to place 1', 'Move up']], toggle: true }]) {
+    const node = boardCardOf(tree, card);
+    assert.ok(node, `card ${card} is drawn`);
+    const buttons = moves.map(([name]) => named(node, name));
+    const row = holderOf(node, buttons[0], `card ${card}'s first move`);
+    const expected = toggle ? [...buttons, switchOf(tree, card)] : buttons;
+    assert.deepEqual(row.kids, expected, `card ${card}'s control row holds its moves in order${toggle ? ', then its switch' : ''}`);
+    if (toggle) assert.ok(called(switchOf(tree, card), 'ml_auto').length > 0, `card ${card}'s switch is pushed to the row's end`);
+    const footer = holderOf(node, row, `card ${card}'s control row`);
+    assert.equal(footer.kind, 'v_flex', `card ${card}'s control row sits in a column footer`);
+    assert.equal(lastCall(footer, 'bg'), 'popover', `card ${card}'s footer is on popover`);
+    assert.deepEqual(called(footer, 'border_t').at(-1), [1], `card ${card}'s footer has a 1 high top border`);
+    assert.equal(lastCall(footer, 'border_color'), 'border', `card ${card}'s footer border is in border`);
+
+    for (const [index, [name, label]] of moves.entries()) {
+      const button = buttons[index];
+      assert.equal(lastCall(button, 'border_color'), 'foreground00', `${name}: a ghost control, its outline clear at rest`);
+      assert.equal(labelOf(button), name, `${name}: named for its card and move`);
+      assert.equal(tooltipOf(button), label, `${name}: tooltipped ${label}`);
+      const icons = nodesOf(button, 'svg');
+      if (label === 'Move to Ready') {
+        assert.deepEqual(icons.map((icon) => icon.path), [chevronRight], `${name}: holds the chevron-right icon`);
+        assert.equal(lastCall(icons[0], 'size'), 14, `${name}: the icon is 14`);
+        assert.deepEqual(strings(button).map((text) => text.trim()), ['Move to Ready'], `${name}: holds its words`);
+        assert.ok(drawOrder(button, icons[0]) < drawOrder(button, pathTo(button, 'Move to Ready').at(-1)), `${name}: the icon leads its words`);
+      } else if (label === 'Back to Backlog') {
+        assert.deepEqual(icons.map((icon) => icon.path), [chevronLeft], `${name}: holds the chevron-left icon`);
+        assert.equal(lastCall(icons[0], 'size'), 14, `${name}: the icon is 14`);
+        assert.deepEqual(strings(button), [], `${name}: an icon only`);
+        assert.equal(lastCall(button, 'w'), 24, `${name}: 24 wide`);
+      } else {
+        assert.deepEqual(icons, [], `${name}: draws no icon`);
+        assert.deepEqual(strings(button), ['↑'], `${name}: the up arrow`);
+        assert.equal(sizeOf(button, '↑'), 14, `${name}: the arrow is 14`);
+        assert.equal(lastCall(button, 'w'), 24, `${name}: 24 wide`);
+      }
+    }
+  }
+});
+
+// new behaviour: the Show me first switch is a sliding knob on a track. The expected roles, sizes, offsets and
+// transition are written by hand from the plan's Visual direction Switch bullet, which transcribes the driven preview's
+// CSS and card criterion 4; the words are the ones the ANTI-REGRESSION test above pins.
+test('the Show me first switch slides its knob right on an accent track while on, rests left on a muted track while off, and keeps its words', async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  for (const [card, on] of [[4, true], [6, false]]) {
+    const word = on ? 'on' : 'off';
+    const toggle = switchOf(tree, card);
+    assert.equal(lastCall(toggle, 'h'), 24, `card ${card}'s switch is 24 high`);
+    assert.equal(lastCall(toggle, 'rounded'), 12, `card ${card}'s switch is rounded 12`);
+    assert.equal(lastCall(toggle, 'border_color'), 'foreground00', `card ${card}'s switch outline is clear at rest`);
+    const track = [...walk(toggle)].map(([node]) => node).find((node) => lastCall(node, 'w') === 26 && lastCall(node, 'h') === 16);
+    assert.ok(track, `card ${card}'s switch holds a 26 x 16 track`);
+    assert.equal(lastCall(track, 'rounded'), 8, `card ${card}'s track is rounded 8`);
+    assert.ok(called(track, 'border_1').length > 0, `card ${card}'s track is outlined`);
+    assert.equal(lastCall(track, 'border_color'), on ? 'accent' : 'muted', `card ${card}'s track, ${word}, is outlined in ${on ? 'accent' : 'muted'}`);
+    assert.equal(lastCall(track, 'bg'), on ? 'accent' : 'input', `card ${card}'s track, ${word}, is filled ${on ? 'accent' : 'input'}`);
+    const knob = nodeWithId(track, `${BOARD_ID}show-first-${card}-knob`);
+    assert.ok(knob, `card ${card}'s track holds a knob with its own id`);
+    assert.ok(called(knob, 'absolute').length > 0, `card ${card}'s knob is placed absolutely`);
+    assert.equal(lastCall(knob, 'size'), 10, `card ${card}'s knob is 10`);
+    assert.equal(lastCall(knob, 'left'), on ? 12 : 2, `card ${card}'s knob, ${word}, sits ${on ? 'right' : 'left'}`);
+    assert.equal(lastCall(knob, 'bg'), on ? 'accent_foreground' : 'muted', `card ${card}'s knob, ${word}, is ${on ? 'accent_foreground' : 'muted'}`);
+    assert.deepEqual(called(knob, 'transition'), [['left', 120]], `card ${card}'s knob slides its left over 120`);
+    assert.equal(switchText(toggle), `Show me first: ${word}`, `card ${card}'s switch keeps its words`);
+    assert.ok(strings(toggle).includes('Show me first: '), `card ${card}'s switch keeps "Show me first: "`);
+  }
+});
+
 test("a Show me first press runs queue show-first with the card's key and the state pressed, keeps the keyboard on its title, then refreshes", async () => {
   for (const [card, state] of [[4, 'off'], [6, 'on'], [8, 'off'], [7, 'on']]) {
     let release;
