@@ -1207,7 +1207,7 @@
     },
     {
       "path": ".githooks/pre-commit",
-      "sha256": "ba1fa51f3be503d6933286e48df285e6b1ea30d44abac3180d6039211be70214",
+      "sha256": "fd8fbf1383e81d46b3523faaa8d350b53fda0cb92a448a573eac97750bf09881",
       "executable": true
     },
     {

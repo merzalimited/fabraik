@@ -39,9 +39,7 @@ for agent_prefix in '' 'src/'; do
     # Validate the STAGED definitions with the STAGED validator, never the working tree. The
     # snapshot writes the raw staged blobs, so no staged attribute (export-ignore, filter, eol) can
     # change or hide what is validated; the path list goes through a file because sh has no
-    # pipefail, and xargs stops on the first failed copy (exit 255). The snapshot path is resolved
-    # physically: on macOS mktemp's root is a symlink, and the validator's CLI self-check never
-    # matches through it, so it would silently pass.
+    # pipefail, and xargs stops on the first failed copy (exit 255).
     if ! agent_snap_allocated=$(mktemp -d); then
       echo "✖ pre-commit: could not allocate a temporary directory for staged agent validation." >&2
       exit 1
