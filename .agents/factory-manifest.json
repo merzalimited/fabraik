@@ -1453,7 +1453,7 @@
     },
     {
       "path": "scripts/lib/azure-api.test.mjs",
-      "sha256": "b0252ad0219520636d00cca5a3d92c3687de8f053383c43d6a04612b7b450b31"
+      "sha256": "a082e1673aeb985c6971b49e15cc49f48f789f6d984184e166ec5efa935b0510"
     },
     {
       "path": "scripts/lib/azure-card.mjs",
