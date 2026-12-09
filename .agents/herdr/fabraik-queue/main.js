@@ -1130,16 +1130,16 @@ const offersShowFirst = (board, card) => board.moves === true && card.showFirst 
 
 // A Board column: its header, its note, its notice, then its entries, which scroll, or the line saying it has none.
 // `count` is a number or its text, or null where the column cannot say how many it holds; `action` is a control that ends
-// the header; the data's `empty` replaces the column's empty line, and null leaves it out. `drop`, on a column a card can
+// the header; `footer` is a control in the slot below the list; the data's `empty` replaces the column's empty line, and null leaves it out. `drop`, on a column a card can
 // be dragged to, is `{ marked, move, release }`: whether a dragged card would land in it, which draws its outline and its
 // list's fill in `accent`, and the handlers that follow the pointer over it and take the release.
 /**
  * @param {Handle} t
  * @param {{ id: string, label: string, role: string, note?: string, empty: string }} column
- * @param {{ count: number | null, list: Handle[], notice?: Handle | null, empty?: string | null, action?: Handle | null }} entries
+ * @param {{ count: number | null, list: Handle[], notice?: Handle | null, empty?: string | null, action?: Handle | null, footer?: Handle | null }} entries
  * @param {{ marked: boolean, move: unknown, release: unknown } | null} [drop]
  */
-function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count, list, notice, empty = columnEmpty, action = null }, drop = null) {
+function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count, list, notice, empty = columnEmpty, action = null, footer = null }, drop = null) {
   return v_flex().id(`${BOARD_ID}column-${id}`).flex_1().flex_basis(0).min_w(214).min_h(0).rounded(8).bg(t.surface).border_1().border_t(0)
     .border_color(drop?.marked ? t.accent : t.border).overflow_hidden()
     .when(drop !== null, (el) => el.on_mouse_move(drop?.move).on_mouse_up("left", drop?.release))
@@ -1153,7 +1153,8 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
     .when(Boolean(notice), (el) => el.child(notice.flex_none().text_size(11.5).px(12).pt(8)))
     .child(v_flex().id(`${BOARD_ID}list-${id}`).flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(BOARD_LIST_GAP)
       .when(drop?.marked === true, (el) => el.bg(faint(t, t.accent)))
-      .children(list.length === 0 && empty !== null ? [mutedLine(t, empty)] : list));
+      .children(list.length === 0 && empty !== null ? [mutedLine(t, empty)] : list))
+    .when(footer !== null, (el) => el.child(div().flex_none().px(8).py(6).border_t(1).border_color(t.border).child(footer)));
 }
 
 // A Ready card's place in the build order, a monospace digit: rank 1 on a tint of the Ready role in its text shade,
@@ -2746,26 +2747,33 @@ export default class Queue extends View {
       .children(controls);
   }
 
-  // A merge of this project's last day, as a Merged entry: its title, which opens its merge's sheet, and under it the line
-  // holding the New chip while the merge is unseen, its time and, while unseen, Mark as seen, which marks it seen without
-  // opening the sheet and keeps the keyboard on the title. Both controls are inert while the sheet is open.
+  // A merge of this project's last day, as a Merged entry: while unseen, a `done` rule at its left and a line holding the New
+  // chip, the bare time in `dim` monospace and a ghost check that marks it seen without opening the sheet; once seen, the
+  // time as "merged at hh:mm" in `dim`. Under the line, its title, which opens its merge's sheet and keeps the keyboard
+  // through the mark: in the foreground while unseen, muted once seen. Both controls are inert while the sheet is open.
   mergedEntry(t, merge) {
     const { repository } = this;
     const unseen = isUnseen(repository, merge.sha);
     const key = `${repository}@${merge.sha}`;
     const time = `merged at ${clock(merge.at)}`;
-    return v_flex().id(`${BOARD_ID}merged-entry-${merge.sha}`).flex_none().gap(6).px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
-      .child(this.sheetOpener(`${BOARD_ID}merged-${merge.sha}`, { repository, sha: merge.sha, at: merge.at })
-        .accessibility_label(`${unseen ? "New, " : ""}${merge.subject}, ${time}`).tooltip(merge.subject)
-        .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.raised)
-        .focus((s) => s.border_color(t.foreground))
-        .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
-        .child(div().text_size(13.5).font_semibold().text_color(t.muted).line_height("19px").max_h(57).overflow_hidden().child(merge.subject)))
-      .child(h_flex().id(`${BOARD_ID}merged-line-${merge.sha}`).flex_wrap().items_center().gap(6)
-        .when(unseen, (el) => el.child(newChip(t)))
-        .child(div().text_size(12).text_color(t.muted).child(time))
-        .when(unseen, (el) => el.child(div().flex_1()).child(controlButton(t, `${BOARD_ID}merged-seen-${merge.sha}`, "Mark as seen",
-          this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(key, [merge.sha], cx)).accessibility_label(`Mark ${merge.subject} as seen`))));
+    const stamp = div().text_size(11).text_color(t.dim).font_family(monoFace()).child(unseen ? clock(merge.at) : time);
+    return h_flex().id(`${BOARD_ID}merged-entry-${merge.sha}`).flex_none().w_full().items_stretch().overflow_hidden().rounded(6).bg(t.raised)
+      .border_1().border_color(t.border)
+      .when(unseen, (el) => el.border_l(0).child(div().flex_none().w(3).bg(t.done)))
+      .child(v_flex().flex_1().min_w(0).pt(7).px(9).pb(8).gap(5)
+        .child(h_flex().id(`${BOARD_ID}merged-line-${merge.sha}`).flex_wrap().items_center().gap(6)
+          .when(unseen, (el) => el.child(newChip(t)))
+          .child(stamp)
+          .when(unseen, (el) => el.child(div().flex_1()).child(ghostButton(t, `${BOARD_ID}merged-seen-${merge.sha}`, "✓",
+            this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(key, [merge.sha], cx))
+            .tooltip("Mark as seen").accessibility_label(`Mark ${merge.subject} as seen`))))
+        .child(this.sheetOpener(`${BOARD_ID}merged-${merge.sha}`, { repository, sha: merge.sha, at: merge.at })
+          .accessibility_label(`${unseen ? "New, " : ""}${merge.subject}, ${time}`).tooltip(merge.subject)
+          .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.raised)
+          .focus((s) => s.border_color(t.foreground))
+          .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
+          .child(div().text_size(13.5).font_semibold().text_color(unseen ? t.foreground : t.muted).line_height("19px").max_h(57).overflow_hidden()
+            .child(merge.subject))));
   }
 
   // Marks the repository's merges `shas` seen in one write and moves the keyboard to the title tracking `key`.
@@ -2776,9 +2784,9 @@ export default class Queue extends View {
   }
 
   // The Merged column's data: the newest MERGED_SHOWN merges and every merge noted `disagrees` as entries, in the list's
-  // order, or every merge once expanded; the control that shows all or fewer, drawn only where collapsing hides a merge;
+  // order, or every merge once expanded; the footer control that shows all or fewer, drawn only where collapsing hides a merge;
   // while collapsed, the notice that a hidden merge is not noted or noted `unread`; the count of merges still New and,
-  // while one is, Mark all seen, which marks every listed merge seen at once and moves the keyboard to the first title; or
+  // while one is, "✓✓ Mark all", named Mark all seen, which marks every listed merge seen at once and moves the keyboard to the first title; or
   // the line naming the list it cannot read.
   mergedColumn(t, { merged }) {
     const cause = mergesCause(merged);
@@ -2790,11 +2798,13 @@ export default class Queue extends View {
     const shown = this.mergedExpanded ? merged : collapsed;
     return {
       count: `${unseen.length} new`,
-      list: [...shown.map((merge) => this.mergedEntry(t, merge)), ...(hidden.length === 0 ? [] : [this.mergedMoreControl(t, merged.length)])],
+      list: shown.map((merge) => this.mergedEntry(t, merge)),
+      ...(hidden.length === 0 ? {} : { footer: this.mergedMoreControl(t, merged.length) }),
       ...(this.mergedExpanded || !hidden.some((merge) => [undefined, "unread"].includes(outcomeOf(merge)))
         ? {} : { notice: problemLine(t, MERGED_UNCHECKED) }),
-      action: unseen.length === 0 ? null : controlButton(t, `${BOARD_ID}merged-seen-all`, "Mark all seen",
-        this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(`${this.repository}@${merged[0].sha}`, unseen.map((merge) => merge.sha), cx)).flex_none(),
+      action: unseen.length === 0 ? null : controlButton(t, `${BOARD_ID}merged-seen-all`, "✓✓ Mark all",
+        this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(`${this.repository}@${merged[0].sha}`, unseen.map((merge) => merge.sha), cx))
+        .accessibility_label("Mark all seen").flex_none(),
     };
   }
 
@@ -2809,7 +2819,7 @@ export default class Queue extends View {
     };
     const control = controlButton(t, `${BOARD_ID}merged-more`, this.mergedExpanded ? "Show fewer" : `Show all ${count} merges`,
       this.sheetOpen ? null : press);
-    return h_flex().flex_none().child(this.mergedMore === null ? control : control.track_focus(this.mergedMore));
+    return (this.mergedMore === null ? control : control.track_focus(this.mergedMore)).min_h(26).w_full();
   }
 
   // A card's Show me first control, a kit Toggle (a button that stays down) whose focus and hover styles the kit honours,

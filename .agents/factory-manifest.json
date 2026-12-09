@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "42b3509cf37fd12cae70026e9110c81615f726eb230109e656d22458c7a69e84"
+      "sha256": "da5b808c356fd2425d8aa628a51545104178074ba37566a5197feb0d8c358bbc"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "897821472ad9f934d93803ccec0650015c279e4817f8cbac05d99ab96bee35ec"
+      "sha256": "4a35a066add4b565be263555a8bc12606999308bbaac8c3a7087f5b33ac3b45f"
     },
     {
       "path": "scripts/lib/home-project.mjs",

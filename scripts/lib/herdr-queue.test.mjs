@@ -6826,7 +6826,7 @@ test("the Board Merged column lists the last day's merges and names a merge list
   const merged = [{ sha: 'm2', at: localTime(12, 9, 5), subject: 'Merged one (#10)' }, { sha: 'm1', at: localTime(11, 23, 59), subject: 'Old one (#11)' }];
   const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [], { merged })] });
   assert.deepEqual(strings(boardColumnOf(host.render(), 'merged')),
-    ['MERGED', '2 new', 'Mark all seen', 'Merged one (#10)', 'New', 'merged at 09:05', 'Mark as seen', 'Old one (#11)', 'New', 'merged at 23:59', 'Mark as seen'],
+    ['MERGED', '2 new', '✓✓ Mark all', 'New', '09:05', '✓', 'Merged one (#10)', 'New', '23:59', '✓', 'Old one (#11)'],
     'each merge of the last day with its time, the count of those still New and the controls that mark them seen');
   const titles = merged.map(({ sha }) => nodeWithId(host.render(), `${BOARD_ID}merged-${sha}`));
   assert.equal(titles.length, 2, 'the Merged column draws a title button for each merge');
@@ -9350,7 +9350,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   const controls = (host) => [...MERGES.map((drawn) => nodeWithId(host.render(), idOf('seen', drawn))), all(host)].filter(Boolean);
   const header = (host) => {
     const column = strings(boardColumnOf(host.render(), 'merged'));
-    return column.slice(0, column.indexOf(merge.subject));
+    return column.slice(0, column.findIndex((text) => text === 'New' || text.startsWith('merged at') || text === merge.subject));
   };
 
   // 1. The card: the title alone on the top row at full width, then the bottom line with the chip, the time and the control.
@@ -9368,7 +9368,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(title, 'w_full').length, 1, `${drawn.subject}: the title takes the entry's full width`);
     assert.deepEqual(strings(title), [drawn.subject], `${drawn.subject}: the title holds the subject alone`);
     assert.equal(labelOf(title), `New, ${drawn.subject}, merged at ${drawn.time}`, `${drawn.subject}: the title is named for the screen reader, New first`);
-    assert.deepEqual(flowOf(line), ['New', `merged at ${drawn.time}`, 'Mark as seen'], `${drawn.subject}: the bottom line reads chip, time, control`);
+    assert.deepEqual(flowOf(line), ['New', drawn.time, '✓'], `${drawn.subject}: the bottom line reads chip, time, control`);
     assert.equal(called(line, 'flex_wrap').length, 1, `${drawn.subject}: the bottom line wraps on a narrow column`);
     const chip = [...walk(line)].map(([node]) => node).find((node) => node.kids.includes('New'));
     assert.equal(called(chip, 'flex_none').length, 1, `${drawn.subject}: the chip keeps its size`);
@@ -9376,7 +9376,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(seen, 'min_w').at(-1)?.[0], 24, `${drawn.subject}: Mark as seen is 24 wide at least`);
     assert.equal(labelOf(seen), `Mark ${drawn.subject} as seen`, `${drawn.subject}: Mark as seen names its merge`);
   }
-  assert.deepEqual(header(host), ['MERGED', '2 new', 'Mark all seen'], 'the header counts the merges still New and offers Mark all seen');
+  assert.deepEqual(header(host), ['MERGED', '2 new', '✓✓ Mark all'], 'the header counts the merges still New and offers Mark all seen');
   assert.equal(called(all(host), 'h').at(-1)?.[0], 24, 'Mark all seen is 24 high');
   assert.equal(called(all(host), 'min_w').at(-1)?.[0], 24, 'Mark all seen is 24 wide at least');
 
@@ -9392,7 +9392,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   assert.deepEqual(flowOf(chipRowOf(view, host, other)), [`merged at ${other.time}`], 'a seen merge keeps its time alone');
   assert.equal(nodeWithId(host.render(), idOf('seen', other)), undefined, 'a seen merge offers no Mark as seen');
   assert.equal(labelOf(openerOf(view, host, other)), `${other.subject}, merged at ${other.time}`, 'a seen merge title no longer leads with New');
-  assert.deepEqual(header(host), ['MERGED', '1 new', 'Mark all seen'], 'the count falls to the merges still New');
+  assert.deepEqual(header(host), ['MERGED', '1 new', '✓✓ Mark all'], 'the count falls to the merges still New');
 
   // 3. Mark all seen: one write for the unseen merge, focus on the first title, then no New and no control remain.
   await host.click(all(host));
