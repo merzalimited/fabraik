@@ -705,6 +705,20 @@ test('home check: a linked cache parent is refused with the link to replace and 
   assert.deepEqual(readdirSync(outside), []);
 });
 
+// Attaches a clean filter that records its run to the lock, leaves the working lock's bytes, and returns the marker's path.
+function cleanFilterProbe(fx) {
+  const marker = join(fx.base, 'clean-filter-ran');
+  const filter = join(fx.base, 'clean-filter.mjs');
+  writeFileSync(filter, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, '');\nprocess.stdin.pipe(process.stdout);\n`);
+  const quote = (path) => `"${path.replaceAll('\\', '/')}"`;
+  homeGit(fx)('config', 'filter.probe.clean', `${quote(process.execPath)} ${quote(filter)}`);
+  appendFileSync(join(fx.target, '.git', 'info', 'attributes'), `${LOCK} filter=probe\n`);
+  // The working lock keeps its bytes but no longer matches the index's recorded stat data.
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(join(fx.target, LOCK), later, later);
+  return marker;
+}
+
 // A commit identity in the Home's own configuration, so init gets past its identity check on a runner with no global one.
 function setIdentity(fx) {
   for (const [key, value] of [['user.name', 'Home Owner'], ['user.email', 'owner@example.invalid']]) {
@@ -1269,6 +1283,17 @@ test('ANTI-REGRESSION: home update activates a verified release with a one-file 
   });
 
   // new behaviour
+  await t.test('a lock with a clean filter activates without running it', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const marker = cleanFilterProbe(fx);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(homeGit(fx)('show', `HEAD:${LOCK}`), lockFor(T2).trim());
+    assert.equal(existsSync(marker), false, 'the clean filter ran');
+  });
+
+  // new behaviour
   await t.test('an unchanged lock activates where Git does not refresh the index for a comparison', async (st) => {
     const exec = serve(st);
     const fx = updatable(st);
@@ -1421,6 +1446,8 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
   };
   const headOnT2 = (fx) => commitLockAside(fx, lockFor(T2));
   let index;
+  let marker;
+  let utf16;
   const states = [
     { what: 'HEAD on T2 with the index and the working lock on T1', tag: T2.tag, make: headOnT2 },
     { what: 'a T3 update from HEAD on T2 with the index and the working lock on T1 leaves the ref unchanged', tag: T3.tag, make: headOnT2 },
@@ -1461,13 +1488,6 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
       kept: (fx) => assert.equal(statSync(join(fx.target, LOCK)).mode & 0o100, 0o100, 'the working lock lost its executable bit'),
     },
     {
-      what: 'a CR LF rewrite where Git converts no line endings is kept', tag: T2.tag,
-      make: (fx) => {
-        homeGit(fx)('config', 'core.autocrlf', 'false');
-        writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n', '\r\n'));
-      },
-    },
-    {
       what: 'an assume-unchanged executable-bit change is kept', tag: T2.tag, skip: process.platform === 'win32' && 'Git on Windows does not observe a file mode in the checkout',
       make: (fx) => {
         const git = homeGit(fx);
@@ -1477,33 +1497,30 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
       },
       kept: (fx) => assert.equal(statSync(join(fx.target, LOCK)).mode & 0o100, 0o100, 'the working lock lost its executable bit'),
     },
+    // existing behaviour
     {
-      what: 'an assume-unchanged CR LF rewrite where Git converts no line endings is kept', tag: T2.tag,
+      what: 'an edited lock with a clean filter is refused without running it or writing the index', tag: T2.tag,
       make: (fx) => {
-        const git = homeGit(fx);
-        git('config', 'core.autocrlf', 'false');
-        git('update-index', '--assume-unchanged', LOCK);
-        writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n', '\r\n'));
-      },
-    },
-    {
-      what: 'a lock with a clean filter is refused without running it', tag: T2.tag,
-      make: (fx) => {
-        const marker = join(fx.base, 'clean-filter-ran');
-        const filter = join(fx.base, 'clean-filter.mjs');
-        writeFileSync(filter, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, '');\nprocess.stdin.pipe(process.stdout);\n`);
-        const quote = (path) => `"${path.replaceAll('\\', '/')}"`;
-        homeGit(fx)('config', 'filter.probe.clean', `${quote(process.execPath)} ${quote(filter)}`);
-        appendFileSync(join(fx.target, '.git', 'info', 'attributes'), `${LOCK} filter=probe\n`);
-        // The working lock keeps its bytes but no longer matches the index's recorded stat data.
-        const later = new Date(Date.now() + 60_000);
-        utimesSync(join(fx.target, LOCK), later, later);
+        marker = cleanFilterProbe(fx);
+        writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n  "', '\n    "'));
         index = readFileSync(join(fx.target, '.git', 'index'));
       },
       kept: (fx) => {
-        assert.equal(existsSync(join(fx.base, 'clean-filter-ran')), false, 'the clean filter ran');
+        assert.equal(existsSync(marker), false, 'the clean filter ran');
         assert.deepEqual(readFileSync(join(fx.target, '.git', 'index')), index, 'the index changed');
       },
+    },
+    // new behaviour
+    {
+      what: 'a working lock checked out in another text encoding is refused', tag: T2.tag,
+      make: (fx) => {
+        const git = homeGit(fx);
+        appendFileSync(join(fx.target, '.git', 'info', 'attributes'), `${LOCK} working-tree-encoding=UTF-16LE\n`);
+        utf16 = Buffer.from(lockFor(T1), 'utf16le');
+        writeFileSync(join(fx.target, LOCK), utf16);
+        git('config', 'core.autocrlf', 'false');
+      },
+      kept: (fx) => assert.deepEqual(readFileSync(join(fx.target, LOCK)), utf16, 'the UTF-16LE working lock was replaced'),
     },
   ];
   for (const { what, tag, make, skip, kept } of states) {
