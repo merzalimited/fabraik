@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "f05a2f0fb311d5c9234da876d576276a9a5497c41178351701607e869dc050b3"
+      "sha256": "813097f4094ac8e684b502cc085d8f51ed0f633b836d88646c3dcb0501f96d61"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1917,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "5ce3b2939858b6641d619f7e530ff5822349d078d9ac03bdb1be3d7add6ee5ee"
+      "sha256": "c2cf6c81cc04607780eb0d6a70fb7839181623dad7ff62c8851b5e9f454d4dab"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -1929,7 +1929,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "7afcde6ecf43c79dd48f159060c18c099cd6a53c3f9fb0233c96c393ff63b8e2"
+      "sha256": "0fd503a363087f389da64dd714ec26851686971597e43c82c9869387f334087b"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

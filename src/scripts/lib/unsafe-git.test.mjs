@@ -2437,6 +2437,44 @@ test('ANTI-REGRESSION: a Herdr job never clears the show-me-first marker in its 
   assert.equal(pinnedDelivery('gh issue edit 7 --remove-label show-me-first', { cwd }, { verified: false }).reason, '', 'a session without the Herdr mark');
 });
 
+// new behaviour: only the owner approves a job's deferred findings, so a Herdr job's plainly written write of the commit
+// status `fabraik/owner-deferral`, through each field flag and in any letter case, and its `approve-deferral` command,
+// are refused with one message, while a status of another context stays open and a session without the Herdr mark,
+// such as the coordinator relaying the owner's answer, is not refused this way. The expected outcomes come from card
+// #213's acceptance criterion 2: a job's own attempt to give the approval is refused.
+test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its plain forms', (t) => {
+  const NEVER = 'a Herdr job never approves its own deferred findings: the owner does';
+  const cwd = sessionDirectory({ 'body.md': CLEAR }, (remove) => t.after(remove));
+  const statuses = `repos/acme/widgets/statuses/${HEAD_COMMIT}`;
+  const description = `'description=Owner approved 1 deferred finding at review ${'a'.repeat(64)}'`;
+  const marks = [
+    ['a coordinated Claude Code job', { verified: false, coordinated: true }],
+    ['a Codex Herdr job', {}],
+  ];
+  const refused = [
+    `gh api ${statuses} -f state=success -f context=fabraik/owner-deferral -f ${description}`,
+    `gh api ${statuses} -F state=success -F context=fabraik/owner-deferral -F ${description}`,
+    `gh api ${statuses} --field state=success --field context=fabraik/owner-deferral --field ${description}`,
+    `gh api ${statuses} --raw-field state=success --raw-field context=fabraik/owner-deferral --raw-field ${description}`,
+    `gh api ${statuses} -f state=success -f context=FABRAIK/OWNER-DEFERRAL -f ${description}`,
+    `gh api ${statuses} -f state=success -f context=Fabraik/Owner-Deferral -f ${description}`,
+    `node scripts/owner-queue.mjs approve-deferral --card=7 --head=${HEAD_COMMIT} --review=${'a'.repeat(64)}`,
+  ];
+  const allowed = [
+    `gh api ${statuses} -f state=success -f context=ci/tests -f 'description=All tests passed'`,
+  ];
+  const outcomes = (pick) => Object.fromEntries(marks.flatMap(([mark, options]) => [...refused, ...allowed].map((command) => [`${mark}: ${command}`, pick(command, options)])));
+  assert.deepEqual(
+    outcomes((command, options) => pinnedDelivery(command, { cwd }, options).reason),
+    outcomes((command) => (refused.includes(command) ? NEVER : '')),
+  );
+  assert.deepEqual(
+    Object.fromEntries(refused.map((command) => [command, pinnedDelivery(command, { cwd }, { verified: false }).reason])),
+    Object.fromEntries(refused.map((command) => [command, ''])),
+    'a session without the Herdr mark',
+  );
+});
+
 test('929 pins a Codex Herdr direct push to the checked squash', (t) => {
   const pushFor = (source, destination = 'refs/heads/main') => `git push --no-follow-tags origin ${source}^{object}:${destination}`;
   const direct = pushFor(SQUASH_COMMIT);

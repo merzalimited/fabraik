@@ -833,6 +833,45 @@ test('967 a Codex Herdr job whose binding cannot be read never clears the show-m
   assert.ok(hcCalls().some((args) => args.join(' ') === readTerminal.join(' ')), 'the hook must read the actual native terminal');
 });
 
+// new behaviour. Oracle: card #213's acceptance criterion 2, that a job's own attempt to give the owner's approval of
+// its deferred findings is refused. A Codex Herdr job whose delivery binding cannot be read, the fixture of the 967
+// marker test above, is still a Herdr job, so the real hook refuses its write of the `fabraik/owner-deferral` commit
+// status and its `approve-deferral` command before any GitHub call, and still admits a status of another context.
+// Recurring cost: one disposable Git fixture and bounded hook starts, no network.
+test('213 a Codex Herdr job whose binding cannot be read never writes its own deferral approval', { skip: without('codex') || withoutStandInGh }, (t) => {
+  const { dir, hookRaw } = guardFixture(t, 'codex', 'main');
+  const root = join(dir, 'repo');
+  const gh = standInGh(dir);
+  const readTerminal = ['get', 't14g', '--json'];
+  const jobArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
+  const hcCalls = standInHerdrRead(dir, gh.bin, 'hc', [[readTerminal, {
+    address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 1210,
+    labels: {
+      'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
+      'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
+    },
+    foreground: { pid: 1210, name: 'codex', argv: jobArgv, cwd: root },
+  }]]);
+  const state = join(dir, 'state');
+  mkdirSync(state, { mode: 0o700 });
+  const run = (cmd) => hookRaw(JSON.stringify({
+    cwd: root, tool_name: 'Bash', hook_event_name: 'PreToolUse', tool_use_id: 'tool-213', tool_input: { cmd },
+  }), {
+    PATH: gh.bin + delimiter + process.env.PATH, XDG_STATE_HOME: state, CODEX_HOME: join(dir, 'codex'),
+    HC_TERMINAL_ID: 't14g', HC_SESSION: 'fixture-only', FABRAIK_COORDINATED_JOB: undefined,
+  });
+  const head = '5ca1ab1e'.repeat(5);
+  const statuses = `repos/acme/widgets/statuses/${head}`;
+
+  const NEVER = /a Herdr job never approves its own deferred findings: the owner does/;
+  assertNativeRefusal(run(`gh api ${statuses} -f state=success -f context=fabraik/owner-deferral`), NEVER);
+  assertNativeRefusal(run(`node scripts/owner-queue.mjs approve-deferral --card=7 --head=${head} --review=${'a'.repeat(64)}`), NEVER);
+  const other = run(`gh api ${statuses} -f state=success -f context=ci/tests`);
+  assert.equal(other.status, 0, other.stderr);
+  assert.deepEqual(gh.calls(), [], 'the guard reads nothing from GitHub to judge a status write');
+  assert.ok(hcCalls().some((args) => args.join(' ') === readTerminal.join(' ')), 'the hook must read the actual native terminal');
+});
+
 function standInHerdrRead(dir, bin, program, replies) {
   const log = join(dir, `${program}-calls.log`);
   const responses = Object.fromEntries(replies.map(([args, reply]) => [JSON.stringify(args), reply]));
