@@ -6596,6 +6596,56 @@ test("the Board strip counts other projects' waiting items and opens each in pla
   assert.ok(!strings(alone.render()).some((line) => line.startsWith('Also waiting on you')), 'no strip while nothing else waits');
 });
 
+// new behaviour: the plan's Header section follows the Also waiting lead with a compact blocked count, the compact count chip
+// that draws the role's ink text outlined in its tint, not the plain chip's foreground text with no outline.
+test("the Board's Also waiting strip counts its items in the compact count chip", async () => {
+  const items = [inRepository('a', 'merge', 1), inRepository('b', 'merge', 5)];
+  const boards = [
+    boardOf('a', [boardCard(1, 'Ship a', 'Awaiting push', 1, { waitsOn: 'merge' })]),
+    boardOf('b', [boardCard(5, 'Ship b', 'Awaiting push', 1, { waitsOn: 'merge' })]),
+  ];
+  const strip = [...walk((await boardScene('/repos/a', { ...panelCache(items), boards })).render())]
+    .find(([node]) => node.elementId?.startsWith(`${BOARD_ID}strip-`))?.[1];
+  assert.ok(strip, 'the strip is drawn');
+  const chip = [...walk(strip)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '1');
+  assert.ok(chip, 'the count 1 is drawn alone');
+  assert.equal(lastCall(chip, 'border_color'), 'blocked26', 'the count chip is outlined in the blocked tint');
+  assert.notEqual(lastCall(chip, 'text_color'), 'foreground', "the count reads in the blocked role's ink, not the foreground");
+});
+
+// new behaviour: the plan's "Every interactive target is at least 24x24" and WCAG 2.2 target size minimum (2.5.8): each Board
+// card title, Needs you entry title and Full scope link is at least 24 high, and a blocker link at least 24 wide as well.
+test('every Board text control is at least 24 high, and a blocker link at least 24 wide', async () => {
+  const cards = [boardCard(1, 'Stand-in in review', 'In review', 1), boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] })];
+  const host = await boardScene('/repos/a', { ...needsCache([queueItem('suggested', 8, { scope: 'Scope one' })]), boards: [boardOf('a', cards)] });
+  const tree = host.render();
+  const size = (node, axis) => Math.max(0, ...[axis, `min_${axis}`].flatMap((name) => called(node, name).map(([value]) => value)));
+  const controls = [
+    ['a card title', nodeWithId(tree, `${BOARD_ID}title-4`)],
+    ['a Needs you entry title', nodeWithId(tree, `${BOARD_ID}needs-${keyOf(8)}`)],
+    ['the Full scope link', nodeWithId(tree, `${BOARD_ID}scope-${keyOf(8)}`)],
+    ['a blocker link', nodeWithId(tree, `${BOARD_ID}blocker-4-1`)],
+  ];
+  for (const [what, node] of controls) {
+    assert.ok(node, `${what} is drawn`);
+    assert.ok(size(node, 'h') >= 24, `${what} is at least 24 high`);
+  }
+  assert.ok(size(controls[3][1], 'w') >= 24, 'a blocker link is at least 24 wide');
+});
+
+// new behaviour: the plan's Card body title rule underlines a Board card's title on hover.
+test("a Board card's title is underlined on hover", async () => {
+  const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [boardCard(4, 'Top work', 'Ready', 1)])] });
+  const title = nodeWithId(host.render(), `${BOARD_ID}title-4`);
+  assert.ok(title, 'the card title is drawn');
+  const hovered = called(title, 'hover').flatMap(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style.calls;
+  });
+  assert.ok(hovered.some(([name]) => name === 'underline'), `the hover style underlines: ${JSON.stringify(hovered.map(([name]) => name))}`);
+});
+
 test("the Board Needs you column lists this project's waiting items and their receipts", async () => {
   const items = [queueItem('merge', 5), queueItem('failure', 7), inRepository('b', 'question', 3)];
   const boards = [
