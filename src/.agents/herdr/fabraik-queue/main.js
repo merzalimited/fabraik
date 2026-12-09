@@ -2663,7 +2663,7 @@ export default class Queue extends View {
         showFirst: checked,
       }, cx, fromSheet))
       .when(working, (el) => el.child("Working"))
-      .when(!working, (el) => el.child(`${SHOW_FIRST}: `).child(div().font_semibold().child(on ? "on" : "off")));
+      .when(!working, (el) => el.child(h_flex().child(`${SHOW_FIRST}: `).child(div().font_semibold().child(on ? "on" : "off"))));
   }
 
   // What a card that offers Show me first draws for it: its switch, or, where its marker was not read, the line saying so
@@ -2693,7 +2693,7 @@ export default class Queue extends View {
   }
 
   // A Board card: a 3 wide rule at its left in the role of its state, where one applies; a meta row of a Ready card's
-  // rank, Next on the first, its monospace reference and a chip of its state; its title, which opens its sheet; a
+  // rank, Next on the first, its monospace reference and, where it has one, a chip of its state; its title, which opens its sheet; a
   // proposal's line, dashed on `surface`; the box of what blocks it; and, on a `popover` footer drawn only when it holds
   // one, a row of its move controls and Show me first switch, then the lines of that switch and of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
   // drags while it offers a move control that is on, and a ranked card tells a drag the pointer is near it.
@@ -2703,7 +2703,7 @@ export default class Queue extends View {
     const blocked = blockedNote(card);
     const name = blocked ? `${ref} ${title}. ${blocked}` : `${ref} ${title}`;
     const proposal = card.title.startsWith(PROPOSED);
-    const state = CARD_STATES.get(card.column);
+    const state = proposal ? undefined : CARD_STATES.get(card.column);
     const rule = proposal ? t.accent + CHIP_ALPHA : blocked ? t.blocked : state === undefined ? null : t[state.role];
     const key = `${board.repository}#${card.card}`;
     const moves = cardMoves(board, card, rank, ordered);
