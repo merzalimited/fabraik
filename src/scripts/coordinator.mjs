@@ -486,7 +486,7 @@ async function main(args) {
       }
       return kind;
     };
-    return await startJob({ root, coordinatorRoot, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
+    return await startJob({ root, coordinatorRoot, repository: project?.repository, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, cap: () => readCap(leadFilePath()),
       capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, ...tracker });
   } catch (error) {

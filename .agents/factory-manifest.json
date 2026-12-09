@@ -1412,7 +1412,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "a53d031c734888b9141bb013156d7c161a5524cc4208a0e62beb55f1ceaed67e",
+      "sha256": "6cba2c10d2a0409d9c7fcd74941caadf0348a0763329a7a025bc3faf965c6435",
       "executable": true
     },
     {
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "04e9860c51530e4d7c33e575a0e16dfe0f7d616157672d76f377aac7c063c57f"
+      "sha256": "ff659069c8e82925dacc6d84d3fa83ad1c62b8ebce9a240e174c2b40a3d3d35c"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "25ed0cbfb350acc372c279d72ac2abdee15d9ac58311f4dc254800961f43d154"
+      "sha256": "4c615638fdb454a7804fdc0c28d47053d83c5242cb9b5c77a3e8a70e3eb5df8a"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
@@ -1929,7 +1929,7 @@
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",
-      "sha256": "c4f9447cb6f2f62cfbd8bc8fb6599e75a2fd592ff57d1fee1ebeadb37c72c992"
+      "sha256": "4005a78b0d3cc0c44c8141ccc2f0fd859e77a4c3d3e79195f8d68cc5ea1647c2"
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
@@ -1937,7 +1937,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "db731ef12e8e57af1e82d66a0b3aac363d0291ea14839633d368957a49a92756"
+      "sha256": "36845e8bd047471ed6128ddfd3b51f6adae513ab02c79a6bf1faa666b327bcf4"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",

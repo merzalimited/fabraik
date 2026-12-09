@@ -1535,9 +1535,11 @@ const WORKFLOW_ROOT_MARK = 'FABRAIK_WORKFLOW_ROOT=';
 export const ENVIRONMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for `suffix`.
 const jobTerminalName = (root, suffix) => basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
-// The launch marks of a job; only a Claude job carries its pinned workflow root `workflowRoot`.
-export const jobLaunchMarks = (card, runStart, workflowRoot) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
-  `PRE_APPROVED_RUN_CARD=${card}`, 'FABRAIK_COORDINATED_JOB=1', ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];
+// The launch marks of a job; only a Claude job carries its pinned workflow root `workflowRoot`, and only a Claude job a home
+// starts for an enrolled project the GitHub id `repositoryId` of the repository it is bound to.
+export const jobLaunchMarks = (card, runStart, workflowRoot, repositoryId) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
+  `PRE_APPROVED_RUN_CARD=${card}`, ...(repositoryId === undefined ? [] : [`PRE_APPROVED_RUN_REPO=${repositoryId}`]), 'FABRAIK_COORDINATED_JOB=1',
+  ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];
 
 // Leaves the store's copy of `commit` verified, repairing it, which prints the paths it moves, where it fails the check.
 function ensureWorkflowSnapshot(root, commit, dir) {
@@ -1832,10 +1834,11 @@ function recordedCodexChoice(labels, argv, thread) {
   return { model, effort };
 }
 
-// The session card `card`'s job `records` hold, and whether it can be resumed: `{ session, runStart, workflow, model?, effort? }`, its workflow
+// The session card `card`'s job `records` hold, and whether it can be resumed: `{ session, runStart, workflow, model?, effort?, repository? }`, its workflow
 // `{ commit, mark? }` or undefined for a pre-pin job (see recordWorkflow) and its recorded fabraik.model and fabraik.effort, both
 // absent for a job recorded before they were labelled and then taken from the one model and effort its records' launch arguments carry
-// (ANTHROPIC_MODEL and CLAUDE_CODE_EFFORT_LEVEL entries before the first `claude` element), or `{ session, cause }` where the records disagree,
+// (ANTHROPIC_MODEL and CLAUDE_CODE_EFFORT_LEVEL entries before the first `claude` element) and its fabraik.repository label, absent
+// for a job no home bound to a repository, or `{ session, cause }` where the records disagree,
 // a label is malformed, or `transcript(session)` finds no regular transcript file ('file'; 'link' or undefined refuse). The
 // session is checked as a v4 UUID before it names any path.
 function recordedSession(records, transcript) {
@@ -1896,7 +1899,9 @@ function recordedSession(records, transcript) {
     return { session, cause: `its records carry different workflow versions (${records.map(({ address }, i) => `${address} ${claims[i]?.commit ?? 'none'}`).join(', ')})` };
   }
   const workflow = claims.find((claim) => claim?.mark) ?? claims[0] ?? undefined;
-  return { session, runStart, workflow, model: model ?? launch?.model, effort: effort ?? launch?.effort };
+  const repositories = recorded('fabraik.repository');
+  if (repositories.length > 1) return { session, cause: 'its records carry different fabraik.repository labels' };
+  return { session, runStart, workflow, model: model ?? launch?.model, effort: effort ?? launch?.effort, repository: repositories[0] };
 }
 
 // The model and effort the launch arguments of job `records` carry, as `{ model, effort }`; undefined where no record's carry either, or `{ cause }` where one repeats a variable, is a half pair, malformed, or the pairs differ.
@@ -3612,9 +3617,12 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // runtime is checked against the project's installed runtimes. Before any label, send or run it refuses, exit 1, while the
 // project's own space runs a Coordinator, and refuses any Codex job, fresh, recorded or stopped, whose binding needs a
 // Coordinator in the project's space. A fresh start pauses, exit 1, while its root's follow-main owes a drain, and a
-// project's also while the home's does, read through `homeGit` bound to `coordinatorRoot`.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, homeGit?: (args: string[]) => string, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
-export async function startJob({ root, coordinatorRoot = root, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print,
+// project's also while the home's does, read through `homeGit` bound to `coordinatorRoot`. A home's job is bound to the
+// GitHub id of the project's origin: it refuses, exit 1, an origin that is not the github.com repository `repository`
+// names, a recorded session whose fabraik.repository label is not that id and a workflow version without project-bound
+// publication, and launches the Claude job with PRE_APPROVED_RUN_REPO=<id> and the label fabraik.repository=<id>.
+/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
+export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, readBoard, ...tracker }) {
   if (!parent) {
@@ -3760,6 +3768,16 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
         print(`Card ${card} not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.`);
         return 1;
       }
+      // A failed origin lookup or an origin off github.com throws, refused below as the card not started.
+      const verified = coordinatorRoot === root ? undefined : originRepository({ git, exec: gate.gh });
+      if (verified) {
+        const slug = deliveryOriginSlug(verified.origin);
+        const enrolled = repository?.toLowerCase();
+        if (slug.toLowerCase() !== enrolled || verified.nameWithOwner.toLowerCase() !== enrolled) {
+          print(`Card ${card} not started: the origin of ${root} is ${slug} on GitHub as ${verified.nameWithOwner}, not the enrolled ${repository}.`);
+          return 1;
+        }
+      }
       if (stopped) {
         if (runtimeOverride !== undefined) {
           const address = stopped.address;
@@ -3783,6 +3801,10 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
       const recorded = recordedRuntime === 'claude' ? recordedSession(records, transcript) : undefined;
       if (recorded?.cause) {
         print(`Card ${card}'s session ${recorded.session} could not be resumed: ${recorded.cause}; nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} as a new session.`);
+        return 1;
+      }
+      if (verified && recorded && recorded.repository !== verified.id) {
+        print(`Card ${card}'s session ${recorded.session} could not be resumed: its record is bound to ${recorded.repository ?? 'no repository'}, not ${repository} (${verified.id}); nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
         return 1;
       }
       const jobRuntime = recordedRuntime ?? runtimeOverride ?? jobChoice?.runtime ?? jobRuntimeUnder(runtime, settings.installed);
@@ -3877,6 +3899,10 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
           pin = { commit, dir: join(store, commit) };
           ensureWorkflowSnapshot(root, commit, pin.dir);
         }
+        if (verified && !pinCapabilities({ cwd: root, commit: pin.commit }).has('project-bound-publish')) {
+          print(`Card ${card} not started: its workflow version ${pin.commit} predates project-bound publication.`);
+          return 1;
+        }
         if (recorded) {
           let drifted;
           try {
@@ -3916,7 +3942,7 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
         }
         return launched;
       };
-      const marks = jobLaunchMarks(card, runStart, pin?.dir);
+      const marks = jobLaunchMarks(card, runStart, pin?.dir, verified?.id);
       if (codexPreflight) {
         const { executable, verifyExecutable } = codexPreflight;
         const thread = predecessor?.binding.threadId;
@@ -3966,7 +3992,8 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
       const labels = { 'fabraik.card': String(card), 'fabraik.session': session, 'fabraik.runstart': runStart, 'fabraik.workflow': workflow, 'fabraik.model': model, 'fabraik.effort': effort };
       // Windows has no /usr/bin/env: its tab runs the pinned version's launch-job command, which sets the same marks.
       const launcher = platform === 'win32' ? [node, win32.join(/** @type {{ dir: string }} */ (pin).dir, 'scripts', 'coordinator.mjs'), 'launch-job'] : marks.slice(0, 1);
-      const run = (claude) => launch([`fabraik.session=${session}`, `fabraik.workflow=${workflow}`, `fabraik.model=${model}`, `fabraik.effort=${effort}`], [...launcher, ...marks.slice(1), `ANTHROPIC_MODEL=${model}`,
+      const run = (claude) => launch([`fabraik.session=${session}`, `fabraik.workflow=${workflow}`, `fabraik.model=${model}`, `fabraik.effort=${effort}`,
+        ...(verified ? [`fabraik.repository=${verified.id}`] : [])], [...launcher, ...marks.slice(1), `ANTHROPIC_MODEL=${model}`,
         `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'claude', '--permission-mode', 'auto', ...claude]);
       if (!recorded) {
         const launched = await run(['--session-id', session, '--', jobPrompt(card)]);

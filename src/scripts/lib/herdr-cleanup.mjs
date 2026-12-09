@@ -741,7 +741,7 @@ export async function recordClaudeCheckoutWitness({ root, code, payload, marks }
       || terminal.status?.app !== 'claude-code' || foreground?.name !== 'claude' || foreground.pid !== pid
       || foreground.cwd !== payload.cwd) throw new Error('the native Claude job or Bash event could not be verified');
 
-  const prefix = jobLaunchMarks(card, runStart, code);
+  const prefix = jobLaunchMarks(card, runStart, code, marks.boundRepository);
   const launch = Array.isArray(argv) ? argv.slice(prefix.length + 2) : [];
   const [program, mode, auto, sessionFlag, launchedSession, separator, prompt] = launch;
   const current = foreground.argv;
