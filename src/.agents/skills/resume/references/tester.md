@@ -5,12 +5,10 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 ## 5. Build: the tester
 
-- A job changes code unless every file it changes is documentation. Once a slice is committed whose claim changes a
-  protected invariant, as the repository's testing strategy defines one, or whose test's discrimination is genuinely in
-  doubt, dispatch the `tester` seat naming the job worktree, the job branch, the slice's commit, each behaviour to
-  break, and the exact focused test command and test count its handoff named. Any other bug fix or feature takes no
-  tester run: its red-before-green, the same focused test failing for the claimed reason before the change and
-  passing after it, and the fresh review are its proof.
+- For a slice the **Tester** bullet under "5. Build" names, dispatch the `tester` seat naming the job worktree,
+  the job branch, the slice's commit, each behaviour to break, and the exact focused test command and test count its
+  handoff named. Any other bug fix or feature takes no tester run: its red-before-green, the same focused test failing
+  for the claimed reason before the change and passing after it, and the fresh review are its proof.
 - Create a private clone folder in the job's ignored .claude/worklog/. Make the private temporary folder on disk
   outside Git checkouts and the system temporary folder with `mkdir -p "$HOME/.cache"` then
   `mktemp -d "$HOME/.cache/fabraik-tester.XXXXXXXX"`; on Linux confirm with `findmnt -T "$HOME/.cache"` that it is

@@ -33,7 +33,7 @@ A session whose first message asks it to build a card in the cloud reads
 [references/cloud-build.md](references/cloud-build.md) whole before any other action, as "Cloud
 build" below says.
 
-A Codex session reads [references/codex.md](references/codex.md) whole before any other action: it holds this skill's Codex-only forms under the headings of the steps they belong to.
+A Codex session reads [references/codex.md](references/codex.md) whole before any other action.
 
 A session whose root's `.agents` holds `home-projects.json` reads [references/home-job.md](references/home-job.md) whole before the fetch.
 
@@ -275,13 +275,13 @@ startable cards build meanwhile.
 ## 4. Plan
 
 - Before any other step here, on every route into this step, run the
-  [reviewer preflight](references/review-routes.md#reviewer-preflight) and, where the repository's testing strategy
+  [reviewer preflight](references/reviewer-preflight.md) and, where the repository's testing strategy
   at the job's base holds a `Baseline:` line, the [baseline preflight](references/merge-on-evidence.md#baselined-checks).
 - Plan-first surfaces are the Surfaces table's `plan-first` row. They get an `architect` plan and one read-only
   plan review before any build. Any other card whose design comes from a mockup or whose design choices are still open
   after work-pick gets an `architect` plan. Everything else gets a short plan in the pull request body.
 - For a mockup-led card, complete [mockup planning](references/visual.md#plan-from-a-mockup) before any required plan review.
-- The plan review is dispatched only after reading [references/review-and-push.md](references/review-and-push.md) whole.
+- The plan review is dispatched only after reading [references/plan-review.md](references/plan-review.md) whole.
 - Every plan follows `docs/CODING-STANDARDS.md`, the session's own short plan for a card without an architect
   included. Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
 - Where the project has a user interface, a plan with a user-facing change, the session's own short plan included, reads
@@ -292,7 +292,7 @@ startable cards build meanwhile.
   then weighs a mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any
   new or extended test or tooling, and names existing machinery the change makes unnecessary. A plan that sets the
   doing-less option aside quotes the card's words that require the extra it keeps, or asks the owner that trade-off
-  with the **Owner ask** below and builds only what the awaited answer approves, so no unasked extra is built. The build-seat choice keeps its
+  with the **Owner ask** below and builds only what the awaited answer approves. The build-seat choice keeps its
   own rule: cost and latency break only equal-reliability ties. Use `builder` for bounded substantive
   implementation, `builder-max` from the outset when uncertainty or failure consequence warrants deeper reasoning, and
   `builder-lite` only for mechanical edits with strong verification and no remaining judgment.
@@ -369,8 +369,11 @@ startable cards build meanwhile.
   [references/strict-construction.md](references/strict-construction.md) whole before the first handoff of any
   `strict-tdd` claim or of a review repair to one, and before authorizing any clerical correction.
 - Commit on the job branch after every green slice, and commit green work before any stop, handoff, replan or split
-  proposal as well. A local commit needs no authorisation; only the push does.
-- **Tester.** Read [references/tester.md](references/tester.md) whole before the first slice of a job that changes code.
+  proposal. A local commit needs no authorisation; only the push does.
+- **Tester.** A job changes code unless every file it changes is documentation. In a job that changes code, once a
+  slice is committed whose claim changes a protected invariant, as the repository's testing strategy defines one, or
+  whose test's discrimination is genuinely in doubt, read [references/tester.md](references/tester.md) whole before
+  dispatching the `tester` seat.
 - Wrap every executed check in `node scripts/run-log.mjs <label words> -- <command>` (plain unquoted label,
   then a bare `--`) so the exit code is recorded by a script, not asserted: focused tests, the discrimination
   evidence the `tdd` skill selects, lint,
@@ -408,12 +411,12 @@ startable cards build meanwhile.
 
 ## 6. Verify and review
 
-Read [references/review-and-push.md](references/review-and-push.md) whole before the first review dispatch of the job, the plan review of "4. Plan" included. It holds this section and "7. Push authorisation". Before
+Read [references/review-and-push.md](references/review-and-push.md) whole before the first review dispatch of the job, the plan review of "4. Plan" included. Before
 settling each review's findings, reread its **Finding bar**, **Repair** and **Repair stop** bullets.
 
 ## 7. Push authorisation (owner gate two)
 
-Read [references/review-and-push.md](references/review-and-push.md) whole, as "6. Verify and review" says, before this section's first step.
+Read [references/review-and-push.md](references/review-and-push.md) whole before this section's first step.
 
 **Batch review.** Its steps are in [references/batch-review.md](references/batch-review.md), the Saved write-up and presentation rules they use in [references/review-and-push.md](references/review-and-push.md), and how an answer reaches the delivering session in [references/owner-answer.md](references/owner-answer.md): read all three whole before applying any step of it, however it starts.
 
