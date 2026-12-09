@@ -2477,6 +2477,9 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     // new behaviour: the script runs only where it is the segment's first word or directly follows `node`, so a node
     // option such as `--check`, which runs nothing, leaves the command open (AGENTS.md guarantee 1).
     'node --check scripts/owner-queue.mjs approve-deferral 213',
+    // new behaviour: a path to the script that a grep only names runs nothing, so the mention stays open (AGENTS.md
+    // guarantee 1).
+    'grep approve-deferral scripts/owner-queue.mjs',
     // new behaviour: with the GET method the fields are query parameters, so the call only reads the statuses
     // (AGENTS.md guarantee 1).
     `gh api -X GET ${statuses} -f context=fabraik/owner-deferral`,

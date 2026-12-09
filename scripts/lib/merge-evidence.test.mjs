@@ -405,6 +405,11 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const misplacedSection = reviewSection(...findingsBlock([DEFERRED_FINDING, '<summary>Decision card</summary>']), '', ...cardLines);
   assert.equal(reviewFingerprint(withSection(misplacedSection), 'the saved write-up'), fingerprint(misplacedSection),
     'a second Decision card summary inside the findings leaves the whole section hashed');
+  // new behaviour: a well-formed card block first does not excuse a second summary line later in the Review findings, so
+  // the count of summary lines is what decides, not only the first one.
+  const cardThenSecondSummary = reviewSection(...cardLines, '', ...findingsBlock([DEFERRED_FINDING, '<summary>Decision card</summary>']));
+  assert.equal(reviewFingerprint(withSection(cardThenSecondSummary), 'the saved write-up'), fingerprint(cardThenSecondSummary),
+    'a well-formed card followed by a second Decision card summary leaves the whole section hashed');
   const wholeMissingOpener = { [head]: statusReply(head, [deferralStatus(approvalOf(1, missingOpenerSection([DEFERRED_FINDING])))]) };
 
   // new behaviour: an approval lifts only the ordinary deferred hold; a sign-off fallback needs deferred=0 whatever the
