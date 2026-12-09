@@ -27,7 +27,7 @@ the read has a problem. A tab opens its view in the one window overlay, in place
 opens the Board of the Board's own project, of the selected card's project in Decisions, else of the first project the
 read lists, and is off, in `dim`, while no project has been read. The middle part is the view's own; it keeps its own
 size between a left and a right part of equal basis, so it sits centred. At the right are the read time, "Read at
-14:02", in monospace 11 `dim`, then the Refresh icon, the refresh icon from Herdr's workspace-chrome set at 14 in a 26
+14:02", in monospace 11 `dim`, then the Refresh icon, the panel's own refresh.svg at 14 in a 26
 by 26 ghost control labelled "Refresh", off while a read runs, and, in the overlay, a 26 by 26 ghost control holding
 the 14 x icon, `muted` at rest and `foreground` under the pointer, labelled "Close overlay" with the tooltip "Close
 (Esc)". The tabs, Refresh and Close show before a cache is read. Monospace, Herdr's terminal font, sets only digits,
@@ -47,13 +47,13 @@ blocker link's number at 11.5.
 | `surface` | View background; the rail's, a dock row's at rest, the detail pane's and the digest strip's background |
 | `canvas` | The view tabs' background |
 | `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a dock alert, the current tab and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
-| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline; an answer box's outline at rest |
+| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline; an answer box's outline at rest; a Coordinator done's dot |
 | `dim` | A disabled control, Send and the Board tab included; the read time, a card's wait time, a rail section's name and a digest line's time |
 | `raised` | Background of the detail card, a rail row at rest, the current tab and the empty block |
 | `popover` | Background of a card's response footer |
 | `selected` | The selected rail row's background; the progress track |
 | `border` | The header's lower edge, the rail's right edge, the dock's and the digest strip's upper edges; the outline of the detail card, a rail row at rest, a receipt and a dock row at rest and the tabs; the footer's top edge; the outlined controls |
-| `done` | The chip tint of a merge's chip and of the New chip; the progress fill; the 2 wide rule of the digest's lines; a Coordinator done's dot; the Decisions tab's count |
+| `done` | The chip tint of a merge's chip and of the New chip; the progress fill; the 2 wide rule of the digest's lines; the Decisions tab's count |
 | `ansi5` | The chip tint of a question's chip |
 | `working` | The chip tint of a usage-limit stop's chip; a Coordinator working's dot |
 | `accent` | The chip tint of a suggested card's chip |
@@ -235,7 +235,8 @@ Each card's tile is a button that opens the card's side sheet, and each merged t
 | `blocked` | A lit tile's outline and faint fill for a failed run, a waiting menu or an agent waiting on the owner; the rule at the left of a tile's blocked note; the chip tint of a merge report's chip for a merge whose record does not add up; the text shade of a side sheet's "Agent waiting on you" label |
 | `done` | A lit tile's outline and faint fill for a merge awaiting a yes; the dot and underline of the Awaiting your yes and Merged today stages; a merged tile's 3 wide rule and the chip tint of the New chip on an unseen one; the chip tint of a merge report's chip for a merge that needed nothing or waited |
 
-A lit tile has a 1 px outline in its role and a fill of that role's faint tint, and all its text is `foreground`; the
+A lit tile has a 1 px outline in its role and a fill of that role's faint tint, with its reference and blocked note in `muted`, a working agent's line in
+the `working` ink and its other text in `foreground`; the
 kind line and the outline carry the kind, so colour never carries it alone. A tile that is not lit rests on `raised`
 under a `border` outline. `muted` is held to 4.5:1 on `raised`, and `dim` marks only times and counts. A merged tile is
 never lit. A tinted agent icon takes the colour of the line it
@@ -289,7 +290,7 @@ Motion: the spinner turns once in 900 milliseconds, and the side sheet slides in
     you" as the header's pill in `blocked`, or the Decisions view's text in `muted` where the state was not read. Any
     other project has none, and the line never has an agent icon or a spinner;
   - the count line, the number of lit tiles in the row, each card counted once whatever lights it: "<n> need you" in
-    `foreground`, "Nothing for you" in `muted`, and "At least <n> need you" where something the count rests on was not
+    `foreground`, "Nothing for you" in `dim`, and "At least <n> need you" where something the count rests on was not
     read, with no line at all where that count is none, since a card may need the owner. Not read means a card's
     details, what cards wait on or an agent's state, which the lines below name. A row that cannot be read has no count;
   - a problem line for each part of the board the read could not give;
@@ -302,7 +303,7 @@ Motion: the spinner turns once in 900 milliseconds, and the side sheet slides in
     lights it. A card its own kind already lights keeps that kind and role, so a merge awaiting push stays lit and
     counted until it merges.
   - The head row is the agent mark, then the reference. A title is capped at three lines with no ellipsis, the tooltip
-    holding the rest. A blocked note reads "Blocked: waits for <cards>", with a 2 wide `idle` rule at its left.
+    holding the rest. A blocked note reads "Blocked: waits for <cards>", with a 2 wide `blocked` rule at its left.
 - An agent shows on the cards of Ready to build, Building and Awaiting your yes, never on a Suggested or a merged tile.
   Herdr's agent terminals on this computer tie to a card, the first rule that holds winning: a card session's name and
   the project's folder, then the terminal's live folder in the card's job worktree, then its launch folder there. Where
@@ -320,7 +321,7 @@ Motion: the spinner turns once in 900 milliseconds, and the side sheet slides in
   `muted` while the merge is unseen and in `dim` once seen, and its subject. A merge the owner has not seen has the New chip before its time, 6 apart, as in the panel's digest.
 - A card's tile and a merged tile are buttons. A click, Enter or Space opens the side sheet of its card or merge, Tab
   reaches each tile in the order the grid draws them, and each is named by its kind line, where it is lit, and its
-  tooltip. A focused tile's outline turns `foreground`, and a tile has no hover style.
+  tooltip. A focused tile's outline turns `foreground`, and under the pointer a tile turns `hover` with a `muted` outline.
 - The side sheet is drawn by the Floor at its right edge, over a `chrome` shade covering the rest of the view; while it
   is open the tiles beneath take no press and no Tab. It is a dialog named "<folder> card <ref>" for a card, or
   "<folder> merge <sha>" for a merge, with the first seven characters of its merge commit, and takes focus when it

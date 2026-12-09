@@ -335,7 +335,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   outlined control at least 24 by 24, sits at the end of the heading only while the digest has a line, and the key `c`
   does the same while no box holds the keyboard and no sheet is open. A digest line reads "<repository folder>:
   <subject>, <hh:mm>", newest first, under the marker bar. Each line is a button, at least 24 high with 6 at its sides
-  and a 6 radius, outlined in `surface` at rest and `foreground` when focused, on `popover` under the pointer, that
+  and a 6 radius, outlined in `surface` at rest and `foreground` when focused, on `hover` under the pointer, that
   opens its merge's sheet: the [Floor's side sheet](DESIGN-SYSTEM-VIEWS.md#floor-view), in the Floor's roles, over a shade on the view. A
   merge the owner has not seen carries the New chip first on its line, 6 before the text: the chip pattern in `done`. The Floor's merged tiles and the Decisions view's
   digest lines carry it the same way, on their first row; a Board merged entry carries it first on its first line. It
