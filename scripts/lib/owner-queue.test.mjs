@@ -2415,18 +2415,17 @@ test('the show-first command refuses any other argument shape with exit 2 before
   assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, errors: [READER_USAGE], logged: [] })));
 });
 
-// The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the login read, the open pull
-// request read of `job/<card>` in the configured repository and the commit status read of the pull request's head from
-// the DEFERRAL_REPLIES JSON, answers a status write to that repository, refuses any other call, and records each call
-// in DEFERRAL_CALLS as a read or a write.
+// The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the open pull request read
+// of `job/<card>` in the configured repository and the commit status read of the pull request's head from the
+// DEFERRAL_REPLIES JSON, answers a status write to that repository, refuses any other call, a login read included, and
+// records each call in DEFERRAL_CALLS as a read or a write.
 const DEFERRAL_GH = String.raw`
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 const { slug, card, head, pulls, status } = JSON.parse(process.env.DEFERRAL_REPLIES);
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 let reply;
-if (args.join(' ') === 'api user --jq .login') reply = 'owner\n';
-else if (args[0] === 'pr' && args[1] === 'list' && after('--repo') === slug && after('--head') === 'job/' + card && after('--state') === 'open') reply = JSON.stringify(pulls);
+if (args[0] === 'pr' && args[1] === 'list' && after('--repo') === slug && after('--head') === 'job/' + card && after('--state') === 'open') reply = JSON.stringify(pulls);
 else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
 const kind = reply === undefined ? 'write' : 'read';
 if (args[0] === 'api' && args.some((arg) => arg.startsWith('repos/' + slug + '/statuses/'))) reply = '{}';
