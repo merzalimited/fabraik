@@ -447,6 +447,20 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     'a ## Review heading with a trailing space and no literal ## Review line');
   assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Findings\n'), 'the saved write-up'), ONE_LINE,
     'a lone literal ## Review line inside a fence and no Review heading');
+  // new behaviour: a link or footnote definition above Review is refused, since it would change what Review shows.
+  const DEFINES = /defines a link or footnote above its ## Review line/;
+  const CARD_LINK = '[card]: https://github.com/o/r/issues/214';
+  for (const [label, lines] of /** @type {[string, string][]} */ ([
+    ['a link reference definition above Review', CARD_LINK],
+    ['a definition inside a block quote above Review', `> ${CARD_LINK}`],
+    ['a footnote definition above Review', '[^1]: card 214'],
+    ['a definition whose label spans two lines above Review', '[a\nb]: https://github.com/o/r/issues/214'],
+  ])) {
+    assert.throws(() => reviewFingerprint(edit(DEFERRED, '## Review\n', `${lines}\n\n## Review\n`), 'the saved write-up'), DEFINES, label);
+  }
+  const belowReview = (address) => `${DEFERRED}\n[card]: ${address}\n`;
+  assert.notEqual(reviewFingerprint(belowReview('https://github.com/o/r/issues/214'), 'the saved write-up'),
+    reviewFingerprint(belowReview('https://github.com/o/r/issues/215'), 'the saved write-up'), 'a definition below Review is covered');
 
   const missingOpener = withSection(missingOpenerSection([DEFERRED_FINDING]));
   const missingOpenerChanged = withSection(missingOpenerSection(changedFindings));
