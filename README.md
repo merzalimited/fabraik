@@ -20,9 +20,9 @@ authors the workflow's shared files and runs the workflow on itself.
 | Contribute to Fabraik | [Work on this repository](#work-on-this-repository) |
 | Find a manual, standard or record by name | [The document index](docs/README.md) |
 
-When a public release is available, choose a tag from [Fabraik's public releases](https://github.com/merzalimited/fabraik/releases)
-and follow [Install the workflow](docs/INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution). For a private release,
-use the signed-in route in the same guide.
+Choose a release tag from [Fabraik's public releases](https://github.com/merzalimited/fabraik/releases) and follow
+[Install the workflow](docs/INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution). For a private release, use the
+signed-in route in the same guide.
 
 The root `LICENSE` gives the Apache License 2.0 terms for first-party Fabraik in the public distribution.
 `COPYRIGHT` records Merza Limited's copyright. Bundled material keeps the licences and attribution listed in
@@ -56,9 +56,9 @@ task to an AI coding agent, such as Claude Code or Codex.
 
 ## Work on this repository
 
-When the public repository opens, you can report a bug or propose a change through a
-[GitHub issue](https://github.com/merzalimited/fabraik/issues) or submit a [pull request](https://github.com/merzalimited/fabraik/pulls).
-Contributions need no separate contributor agreement.
+Report a bug or propose a change through a
+[GitHub issue](https://github.com/merzalimited/fabraik/issues), or submit a
+[pull request](https://github.com/merzalimited/fabraik/pulls). Contributions need no separate contributor agreement.
 
 To set up a checkout, run `npm ci`. It installs the dependencies and turns on the git hooks, as
 [the git hooks manual](.githooks/README.md#activation) explains.
@@ -67,11 +67,10 @@ Maintainers author each shared file under `src/`, and a copy step installs it at
 [How shared files travel](workflow/AI-WORKFLOW-runtimes.md#how-shared-files-travel) explains that layout, and
 [`AGENTS.md`](AGENTS.md#hard-constraints) holds its rules under "Hard constraints".
 
-The documentation site renders each document from its file in the repository, so a page reads the same there and on
-GitHub. To build and read it on your own machine, follow [Build and read](docs/HTML-RENDERING.md#build-and-read).
-Approved readers open the site, hosted privately, at [fabraik-docs.pages.dev](https://fabraik-docs.pages.dev/).
-[The access manual](docs/DOCS-ACCESS.md) owns reader access. Ask the site operator for the private hosting records
-that document the observations.
+Every documentation page lives in this repository and reads directly on GitHub. To build and read the documentation
+site on your own machine, follow [Build and read](docs/HTML-RENDERING.md#build-and-read). The hosted mirror at
+[fabraik-docs.pages.dev](https://fabraik-docs.pages.dev/) is private to approved readers.
+[The access manual](docs/DOCS-ACCESS.md) owns reader access, and the site operator holds the private hosting records.
 
 ## Where to go next
 
