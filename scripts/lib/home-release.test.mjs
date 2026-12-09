@@ -367,10 +367,7 @@ test('home check: a target holding both a lock and an installed manifest is refu
 
 test('home init: a lock another run publishes during release verification is judged before any commit', async (t) => {
   const fx = home(t, { lock: null, cache: false });
-  for (const [key, value] of [['user.name', 'Home Owner'], ['user.email', 'owner@example.invalid']]) {
-    const set = spawnSync('git', ['-C', fx.target, 'config', key, value], { encoding: 'utf8', env: gitEnvironment() });
-    assert.equal(set.status, 0, set.stderr);
-  }
+  setIdentity(fx);
   const competing = lockText({ digest: `"${OTHER_DIGEST}"` });
   const served = serve(t);
   let raced = false;
@@ -650,6 +647,14 @@ test('home check: a linked cache parent is refused with the link to replace and 
   assert.deepEqual(readdirSync(outside), []);
 });
 
+// A commit identity in the Home's own configuration, so init gets past its identity check on a runner with no global one.
+function setIdentity(fx) {
+  for (const [key, value] of [['user.name', 'Home Owner'], ['user.email', 'owner@example.invalid']]) {
+    const set = spawnSync('git', ['-C', fx.target, 'config', key, value], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(set.status, 0, set.stderr);
+  }
+}
+
 // The cache folder as a symbolic link to a valid cache copy kept beside the cache, whose snapshot is returned.
 function linkCacheFolder(t, fx) {
   const outside = join(fx.base, 'cache', 'outside-copy');
@@ -681,6 +686,7 @@ test('home check: a linked cache folder is refused with the link to remove and e
 test('home init: a linked cache folder is refused with the link to remove, and the copy it links to is unchanged', async (t) => {
   const exec = serve(t);
   const fx = home(t, { lock: null, cache: true });
+  setIdentity(fx);
   const linked = linkCacheFolder(t, fx);
   if (linked === null) return;
   const lines = [];
