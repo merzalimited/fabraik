@@ -828,10 +828,13 @@ test('ANTI-REGRESSION: coordinator and closeout-cleanup route process and target
     );
   }
 
-  assert.ok(
-    cleanup.imports.get('./closeout-target-use.mjs')?.has('inspectTargetUse'),
-    'scripts/lib/closeout-cleanup.mjs must import inspectTargetUse from ./closeout-target-use.mjs',
-  );
+  const cleanupTargetUseImports = cleanup.imports.get('./closeout-target-use.mjs') ?? new Set();
+  for (const name of ['inspectTargetUse', 'readMountPoints', 'findMountAtOrBelow']) {
+    assert.ok(
+      cleanupTargetUseImports.has(name),
+      `scripts/lib/closeout-cleanup.mjs must import ${name} from ./closeout-target-use.mjs`,
+    );
+  }
 });
 
 // A `git ls-files --eol -z` record: the eol fields, one tab, then the path verbatim, which may hold tabs itself.
