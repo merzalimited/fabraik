@@ -7302,6 +7302,32 @@ test("a chip, a Board blocker note and a drag target in a known theme take their
   assert.equal(lastCall(nodeWithId(drag.tree, `${BOARD_ID}list-ready`), 'bg'), `${mockup.accent}1f`, 'the drag target is tinted accent at 1f');
 });
 
+// new behaviour: the mockup's compact chip on the Board is 19 high and its column count 16 high, each tinted in its role for fill and
+// outline with its passing shade for text. Run on the graphite scene, whose colours are the mockup's.
+test("a Board chip is 19 high and a Board count chip 16 high, with its role's tint for fill and outline and its passing shade for text", async () => {
+  const mockup = MOCKUP.graphite;
+  const shades = MOCKUP_SHADES.graphite;
+  const { board } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE));
+  for (const [card, label, role] of [[2, 'Blocked', 'blocked'], [7, 'Merging', 'working'], [8, 'Awaiting your yes', 'done']]) {
+    const chip = pathTo(boardCardOf(board, card), label).at(-1);
+    assert.equal(lastCall(chip, 'h'), 19, `card ${card}: the ${label} chip is 19 high`);
+    assert.equal(lastCall(chip, 'bg'), `${mockup[role]}29`, `card ${card}: the ${label} chip is filled with ${role}'s tint`);
+    assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `card ${card}: the ${label} chip is outlined in its tint`);
+    assert.equal(lastCall(chip, 'text_color'), shades[role], `card ${card}: the ${label} chip reads in ${role}'s passing shade`);
+  }
+  for (const [id, role, shade] of [['needs', 'blocked', 'blocked'], ['backlog', 'idle', 'idle'], ['ready', 'ansi5', 'ansi5'],
+    ['progress', 'working', 'working'], ['merged', 'ansi2', 'done']]) {
+    const column = boardColumnOf(board, id);
+    const count = strings(column)[1];
+    const chip = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === count);
+    assert.ok(chip, `${id}: the count ${count} is drawn alone`);
+    assert.equal(lastCall(chip, 'h'), 16, `${id}: the count chip is 16 high`);
+    assert.equal(lastCall(chip, 'bg'), `${mockup[role]}29`, `${id}: the count chip is filled with ${role}'s tint`);
+    assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `${id}: the count chip is outlined in its tint`);
+    assert.equal(lastCall(chip, 'text_color'), shades[shade], `${id}: the count chip reads in ${shade}'s passing shade`);
+  }
+});
+
 // new behaviour: a theme the mockup does not draw, or one whose replaced roles the person changed, keeps Herdr's colours.
 test("a theme that matches no mockup theme, or a mockup theme with a role it replaces overridden, draws Herdr's colours with done as ansi2, dim as muted and role text in the foreground", async () => {
   const mockupPresets = [GRAPHITE_SCENE, presetScene('ink', '20'), PAPER_SCENE].flatMap((scene) => scene.themes);
