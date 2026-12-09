@@ -1071,16 +1071,18 @@ test('review pair whose every seat is owed records no review', {
 test('review pair command: refuses a missing plan, an unreadable settled or context file and a non-numeric issue before any launch', () => {
   const fixture = makeFixture('input-refusals');
   const missing = join(fixture.repo, '.claude', 'worklog', 'no-such-file.md');
+  /** @type {[string, string[], string?][]} */
   const cases = [
     ['missing plan', ['--issue', '1190', '--attempt', 'a1', '--plan', missing, '--pending', 'p', '--settled', 'none', '--evidence', 'none']],
-    ['unreadable settled', pairArgs(fixture).map((arg) => (arg === 'none' ? missing : arg))],
+    ['unreadable settled', pairArgs(fixture).map((arg, index, all) => (all[index - 1] === '--settled' ? missing : arg)), missing],
     ['unreadable context', pairArgs(fixture, '--context', missing)],
     ['non-numeric issue', pairArgs(fixture).map((arg) => (arg === '1190' ? 'abc' : arg))],
     ['malformed native key', pairArgs(fixture, '--card', fixture.plan).map((arg) => (arg === '1190' ? 'ENG-0' : arg))],
   ];
-  for (const [name, args] of cases) {
+  for (const [name, args, named] of cases) {
     const result = runCommand(fixture, args);
     assert.equal(result.status, 2, `${name}: ${result.stderr}`);
+    if (named) assert.ok(result.stderr.includes(named), `${name}: the refusal does not name ${named}: ${result.stderr}`);
     assert.ok(!marked(fixture, 'log.txt'), `${name}: a seat was launched`);
     assert.ok(!marked(fixture, 'gh.txt'), `${name}: the card was read`);
     assert.ok(!existsSync(fixture.out), `${name}: froze something`);
@@ -1223,6 +1225,23 @@ test('review pair command: passes its pending checks to the pre-review check', (
   const firstSeat = outputLines.findIndex((line) => /^(reviewer|reviewer-supplemental): /.test(line));
   assert.ok(pending !== -1, `the pre-review report defers the pending check\n${result.stdout}`);
   assert.ok(ready !== -1 && firstSeat !== -1 && ready < firstSeat, `pre-review: ready must precede the first seat line\n${result.stdout}`);
+});
+
+// new behaviour
+test('review pair command: forwards pending text that starts with a hyphen intact', () => {
+  const fixture = makeFixture('pre-review-hyphen-pending');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: fixture.repo, encoding: 'utf8', env: cleanEnv() }).trim();
+  mkdirSync(join(fixture.repo, 'docs'));
+  writeFileSync(join(fixture.repo, 'docs', 'TESTING-STRATEGY.md'), ['# Testing strategy', '', '```json title="Convergence paths"',
+    JSON.stringify([{ argv: ['npm', 'run', 'lint'], owedWhen: { paths: ['a.txt'] } }]), '```', ''].join('\n'));
+  git('add', '-A');
+  git('commit', '-q', '-m', 'strategy');
+  const result = runCommand(fixture, ['--issue', '1190', '--attempt', 'a1', '--plan', fixture.plan,
+    '--pending=- `npm run lint`', '--settled', 'none', '--evidence', 'none']);
+  assert.notEqual(result.status, 2, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout + result.stderr, /ambiguous/);
+  assert.ok(result.stdout.split('\n').some((line) => /^`npm run lint`: pending \(.+\)$/.test(line)), `the pre-review report defers the check\n${result.stdout}${result.stderr}`);
 });
 
 test('review pair command: both seats start before either exits and a valid pair exits 0', () => {

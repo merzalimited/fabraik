@@ -815,3 +815,18 @@ test("the testing strategy's convergence block names exactly the convergence tab
   assert.equal(skill['npm run lint:docs'], true, 'a skill page owes the documentation lint');
   assert.equal(skill['npm run lint'], false, 'a skill page does not owe lint');
 });
+
+// new behaviour
+test('the convergence block owes lint for every path lint can read', async () => {
+  const strategy = readFileSync('docs/TESTING-STRATEGY.md', 'utf8');
+  // Imported at run time, through unknown, so the type check passes before the export exists.
+  const { owedConvergenceChecks } = /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[]) => { checks: { argv: string[], owed: boolean }[] } }} */ (
+    /** @type {unknown} */ (await import('./job-evidence.mjs')));
+  const lintOwed = (path) => owedConvergenceChecks(strategy, [path]).checks.find(({ argv }) => argv.join(' ') === 'npm run lint')?.owed;
+  for (const path of ['src/some-hook', '.github/ci-runner/windows/provision.PS1', 'docs/tool.sh', '.agents/x.ps1']) {
+    assert.equal(lintOwed(path), true, `${path} is readable by lint and owes it`);
+  }
+  for (const path of ['docs/X.md', 'src/.codex/agents/reviewer.toml']) {
+    assert.equal(lintOwed(path), false, `${path} alone does not owe lint`);
+  }
+});
