@@ -1081,8 +1081,7 @@ async function homeUpdate(fx, tag, exec, log = (_line) => {}, runners = {}) {
     target: fx.target, canonical: LEGACY, tag, exec, log: (line) => { lines.push(line); log(line); },
     env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user, ...runners,
   };
-  // Cast through unknown: the options carry an absent tag, the Home's environment and the hold's runners, which the installed update's type need not admit.
-  const status = await runUpdate(/** @type {Parameters<typeof runUpdate>[0]} */ (/** @type {unknown} */ (options)));
+  const status = await runUpdate(options);
   return { status, lines, text: lines.join('\n') };
 }
 
@@ -1174,6 +1173,36 @@ test('ANTI-REGRESSION: home update activates a verified release with a one-file 
     assert.equal(git('diff', '--name-only', 'HEAD^', 'HEAD'), LOCK);
     assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockFor(T3));
   });
+
+  await t.test('the checked-out branch whose name ends in a nonbreaking space is the one that moves', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const git = homeGit(fx);
+    // A real `main` and the checked-out branch, whose name differs only by a trailing U+00A0, both start at C0.
+    git('branch', '-m', 'main');
+    const c0 = git('rev-parse', 'HEAD');
+    git('update-ref', 'refs/heads/main ', c0);
+    git('symbolic-ref', 'HEAD', 'refs/heads/main ');
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    const moved = git('rev-parse', 'refs/heads/main ');
+    assert.equal(git('rev-parse', `${moved}^`), c0, 'the checked-out branch is not one commit past C0');
+    assert.equal(git('show', `${moved}:${LOCK}`), lockFor(T2).trim());
+    assert.equal(git('rev-parse', 'refs/heads/main'), c0, 'the other branch moved');
+  });
+
+  await t.test('a lock committed executable leaves a clean checkout', { skip: process.platform === 'win32' && 'Git on Windows does not observe a file mode in the checkout' }, async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const git = homeGit(fx);
+    chmodSync(join(fx.target, LOCK), 0o755);
+    git('update-index', '--chmod=+x', LOCK);
+    git('-c', 'commit.gpgSign=false', '-c', noHooks(fx), 'commit', '--quiet', '-m', 'lock committed executable');
+    assert.match(git('ls-tree', 'HEAD', '--', LOCK), /^100755 /);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(git('status', '--porcelain'), '', 'the checkout differs from the update commit');
+  });
 });
 
 // new behaviour
@@ -1239,6 +1268,40 @@ test('ANTI-REGRESSION: home update refuses a damaged cache, lock unchanged', asy
     assert.ok(result.lines.some((line) => line.includes(docs) && line.includes(`remove the folder after making it writable, then run fabraik init --home ${TAG}`)), reply(result));
     assert.deepEqual(lockState(fx), before);
   });
+
+  await t.test('a linked cache parent refuses even at the active tag', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    // The cache root's `releases` folder moved aside whole, so the link reaches byte-identical, verifying contents.
+    const releases = dirname(fx.folder);
+    const outside = join(fx.base, 'cache', 'outside-releases');
+    renameSync(releases, outside);
+    try {
+      symlinkSync(outside, releases, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (error) {
+      if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+      st.diagnostic('Skipped the linked cache parent because Windows denied link creation');
+      return;
+    }
+    const before = lockState(fx);
+    const result = await homeUpdate(fx, TAG, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(result.lines.some((line) => line.includes(`${JSON.stringify(releases)} is `) && line.includes('not a folder; replace it with a real folder, removing nothing through it')), reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
+
+  await t.test('a linked active cache folder is told to remove the link only', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const linked = linkCacheFolder(st, fx);
+    if (linked === null) return;
+    const before = lockState(fx);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.match(result.text, /remove the link itself, removing nothing through it/, reply(result));
+    assert.doesNotMatch(result.text, /making it writable/, reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
 });
 
 // new behaviour
@@ -1289,6 +1352,8 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
       },
     },
     { what: 'a staged mode-only change', tag: T2.tag, make: (fx) => homeGit(fx)('update-index', '--chmod=+x', LOCK) },
+    // The same record indented by four spaces instead of two, the index still on C0.
+    { what: 'a reformatted working lock with an equal record is kept', tag: T2.tag, make: (fx) => writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n  "', '\n    "')) },
   ];
   for (const { what, tag, make } of states) {
     await t.test(what, async (st) => {
@@ -1426,8 +1491,9 @@ const UNLOCKED_LANE = process.platform === 'linux' || process.platform === 'win3
 
 // A Home locked to `locked` whose list committed at HEAD enrols one coordinated project, a real clone whose origin is
 // the delivery lane's repository. Herdr lists that project's space with `job` in it: 'live', 'finished' (listed only with
-// --all) or none. `list` replaces the committed list's bytes. Returns the Home, the delivery world and the runners the
-// update takes.
+// --all) or none. `list` replaces the committed list's bytes. The delivery lane root sits inside the account home, as
+// Windows requires of a lane folder. Returns the Home, the delivery world, the project clone, that lane root and the
+// runners the update takes.
 /** @param {import('node:test').TestContext} t @param {{ locked: ReturnType<typeof release>, job?: 'live' | 'finished', list?: string }} options */
 function coordinatedHome(t, { locked, job, list }) {
   const fx = updatable(t, { locked });
@@ -1457,8 +1523,11 @@ function coordinatedHome(t, { locked, job, list }) {
     assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', DELIVERY_ORIGIN]);
     return JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } });
   };
-  const deliveryState = { platform: process.platform, accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir };
-  return { fx, world, runners: { herdrApp, hc, gh, deliveryState } };
+  const accountHome = join(world.scratch, 'account');
+  const lockRoot = join(accountHome, 'lanes');
+  mkdirSync(lockRoot, { mode: 0o700 });
+  const deliveryState = { platform: process.platform, accountHome, lockRoot, watchStateDir: world.watchStateDir };
+  return { fx, world, project, lockRoot, runners: { herdrApp, hc, gh, deliveryState } };
 }
 
 // new behaviour
@@ -1494,17 +1563,67 @@ test('ANTI-REGRESSION: home update holds an incompatible activation while a job 
     await refused(home, COORDINATOR_ONLY, 7);
   });
 
-  await t.test('a delivery readiness record with no job holds', { skip: UNLOCKED_LANE }, async (st) => {
+  // A private delivery record at `path`, in folders only the account can enter, as the delivery lane keeps them; the hold
+  // reads its presence only.
+  const placeRecord = (path) => {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, '{}', { mode: 0o600 });
+  };
+
+  await t.test('a delivery readiness record with no job holds', async (st) => {
     const home = coordinatedHome(st, { locked: HOLD_BASE });
-    const ready = join(home.world.lockRoot, DELIVERY_LOCK_LEAF, 'ready.json');
-    mkdirSync(dirname(ready), { recursive: true, mode: 0o700 });
-    writeFileSync(ready, '{}', { mode: 0o600 });
+    placeRecord(join(home.lockRoot, DELIVERY_LOCK_LEAF, 'ready.json'));
     await refused(home, LANE_ONLY, 7);
+  });
+
+  await t.test('a merge-watch record with no job holds', async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE });
+    placeRecord(home.world.watchFile);
+    await refused(home, COORDINATOR_ONLY, 7);
+  });
+
+  await t.test('a retained receipt holds a delivery-lane change', async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE });
+    placeRecord(home.world.durable);
+    await refused(home, LANE_ONLY, 7);
+  });
+
+  await t.test('a retained receipt does not hold a coordinator-only change', async (st) => {
+    const { fx, world, runners } = coordinatedHome(st, { locked: HOLD_BASE });
+    placeRecord(world.durable);
+    const result = await homeUpdate(fx, COORDINATOR_ONLY.tag, exec, undefined, runners);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(homeGit(fx)('show', `HEAD:${LOCK}`), lockFor(COORDINATOR_ONLY).trim());
+  });
+
+  await t.test('an empty coordinated list activates without reading Herdr', async (st) => {
+    const { fx, runners } = coordinatedHome(st, { locked: HOLD_BASE, list: `${JSON.stringify({ projects: [] }, null, 2)}\n` });
+    const unread = (args) => {
+      throw new Error(`Herdr was read: ${args.join(' ')}`);
+    };
+    runners.herdrApp = unread;
+    runners.hc = unread;
+    const result = await homeUpdate(fx, LANE_ONLY.tag, exec, undefined, runners);
+    assert.equal(result.status, 0, reply(result));
+    assert.equal(homeGit(fx)('show', `HEAD:${LOCK}`), lockFor(LANE_ONLY).trim());
+  });
+
+  await t.test('an enrolled clone whose origin names another repository exits 4', async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE });
+    const other = 'https://github.com/example/other.git';
+    const step = spawnSync('git', ['-C', home.project, 'remote', 'set-url', 'origin', other], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, step.stderr);
+    home.runners.gh = (args) => {
+      assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', other]);
+      return JSON.stringify({ id: 'R_example_other', nameWithOwner: 'example/other', defaultBranchRef: { name: 'main' } });
+    };
+    const result = await refused(home, LANE_ONLY, 4);
+    assert.ok(result.text.includes(DELIVERY_REPO), reply(result));
   });
 
   await t.test('a held delivery lock exits 4', { skip: UNLOCKED_LANE }, async (st) => {
     const home = coordinatedHome(st, { locked: HOLD_BASE });
-    const lane = join(home.world.lockRoot, DELIVERY_LOCK_LEAF);
+    const lane = join(home.lockRoot, DELIVERY_LOCK_LEAF);
     mkdirSync(lane, { mode: 0o700 });
     const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
     assert.ok(lock, 'the test holds the lane delivery lock');
@@ -1518,7 +1637,7 @@ test('ANTI-REGRESSION: home update holds an incompatible activation while a job 
 
   await t.test('a held receipt write lock exits 4', { skip: UNLOCKED_LANE }, async (st) => {
     const home = coordinatedHome(st, { locked: HOLD_BASE });
-    const lane = join(home.world.lockRoot, DELIVERY_LOCK_LEAF);
+    const lane = join(home.lockRoot, DELIVERY_LOCK_LEAF);
     mkdirSync(lane, { mode: 0o700 });
     const lock = await lockLeadFile(join(lane, 'receipt-write.lock'), { waitMs: 0 });
     assert.ok(lock, 'the test holds the lane receipt write lock');
