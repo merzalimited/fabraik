@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "df47465403cbbf022ffeab90d795c1173174a4f87be72b17a98cd9cd0d2c551a"
+      "sha256": "7ead45ce6cd3d669ed9d4626f43f75923d684668ad202ce8325ef5c3169d076a"
     },
     {
       "path": "scripts/lib/azure-api.mjs",
@@ -1497,7 +1497,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "98860282d64d03632ad63e29015ec7855a8569f22bedc6f04905fc9c4025e4b5"
+      "sha256": "c5df592a9f76109eaf3d731cf489491dc7b4de744d1dee82ef4d8c20310cb972"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",

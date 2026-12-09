@@ -259,6 +259,121 @@ test('ANTI-REGRESSION: post-ready evidence permits Ready and holds merge until b
   assert.deepEqual(calls, ['origin', 'pull request'], 'one verified pull request snapshot');
 });
 
+// ── owner-deferred findings ──────────────────────────────────────────────────
+// The owner's approval of deferred findings is the commit status `fabraik/owner-deferral` on HEAD, whose description
+// names the deferred count and the review fingerprint: the SHA-256 of the write-up's Review section lines joined with
+// a line feed. The gh fake answers `repos/example/project/commits/<sha>/status?per_page=100` per sha, with no status
+// for a sha it holds no reply for. Each expected fingerprint is computed here over the fixture's literal Review section.
+const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
+const DEFERRAL_ORIGIN = 'https://github.com/example/project.git';
+const DEFERRAL_REPOSITORY = { id: 'R_project', nameWithOwner: 'example/project', defaultBranchRef: { name: 'main' } };
+const STATUS_ENDPOINT = /^repos\/example\/project\/commits\/([0-9a-f]{40})\/status\?per_page=100$/;
+const DEFERRED_FINDING = '- The retry message names no cause; deferred to #214.';
+const OTHER_FINDING = '- The cache key ignores the locale; deferred to #215.';
+// The text after the `## Review` heading line of a write-up with `count` deferred findings, listed in its collapsed block.
+const deferredSection = (count, findings) => ['', `Review: tier=code rounds=1 raised=${count} fixed=0 dismissed=0 deferred=${count}`, '',
+  '<details>', '<summary>Review findings</summary>', '', ...findings, '', '</details>', ''].join('\n');
+const DEFERRED_SECTION = deferredSection(1, [DEFERRED_FINDING]);
+const DEFERRED = edit(edit(CLEAR, 'Nothing', DEFERRED_FINDING), `## Review\n\n${REVIEW}\n`, `## Review\n${DEFERRED_SECTION}`);
+const fingerprint = (section) => createHash('sha256').update(section).digest('hex');
+const approvalOf = (count, section) => `Owner approved ${count === 1 ? '1 deferred finding' : `${count} deferred findings`} at review ${fingerprint(section)}`;
+const deferralStatus = (description, state = 'success', context = DEFERRAL_CONTEXT) => ({ context, state, description, target_url: null });
+const CI_STATUS = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
+const statusReply = (sha, statuses, total = statuses.length) => JSON.stringify({ sha, total_count: total, statuses });
+
+// The held reasons of card 7 whose saved write-up is `saved`, in Herdr mode unless `options` says otherwise, where the
+// status endpoint answers `replies[sha]`, a sha it holds none for answering no status, and `published` answers the
+// pull request snapshot; `calls` records each gh read.
+function deferralFixture(t) {
+  const { head, cwd, folder, git } = reviewFolder(t);
+  const calls = [];
+  const held = (saved, replies, options = {}, published = /** @type {() => string} */ (() => assert.fail('unexpected pull request read'))) => {
+    writeFileSync(join(folder, 'body.md'), saved);
+    calls.length = 0;
+    return heldReasons(7, cwd, {
+      git: (args) => args[0] === 'remote' ? DEFERRAL_ORIGIN : git(args),
+      exec: (args) => {
+        if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${DEFERRAL_ORIGIN}`) {
+          calls.push('origin');
+          return JSON.stringify(DEFERRAL_REPOSITORY);
+        }
+        if (args[0] === 'api' && args[1] === 'graphql') {
+          calls.push('pull request');
+          return published();
+        }
+        const sha = args[0] === 'api' ? args.map((arg) => STATUS_ENDPOINT.exec(arg)?.[1]).find(Boolean) : undefined;
+        assert.ok(sha, `unexpected gh call: ${args.join(' ')}`);
+        calls.push(`status ${sha}`);
+        return replies[sha] ?? statusReply(sha, []);
+      },
+    }, undefined, { level: 'when-needed', marked: false, herdr: true, ...options });
+  };
+  return { head, held, calls };
+}
+
+// new behaviour: in a Herdr assessment the owner's approval at HEAD lifts the deferral cause of check, and only where its
+// count and fingerprint match the assessed write-up; every other cause of check still holds, and so does an assessment
+// outside Herdr mode, which reads no status.
+test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under check until the owner's approval at HEAD covers that exact review", (t) => {
+  const { head, held, calls } = deferralFixture(t);
+  const approved = { [head]: statusReply(head, [CI_STATUS, deferralStatus(approvalOf(1, DEFERRED_SECTION))]) };
+
+  assert.deepEqual(held(DEFERRED, approved), [], 'an approval at HEAD covering the count and the review lifts the deferral');
+
+  const replaced = edit(DEFERRED, DEFERRED_SECTION, deferredSection(1, [OTHER_FINDING]));
+  const added = edit(DEFERRED, DEFERRED_SECTION, deferredSection(2, [DEFERRED_FINDING, OTHER_FINDING]));
+  const otherHead = '1'.repeat(40);
+  const holding = /** @type {[string, string, Record<string, string>][]} */ ([
+    ['no approval status', DEFERRED, {}],
+    ['an approval that is not success', DEFERRED, { [head]: statusReply(head, [deferralStatus(approvalOf(1, DEFERRED_SECTION), 'failure')]) }],
+    ['an approval on another head only', DEFERRED, { [otherHead]: statusReply(otherHead, [deferralStatus(approvalOf(1, DEFERRED_SECTION))]) }],
+    ['an approval of another count', DEFERRED, { [head]: statusReply(head, [deferralStatus(approvalOf(2, DEFERRED_SECTION))]) }],
+    ['a finding replaced at the same head', replaced, approved],
+    ['a finding added at the same head', added, { [head]: statusReply(head, [deferralStatus(approvalOf(2, DEFERRED_SECTION))]) }],
+    ['an approved deferral with a failed check', edit(DEFERRED, 'Failed: none', 'Failed: lint, cause unknown'), approved],
+  ]);
+  for (const [label, saved, replies] of holding) assert.deepEqual(held(saved, replies), ['check'], label);
+
+  assert.deepEqual(held(DEFERRED, approved, { herdr: false }), ['check', 'beyond-card'], 'without Herdr mode an approved deferral holds as before');
+  assert.deepEqual(calls, [], 'without Herdr mode no status is read');
+
+  const passLine = `Run-before-merge: Windows comparison | passed | ${head} | https://github.com/example/project/actions/runs/123`;
+  const passedSummary = 'Passed: focused tests, lint and Windows comparison.';
+  // The post-ready write-up of the post-ready test above, rebuilt here over a deferred write-up.
+  const mergeReady = (body) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+    [passedSummary, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, 'Untested: none', passLine, '', '<details>',
+      '<summary>Decision card</summary>', '', '**Checks:**', passedSummary, 'Failed: none', 'Untested: none', '', '</details>'].join('\n'));
+  const snapshot = (body) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
+    number: 12, body, headRefOid: head, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
+    isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
+  } } } });
+  const saved = mergeReady(DEFERRED);
+  const merge = { beforeMerge: 12 };
+  assert.deepEqual(held(saved, approved, merge, snapshot(saved)), [], 'before merge, an approval covering both bodies lifts the deferral');
+  assert.deepEqual(held(saved, approved, merge, snapshot(mergeReady(replaced))), ['check'], 'before merge, a published body whose review differs holds');
+});
+
+// new behaviour: a status reply the reader cannot trust throws with a one-line reason, so an unreadable approval is
+// never read as given or as absent.
+test('ANTI-REGRESSION: an unreadable deferral approval reply throws and never reads as approved or absent', (t) => {
+  const { head, held } = deferralFixture(t);
+  const approval = deferralStatus(approvalOf(1, DEFERRED_SECTION));
+  assert.deepEqual(held(DEFERRED, { [head]: statusReply(head, []) }), ['check'], 'a readable reply with no approval holds');
+
+  const unreadable = /** @type {[string, string][]} */ ([
+    ['a reply that is not JSON', 'not JSON'],
+    ['a reply for another sha', statusReply('1'.repeat(40), [approval])],
+    ['a reply with no total_count', JSON.stringify({ sha: head, statuses: [approval] })],
+    ['a total_count of 101', statusReply(head, [approval, ...Array.from({ length: 100 }, (_, at) => ({ ...CI_STATUS, context: `ci/${at}` }))])],
+    ['a statuses list shorter than total_count', statusReply(head, [approval], 2)],
+    ['two deferral entries', statusReply(head, [approval, deferralStatus(approvalOf(1, DEFERRED_SECTION), 'success', 'Fabraik/Owner-Deferral')])],
+    ['a malformed success description', statusReply(head, [deferralStatus(`Owner approved 1 deferred findings at review ${fingerprint(DEFERRED_SECTION)}`)])],
+  ]);
+  for (const [label, reply] of unreadable) {
+    assert.throws(() => held(DEFERRED, { [head]: reply }), (error) => error instanceof Error && !error.message.includes('\n'), label);
+  }
+});
+
 test('ANTI-REGRESSION: evidenced Codex fallback clears only the routine review hold', (t) => {
   const { head, cwd, folder, git } = reviewFolder(t);
   const held = (saved, published, marked = false) => {
