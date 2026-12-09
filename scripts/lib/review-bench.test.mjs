@@ -1422,6 +1422,7 @@ test('new behaviour: scoring accepts a prose-prefixed valid verdict and refuses 
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
     const fenced = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.doesNotMatch(String(fenced.tuning.pairRecall), /^unavailable/);
     const jsonOf = (file) => readFileSync(file, 'utf8').split(/\n?```(?:json)?\n/)[1];
     for (const folder of Object.values(folders)) {
       for (const seat of ['primary', 'supplemental']) {
