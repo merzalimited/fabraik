@@ -7333,6 +7333,55 @@ test("a Board chip is 19 high and a Board count chip 16 high, with its role's ti
   }
 });
 
+// new behaviour: a Board card's body is its title at 13 medium on raised with no hover fill, and the first Ready card's rank
+// badge is tinted in the Ready role (ansi5) beside a NEXT mark in its passing shade, 10 bold and named Next. Run on the
+// graphite scene, whose colours are the mockup's.
+test("a Board card's body is a 13 medium title on raised with no hover fill, and its first Ready badge is tinted in the Ready role beside a NEXT mark named Next", async () => {
+  const mockup = MOCKUP.graphite;
+  const shades = MOCKUP_SHADES.graphite;
+  const { board } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE));
+  const card = boardCardOf(board, 4);
+  assert.equal(lastCall(card, 'bg'), mockup.raised, 'the card sits on raised');
+  assert.equal(called(card, 'hover').length, 0, 'the card has no hover fill');
+  const title = pathTo(card, 'Top work');
+  assert.equal(sizeOf(card, 'Top work'), 13, 'the title is 13');
+  assert.ok(title.some((found) => called(found, 'font_medium').length > 0), 'the title is medium');
+  assert.ok(!title.some((found) => called(found, 'font_semibold').length > 0), 'the title is not semibold');
+
+  const badge = pathTo(card, '1').at(-1);
+  assert.equal(lastCall(badge, 'bg'), `${mockup.ansi5}29`, 'the first Ready badge is tinted ansi5');
+  assert.equal(lastCall(badge, 'border_color'), mockup.ansi5, 'the badge is outlined in ansi5');
+  assert.equal(colourOf(card, '1'), shades.ansi5, "the badge digit reads in ansi5's passing shade");
+  assert.ok(strings(card).includes('Next'), 'the card draws a Next mark');
+  assert.equal(colourOf(card, 'Next'), shades.ansi5, "the Next mark reads in ansi5's passing shade");
+  assert.equal(sizeOf(card, 'Next'), 10, 'the Next mark is 10');
+  assert.ok(pathTo(card, 'Next').some((found) => called(found, 'font_bold').length > 0), 'the Next mark is bold');
+  assert.ok(pathTo(card, 'Next').some((found) => labelOf(found) === 'Next'), 'the Next mark is named Next');
+});
+
+// new behaviour: the note that a queued merge is not stopped sits in the card's body as a box on popover with a border,
+// rounded 5, in 11 muted with Disable auto-merge in semibold, in place of a line in the card's footer.
+test('a card in review carries its queued-merge note as a muted box in its body, naming Disable auto-merge', async () => {
+  const mockup = MOCKUP.graphite;
+  const host = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  Object.assign(host, GRAPHITE_SCENE);
+  host.setCache(moveCache(SHOW_CARDS));
+  await host.panel.load();
+  const card = boardCardOf(host.render(), 7);
+  const nodes = [...walk(card)].map(([node]) => node);
+  const note = nodes.filter((node) => called(node, 'border_1').length > 0 && textOf(node).replace(/\s+/g, ' ').includes('Disable auto-merge')).at(-1);
+  assert.ok(note, 'the card draws its queued-merge note as an outlined box');
+  const footer = nodes.find((node) => called(node, 'border_t').length > 0 && [...walk(node)].some(([kid]) => kid === note));
+  assert.equal(footer, undefined, 'the note is in the card body, not its footer');
+  assert.equal(lastCall(note, 'bg'), mockup.popover, 'the note is on popover');
+  assert.equal(lastCall(note, 'border_color'), mockup.border, 'the note is outlined in border');
+  assert.equal(lastCall(note, 'rounded'), 5, 'the note is rounded 5');
+  assert.equal(lastCall(note, 'text_size'), 11, 'the note is 11');
+  assert.equal(lastCall(note, 'text_color'), mockup.muted, 'the note is muted');
+  const phrase = nodes.find((node) => node.kids.includes('Disable auto-merge'));
+  assert.ok(phrase && called(phrase, 'font_semibold').length > 0, 'Disable auto-merge is semibold');
+});
+
 // new behaviour: a theme the mockup does not draw, or one whose replaced roles the person changed, keeps Herdr's colours.
 test("a theme that matches no mockup theme, or a mockup theme with a role it replaces overridden, draws Herdr's colours with done as ansi2, dim as muted and role text in the foreground", async () => {
   const mockupPresets = [GRAPHITE_SCENE, presetScene('ink', '20'), PAPER_SCENE].flatMap((scene) => scene.themes);
