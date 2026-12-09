@@ -10933,6 +10933,45 @@ const runLabels = (run) => run.filter((_, index) => run[index - 1] === '--label'
 const changingCalls = (job) => job.calls.filter(([verb]) => ['label', 'send', 'run'].includes(verb));
 const repoLookups = (job) => job.tracker.log.calls.filter(([tool, verb]) => tool === 'repo' && verb === 'view').length;
 
+// The clone `root` owing a drain: fetched main changes a shared workflow contract that local main lacks.
+function oweContractDrain(root) {
+  const local = pinGit(root, 'rev-parse', 'refs/heads/main');
+  writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin changed\n');
+  pinGit(root, 'commit', '-am', 'Change a shared contract');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  pinGit(root, 'reset', '--hard', local);
+  return local;
+}
+// A runner for the clone `root` that reads its refs and trees from the real repository and answers every other call, the origin
+// `origin` included, as the fake git of `job` does.
+const realRefsGit = (root, fake) => (args) => (args[0] === 'rev-parse' && (args.includes('--verify') || args.includes('--absolute-git-dir')) || ['ls-tree', 'cat-file'].includes(args[0])
+  ? execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }) : fake(args));
+
+// new behaviour
+test('coordinator home: an enrolled start refuses a foreign origin before the follow-main drain can look it up', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const fixture = (origin) => {
+    const enrolled = enrolledRepository(t, 'enrolled');
+    const home = homeBeside(enrolled);
+    const local = oweContractDrain(enrolled);
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), origin });
+    const fake = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root: enrolled, origin: origin ?? `https://github.com/${ENROLLED_OWNER}/enrolled.git` });
+    return { enrolled, home, local, job, git: realRefsGit(enrolled, fake) };
+  };
+  // The root owes a drain that no job holds, and the origin names another repository: the start is refused with no lookup of it.
+  const foreign = fixture(`https://github.com/${ENROLLED_OWNER}/renamed.git`);
+  assert.equal(await foreign.job.start(5, { coordinatorRoot: foreign.home, repository, git: foreign.git }), 1, foreign.job.lines.join('\n'));
+  assert.equal(repoLookups(foreign.job), 0, `repo view calls; ${foreign.job.lines.join('\n')}`);
+  assert.equal(foreign.job.lines.at(-1), `Card 5 not started: the origin of ${foreign.enrolled} is ${ENROLLED_OWNER}/renamed, not the enrolled ${repository}.`);
+  assert.deepEqual(changingCalls(foreign.job), [], 'no label, send or run');
+  // With the enrolled origin and a retained job pinned to local main, the same drain still pauses the start.
+  const held = fixture(undefined);
+  addRetained(held.job, 't11', retainedArgv([pinMark(held.enrolled, held.local)]), { ...workflowLabels(held.local), 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' });
+  assert.equal(await held.job.start(6, { coordinatorRoot: held.home, repository, git: held.git }), 1, held.job.lines.join('\n'));
+  assert.ok(held.job.lines.at(-1)?.includes(FRESH_STARTS_PAUSE), held.job.lines.join('\n'));
+});
+
 // new behaviour
 test("coordinator home: two enrolled projects each start card 5 under the home's coordinator", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
