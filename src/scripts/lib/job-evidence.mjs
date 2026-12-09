@@ -213,6 +213,15 @@ function isReleaseCheckReceipt(receipt, isRepositoryRoot) {
     (receipt.outcome === 'exit 1' || receipt.outcome === 'exit 4');
 }
 
+/** @param {string} root @returns {(dir: string) => boolean} */
+const repositoryRootCheck = (root) => (dir) => {
+  try {
+    return longRealpath(resolve(root, dir)) === longRealpath(root);
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Evaluates the repository-selected checks and summarizes other logged receipts for the current Git state.
  * @param {{
@@ -1367,10 +1376,6 @@ function readDeclaration(evidence, cwd) {
   return { tests: declaredTests, mutations: declaredMutations };
 }
 
-// The fingerprint a receipt started from; text after `->` records only how the run changed the tree.
-/** @param {ReceiptEntry} receipt */
-const startingDiff = (receipt) => receipt.diff.split('->')[0];
-
 /**
  * The owed fields of one mutation triplet, as [field, reason] pairs, and whether its test selection went unchecked.
  * An out-of-order triplet reports only its order, since the other fields compare the wrong receipts.
@@ -1399,9 +1404,12 @@ function mutationProblems(test, pass, red, restored) {
     }
   });
   if (patterns.length > 0 && !selected) problems.push(['selection', `no --test-name-pattern in the pass run's command matches the test "${test}"`]);
-  if (red.tests === 'unread') problems.push(['red.tests', 'the red run did not record its test outcomes (unread)']);
-  else if (red.tests !== null && /** @type {{ fail: number }} */ (/** @type {unknown} */ (red.tests)).fail === 0) {
-    problems.push(['red.tests', 'the red run recorded no failing test']);
+  /** @type {unknown} */
+  const redTests = red.tests;
+  if (redTests === 'unread') problems.push(['red.tests', 'the red run did not record its test outcomes (unread)']);
+  else if (isRecord(redTests) && redTests.fail === 0) problems.push(['red.tests', 'the red run recorded no failing test']);
+  else if (isRecord(redTests) && Array.isArray(redTests.notPassed) && !redTests.notPassed.some((row) => Array.isArray(row) && row[1] === test)) {
+    problems.push(['red.tests', `the red run's recorded failures do not include the declared test "${test}"`]);
   }
   if (![pass, red, restored].every(({ head }) => isCommitId(head) && head === pass.head)) {
     problems.push(['head', `the receipts ran on ${[pass, red, restored].map(({ head }) => shortHead(head)).join(', ')}, not on one commit`]);
@@ -1410,13 +1418,16 @@ function mutationProblems(test, pass, red, restored) {
     if (receipt.outcome !== 'exit 0') problems.push([`${name}.outcome`, `expected exit 0, got ${receipt.outcome}`]);
   }
   if (!/^exit -?\d+$/.test(red.outcome) || red.outcome === 'exit 0') problems.push(['red.outcome', `expected a non-zero exit, got ${red.outcome}`]);
+  const passStart = startingFingerprint(pass);
   const redStart = startingFingerprint(red);
+  if (passStart === null) problems.push(['pass.diff', `the pass run did not start from a recorded tree fingerprint (tree=${pass.tree} diff=${pass.diff})`]);
   if (redStart === null || !/^[0-9a-f]{16}$/.test(redStart)) {
     problems.push(['red.diff', `the red run did not start from a 16-hex dirty-tree fingerprint (tree=${red.tree} diff=${red.diff})`]);
-  } else if (redStart === startingDiff(pass)) {
+  } else if (redStart === passStart) {
     problems.push(['red.diff', "the red run started from the pass run's tree, so the mutation changed nothing"]);
   }
-  if (startingDiff(restored) === 'unknown' || startingDiff(restored) !== startingDiff(pass)) {
+  const restoredStart = startingFingerprint(restored);
+  if (restoredStart === null || restoredStart !== passStart) {
     problems.push(['restored.diff', `the restored run did not start from the pass run's tree (diff=${restored.diff})`]);
   }
   return { problems, unchecked: patterns.length === 0 };
@@ -1589,7 +1600,12 @@ function runPreReview({ evidence, pending, worklog }, before, { cwd, env, output
   }
   // A declared mutation's receipts are judged by its triplet fields above, never again as unresolved failures.
   const declaredLines = new Set(triplets.flatMap(({ pass, red, restored }) => [pass.line, red.line, restored.line]));
+  const isRepositoryRoot = repositoryRootCheck(before.root);
   for (const receipt of evaluation.otherFailed.filter(({ line }) => !declaredLines.has(line))) {
+    if (isReleaseCheckReceipt(receipt, isRepositoryRoot)) {
+      lines.push(`release check (${receipt.label}): ${receipt.outcome} for ${formatCommand(receipt.command)}; judged by --release-check at publication`);
+      continue;
+    }
     refuse(`unresolved failure (${receipt.label})`, `${receipt.outcome} for ${formatCommand(receipt.command)}`);
   }
   lines.push(owed === 0 ? 'pre-review: ready' : `pre-review: owed (${owed})`);
@@ -1614,7 +1630,7 @@ function parseCliArgs(args) {
         'publish-receipt': { type: 'string', multiple: true, default: [] },
         'release-check': { type: 'string' },
         'allow-dirty': { type: 'boolean', default: false },
-        tier: { type: 'string', default: 'code' },
+        tier: { type: 'string' },
         check: { type: 'string', multiple: true, default: [] },
         'no-checks': { type: 'boolean', default: false },
         'no-visual-change': { type: 'boolean', default: false },
@@ -1625,11 +1641,11 @@ function parseCliArgs(args) {
         dismissed: { type: 'string' },
         deferred: { type: 'string' },
         raised: { type: 'string' },
-        'extra-rounds': { type: 'string', default: '0' },
+        'extra-rounds': { type: 'string' },
         'greptile-rounds': { type: 'string' },
         'greptile-raised': { type: 'string' },
         'greptile-true': { type: 'string' },
-        format: { type: 'string', default: 'text' },
+        format: { type: 'string' },
       },
     }));
   } catch (error) {
@@ -1639,7 +1655,7 @@ function parseCliArgs(args) {
   if (values['pre-review']) {
     const conflicts = ['checks-only', 'render', 'render-evidence', 'check', 'no-checks', 'publish-receipt', 'release-check',
       'allow-dirty', 'no-visual-change', 'review-attempt', 'codex-native-verified', 'fixed', 'dismissed', 'deferred', 'raised',
-      'greptile-rounds', 'greptile-raised', 'greptile-true'].filter((name) => {
+      'greptile-rounds', 'greptile-raised', 'greptile-true', 'tier', 'extra-rounds', 'format'].filter((name) => {
       const value = values[name];
       return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== false;
     });
@@ -1663,11 +1679,13 @@ function parseCliArgs(args) {
   if (!publishLines.every(isLineNumber) || new Set(publishLines).size !== publishLines.length) {
     throw new InputError('--publish-receipt requires distinct positive worklog line numbers');
   }
-  if (!['document', 'code', 'sign-off'].includes(values.tier)) {
-    throw new InputError(`invalid --tier "${values.tier}"\n${JOB_EVIDENCE_USAGE}`);
+  const tier = values.tier ?? 'code';
+  if (!['document', 'code', 'sign-off'].includes(tier)) {
+    throw new InputError(`invalid --tier "${tier}"\n${JOB_EVIDENCE_USAGE}`);
   }
-  if (!['text', 'json'].includes(values.format)) {
-    throw new InputError(`invalid --format "${values.format}"\n${JOB_EVIDENCE_USAGE}`);
+  const format = values.format ?? 'text';
+  if (!['text', 'json'].includes(format)) {
+    throw new InputError(`invalid --format "${format}"\n${JOB_EVIDENCE_USAGE}`);
   }
   const seenAttempts = new Set();
   for (const name of values['review-attempt']) {
@@ -1688,7 +1706,7 @@ function parseCliArgs(args) {
     publishLines,
     releaseCheck: parseReleaseCheck(values['release-check']),
     allowDirty: values['allow-dirty'],
-    tier: /** @type {'document' | 'code' | 'sign-off'} */ (values.tier),
+    tier: /** @type {'document' | 'code' | 'sign-off'} */ (tier),
     checks: parseChecks(values.check, values['no-checks']),
     noVisualChange: values['no-visual-change'],
     worklog: values.worklog ?? null,
@@ -1698,11 +1716,11 @@ function parseCliArgs(args) {
     dismissed: values.dismissed !== undefined ? parseNonNegInt(values.dismissed, '--dismissed') : undefined,
     deferred: values.deferred !== undefined ? parseNonNegInt(values.deferred, '--deferred') : undefined,
     raised: values.raised !== undefined ? parseNonNegInt(values.raised, '--raised') : undefined,
-    extraRounds: parseNonNegInt(values['extra-rounds'], '--extra-rounds'),
+    extraRounds: parseNonNegInt(values['extra-rounds'] ?? '0', '--extra-rounds'),
     greptileRounds: values['greptile-rounds'] !== undefined ? parseNonNegInt(values['greptile-rounds'], '--greptile-rounds') : undefined,
     greptileRaised: values['greptile-raised'] !== undefined ? parseNonNegInt(values['greptile-raised'], '--greptile-raised') : undefined,
     greptileTrue: values['greptile-true'] !== undefined ? parseNonNegInt(values['greptile-true'], '--greptile-true') : undefined,
-    format: /** @type {'text' | 'json'} */ (values.format),
+    format: /** @type {'text' | 'json'} */ (format),
   };
 }
 
@@ -1752,13 +1770,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       worklogAbsent,
       releaseCheck: opts.releaseCheck && {
         ...opts.releaseCheck,
-        isRepositoryRoot: (dir) => {
-          try {
-            return longRealpath(resolve(root, dir)) === longRealpath(root);
-          } catch {
-            return false;
-          }
-        },
+        isRepositoryRoot: repositoryRootCheck(root),
       },
       verifyCarry: (carry) => verifyGitCarry(root, env, carry),
     });

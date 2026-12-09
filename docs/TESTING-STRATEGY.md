@@ -251,7 +251,7 @@ For `node scripts/job-evidence.mjs --pre-review`, the block below lists the path
       "paths": [".github/actionlint.yaml", ".github/actionlint.yml", "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", "tsconfig.json", "package.json", "package-lock.json", ".npmrc"]
     },
     "notOwedWhen": {
-      "prefixes": [".codex/agents/", "src/", "docs/", ".github/", ".agents/"],
+      "prefixes": [".codex/agents/", "src/.codex/agents/"],
       "suffixes": [".md"]
     }
   },

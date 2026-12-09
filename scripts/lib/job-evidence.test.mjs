@@ -1948,7 +1948,7 @@ test('pre-review: each broken mutation triplet field is refused by name', () => 
     ['restored.command', { restored: { command: other } }],
     ['selection', { pass: { command: unrelated }, red: { command: unrelated }, restored: { command: unrelated } }],
     // The pattern selects another declared test, not the mutation's own.
-    ['selection', {}, triplet({ test: 'bar works' })],
+    ['selection', { red: { tests: failingTests('bar works') } }, triplet({ test: 'bar works' })],
     ['red.tests', { red: { tests: 'unread' } }],
     ['red.tests', { red: { tests: PASSING_TESTS } }],
     ['head', { red: { head: HEAD_B } }],
@@ -2023,7 +2023,7 @@ test('pre-review: an explicit --format, --tier or --extra-rounds is refused as i
 // new behaviour
 test('pre-review: a missing, unknown or unproven test label is refused by name', () => {
   const picked = pickedBy('foo works|existing proven');
-  const fixture = preReviewFixture('pre-review-labels', { pass: picked, red: picked, restored: picked });
+  const fixture = preReviewFixture('pre-review-labels', { pass: picked, red: { ...picked, tests: failingTests('existing proven') }, restored: picked });
   const result = runPreReview(fixture, {
     tests: [
       { title: 'no label' },

@@ -1407,7 +1407,7 @@ export async function main(args = process.argv.slice(2), {
       throw new UsageError('the tree is dirty: commit or discard uncommitted changes before a review');
     }
     const preReview = spawnSync(process.execPath, [fileURLToPath(new URL('../job-evidence.mjs', import.meta.url)), '--pre-review',
-      '--evidence', options.evidence === 'none' ? 'none' : resolve(cwd, options.evidence), '--pending', options.pending], { cwd, encoding: 'utf8' });
+      `--evidence=${options.evidence === 'none' ? 'none' : resolve(cwd, options.evidence)}`, `--pending=${options.pending}`], { cwd, encoding: 'utf8' });
     if (preReview.stdout) output.log(preReview.stdout.trimEnd());
     if (preReview.error || preReview.status !== 0) {
       throw new UsageError(preReview.error ? messageOf(preReview.error) : preReview.stderr.trimEnd() || 'pre-review evidence is owed');
