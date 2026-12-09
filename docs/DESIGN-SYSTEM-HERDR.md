@@ -249,12 +249,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     that control in the row with the muted line under it, while a menu of several questions has the muted line above
     its control alone. A choice sends at once; typed words send as the answer.
   - A menu of several questions, or of a multi-select question, draws for each question its text, its options'
-    descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping row
-    of Toggles (the Show me first switch's pattern, each named "<choice> for <reference>") and its own answer box with no
-    send control, placeholder "Or type your own answer", labelled "Other answer to <header>", that name shown as a line
-    above the box; a single-select question keeps one pick, and a pick and typed words take each other's place. One solid
-    "Send answers" button ends the footer, off until every question has a choice or words, and Enter in any box presses
-    it. The press runs one `queue.mjs answer-menu`, keyed by Codex's native question IDs, the Antigravity hook's `q<n>` IDs or Claude Code's question text.
+    descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping
+    row of Toggles (each 24 high and rounded 6, outlined in `accent` on `accent26` when on and in `muted` when off,
+    named "<choice> for <reference>") and its own answer box with no send control, placeholder "Or type your own
+    answer", labelled "Other answer to <header>", that name shown as a line above the box; a single-select question
+    keeps one pick, and a pick and typed words take each other's place. One solid "Send answers" button ends the
+    footer, off until every question has a choice or words, and Enter in any box presses it. The press runs one
+    `queue.mjs answer-menu`, keyed by Codex's native question IDs, the Antigravity hook's `q<n>` IDs or Claude Code's
+    question text.
   - Under the answers, the muted Codex and Antigravity line "Answer queued" records the initial answer write and takes away the
     controls. "Sent to Codex" and "Sent to Antigravity" record the hook's successful output write. It confirms that write alone. For Claude
     Code, "Sent; waiting for the job to take it" takes away the controls, and "Delivered to the job" requires a

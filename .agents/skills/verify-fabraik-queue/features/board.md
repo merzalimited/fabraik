@@ -23,12 +23,17 @@ progress on the board.
   seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The Floor overlay is replaced by
   the Board.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-board -- herdr-app shot $R/board/view.png`.
-- Themes: for each of Graphite, Ink and Paper, run `herdr-app do app.theme --name graphite` (then `ink`, `paper`),
-  take a fresh `shot`, then `node scripts/run-log.mjs <slice>-board-<theme> -- herdr-app shot $R/board/view-<theme>.png`,
-  and look at each picture. Set the theme the run started in back afterwards with the same command.
+- Themes: Graphite and Ink are dark and Paper is light; `app.theme` sets only the theme for its own lightness, and the
+  window shows the one for its appearance. For Graphite and Ink run `herdr-app do app.theme --name graphite` (then
+  `ink`); for Paper run `herdr-app do app.theme --name paper` and set `"appearance": "light"` in
+  `$P/home/settings.json`. After each, take a fresh `shot` and check it shows that theme, then run
+  `node scripts/run-log.mjs <slice>-board-<theme> -- herdr-app shot $R/board/view-<theme>.png`. Set the appearance
+  and theme the run started in back afterwards.
 - Frozen observation: the five column heads in capitals, "NEEDS YOU", "BACKLOG", "READY TO BUILD", "IN PROGRESS" and
-  "MERGED", each followed by its count, card `<n>` under "IN PROGRESS", found by its `#<n>` reference, no "No board read
-  for this project", and Refresh drawn at full strength.
+  "MERGED", each followed by its count except that, while a problem line shows, such as the expected "files differ from
+  release <tag>", NEEDS YOU shows "Not every card was read, so more may be waiting on you" in place of its count, card
+  `<n>` under "IN PROGRESS", found by its `#<n>` reference, no "No board read for this project", and Refresh drawn at
+  full strength.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
   unreadable. That fails the proof even with the columns drawn.
 - Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.

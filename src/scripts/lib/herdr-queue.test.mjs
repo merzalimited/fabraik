@@ -5055,13 +5055,7 @@ test('the open Floor sheet takes the keyboard when a read changes or removes the
 
 test('a focused tile or outlined control gains a foreground border and a focused solid button turns to the accent fill', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  // Each focus declare applied to a fresh element, as the kit applies it while the element has focus.
-  const declared = (node) => called(node, 'focus').flatMap(([declare]) => {
-    const style = element('div');
-    declare(style);
-    return style.calls;
-  });
-  const sets = (calls, name, value) => calls.some(([found, args]) => found === name && args[0] === value);
+  const sets =(calls, name, value) => calls.some(([found, args]) => found === name && args[0] === value);
   const host = await floorScene(sheetCache(SHEET_CARDS));
   await host.click(cardTileOf(host.render(), 2));
   const tree = host.render();
@@ -5652,27 +5646,26 @@ test("the Board's columns are five equal-width wells on canvas, each under a 2 h
   assert.equal(boardColumns(tree).length, 5, 'five columns');
   for (const [id, role, label, count] of expected) {
     const column = boardColumnOf(tree, id);
-    const last = (node, name) => called(node, name).at(-1)?.[0];
     assert.equal(called(column, 'flex_1').length, 1, `${label}: the well shares the width equally`);
     assert.deepEqual(called(column, 'flex_basis').at(-1), [0], `${label}: the well starts from no width, so its content never widens it`);
-    assert.equal(last(column, 'min_w'), 214, `${label}: the well is at least 214 wide`);
-    assert.equal(last(column, 'bg'), 'canvas', `${label}: the well is on canvas`);
+    assert.equal(lastCall(column, 'min_w'), 214, `${label}: the well is at least 214 wide`);
+    assert.equal(lastCall(column, 'bg'), 'canvas', `${label}: the well is on canvas`);
     assert.equal(called(column, 'w').length, 0, `${label}: the well has no fixed width`);
     const rule = column.kids[0];
-    assert.equal(last(rule, 'h'), 2, `${label}: the first kid is a 2 high rule`);
-    assert.equal(last(rule, 'bg'), role, `${label}: the rule is in the ${role} role`);
+    assert.equal(lastCall(rule, 'h'), 2, `${label}: the first kid is a 2 high rule`);
+    assert.equal(lastCall(rule, 'bg'), role, `${label}: the rule is in the ${role} role`);
 
     const title = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === label.toUpperCase());
     assert.ok(title, `${label}: the title is drawn in capitals: ${strings(column).join(' | ')}`);
-    assert.equal(last(title, 'text_size'), 11, `${label}: the title is 11`);
+    assert.equal(lastCall(title, 'text_size'), 11, `${label}: the title is 11`);
     assert.equal(called(title, 'font_semibold').length, 1, `${label}: the title is semibold`);
-    assert.equal(last(title, 'text_color'), 'muted', `${label}: the title is muted`);
-    assert.equal(last(title, 'accessibility_label'), label, `${label}: the title is named in sentence case`);
+    assert.equal(lastCall(title, 'text_color'), 'muted', `${label}: the title is muted`);
+    assert.equal(lastCall(title, 'accessibility_label'), label, `${label}: the title is named in sentence case`);
 
     const chip = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === count);
     assert.ok(chip, `${label}: the count ${count} is drawn alone`);
-    assert.equal(last(chip, 'bg'), `${role}26`, `${label}: the count is tinted in the role`);
-    assert.equal(last(chip, 'text_color'), 'foreground', `${label}: the count is in the foreground`);
+    assert.equal(lastCall(chip, 'bg'), `${role}26`, `${label}: the count is tinted in the role`);
+    assert.equal(lastCall(chip, 'text_color'), 'foreground', `${label}: the count is in the foreground`);
     assert.deepEqual(called(chip, 'font_family').at(-1), ['Fira Code'], `${label}: the count is monospace`);
   }
 });
@@ -6145,6 +6138,12 @@ test('the Board badges Ready cards by build rank, proposals unranked, and marks 
 });
 
 const lastCall = (node, name) => called(node, name).at(-1)?.[0];
+// Each focus declare applied to a fresh element, as the kit applies it while the element has focus.
+const declared = (node) => called(node, 'focus').flatMap(([declare]) => {
+  const style = element('div');
+  declare(style);
+  return style.calls;
+});
 // The chip in `node` reading `label`: its label in the foreground on a tint of `role`, outlined in `role` and led by a dot in it.
 function assertDottedChip(node, label, role, what) {
   const chip = pathTo(node, label).at(-1);
@@ -6276,12 +6275,6 @@ test("a Board card's title and blocker link rest with a clear outline and outlin
     boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] }),
   ];
   const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
-  // Each focus declare applied to a fresh element, as the kit applies it while the element has focus.
-  const declared = (node) => called(node, 'focus').flatMap(([declare]) => {
-    const style = element('div');
-    declare(style);
-    return style.calls;
-  });
   const blockerLink = buttonsIn(boardCardOf(tree, 4)).find((button) => button.elementId === `${BOARD_ID}blocker-4-1`);
   for (const [name, node] of [["card 2's title", titleOf(tree, 2)], ["card 4's title", titleOf(tree, 4)], ["card 4's blocker link", blockerLink]]) {
     assert.ok(node, `${name} is found`);
@@ -6350,23 +6343,22 @@ test('the Board strip sits on canvas with a blocked count chip and round pills, 
   const host = await boardScene('/repos/a', { ...panelCache(items), boards });
   host.settingsValue = { font_family: 'Fira Code' };
   const tree = host.render();
-  const last = (node, name) => called(node, name).at(-1)?.[0];
   const strip = [...walk(tree)].find(([node]) => node.elementId?.startsWith(`${BOARD_ID}strip-`))?.[1];
   assert.ok(strip, `the strip is drawn: ${strings(tree).join(' | ')}`);
-  assert.equal(last(strip, 'bg'), 'canvas', 'the strip is on canvas');
+  assert.equal(lastCall(strip, 'bg'), 'canvas', 'the strip is on canvas');
   assert.ok(!called(strip, 'bg').some(([role]) => role === 'blocked14'), 'the strip is not tinted blocked');
   const chip = [...walk(strip)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '4');
   assert.ok(chip, 'the count 4 is drawn alone');
-  assert.equal(last(chip, 'bg'), 'blocked26', 'the count chip is tinted in the blocked role');
+  assert.equal(lastCall(chip, 'bg'), 'blocked26', 'the count chip is tinted in the blocked role');
   const pills = buttonsIn(strip).filter((button) => button.elementId?.startsWith(`${BOARD_ID}strip-`));
   assert.equal(pills.length, 3, 'three pills');
   for (const [pill, role, ref] of [[pills[0], 'ansi2', '#5'], [pills[1], 'ansi5', '#6'], [pills[2], 'working', '#2']]) {
     const name = nameOf(pill);
-    assert.equal(last(pill, 'rounded'), 12, `${name}: the pill is round`);
-    assert.equal(last(pill, 'h'), 24, `${name}: the pill is 24 high`);
+    assert.equal(lastCall(pill, 'rounded'), 12, `${name}: the pill is round`);
+    assert.equal(lastCall(pill, 'h'), 24, `${name}: the pill is 24 high`);
     const dot = pill.kids.find((kid) => typeof kid !== 'string' && kid.kids.length === 0);
     assert.ok(dot, `${name}: the pill leads with a dot`);
-    assert.equal(last(dot, 'bg'), role, `${name}: the dot is in the ${role} role`);
+    assert.equal(lastCall(dot, 'bg'), role, `${name}: the dot is in the ${role} role`);
     assert.deepEqual(called(pathTo(pill, ref).at(-1), 'font_family').at(-1), ['Fira Code'], `${name}: the card number is monospace`);
     assert.equal(pill.kids.at(-1) === ref || textOf(pill.kids.at(-1)).trim() === ref, true, `${name}: the card number ends the pill`);
   }

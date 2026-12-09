@@ -207,7 +207,7 @@ const NO_BOARD = "No board read for this project";
 // The Merged column collapses to this many of the newest merges, plus any a report says does not add up.
 const MERGED_SHOWN = 3;
 const MERGED_UNCHECKED = "Not every hidden merge has been checked, so one whose record does not add up may be among them";
-// The Board's columns, each named with a dot and an underline in its role.
+// The Board's columns, each a well under a 2 high rule in its role.
 const BOARD_COLUMNS = [
   { id: "needs", label: "Needs you", role: "blocked", empty: "Nothing waiting on you" },
   { id: "backlog", label: "Backlog", role: "idle", note: "Moving a card to Ready approves it to be built.", empty: "Nothing in the backlog" },
@@ -220,7 +220,7 @@ const BOARD_PLACES = new Map([[null, "backlog"], ["Backlog", "backlog"], ["Ready
 // The line under a proposal's title, and the state chip a card of a column In progress gathers carries, with its role.
 const SUGGESTED_LINE = "Suggested card: accept or reject it in Needs you";
 const CARD_STATES = new Map([["In review", { role: "working", label: "Merging" }], ["Awaiting push", { role: "done", label: "Awaiting your yes" }]]);
-// The strip's chips name each kind shortly; it shows three at most. 14 is 8 %, its fill.
+// The strip's chips name each kind shortly; it shows three at most.
 const SHORT_KINDS = { merge: "merge", question: "question", "usage-limit": "stopped", suggested: "suggested", failure: "failed run" };
 const STRIP_CHIPS = 3;
 // 14 is 8 %, the fill of a blocked note and of a column list a dragged card would land in.
