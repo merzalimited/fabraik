@@ -28,11 +28,8 @@ import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
-import { coordinatorTerminals, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, sameLaunchFolder, startForwarder, startJob, wakeCoordinator } from './coordinator.mjs';
-// Read followMain at test time so the absent operation does not prevent test collection.
-import * as coordinator from './coordinator.mjs';
-// Read classifyCard at test time for the same reason.
-import * as closeout from './closeout-cleanup.mjs';
+import { coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
+import { classifyCard } from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
 import { aclGrantsOthers, capLock, lockLeadFile, lockMachineCap } from './cap-lock.mjs';
@@ -1588,7 +1585,6 @@ test('coordinator keeps the root while a project job runs and catches up when id
     delete job.details[address];
   };
   const active = /\b(?:running|live|active|blocked)\b.*\b(?:job|terminal|holder)\b|\b(?:job|terminal|holder|worktree)\b.*\b(?:running|live|active|blocked|in use)\b/i;
-  const followMain = Reflect.get(coordinator, 'followMain');
   /** @param {number} code @param {RegExp} reason @param {{ target?: string, recordedLocalOid?: string, beforeLock?: () => void }} [options] */
   const expect = async (code, reason, { target = fetchedOid, recordedLocalOid, beforeLock = () => {} } = {}) => {
     const mainBefore = pinGit(root, 'rev-parse', 'refs/heads/main');
@@ -1833,7 +1829,6 @@ test('coordinator holds main for an uncached POSIX worktree command', async (t) 
   ];
   const zombiePid = 4102;
   const nondumpablePid = 4103;
-  const followMain = Reflect.get(coordinator, 'followMain');
   const rootState = () => ({
     local: pinGit(root, 'rev-parse', 'refs/heads/main'),
     fetched: pinGit(root, 'rev-parse', 'refs/remotes/origin/main'),
@@ -2136,7 +2131,6 @@ test('ANTI-REGRESSION: a detached worktree command under a root terminal holds m
   const created = Date.parse('2026-11-27T10:00:00Z');
   const metadataFields = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
   const metadata = ['-ww', '-A', ...metadataFields.flatMap((field) => ['-o', field])];
-  const followMain = Reflect.get(coordinator, 'followMain');
 
   // The root terminal's foreground command stays at the root; only `detached` adds its own-session child in the worktree.
   const observe = async ({ detached }) => {
@@ -2247,7 +2241,6 @@ test('a Coordinator child that appears between process reads neither holds main 
   const created = Date.parse('2026-11-27T10:00:00Z');
   const metadataFields = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
   const metadata = ['-ww', '-A', ...metadataFields.flatMap((field) => ['-o', field])];
-  const followMain = Reflect.get(coordinator, 'followMain');
 
   pinGit(root, 'reset', '--hard', localOid);
   const job = jobFixture({ root, spaces: [space('spproject1', basename(root), [], null, root)], pages: [] });
@@ -2588,7 +2581,7 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
       enrolledProjects: () => [{ name: 'enrolled', root: projectRoot, git }] });
     tipRoot = homeRoot;
   }
-  const code = await Reflect.get(coordinator, 'followMain')({
+  const code = await followMain({
     herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), print: (line) => job.lines.push(line),
     platform, manualProcessOps, ...(win ? { node: configuredNode } : {}), ...follow,
   });
@@ -2788,7 +2781,7 @@ test('short name: on Windows a settled pinned Claude job reached through its wor
     const volume = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-short-name-')));
     t.after(() => rmSync(volume, { recursive: true, force: true }));
     if (shortAlias(t, volume) === undefined) return;
-    const longPath = (path) => Reflect.get(coordinator, 'windowsSettlementPath')(path);
+    const longPath = (path) => windowsSettlementPath(path);
     const shortAliasWorktree = await settledJobFollow(t, { platform: 'win32', windows: { claudeAt: 'alias', longPath } });
     const foreignPath = await settledJobFollow(t, { platform: 'win32', windows: { claudeAt: 'foreign', longPath } });
     assert.deepStrictEqual({
@@ -2866,7 +2859,6 @@ test('coordinator holds main for an uncached Windows worktree command', async (t
     { name: 'deleted launch folder inside the worktree', kind: 'outside', launch: win32.join(worktreeFolder, 'removed', 'src'), code: 7, reason: held },
   ];
 
-  const followMain = Reflect.get(coordinator, 'followMain');
   const observations = [];
   for (const scenario of cases) {
     const { kind } = scenario;
@@ -3424,7 +3416,7 @@ async function assertWindowsJobLauncherHoldsMain(t, executable) {
     fetched: pinGit(root, 'rev-parse', 'refs/remotes/origin/main'),
     status: pinGit(root, 'status', '--porcelain'),
   });
-  const follow = () => coordinator.followMain({
+  const follow = () => followMain({
     root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git, print: (line) => job.lines.push(line),
     platform: 'win32', localOid, fetchedOid,
   });
@@ -4679,12 +4671,10 @@ test('coordinator wake exits 1 and sends nothing where the Coordinator tab lists
 });
 
 // One relay of the panel line over `listing` and the `hc get` records `records` by address: its result and the sends.
-// The namespace is read through the relay's own shape, so the file type-checks where the export is missing.
-/** @typedef {{ relayToCoordinator: (options: { root: string, herdrApp: Function, hc: Function, line: string, platform?: NodeJS.Platform }) => Promise<{ code: number, message: string }> }} Relay */
 /** @param {{ listing: object, records?: Record<string, unknown> }} scene */
 async function relayed({ listing, records = {} }) {
   const hcCalls = [];
-  const result = await /** @type {Relay} */ (/** @type {unknown} */ (coordinator)).relayToCoordinator({ root: ROOT, herdrApp: herdrAppFor(listing, []), hc: hcFor(records, hcCalls), line: PANEL_LINE });
+  const result = await relayToCoordinator({ root: ROOT, herdrApp: herdrAppFor(listing, []), hc: hcFor(records, hcCalls), line: PANEL_LINE });
   return { ...result, sends: hcCalls.filter(([kind]) => kind === 'send') };
 }
 const PANEL_LINE = `Queue panel answer for card #27: job/27 at ${'a'.repeat(40)} ${'b'.repeat(40)}: yes`;
@@ -5089,7 +5079,7 @@ test('on Windows the relay and the wake reach a launcher coordinator by its stat
   const scene = async (status) => {
     const records = { t5: { ...withNodeForeground(WINDOWS_LAUNCHER), status } };
     const relayCalls = [];
-    const relay = await /** @type {Relay} */ (/** @type {unknown} */ (coordinator)).relayToCoordinator({ root: WINDOWS_ROOT, platform: 'win32', herdrApp: herdrAppFor(listing, []), hc: hcFor(records, relayCalls), line: PANEL_LINE });
+    const relay = await relayToCoordinator({ root: WINDOWS_ROOT, platform: 'win32', herdrApp: herdrAppFor(listing, []), hc: hcFor(records, relayCalls), line: PANEL_LINE });
     const wakeCalls = [];
     const wakeLines = [];
     const wakeCode = await wakeCoordinator({ root: WINDOWS_ROOT, platform: 'win32', herdrApp: herdrAppFor(listing, []), hc: hcFor(records, wakeCalls), print: (line) => wakeLines.push(line) });
@@ -5115,7 +5105,7 @@ test('on Linux the relay and the wake never call a running Coordinator terminal 
   const records = { t9: liveRecord({ foreground: 'node.exe', status: null, foregroundPid: 100 }) };
 
   const relayCalls = [];
-  const relay = await /** @type {Relay} */ (/** @type {unknown} */ (coordinator)).relayToCoordinator({ root: ROOT, platform: 'linux', herdrApp: herdrAppFor(listing, []), hc: hcFor(records, relayCalls), line: PANEL_LINE });
+  const relay = await relayToCoordinator({ root: ROOT, platform: 'linux', herdrApp: herdrAppFor(listing, []), hc: hcFor(records, relayCalls), line: PANEL_LINE });
   assert.equal(relay.code, 4, relay.message);
   assert.deepEqual(relayCalls.filter(([kind]) => kind === 'send'), []);
   assert.doesNotMatch(relay.message, /Windows launcher/);
@@ -7119,15 +7109,14 @@ test('on Windows delivery refuses a nearest claude.exe that the job terminal did
 });
 
 // new behaviour: Windows has no /proc, so the delivery reads its own start time from Get-Process.
-// The namespace is read through the reader's own shape, so the file type-checks where the export is missing.
-/** @typedef {{ deliveryProcessStart: (pid: number, platform: string, exec: Function) => string }} StartReader */
 test('on Windows the delivery process start time is read through PowerShell', () => {
   const calls = [];
   const exec = (file, args, options) => {
     calls.push({ file, args, pid: options.env.FABRAIK_DELIVERY_PID });
     return '638680000000000000\r\n';
   };
-  const start = /** @type {StartReader} */ (/** @type {unknown} */ (coordinator)).deliveryProcessStart(4242, 'win32', exec);
+  // The fake returns the string `encoding: 'utf8'` gives, which execFileSync's declared Buffer overloads do not admit.
+  const start = /** @type {(pid: number, platform: string, exec: Function) => string} */ (/** @type {unknown} */ (deliveryProcessStart))(4242, 'win32', exec);
   assert.equal(start, '638680000000000000');
   assert.deepEqual(calls, [{ file: 'powershell.exe', pid: '4242',
     args: ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id $env:FABRAIK_DELIVERY_PID).StartTime.ToUniversalTime().Ticks'] }]);
@@ -8719,7 +8708,6 @@ test('a forward-ready forwarder at the coordinating root does not hold main, and
   const hc = async (args) => args.join(' ') === 'server status --json'
     ? { code: 0, stdout: JSON.stringify({ holders: [{ pid: holderPid, instance: 'fixture-holder', current: true }] }), stderr: '' }
     : job.hc(args);
-  const followMain = Reflect.get(coordinator, 'followMain');
   const observe = async () => {
     const lines = [];
     const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
@@ -8783,7 +8771,6 @@ test('follow-main advances a self-hosting root past a routine src change while a
 // read as a regular blob makes the comparison fail rather than count as unchanged
 test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects with fetched main", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const followMain = Reflect.get(coordinator, 'followMain');
   const gitWith = (root, input, ...args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', input }).trim();
   // Commits `files` on main and returns the new commit.
   const commit = (root, message, files) => {
@@ -8874,7 +8861,6 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
 // restores them
 test('ANTI-REGRESSION: a failed fast-forward reports the root state and never resets or restores', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const followMain = Reflect.get(coordinator, 'followMain');
   const root = workflowRepository(t);
   const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
   const fetchedOid = advanceMain(root, 'M2');
@@ -8921,7 +8907,6 @@ test('ANTI-REGRESSION: a failed fast-forward reports the root state and never re
 // shared contract is held; a receipt holds only a lane-contract change, and the hold sends it to the owner
 test('ANTI-REGRESSION: follow-main holds a contract change while a delivery record or receipt remains', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const followMain = Reflect.get(coordinator, 'followMain');
   const contractChange = {
     pin: ['scripts/lib/workflow-pin.mjs', '// pin v2\n'],
     lane: [LANE_CONTRACT, '// lane v2\n'],
@@ -8995,7 +8980,6 @@ test('ANTI-REGRESSION: follow-main holds a contract change while a delivery reco
 // holds it keeps the root where it is
 test('ANTI-REGRESSION: follow-main never advances a contract change while the delivery lock is held', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const followMain = Reflect.get(coordinator, 'followMain');
   const root = workflowRepository(t);
   pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
   const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
@@ -10899,7 +10883,6 @@ test("coordinator home: follow-main for an enrolled project advances that projec
   const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [], null, enrolled), pages: [] });
   const lines = [];
   const git = (args) => execFileSync('git', args, { cwd: enrolled, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
-  const followMain = Reflect.get(coordinator, 'followMain');
   // Held in a variable first, since the home's root is a new option of followMain.
   const options = { root: enrolled, coordinatorRoot: home, herdrApp: job.herdrApp, hc: job.hc, parent: 't0',
     capLock: (work) => work(), git, print: (line) => lines.push(line), platform: /** @type {const} */ ('linux'), localOid, fetchedOid };
@@ -11693,7 +11676,7 @@ function waitRecordJob(t) {
   let clock = 1000;
   const stop = Promise.withResolvers();
   const output = /** @type {string[]} */ ([]);
-  const result = coordinator.runDelivery({ mode: 'hold' }, {
+  const result = runDelivery({ mode: 'hold' }, {
     cwd: worktree, accountHome, lockRoot, watchStateDir, pid: process.pid, env: { HC_TERMINAL_ID: terminal.address },
     hc: async (args) => {
       if (args[0] === 'label') {
@@ -11842,7 +11825,6 @@ test('delivery hold reports a wait record path that is a named pipe and still en
 // new behaviour
 test('unfinished: a closed-card job shows its sweep class', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const classifyCard = Reflect.get(closeout, 'classifyCard');
   // Card 12's branch tip is fetched main's commit and card 13's is a commit outside it; both cards are closed with no merged
   // pull request, so the sweep's own classification gives nothing-own and unmerged.
   const main = 'c'.repeat(40);
