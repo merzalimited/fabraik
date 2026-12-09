@@ -247,7 +247,8 @@ const AGENT_LINES = new Map([["blocked", AGENT_WAITING], ["working", "Building n
 // The runtimes a claim names, each with the key of Herdr's program for it.
 const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud", "claude"], ["Codex", "codex"]]);
 const SPINNER = "mods/workspace-chrome/spinner.svg";
-const SEND = "mods/workspace-chrome/chevron-right.svg";
+const CHEVRON_RIGHT = "mods/workspace-chrome/chevron-right.svg";
+const CHEVRON_LEFT = "mods/workspace-chrome/chevron-left.svg";
 const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
 const X = "mods/workspace-chrome/x.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
@@ -1915,7 +1916,7 @@ export default class Queue extends View {
       const word = sending ? h_flex().items_center().gap(6).child(svg(SPINNER).size(14).flex_none().text_color(t.solid_foreground).spin(900)).child("Send") : "Send";
       return box.child(solidButton(t, id, word, inert ? null : (_event, cx) => send(cx), off).flex_none().accessibility_label(name));
     }
-    const icon = svg(sending ? SPINNER : SEND).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.foreground);
+    const icon = svg(sending ? SPINNER : CHEVRON_RIGHT).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.foreground);
     return box
       .child(pressedBy(Button.new(id).accessibility_label(name).w(28).flex_none()
         .flex().items_center().justify_center().rounded(6).border_1().border_color(t.border)
@@ -2350,7 +2351,7 @@ export default class Queue extends View {
       .border_color(t.canvas).focus((s) => s.border_color(t.foreground)).accessibility_label(`${DOCK}, ${this.dockOpen ? "open" : "closed"}`),
     inert ? null : (_event, cx) => { this.dockOpen = !this.dockOpen; cx.notify(); })
       .when(!inert, (el) => el.cursor_pointer())
-      .child(svg(this.dockOpen ? CHEVRON_DOWN : SEND).size(14).flex_none().text_color(t.muted))
+      .child(svg(this.dockOpen ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(DOCK))
       .child(monoSpan(String(projects.length)).flex_none().text_size(11).text_color(t.muted));
     const dot = (blocked) => div().w(6).h(6).flex_none().rounded(3).bg(blocked ? t.blocked : t.muted);
@@ -2639,17 +2640,20 @@ export default class Queue extends View {
 
   // A card's Show me first control, a kit Toggle (a button that stays down) whose focus and hover styles the kit honours,
   // unlike a Switch's; `id` its own: checked as its read gives the marker, or as the write whose success line shows wrote
-  // it, and reading "Working" while its own write runs. Off is a `muted` outline, on an `accent` outline on a tint of it,
-  // the state word carrying the state either way.
+  // it, and reading "Working" while its own write runs. A pill with a clear outline at rest: a track whose knob, its own
+  // id, slides right on an `accent` track while on and rests left on a `muted` outline on `input` while off, then the
+  // words, the state word carrying the state either way.
   showFirstSwitch(t, id, board, card, off, fromSheet) {
     const key = `${board.repository}#${card.card}`;
     const written = this.boardMoved?.key === key && typeof this.boardMoved.showFirst === "boolean";
     const on = written ? this.boardMoved?.showFirst : card.showFirst;
     const working = this.boardMove?.key === key && this.boardMove.label === SHOW_FIRST;
     return Toggle.new(id).pressed(on).disabled(off).accessibility_label(`${SHOW_FIRST} for card ${card.card}`)
-      .h(24).min_w(24).px(8).flex().items_center().rounded(6).border_1().border_color(on ? t.accent : t.muted)
-      .focus((s) => s.border_color(t.foreground)).text_color(off ? t.dim : t.foreground)
-      .when(on, (el) => el.bg(t.accent + CHIP_ALPHA))
+      .h(24).px(6).gap(6).flex().items_center().rounded(12).border_1().border_color(t.foreground + GHOST_ALPHA)
+      .focus((s) => s.border_color(t.foreground)).text_size(11.5).text_color(off ? t.dim : on ? t.foreground : t.muted)
+      .child(div().relative().flex_none().w(26).h(16).rounded(8).border_1().border_color(on ? t.accent : t.muted).bg(on ? t.accent : t.input)
+        .child(div().id(`${id}-knob`).absolute().top(2).left(on ? 12 : 2).size(10).rounded(5).bg(on ? t.accent_foreground : t.muted)
+          .transition("left", 120)))
       .when(!off, (el) => el.cursor_pointer())
       .when(!off && !on, (el) => el.hover((s) => s.bg(t.hover)))
       .on_change((checked, cx) => this.writeCard(board, card, {
@@ -2675,10 +2679,23 @@ export default class Queue extends View {
     };
   }
 
+  // A card's `move` control, a ghost button named for its card and move and tooltipped with the move: Move to Ready its
+  // chevron then its words, Back to Backlog its chevron and Move up its arrow, those two 24 wide; "Working" at its natural
+  // width while its own write runs. A press on it starts no drag.
+  moveControl(t, board, card, key, move, off) {
+    const working = this.boardMove?.key === key && this.boardMove?.label === move.label;
+    const face = working ? "Working"
+      : move.move === "ready" ? h_flex().items_center().gap(4).child(svg(CHEVRON_RIGHT).size(14).flex_none()).child(div().child(move.label))
+        : move.move === "backlog" ? svg(CHEVRON_LEFT).size(14).flex_none() : div().text_size(14).child("↑");
+    return ghostButton(t, `${BOARD_ID}move-${card.card}-${move.move}`, face, (_event, cx) => this.writeCard(board, card, moveWrite(key, card, move), cx), off)
+      .accessibility_label(move.name).tooltip(move.label).on_mouse_down("left", (_event, cx) => this.controlPress(cx))
+      .when(!working && move.move !== "ready", (el) => el.w(24).px(0));
+  }
+
   // A Board card: a 3 wide rule at its left in the role of its state, where one applies; a meta row of a Ready card's
   // rank, Next on the first, its monospace reference and a chip of its state; its title, which opens its sheet; a
-  // proposal's line, dashed on `surface`; the box of what blocks it; its move controls and Show me first switch and the
-  // line of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
+  // proposal's line, dashed on `surface`; the box of what blocks it; and, on a `popover` footer drawn only when it holds
+  // one, a row of its move controls and Show me first switch, then the lines of that switch and of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
   // drags while it offers a move control that is on, and a ranked card tells a drag the pointer is near it.
   boardCard(t, board, card, rank, ordered) {
     const ref = floorRef(card.card);
@@ -2693,6 +2710,14 @@ export default class Queue extends View {
     const off = this.boardMove !== null || this.boardMoved !== null || this.sheetOpen;
     const { toggle, lines } = this.showFirstSlot(t, `${BOARD_ID}show-first-${card.card}`, board, card, off, false);
     const failure = this.boardFailures.get(key);
+    const controls = moves.length > 0 || toggle !== null ? h_flex().flex_wrap().items_center().gap(6).min_h(24)
+      .children(moves.map((move) => this.moveControl(t, board, card, key, move, off)))
+      .when(toggle !== null, (row) => row.child(toggle.ml_auto().on_mouse_down("left", (_event, cx) => this.controlPress(cx)))) : null;
+    const notes = [
+      ...lines,
+      ...(failure === undefined ? [] : [problemLine(t, failure).text_size(12)]),
+      ...(this.boardMoved?.key === key ? [mutedLine(t, this.boardMoved.line).text_size(12)] : []),
+    ].map((line) => line.px(4));
     // The 2 high mark a drag draws where the card it holds would go in Ready to build: before this card, or after the last.
     const before = this.drag?.target?.before;
     const mark = rank === null || before === undefined ? null
@@ -2717,15 +2742,8 @@ export default class Queue extends View {
               .when(proposal, (el) => el.text_color(t.muted)).child(title)))
           .when(proposal, (el) => el.child(div().text_size(12).text_color(t.accent).child(SUGGESTED_LINE)))
           .when(Boolean(blocked), (el) => el.child(this.blockerNote(t, board, card, rank === 1))))
-        .when(moves.length > 0 || toggle !== null, (el) => el.child(h_flex().flex_wrap().gap(6)
-          .children(moves.map((move) => controlButton(t, `${BOARD_ID}move-${card.card}-${move.move}`,
-            this.boardMove?.key === key && this.boardMove.label === move.label ? "Working" : move.label,
-            (_event, cx) => this.writeCard(board, card, moveWrite(key, card, move), cx),
-            off).accessibility_label(move.name).on_mouse_down("left", (_event, cx) => this.controlPress(cx))))
-          .when(toggle !== null, (row) => row.child(toggle.on_mouse_down("left", (_event, cx) => this.controlPress(cx))))))
-        .children(lines)
-        .when(failure !== undefined, (el) => el.child(problemLine(t, failure).text_size(12)))
-        .when(this.boardMoved?.key === key, (el) => el.child(mutedLine(t, this.boardMoved?.line).text_size(12))))
+        .when(controls !== null || notes.length > 0, (el) => el.child(v_flex().px(6).py(4).gap(4).bg(t.popover).border_t(1).border_color(t.border)
+          .when(controls !== null, (footer) => footer.child(controls)).children(notes))))
       .when(moves.length > 0 && !off, (el) => el.cursor_grab().on_mouse_down("left", (event, cx) => this.holdCard(board, card, rank, moves, event, cx)))
       .when(rank !== null, (el) => el.on_mouse_move((event, cx) => this.dragNear(rank, event, cx)))
       .when(this.drag?.key === key && this.drag.target !== null, (el) => el.opacity(0.6))
