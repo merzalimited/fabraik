@@ -26,9 +26,9 @@
 // fabraik/owner-deferral commit status on <head> only where the one open pull request from job/<n> is at <head>, its
 // body's review fingerprint is <review> and its review line balances and defers a finding, and not where that approval
 // is already the latest; the coordinator copies <head> and <review> from the question the owner answered. scripts/lib/owner-queue.mjs holds the reading and the
-// routes. Each verb but `report` reads the GitHub account with `gh api user --jq .login`; a failed read, or output that
-// is not one login, leaves the account unknown, which the document tolerates, `act` and `undo` refuse and `move`,
-// `show-first` and `approve-deferral` do not need.
+// routes. Each verb but `report` and `approve-deferral` reads the GitHub account with `gh api user --jq .login`; a
+// failed read, or output that is not one login, leaves the account unknown, which the document tolerates, `act` and
+// `undo` refuse and `move` and `show-first` do not need.
 //
 // Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
 // `act`, `relay`, `undo`, `move`, `show-first` or `approve-deferral` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
@@ -200,6 +200,10 @@ export function main(args = process.argv.slice(2), output = console, relay = und
         return 0;
       }, refuse);
     }
+    if (verb === 'approve-deferral') {
+      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (request), output, executor: ghExec });
+      return 0;
+    }
     const readers = {
       root,
       tracker,
@@ -230,7 +234,6 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       output.log(JSON.stringify(document, null, 2));
     } else if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (request), output });
     else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (request), output });
-    else if (verb === 'approve-deferral') approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (request), output, executor: ghExec });
     else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (request), output });
     else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (request), output });
     return 0;
