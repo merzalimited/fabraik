@@ -6251,7 +6251,7 @@ function cleanupIdentity(path) {
   return { path: physical, dev: String(dev), ino: String(ino), birthtimeNs: birthtimeNs > 0n ? String(birthtimeNs) : null };
 }
 
-// As in coordinator.test.mjs's externalLockProbe, a separate process must contend for the operating-system lock.
+// As in coordinator-fixtures.mjs's externalLockProbe, a separate process must contend for the operating-system lock.
 const cleanupProbeArgs = (path) => ['--input-type=module', '-e', `
   import { lockLeadFile } from ${JSON.stringify(CLEANUP_LOCK_URL)};
   const lock = await lockLeadFile(${JSON.stringify(path)}, { waitMs: 0 });

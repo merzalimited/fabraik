@@ -229,10 +229,10 @@ export function installBaseline(t, kase) {
   return { ...sample, clone };
 }
 
-// The snapshot's files outside `.git/`, which Git's own reads may refresh.
-const treeFiles = (entries) => Object.fromEntries(Object.entries(entries).filter(([path]) => !path.endsWith('/') && !path.startsWith('.git/')));
+// The files of root outside .git/, which Git's own reads may refresh.
+const treeFiles = (root) => Object.fromEntries(Object.entries(snapshot(root, { withGit: false })).filter(([path]) => !path.endsWith('/')));
 // Those files outside the manifest and every path in `managed`.
-const customerFiles = (entries, managed) => Object.fromEntries(Object.entries(treeFiles(entries))
+const customerFiles = (root, managed) => Object.fromEntries(Object.entries(treeFiles(root))
   .filter(([path]) => path !== MANIFEST_PATH && !managed.has(path)));
 
 function manualOutside(text) {
@@ -295,7 +295,7 @@ export async function assertReleaseUpgrade(t, kase) {
   assert.equal(settings.docsSite ?? 'off', kase.docsSite ?? 'off');
 
   const managed = new Set([...releases.baselineManifest.entries, ...releases.candidateManifest.entries].map(({ path }) => path));
-  const before = customerFiles(snapshot(target), managed);
+  const before = customerFiles(target, managed);
   const git = (...args) => runSampleGit(sample, ...args);
   const customerIndex = () => git('ls-files', '--stage', '--', ...Object.keys(before));
   const indexedBefore = customerIndex();
@@ -309,14 +309,14 @@ export async function assertReleaseUpgrade(t, kase) {
     const occupied = NOTICE_ROOT + 'LICENSE';
     write(target, occupied, 'Adopter bytes at the new notice path.\n');
     assert.equal(git('ls-files', '--stage', '--', occupied), '', 'the occupant is untracked');
-    const occupiedFiles = treeFiles(snapshot(target));
+    const occupiedFiles = treeFiles(target);
     const occupiedIndex = git('ls-files', '--stage');
     assert.equal(await withSampleEnv(sample, () => runUpdate(updateOptions)), 1, lines.join('\n'));
     const refusal = lines.join('\n');
     assert.match(refusal, /\.agents\/licenses\/fabraik\/LICENSE: new path is occupied/);
     assert.match(refusal, /nothing was written to the installed workflow/);
     assertPublicRequests(candidatePaths);
-    assert.deepEqual(treeFiles(snapshot(target)), occupiedFiles);
+    assert.deepEqual(treeFiles(target), occupiedFiles);
     assert.equal(git('ls-files', '--stage'), occupiedIndex);
     rmSync(join(target, occupied));
     lines.length = 0;
@@ -330,7 +330,7 @@ export async function assertReleaseUpgrade(t, kase) {
   const upgraded = readManifest(target);
   assert.deepEqual(upgraded.release, releases.candidateReceipt);
   assert.deepEqual({ canonical: upgraded.canonical, entries: upgraded.entries }, releases.candidateManifest);
-  assert.deepEqual(customerFiles(snapshot(target), managed), before);
+  assert.deepEqual(customerFiles(target, managed), before);
   assert.equal(customerIndex(), indexedBefore);
   assert.deepEqual(manualOutside(readFileSync(join(target, 'AGENTS.md'), 'utf8')), manualOutside(manual));
 
@@ -373,7 +373,7 @@ export async function assertReleaseUpgrade(t, kase) {
 
   writeFileSync(join(target, SHARED_EDIT), `${readFileSync(join(target, SHARED_EDIT), 'utf8')}Customer edit.\n`);
   runSampleGit(sample, 'commit', '--quiet', '--no-verify', '--all', '-m', 'Edit a shared file');
-  const edited = treeFiles(snapshot(target));
+  const edited = treeFiles(target);
   const editedIndex = git('ls-files', '--stage');
   const head = git('rev-parse', 'HEAD');
   lines.length = 0;
@@ -383,7 +383,7 @@ export async function assertReleaseUpgrade(t, kase) {
   assert.match(lines.join('\n'), /edited shared bytes/);
   assert.match(lines.join('\n'), /nothing was written to the installed workflow/);
   assert.ok(lines.join('\n').includes(SHARED_EDIT), lines.join('\n'));
-  assert.deepEqual(treeFiles(snapshot(target)), edited);
+  assert.deepEqual(treeFiles(target), edited);
   assert.equal(git('ls-files', '--stage'), editedIndex);
   assert.equal(git('rev-parse', 'HEAD'), head);
   runSampleGit(sample, 'reset', '--quiet', '--hard', 'HEAD~1');

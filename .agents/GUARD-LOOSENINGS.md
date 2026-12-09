@@ -513,7 +513,7 @@ orphan still hold.
 `ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still belong to the job`,
 `ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a missing parent` and
 `ANTI-REGRESSION: coordinator sweep skips finished orphan ancestry without admitting live descendants` in
-`scripts/lib/coordinator.test.mjs` pin these bounds. This grants no other permission.
+`scripts/lib/coordinator-sweep.test.mjs` pin these bounds. This grants no other permission.
 
 Security note. `.claude/settings.json` lets `gh pr ready *`, `gh pr merge --auto --squash --delete-branch *` and
 `gh pr merge --squash --delete-branch --match-head-commit *` run with no permission prompt. Only the keep-list refusals

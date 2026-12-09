@@ -402,14 +402,16 @@ export function installSample(t, name, { docSweep = false } = {}) {
   return sample;
 }
 
-// Includes .git/config and links as links, so an idempotent exit cannot hide a rewrite.
-export function snapshot(root) {
+// Includes .git/config and links as links, so an idempotent exit cannot hide a rewrite; withGit: false leaves out
+// the top-level .git folder for comparisons that discard it.
+export function snapshot(root, { withGit = true } = {}) {
   const entries = {};
   function walk(folder, prefix) {
     for (const name of readdirSync(folder).sort()) {
       const path = join(folder, name);
       const key = `${prefix}${name}`;
       const stat = lstatSync(path);
+      if (!withGit && key === '.git' && stat.isDirectory()) continue;
       if (stat.isSymbolicLink()) entries[key] = { mode: stat.mode, link: readlinkSync(path) };
       else if (stat.isDirectory()) {
         entries[`${key}/`] = { mode: stat.mode };
