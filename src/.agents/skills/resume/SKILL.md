@@ -34,6 +34,7 @@ A session whose first message asks it to build a card in the cloud reads
 build" below says.
 
 A Codex session reads [references/codex.md](references/codex.md) whole before any other action.
+
 A session whose root's `.agents` holds `home-projects.json` reads [references/home-job.md](references/home-job.md) whole before the fetch.
 
 A Claude Code session whose `printenv CLAUDE_CODE_REMOTE` prints `true` is a cloud session: it
