@@ -5712,7 +5712,7 @@ test('the Board heads its project and places each card in its column, a proposal
 });
 
 // new behaviour: the Board's columns are wells, each under a 2 high rule in its role, with an uppercase muted title and a tinted monospace count.
-test("the Board's columns are five equal-width wells on canvas, each under a 2 high rule in its role, with an uppercase muted title named in sentence case and a tinted monospace count", async () => {
+test("the Board's columns are five equal-width wells on surface, each under a 2 high rule in its role, with an uppercase muted title named in sentence case and a tinted monospace count", async () => {
   const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [boardCard(1, 'Later', 'Backlog', 1)])] });
   host.settingsValue = { font_family: 'Fira Code' };
   const tree = host.render();
@@ -5726,7 +5726,8 @@ test("the Board's columns are five equal-width wells on canvas, each under a 2 h
     assert.equal(called(column, 'flex_1').length, 1, `${label}: the well shares the width equally`);
     assert.deepEqual(called(column, 'flex_basis').at(-1), [0], `${label}: the well starts from no width, so its content never widens it`);
     assert.equal(lastCall(column, 'min_w'), 214, `${label}: the well is at least 214 wide`);
-    assert.equal(lastCall(column, 'bg'), 'canvas', `${label}: the well is on canvas`);
+    assert.equal(lastCall(column, 'bg'), 'surface', `${label}: the well is on surface`);
+    assert.equal(lastCall(column, 'rounded'), 8, `${label}: the well is rounded 8`);
     assert.equal(called(column, 'w').length, 0, `${label}: the well has no fixed width`);
     const rule = column.kids[0];
     assert.equal(lastCall(rule, 'h'), 2, `${label}: the first kid is a 2 high rule`);
@@ -5743,8 +5744,12 @@ test("the Board's columns are five equal-width wells on canvas, each under a 2 h
     assert.ok(chip, `${label}: the count ${count} is drawn alone`);
     assert.equal(lastCall(chip, 'bg'), `${role}26`, `${label}: the count is tinted in the role`);
     assert.equal(lastCall(chip, 'text_color'), 'foreground', `${label}: the count is in the foreground`);
+    assert.equal(lastCall(chip, 'h'), 16, `${label}: the count is a 16 high compact chip`);
     assert.deepEqual(called(chip, 'font_family').at(-1), ['Fira Code'], `${label}: the count is monospace`);
   }
+  const kanban = [...walk(tree)].map(([node]) => node).find((node) => node.kids.includes(boardColumnOf(tree, 'needs')));
+  assert.equal(lastCall(kanban, 'p'), 10, 'the columns sit in 10 of padding');
+  assert.equal(lastCall(kanban, 'gap'), 8, 'the columns are 8 apart');
 });
 
 // new behaviour: a column narrowed to its minimum keeps its header action whole by wrapping it to a second line.

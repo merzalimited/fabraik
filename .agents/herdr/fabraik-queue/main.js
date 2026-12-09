@@ -312,7 +312,7 @@ const SHOW_FIRST = "Show me first";
 const SHOW_FIRST_OLD_READER = "Show me first not offered: this project's queue reader predates it";
 const PLACES_OLD_READER = "Dragging a card within Ready to build not offered: this project's queue reader predates it";
 // The space between a Board list's cards, which is also how far past a card a drag still reads it as the nearest.
-const BOARD_LIST_GAP = 8;
+const BOARD_LIST_GAP = 6;
 // Once a merge is queued its marker is not read again, so an In review card's switch says so.
 const SHOW_FIRST_QUEUED = "If its merge is already queued, Show me first does not stop it: use Disable auto-merge on its pull request";
 // The stages whose cards show the agent that holds them.
@@ -535,15 +535,19 @@ function kindChip(t, item, handled) {
   return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[KIND_ROLES[item.category]], kindLabel(item));
 }
 
-const chipBox = () => div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5).font_semibold();
+// `compact` is the Board's chip: 19 high, in 10.5 text.
+const chipBox = (compact = false) => (compact ? div().flex_none().h(19).px(6).flex().items_center().rounded(4).text_size(10.5)
+  : div().flex_none().h(20).px(7).flex().items_center().rounded(5).text_size(11.5)).font_semibold();
 
 // A chip's label in `role`'s text shade on a tint of `role`, outlined in that tint, led where `dotted` by a dot in that role.
-const roleChip = (t, role, label, dotted = false) => chipBox().text_color(ink(t, role)).bg(tint(t, role)).border_1().border_color(tint(t, role))
+const roleChip = (t, role, label, dotted = false, compact = false) => chipBox(compact).text_color(ink(t, role)).bg(tint(t, role)).border_1().border_color(tint(t, role))
   .when(dotted, (el) => el.gap(5).child(div().flex_none().size(6).rounded(3).bg(role))).child(label);
 
-// A count in the foreground, monospace, on a tint of `role`.
-const countChip = (t, role, text) => div().flex_none().h(16).px(5).rounded(4).flex().items_center().justify_center().font_family(monoFace())
-  .text_size(11).font_semibold().text_color(t.foreground).bg(tint(t, role)).child(text);
+// A count in the foreground, monospace, on a tint of `role`; the Board's, with `compact`, is 10.5 in the role's text shade,
+// outlined in its tint.
+const countChip = (t, role, text, compact = false) => div().flex_none().h(16).px(compact ? 6 : 5).rounded(4).flex().items_center().justify_center()
+  .font_family(monoFace()).text_size(compact ? 10.5 : 11).font_semibold().text_color(compact ? ink(t, role) : t.foreground).bg(tint(t, role))
+  .when(compact, (el) => el.border_1().border_color(tint(t, role))).child(text);
 
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
@@ -1121,18 +1125,18 @@ const offersShowFirst = (board, card) => board.moves === true && card.showFirst 
  * @param {{ marked: boolean, move: unknown, release: unknown } | null} [drop]
  */
 function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count, list, notice, empty = columnEmpty, action = null }, drop = null) {
-  return v_flex().id(`${BOARD_ID}column-${id}`).flex_1().flex_basis(0).min_w(214).min_h(0).rounded(10).bg(t.canvas).border_1().border_t(0)
+  return v_flex().id(`${BOARD_ID}column-${id}`).flex_1().flex_basis(0).min_w(214).min_h(0).rounded(8).bg(t.surface).border_1().border_t(0)
     .border_color(drop?.marked ? t.accent : t.border).overflow_hidden()
     .when(drop !== null, (el) => el.on_mouse_move(drop?.move).on_mouse_up("left", drop?.release))
     .child(div().flex_none().h(2).bg(t[role]))
-    .child(v_flex().flex_none().px(12).py(8).gap(4).border_b(1).border_color(t.border)
-      .child(h_flex().min_h(24).flex_wrap().items_center().gap(8)
+    .child(v_flex().flex_none().px(10).pt(8).pb(7).gap(3).border_b(1).border_color(t.border)
+      .child(h_flex().min_h(24).flex_wrap().items_center().gap(7)
         .child(div().text_size(11).font_semibold().text_color(t.muted).accessibility_label(label).child(label.toUpperCase()))
-        .when(count !== null, (el) => el.child(countChip(t, t[role], String(count))))
+        .when(count !== null, (el) => el.child(countChip(t, t[role], String(count), true)))
         .when(action !== null, (el) => el.child(div().flex_1()).child(action)))
-      .when(Boolean(note), (el) => el.child(mutedLine(t, note).text_size(11.5))))
+      .when(Boolean(note), (el) => el.child(mutedLine(t, note).text_size(11).text_color(t.dim))))
     .when(Boolean(notice), (el) => el.child(notice.flex_none().text_size(11.5).px(12).pt(8)))
-    .child(v_flex().id(`${BOARD_ID}list-${id}`).flex_1().min_h(0).overflow_y_scrollbar().px(8).pt(8).pb(8).gap(BOARD_LIST_GAP)
+    .child(v_flex().id(`${BOARD_ID}list-${id}`).flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(BOARD_LIST_GAP)
       .when(drop?.marked === true, (el) => el.bg(faint(t, t.accent)))
       .children(list.length === 0 && empty !== null ? [mutedLine(t, empty)] : list));
 }
@@ -2839,8 +2843,8 @@ export default class Queue extends View {
             .when(rank !== null, (row) => row.child(rankBadge(t, rank))
               .when(rank === 1, (next) => next.child(div().text_size(11.5).font_semibold().text_color(t.foreground).child("Next"))))
             .child(monoSpan(ref).text_size(11).text_color(t.muted))
-            .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true).ml_auto()))
-            .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true)] : []))
+            .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true, true).ml_auto()))
+            .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true, true)] : []))
           .child(this.sheetOpener(`${BOARD_ID}title-${card.card}`, { repository: board.repository, card: card.card }).accessibility_label(name).tooltip(name)
             .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
             .focus((s) => s.border_color(t.foreground))
@@ -2918,7 +2922,7 @@ export default class Queue extends View {
       release: (_event, cx) => this.dropCard(id, cx) });
     return [
       ...(notes.length === 0 ? [] : [boardNotes(notes)]),
-      h_flex().id(`${BOARD_ID}kanban`).flex_1().min_h(0).items_stretch().overflow_x_scrollbar().px(12).py(12).gap(10)
+      h_flex().id(`${BOARD_ID}kanban`).flex_1().min_h(0).items_stretch().overflow_x_scrollbar().p(10).gap(8)
         .children(BOARD_COLUMNS.map((column) => kanbanColumn(t, column, columns[column.id], ["backlog", "ready"].includes(column.id) ? drop(column.id) : null))),
     ];
   }
