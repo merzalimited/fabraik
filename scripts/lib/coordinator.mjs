@@ -3775,15 +3775,16 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       // A failed origin lookup or an origin off github.com throws, refused below as the card not started.
       let verified;
       if (coordinatorRoot !== root) {
-        // The effective origin must name github.com before any provider lookup, and the lookup must read that same origin.
+        // The effective origin must name the enrolled github.com repository before any provider lookup, and the lookup must read that same origin.
         const origin = readOrigin({ git });
-        deliveryOriginSlug(origin);
-        verified = originRepository({ git, exec: gate.gh, origin });
-      }
-      if (verified) {
-        const slug = deliveryOriginSlug(verified.origin);
+        const slug = deliveryOriginSlug(origin);
         const enrolled = repository?.toLowerCase();
-        if (slug.toLowerCase() !== enrolled || verified.nameWithOwner.toLowerCase() !== enrolled) {
+        if (slug.toLowerCase() !== enrolled) {
+          print(`Card ${card} not started: the origin of ${root} is ${slug}, not the enrolled ${repository}.`);
+          return 1;
+        }
+        verified = originRepository({ git, exec: gate.gh, origin });
+        if (verified.nameWithOwner.toLowerCase() !== enrolled) {
           print(`Card ${card} not started: the origin of ${root} is ${slug} on GitHub as ${verified.nameWithOwner}, not the enrolled ${repository}.`);
           return 1;
         }
