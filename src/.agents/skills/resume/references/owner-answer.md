@@ -43,6 +43,17 @@ again.
 - **The question.** A job whose card still carries the marker asks one question through its question menu,
   AskUserQuestion on Claude Code and `request_user_input` on Codex, with the answer `I removed the marker` as its first
   choice. The answer admits nothing to the guard and only wakes the job.
+- **A deferral question.** Where the only hold is a true review finding the owner deferred, the job asks the same
+  question with its first answer `I removed the marker`. It names the card, the full head, the deferred count with
+  each follow-up card and the review fingerprint, the lowercase 64 hex SHA-256 of the pull request's Review section.
+  The coordinator's step below records the owner's approval; the guard refuses a job's own plainly written attempt with `a Herdr job never
+  approves its own deferred findings: the owner does`. A moved head or a changed finding asks again.
+- **The deferral approval.** On the owner's own message releasing that card, before `show-first --state=off`, the
+  coordinator runs `node scripts/owner-queue.mjs approve-deferral --card=<card> --head=<head> --review=<fingerprint>`
+  with the head and fingerprint copied from the question the owner answered, never from the current draft. It writes the
+  `fabraik/owner-deferral` status on that head and refuses a stale head, a changed review or a review with no
+  deferral. It relays `I removed the marker` only on exit 0. A marker removed on the panel alone approves no
+  deferral, and the job asks again.
 - **What the job does with it.** It runs `node scripts/board.mjs --waits <card> --herdr` once. On `merges <card>` it
   carries on to delivery. A declared check uses [Before Ready](merge-on-evidence.md#before-ready) for this
   judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` it asks

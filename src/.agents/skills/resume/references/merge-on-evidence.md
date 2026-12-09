@@ -67,6 +67,12 @@ merge report and the queue say where only a merge's route decides: a Herdr job m
 with no leading zeros. It is settled when `raised` equals `fixed` plus `dismissed` plus `deferred` and `deferred` is 0,
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
+A Herdr job's verdict lifts the `deferred` hold alone, and only where the owner's approval at HEAD covers that review:
+the `fabraik/owner-deferral` status on HEAD names the same deferred count and the fingerprint of the Review section.
+`--before-merge` and the guard require it of both the saved write-up and the published body, so a new commit or a
+changed, added or dropped finding holds `check` again. Every other `check` cause holds as before.
+[The merge route](herdr-job.md#the-merge-route) gives the delivery sequence.
+
 A declaration of how the review ran holds `check` except for a valid
 [Codex primary fallback](review-routes.md#codex-primary-fallback), a valid
 [Claude Code primary fallback](review-routes.md#claude-code-primary-fallback) or a valid

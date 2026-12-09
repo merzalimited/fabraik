@@ -200,6 +200,23 @@ ordinary verdict.
 6. **Confirm.** Run `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <number> <head>` (Codex, the
    same command without the pinned path), then release the reservation and run `closeout`.
 
+**An owner-deferred finding.** On the pull request route, where the review is settled and the verdict prints
+`waits <card>: check` only because a true finding is deferred to a follow-up card, the job asks the owner before it
+reserves:
+
+1. With no reservation held, fetch and rebase onto `main` while draft, push the head and replace the draft's body and
+   screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says.
+2. Add `show-me-first` to its own card, move it to `Awaiting push`, post `Waiting for you: <reasons>` and ask once as
+   [A Herdr job](owner-answer.md#a-herdr-job) gives.
+3. On `I removed the marker`, rerun the verdict. On `merges <card>`, reserve, take the final rebase and continue at
+   step 2 where the head is unchanged. Where it moved, release the reservation and ask again at the new head, since
+   the owner's approval covers only the head and review he was shown. Where the verdict still holds, because he removed
+   the marker on the panel alone, tell him that switch does not approve a deferral and ask again.
+
+The job holds no reservation while it waits for the owner. The queue route follows the same sequence at its step 1,
+its final fetch and rebase going on to Ready where the head is unchanged and otherwise asking again. The direct route
+covers no deferral, since the approval is a status on a pushed commit.
+
 A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question. A job never clears
 the marker itself; where the card carries it, the job moves the card to `Awaiting push`, releases the reservation the
 same way where it holds it and asks once through its
