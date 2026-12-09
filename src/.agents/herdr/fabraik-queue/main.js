@@ -1032,7 +1032,7 @@ const offersShowFirst = (board, card) => board.moves === true && card.showFirst 
  * @param {{ marked: boolean, move: unknown, release: unknown } | null} [drop]
  */
 function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count, list, notice, empty = columnEmpty, action = null }, drop = null) {
-  return v_flex().id(`${BOARD_ID}column-${id}`).flex_1().min_w(214).min_h(0).rounded(10).bg(t.canvas).border_1().border_t(0)
+  return v_flex().id(`${BOARD_ID}column-${id}`).flex_1().flex_basis(0).min_w(214).min_h(0).rounded(10).bg(t.canvas).border_1().border_t(0)
     .border_color(drop?.marked ? t.accent : t.border).overflow_hidden()
     .when(drop !== null, (el) => el.on_mouse_move(drop?.move).on_mouse_up("left", drop?.release))
     .child(div().flex_none().h(2).bg(t[role]))
