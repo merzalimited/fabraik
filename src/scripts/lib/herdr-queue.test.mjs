@@ -6799,6 +6799,68 @@ test('Accept on a scoped Needs you suggestion runs keep for the version whose ex
   assert.ok(strings(decisions).includes(NO_SCOPE), 'Decisions says why there is no Accept for a blank scope');
 });
 
+// new behaviour: a weekly retro is a suggested item that carries card drafts; the design system gives a retro no footer on the
+// Board, as it gives a question, a usage-limit stop and a failure none, and the plan's S5 keeps its actions in its side sheet.
+test("a weekly retro in the Board's Needs you has no scope lines and no footer, so it is answered only in its sheet", async () => {
+  const cards = [boardCard(60, 'Weekly retro', 'Backlog', 1, { waitsOn: 'suggested' })];
+  const host = await boardScene('/repos/a', { ...panelCache([retroItem()]), boards: [boardOf('a', cards)] });
+  const column = boardColumnOf(host.render(), 'needs');
+  const entry = nodeWithId(column, `${BOARD_ID}needs-entry-${keyOf(60)}`);
+  assert.ok(entry, 'the retro is drawn as a Needs you entry');
+  assert.ok(strings(entry).includes('Weekly retro'), `the entry names its kind: ${strings(entry).join(' | ')}`);
+  const title = nodeWithId(entry, `${BOARD_ID}needs-${keyOf(60)}`);
+  assert.ok(title, 'its title is the control that opens its sheet');
+  assert.ok(!strings(entry).includes(NO_SCOPE), `the retro does not say a scope is missing: ${strings(entry).join(' | ')}`);
+  assert.deepEqual(buttonsIn(entry).filter((button) => button !== title).map(controlName), [], 'the retro offers no Accept, Reject or other footer control');
+  assert.equal([...walk(entry)].filter(([node]) => called(node, 'bg').some(([role]) => role === 'popover')).length, 0, 'the retro draws no footer row');
+  await host.click(title);
+  assert.ok(nodeWithId(host.render(), SHEET_ID), 'its title opens its sheet');
+});
+
+// new behaviour: the Board's chips are the compact chip, 19 high with 6 sides, 4 radius and 10.5 text (the plan's Compact chip
+// section; docs/DESIGN-SYSTEM-VIEWS.md), and a kind chip keeps its dot.
+test("a Board Needs you entry's kind chip is the compact chip, 19 high with 6 sides, 4 radius and 10.5 text", async () => {
+  const host = await needsScene([queueItem('suggested', 8, { scope: 'Scope one' })]);
+  const entry = nodeWithId(boardColumnOf(host.render(), 'needs'), `${BOARD_ID}needs-entry-${keyOf(8)}`);
+  const chip = pathTo(entry, 'Suggested card').at(-1);
+  assert.ok([...walk(chip)].some(([node]) => called(node, 'size').some(([size]) => size === 6)), 'the kind chip keeps its dot');
+  assert.equal(lastCall(chip, 'h'), 19, 'the chip is 19 high');
+  assert.equal(lastCall(chip, 'px'), 6, 'the chip has 6 at its sides');
+  assert.equal(lastCall(chip, 'rounded'), 4, 'the chip has a 4 radius');
+  assert.equal(lastCall(chip, 'text_size'), 10.5, 'the chip text is 10.5');
+});
+
+// new behaviour: a pressed button disables while its command runs and drops the keyboard, as a Board move's does, which keeps
+// it on the card's title; with the sheet closed the entry's title holds it, and the view takes it once a success replaces
+// the entry with its receipt.
+test("an inline Accept or Reject on a Board Needs you entry keeps the keyboard on its entry's title, and gives it to the view once the entry becomes a receipt", async () => {
+  const titleId = `${BOARD_ID}needs-${keyOf(8)}`;
+  for (const [button, refused] of [['Accept', false], ['Reject', false], ['Accept', true], ['Reject', true]]) {
+    const name = `${button} ${refused ? 'refused' : 'accepted'}`;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const host = await needsScene([queueItem('suggested', 8, { scope: 'Scope one' })], async () => {
+      if (lastCommand(host) !== 'act') return OK;
+      await gate;
+      return refused ? { code: 1, stdout: '', stderr: 'the item changed\n' } : OK;
+    });
+    const held = () => trackedFocused(nodeWithId(host.render(), titleId));
+    assert.ok(nodeWithId(host.render(), titleId), `${name}: the entry's title is drawn`);
+    assert.ok(!held(), `${name}: before the press the title does not hold the keyboard`);
+    const pressing = host.click(named(boardColumnOf(host.render(), 'needs'), `${button} card 8`));
+    assert.ok(held(), `${name}: the press gives the title the keyboard while the command runs`);
+    release();
+    await pressing;
+    if (refused) {
+      assert.ok(strings(host.render()).some((text) => text.includes(`${button} failed`)), `${name}: the refusal is named on the entry`);
+      assert.ok(held(), `${name}: the title keeps the keyboard after the refusal`);
+    } else {
+      assert.equal(nodeWithId(host.render(), titleId), undefined, `${name}: the entry has become its receipt`);
+      assert.ok(host.handles[0].is_focused(), `${name}: the view holds the keyboard`);
+    }
+  }
+});
+
 // new behaviour: an entry's own controls lie beneath the open sheet, taking no press and no Tab, while the sheet's work.
 test("a Needs you entry's buttons are off and out of the Tab order while a sheet is open, and the sheet's own stay live", async () => {
   const host = await needsScene([queueItem('merge', 5), queueItem('suggested', 8, { scope: 'Scope one' })]);
