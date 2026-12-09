@@ -217,9 +217,9 @@ const BOARD_COLUMNS = [
 ];
 const BOARD_PLACES = new Map([[null, "backlog"], ["Backlog", "backlog"], ["Ready", "ready"], ["In progress", "progress"],
   ["In review", "progress"], ["Awaiting push", "progress"]]);
-// The line under a Board card's title for a proposal and for the columns In progress gathers.
+// The line under a proposal's title, and the state chip a card of a column In progress gathers carries, with its role.
 const SUGGESTED_LINE = "Suggested card: accept or reject it in Needs you";
-const CARD_LINES = new Map([["In review", "Merging"], ["Awaiting push", "Awaiting your yes"]]);
+const CARD_STATES = new Map([["In review", { role: "working", label: "Merging" }], ["Awaiting push", { role: "done", label: "Awaiting your yes" }]]);
 // The strip's chips name each kind shortly; it shows three at most. 14 is 8 %, its fill.
 const SHORT_KINDS = { merge: "merge", question: "question", "usage-limit": "stopped", suggested: "suggested", failure: "failed run" };
 const STRIP_CHIPS = 3;
@@ -1047,9 +1047,11 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
       .children(list.length === 0 && empty !== null ? [mutedLine(t, empty)] : list));
 }
 
-// A Ready card's place in the build order: rank 1 in `accent`, the others on `selected`.
-const rankBadge = (t, rank) => div().flex_none().size(20).rounded(5).flex().items_center().justify_center().text_size(11.5).font_semibold()
-  .bg(rank === 1 ? t.accent : t.selected).text_color(rank === 1 ? t.accent_foreground : t.foreground).child(String(rank));
+// A Ready card's place in the build order, a monospace digit in the foreground: rank 1 on a tint of the Ready role,
+// outlined in it, the others on `surface` outlined in `border`.
+const rankBadge = (t, rank) => div().flex_none().size(20).rounded(5).flex().items_center().justify_center().font_family(monoFace())
+  .text_size(11.5).font_semibold().text_color(t.foreground).border_1()
+  .border_color(rank === 1 ? t.ansi5 : t.border).bg(rank === 1 ? t.ansi5 + CHIP_ALPHA : t.surface).child(String(rank));
 
 // Opens `view` over the window in Herdr's one window overlay of this key, so a view opened while another shows takes its
 // place there.
@@ -2550,19 +2552,21 @@ export default class Queue extends View {
       .when(more > 0, (el) => el.child(div().flex_1()).child(ghostButton(t, `${BOARD_ID}more`, `${more} more`, () => openView("decisions")).flex_none()))];
   }
 
-  // An item of this project waiting on the owner, as a Needs you entry that opens its card's sheet; its receipt once
-  // handled.
+  // An item of this project waiting on the owner, as a Needs you entry that opens its card's sheet, under a 3 wide rule
+  // and a dotted kind chip in its kind's role; its receipt once handled.
   needsEntry(t, item) {
     const mark = this.marks.get(versioned(item));
     if (mark) return this.receipt(item, mark, t);
     const text = summary(item);
+    const role = t[CHIP_ROLES[item.category]];
     return this.sheetOpener(`${BOARD_ID}needs-${item.key}`, { repository: item.repository, card: item.card })
       .accessibility_label(`${kindLabel(item)}, card ${item.card}, ${item.title}`)
-      .w_full().px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.popover))
+      .w_full().flex().items_stretch().overflow_hidden().rounded(8).bg(t.raised).border_1().border_color(t.border).hover((s) => s.bg(t.popover))
       .focus((s) => s.border_color(t.foreground))
-      .child(v_flex().w_full().min_w(0).gap(6)
-        .child(h_flex().items_center().gap(8).child(kindChip(t, item, false))
-          .child(div().text_size(11).text_color(t.muted).child(`card ${item.card}`)))
+      .child(div().flex_none().w(3).bg(role))
+      .child(v_flex().flex_1().min_w(0).px(10).py(8).gap(6)
+        .child(h_flex().items_center().gap(8).child(roleChip(t, role, kindLabel(item), true))
+          .child(monoSpan(floorRef(item.card)).text_size(11).text_color(t.muted)))
         .child(div().text_size(13.5).font_semibold().line_height("19px").child(item.title))
         .when(Boolean(text), (el) => el.child(div().w_full().truncate().text_size(12).text_color(t.muted).child(text))));
   }
@@ -2671,16 +2675,19 @@ export default class Queue extends View {
     };
   }
 
-  // A Board card: a Ready card's rank, its title, which opens its sheet, its move controls and Show me first switch, the
-  // line its column adds, the line of its last write and what blocks it. `rank` is null outside Ready and where the build
-  // order is not read, which `ordered` says. It drags while it offers a move control that is on, and a ranked card tells a
-  // drag the pointer is near it.
+  // A Board card: a 3 wide rule at its left in the role of its state, where one applies; a meta row of a Ready card's
+  // rank, Next on the first, its monospace reference and a chip of its state; its title, which opens its sheet; a
+  // proposal's line, dashed on `surface`; the box of what blocks it; its move controls and Show me first switch and the
+  // line of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
+  // drags while it offers a move control that is on, and a ranked card tells a drag the pointer is near it.
   boardCard(t, board, card, rank, ordered) {
     const ref = floorRef(card.card);
     const title = floorTitle(card.title);
     const blocked = blockedNote(card);
     const name = blocked ? `${ref} ${title}. ${blocked}` : `${ref} ${title}`;
-    const line = card.title.startsWith(PROPOSED) ? SUGGESTED_LINE : CARD_LINES.get(card.column);
+    const proposal = card.title.startsWith(PROPOSED);
+    const state = CARD_STATES.get(card.column);
+    const rule = proposal ? t.accent + CHIP_ALPHA : blocked ? t.blocked : state === undefined ? null : t[state.role];
     const key = `${board.repository}#${card.card}`;
     const moves = cardMoves(board, card, rank, ordered);
     const off = this.boardMove !== null || this.boardMoved !== null || this.sheetOpen;
@@ -2690,28 +2697,35 @@ export default class Queue extends View {
     const before = this.drag?.target?.before;
     const mark = rank === null || before === undefined ? null
       : before === rank ? "top" : before === (this.drag?.count ?? 0) + 1 && rank === this.drag?.count ? "bottom" : null;
-    return v_flex().id(`${BOARD_ID}card-${card.card}`).flex_none().gap(6).px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
-      .when(rank !== null, (el) => el.child(h_flex().items_center().gap(6)
-        .child(rankBadge(t, rank))
-        .child(div().text_size(11.5).font_semibold().text_color(rank === 1 ? t.foreground : t.muted)
-          .child(rank === 1 ? `Next, card ${card.card}` : `Card ${card.card}`))
-        .when(Boolean(blocked), (row) => row.child(div().text_size(11).px(5).rounded(4).border_1().border_color(t.input).child("Blocked")))))
-      .child(this.sheetOpener(`${BOARD_ID}title-${card.card}`, { repository: board.repository, card: card.card }).accessibility_label(name).tooltip(name)
-        .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.raised)
-        .focus((s) => s.border_color(t.foreground))
-        .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
-        .child(div().text_size(13.5).font_semibold().line_height("19px").max_h(57).overflow_hidden().child(title)))
-      .when(moves.length > 0 || toggle !== null, (el) => el.child(h_flex().flex_wrap().gap(6)
-        .children(moves.map((move) => controlButton(t, `${BOARD_ID}move-${card.card}-${move.move}`,
-          this.boardMove?.key === key && this.boardMove.label === move.label ? "Working" : move.label,
-          (_event, cx) => this.writeCard(board, card, moveWrite(key, card, move), cx),
-          off).accessibility_label(move.name).on_mouse_down("left", (_event, cx) => this.controlPress(cx))))
-        .when(toggle !== null, (row) => row.child(toggle.on_mouse_down("left", (_event, cx) => this.controlPress(cx))))))
-      .children(lines)
-      .when(failure !== undefined, (el) => el.child(problemLine(t, failure).text_size(12)))
-      .when(this.boardMoved?.key === key, (el) => el.child(mutedLine(t, this.boardMoved?.line).text_size(12)))
-      .when(line !== undefined, (el) => el.child(mutedLine(t, line).text_size(12)))
-      .when(Boolean(blocked), (el) => el.child(this.blockerNote(t, board, card, rank === 1)))
+    return h_flex().id(`${BOARD_ID}card-${card.card}`).flex_none().items_stretch().rounded(8).border_1().border_color(t.border)
+      .overflow_hidden().bg(proposal ? t.surface : t.raised).hover((s) => s.bg(t.popover))
+      .when(proposal, (el) => el.border_dashed())
+      .when(rule !== null, (el) => el.border_l(0).child(div().flex_none().w(3).bg(rule)))
+      .child(v_flex().flex_1().min_w(0)
+        .child(v_flex().px(10).py(8).gap(6)
+          .child(h_flex().items_center().gap(6)
+            .when(rank !== null, (row) => row.child(rankBadge(t, rank))
+              .when(rank === 1, (next) => next.child(div().text_size(11.5).font_semibold().text_color(t.foreground).child("Next"))))
+            .child(monoSpan(ref).text_size(11).text_color(t.muted))
+            .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true).ml_auto()))
+            .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true)] : []))
+          .child(this.sheetOpener(`${BOARD_ID}title-${card.card}`, { repository: board.repository, card: card.card }).accessibility_label(name).tooltip(name)
+            .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.raised)
+            .focus((s) => s.border_color(t.foreground))
+            .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
+            .child(div().text_size(13.5).font_semibold().line_height("19px").max_h(57).overflow_hidden()
+              .when(proposal, (el) => el.text_color(t.muted)).child(title)))
+          .when(proposal, (el) => el.child(div().text_size(12).text_color(t.accent).child(SUGGESTED_LINE)))
+          .when(Boolean(blocked), (el) => el.child(this.blockerNote(t, board, card, rank === 1))))
+        .when(moves.length > 0 || toggle !== null, (el) => el.child(h_flex().flex_wrap().gap(6)
+          .children(moves.map((move) => controlButton(t, `${BOARD_ID}move-${card.card}-${move.move}`,
+            this.boardMove?.key === key && this.boardMove.label === move.label ? "Working" : move.label,
+            (_event, cx) => this.writeCard(board, card, moveWrite(key, card, move), cx),
+            off).accessibility_label(move.name).on_mouse_down("left", (_event, cx) => this.controlPress(cx))))
+          .when(toggle !== null, (row) => row.child(toggle.on_mouse_down("left", (_event, cx) => this.controlPress(cx))))))
+        .children(lines)
+        .when(failure !== undefined, (el) => el.child(problemLine(t, failure).text_size(12)))
+        .when(this.boardMoved?.key === key, (el) => el.child(mutedLine(t, this.boardMoved?.line).text_size(12))))
       .when(moves.length > 0 && !off, (el) => el.cursor_grab().on_mouse_down("left", (event, cx) => this.holdCard(board, card, rank, moves, event, cx)))
       .when(rank !== null, (el) => el.on_mouse_move((event, cx) => this.dragNear(rank, event, cx)))
       .when(this.drag?.key === key && this.drag.target !== null, (el) => el.opacity(0.6))
@@ -2719,10 +2733,12 @@ export default class Queue extends View {
         .when(mark === "top", (edge) => edge.top(0)).when(mark === "bottom", (edge) => edge.bottom(0))));
   }
 
-  // What a card waits for, a line per blocker: one on this board is a link opening its own sheet, one off it is named
-  // with why it does not open. The next card says it is skipped until the blockers merge.
+  // What a card waits for, in a box tinted and outlined in the blocked role, a line per blocker: one on this board is a
+  // link opening its own sheet, one off it is named with why it does not open. The next card says it is skipped until
+  // the blockers merge.
   blockerNote(t, board, card, next) {
-    return v_flex().gap(2).text_size(12.5).line_height(1.4).border_l(2).border_color(t.idle).pl(8)
+    return v_flex().gap(2).px(8).py(6).rounded(5).bg(t.blocked + FAINT_ALPHA).border_1().border_color(t.blocked + CHIP_ALPHA)
+      .text_size(12.5).line_height(1.4)
       .children(card.blockers.map((blocker) => {
         const found = board.cards.find((other) => other.card === blocker);
         const what = found === undefined

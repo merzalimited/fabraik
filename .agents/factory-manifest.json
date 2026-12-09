@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "21e94036bb15c2d2bc9db432751b8d972fa8aa9469ec11cd13c0b68c684872aa"
+      "sha256": "afb34bc9d1d158eb1edbef0732a06666d2810565aec56f443da108b2de6bc8c1"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
