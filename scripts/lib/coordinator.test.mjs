@@ -7725,6 +7725,23 @@ test('ANTI-REGRESSION: a stopped Herdr auto-merge settles before the next delive
   await lateWatchRecovery(t);
 });
 
+test('a delivery receipt naming another repository id stops the next delivery and keeps its bytes', async (t) => { // existing behaviour
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const first = world.job(17);
+  const hold = await heldDelivery(world, first);
+  const foreign = JSON.stringify({ ...JSON.parse(await armPrior(world, first)), repositoryId: 'R_another_repository' });
+  await stopDelivery(first, hold);
+  writeFileSync(world.durable, foreign);
+  world.setProvider(MERGED_PR);
+  const next = world.job(18);
+  assert.equal(await next.run(HOLD), 1, next.output.join('\n'));
+  assert.equal(next.history().at(-1)?.reason,
+    'Delivery stopped: the previous delivery receipt does not match the verified repository and merge-watch state context.');
+  assert.equal(readFileSync(world.durable, 'utf8'), foreign, 'a refused receipt keeps its bytes');
+  assert.equal(next.history().some((entry) => entry.phase === 'ready'), false, 'no readiness is published');
+});
+
 // new behaviour: a held Claude delivery arms its watch only on a pull request with no auto-merge request, since the
 // job merges the checked head itself; one already queued is refused, even where the job's own receipt names it, and
 // the receipt keeps its bytes.
