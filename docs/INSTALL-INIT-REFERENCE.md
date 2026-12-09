@@ -60,7 +60,7 @@ and `{{ANSWERS_FILE}}`.
 |---|---|---|---|
 | `--target {{TARGET}}` | The repository to install into | No | The current directory |
 | `--answers {{ANSWERS_FILE}}` | An answers file, as [The questions](#the-questions) describes | No | None: the command asks the questions at the terminal. With no terminal and no answers file, it exits 2 without asking |
-| `--yes` | Confirms the settings init shows, in place of a terminal's yes. Any other command refuses it as a usage error | No | None: a run with a terminal asks for the confirmation, and a run with neither a terminal nor `--yes` writes nothing and exits 1 |
+| `--yes` | Confirms the settings init shows, in place of a terminal's yes. `init --home` and any other command refuse it as a usage error | No | None: a run with a terminal asks for the confirmation, and a run with neither a terminal nor `--yes` writes nothing and exits 1 |
 
 `init` works in a fixed order. It first checks the arguments. Unknown or repeated options, extra arguments,
 or no answers file where standard input is no terminal are usage errors. It reports them before it looks at the
@@ -102,7 +102,7 @@ node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" init --home "{{TAG}}" [--tar
 
 A Home is a repository that holds no installed workflow, only a lock naming one release and a read-only copy of that
 release on the machine. `init --home` sets one up from `{{TAG}}`, a numbered release tag. It takes no questions, and
-refuses `--answers` and `--from` as usage errors. `--target` defaults to the current directory and must be the top
+refuses `--answers`, `--yes` and `--from` as usage errors. `--target` defaults to the current directory and must be the top
 folder of a git work tree. Where `.agents/factory-manifest.json` is present the repository holds an installed workflow,
 and the command refuses it. Such a Home runs no jobs yet; it records and verifies its release and nothing more.
 
@@ -215,7 +215,7 @@ the cache folder was missing, the rerun rebuilds it and exits 0.
 |---|---|
 | 0 | Something was published, committed or rebuilt: `init --home: the Home is locked to <tag> (<digest>), cache <folder> <built or verified>, commit <commit>` |
 | 1 | Refused; nothing was written to the Home |
-| 2 | Usage error: an unknown option, `--answers`, `--from`, or no valid release tag |
+| 2 | Usage error: an unknown option, `--answers`, `--yes`, `--from`, or no valid release tag |
 | 3 | Already set up: `already set up: nothing written; the Home is locked to <tag> (<digest>), cache <folder> verified, commit <commit>` |
 | 4 | Incomplete |
 
@@ -657,7 +657,7 @@ These exit 2, with nothing written:
 - an answers file that cannot be read; the line names the file and the cause, such as `ENOENT`
 - an answers file that names no `runtimes` where neither `claude` nor `codex` is on this machine's PATH, a `coordinator` where `herdr` is `false` or outside the allowed names, or a `waitForOwner` or `planApproval` outside its values
 - questions at the terminal cut short before every answer is given, or the input ending before the confirmation reply
-- an unknown argument, or `--yes` given to a command other than `init`
+- an unknown argument, or `--yes` given to a command other than `init` or to `init --home`
 
 These exit 1, with nothing written: declining the creation at the terminal, a no to the confirmation of the settings, and
 a run with no terminal and no `--yes`, which shows the settings and asks to be run again with `--yes`.
