@@ -103,7 +103,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "1fb3ba59880cff131737904cae028ca5f8bd5301de14cff3bfa6f4386d3834c5"
+      "sha256": "f75be99e930388f64270720e59cfa0823f15adc74a4d739b7c62aa38dc70b59e"
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
@@ -759,7 +759,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "1fb3ba59880cff131737904cae028ca5f8bd5301de14cff3bfa6f4386d3834c5"
+      "sha256": "f75be99e930388f64270720e59cfa0823f15adc74a4d739b7c62aa38dc70b59e"
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",

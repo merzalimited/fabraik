@@ -48,7 +48,7 @@ node scripts/review-pair.mjs --issue <n|key> --attempt <name> --writer <claude|c
   --plan <file> --pending <text> --settled <file|none> --evidence <file|none> [--card <file>] [--context <file>] [--seats both|primary|supplemental]
 ```
 
-Before launching a Codex seat, verify the matching hooks are active and trusted as the [Codex launcher procedure](../resume/references/codex.md#named-read-only-seat-launcher) requires. The runner starts both Codex seats directly where it can; [Codex review routes](../resume/references/codex.md#codex-review-routes) own the route rule, the exact proof and the fallback.
+Before invoking the runner for a Codex seat, verify the installed matching hooks are active and trusted, because the runner can start the named Codex launcher in the same invocation that logs its fallback. The runner starts both Codex seats directly where it can. Where it logs `<seat>: fallback to named Codex reviewer (<cause>)` or leaves a Codex seat owed, read [Codex review routes](../resume/references/codex.md#codex-review-routes) for its result and recovery: they own the route rule, the exact proof and the fallback.
 
 Set `--writer` to the family that wrote the diff. Give the command a fresh attempt name. Supply the approved plan,
 the pending checks and reviews, and the settled findings described in [Freeze the inputs](#freeze-the-inputs).
