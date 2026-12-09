@@ -815,6 +815,43 @@ test('new behaviour: run spawns the runner with none of the caller\'s GIT_ varia
   });
 });
 
+test('new behaviour: run spawns the runner without the caller\'s CODEX_SQLITE_HOME', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const saved = process.env.CODEX_SQLITE_HOME;
+    process.env.CODEX_SQLITE_HOME = join(scratch, 'real-sqlite');
+    const fake = fakeSpawn();
+    try {
+      await bench.runCase(runOptions(world, 'case-a', fake.spawn));
+    } finally {
+      if (saved === undefined) delete process.env.CODEX_SQLITE_HOME;
+      else process.env.CODEX_SQLITE_HOME = saved;
+    }
+    assert.equal(fake.calls.length, 1);
+    assert.equal('CODEX_SQLITE_HOME' in fake.calls[0].env, false);
+  });
+});
+
+test('new behaviour: run refuses before the runner a copied Codex config that sets sqlite_home, naming it', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const realHome = join(scratch, 'real-codex-home');
+    mkdirSync(realHome);
+    writeFileSync(join(realHome, 'config.toml'), `model = "x"\nsqlite_home = ${JSON.stringify(join(scratch, 'real-sqlite'))}\n`);
+    const saved = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = realHome;
+    const fake = fakeSpawn();
+    try {
+      await assert.rejects(bench.runCase(runOptions(world, 'case-a', fake.spawn)), /sqlite_home/);
+    } finally {
+      if (saved === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = saved;
+    }
+    assert.equal(fake.calls.length, 0);
+    assert.equal(existsSync(world.resultFolder('case-a')), false);
+  });
+});
+
 test('new behaviour: run passes --writer claude and records the run', async () => {
   await withBenchScratch(async (scratch) => {
     const world = makeWorld(scratch, [{ id: 'case-a' }]);

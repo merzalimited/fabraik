@@ -536,7 +536,8 @@ function collect({ sealed, position, resultFolder, entry, corpus }) {
 // is new. The runner gets a private Codex home: links to every real entry but config.toml, whose bytes are copied with the
 // integration root added as trusted, so the owner's own configuration is never changed. Session folders and SQLite
 // files stay private: the runner's native verification refuses a linked session folder and reads the run's own records,
-// and no benchmark thread or memory reaches the owner's Codex history.
+// and no benchmark thread or memory reaches the owner's Codex history. The private home also pins SQLite to itself: the
+// runner's environment drops CODEX_SQLITE_HOME and a configuration that sets sqlite_home refuses the run.
 const isPrivateEntry = (name) => ['config.toml', 'sessions', 'archived_sessions'].includes(name) || name.endsWith('.sqlite') || name.includes('.sqlite-');
 
 function makeCodexHome(home, root) {
@@ -547,6 +548,7 @@ function makeCodexHome(home, root) {
   }
   const file = join(real, 'config.toml');
   let config = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  if (/^\s*sqlite_home\s*=/m.test(config)) throw new Error(`run refused: ${file} sets sqlite_home, which would move the runner's SQLite state out of the private Codex home; remove it for the benchmark`);
   if (config !== '' && !config.endsWith('\n')) config += '\n';
   const trusted = `${config}[projects.${JSON.stringify(root)}]\ntrust_level = "trusted"\n`;
   writeFileSync(join(home, 'config.toml'), trusted, { mode: 0o600 });
@@ -603,7 +605,7 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
     const plan = join(work, 'plan.md');
     cpSync(options.card, card);
     writeFileSync(plan, 'Benchmark plan stub: review the change as the card describes it.\n');
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isHerdrVariable(name) && !name.startsWith('GIT_')));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isHerdrVariable(name) && !name.startsWith('GIT_') && name !== 'CODEX_SQLITE_HOME'));
     const codexHome = join(work, 'codex-home');
     makeCodexHome(codexHome, root);
     env.CODEX_HOME = codexHome;
