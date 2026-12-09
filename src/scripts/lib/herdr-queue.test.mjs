@@ -5654,6 +5654,7 @@ test("the Board's columns are five equal-width wells on canvas, each under a 2 h
     const column = boardColumnOf(tree, id);
     const last = (node, name) => called(node, name).at(-1)?.[0];
     assert.equal(called(column, 'flex_1').length, 1, `${label}: the well shares the width equally`);
+    assert.deepEqual(called(column, 'flex_basis').at(-1), [0], `${label}: the well starts from no width, so its content never widens it`);
     assert.equal(last(column, 'min_w'), 214, `${label}: the well is at least 214 wide`);
     assert.equal(last(column, 'bg'), 'canvas', `${label}: the well is on canvas`);
     assert.equal(called(column, 'w').length, 0, `${label}: the well has no fixed width`);
