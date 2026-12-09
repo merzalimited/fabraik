@@ -219,12 +219,11 @@ the cache folder was missing, the rerun rebuilds it and exits 0.
 | 3 | Already set up: `already set up: nothing written; the Home is locked to <tag> (<digest>), cache <folder> verified, commit <commit>` |
 | 4 | Incomplete |
 
-Exit 4 has six causes, each with a message that names the next step:
+Exit 4 has five causes, each with a message that names the next step:
 
 - A file was written and a later one failed: `init --home: incomplete: <files> written but the Home is not set up (<cause>); run fabraik init --home <tag> again`.
 - The files are written but the commit failed: `init --home: incomplete: the Home files are written but not committed (<cause>); run fabraik init --home <tag> again`.
-- The lock committed at `HEAD` differs from the verified lock, so a Git filter changed it: `init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit .agents/fabraik-lock.json as it stands`.
-- The lock committed at `HEAD` and in the checkout differ from the verified lock, so a Git hook changed it: `init --home: incomplete: the lock committed at HEAD and in the checkout differs from the verified lock, so a Git hook changed it; remove that hook, delete .agents/fabraik-lock.json and commit the deletion, then run fabraik init --home <tag> again`.
+- The lock committed at `HEAD` or the one in the checkout is not the verified lock, as a Git filter or hook can make it: `init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the verified lock; run fabraik check, which names the difference`.
 - The lock committed at `HEAD` cannot be read: `init --home: incomplete: the lock committed at HEAD could not be read (<cause>); run fabraik check to judge it`.
 - The staging folder could not be removed: `init --home: incomplete: the staging folder <folder> could not be removed (<cause>); remove it`.
 
@@ -623,6 +622,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | The target is the Fabraik copy itself, or not the root of a git work tree | Name the root of another repository with `--target` |
 | A file that differs from the shared file belongs at a shared path. `CLAUDE.md` is the usual one | Move or remove what is there and run again. For `CLAUDE.md`, move its content into `AGENTS.md` first: the `CLAUDE.md` this install writes loads `AGENTS.md`, and an install without Claude Code holds none |
 | The target holds the lock `fabraik-lock.json` in its `.agents` folder, or `HEAD` commits it though the checkout deleted it, so it is a Fabraik Home: the line reads `.agents/fabraik-lock.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`, before any board call | Set up and check a Home with [`init --home`](#set-up-a-home), or name a repository that holds no lock |
+| A current Git cannot read the tree `HEAD` names without fetching, as in a partial clone, so init cannot rule out a Home: `.agents/fabraik-lock.json: HEAD's tree could not be read without fetching (<cause>), so init cannot rule out a Fabraik Home; fetch the missing objects, then run init again` | Fetch the missing objects, then run init again |
 | A link or folder stands where a file is written or kept (`AGENTS.md`, the manifest, the settings file or a file of the table in [What it writes](#what-it-writes)), or a parent folder of such a path, a document path included, is a link or a file | Move it aside, or put a real folder there, and run again |
 | This copy is at several release tags | Install from a copy at exactly one release tag |
 | This copy is at a release tag, and init cannot prove it is that release: `gh` is not installed or signed in, or an attestation fails (`release <tag> attestation could not be verified (<cause>)` or `release asset fabraik-release.json of <tag> attestation could not be verified (<cause>)`); the release cannot be read; its manifest names another canonical repository or differs from the one published with that release; or the tag names a commit other than the one the release attests (`the tag names commit <commit>, and the release attests <commit>`). Init also refuses where git cannot read the copy's tag, or a file of the tagged commit (`<path> is not in release commit <commit>, so nothing was installed`) | Install `gh` and run `gh auth login`, or take a fresh copy of that release, and run again; for a failed read, restore access to the canonical releases |

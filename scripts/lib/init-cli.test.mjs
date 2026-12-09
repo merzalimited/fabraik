@@ -1450,7 +1450,7 @@ test('fabraik init --home TAG and check report a Git that cannot be run', async 
 // What init prints, and exits 4 on, where the commit or the checkout does not hold the verified lock.
 const LOCK_MISMATCH_LINE = 'init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the verified lock; run fabraik check, which names the difference';
 
-test('fabraik check logs a variable listing ended by a signal after a successful version probe as Git not running and exits 4', (t) => {
+test('fabraik check logs a variable listing ended by a signal as Git not running and exits 4', (t) => {
   if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
   const fx = homeScratch(t, homeRelease());
   const PATH = standInGitPath(fx.base, 'listing-kill-git', String(fx.env.PATH), '--local-env-vars', 'kill -KILL $$');

@@ -28,7 +28,7 @@ is checked as [Check a Home](#check-a-home) says.
 
 Check is noninteractive. The target must be a git-worktree root; `--target` defaults to the current directory. Run the
 command from a Fabraik distribution containing its runtime modules; a source checkout is unnecessary. Check runs Git before it
-reads the target, so where Git cannot be run, or its listing of the variables it reads ends by a signal or fails to start, it logs `check unavailable: Git could not be run (<cause>); install Git, then check again` and exits 4.
+reads the target, so where Git cannot be run, or its first call, the listing of the variables it reads, ends by a signal or fails to start, it logs `check unavailable: Git could not be run (<cause>); install Git, then check again` and exits 4.
 
 Check reads the installed manifest’s canonical repository. Public release downloads are anonymous. Every release
 load also verifies the attestation of the release and of its asset, so `gh` must be installed and signed in. A legacy
