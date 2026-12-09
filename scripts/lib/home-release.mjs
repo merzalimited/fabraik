@@ -335,6 +335,9 @@ export function buildCache({ release, root, platform }) {
     if (!taken) throw error;
   }
   const problems = verifyCache({ release, folder, platform });
+  if (problems[0]?.cause === 'missing' && problems[0].path === '.') {
+    throw new Error(`the cache folder ${folder} changed during the update; run again`);
+  }
   if (problems[0]?.cause === 'a link, not a folder') {
     throw new Error(`the cache folder ${folder} is a link; remove the link itself, removing nothing through it, and run again`);
   }
