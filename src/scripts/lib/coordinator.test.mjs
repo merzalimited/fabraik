@@ -7379,6 +7379,36 @@ test('a bound Claude delivery refuses an origin that is not its bound repository
   }, `${job.output.join('\n')}\n${elsewhere.invocationOutput()}`);
   assertNoReservation();
 
+  // The binding is the job's Herdr record label, not the caller's environment: an environment that omits the mark or
+  // names another id cannot drop or replace it.
+  const recorded = { held: false, status: 1, lanes: [], receipt: false };
+  const holdWithRecord = async (recordId, env) => {
+    const recordWorld = deliveryWorld(t);
+    const recordJob = recordWorld.job(17);
+    recordJob.terminal.labels['fabraik.repository'] = recordId;
+    const attempt = recordJob.go(HOLD, { env: { HC_TERMINAL_ID: recordJob.address, ...env } });
+    await recordWorld.observed(() => attempt.done || recordWorld.sleeping(recordJob));
+    const heldNow = !attempt.done;
+    if (heldNow) {
+      try {
+        await heldDelivery(recordWorld, recordJob, attempt);
+      } finally {
+        await stopDelivery(recordJob, attempt);
+        recordJob.restart();
+      }
+    }
+    return { held: heldNow, status: heldNow ? 'released' : await attempt.result, lanes: readdirSync(recordWorld.lockRoot), receipt: existsSync(recordWorld.durable) };
+  };
+  assert.deepEqual({
+    recordOnly: await holdWithRecord('R_other_repository', {}),
+    recordOverEnvironment: await holdWithRecord('R_other_repository', { PRE_APPROVED_RUN_REPO: DELIVERY_ID }),
+    environmentOverRecord: await holdWithRecord(DELIVERY_ID, { PRE_APPROVED_RUN_REPO: 'R_other_repository' }),
+  }, { recordOnly: recorded, recordOverEnvironment: recorded, environmentOverRecord: recorded }, 'the record decides the binding');
+  const recordedHolder = deliveryWorld(t);
+  const recordedJob = recordedHolder.job(17);
+  recordedJob.terminal.labels['fabraik.repository'] = DELIVERY_ID;
+  await stopDelivery(recordedJob, await heldDelivery(recordedHolder, recordedJob, recordedJob.go(HOLD)));
+
   const holder = await heldDelivery(world, job, job.go(HOLD, bound(DELIVERY_ID)));
   await stopDelivery(job, holder);
   const here = command(fixture, { boundRepository: DELIVERY_ID });
