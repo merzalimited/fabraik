@@ -7,7 +7,7 @@
 // is rebuilt entry by entry from the source's objects. A run drives the configuration's own review-pair runner in the job
 // worktree and collects its outputs into a reserved result folder.
 // Scoring reads those folders and the owner's blind adjudications, names every unavailable metric with its cause and
-// never reports it as zero, decides the target, and prints a public summary that holds no case content.
+// never reports it as zero, decides the target, and prints a score summary that names cases, defects and run causes and stays in the operator's corpus.
 // Removal condition: retire with scripts/review-bench.mjs and the benchmark record.
 
 import { execFileSync } from 'node:child_process';
@@ -989,8 +989,8 @@ function splitLines(name, split) {
   ];
 }
 
-/** The scored configuration as text safe to publish: case ids, kinds, splits, aggregates and the target outcome only. */
-export function publicSummary({ corpus, configuration }) {
+/** The scored configuration as the score summary: case and defect ids, kinds, splits, aggregates, run causes and the target outcome; it stays in the operator's corpus. */
+export function scoreSummary({ corpus, configuration }) {
   const { metrics } = scoreCorpus({ corpus, configuration });
   if (metrics === null) throw new Error('summary refused: findings still lack a verdict; see blind-sheet.json in the corpus folder');
   const manifest = readManifest(corpus);

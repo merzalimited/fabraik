@@ -17,7 +17,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseManifest, sealCase } from './review-bench.mjs';
 import { prepareDirectExec } from './review-pair.mjs';
-import * as benchModule from './review-bench.mjs';
+import * as bench from './review-bench.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const scratchRoot = join(root, '.claude', 'worklog');
@@ -413,8 +413,11 @@ test('new behaviour: parseManifest refuses a configuration id or case id that is
 //   bench.scanTranscripts({ files, leakMarkers, corpus, source }) -> same flag values.
 // Configuration commits resolve in the manifest's `configurationSource` repository and case trees in the case's `source`.
 
-// The S2 functions are not exported yet, so the namespace is typed loosely: each test fails by its own TypeError.
-const bench = /** @type {Record<string, any>} */ (benchModule); // any because the S2 exports do not exist yet
+/** @template T @param {T | null | undefined} value @returns {T} the value once the test has asserted it present */
+function present(value) {
+  assert.ok(value !== null && value !== undefined);
+  return value;
+}
 
 const HERDR_VARIABLES = { HC_TERMINAL_ID: 'terminal-1', CODEX_THREAD_ID: 'thread-1', HERDR_PANE_ID: 'pane-1', HERDR_SOCKET_PATH: '/x/herdr.sock' };
 
@@ -916,7 +919,7 @@ test('new behaviour: a Claude session with no transcript marks the run leak-chec
     const world = makeWorld(scratch, [{ id: 'case-a' }]);
     const fake = fakeSpawn({ write: claudeOutputs({ sessionId: 'sess-missing' }) });
     const outcome = await bench.runCase(runOptions(world, 'case-a', fake.spawn));
-    assert.match(outcome.flag, /^leak-check unavailable: .*sess-missing/);
+    assert.match(present(outcome.flag), /^leak-check unavailable: .*sess-missing/);
   });
 });
 
@@ -941,7 +944,7 @@ test('new behaviour: scanTranscripts names the marker kind, the source path and 
     assert.equal(scan([clean]), null);
     assert.equal(scan([clean, marked]), 'contaminated: leak marker');
     assert.equal(scan([sourced]), 'contaminated: source path');
-    assert.match(scan([clean, join(scratch, 'absent.txt')]), /^leak-check unavailable: .*absent\.txt/);
+    assert.match(present(scan([clean, join(scratch, 'absent.txt')])), /^leak-check unavailable: .*absent\.txt/);
   });
 });
 
@@ -1080,7 +1083,7 @@ test('new behaviour: a runner that leaves no attempt folder marks the run leak-c
     const world = makeWorld(scratch, [{ id: 'case-a' }]);
     const fake = fakeSpawn({ write: () => {} });
     const outcome = await bench.runCase(runOptions(world, 'case-a', fake.spawn));
-    assert.match(outcome.flag, /^leak-check unavailable: .*attempt folder/);
+    assert.match(present(outcome.flag), /^leak-check unavailable: .*attempt folder/);
   });
 });
 
@@ -1125,7 +1128,7 @@ test('new behaviour: a pass name outside letters, digits, dot, dash and undersco
   });
 });
 
-// S3: score, target decision and public summary. Signatures these tests fix (reached through the `bench` namespace):
+// S3: score, target decision and score summary. Signatures these tests fix (reached through the `bench` namespace):
 //   bench.scoreCorpus({ corpus, configuration }) -> { sheet, metrics }
 //     Reads manifest.json, adjudications.json ({ [fingerprint]: { verdict, reason } }, absent = empty) and every
 //     results/<configuration>/<case>/<pass>/ folder. A run's leak flag is recomputed from its collected files with
@@ -1157,8 +1160,8 @@ test('new behaviour: a pass name outside letters, digits, dot, dash and undersco
 //   bench.decideTarget({ target, metrics }) -> { outcome: 'met' | 'gaps' | `undecided: <cause>`, gaps: [string] }
 //     Reads tuning/holdout pairRecall (.value, .missed) and overall.falsePositives; a gap string names its threshold key
 //     and, for recall, the missed defect ids; any unavailable input gives undecided with gaps [].
-//   bench.publicSummary({ corpus, configuration }) -> string (case ids, kinds, splits, aggregates, the outcome).
-//   CLI: review-bench.mjs score --corpus <dir> --configuration <id>: exit 0 printing the public summary, exit 3 with
+//   bench.scoreSummary({ corpus, configuration }) -> string (case ids, kinds, splits, aggregates, the outcome).
+//   CLI: review-bench.mjs score --corpus <dir> --configuration <id>: exit 0 printing the score summary, exit 3 with
 //   the blind sheet written when a finding lacks a verdict.
 
 const T0 = Date.parse('2026-01-01T00:00:00.000Z');
@@ -1280,9 +1283,9 @@ test('new behaviour: score computes unique catches, pair recall, false positives
     const { corpus } = buildScoreCorpus(scratch);
     const { sheet, metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
     assert.deepEqual(sheet, []);
-    assert.deepEqual(metrics.excluded, []);
+    assert.deepEqual(present(metrics).excluded, []);
 
-    const { tuning, holdout, overall } = metrics;
+    const { tuning, holdout, overall } = present(metrics);
     // Tuning: d1 and d2 caught, d3 missed; unique catches are d2 and new:handle-leak (supplemental), new:race (primary).
     assert.equal(tuning.pairRecall.caught, 2);
     assert.equal(tuning.pairRecall.total, 3);
@@ -1328,7 +1331,7 @@ test('new behaviour: a valid new finding on a control is credited, not counted a
     spec.runs = [findRun(scoreSpec(), 'c1')];
     findRun(spec, 'c1').primary.findings = [finding('src/f.js', 4, 'genuine race', 'new:race')];
     const { corpus } = buildScoreCorpus(scratch, spec);
-    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { tuning } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.equal(tuning.falsePositives.perControl, 0);
     assert.equal(tuning.newFindings, 1);
     assert.equal(tuning.uniqueCatches.primary, 1);
@@ -1341,7 +1344,7 @@ test('new behaviour: a valid new finding on a control is credited, not counted a
     const spec = scoreSpec();
     spec.cases = spec.cases.filter((entry) => entry.id === 't1');
     spec.runs = [findRun(scoreSpec(), 't1')];
-    const { tuning } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics;
+    const { tuning } = present(bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics);
     // No control run, so the per-control rate has no denominator.
     assert.match(String(tuning.falsePositives.perControl), UNAVAILABLE);
   });
@@ -1351,7 +1354,7 @@ test('new behaviour: missing token usage reads as unavailable with its cause, ne
   withScratch((scratch) => {
     const spec = scoreSpec();
     findRun(spec, 't2').supplemental.usage = null;
-    const { tuning, holdout } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics;
+    const { tuning, holdout } = present(bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics);
     assert.match(String(tuning.tokens.supplemental), /^unavailable: .*t2/);
     assert.match(String(tuning.tokens.pair), UNAVAILABLE);
     assert.equal(tuning.tokens.primary, 6600);
@@ -1361,7 +1364,7 @@ test('new behaviour: missing token usage reads as unavailable with its cause, ne
   withScratch((scratch) => {
     const spec = scoreSpec();
     findRun(spec, 'c1').primary.usage = null;
-    const { tuning } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics;
+    const { tuning } = present(bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics);
     assert.match(String(tuning.tokens.primary), /^unavailable: .*c1/);
     assert.match(String(tuning.tokens.pair), UNAVAILABLE);
     assert.equal(tuning.tokens.supplemental, 10_560);
@@ -1373,7 +1376,7 @@ test('new behaviour: a corrupt outcome.json makes wall time unavailable and a co
     const { corpus, folders } = buildScoreCorpus(scratch);
     // A valid seat whose outcome.json holds no times; a corrupt outcome.json would make the seat invalid instead.
     writeFileSync(join(folders['t1/1'], 'attempt', 'supplemental', 'outcome.json'), JSON.stringify({ seat: 'supplemental', runtime: 'claude', valid: true }));
-    const { tuning, holdout } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { tuning, holdout } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.match(String(tuning.wallTimeMs.supplemental), /^unavailable: .*outcome\.json/);
     assert.match(String(tuning.wallTimeMs.pair), UNAVAILABLE);
     assert.equal(tuning.wallTimeMs.primary, 80_000);
@@ -1382,7 +1385,7 @@ test('new behaviour: a corrupt outcome.json makes wall time unavailable and a co
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\nreview delivered in full\n');
-    const { holdout, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { holdout, runs } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.deepEqual(runs.unresolvedCases, ['t2']);
     assert.match(runs.invalidAttempts.causes[0].cause, /the review holds no parseable JSON review object/);
     assert.equal(holdout.pairRecall.value, 1);
@@ -1393,7 +1396,7 @@ test('new behaviour: a seat recorded valid whose review.md the production parser
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\nreview delivered in full\n');
-    const { tuning, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { tuning, runs } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.equal(runs.invalidAttempts.count, 1);
     assert.deepEqual(runs.invalidAttempts.causes.map(({ caseId, pass, seat }) => [caseId, pass, seat]), [['t2', '1', 'supplemental']]);
     assert.match(runs.invalidAttempts.causes[0].cause, /the review holds no parseable JSON review object/);
@@ -1409,19 +1412,19 @@ test('new behaviour: a Codex primary with an Antigravity supplemental scores bot
     const spec = scoreSpec();
     findRun(spec, 't1').supplemental.runtime = 'antigravity';
     const { corpus } = buildScoreCorpus(scratch, spec);
-    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { tuning } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     // t1's supplemental reports 4000 + 400 as its last result event; the other supplementals are Claude.
     assert.equal(tuning.tokens.supplemental, 10_560);
     assert.equal(tuning.tokens.primary, 6600);
     assert.equal(tuning.pairRecall.caught, 2);
     assert.equal(tuning.uniqueCatches.supplemental, 2);
-    assert.match(bench.publicSummary({ corpus, configuration: 'post' }), /tokens: primary 6600, supplemental 10560/);
+    assert.match(bench.scoreSummary({ corpus, configuration: 'post' }), /tokens: primary 6600, supplemental 10560/);
   });
   withScratch((scratch) => {
     const spec = scoreSpec();
     findRun(spec, 't1').supplemental.runtime = 'gemini';
     const { corpus } = buildScoreCorpus(scratch, spec);
-    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { tuning } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.match(String(tuning.tokens.supplemental), /^unavailable: .*gemini/);
     assert.match(String(tuning.tokens.pair), /^unavailable: .*gemini/);
     assert.equal(tuning.tokens.primary, 6600);
@@ -1431,7 +1434,7 @@ test('new behaviour: a Codex primary with an Antigravity supplemental scores bot
 test('new behaviour: a bare-JSON review ending with the delivery line scores like a fenced one, and prose with no JSON stays unavailable', () => {
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
-    const fenced = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const fenced = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     for (const folder of Object.values(folders)) {
       for (const seat of ["supplemental", "primary"]) {
         const file = join(folder, 'attempt', seat, 'review.md');
@@ -1439,10 +1442,10 @@ test('new behaviour: a bare-JSON review ending with the delivery line scores lik
         writeFileSync(file, `${json}\nreview delivered in full\n`);
       }
     }
-    assert.deepEqual(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics, fenced);
+    assert.deepEqual(present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics), fenced);
     assert.equal(fenced.tuning.pairRecall.caught, 2);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'prose with no JSON\nreview delivered in full\n');
-    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { runs } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.deepEqual(runs.unresolvedCases, ['t2']);
     assert.match(runs.invalidAttempts.causes[0].cause, /the review holds no parseable JSON review object/);
   });
@@ -1457,7 +1460,7 @@ test('new behaviour: a case with an invalid seat is unresolved and left out of e
     Object.assign(findRun(spec, 't1').primary, { valid: false, cause: encrypted });
     const { corpus } = buildScoreCorpus(scratch, spec);
     const { metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
-    const { tuning, holdout, clean, overall, runs } = metrics;
+    const { tuning, holdout, clean, overall, runs } = present(metrics);
     // Tuning over t2 and c1 alone: d3 is the only defect and is missed; t1's d1 and d2 are not in the denominator.
     assert.equal(tuning.pairRecall.caught, 0);
     assert.equal(tuning.pairRecall.total, 1);
@@ -1490,7 +1493,7 @@ test('new behaviour: a case with an invalid seat is unresolved and left out of e
     // The unresolved case and its invalid attempt stay named and counted.
     assert.deepEqual(runs.invalidAttempts, { count: 1, causes: [{ caseId: 't1', pass: '1', seat: 'primary', cause: encrypted }] });
     assert.deepEqual(runs.unresolvedCases, ['t1']);
-    const text = bench.publicSummary({ corpus, configuration: 'post' });
+    const text = bench.scoreSummary({ corpus, configuration: 'post' });
     assert.match(text, /target: gaps/);
     assert.ok(text.includes('cases scored: 2 of 3'), 'the summary must hold the tuning scored count');
     assert.ok(text.includes('cases scored: 2 of 2'), 'the summary must hold the holdout scored count');
@@ -1502,7 +1505,7 @@ test('new behaviour: a case with an invalid seat is unresolved and left out of e
     const file = join(folders['t2/1'], 'attempt', 'supplemental', 'outcome.json');
     const { valid: _dropped, ...withoutValid } = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify(withoutValid));
-    const { tuning, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { tuning, runs } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.equal(tuning.pairRecall.caught, 2);
     assert.equal(tuning.pairRecall.total, 2);
     assert.deepEqual(tuning.cases, { scored: 2, total: 3 });
@@ -1516,7 +1519,7 @@ test('new behaviour: a case with an invalid seat is unresolved and left out of e
     Object.assign(findRun(spec, 't1').primary, { valid: false, cause: encrypted });
     const { corpus, folders } = buildScoreCorpus(scratch, spec);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\n');
-    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { runs } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.deepEqual(runs.unresolvedCases, ['t1', 't2']);
     assert.deepEqual(runs.invalidAttempts.causes.map(({ caseId, seat }) => [caseId, seat]), [['t1', 'primary'], ['t2', 'supplemental']]);
   });
@@ -1531,7 +1534,7 @@ test('new behaviour: a finding of an unresolved case never reaches the blind she
     const { sheet, metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
     assert.deepEqual(sheet, []);
     assert.notEqual(metrics, null);
-    assert.deepEqual(metrics.runs.unresolvedCases, ['t1']);
+    assert.deepEqual(present(metrics).runs.unresolvedCases, ['t1']);
     assert.equal(existsSync(join(corpus, 'blind-sheet.json')), false);
   });
 });
@@ -1541,7 +1544,7 @@ test('new behaviour: a split whose every case is unresolved has every aggregate 
     const spec = scoreSpec();
     for (const caseId of ['h1', 'c2']) Object.assign(findRun(spec, caseId).primary, { valid: false, cause: encrypted });
     const { corpus } = buildScoreCorpus(scratch, spec);
-    const { holdout, tuning, overall, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { holdout, tuning, overall, runs } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     const named = /^unavailable: every case of the holdout split is unresolved/;
     for (const leaf of [
       holdout.pairRecall, holdout.uniqueCatches.primary, holdout.uniqueCatches.supplemental, holdout.newFindings,
@@ -1555,14 +1558,14 @@ test('new behaviour: a split whose every case is unresolved has every aggregate 
     assert.equal(tuning.pairRecall.value, 2 / 3);
     assert.equal(overall.falsePositives.perPairReview, 4 / 3);
     assert.deepEqual(runs.unresolvedCases, ['h1', 'c2']);
-    assert.match(bench.publicSummary({ corpus, configuration: 'post' }), /target: undecided: .*holdout pair recall unavailable: every case of the holdout split is unresolved/);
+    assert.match(bench.scoreSummary({ corpus, configuration: 'post' }), /target: undecided: .*holdout pair recall unavailable: every case of the holdout split is unresolved/);
   });
 });
 
 test('new behaviour: scoring accepts a prose-prefixed valid verdict and refuses a bare findings-only object', () => {
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
-    const fenced = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const fenced = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.doesNotMatch(String(fenced.tuning.pairRecall), /^unavailable/);
     const jsonOf = (file) => readFileSync(file, 'utf8').split(/\n?```(?:json)?\n/)[1];
     for (const folder of Object.values(folders)) {
@@ -1571,12 +1574,12 @@ test('new behaviour: scoring accepts a prose-prefixed valid verdict and refuses 
         writeFileSync(file, `My review of the change, with a [link](src/a.js) first:\n${jsonOf(file)}\nreview delivered in full\n`);
       }
     }
-    assert.deepEqual(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics, fenced);
+    assert.deepEqual(present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics), fenced);
     // The same findings without the dismissed list and the failure trace are not a review.
     const file = join(folders['t1/1'], 'attempt', 'primary', 'review.md');
     const findings = [{ file: 'src/a.js', line: 10, verdict: 'CONFIRMED', lens: 'correctness', summary: 'unsafe parse', failure_scenario: 'it fails' }];
     writeFileSync(file, `${JSON.stringify({ findings })}\nreview delivered in full\n`);
-    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const { runs } = present(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics);
     assert.deepEqual(runs.unresolvedCases, ['t1']);
     assert.match(runs.invalidAttempts.causes[0].cause, /the review JSON lacks a dismissed array/);
   });
@@ -1586,7 +1589,7 @@ test('new behaviour: score records writer, direction, unresolved cases and elaps
   withScratch((scratch) => {
     const spec = scoreSpec();
     findRun(spec, 't1').primary.transport = 'direct-exec';
-    const { runs } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics;
+    const { runs } = present(bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics);
     assert.deepEqual(runs, {
       writers: ['claude'],
       directions: ['writer claude: primary codex, supplemental claude', 'writer claude: primary codex/direct-exec, supplemental claude'],
@@ -1599,7 +1602,7 @@ test('new behaviour: score records writer, direction, unresolved cases and elaps
     // A case whose every run is excluded is unresolved, and an excluded run adds no writer or time.
     const spec = scoreSpec();
     findRun(spec, 't2').supplemental.transcript = `the model saw ${MARKER}\n`;
-    const { runs } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics;
+    const { runs } = present(bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' }).metrics);
     assert.deepEqual(runs.unresolvedCases, ['t2']);
     assert.equal(runs.elapsedMs, 360_000);
   });
@@ -1643,21 +1646,21 @@ test('new behaviour: contaminated and leak-check-unavailable runs are excluded f
     const { corpus } = buildScoreCorpus(scratch, spec);
     const { sheet, metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
     assert.deepEqual(sheet, []);
-    const excluded = [...metrics.excluded].sort((a, b) => a.pass.localeCompare(b.pass));
+    const excluded = [...present(metrics).excluded].sort((a, b) => a.pass.localeCompare(b.pass));
     assert.deepEqual(excluded.map(({ caseId, pass }) => [caseId, pass]), [['t1', '2'], ['t2', '3']]);
     assert.equal(excluded[0].flag, 'contaminated: leak marker');
     assert.match(excluded[1].flag, /^leak-check unavailable: .*sess-t2-3/);
-    assert.deepEqual(metrics.tuning.pairRecall.missed, ['d3']);
-    assert.equal(metrics.tuning.pairRecall.caught, 2);
-    assert.equal(metrics.tuning.tokens.pair, 17_160);
+    assert.deepEqual(present(metrics).tuning.pairRecall.missed, ['d3']);
+    assert.equal(present(metrics).tuning.pairRecall.caught, 2);
+    assert.equal(present(metrics).tuning.tokens.pair, 17_160);
   });
   withScratch((scratch) => {
     const spec = scoreSpec();
     findRun(spec, 'h1').supplemental.transcript = `the model saw ${MARKER}\n`;
     const { metrics } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' });
-    assert.deepEqual(metrics.excluded.map(({ caseId }) => caseId), ['h1']);
+    assert.deepEqual(present(metrics).excluded.map(({ caseId }) => caseId), ['h1']);
     // Every run of h1 is excluded, so holdout recall has no input: unavailable, never 0 or 1.
-    assert.match(String(metrics.holdout.pairRecall), /^unavailable: .*h1/);
+    assert.match(String(present(metrics).holdout.pairRecall), /^unavailable: .*h1/);
   });
 });
 
@@ -1666,8 +1669,8 @@ test('new behaviour: a case whose every run is excluded makes every aggregate of
     const spec = scoreSpec();
     findRun(spec, 't2').supplemental.transcript = `the model saw ${MARKER}\n`;
     const { metrics } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' });
-    assert.deepEqual(metrics.excluded.map(({ caseId }) => caseId), ['t2']);
-    const { tuning, holdout, overall } = metrics;
+    assert.deepEqual(present(metrics).excluded.map(({ caseId }) => caseId), ['t2']);
+    const { tuning, holdout, overall } = present(metrics);
     const named = /^unavailable: .*t2/;
     for (const leaf of [
       tuning.pairRecall, tuning.uniqueCatches.primary, tuning.uniqueCatches.supplemental, tuning.newFindings,
@@ -1707,9 +1710,9 @@ test('new behaviour: score lists each unadjudicated finding once on a blind shee
     findRun(spec, 't1').primary.findings = [same];
     findRun(spec, 't1').supplemental.findings = [{ ...same }, finding('src/c.js', 7, 'missing guard', 'known:d2')];
     const { metrics } = bench.scoreCorpus({ corpus: buildScoreCorpus(scratch, spec).corpus, configuration: 'post' });
-    assert.equal(metrics.tuning.pairRecall.caught, 2);
+    assert.equal(present(metrics).tuning.pairRecall.caught, 2);
     // d1 is shared, so it is no seat's unique catch: the supplemental keeps d2 here plus t2's new:handle-leak.
-    assert.equal(metrics.tuning.uniqueCatches.supplemental, 2);
+    assert.equal(present(metrics).tuning.uniqueCatches.supplemental, 2);
   });
 });
 
@@ -1767,10 +1770,10 @@ test('new behaviour: the target is undecided, naming the cause, when any input i
   }
 });
 
-test('new behaviour: the public summary holds the metrics and outcome but no source, marker, path, finding or defect summary', () => {
+test('new behaviour: the score summary names cases, defects and run causes and stays in the operator\'s corpus, holding the metrics and outcome but no source, marker, path, finding or defect summary', () => {
   withScratch((scratch) => {
     const { corpus } = buildScoreCorpus(scratch);
-    const text = bench.publicSummary({ corpus, configuration: 'post' });
+    const text = bench.scoreSummary({ corpus, configuration: 'post' });
     assert.equal(typeof text, 'string');
     for (const present of ['2/3', '1/1', '17160', '3190', 'd3', 'gaps', 'tuning', 'holdout', 'control', 'defect',
       'writers: claude', 'writer claude: primary codex, supplemental claude', 'invalid attempts: 0', 'unresolved cases: none', 'elapsed ms: 450000']) {
@@ -1801,7 +1804,7 @@ test('new behaviour: metrics.clean aggregates every non-mixed case of both split
     const { corpus } = buildScoreCorpus(scratch, mixedSpec());
     const { sheet, metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
     assert.deepEqual(sheet, []);
-    const { tuning, holdout, clean } = metrics;
+    const { tuning, holdout, clean } = present(metrics);
     // Tuning keeps m1: d5 joins the defects and is caught by the primary alone.
     assert.equal(tuning.pairRecall.caught, 3);
     assert.equal(tuning.pairRecall.total, 4);
@@ -1829,10 +1832,10 @@ test('new behaviour: metrics.clean aggregates every non-mixed case of both split
   });
 });
 
-test('new behaviour: the public summary prints the clean aggregate and the mixed-case count and no case detail', () => {
+test('new behaviour: the score summary names cases, defects and run causes and stays in the operator\'s corpus, printing the clean aggregate and the mixed-case count and no case source detail', () => {
   withScratch((scratch) => {
     const { corpus } = buildScoreCorpus(scratch, mixedSpec());
-    const text = bench.publicSummary({ corpus, configuration: 'post' });
+    const text = bench.scoreSummary({ corpus, configuration: 'post' });
     assert.match(text, /clean/);
     assert.match(text, /mixed[^\n]*\b1\b/i);
     assert.ok(text.includes('3/4'), 'the summary must hold the clean recall');
@@ -1848,7 +1851,7 @@ function runScoreCli(corpus) {
   });
 }
 
-test('new behaviour: the score command prints the public summary and exits 0 when every finding has a verdict', () => {
+test('new behaviour: the score command prints the score summary, which names cases, defects and run causes and stays in the operator\'s corpus, and exits 0 when every finding has a verdict', () => {
   withScratch((scratch) => {
     const { corpus } = buildScoreCorpus(scratch);
     const result = runScoreCli(corpus);

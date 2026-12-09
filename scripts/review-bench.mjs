@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Seals, runs and scores the review-pair benchmark's cases: `check --corpus <dir>`,
 // `run --corpus <dir> --configuration <id> --case <id> --pass <p>` or `score --corpus <dir> --configuration <id>`.
-// Score exits 0 with the public summary, or 3 with the blind sheet written while a finding lacks a verdict.
+// Score exits 0 with the score summary, which names cases, defects and run causes and stays in the operator's corpus, or 3 with the blind sheet written while a finding lacks a verdict.
 
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkCorpus, publicSummary, runCase, scoreCorpus } from './lib/review-bench.mjs';
+import { checkCorpus, runCase, scoreCorpus, scoreSummary } from './lib/review-bench.mjs';
 import { directHookList } from './lib/review-pair.mjs';
 
 // Resolves the runner's exit status and its stdout, which the run keeps as runner.log.
@@ -40,7 +40,7 @@ async function main() {
       console.error(`${sheet.reduce((count, entry) => count + entry.findings.length, 0)} findings lack a verdict: adjudicate the blind sheet at ${join(values.corpus, 'blind-sheet.json')} into adjudications.json`);
       return 3;
     }
-    console.log(publicSummary({ corpus: values.corpus, configuration: values.configuration }));
+    console.log(scoreSummary({ corpus: values.corpus, configuration: values.configuration }));
     return 0;
   }
   throw new Error('usage: review-bench.mjs check|run|score --corpus <dir> [--configuration <id> --case <id> --pass <p>]');
