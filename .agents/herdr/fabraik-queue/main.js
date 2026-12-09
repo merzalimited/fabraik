@@ -2536,14 +2536,18 @@ export default class Queue extends View {
       && !this.marks.has(versioned(item)));
     if (others.length === 0) return [];
     const more = others.length - STRIP_CHIPS;
-    return [h_flex().flex_none().h(40).px(16).gap(8).items_center().overflow_hidden().whitespace_nowrap().bg(t.blocked + FAINT_ALPHA)
+    return [h_flex().flex_none().h(40).px(16).gap(8).items_center().overflow_hidden().whitespace_nowrap().bg(t.canvas)
       .border_b(1).border_color(t.border)
-      .child(div().flex_none().font_semibold().child(`Also waiting on you ${others.length}`))
+      .child(h_flex().flex_none().items_center().gap(6).child(div().font_semibold().text_size(12).child("Also waiting on you"))
+        .child(countChip(t, t.blocked, String(others.length))))
       .children(others.slice(0, STRIP_CHIPS).map((item) => this.sheetOpener(`${BOARD_ID}strip-${item.key}`, { repository: item.repository, card: item.card })
-        .tooltip(`${kindLabel(item)}, ${cardRef(item)}, ${item.title}`).flex_none().h(24).px(8).flex().items_center().rounded(6)
-        .bg(t.raised).border_1().border_color(t.border).focus((s) => s.border_color(t.foreground))
-        .child(`${folderName(item.repository)}: ${SHORT_KINDS[item.category]} card ${item.card}`)))
-      .when(more > 0, (el) => el.child(controlButton(t, `${BOARD_ID}more`, `${more} more`, () => openView("decisions")).flex_none()))];
+        .tooltip(`${kindLabel(item)}, ${cardRef(item)}, ${item.title}`).flex_none().h(24).px(9).gap(6).flex().items_center().rounded(12)
+        .bg(t.raised).border_1().border_color(t.border).focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover)).text_size(12)
+        .child(div().flex_none().size(8).rounded(4).bg(t[CHIP_ROLES[item.category]]))
+        .child(div().text_color(t.muted).child(`${folderName(item.repository)}:`))
+        .child(SHORT_KINDS[item.category])
+        .child(monoSpan(floorRef(item.card)))))
+      .when(more > 0, (el) => el.child(div().flex_1()).child(ghostButton(t, `${BOARD_ID}more`, `${more} more`, () => openView("decisions")).flex_none()))];
   }
 
   // An item of this project waiting on the owner, as a Needs you entry that opens its card's sheet; its receipt once
