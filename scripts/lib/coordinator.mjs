@@ -29,7 +29,7 @@ import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRep
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
-import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
+import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeRecords, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, CODEX_ROOT_THREAD, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
 import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
@@ -1420,8 +1420,11 @@ const RUN_START = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 const gitPaths = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir'];
 
+// Git for Windows prints forward-slash paths; compare them in the host's native form there and exactly elsewhere.
+const gitHostPath = (path) => process.platform === 'win32' ? win32.normalize(path) : path;
+
 export function integrationGitDir(root, git) {
-  const paths = git(gitPaths).trimEnd().split('\n');
+  const paths = git(gitPaths).trimEnd().split('\n').map(gitHostPath);
   const gitDir = join(root, '.git');
   if (!isDeepStrictEqual(paths, [root, gitDir, gitDir]) || realpathSync.native(gitDir) !== gitDir) {
     throw new Error('unverified Git integration root');
@@ -1431,11 +1434,12 @@ export function integrationGitDir(root, git) {
 
 export function checkedJobCheckout(root, card, git) {
   const gitDir = integrationGitDir(root, git);
-  const matches = readWorktreeInventory(git).filter(({ branch }) => branch === `job/${card}`);
+  // Only this job's record is resolved on disk, so a sibling's missing folder cannot fail its check.
+  const matches = readWorktreeRecords(git).filter(({ branch }) => branch === `job/${card}`);
   if (matches.length !== 1) throw new Error('job worktree inventory is ambiguous');
-  const [{ path: worktree }] = matches;
+  const worktree = gitHostPath(matches[0].path);
   if (worktree === root || !managedPath(worktree) || realpathSync.native(worktree) !== worktree) throw new Error('noncanonical worktree');
-  const [top, admin, common, ...extra] = git(['-C', worktree, ...gitPaths]).trimEnd().split('\n');
+  const [top, admin, common, ...extra] = git(['-C', worktree, ...gitPaths]).trimEnd().split('\n').map(gitHostPath);
   if (extra.length || top !== worktree || common !== gitDir || admin === common || !isAbsolute(admin)
       || realpathSync.native(admin) !== admin) throw new Error('unverified linked worktree');
   return { worktree, admin };
