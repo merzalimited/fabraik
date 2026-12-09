@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isGithubRepository, MANIFEST_PATH, parseManifest, regionText } from './factory-sync.mjs';
 
 const sourcePath = (path) => `src/${path.replace(/^\.claude\/skills\//, '.agents/skills/')}`;
@@ -184,7 +183,7 @@ export function recordCommitFingerprints({ root, run = spawnSync, writeManifest 
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   if (process.argv.length !== 2) {
     console.error('usage: factory-commit.mjs');
     process.exitCode = 2;

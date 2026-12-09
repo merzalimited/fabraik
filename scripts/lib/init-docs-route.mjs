@@ -6,8 +6,6 @@
 // quote nothing of the settings file.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { MANIFEST_PATH, parseManifest, readManifest, renderedSeats } from './factory-sync.mjs';
 import { settingsChangeTiers, SETTINGS_PATH } from './runtimes.mjs';
 import { parseSettings, seatsRecord } from './seat-settings.mjs';
@@ -187,7 +185,7 @@ export function runDirectDocsGate(remoteSha, localSha, excludedDocuments = [], {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   try {
     const [remoteSha, localSha, ...excludedDocuments] = process.argv.slice(2);
     const manifestPaths = readManifest(process.cwd()).entries.map(({ path }) => path);

@@ -20,8 +20,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { checkAgentSource, checkCodexAgentSource, checkSeatPolicy } from './check-agents.mjs';
 import { settingsChangeTiers, SETTINGS_PATH } from './runtimes.mjs';
 import { parseSettings, seatSettingValues } from './seat-settings.mjs';
@@ -229,7 +228,7 @@ function settingsRefusalReason({ before, after }) {
   return beyond ? `${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save` : null;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   const [before, after] = process.argv.slice(2);
   // Only a regular non-executable file has text to judge: a symlink or an executable bit changes
   // what the entry is without changing a line. latin1 is one byte per character, so equal text
