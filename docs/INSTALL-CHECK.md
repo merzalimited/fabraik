@@ -27,7 +27,8 @@ is checked as [Check a Home](#check-a-home) says.
 ## Run the check
 
 Check is noninteractive. The target must be a git-worktree root; `--target` defaults to the current directory. Run the
-command from a Fabraik distribution containing its runtime modules; a source checkout is unnecessary.
+command from a Fabraik distribution containing its runtime modules; a source checkout is unnecessary. Check runs Git before it
+reads the target, so where Git cannot be run it logs `check unavailable: Git could not be run (<cause>); install Git, then check again` and exits 4.
 
 Check reads the installed manifest’s canonical repository. Public release downloads are anonymous. Every release
 load also verifies the attestation of the release and of its asset, so `gh` must be installed and signed in. A legacy
@@ -100,6 +101,7 @@ A target that holds both a lock and `.agents/factory-manifest.json` exits 1 with
 | `cache: healthy; <folder> verified, <n> files read-only` | 0 if the lock is also healthy |
 | `cache: "<path>" <cause>; remove the folder after making it writable, then run fabraik init --home <tag>`, one line for each difference | 1 |
 | `cache: "<folder>" is a symlink, not a folder; replace it with a real folder, removing nothing through it, then run fabraik init --home <tag>` | 1 |
+| `cache: <folder> is a link; remove the link itself, removing nothing through it, then run fabraik init --home <tag>` | 1 |
 | `cache: absent at <folder>; run fabraik init --home <tag> to rebuild it` | 1 |
 | `cache: unavailable (<cause>); put the cache location right and check again`, where the platform gives no cache location | 4 |
 

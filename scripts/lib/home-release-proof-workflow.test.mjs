@@ -21,6 +21,14 @@ test('ANTI-REGRESSION: the Home release proof workflow stays read-only, pinned, 
   assert.deepEqual(Object.keys(workflow.on).sort(), ['pull_request', 'workflow_dispatch']);
   assert.equal(workflow.on.workflow_dispatch, null);
   assert.deepEqual(workflow.on.pull_request.types, ['opened', 'synchronize', 'reopened', 'ready_for_review']);
+  assert.deepEqual(workflow.on.pull_request.paths, [
+    'scripts/fabraik.mjs',
+    'scripts/lib/home-*.mjs',
+    'scripts/lib/fabraik-check.mjs',
+    'scripts/lib/fabraik-release.mjs',
+    'scripts/lib/init.mjs',
+    '.github/workflows/home-release-proof.yml',
+  ]);
   assert.deepEqual(workflow.permissions, { contents: 'read', attestations: 'read' });
   assert.equal(workflow['cache-mode'], 'none');
   assert.deepEqual(Object.keys(workflow.jobs), ['proof']);
