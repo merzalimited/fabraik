@@ -21,6 +21,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
 import { gitEnvironment, parseManifest, regionText, verifyManifest } from './factory-sync.mjs';
@@ -916,11 +917,12 @@ test('ANTI-REGRESSION: home update with no tag on a public Home reads the public
   assert.equal(fx.git('rev-parse', 'HEAD^').trim(), c0, 'the update is not one commit on the branch');
   assert.equal(fx.git('diff', '--name-only', 'HEAD^', 'HEAD').trim(), LOCK);
   assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockBytes(newest));
-  const calls = result.transcript.map((call) => JSON.stringify(call));
-  assert.ok(calls.includes(JSON.stringify(publicGet(catalogPage(1)))), 'the public catalog was not read');
-  const proof = publicProof(newest).map((call) => JSON.stringify(call)).join('\n');
-  assert.ok(calls.join('\n').includes(proof), `the chosen release was not proven on the public route: ${calls.join('\n')}`);
-  assert.ok(!calls.includes(JSON.stringify(publicGet(publicTag(higher.tag)))), 'the release with the higher version number was read');
+  const { transcript } = result;
+  assert.ok(transcript.some((call) => isDeepStrictEqual(call, publicGet(catalogPage(1)))), 'the public catalog was not read');
+  const proof = publicProof(newest);
+  const proven = transcript.some((_, start) => proof.every((call, step) => isDeepStrictEqual(transcript[start + step], call)));
+  assert.ok(proven, `the chosen release was not proven on the public route: ${JSON.stringify(transcript, null, 1)}`);
+  assert.ok(!transcript.some((call) => 'fetch' in call && call.fetch.url === publicTag(higher.tag)), 'the release with the higher version number was read');
   for (const call of result.transcript) {
     if ('gh' in call) assert.ok(call.gh.includes(`github.com/${PUBLIC}`), `a gh call left the public repository: ${call.gh}`);
     else assert.ok(call.fetch.url.startsWith(PUBLIC_API), `a fetch left the public repository: ${call.fetch.url}`);

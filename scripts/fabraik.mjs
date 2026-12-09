@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // fabraik.mjs - install from this distribution, check/update an installed named release, install the Herdr queue
-// panel or standalone docs builder from a named release, set up a Fabraik Home locked to a named release, or set up and
-// check this machine's Herdr panel entry and coordinator.
+// panel or standalone docs builder from a named release, set up a Fabraik Home locked to a named release, activate
+// another release in a Home, or set up and check this machine's Herdr panel entry and coordinator.
 //   init [--target <dir>] [--answers <file>] [--yes]
 //   init --home <tag> [--target <dir>]
 //   check [--target <dir>] [--from <tag>]
 //   update <tag> [--target <dir>] [--from <tag>] [--answers <file>]
+//   update [<tag>] [--target <dir>]          in a Home; with no tag, the newest release by publish time
 //   docs <tag> [--target <dir>]
 //   move-cards --answers <file> [--target <dir>]
 //   herdr <tag> [--repository <dir>]...
@@ -19,6 +20,8 @@
 // Init --home: 0 published, committed or rebuilt, 1 refused without writes to the Home, 2 usage, 3 already set up,
 // 4 incomplete. It asks no questions and takes no answers file.
 // Update: 0 updated, 1 refused without writes, 2 usage/answers, 3 verified no-op, 4 incomplete.
+// Update in a Home: 0 activated, 1 refused with the lock unchanged, 2 usage, 3 already at the target, 4 incomplete. It
+// takes no --from or --answers.
 // Check: 0 healthy, 1 actionable findings, 2 usage, 4 any category unavailable.
 // Docs: 0 installed, 1 refused without writes, 2 usage, 3 verified no-op, 4 incomplete.
 // Move-cards: 0 moved, 1 refused without writes, 2 usage/answers, 4 incomplete. Its answers file holds one `board` object.
@@ -37,6 +40,7 @@ import { parseArgs } from 'node:util';
 import { ghExec, isGitHubLogin } from './lib/gh-exec.mjs';
 import { runInit } from './lib/init.mjs';
 import { runHomeInit } from './lib/home-init.mjs';
+import { holdsHomeLock } from './lib/home-update.mjs';
 import { runUpdate, validUpdateTags } from './lib/fabraik-update.mjs';
 import { runCheck } from './lib/fabraik-check.mjs';
 import { runDocs } from './lib/fabraik-docs.mjs';
@@ -50,7 +54,7 @@ import { CANONICAL, quote, requireReleaseRepository, validReleaseTag } from './l
 
 const distribution = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | docs <tag> [--target <dir>] | move-cards --answers <file> [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
+const USAGE = 'usage: node scripts/fabraik.mjs init [--target <dir>] [--answers <file>] [--yes] | init --home <tag> [--target <dir>] | check [--target <dir>] [--from <tag>] | update <tag> [--target <dir>] [--from <tag>] [--answers <file>] | update [<tag>] [--target <dir>] (in a Home) | docs <tag> [--target <dir>] | move-cards --answers <file> [--target <dir>] | herdr <tag> [--repository <dir>]... | herdr-setup [--target <dir>] | herdr-check [--target <dir>] | herdr-login --target <dir> --login <login>';
 
 function report(line) {
   if (line.startsWith('usage:')) console.error(line);
@@ -68,7 +72,8 @@ function readArguments(argv) {
     const values = /** @type {Omit<Arguments, 'command' | 'tag'>} */ (parsed);
     const [command, tag] = positionals;
     const named = tokens.flatMap((token) => token.kind === 'option' && token.name !== 'repository' ? [token.name] : []);
-    if (positionals.length !== (['update', 'docs', 'herdr'].includes(command) ? 2 : 1) || !['init', 'check', 'update', 'docs', 'move-cards', 'herdr', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) || new Set(named).size !== named.length || Object.values(values).flat().some((value) => value === '' || String(value).startsWith('--'))) return undefined;
+    // The tag is optional to update only in a Home, which releaseCommand decides once the target is known.
+    if (!(command === 'update' ? [1, 2] : [['docs', 'herdr'].includes(command) ? 2 : 1]).includes(positionals.length) || !['init', 'check', 'update', 'docs', 'move-cards', 'herdr', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) || new Set(named).size !== named.length || Object.values(values).flat().some((value) => value === '' || String(value).startsWith('--'))) return undefined;
     if (command === 'herdr' ? values.target !== undefined || values.from !== undefined || values.answers !== undefined : values.repository !== undefined) return undefined;
     if (['docs', 'herdr-setup', 'herdr-check', 'herdr-login'].includes(command) && (values.from !== undefined || values.answers !== undefined)) return undefined;
     if (command === 'herdr-login' ? values.target === undefined || !isGitHubLogin(values.login) : values.login !== undefined) return undefined;
@@ -163,9 +168,16 @@ function distributionRepository() {
 /** @param {Arguments} options */
 async function releaseCommand(options) {
   const { command, tag } = options;
+  const target = options.target ?? process.cwd();
+  const home = command === 'update' && holdsHomeLock(target);
+  if (command === 'update' && (home ? options.from !== undefined || options.answers !== undefined : tag === undefined)) {
+    console.error(USAGE);
+    return 2;
+  }
   let canonical;
-  // The commands own their usage responses. Read the distribution only for valid tags.
-  if (command === 'update' ? validUpdateTags(tag, options.from) : validReleaseTag(tag)) {
+  // The commands own their usage responses. Read the distribution only for valid tags, and never for a Home, whose
+  // lock names its canonical repository.
+  if (!home && (command === 'update' ? validUpdateTags(tag, options.from) : validReleaseTag(tag))) {
     try {
       canonical = distributionRepository();
     } catch (error) {
@@ -175,9 +187,8 @@ async function releaseCommand(options) {
   }
   const release = { canonical, tag, exec: ghExec, log: report };
   if (command === 'herdr') return runHerdr({ ...release, repositories: options.repository ?? [], env: process.env });
-  const target = options.target ?? process.cwd();
   if (command === 'docs') return runDocs({ ...release, target });
-  return runUpdate({ ...release, target, source: distribution, tag: /** @type {string} */ (tag), from: options.from, readAnswers: options.answers !== undefined || process.stdin.isTTY ? readUpdateAnswers : undefined });
+  return runUpdate({ ...release, target, source: distribution, from: options.from, readAnswers: options.answers !== undefined || process.stdin.isTTY ? readUpdateAnswers : undefined, env: process.env, platform: process.platform, home: homedir() });
 }
 
 const options = readArguments(process.argv.slice(2));
