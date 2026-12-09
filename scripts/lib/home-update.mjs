@@ -70,14 +70,24 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   const scoped = withoutRepositoryVariables(handed);
   if (scoped === undefined) return refuse('the Git environment could not be read');
   const env = localReadEnv(scoped);
+  /** @param {string[]} args @param {import('node:child_process').SpawnSyncReturns<string | Buffer>} run */
+  const gitFailure = (args, run) => new Error(`git ${args[args[0] === '-c' ? 2 : 0]} failed: ${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.toString().trim().split('\n')[0] || `exit ${run.status}`)}`);
+  // No fsmonitor hook of the checkout runs, as none of its index or ref hooks does.
   /** @param {string} folder */
-  const gitIn = (folder) => /** @param {string[]} args @param {{ input?: string }} [options] */ (args, { input } = {}) => {
-    // No fsmonitor hook of the checkout runs, as none of its index or ref hooks does.
+  const gitIn = (folder) => /** @param {string[]} args @param {{ input?: string | Buffer }} [options] */ (args, { input } = {}) => {
     const run = spawnSync('git', ['-C', folder, '-c', 'core.fsmonitor=false', ...args], { encoding: 'utf8', input, env });
-    if (run.status !== 0) throw new Error(`git ${args[args[0] === '-c' ? 2 : 0]} failed: ${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n')[0] || `exit ${run.status}`)}`);
+    if (run.status !== 0) throw gitFailure(args, run);
+    return run.stdout;
+  };
+  // The same run for output that is bytes, not text, and has no size cap.
+  /** @param {string} folder */
+  const gitBytesIn = (folder) => /** @param {string[]} args */ (args) => {
+    const run = spawnSync('git', ['-C', folder, '-c', 'core.fsmonitor=false', ...args], { env, maxBuffer: Infinity });
+    if (run.status !== 0) throw gitFailure(args, run);
     return run.stdout;
   };
   const git = gitIn(root);
+  const gitBytes = gitBytesIn(root);
 
   // 1. Preconditions: C0's lock, its staged entry and the working lock agree.
   let c0;
@@ -114,15 +124,21 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     return refuse(message(error));
   }
   // The staged entry is one stage-0 entry with C0's mode and blob, and the working lock is a regular file whose bytes are
-  // C0's blob or that blob with CR LF line endings, as Git's own checkout writes it; no Git command judges the working file.
+  // C0's blob or that blob with CR LF line endings, as Git's own checkout writes it. The bytes catch an edit an index flag
+  // hides, and Git's own comparison catches a mode or line-ending edit the bytes cannot judge.
   const agrees = () => {
     if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return false;
     try {
       const working = readRegular(root, LOCK_PATH);
-      return working.equals(committedBytes) || working.equals(Buffer.from(committedBytes.toString('latin1').replaceAll('\n', '\r\n'), 'latin1'));
+      if (!working.equals(committedBytes) && !working.equals(Buffer.from(committedBytes.toString('latin1').replaceAll('\n', '\r\n'), 'latin1'))) return false;
     } catch {
       return false;
     }
+    const diffArgs = [...NO_HOOKS, 'diff', '--quiet', '--no-ext-diff', '--no-textconv', '--', LOCK_PATH];
+    const unchanged = spawnSync('git', ['-C', root, '-c', 'core.fsmonitor=false', ...diffArgs], { env });
+    if (unchanged.status === 0) return true;
+    if (unchanged.status === 1) return false;
+    throw gitFailure(diffArgs, unchanged);
   };
   try {
     if (!agrees()) return disagree(1);
@@ -199,11 +215,14 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
       const [folderName, fileName] = LOCK_PATH.split('/');
       /** @param {string} treeish @param {string} name @param {string} replacement */
       const withEntry = (treeish, name, replacement) => {
-        const entries = git(['ls-tree', '-z', treeish]).split('\0').filter((line) => line !== '');
-        const at = entries.findIndex((line) => line.slice(line.indexOf('\t') + 1) === name);
+        const listing = gitBytes(['ls-tree', '-z', treeish]);
+        const entries = [];
+        let from = 0;
+        for (let end = listing.indexOf(0); end !== -1; from = end + 1, end = listing.indexOf(0, from)) entries.push(listing.subarray(from, end));
+        const at = entries.findIndex((line) => line.subarray(line.indexOf(9) + 1).equals(Buffer.from(name)));
         if (at === -1) throw new Error(`${name} is not in ${treeish}`);
-        entries[at] = replacement;
-        return git(['mktree', '-z'], { input: entries.map((line) => `${line}\0`).join('') }).trim();
+        entries[at] = Buffer.from(replacement);
+        return git(['mktree', '-z'], { input: Buffer.concat(entries.map((line) => Buffer.concat([line, Buffer.alloc(1)]))) }).trim();
       };
       const folderTree = withEntry(`${c0}:${folderName}`, fileName, `${entry.mode} blob ${blob}\t${fileName}`);
       const tree = withEntry(c0, folderName, `040000 tree ${folderTree}\t${folderName}`);
