@@ -106,11 +106,13 @@ gh issue view <issue> --json title,body,comments \
 That file is the frozen requirements snapshot. Include the same approved plan material in both prompts where the
 review needs it. `<pending>` names every check and review still running or already scheduled for this branch, the
 full suite, a convergence check, `security-reviewer` or the external review among them, or reads `none`. Freeze that
-list once too. Write `<out>/settled.md` once as well: a summary of every finding an earlier pass on this job raised
-that is already settled, each with its settlement, which is fixed, dismissed with its reason, or set aside by the
-owner. It holds the one word `none` before any finding is settled, and never a private attempt file. Every dispatch
-carries the frozen refs, requirements, pending list and that settled list, a native own-family primary dispatch
-included, so each reviewer reports only on what is already settled.
+list once too. Then run `node scripts/job-evidence.mjs --pre-review --evidence=<file|none> --pending=<pending>`
+with that frozen list, as the review runner does, and dispatch only on its exit 0. Write `<out>/settled.md` once as
+well: a summary of every finding an earlier pass on this job raised that is already settled, each with its
+settlement, which is fixed, dismissed with its reason, or set aside by the owner. It holds the one word `none` before
+any finding is settled, and never a private attempt file. Every dispatch carries the frozen refs, requirements,
+pending list and that settled list, a native own-family primary dispatch included, so each reviewer reports only on
+what is already settled.
 
 ### Manual fallback
 

@@ -103,7 +103,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "7a4a085aac4e3b71474df2cd5b4f00a2047ca3e21676aac586425f428804f0a3"
+      "sha256": "1fb3ba59880cff131737904cae028ca5f8bd5301de14cff3bfa6f4386d3834c5"
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
@@ -647,7 +647,7 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "81974ca96a548365f4b0440bc5c9559e60d6e4eab7ef153a4ba13f69e686a828"
+      "sha256": "903500c1f6a549781cd95ba4b84353384182abecf16ee31cb2545aa975492134"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
@@ -755,7 +755,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "7a4a085aac4e3b71474df2cd5b4f00a2047ca3e21676aac586425f428804f0a3"
+      "sha256": "1fb3ba59880cff131737904cae028ca5f8bd5301de14cff3bfa6f4386d3834c5"
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",
@@ -1127,7 +1127,7 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "9313a846148290150f3bf3bc822635a1bbf707d7d44fd32352fb2a5ec87b5278"
+      "sha256": "ab36917f62ff44a561807222c7ce020b7dd39b18b6b053c302c21f3d7f0cd38b"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
