@@ -38,6 +38,7 @@ const HOOK_FILES = ['.codex/hooks.json', '.codex/hooks/check-builder-handoff.mjs
 const INTEGRATION_ROOTS = ['scripts', '.agents/upstream', '.codex/hooks.json', '.codex/hooks'];
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
+const SEGMENT_PATTERN = /^[\w.-]+$/;
 const NEUTRAL_DATE = '2000-01-01T00:00:00Z';
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -95,9 +96,16 @@ function requireUniqueIds(items, field) {
   }
 }
 
+// An id names a result folder, so it is one path segment: letters, digits, dot, dash or underscore, never "." or "..".
+function requireSegment(value, field) {
+  requireText(value, field);
+  if (!SEGMENT_PATTERN.test(value) || value === '.' || value === '..') refuse(field, `"${value}" must be one path segment of letters, digits, dot, dash or underscore`);
+  return value;
+}
+
 function parseConfiguration(value, field) {
   const configuration = requireRecord(value, field, ['id', 'commit', 'patch'], ['id', 'commit']);
-  requireText(configuration.id, `${field}.id`);
+  requireSegment(configuration.id, `${field}.id`);
   requireCommit(configuration.commit, `${field}.commit`);
   if ('patch' in configuration) requireRelativePath(configuration.patch, `${field}.patch`);
   return configuration;
@@ -105,7 +113,7 @@ function parseConfiguration(value, field) {
 
 function parseCase(value, field) {
   const entry = requireRecord(value, field, ['id', 'kind', 'split', 'source', 'base', 'head', 'card', 'leakMarkers', 'defects'], ['id', 'kind', 'split', 'source', 'base', 'head', 'card', 'leakMarkers', 'defects']);
-  requireText(entry.id, `${field}.id`);
+  requireSegment(entry.id, `${field}.id`);
   if (!['defect', 'control'].includes(entry.kind)) refuse(`${field}.kind`, `"${entry.kind}" must be "defect" or "control"`);
   if (!['tuning', 'holdout'].includes(entry.split)) refuse(`${field}.split`, `"${entry.split}" must be "tuning" or "holdout"`);
   requireText(entry.source, `${field}.source`);
@@ -213,11 +221,11 @@ function refuseLeak(content, where, leakMarkers, corpus) {
 }
 
 // A case tree with the configuration overlaid and the tool settings removed: the files that go into one sealed commit.
-// A path the case diff touches keeps the case's own bytes, or its absence, and the configuration does not reach it.
+// A path the case diff touches keeps the case's own bytes, or its absence, and the configuration does not reach it. The
+// tool settings are removed after the overlay, so a configuration root that covers one never reintroduces it.
 function overlay(caseTree, configurationTree, configurationPaths, touched) {
-  const dropped = [...configurationPaths, ...REMOVED_PATHS];
-  const kept = caseTree.filter((entry) => touched.includes(entry.path) || !dropped.some((root) => covers(entry.path, root)));
-  return [...kept, ...configurationTree.filter((entry) => !touched.includes(entry.path))];
+  const kept = caseTree.filter((entry) => touched.includes(entry.path) || !configurationPaths.some((root) => covers(entry.path, root)));
+  return [...kept, ...configurationTree.filter((entry) => !touched.includes(entry.path))].filter((entry) => !REMOVED_PATHS.some((root) => covers(entry.path, root)));
 }
 
 function writeTree(folder, entries, blobs) {
@@ -454,11 +462,16 @@ function patchedConfigurationEntries(options, roots) {
   }
 }
 
+// Mirrors the production runner's HANDOFF_COMMAND in scripts/lib/review-pair.mjs, a shared file that exports none.
+const HANDOFF_COMMAND = 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.codex/hooks/check-builder-handoff.mjs"';
+
+const patchDigest = (patch) => (patch ? createHash('sha256').update(readFileSync(patch)).digest('hex') : null);
+
 const isHerdrVariable = (name) => name === 'HC_TERMINAL_ID' || name === 'CODEX_THREAD_ID' || name.startsWith('HERDR_');
 
 // Reserves the result folder by an exclusive create, so a concurrent or repeated run is refused, never overwritten.
 function reserveResultFolder(corpus, configuration, caseId, pass) {
-  if (!/^[\w.-]+$/.test(pass) || pass === '.' || pass === '..') throw new Error(`run refused: pass "${pass}" must be letters, digits, dot, dash or underscore`);
+  if (!SEGMENT_PATTERN.test(pass) || pass === '.' || pass === '..') throw new Error(`run refused: pass "${pass}" must be letters, digits, dot, dash or underscore`);
   const folder = join(corpus, 'results', configuration, caseId, pass);
   mkdirSync(dirname(folder), { recursive: true });
   try {
@@ -540,11 +553,14 @@ function makeCodexHome(home, root) {
 }
 
 // The runner's hook runs from the integration root, and Codex runs a project hook only once its hash is trusted. The
-// root's own handoff hook is the one entry trusted, in the private home only; the root's bytes must be the configuration's.
+// root's own handoff hook is the one entry trusted, in the private home only; the root's bytes must be the configuration's,
+// its command exactly the production one, and its hooks.json entry must block when the hook fails.
 async function trustHandoffHook({ listHooks, home, root, checkout, env, configurationTree }) {
   for (const path of HOOK_FILES) {
     if (!readFileSync(join(root, path)).equals(readFileSync(join(configurationTree, path)))) throw new Error(`run refused: the integration root's ${path} differs from the configuration's`);
   }
+  const entries = (JSON.parse(readFileSync(join(root, '.codex', 'hooks.json'), 'utf8'))?.hooks?.PreToolUse ?? []).flatMap((group) => group?.hooks ?? []).filter((hook) => hook?.command === HANDOFF_COMMAND);
+  if (entries.length === 0 || entries.some((hook) => hook.onFailure !== 'block')) throw new Error(`run refused: the integration root's .codex/hooks.json must hold the handoff hook with "onFailure": "block"`);
   let listed;
   try {
     ({ data: listed } = await listHooks({ file: 'codex', prefix: [] }, [], { cwd: checkout, env }));
@@ -553,7 +569,7 @@ async function trustHandoffHook({ listHooks, home, root, checkout, env, configur
   }
   const source = join(root, '.codex', 'hooks.json');
   const matches = (Array.isArray(listed) ? listed.flatMap((entry) => entry?.hooks ?? []) : []).filter((hook) => hook?.sourcePath === source && hook.eventName === 'preToolUse' && hook.matcher == null
-    && typeof hook.command === 'string' && hook.command.includes('/.codex/hooks/check-builder-handoff.mjs'));
+    && hook.command === HANDOFF_COMMAND);
   if (matches.length !== 1 || !isText(matches[0].key) || !isText(matches[0].currentHash)) {
     throw new Error(`run refused: the Codex hook listing holds ${matches.length} handoff hooks sourced at ${source}, not exactly one with a key and hash to trust`);
   }
@@ -587,7 +603,7 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
     const plan = join(work, 'plan.md');
     cpSync(options.card, card);
     writeFileSync(plan, 'Benchmark plan stub: review the change as the card describes it.\n');
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isHerdrVariable(name)));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !isHerdrVariable(name) && !name.startsWith('GIT_')));
     const codexHome = join(work, 'codex-home');
     makeCodexHome(codexHome, root);
     env.CODEX_HOME = codexHome;
@@ -597,7 +613,7 @@ export async function runCase({ corpus, configuration: configurationId, case: ca
     const { status, stdout } = await spawn(process.execPath, args, { cwd: checkout, env });
     const exited = new Date();
     writeFileSync(join(resultFolder, RUNNER_LOG), stdout);
-    const patchSha256 = options.patch ? createHash('sha256').update(readFileSync(options.patch)).digest('hex') : null;
+    const patchSha256 = patchDigest(options.patch);
     writeFileSync(join(resultFolder, RUN_RECORD), `${JSON.stringify({
       schema: 1, writer: WRITER, configuration: configurationId, commit: configuration.commit, patch: configuration.patch ?? null, patchSha256,
       case: caseId, pass, integrationRoot: root, startedAt: started.toISOString(), exitedAt: exited.toISOString(), elapsedMs: exited.getTime() - started.getTime(), runnerExit: status,
@@ -663,16 +679,16 @@ function readJsonFile(file, label) {
   }
 }
 
-// The findings of a valid seat's review.md, as the production parser reads it; a refusal names its cause.
-function readVerdict(folder, label) {
+// The findings of a valid seat's review.md, as the production parser reads it; a refusal is the cause.
+function readVerdict(folder) {
   let text;
   try {
     text = readFileSync(join(folder, 'review.md'), 'utf8');
   } catch {
-    return unavailable(`${label} review.md is missing or unreadable`);
+    return unavailable('review.md is missing or unreadable');
   }
   const { cause, verdict } = parseReviewVerdict(text);
-  if (verdict === null) return unavailable(`${label} review.md invalid: ${cause}`);
+  if (verdict === null) return unavailable(cause);
   return ok(verdict.findings.map(({ file, line, summary }) => ({ file, line, summary })));
 }
 
@@ -729,20 +745,22 @@ function readTokens(folder, label) {
   return turns > 0 ? ok(total) : unavailable(`${label} events.jsonl holds no turn.completed usage`);
 }
 
-// One seat's readings of a run; `judge` returns the adjudicated verdict for a finding, or null while it has none. A seat
-// whose outcome.json is missing or does not record `valid: true` is invalid, and every reading of it names that cause.
-function readSeat(folder, label, judge) {
+// One seat's readings of a run. A seat whose outcome.json is missing or does not record `valid: true`, or whose review.md the
+// production parser refuses, is invalid, and every reading of it names that cause. Findings are judged later, only for a
+// seat of a resolved case.
+function readSeat(folder, label) {
   const outcome = readJsonFile(join(folder, 'outcome.json'), label);
   /** @type {string | null} */
   let invalid = null;
   if (outcome.cause !== null) invalid = 'outcome.json is missing, unreadable or not JSON';
   else if (outcome.value?.valid !== true) invalid = isText(outcome.value?.cause) ? outcome.value.cause : 'outcome.json does not record valid: true';
+  const findings = invalid === null ? readVerdict(folder) : null;
+  if (findings?.cause) invalid = findings.cause;
   if (invalid !== null) {
     const reading = unavailable(`${label} invalid: ${invalid}`);
-    return { label, outcome, invalid, rulings: reading, times: reading, tokens: reading };
+    return { label, outcome, invalid, findings: reading, times: reading, tokens: reading };
   }
-  const rulings = mapReading(readVerdict(folder, label), (list) => list.map(judge).filter((ruling) => ruling !== null));
-  return { label, outcome, invalid, rulings, times: readTimes(folder, label), tokens: readTokens(folder, label) };
+  return { label, outcome, invalid, findings, times: readTimes(folder, label), tokens: readTokens(folder, label) };
 }
 
 const catchesOf = (run) => bothSeats(run, ({ rulings }) => mapReading(rulings, (list) => new Set(list.filter((ruling) => ruling.verdict !== FALSE_POSITIVE).map((ruling) => ruling.verdict))));
@@ -824,6 +842,17 @@ function runsMetrics({ runs, cases }) {
   };
 }
 
+// A run's record must exist and match its folder and the manifest, so a stale or foreign result never mixes into a score.
+function verifyRunRecord({ resultFolder, entry, pass, configuration, corpus }) {
+  const where = `case ${entry.id} pass ${pass}`;
+  const record = readJsonFile(join(resultFolder, RUN_RECORD), where);
+  if (record.cause !== null) throw new Error(`score refused: ${record.cause}`);
+  const expected = { case: entry.id, pass, configuration: configuration.id, commit: configuration.commit, patchSha256: patchDigest(configuration.patch && join(corpus, configuration.patch)) };
+  for (const [field, value] of Object.entries(expected)) {
+    if (record.value?.[field] !== value) throw new Error(`score refused: ${where} ${RUN_RECORD} holds ${field} ${JSON.stringify(record.value?.[field])}, not ${JSON.stringify(value)}`);
+  }
+}
+
 /**
  * Scores one configuration's collected runs against the blind adjudications. While a finding lacks a verdict it writes
  * the blind sheet to <corpus>/blind-sheet.json and returns `metrics: null`.
@@ -831,6 +860,7 @@ function runsMetrics({ runs, cases }) {
 export function scoreCorpus({ corpus, configuration }) {
   const manifest = readManifest(corpus);
   if (!manifest.configurations.some((candidate) => candidate.id === configuration)) throw new Error(`score refused: no configuration "${configuration}" in the manifest`);
+  const configurationEntry = manifest.configurations.find((candidate) => candidate.id === configuration);
   const adjudications = readAdjudications(corpus);
   /** @type {Map<string, Map<string, { file: string, line: unknown, summary: string }>>} */
   const unadjudicated = new Map();
@@ -856,19 +886,28 @@ export function scoreCorpus({ corpus, configuration }) {
     const flags = [];
     for (const pass of passes) {
       const resultFolder = join(caseFolder, pass);
+      verifyRunRecord({ resultFolder, entry, pass, configuration: configurationEntry, corpus });
       const flag = leakFlag({ resultFolder, entry, corpus });
       if (flag !== null) {
         excluded.push({ caseId: entry.id, pass, flag });
         flags.push(flag.split(': ')[0]);
         continue;
       }
-      const seats = Object.fromEntries(SEATS.map((seat) => [seat, readSeat(join(resultFolder, 'attempt', seat), `case ${entry.id} pass ${pass} ${seat}`, judgeFor(entry))]));
+      const seats = Object.fromEntries(SEATS.map((seat) => [seat, readSeat(join(resultFolder, 'attempt', seat), `case ${entry.id} pass ${pass} ${seat}`)]));
       runs.push({ entry, pass, seats, record: readRunRecord(resultFolder, `case ${entry.id} pass ${pass}`) });
     }
     if (flags.length === passes.length) {
       blockedCases.set(entry.id, passes.length === 0 ? `case ${entry.id} has no runs` : `every run of case ${entry.id} is excluded (${[...new Set(flags)].join(', ')})`);
     }
   }
+
+  // A case with an invalid seat in any run is unresolved: its runs leave every aggregate, its findings are never judged and
+  // never reach the blind sheet, and a scope whose every case is unresolved has nothing to score.
+  const unresolvedIds = new Set(runs.filter((run) => SEATS.some((seat) => run.seats[seat].invalid !== null)).map((run) => run.entry.id));
+  const resolved = runs.filter((run) => !unresolvedIds.has(run.entry.id)).map((run) => {
+    const judge = judgeFor(run.entry);
+    return { ...run, seats: Object.fromEntries(SEATS.map((seat) => [seat, { ...run.seats[seat], rulings: mapReading(run.seats[seat].findings, (list) => list.map(judge).filter((ruling) => ruling !== null)) }])) };
+  });
 
   const sheet = manifest.cases.flatMap((entry) => {
     const findings = [...(unadjudicated.get(entry.id)?.values() ?? [])];
@@ -885,10 +924,6 @@ export function scoreCorpus({ corpus, configuration }) {
   }
   rmSync(sheetFile, { force: true });
 
-  // A case with an invalid seat in any run is unresolved: its runs leave every aggregate, and a scope whose every case is
-  // unresolved has nothing to score.
-  const unresolvedIds = new Set(runs.filter((run) => SEATS.some((seat) => run.seats[seat].invalid !== null)).map((run) => run.entry.id));
-  const resolved = runs.filter((run) => !unresolvedIds.has(run.entry.id));
   const scopeMetrics = (scope, entries) => {
     const ids = new Set(entries.map((entry) => entry.id));
     const blocked = entries.map((entry) => blockedCases.get(entry.id)).find((cause) => cause !== undefined)

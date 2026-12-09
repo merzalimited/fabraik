@@ -1344,7 +1344,7 @@ test('new behaviour: a corrupt outcome.json makes wall time unavailable and a co
   });
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
-    writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\n');
+    writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\nreview delivered in full\n');
     const { holdout, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
     assert.deepEqual(runs.unresolvedCases, ['t2']);
     assert.match(runs.invalidAttempts.causes[0].cause, /the review holds no parseable JSON review object/);
@@ -1355,7 +1355,7 @@ test('new behaviour: a corrupt outcome.json makes wall time unavailable and a co
 test('new behaviour: a seat recorded valid whose review.md the production parser refuses is an invalid seat: its case is unresolved, counted and unscored', () => {
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
-    writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\n');
+    writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\nreview delivered in full\n');
     const { tuning, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
     assert.equal(runs.invalidAttempts.count, 1);
     assert.deepEqual(runs.invalidAttempts.causes.map(({ caseId, pass, seat }) => [caseId, pass, seat]), [['t2', '1', 'supplemental']]);
