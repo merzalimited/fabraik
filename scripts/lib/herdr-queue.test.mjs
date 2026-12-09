@@ -6132,14 +6132,138 @@ test('the Board badges Ready cards by build rank, proposals unranked, and marks 
   const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
   const ready = boardColumnOf(tree, 'ready');
   assert.deepEqual(titlesIn(ready), ['Top work', 'Second work', 'Third work'], 'Ready holds its cards in build order');
-  assert.deepEqual(strings(ready).filter((line) => BADGE.test(line)), ['Next, card 4', 'Card 2', 'Card 6'], 'the first ranked card is next');
-  for (const [card, rank, fill, text] of [[4, '1', 'accent', 'accent_foreground'], [2, '2', 'selected', 'foreground'], [6, '3', 'selected', 'foreground']]) {
+  assert.deepEqual([4, 2, 6].map((card) => strings(boardCardOf(tree, card)).includes('Next')), [true, false, false], 'the first ranked card alone is next');
+  assert.deepEqual(strings(ready).filter((line) => BADGE.test(line)), [], 'no card carries a Card <n> label');
+  for (const [card, rank, fill, text] of [[4, '1', 'ansi526', 'foreground'], [2, '2', 'surface', 'foreground'], [6, '3', 'surface', 'foreground']]) {
     const badge = pathTo(boardCardOf(tree, card), rank).at(-1);
     assert.deepEqual([called(badge, 'bg').at(-1)?.[0], called(badge, 'text_color').at(-1)?.[0]], [fill, text], `card ${card} carries rank ${rank} in ${fill}`);
   }
-  assert.equal(colourOf(boardCardOf(tree, 4), 'Next, card 4'), 'foreground', 'the next label is in the foreground');
+  assert.equal(colourOf(boardCardOf(tree, 4), 'Next'), 'foreground', 'the next label is in the foreground');
   assert.deepEqual(strings(boardColumnOf(tree, 'backlog')).filter((line) => BADGE.test(line) || /^\d+$/.test(line)), ['2'],
     'no card outside Ready carries a rank, the proposal included: the one number in Backlog is its count');
+});
+
+const lastCall = (node, name) => called(node, name).at(-1)?.[0];
+// The chip in `node` reading `label`: its label in the foreground on a tint of `role`, outlined in `role` and led by a dot in it.
+function assertDottedChip(node, label, role, what) {
+  const chip = pathTo(node, label).at(-1);
+  assert.equal(lastCall(chip, 'bg'), `${role}26`, `${what}: the ${label} chip is tinted in the ${role} role`);
+  assert.equal(lastCall(chip, 'border_color'), role, `${what}: the ${label} chip is outlined in the ${role} role`);
+  assert.equal(lastCall(chip, 'text_color'), 'foreground', `${what}: the ${label} chip reads in the foreground`);
+  const dot = chip.kids.find((kid) => typeof kid !== 'string' && kid.kids.length === 0 && lastCall(kid, 'bg') === role);
+  assert.ok(dot, `${what}: the ${label} chip is led by a dot in the ${role} role`);
+}
+
+// new behaviour: a Board card's meta row leads with its monospace reference, after a Ready card's rank badge, and names
+// a blocked, merging or awaiting card's state as a dotted chip in its role.
+test('a Board card leads with its monospace reference, a Ready card after its rank badge, the first in the Ready role and labelled Next, a blocked one ending in a Blocked chip and a card in review or awaiting push with its state as a chip', async () => {
+  const cards = [
+    boardCard(1, 'Later', 'Backlog', 1),
+    boardCard(4, 'Top work', 'Ready', 1),
+    boardCard(2, 'Second work', 'Ready', 2, { blockers: [4] }),
+    boardCard(6, 'Third work', 'Ready', 3),
+    boardCard(7, 'Merging one', 'In review', 1),
+    boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+  ];
+  const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] });
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  const faceOf = (node, text) => pathTo(node, text).flatMap((found) => called(found, 'font_family')).at(-1)?.[0];
+  const assertReference = (card) => {
+    const node = boardCardOf(tree, card);
+    assert.ok(node, `card ${card} is drawn`);
+    const ref = `#${card}`;
+    assert.equal(faceOf(node, ref), 'Fira Code', `card ${card}: ${ref} is monospace`);
+    assert.equal(sizeOf(node, ref), 11, `card ${card}: ${ref} is 11`);
+    assert.equal(colourOf(node, ref), 'muted', `card ${card}: ${ref} is muted`);
+    return node;
+  };
+
+  for (const { card, rank, fill, outline, lead } of [{ card: 4, rank: '1', fill: 'ansi526', outline: 'ansi5', lead: ['1', 'Next', '#4'] },
+    { card: 2, rank: '2', fill: 'surface', outline: 'border', lead: ['2', '#2', 'Blocked'] }, { card: 6, rank: '3', fill: 'surface', outline: 'border', lead: ['3', '#6'] }]) {
+    const node = assertReference(card);
+    assert.deepEqual(strings(node).slice(0, lead.length), lead, `card ${card}: the meta row reads ${lead.join(' ')}`);
+    const badge = pathTo(node, rank).at(-1);
+    const side = lastCall(badge, 'size') ?? (lastCall(badge, 'w') === lastCall(badge, 'h') ? lastCall(badge, 'w') : undefined);
+    assert.equal(side, 20, `card ${card}: the badge is 20 x 20`);
+    assert.equal(lastCall(badge, 'rounded'), 5, `card ${card}: the badge is rounded 5`);
+    assert.equal(faceOf(node, rank), 'Fira Code', `card ${card}: the rank digit is monospace`);
+    assert.equal(sizeOf(node, rank), 11.5, `card ${card}: the rank digit is 11.5`);
+    assert.ok(pathTo(node, rank).some((found) => called(found, 'font_semibold').length > 0), `card ${card}: the rank digit is semibold`);
+    assert.equal(colourOf(node, rank), 'foreground', `card ${card}: the rank digit is in the foreground`);
+    assert.equal(lastCall(badge, 'bg'), fill, `card ${card}: the badge is on ${fill}`);
+    assert.ok(called(badge, 'border_1').length > 0, `card ${card}: the badge is outlined`);
+    assert.equal(lastCall(badge, 'border_color'), outline, `card ${card}: the badge is outlined in ${outline}`);
+    assert.equal(strings(node).includes('Next'), card === 4, `card ${card}: only the first ranked card says Next`);
+  }
+  const next = boardCardOf(tree, 4);
+  assert.equal(sizeOf(next, 'Next'), 11.5, 'Next is 11.5');
+  assert.ok(pathTo(next, 'Next').some((found) => called(found, 'font_semibold').length > 0), 'Next is semibold');
+  assert.equal(colourOf(next, 'Next'), 'foreground', 'Next is in the foreground');
+  const blocked = boardCardOf(tree, 2);
+  assertDottedChip(blocked, 'Blocked', 'blocked', 'card 2');
+  assert.ok(pathTo(blocked, 'Blocked').some((found) => called(found, 'ml_auto').length > 0), 'card 2: the Blocked chip ends the meta row');
+
+  for (const { card, lead } of [{ card: 1, lead: ['#1', 'Later'] }, { card: 7, lead: ['#7', 'Merging'] }, { card: 8, lead: ['#8', 'Awaiting your yes'] }]) {
+    const node = assertReference(card);
+    assert.deepEqual(strings(node).slice(0, 2), lead, `card ${card}: the card leads with ${lead.join(' ')}`);
+  }
+  assertDottedChip(boardCardOf(tree, 7), 'Merging', 'working', 'card 7');
+  assertDottedChip(boardCardOf(tree, 8), 'Awaiting your yes', 'done', 'card 8');
+});
+
+// new behaviour: a Board card marks its state with a 3 wide rule at its left, a proposal is dashed on surface, and a
+// blocked note is a tinted box.
+test('a Board card marks its state with a 3 wide rule at its left, a proposal is a dashed card on surface, and a blocked note is a tinted box', async () => {
+  const cards = [
+    boardCard(1, 'Later', 'Backlog', 1),
+    boardCard(2, 'Proposed: Add a thing', 'Backlog', 2, { waitsOn: 'suggested' }),
+    boardCard(3, 'Proposed: Blocked idea', 'Backlog', 3, { blockers: [1] }),
+    boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] }),
+    boardCard(6, 'Second work', 'Ready', 2),
+    boardCard(5, 'Running', 'In progress', 1),
+    boardCard(7, 'Merging one', 'In review', 1),
+    boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+    boardCard(9, 'Stuck merge', 'In review', 2, { blockers: [6] }),
+  ];
+  const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  const suggested = 'Suggested card: accept or reject it in Needs you';
+  for (const [card, rule, proposal] of [[1, null, false], [2, 'accent26', true], [3, 'accent26', true], [4, 'blocked', false],
+    [6, null, false], [5, null, false], [7, 'working', false], [8, 'done', false], [9, 'blocked', false]]) {
+    const node = boardCardOf(tree, card);
+    assert.ok(node, `card ${card} is drawn`);
+    assert.equal(lastCall(node, 'rounded'), 8, `card ${card}: the card is rounded 8`);
+    assert.ok(called(node, 'border_1').length > 0, `card ${card}: the card is outlined`);
+    assert.equal(lastCall(node, 'border_color'), 'border', `card ${card}: the card is outlined in border`);
+    assert.equal(lastCall(node, 'bg'), proposal ? 'surface' : 'raised', `card ${card}: the card is on ${proposal ? 'surface' : 'raised'}`);
+    assert.equal(called(node, 'border_dashed').length > 0, proposal, `card ${card}: ${proposal ? 'a proposal is dashed' : 'the card is not dashed'}`);
+    const first = node.kids[0];
+    const ruled = typeof first !== 'string' && lastCall(first, 'w') === 3;
+    if (rule === null) {
+      assert.ok(!ruled, `card ${card}: the card carries no left rule`);
+      continue;
+    }
+    assert.ok(ruled, `card ${card}: the first kid is a 3 wide rule`);
+    assert.equal(lastCall(first, 'bg'), rule, `card ${card}: the rule is in ${rule}`);
+    assert.ok(called(node, 'border_l').some(([width]) => width === 0), `card ${card}: the card draws no left outline beside its rule`);
+  }
+  for (const card of [2, 3]) {
+    const node = boardCardOf(tree, card);
+    assert.equal(colourOf(node, suggested), 'accent', `card ${card}: the proposal line is in accent`);
+    assert.equal(sizeOf(node, suggested), 12, `card ${card}: the proposal line is 12`);
+  }
+
+  const next = boardCardOf(tree, 4);
+  const box = [...walk(next)].map(([node]) => node).find((node) => lastCall(node, 'bg') === 'blocked14');
+  assert.ok(box, `card 4: the blocked note is a box tinted blocked14: ${strings(next).join(' | ')}`);
+  assert.equal(lastCall(box, 'px'), 8, 'the blocked note box is px 8');
+  assert.equal(lastCall(box, 'py'), 6, 'the blocked note box is py 6');
+  assert.equal(lastCall(box, 'rounded'), 5, 'the blocked note box is rounded 5');
+  assert.ok(called(box, 'border_1').length > 0, 'the blocked note box is outlined');
+  assert.equal(lastCall(box, 'border_color'), 'blocked26', 'the blocked note box is outlined in blocked26');
+  for (const line of ['Blocked: waits for', 'Skipped until these blockers merge.']) {
+    assert.ok(strings(box).includes(line), `the blocked note box holds ${line}`);
+  }
 });
 
 test('a Board blocker on the board links to its sheet, and one off the board is named without a link', async () => {
@@ -6283,6 +6407,33 @@ test("the Board Needs you column lists this project's waiting items and their re
 
   const empty = await boardScene('/repos/a', { ...panelCache([inRepository('b', 'question', 3)]), boards });
   assert.ok(strings(boardColumnOf(empty.render(), 'needs')).includes('Nothing waiting on you'), 'a project with nothing waiting says so');
+});
+
+// new behaviour: a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role, and its card number in
+// monospace; its name, title and summary stay as they were.
+test("a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind's role and its card number in monospace", async () => {
+  const items = [queueItem('merge', 5), queueItem('failure', 7)];
+  const boards = [boardOf('a', [boardCard(7, 'Broke', 'In progress', 1, { waitsOn: 'failure' }), boardCard(5, 'Ship it', 'Awaiting push', 2, { waitsOn: 'merge' })])];
+  const host = await boardScene('/repos/a', { ...panelCache(items), boards });
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  for (const [card, kind, role, text] of [[5, 'Merge awaiting your yes', 'ansi2', 'Ship it.'], [7, 'Run failed', 'blocked', 'stopped']]) {
+    const entry = nodeWithId(tree, `${BOARD_ID}needs-${keyOf(card)}`);
+    assert.ok(entry, `the entry for card ${card} is drawn`);
+    assert.ok(called(entry, 'h_flex').length > 0 || (called(entry, 'flex').length > 0 && called(entry, 'flex_col').length === 0),
+      `card ${card}: the entry lays out in a row`);
+    const first = entry.kids[0];
+    assert.ok(typeof first !== 'string' && lastCall(first, 'w') === 3, `card ${card}: the entry's first kid is a 3 wide rule`);
+    assert.equal(lastCall(first, 'bg'), role, `card ${card}: the rule is in the ${role} role`);
+    assertDottedChip(entry, kind, role, `card ${card}`);
+    const ref = `#${card}`;
+    assert.equal(pathTo(entry, ref).flatMap((found) => called(found, 'font_family')).at(-1)?.[0], 'Fira Code', `card ${card}: ${ref} is monospace`);
+    assert.equal(sizeOf(entry, ref), 11, `card ${card}: ${ref} is 11`);
+    assert.equal(colourOf(entry, ref), 'muted', `card ${card}: ${ref} is muted`);
+    assert.ok(!strings(entry).includes(`card ${card}`), `card ${card}: ${ref} replaces card ${card}`);
+    assert.equal(labelOf(entry), `${kind}, card ${card}, a${card}`, `card ${card}: the entry keeps its name`);
+    for (const line of [`a${card}`, text]) assert.ok(strings(entry).includes(line), `card ${card}: the entry shows ${line}`);
+  }
 });
 
 test("the Board's Needs you claims no count and nothing waiting while some cards were not read", async () => {

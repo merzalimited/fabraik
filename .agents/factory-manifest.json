@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "4cee59ec395cb2376d0456c571cf4550d4c8db3a2952cd031cd68ba37a2f68e6"
+      "sha256": "c2929bbcaed405404f49c01aa7b0e3be1d60063e11e79d0f3311afdf456408a2"
     },
     {
       "path": "scripts/lib/home-project.mjs",
