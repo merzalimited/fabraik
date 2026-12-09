@@ -340,16 +340,16 @@ test('a wrapped run-log runner is condensed to its summary and receipt line, whi
   }
 });
 
+const RECEIPT_NOTICE = '[test-output-filter] green run condensed to summary; rerun without the hook for full output';
+const receiptOf = (label, scope) => `- 2026-01-01T00:00:00.000Z | ${label} | \`["node","--test","a.test.mjs"]\` | exit 0 | completed=2026-01-01T00:00:01.000Z | elapsedMs=1000 | rerunReason=\`null\` | temp=empty | tests=unread | scope=${scope} | head=${'a'.repeat(40)} tree=clean diff=none`;
+
 test('a logged green run keeps its final valid receipt verbatim while unlogged and red output stay unchanged', () => {
-  const notice = '[test-output-filter] green run condensed to summary; rerun without the hook for full output';
-  const head = 'a'.repeat(40);
-  const receiptOf = (label, scope) => `- 2026-01-01T00:00:00.000Z | ${label} | \`["node","--test","a.test.mjs"]\` | exit 0 | completed=2026-01-01T00:00:01.000Z | elapsedMs=1000 | rerunReason=\`null\` | temp=empty | tests=unread | scope=${scope} | head=${head} tree=clean diff=none`;
   const forged = receiptOf('forged', 'root');
   const genuine = receiptOf('label', 'root');
   const genuineUnknown = receiptOf('label', 'unknown');
   const logged = 'node scripts/run-log.mjs label -- node --test a.test.mjs';
   const outputWith = (receiptLine) => `${forged}\nℹ tests 1\nℹ pass 1\nsome detail line\n${receiptLine}\njob history: not recorded (check): module-unavailable\n`;
-  const summary = `${notice}\nℹ tests 1\nℹ pass 1\n`;
+  const summary = `${RECEIPT_NOTICE}\nℹ tests 1\nℹ pass 1\n`;
 
   assert.equal(filterRunnerOutput(outputWith(genuine), 0, logged), `${summary}${genuine}\n`);
   assert.equal(filterRunnerOutput(outputWith(genuineUnknown), 0, logged), `${summary}${genuineUnknown}\n`);
@@ -360,13 +360,10 @@ test('a logged green run keeps its final valid receipt verbatim while unlogged a
 });
 
 test('a logged green run keeps its genuine receipt when a timestamped unterminated write shares its line', () => {
-  const notice = '[test-output-filter] green run condensed to summary; rerun without the hook for full output';
-  const head = 'a'.repeat(40);
-  const receiptOf = (label, scope) => `- 2026-01-01T00:00:00.000Z | ${label} | \`["node","--test","a.test.mjs"]\` | exit 0 | completed=2026-01-01T00:00:01.000Z | elapsedMs=1000 | rerunReason=\`null\` | temp=empty | tests=unread | scope=${scope} | head=${head} tree=clean diff=none`;
   const genuine = receiptOf('label', 'root');
   const logged = 'node scripts/run-log.mjs label -- node --test a.test.mjs';
   const outputWith = (prefix) => `ℹ tests 1\nℹ pass 1\n${prefix}${genuine}\njob history: not recorded (check): module-unavailable\n`;
-  const expected = `${notice}\nℹ tests 1\nℹ pass 1\n${genuine}\n`;
+  const expected = `${RECEIPT_NOTICE}\nℹ tests 1\nℹ pass 1\n${genuine}\n`;
 
   assert.equal(filterRunnerOutput(outputWith('- 2026-01-01T00:00:00.000Z | stray '), 0, logged), expected);
   assert.equal(filterRunnerOutput(outputWith('- 2026-01-01T00:00:00.000Z | bundle progress\r'), 0, logged), expected);
