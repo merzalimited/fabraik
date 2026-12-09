@@ -2654,7 +2654,8 @@ test('a view runs one refresh per press of its Refresh control, which is off whi
   const panel = await loadPanel(OK, {}, { lifecycle: true });
   panel.setCache(panelCache([queueItem('merge', 5)]));
   await panel.started();
-  assert.ok(!buttonsIn(panel.render()).some((button) => nameOf(button) === 'Refresh'), 'the panel draws no Refresh control');
+  assert.ok(!buttonsIn(panel.render()).some((button) => controlName(button) === 'Refresh' || iconPaths(button).includes('mods/fabraik-queue/refresh.svg')),
+    'the panel draws no Refresh control');
 });
 
 test('a view shows when it read as a clock time, with the date when that was not today', async (t) => {
@@ -2732,18 +2733,18 @@ test("every view's header carries the Decisions, Floor and Board tabs, the curre
 });
 
 // new behaviour
-test("a view's Close is the x icon labelled Close, and Refresh stays a word", async () => {
+test("a view's Close is the x icon labelled Close overlay, with the tooltip Close (Esc)", async () => {
   for (const view of LIFECYCLE_VIEWS) {
     const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
     host.setCache(panelCache([queueItem('merge', 5)]));
     await host.panel.load();
     const tree = host.render();
-    const close = buttonsIn(tree).filter((button) => labelOf(button) === 'Close');
-    assert.equal(close.length, 1, `${view.name}: one control is labelled Close`);
+    const close = buttonsIn(tree).filter((button) => labelOf(button) === 'Close overlay');
+    assert.equal(close.length, 1, `${view.name}: one control is labelled Close overlay`);
     assert.deepEqual([...walk(close[0])].map(([node]) => node).filter((node) => node.kind === 'svg').map((node) => node.path),
       ['mods/workspace-chrome/x.svg'], `${view.name}: Close is the x icon`);
     assert.equal(nameOf(close[0]), '', `${view.name}: Close shows no word`);
-    assert.equal(nameOf(named(tree, 'Refresh')), 'Refresh', `${view.name}: Refresh is still the word`);
+    assert.equal(tooltipOf(close[0]), 'Close (Esc)', `${view.name}: Close carries the tooltip Close (Esc)`);
   }
 });
 
@@ -4352,8 +4353,9 @@ test("the Decisions dock closes from its heading, names its state, and keeps a w
   assert.deepEqual(alertsOf(tree, 'a'), [], 'the line under the heading goes with the dock open');
 });
 
-// Card #112 criterion 1: "a centered waiting · handled progress bar". The Floor's middle part keeps its alignment.
-test("the Decisions progress block is centred in the header, and the Floor's middle part is not", async () => {
+// Card #112 criterion 1: "a centered waiting · handled progress bar". The Floor's middle part is centred too, as the
+// header centres every view's middle slot between a left and a right part of equal basis.
+test("the Decisions progress block is centred in the header, and so is the Floor's middle part", async () => {
   // The header's middle slot is its second child; its first child is the middle part itself.
   const middleOf = (tree, text) => {
     const parents = new Map(walk(tree));
@@ -4373,7 +4375,9 @@ test("the Decisions progress block is centred in the header, and the Floor's mid
 
   const floor = await floorScene(panelCache([inRepository('a', 'merge', 1)]));
   const middle = middleOf(floor.render(), /^Coloured cards need you\.$/);
-  assert.deepEqual([middle.block, middle.slot].map(centred), [false, false], "the Floor's middle part and its slot are not centred");
+  const parts = middle.header.kids.filter((kid) => typeof kid !== 'string');
+  assert.ok(called(middle.slot, 'flex_none').length > 0 && [parts[0], parts.at(-1)].every((part) => called(part, 'flex_1').length > 0),
+    "the Floor's middle slot keeps its size between a left and a right part that grow from the same basis");
 });
 
 // new behaviour: each row opens its own Coordinator controls, which still open a Coordinator, and its line wraps on its own row.
@@ -5687,7 +5691,7 @@ test('the Board heads its project and places each card in its column, a proposal
   const shown = strings(tree);
   assert.ok(shown.includes('a'), `the header shows a: ${shown.join(' | ')}`);
   assert.ok([...walk(tree)].some(([node]) => /^Read at \d\d:\d\d$/.test(flatText(node))), 'the header shows when the queue was read');
-  assert.equal(sizeOf(tree, 'a'), 16, 'the folder name is 16');
+  assert.equal(sizeOf(tree, 'a'), 14, 'the folder name is 14');
 
   assert.deepEqual(boardColumns(tree).map((column) => strings(column).slice(0, 2)),
     [['NEEDS YOU', '0'], ['BACKLOG', '4'], ['READY TO BUILD', '1'], ['IN PROGRESS', '3'], ['MERGED', '0 new']], 'five columns in order, each with its count');
@@ -5916,17 +5920,19 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   }
 });
 
-test('a coordinator line draws its label muted and its state word in the foreground, on the Board header, the Floor row and the Decisions dock row, which draws a Coordinator not waiting on you wholly muted', async () => {
+test('a coordinator line draws its label muted and its state word in the foreground, on the Floor row and the Decisions dock row, which draws a Coordinator not waiting on you wholly muted, and the Board header draws it as one pill', async () => {
   const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
   // A blocked Coordinator, since the Floor row draws a coordinator line only when it waits on the owner.
   const scene = (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'blocked')], machineList: [{ name: null, layout: 'ready' }] });
   const board = scene(await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [])] })).render();
   const floor = scene(await floorScene({ ...panelCache([]), boards: [floorBoard('a')] })).render();
   const decisions = scene(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] })).render();
-  for (const [why, tree] of [['the Board header', board], ['the Floor row', floorRows(floor)[0][0]], ['the Decisions dock row', decisions]]) {
+  for (const [why, tree] of [['the Floor row', floorRows(floor)[0][0]], ['the Decisions dock row', decisions]]) {
     assert.equal(colourOf(tree, 'Coordinator '), 'muted', `${why}: the label is muted`);
     assert.equal(colourOf(tree, 'waiting on you'), 'foreground', `${why}: the state word is in the foreground`);
   }
+  // The Board header's pill reads in its role's text shade, which is the foreground on Herdr's own colours.
+  assert.equal(colourOf(board, 'Coordinator waiting on you'), 'foreground', 'the Board header: the pill reads label and state as one');
   // The Decisions dock row draws a Coordinator that is not waiting on the owner wholly muted.
   const working = Object.assign(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] }),
     { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'working')], machineList: [{ name: null, layout: 'ready' }] }).render();
@@ -7376,7 +7382,7 @@ test("the Board header names its project and draws its Coordinator state as a pi
   assert.equal(called(name, 'font_semibold').length, 1, "the project's name is semibold");
   const bar = [...walk(working)].map(([node]) => node).find((node) => node.kids.includes('|'));
   assert.ok(bar, 'a bar follows the name');
-  assert.equal(lastCall(bar, 'text_color'), 'dim', 'the bar is dim');
+  assert.equal(lastCall(bar, 'text_color'), 'muted', 'the bar is dim, which is muted on Herdr\'s own colours');
 
   const none = await middleOf((found) => Object.assign(found, { spaceList: [], paneList: [], machineList: [{ name: null, layout: 'ready' }] }));
   assert.deepEqual(pillsOf(none), [], 'a line with no state draws no pill');
@@ -8045,7 +8051,7 @@ test('a view in an overlay takes the keyboard, keeps presses from dragging the w
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-7'], 'the next Esc closes the overlay');
   const close = nodeWithId(host.render(), 'fabraik-queue-view-close');
-  assert.equal(controlName(close), 'Close', 'the header draws Close');
+  assert.equal(controlName(close), 'Close overlay', 'the header draws Close');
   await host.click(close);
   assert.deepEqual(host.closedOverlays, ['overlay-7', 'overlay-7'], 'Close closes the overlay');
   assert.deepEqual(host.runs.filter(([name]) => SPACE_COMMANDS.includes(name)), [], 'closing makes, shows or closes no space or tab');

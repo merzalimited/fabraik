@@ -132,19 +132,21 @@ const UNDOABLE = ["park", "keep", "drop"];
 const NO_SCOPE_LINE = "Accept needs its What to build and acceptance criteria: answer it in chat";
 const REPLACED_LINE = "This question changed; your draft was cleared.";
 // The tab of a project's Herdr space its Coordinator runs in, and the state word of the line for each status Herdr gives
-// its pane, after the muted label "Coordinator"; null is an agent that reports none yet.
+// its pane, after the muted label "Coordinator", with the role the Board header's pill draws it in; null is an agent that
+// reports none yet.
 const COORDINATOR_TAB = "Coordinator";
 const COORDINATOR_OPEN = "Coordinator is already open.";
 const COORDINATOR_RUNTIMES = new Map([["claude", "Claude Code"], ["codex", "Codex"], ["antigravity", "Antigravity"]]);
 const coordinatorUnread = (cause) => `Coordinator state unread: ${cause}`;
 const COORDINATOR_LINES = new Map([
-  ["working", { word: "working" }], ["blocked", { word: "waiting on you", blocked: true }],
-  ["done", { word: "done" }], ["idle", { word: "idle" }], [null, { word: "starting" }],
+  ["working", { word: "working", role: "working" }], ["blocked", { word: "waiting on you", role: "blocked", blocked: true }],
+  ["done", { word: "done", role: "done" }], ["idle", { word: "idle", role: "idle" }], [null, { word: "starting", role: "idle" }],
 ]);
 const PANEL_MOD = "fabraik-queue";
 const VIEW_CLOSE_ID = "fabraik-queue-view-close";
 const VIEW_REFRESH_ID = "fabraik-queue-view-refresh";
 const VIEW_TAB_ID = "fabraik-queue-view-tab-";
+const REFRESH = `mods/${PANEL_MOD}/refresh.svg`;
 const FLOOR_ID = "fabraik-queue-floor-";
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
@@ -643,7 +645,7 @@ function coordinatorSpace(board) {
 // A project's Coordinator line and its flags, whether it waits on the owner and whether its state was not read (which only
 // the Floor reads), from the project's board entry (undefined where the read has none): the Coordinator pane's most
 // urgent reported status, so a running coordinator never reads as done.
-/** @typedef {{ text?: string, word?: string, unread?: boolean, blocked?: boolean }} CoordinatorLine A Coordinator line and its flags. */
+/** @typedef {{ text?: string, word?: string, role?: string, unread?: boolean, blocked?: boolean }} CoordinatorLine A Coordinator line and its flags. */
 
 /** @returns {CoordinatorLine} */
 function coordinatorStatus(board) {
@@ -2562,21 +2564,26 @@ export default class Queue extends View {
     ];
   }
 
-  // The middle of the Board's header: the project's folder and its Coordinator's state.
+  // The middle of the Board's header: the project's folder, then a dim bar and its Coordinator's state, a pill in the
+  // state's role, or muted words where the line has no state.
   boardHeader(t, cache) {
     const { board } = cache === null ? {} : this.shownBoard(cache);
     const coordinator = board === undefined ? null : coordinatorStatus(board);
-    return h_flex().min_w(0).items_center().gap(12)
-      .when(typeof this.repository === "string", (el) => el.child(div().min_w(0).truncate().text_size(16).font_semibold()
+    const state = coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinator.role === undefined
+      ? coordinatorLine(t, coordinator).text_size(12)
+      : roleChip(t, t[coordinator.role], `Coordinator ${coordinator.word}`, true).h(24).px(9).rounded(12).text_size(10.5)];
+    return h_flex().min_w(0).items_center().gap(10)
+      .when(typeof this.repository === "string", (el) => el.child(div().min_w(0).truncate().text_size(14).font_semibold()
         .child(folderName(this.repository))))
-      .when(coordinator !== null, (el) => el.child(coordinatorLine(t, coordinator).text_size(12.5)));
+      .children(state);
   }
 
-  // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close.
+  // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close. The middle
+  // keeps its own size between a left and a right part that grow from the same basis, so it sits centred.
   viewHeader(t, cache, readAge, middle) {
-    return h_flex().flex_none().px(20).py(12).gap(20).items_center().border_b(1).border_color(t.border)
-      .child(this.viewTabs(t, cache))
-      .child(h_flex().flex_1().min_w(0).items_center().child(middle))
+    return h_flex().flex_none().h(48).px(12).gap(14).items_center().bg(t.surface).border_b(1).border_color(t.border)
+      .child(h_flex().flex_1().min_w(0).items_center().child(this.viewTabs(t, cache)))
+      .child(h_flex().flex_none().items_center().child(middle))
       .child(this.headerEnd(t, cache, readAge));
   }
 
@@ -2589,10 +2596,11 @@ export default class Queue extends View {
       ?? [...boarded, ...cache.items.map((item) => item.repository)].find((path) => typeof path === "string");
   }
 
-  // The Decisions, Floor and Board tabs: each opens its view in the one overlay, in place of the view showing. The current
-  // one is foreground text on `selected` and, off, takes no press; the Board tab is off while it has no project to open. The
-  // Decisions tab ends with the waiting count once a read is loaded, and draws none while the read has a problem. All are
-  // beneath the sheet, so inert, while one is open.
+  // The Decisions, Floor and Board tabs, a segmented control on `canvas`: each opens its view in the one overlay, in place
+  // of the view showing. The current one is semibold foreground text on `raised` and, off, takes no press; the Board tab is
+  // off while it has no project to open. The Decisions tab ends with the waiting count, a monospace chip in done's shade on
+  // its tint, once a read is loaded, and draws none while the read has a problem. All are beneath the sheet, so inert,
+  // while one is open.
   viewTabs(t, cache) {
     const repository = this.boardTarget(cache);
     const tabs = [
@@ -2600,25 +2608,31 @@ export default class Queue extends View {
       { view: "floor", name: "Floor", count: null },
       { view: "board", name: "Board", count: null, off: repository === undefined },
     ];
-    return h_flex().flex_none().items_center().gap(6).children(tabs.map(({ view, name, count, off = false }) => {
-      const label = count === null ? name : h_flex().items_center().gap(6).child(name).child(monoSpan(String(count)));
-      if (view === this.view) {
-        return ghostButton(t, `${VIEW_TAB_ID}${view}`, label, null, true).text_size(13).bg(t.selected).text_color(t.foreground)
-          .accessibility_label(`${name}, current view`);
-      }
-      return ghostButton(t, `${VIEW_TAB_ID}${view}`, label,
-        this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined), off).text_size(13);
-    }));
+    return h_flex().flex_none().items_center().p(2).gap(2).bg(t.canvas).border_1().border_color(t.border).rounded(7)
+      .children(tabs.map(({ view, name, count, off = false }) => {
+        const label = count === null ? name : h_flex().items_center().gap(6).child(name)
+          .child(div().flex_none().px(5).py(1).rounded(8).font_family(monoFace()).text_size(10.5).font_semibold()
+            .text_color(ink(t, t.done)).bg(tint(t, t.done)).child(String(count)));
+        if (view === this.view) {
+          return ghostButton(t, `${VIEW_TAB_ID}${view}`, label, null, true).h(26).px(11).rounded(5).bg(t.raised)
+            .border_color(t.border).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
+        }
+        return ghostButton(t, `${VIEW_TAB_ID}${view}`, label,
+          this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined), off).h(26).px(11).rounded(5).font_medium();
+      }));
   }
 
-  // A view header's right end: the read's time once a read is loaded, Refresh, which is off while a refresh runs, then, in
-  // an overlay, the Close icon. Both are beneath the sheet, so inert, while one is open.
+  // A view header's right end: the read's time once a read is loaded, the Refresh icon, which is off while a refresh runs,
+  // then, in an overlay, the Close icon. Both are beneath the sheet, so inert, while one is open.
   headerEnd(t, cache, readAge) {
-    return h_flex().flex_none().items_center().gap(8)
+    return h_flex().flex_1().justify_end().items_center().gap(4)
       .when(cache !== null, (el) => el.child(readAge().text_size(12)))
-      .child(ghostButton(t, VIEW_REFRESH_ID, "Refresh", this.sheetOpen ? null : (_event, cx) => this.refresh(cx), this.refreshing))
+      .child(ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none(),
+        this.sheetOpen ? null : (_event, cx) => this.refresh(cx), this.refreshing).w(26).h(26).px(0).rounded(5)
+        .accessibility_label("Refresh"))
       .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
-        this.sheetOpen ? null : () => closeOverlay(this.overlay)).w(24).px(0).accessibility_label("Close")));
+        this.sheetOpen ? null : () => closeOverlay(this.overlay)).w(26).h(26).px(0).rounded(5).accessibility_label("Close overlay")
+        .tooltip("Close (Esc)")));
   }
 
   // The strip under the header while other projects have items waiting on the owner: their count, a chip for each of the
