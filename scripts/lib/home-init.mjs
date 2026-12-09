@@ -26,7 +26,7 @@ const NO_IDENTITY = 'no Git identity for the Home commit; set user.name and user
 const message = (error) => /** @type {Error} */ (error).message;
 
 // The Home's lock, or undefined where it has none; a lock under a linked folder, or one that is not a regular file, throws.
-function readLock(root) {
+export function readLock(root) {
   let bytes;
   try {
     bytes = readRegular(root, LOCK_PATH);

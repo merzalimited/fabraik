@@ -1,10 +1,11 @@
 // Named-release updates prove the installed baseline before replacing shared bytes and merge bounded owner Codex settings.
 // Existing owner TOML is decoded and parsed with the distribution parser before any write. The planned files go live
-// through `activate` (activation.mjs), which puts the target back as it stood unless every check passes.
+// through `activate` (activation.mjs), which puts the target back as it stood unless every check passes. A target that
+// holds a Home lock is updated by runHomeUpdate (home-update.mjs) instead.
 import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, rmSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, parseRows } from './activation.mjs';
@@ -16,6 +17,7 @@ import { blankFencedBlocks } from './doc-lint.mjs';
 import { extractMarkdownLinks, resolveLinkTarget } from './doc-lint-links.mjs';
 import { manualSecurityLinkTargets } from './init-manual.mjs';
 import { parseSettings, seatsRecord } from './seat-settings.mjs';
+import { holdsHomeLock, runHomeUpdate } from './home-update.mjs';
 import { herdrSetupLine, sameDirectory } from './init.mjs';
 import { CODEX_CONFIG_NORMALIZATION_NOTICE, CODEX_CONFIG_PATH, mergeCodexCompaction } from './init-project-files.mjs';
 
@@ -500,8 +502,13 @@ export function validUpdateTags(tag, from) {
   return validReleaseTag(tag) && (from === undefined || validReleaseTag(from));
 }
 
-/** @param {{ target: string, source?: string, canonical?: string, tag: string, from?: string, readAnswers?: (missing: string[]) => unknown, exec: (args: string[]) => string, log: (line: string) => void, deliveryState?: import('./coordinator.mjs').DeliveryState }} options */
-export async function runUpdate({ target, source, canonical = CANONICAL, tag, from, readAnswers, exec, log, deliveryState }) {
+/** @param {{ target: string, source?: string, canonical?: string, tag?: string, from?: string, readAnswers?: (missing: string[]) => unknown, exec: (args: string[]) => string, log: (line: string) => void, deliveryState?: import('./coordinator.mjs').DeliveryState, herdrApp?: import('./board-claim.mjs').HerdrCommand, hc?: import('./board-claim.mjs').HerdrCommand, gh?: (args: string[]) => string, env?: Record<string, string | undefined>, platform?: string, home?: string }} options */
+export async function runUpdate({ target, source, canonical = CANONICAL, tag, from, readAnswers, exec, log, deliveryState, herdrApp, hc, gh, env = process.env, platform = process.platform, home = homedir() }) {
+  // A Home names its release in its lock, so it takes no --from, and its canonical repository is the lock's.
+  if (holdsHomeLock(target)) {
+    if (from !== undefined) { log('usage: --from names the release of an installed workflow, and a Home names its release in its lock'); return 2; }
+    return runHomeUpdate({ root: resolve(target), tag, exec, log, env, platform, home, herdrApp, hc, gh, deliveryState });
+  }
   if (!validUpdateTags(tag, from)) { log('usage: update TAG requires numbered release tags'); return 2; }
   try {
     const root = rootOf(target); const held = capture(root, MANIFEST_PATH);

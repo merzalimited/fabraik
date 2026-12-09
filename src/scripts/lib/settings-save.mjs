@@ -48,7 +48,7 @@ const RESERVATIONS = 'fabraik-settings';
 const GATE_REFUSED = 'refused this push or could not be run';
 const REWRITTEN = 'a URL rewrite sends the save to another repository than origin\'s';
 // Runs a git command that would run a hook of the checkout's with none.
-const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
+export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 
 /** @typedef {{ address: string, proposal: { scope: 'project', key: string, runtime?: string, seat?: string, setting?: string, value?: unknown } }} Change */
 

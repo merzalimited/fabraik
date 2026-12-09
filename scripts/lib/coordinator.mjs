@@ -3130,7 +3130,7 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, store, co
 
 const HOME_PROJECT_LIST = '.agents/home-projects.json';
 // The home side of the coordinator a project's jobs run under: its cleanup, which also holds RESUMED_LABELS.
-const HOME_COORDINATOR_CONTRACT = 'scripts/lib/herdr-cleanup.mjs';
+export const HOME_COORDINATOR_CONTRACT = 'scripts/lib/herdr-cleanup.mjs';
 
 // The `ls-tree` entry of `path` at `commit` as `{ mode, type, object }`, undefined only where Git lists the commit without it.
 function treeEntry(git, commit, path) {
@@ -3143,7 +3143,7 @@ function treeEntry(git, commit, path) {
 
 // The coordinated projects of the home list committed at `commit`, `[]` only where Git lists no `.agents` or no list in
 // it. `.agents` must be a folder and the list a regular file that passes the home list's whole validation.
-function committedCoordinatedProjects(git, commit) {
+export function committedCoordinatedProjects(git, commit) {
   const refuse = (cause) => new Error(`${commit}:${HOME_PROJECT_LIST}: ${cause}`);
   const agents = treeEntry(git, commit, '.agents');
   if (agents === undefined) return [];
@@ -3152,6 +3152,32 @@ function committedCoordinatedProjects(git, commit) {
   if (list === undefined) return [];
   if (!['100644', '100755'].includes(list.mode) || list.type !== 'blob') throw refuse('the list is not a regular file');
   return projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse).filter((entry) => entry.coordinated === true);
+}
+
+// The first job, live or retained, of `projects` in their order, as `{ name, address }`, read from the Herdr `spaces`.
+/** @param {{ hc: HerdrCommand, spaces: Awaited<ReturnType<typeof listSpaces>>, projects: { name: string, path: string }[], platform: NodeJS.Platform }} options */
+export async function firstProjectJob({ hc, spaces, projects, platform }) {
+  for (const { name, path } of projects) {
+    const here = localProjectSpaces(spaces, path, platform);
+    if (here.length > 1) throw new Error(manySpaces(here, path));
+    if (here.length === 0) continue;
+    const [job] = await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${here[0].id}`], true);
+    if (job) return { name, address: job.address };
+  }
+  return undefined;
+}
+
+// The hold the delivery lane `lane` (deliveryLaneRecords) puts on a shared contract change as `{ code: 7, reason }`, or
+// undefined: a readiness or merge-watch record holds any change, a retained receipt only a delivery-lane contract change.
+/** @param {ReturnType<typeof deliveryLaneRecords>} lane @param {boolean} laneChanged */
+export function deliveryLaneHold(lane, laneChanged) {
+  const held = (reason) => ({ code: 7, reason });
+  if (lane.readiness()) return held('a delivery readiness record must drain before a shared contract changes.');
+  if (lane.watcher()) return held('a merge-watch record must drain before a shared contract changes.');
+  if (laneChanged && lane.receipt()) {
+    return held('a retained delivery receipt must settle before the delivery-lane contract changes; this goes to the owner.');
+  }
+  return undefined;
 }
 
 // The drain a root owes before it moves from `localOid` to `fetchedOid`, read through `git` bound to that root, which
@@ -3174,26 +3200,8 @@ function rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, f
   };
   const held = (reason) => ({ code: 7, reason });
   const pinHold = (record) => held(`retained job record ${record} must drain before the workflow pin contract changes.`);
-  // The first job, live or retained, of `projects` in their order, as `{ name, address }`.
-  const projectJob = async (projects) => {
-    spaces ??= await listSpaces(herdrApp);
-    for (const { name, path } of projects) {
-      const here = localProjectSpaces(spaces, path, platform);
-      if (here.length > 1) throw new Error(manySpaces(here, path));
-      if (here.length === 0) continue;
-      const [job] = await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${here[0].id}`], true);
-      if (job) return { name, address: job.address };
-    }
-    return undefined;
-  };
-  const laneHold = () => {
-    if (lane.readiness()) return held('a delivery readiness record must drain before a shared contract changes.');
-    if (lane.watcher()) return held('a merge-watch record must drain before a shared contract changes.');
-    if (localChanges.includes(DELIVERY_LANE_CONTRACT) && lane.receipt()) {
-      return held('a retained delivery receipt must settle before the delivery-lane contract changes; this goes to the owner.');
-    }
-    return undefined;
-  };
+  const projectJob = async (projects) => firstProjectJob({ hc, spaces: (spaces ??= await listSpaces(herdrApp)), projects, platform });
+  const laneHold = () => deliveryLaneHold(lane, localChanges.includes(DELIVERY_LANE_CONTRACT));
   // A pinned job runs its own commit's contracts, so they are compared from that commit; every other record, a coordinated
   // project's job and the delivery lane run the root's, so they hold only a change from local main.
   /** @param {{ pins: Map<string, string>, unpinned?: string, invalid?: string }} records */
@@ -3511,20 +3519,10 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       }
       // A contract change waits out any delivery: under the lane's locks no reservation, watcher or receipt can appear
       // between the drain checks and the write. Nothing is archived, settled or deleted here.
-      const { context: deliveryLane } = drain.lane();
-      deliveryLane.lane(true);
-      const lock = await lockLeadFile(deliveryLane.lockPath, { waitMs: 0 });
-      if (!lock) return report(1, 'Root update unavailable: the delivery lock is held. Finish the current delivery before updating.');
-      try {
-        return await withReceiptWriteLock({ ...deliveryLane, signal: undefined }, async (receiptLock) => {
-          lock.check();
-          receiptLock.check();
-          const laneHold = drain.laneHold();
-          return laneHold ? hold(laneHold.reason) : advance();
-        });
-      } finally {
-        lock.release();
-      }
+      return await withDeliveryLaneLocked(drain.lane().context, () => {
+        const laneHold = drain.laneHold();
+        return laneHold ? hold(laneHold.reason) : advance();
+      });
     });
   } catch (error) {
     return report(1, `Root update unavailable: ${reasonOf(error)}`);
@@ -4411,6 +4409,24 @@ async function withReceiptWriteLock({ lane, receiptLockPath, signal }, work) {
   }
 }
 
+// `work`'s result, run holding the delivery lane `context`'s delivery lock and then its receipt write lock, both checked
+// first; the lane is created if absent. A held delivery lock throws, naming the delivery to finish.
+/** @template T @param {ReturnType<typeof deliveryLaneRecords>['context']} context @param {() => T | Promise<T>} work */
+export async function withDeliveryLaneLocked(context, work) {
+  context.lane(true);
+  const lock = await lockLeadFile(context.lockPath, { waitMs: 0 });
+  if (!lock) throw new Error('the delivery lock is held. Finish the current delivery before updating.');
+  try {
+    return await withReceiptWriteLock({ ...context, signal: undefined }, async (receiptLock) => {
+      lock.check();
+      receiptLock.check();
+      return await work();
+    });
+  } finally {
+    lock.release();
+  }
+}
+
 function checkSettledReceipt(context, prior, checkLocks) {
   checkLocks();
   if (!context.lane(false)) throw deliveryError('the delivery lane is unavailable.');
@@ -4510,7 +4526,7 @@ function deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresen
 // The delivery lane of the repository `git` reads, verified by one provider read of the origin's identity, with
 // presence checks for the records a shared contract change must wait on.
 /** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, state?: DeliveryState }} options */
-function deliveryLaneRecords({ git, gh, state }) {
+export function deliveryLaneRecords({ git, gh, state }) {
   const storage = deliveryStorage(state ?? {});
   const inventory = parseWorktreeList(git(['worktree', 'list', '--porcelain', '-z']), storage.platform);
   if (!inventory) throw deliveryError('the Git worktree inventory could not be verified.');

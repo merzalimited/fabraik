@@ -19,7 +19,7 @@ every result.
 | Entry | What it gives |
 |---|---|
 | [The command](#the-command) | Options, defaults and the fixed order of work |
-| [Set up a Home](#set-up-a-home) | `init --home`: the lock, the cache, the commit, its refusals and rerun |
+| [Set up a Home](#set-up-a-home) | `init --home`: the lock, the cache, the commit, its refusals and rerun; and [`update` in a Home](#update-a-home) |
 | [The questions](#the-questions) | Each question, its answers-file key, whether it is required, accepted values and where the answer is recorded |
 | [The settings summary and confirmation](#the-settings-summary-and-confirmation) | What init shows before it writes, how `--yes` and a terminal confirm, and how to run it from a script |
 | [What it writes](#what-it-writes) | The shared files, the carried files and the files that belong to the project |
@@ -234,6 +234,82 @@ the run exits 4.
 
 [`check`](INSTALL-CHECK.md#check-a-home) verifies a Home's lock and cache against the attested release and reports
 what it finds.
+
+#### Update a Home
+
+```text title="Usage"
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update [{{TAG}}] [--target "{{TARGET}}"]
+```
+
+In a Home, `update` moves the lock to another release. `{{TAG}}` is optional here, and `--from` and `--answers` are usage
+errors. Outside a Home, `update` still needs a tag. The lock's `canonical` repository is the authority for every release
+read.
+
+The command works in this order. A step before step 5 that fails leaves the lock unchanged; once step 5 has moved the
+branch, a failure exits 4 and says what to do.
+
+1. It requires a branch, a Git identity and no installed manifest. The lock committed at `HEAD`, its staged entry and the
+   lock in the checkout must agree.
+2. It verifies the active release: its lock and its cache folder. A damaged selection refuses the update.
+3. It verifies the target release as an install does, builds its cache folder, or reuses one that verifies, and checks
+   the Home's seat overrides against it. A cache folder is never altered or removed, so every earlier release stays
+   resolvable.
+4. It decides the hold, below.
+5. It commits the new lock alone, as a child of the commit it started from, and moves the branch only if the branch is
+   still at that commit. No hook runs, and no product repository gets a commit.
+6. It brings the staged entry and the lock in the checkout to the new lock, then checks them against the commit.
+
+Without a tag, the update takes the newest release by publication time, with the release identifier breaking ties.
+Prereleases that are eligible count, and the version number is not compared. The command prints
+`update: no tag given; newest release by publish time is <tag>`. After a rollback, a tagless update moves the Home
+forward again.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Activated: `update: the Home is locked to <tag> (<digest>), cache <folder> <built or verified>, commit <commit>` |
+| 1 | Refused with the lock unchanged. That includes a competing activation that moved the branch first |
+| 2 | Usage error, such as a tag that is not a numbered release tag |
+| 3 | Already at the target: `update: already at <tag>; nothing written, the lock is unchanged.` |
+| 4 | Incomplete, or the hold could not be decided |
+| 7 | Held: `update: held (<cause>); the lock is unchanged and <tag>'s cache is staged at <folder>; update again once it drains.` |
+
+##### The hold
+
+The hold applies when the active and target releases differ in the bytes of the delivery-lane contract or of the Home
+coordinator contract, a file's presence included. Each contract is judged alone. An update that changes neither is not
+held.
+
+For each coordinated project enrolled in the list committed at `HEAD`, a live or retained job holds the update with exit
+7. On Linux and Windows the update also takes every such project's delivery locks and holds them through the write:
+
+- A readiness or watcher record of a delivery holds the update with exit 7.
+- A receipt holds it only when the delivery-lane contract changes.
+- A delivery lock another run holds exits 4, with a message to finish the current delivery.
+
+A held update has staged the target's cache folder, so the update that follows finds it. Where the locks are
+unavailable, on macOS and with an installed coordinator, the records are read again just before the write and no lock
+excludes a delivery that starts after. Finish or pause deliveries before updating there. No job start waits for an
+update, so pause job starts before an update that changes either contract, as step 1 of
+[Drain the delivery lane](INSTALL-UPDATE.md#drain-the-delivery-lane) says. If a read cannot be made, such as an
+unreadable Herdr reply or a committed project list that does not parse, the update exits 4 with the lock unchanged.
+
+##### Repair and rollback
+
+When the lock committed at `HEAD`, its staged entry and the lock in the checkout disagree, the update refuses before the
+write (exit 1) or reports the state after it (exit 4), and prints:
+
+```text title="Output"
+wait for any running `fabraik update` to finish; review the lock with `git diff --cached` and `git diff`, saving any edit you mean to keep; then run `git restore --staged --worktree -- .agents/fabraik-lock.json`. A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs
+```
+
+Do not run the restore while another update runs, and save a deliberate edit of the lock first, because the restore
+discards it. The command writes the new lock to a `.agents/.fabraik-lock.json.update-*` file and renames it over the
+lock, so a killed run can leave that file behind. A failure of the write, a Windows file in use included, exits 4 with
+its cause and is not retried.
+
+Roll back only with `fabraik update <older tag>`, which verifies and holds the same way. A rollback that changes a
+contract is held while a job or delivery remains. Moving the lock outside the command, with `git revert`, `reset`,
+`merge` or `pull`, bypasses these checks, and is a known limit until each job records the release it started on.
 
 ## The questions
 
@@ -698,7 +774,7 @@ For the settings an install chooses, see [Settings chosen at install](INSTALL-UP
 | 2 | Usage error, answers that are invalid or cannot be read, or questions cut short; nothing written |
 | 4 | Incomplete: a board was created or may exist, activation left a path as it stands, or the install is complete with a problem |
 
-[Set up a Home](#set-up-a-home) lists the exit codes of `init --home`.
+[Set up a Home](#set-up-a-home) lists the exit codes of `init --home`, and [Update a Home](#update-a-home) those of `update` in a Home.
 
 Exit 4 has four causes:
 

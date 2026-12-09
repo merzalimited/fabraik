@@ -21,6 +21,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
 import { gitEnvironment, parseManifest, regionText, verifyManifest } from './factory-sync.mjs';
@@ -451,6 +452,22 @@ test('fabraik init exits 2 and writes nothing for an unknown argument, an answer
 });
 
 
+// existing behaviour
+test('fabraik update without a tag outside a Home exits 2 and writes nothing', (t) => {
+  const fx = scratch(t);
+  const installed = fx.run('init', '--target', fx.target, '--answers', fx.answersFile('answers.json', ANSWERS), '--yes');
+  assert.equal(installed.status, 0, report(installed));
+  assert.equal(existsSync(join(fx.target, '.agents/fabraik-lock.json')), false);
+  const before = treeDigest(fx.target);
+
+  const refused = fx.run('update', '--target', fx.target);
+  assert.equal(refused.status, 2, report(refused));
+  assert.match(refused.stderr, /^usage: .*update <tag> /m);
+  assert.equal(refused.stdout, '');
+  assert.deepEqual(refused.transcript, []);
+  assert.deepEqual(treeDigest(fx.target), before);
+});
+
 test('init reports the direct docs boundary without claiming GitHub readiness', (t) => {
   const fx = scratch(t);
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
@@ -803,10 +820,11 @@ const HOME_FILES = [
 ];
 const HOME_CACHE_ENTRIES = ['.githooks/', '.githooks/home-fixture', 'docs/', 'docs/home-fixture.md', 'scripts/', 'scripts/lib/', 'scripts/lib/home-fixture.mjs'];
 
-function homeRelease(tag = HOME_TAG, id = 41, assetId = 410) {
+/** @param {string} [tag] @param {number} [id] @param {number} [assetId] @param {string} [publishedAt] */
+function homeRelease(tag = HOME_TAG, id = 41, assetId = 410, publishedAt) {
   const entries = HOME_FILES.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
   const files = HOME_FILES.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') }));
-  return { ...releaseFixture({ canonical: PUBLIC, entries }, files, tag, id, assetId), commit: HOME_COMMIT };
+  return { ...releaseFixture({ canonical: PUBLIC, entries }, files, tag, id, assetId, publishedAt), commit: HOME_COMMIT };
 }
 
 // The lock a Home locked to `release` holds, byte for byte; `fields` replace or add values, each written as raw JSON.
@@ -876,6 +894,39 @@ test('fabraik init --home TAG commits only the lock and the two policy files and
   for (const { path } of HOME_FILES) assert.equal(existsSync(join(fx.target, path)), false, `${path} was written into the Home`);
   assert.deepEqual(readdirSync(cacheRoot(fx)), [release.receipt.digest.replace(':', '-')]);
   assertCache(fx, release);
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update with no tag on a public Home reads the public catalog and activates the newest release by publish time', (t) => {
+  // The newest by publish time carries a lower version number than the release published before it.
+  const releases = [homeRelease(), homeRelease('v1.6.0', 43, 430, '2026-02-01T00:00:00Z'), homeRelease('v1.5.0', 42, 420, '2026-03-01T00:00:00Z')];
+  const [locked, higher, newest] = releases;
+  const fx = scratch(t, {
+    legacy: Object.assign({}, ...releases.map((release) => attestReplies(release))),
+    public: { ...Object.assign({}, ...releases.map(publicReplies)), [catalogPage(1)]: { body: JSON.stringify(releases.map((release) => release.metadata)) } },
+  });
+  fx.git('config', 'user.name', 'Home Owner');
+  fx.git('config', 'user.email', 'owner@example.invalid');
+  const init = fx.run('init', '--home', locked.tag, '--target', fx.target);
+  assert.equal(init.status, 0, report(init));
+  const c0 = fx.git('rev-parse', 'HEAD').trim();
+
+  const result = fx.run('update', '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.match(result.stdout, new RegExp(`^update: no tag given; newest release by publish time is ${newest.tag.replaceAll('.', '\\.')}$`, 'm'));
+  assert.equal(fx.git('rev-parse', 'HEAD^').trim(), c0, 'the update is not one commit on the branch');
+  assert.equal(fx.git('diff', '--name-only', 'HEAD^', 'HEAD').trim(), LOCK);
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockBytes(newest));
+  const { transcript } = result;
+  assert.ok(transcript.some((call) => isDeepStrictEqual(call, publicGet(catalogPage(1)))), 'the public catalog was not read');
+  const proof = publicProof(newest);
+  const proven = transcript.some((_, start) => proof.every((call, step) => isDeepStrictEqual(transcript[start + step], call)));
+  assert.ok(proven, `the chosen release was not proven on the public route: ${JSON.stringify(transcript, null, 1)}`);
+  assert.ok(!transcript.some((call) => 'fetch' in call && call.fetch.url === publicTag(higher.tag)), 'the release with the higher version number was read');
+  for (const call of result.transcript) {
+    if ('gh' in call) assert.ok(call.gh.includes(`github.com/${PUBLIC}`), `a gh call left the public repository: ${call.gh}`);
+    else assert.ok(call.fetch.url.startsWith(PUBLIC_API), `a fetch left the public repository: ${call.fetch.url}`);
+  }
 });
 
 test('fabraik init --home TAG reruns: nothing to do exits 3, a missing cache is rebuilt, and files left by an interrupted run are adopted and committed', async (t) => {
