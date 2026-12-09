@@ -1163,10 +1163,14 @@ const rankBadge = (t, rank) => div().flex_none().size(20).rounded(5).flex().item
   .text_size(11).font_semibold().text_color(rank === 1 ? ink(t, t.ansi5) : t.foreground).border_1()
   .border_color(rank === 1 ? t.ansi5 : t.border).bg(rank === 1 ? tint(t, t.ansi5) : t.surface).child(String(rank));
 
+// A sentence as one child per word, each keeping the space after it: Herdr's wrapping row breaks only between children.
+const words = (text) => text.match(/\S+\s*/g);
+
 // The note on an In review card that its switch does not stop a queued merge: a box on `popover` outlined in `border`, in
 // 11 muted with the control that does in semibold.
 const queuedNote = (t) => h_flex().flex_wrap().px(7).py(6).rounded(5).bg(t.popover).border_1().border_color(t.border).text_size(11).text_color(t.muted)
-  .child("If its merge is already queued, Show me first does not stop it: use ").child(div().font_semibold().child("Disable auto-merge")).child(" on its pull request");
+  .children(words("If its merge is already queued, Show me first does not stop it: use "))
+  .child(div().font_semibold().child("Disable ")).child(div().font_semibold().child("auto-merge ")).children(words("on its pull request"));
 
 // Opens `view` over the window in Herdr's one window overlay of this key, so a view opened while another shows takes its
 // place there.
@@ -2950,7 +2954,8 @@ export default class Queue extends View {
         const link = this.sheetOpener(`${BOARD_ID}blocker-${card.card}-${blocker}`, { repository: board.repository, card: blocker }).flex_none()
           .rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
           .font_family(monoFace()).font_semibold().text_color(ink(t, t.blocked)).child(floorRef(blocker));
-        return h_flex().flex_wrap().items_center().child("Blocked: waits for card ").child(link).child(`, ${floorTitle(found.title)} to merge first.`);
+        return h_flex().flex_wrap().items_center().children(words("Blocked: waits for card "))
+          .child(h_flex().flex_none().child(link).child(", ")).children(words(`${floorTitle(found.title)} to merge first.`));
       }))
       .when(next, (el) => el.child(mutedLine(t, "Skipped until these blockers merge.")));
   }
