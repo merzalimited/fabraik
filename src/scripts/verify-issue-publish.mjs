@@ -6,8 +6,6 @@
 // and on Linear, Jira or Azure boards from native cards named by their identifiers.
 // Run: node scripts/verify-issue-publish.mjs <issue#> [child#...]
 
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
 import { fetchBoard } from './lib/board.mjs';
 import { ghExec } from './lib/gh-exec.mjs';
 import { configuredTracker, readCards } from './lib/board-markdown.mjs';
@@ -46,6 +44,6 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = main();
 }

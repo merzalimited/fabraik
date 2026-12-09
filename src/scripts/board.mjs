@@ -78,8 +78,7 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { pathToFileURL } from 'node:url';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { authorizedClaudeReviewFallback, defaultRunner, readFetchedSettings, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { failureReport, ghArgvPrefix, ghExec, ghStart, retryBudget, settledRead } from './lib/gh-exec.mjs';
@@ -354,6 +353,6 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
   return exitCode;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

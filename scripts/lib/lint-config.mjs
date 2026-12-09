@@ -71,7 +71,7 @@ export const realpathBlock = {
       ].map((selector) => ({
         selector,
         message:
-          'Plain realpath keeps a Windows 8.3 short name: use .native or a long-path resolver, or exempt the call with "// eslint-disable-next-line no-restricted-syntax -- plain realpath: <class>, <reason>", where <class> is trust, entry, uncompared, not-windows, herdr-folder or fallback.',
+          'Plain realpath keeps a Windows 8.3 short name: use .native or a long-path resolver, or exempt the call with "// eslint-disable-next-line no-restricted-syntax -- plain realpath: <class>, <reason>", where <class> is trust, uncompared, not-windows, herdr-folder or fallback.',
       })),
     ],
   },

@@ -16,7 +16,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ghExec } from './lib/gh-exec.mjs';
 import { diskFiles, main } from './lib/local-retro.mjs';
@@ -47,7 +47,7 @@ function run(program, args, { cwd = undefined, input = undefined } = {}) {
   return execFileSync(git, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2), {
     run,
     now: Date.now,

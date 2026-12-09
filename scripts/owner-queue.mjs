@@ -38,8 +38,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { azureExec } from './lib/azure-api.mjs';
 import { configuredTracker } from './lib/board-markdown.mjs';
@@ -242,6 +240,6 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

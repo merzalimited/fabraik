@@ -5,7 +5,7 @@
 // SIGINT, with no handler.
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const site = path.dirname(fileURLToPath(import.meta.url));
 const HOSTED_INPUTS = ['FABRAIK_DOCS_PUBLISHED', 'FABRAIK_DOCS_RELEASE', 'FABRAIK_DOCS_FACTS'];
@@ -44,7 +44,7 @@ async function open() {
   child.unref();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (import.meta.main) {
   if (process.argv.length > 2) {
     console.error('usage: npm --prefix docs-site run docs:open (it takes no arguments)');
     process.exitCode = 2;

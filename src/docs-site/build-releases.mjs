@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { releaseAlias } from './build-facts.mjs';
 import { missingReleases, parsePublished, readReleaseFacts, siteRoute } from './releases.mjs';
 import { sharedFilesFrom } from './rule-source.mjs';
@@ -62,7 +62,7 @@ export async function buildReleases({ root, exec, published, deployed, origin, c
   return missing;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (import.meta.main) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   // Git's answers are read; npm's output goes straight to the log.
   const exec = (file, args, { cwd, env }) =>
