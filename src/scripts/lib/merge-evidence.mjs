@@ -579,7 +579,6 @@ const fallbackEvidence = (line, claudeReviewFallback) => {
   return CLAUDE_FALLBACK_MODELS.includes(model) && model === claudeReviewFallback?.model ? { evidence, antigravity: true } : undefined;
 };
 
-// Carry the validated fallback declarations for comparison between the saved and published bodies.
 // The Review section's single review line and its fields, which are null where it has none, several or a malformed one.
 const reviewFields = (lines) => {
   const reviewLines = lines.filter((line) => line.startsWith('Review: '));
@@ -605,7 +604,8 @@ const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 
 // The lowercase hex SHA-256 of the write-up from its one `## Review` line through its end, line endings read as line
 // feeds, so any change to a finding, disposition, count or later text changes it; the template keeps Review last and
-// the Decision card in Evidence. It throws unless that line is the Review heading the readers use.
+// the Decision card in Evidence. It throws unless that line is the Review heading the readers use. It also throws where a
+// line above that line holds `]:`, since a link or footnote defined there would change what Review shows.
 export const reviewFingerprint = (body, source) => {
   const lines = body.split(/\r?\n/);
   const start = lines.indexOf('## Review');
@@ -613,6 +613,9 @@ export const reviewFingerprint = (body, source) => {
     || sectionLines(readable(body), 'Review', source) === undefined
     || sectionLines(readable(lines.with(start, '').join('\n')), 'Review', source) !== undefined) {
     throw new Error(`${source} needs exactly one ## Review line, the heading its Review section is read from`);
+  }
+  if (lines.slice(0, start).some((line) => line.includes(']:'))) {
+    throw new Error(`${source} defines a link or footnote above its ## Review line, which an approval cannot cover`);
   }
   return createHash('sha256').update(lines.slice(start).join('\n')).digest('hex');
 };
@@ -651,6 +654,7 @@ export function deferralCovered(body, source, approval) {
     && approval.fingerprint === reviewFingerprint(body, source);
 }
 
+// Carry the validated fallback declarations for comparison between the saved and published bodies.
 // `deferralLifted` is whether the owner's approval covers the write-up's deferred findings, the one cause it lifts.
 /** @param {boolean} [greptile] @param {ClaudeReviewFallback} [claudeReviewFallback] @param {boolean} [deferralLifted] */
 const reviewSettled = (text, source, greptile, claudeReviewFallback, deferralLifted = false) => {
