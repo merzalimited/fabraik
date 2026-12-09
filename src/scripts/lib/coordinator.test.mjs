@@ -7320,6 +7320,27 @@ test('ANTI-REGRESSION: Herdr readiness ignores malformed records for unrelated r
     await job.run(READY, { ...bound, ghExec: elsewhere, readDeliveryLease: countedLease });
     const boundHere = await job.run(READY, bound);
     assert.deepEqual({ boundElsewhere, leaseReads, boundHere }, { boundElsewhere: 1, leaseReads: 0, boundHere: 0 }, job.output.join('\n'));
+
+    // A bound job whose origin verifies reads only its bound repository's lane, so a lease recorded for another repository id is not ready.
+    rmSync(foreignReady);
+    const foreignHold = foreign.go(HOLD);
+    try {
+      await world.observed(() => foreignHold.done || world.sleeping(foreign));
+      assert.equal(foreignHold.done, false, foreign.output.join('\n'));
+      assert.equal(await foreign.run(READY), 0, foreign.output.join('\n'));
+      const boundToOther = { env: { HC_TERMINAL_ID: foreign.address, PRE_APPROVED_RUN_REPO: DELIVERY_ID } };
+      const verifiesAsBound = (args) => args[0] === 'repo'
+        ? JSON.stringify({ id: DELIVERY_ID, nameWithOwner: 'example/two', defaultBranchRef: { name: 'main' } })
+        : foreign.ghExec(args);
+      const sleeps = world.sleepCount(foreign);
+      const otherLease = foreign.go(READY, { ...boundToOther, ghExec: verifiesAsBound });
+      await world.observed(() => otherLease.done || world.sleepCount(foreign) > sleeps);
+      if (!otherLease.done) world.tick(1_000);
+      assert.equal(await otherLease.result, 75, foreign.output.join('\n'));
+    } finally {
+      foreign.stop();
+      await foreignHold.result;
+    }
   } finally {
     job.stop();
     await hold.result;
