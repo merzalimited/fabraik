@@ -7704,12 +7704,9 @@ const SHOW_MOVES = ['Move card 1 to Ready', 'Move card 4 back to Backlog', 'Move
 const markedAs = (number, showFirst) => SHOW_CARDS.map((card) => (card.card === number ? { ...card, showFirst } : card));
 const switchesIn = (node) => nodesOf(node, 'toggle');
 const checkedOf = (toggle) => called(toggle, 'pressed').at(-1)?.[0];
-// A switch's words, its parts joined: "Show me first: on", "Show me first: off" or "Working".
+// A switch's words, its parts joined: "Show me first" or "Working"; its state is in its name and its pressed state.
 const switchText = (toggle) => strings(toggle).join(' ').replace(/\s+/g, ' ').trim();
-const isSemibold = (node, text) => pathTo(node, text).some((found) => called(found, 'font_semibold').length > 0);
 const drawOrder = (tree, node) => [...walk(tree)].findIndex(([found]) => found === node);
-// A node's content in reading order: its svg nodes and its strings, whatever wraps them.
-const readingOrder = (node) => (typeof node === 'string' || node.kind === 'svg' ? [node] : node.kids.flatMap(readingOrder));
 const showFirstCalls = (host) => ran(host).filter(({ args }) => args[1] === 'show-first');
 
 function switchOf(tree, card) {
@@ -7737,18 +7734,16 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
     const toggle = switchOf(tree, card);
     const word = on ? 'on' : 'off';
     assert.equal(checkedOf(toggle), on, `card ${card}'s switch is ${word}, as its read gives`);
-    assert.equal(switchText(toggle), `Show me first: ${word}`, `card ${card}'s switch says its state in words`);
-    assert.ok(isSemibold(toggle, word), `card ${card}'s state word is semibold`);
-    assert.ok(!isSemibold(toggle, strings(toggle).find((text) => text.trim().startsWith('Show me first'))), `card ${card}'s switch name is not`);
-    assert.equal(labelOf(toggle), `Show me first for card ${card}`, `card ${card}'s switch is named for its card`);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}'s switch shows its words`);
+    assert.equal(labelOf(toggle), `Show me first for card ${card}, ${word}`, `card ${card}'s switch is named for its card and state`);
     assert.ok(!isDisabled(toggle), `card ${card}'s switch is on while nothing runs`);
     const [, row] = [...walk(boardCardOf(tree, card))].find(([node]) => node === toggle);
     assert.equal(row.kids.at(-1), toggle, `card ${card}'s switch is last in its control row`);
     assert.ok(called(row, 'flex_wrap').length > 0 && called(row, 'gap').at(-1)?.[0] === 6, `card ${card}'s control row wraps with a gap of 6`);
   }
   const [, row6] = [...walk(boardCardOf(tree, 6))].find(([node]) => node === switchOf(tree, 6));
-  assert.deepEqual(buttonsIn(row6).map(accessibleName), ['Move card 6 back to Backlog', 'Move card 6 up to place 1'], "card 6's switch shares the row of its moves");
-  assert.deepEqual(switchesIn(tree).map(labelOf).sort(), SWITCH_CARDS.map((card) => `Show me first for card ${card}`),
+  assert.deepEqual(buttonsIn(row6).map(accessibleName), ['Move card 6 up to place 1', 'Move card 6 back to Backlog'], "card 6's switch shares the row of its moves");
+  assert.deepEqual(switchesIn(tree).map(labelOf).sort(), SWITCH_CARDS.map((card) => `Show me first for card ${card}, ${[4, 8].includes(card) ? 'on' : 'off'}`),
     'only the Ready to build and In progress cards whose marker was read carry a switch: none on Backlog, the proposal or card 5');
 
   const unread = boardCardOf(tree, 5);
@@ -7781,7 +7776,7 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
     for (const other of [NOT_GITHUB, OLD_READER, SHOW_FIRST_OLD_READER].filter((text) => text !== line)) {
       assert.ok(!strings(notes).includes(other), `${why}: no "${other}"`);
     }
-    assert.deepEqual(switchesIn(notes).map(labelOf).sort(), switches.map((card) => `Show me first for card ${card}`), `${why}: the switches drawn`);
+    assert.deepEqual(switchesIn(notes).map(labelOf).sort(), switches.map((card) => `Show me first for card ${card}, ${card === 6 || card === 7 ? 'off' : 'on'}`), `${why}: the switches drawn`);
   }
 
   for (const showFirst of ['on', null, { unread: 3 }, { unread: 'x', more: true }]) {
@@ -7798,17 +7793,15 @@ function holderOf(tree, node, what) {
   return found[1];
 }
 
-// new behaviour: a Board card's moves are ghost controls on a popover footer, two of them icons. The expected roles,
-// sizes, icon paths and glyph are written by hand from the plan's Visual direction Card footer and Moves bullets, which
-// transcribe the driven preview's CSS and card criterion 4; the names and tooltips are the existing `cardMoves` ones.
-test("a Board card's move controls are ghost controls on its popover footer, Move to Ready with the chevron-right icon and its words, Back to Backlog the chevron-left icon and Move up the up arrow, each named and tooltipped", async () => {
+// new behaviour: a Board card's moves sit on a popover footer, Move to Ready outlined with its words and an arrow, Move up
+// and Back to Backlog ghost glyphs. The expected roles, sizes and glyphs are written by hand from the plan's Visual
+// direction Card footer and Moves bullets; the names and tooltips are the existing `cardMoves` ones.
+test("a Board card's move controls sit on its popover footer, Move to Ready outlined with its words, Back to Backlog and Move up ghost glyphs, each named and tooltipped", async () => {
   const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
-  const chevronRight = 'mods/workspace-chrome/chevron-right.svg';
-  const chevronLeft = 'mods/workspace-chrome/chevron-left.svg';
   // Card 1 in Backlog, then cards 4 and 6 ranked 1 and 2 in Ready, each Ready card ending its row with its switch.
   for (const { card, moves, toggle } of [{ card: 1, moves: [['Move card 1 to Ready', 'Move to Ready']], toggle: false },
     { card: 4, moves: [['Move card 4 back to Backlog', 'Back to Backlog']], toggle: true },
-    { card: 6, moves: [['Move card 6 back to Backlog', 'Back to Backlog'], ['Move card 6 up to place 1', 'Move up']], toggle: true }]) {
+    { card: 6, moves: [['Move card 6 up to place 1', 'Move up'], ['Move card 6 back to Backlog', 'Back to Backlog']], toggle: true }]) {
     const node = boardCardOf(tree, card);
     assert.ok(node, `card ${card} is drawn`);
     const buttons = moves.map(([name]) => named(node, name));
@@ -7824,25 +7817,17 @@ test("a Board card's move controls are ghost controls on its popover footer, Mov
 
     for (const [index, [name, label]] of moves.entries()) {
       const button = buttons[index];
-      assert.equal(lastCall(button, 'border_color'), 'foreground00', `${name}: a ghost control, its outline clear at rest`);
       assert.equal(labelOf(button), name, `${name}: named for its card and move`);
       assert.equal(tooltipOf(button), label, `${name}: tooltipped ${label}`);
-      const icons = nodesOf(button, 'svg');
+      assert.deepEqual(nodesOf(button, 'svg'), [], `${name}: draws no icon`);
       if (label === 'Move to Ready') {
-        assert.deepEqual(icons.map((icon) => icon.path), [chevronRight], `${name}: holds the chevron-right icon`);
-        assert.equal(lastCall(icons[0], 'size'), 14, `${name}: the icon is 14`);
-        assert.deepEqual(strings(button).map((text) => text.trim()), ['Move to Ready'], `${name}: holds its words`);
-        const content = readingOrder(button);
-        assert.ok(content.indexOf(icons[0]) < content.findIndex((item) => typeof item === 'string' && item.trim() === 'Move to Ready'), `${name}: the icon leads its words`);
-      } else if (label === 'Back to Backlog') {
-        assert.deepEqual(icons.map((icon) => icon.path), [chevronLeft], `${name}: holds the chevron-left icon`);
-        assert.equal(lastCall(icons[0], 'size'), 14, `${name}: the icon is 14`);
-        assert.deepEqual(strings(button), [], `${name}: an icon only`);
-        assert.equal(lastCall(button, 'w'), 24, `${name}: 24 wide`);
+        assert.equal(lastCall(button, 'border_color'), 'border', `${name}: outlined in border`);
+        assert.deepEqual(strings(button).map((text) => text.trim()), ['Move to Ready →'], `${name}: holds its words and arrow`);
       } else {
-        assert.deepEqual(icons, [], `${name}: draws no icon`);
-        assert.deepEqual(strings(button), ['↑'], `${name}: the up arrow`);
-        assert.equal(sizeOf(button, '↑'), 14, `${name}: the arrow is 14`);
+        const glyph = label === 'Back to Backlog' ? '↶' : '↑';
+        assert.equal(lastCall(button, 'border_color'), 'foreground00', `${name}: a ghost control, its outline clear at rest`);
+        assert.deepEqual(strings(button), [glyph], `${name}: the ${glyph} glyph`);
+        assert.equal(sizeOf(button, glyph), 14, `${name}: the glyph is 14`);
         assert.equal(lastCall(button, 'w'), 24, `${name}: 24 wide`);
       }
     }
@@ -7904,20 +7889,18 @@ test('the Show me first switch slides its knob right on an accent track while on
     assert.equal(lastCall(knob, 'left'), on ? 12 : 2, `card ${card}'s knob, ${word}, sits ${on ? 'right' : 'left'}`);
     assert.equal(lastCall(knob, 'bg'), on ? 'accent_foreground' : 'muted', `card ${card}'s knob, ${word}, is ${on ? 'accent_foreground' : 'muted'}`);
     assert.deepEqual(called(knob, 'transition'), [['left', 120]], `card ${card}'s knob slides its left over 120`);
-    assert.equal(switchText(toggle), `Show me first: ${word}`, `card ${card}'s switch keeps its words`);
-    assert.ok(strings(toggle).includes('Show me first: '), `card ${card}'s switch keeps "Show me first: "`);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}'s switch keeps its words`);
   }
 });
 
-// new behaviour: the switch's words read as before the redesign, "Show me first: " flush with its state word.
+// new behaviour: the switch's words sit together in one label beside its track.
 test('a Board Show me first switch keeps its words together beside its track', async () => {
   const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
   const toggle = switchOf(tree, 6);
   assert.equal(toggle.kids.length, 2, 'the switch holds its track and one label');
   const [track, label] = toggle.kids;
-  assert.ok(typeof label !== 'string', 'the label is one element');
+  assert.equal(label, 'Show me first', 'the label is its words in one string');
   assert.equal(lastCall(track, 'w'), 26, 'the switch track is 26 wide');
-  assert.equal(strings(label).join(''), 'Show me first: off', 'the words sit together in one label');
 });
 
 test("a Show me first press runs queue show-first with the card's key and the state pressed, keeps the keyboard on its title, then refreshes", async () => {
@@ -7972,7 +7955,7 @@ test('while Show me first runs or its line shows every Board control is off and 
   const stale = host.render();
   assert.ok(strings(boardCardOf(stale, 6)).includes(TURNED_ON), `the success line shows on card 6: ${strings(stale).join(' | ')}`);
   assert.equal(checkedOf(switchOf(stale, 6)), true, 'the switch draws the written state, on, though the read still gives off');
-  assert.equal(switchText(switchOf(stale, 6)), 'Show me first: on', 'the switch says the written state');
+  assert.equal(labelOf(switchOf(stale, 6)), 'Show me first for card 6, on', 'the switch is named for the written state');
   assertOff(stale, true, 'through a read begun before the write ended');
   await host.task((cx) => host.panel.refresh(cx));
   const landed = host.render();
@@ -8012,14 +7995,14 @@ test('while Show me first runs or its line shows every Board control is off and 
   });
   const moving = pressMove(marked, 'Move card 6 up to place 1');
   const running = marked.render();
-  assert.equal(switchText(switchOf(running, 6)), 'Show me first: on', 'a move of card 6 leaves its switch saying its state, not Working');
+  assert.equal(switchText(switchOf(running, 6)), 'Show me first', 'a move of card 6 leaves its switch showing its words, not Working');
   assert.ok(isDisabled(switchOf(running, 6)), "card 6's switch is off while its move runs");
   releaseMove();
   await moving;
   const moved = marked.render();
   assert.ok(strings(moved).includes('Moved up; the board confirms on its next read'), `the move's line shows: ${strings(moved).join(' | ')}`);
   assert.equal(checkedOf(switchOf(moved, 6)), true, "through the move's success line card 6's switch still draws on");
-  assert.equal(switchText(switchOf(moved, 6)), 'Show me first: on', "through the move's success line card 6's switch still says on");
+  assert.equal(labelOf(switchOf(moved, 6)), 'Show me first for card 6, on', "through the move's success line card 6's switch is still named on");
 });
 
 test('a refused Show me first names its reason on its card', async () => {
@@ -8046,9 +8029,9 @@ test("the side sheet of a Board card in Ready or In progress offers Show me firs
     const tree = host.render();
     const sheet = nodeWithId(tree, SHEET_ID);
     const toggle = sheetSwitchOf(tree);
-    assert.equal(labelOf(toggle), `Show me first for card ${card}`, `card ${card}: the sheet's switch is named for its card`);
+    assert.equal(labelOf(toggle), `Show me first for card ${card}, ${on ? 'on' : 'off'}`, `card ${card}: the sheet's switch is named for its card and state`);
     assert.equal(checkedOf(toggle), on, `card ${card}: the sheet's switch draws the read state`);
-    assert.equal(switchText(toggle), `Show me first: ${on ? 'on' : 'off'}`, `card ${card}: the sheet's switch says its state`);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}: the sheet's switch shows its words`);
     assert.ok(!isDisabled(toggle), `card ${card}: the sheet's switch is on while its sheet is open`);
     const stage = pathTo(sheet, `Column: ${column}`).at(-1);
     const blockers = pathTo(sheet, 'No open blockers').at(-1);

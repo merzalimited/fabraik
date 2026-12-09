@@ -327,7 +327,6 @@ const AGENT_LINES = new Map([["blocked", AGENT_WAITING], ["working", "Building n
 const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud", "claude"], ["Codex", "codex"]]);
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const CHEVRON_RIGHT = "mods/workspace-chrome/chevron-right.svg";
-const CHEVRON_LEFT = "mods/workspace-chrome/chevron-left.svg";
 const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
 const X = "mods/workspace-chrome/x.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
@@ -1072,8 +1071,8 @@ function cardMoves(board, card, rank, ordered) {
   }
   if (card.column !== "Ready") return [];
   return [
-    { move: "backlog", label: "Back to Backlog", name: `Move card ${number} back to Backlog`, done: "Moved back to Backlog" },
     ...(rank > 1 ? [{ move: "up", label: "Move up", name: `Move card ${number} up to place ${rank - 1}`, done: "Moved up" }] : []),
+    { move: "backlog", label: "Back to Backlog", name: `Move card ${number} back to Backlog`, done: "Moved back to Backlog" },
   ];
 }
 
@@ -2757,14 +2756,14 @@ export default class Queue extends View {
   // A card's Show me first control, a kit Toggle (a button that stays down) whose focus and hover styles the kit honours,
   // unlike a Switch's; `id` its own: checked as its read gives the marker, or as the write whose success line shows wrote
   // it, and reading "Working" while its own write runs. A pill with a clear outline at rest: a track whose knob, its own
-  // id, slides right on an `accent` track while on and rests left on a `muted` outline on `input` while off, then the
-  // words, the state word carrying the state either way.
+  // id, slides right on an `accent` track while on and rests left on a `muted` outline on `input` while off, then its
+  // words alone; the state is in its name and its pressed state.
   showFirstSwitch(t, id, board, card, off, fromSheet) {
     const key = `${board.repository}#${card.card}`;
     const written = this.boardMoved?.key === key && typeof this.boardMoved.showFirst === "boolean";
     const on = written ? this.boardMoved?.showFirst : card.showFirst;
     const working = this.boardMove?.key === key && this.boardMove.label === SHOW_FIRST;
-    return Toggle.new(id).pressed(on).disabled(off).accessibility_label(`${SHOW_FIRST} for card ${card.card}`)
+    return Toggle.new(id).pressed(on).disabled(off).accessibility_label(`${SHOW_FIRST} for card ${card.card}, ${on ? "on" : "off"}`)
       .h(24).px(6).gap(6).flex().items_center().rounded(12).border_1().border_color(t.foreground + GHOST_ALPHA)
       .focus((s) => s.border_color(t.foreground)).text_size(11.5).text_color(off ? t.dim : on ? t.foreground : t.muted)
       .child(div().relative().flex_none().w(26).h(16).rounded(8).border_1().border_color(on ? t.accent : t.muted).bg(on ? t.accent : t.input)
@@ -2779,7 +2778,7 @@ export default class Queue extends View {
         showFirst: checked,
       }, cx, fromSheet))
       .when(working, (el) => el.child("Working"))
-      .when(!working, (el) => el.child(h_flex().child(`${SHOW_FIRST}: `).child(div().font_semibold().child(on ? "on" : "off"))));
+      .when(!working, (el) => el.child(SHOW_FIRST));
   }
 
   // What a card that offers Show me first draws for it: its switch, or, where its marker was not read, the line saying so
@@ -2796,16 +2795,16 @@ export default class Queue extends View {
     };
   }
 
-  // A card's `move` control, a ghost button named for its card and move and tooltipped with the move: Move to Ready its
-  // chevron then its words, Back to Backlog its chevron and Move up its arrow, those two 24 wide; "Working" at its natural
-  // width while its own write runs. A press on it starts no drag.
+  // A card's `move` control, a button named for its card and move and tooltipped with the move: Move to Ready outlined
+  // in its words and an arrow, Back to Backlog and Move up ghost glyphs, ↶ and ↑, those two 24 wide; "Working" at its
+  // natural width while its own write runs. A press on it starts no drag.
   moveControl(t, board, card, key, move, off) {
     const working = this.boardMove?.key === key && this.boardMove?.label === move.label;
-    const face = working ? "Working"
-      : move.move === "ready" ? h_flex().items_center().gap(4).child(svg(CHEVRON_RIGHT).size(14).flex_none()).child(div().child(move.label))
-        : move.move === "backlog" ? svg(CHEVRON_LEFT).size(14).flex_none() : div().text_size(14).child("↑");
-    return ghostButton(t, `${BOARD_ID}move-${card.card}-${move.move}`, face, (_event, cx) => this.writeCard(board, card, moveWrite(key, card, move), cx), off)
-      .accessibility_label(move.name).tooltip(move.label).on_mouse_down("left", (_event, cx) => this.controlPress(cx))
+    const face = working ? "Working" : move.move === "ready" ? `${move.label} →` : div().text_size(14).child(move.move === "backlog" ? "↶" : "↑");
+    const id = `${BOARD_ID}move-${card.card}-${move.move}`;
+    const press = (_event, cx) => this.writeCard(board, card, moveWrite(key, card, move), cx);
+    const button = move.move === "ready" && !working ? controlButton(t, id, face, press, off).text_size(12) : ghostButton(t, id, face, press, off);
+    return button.accessibility_label(move.name).tooltip(move.label).on_mouse_down("left", (_event, cx) => this.controlPress(cx))
       .when(!working && move.move !== "ready", (el) => el.w(24).px(0));
   }
 
