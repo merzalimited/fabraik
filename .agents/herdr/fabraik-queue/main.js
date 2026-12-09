@@ -1037,7 +1037,7 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
     .when(drop !== null, (el) => el.on_mouse_move(drop?.move).on_mouse_up("left", drop?.release))
     .child(div().flex_none().h(2).bg(t[role]))
     .child(v_flex().flex_none().px(12).py(8).gap(4).border_b(1).border_color(t.border)
-      .child(h_flex().min_h(24).items_center().gap(8)
+      .child(h_flex().min_h(24).flex_wrap().items_center().gap(8)
         .child(div().text_size(11).font_semibold().text_color(t.muted).accessibility_label(label).child(label.toUpperCase()))
         .when(count !== null, (el) => el.child(countChip(t, t[role], String(count))))
         .when(action !== null, (el) => el.child(div().flex_1()).child(action)))

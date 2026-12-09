@@ -30,7 +30,8 @@ Herdr's terminal font, sets only digits, clock times and card references: the he
 sheet's read time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the
 detail card's reference and a digest line's time, each at 11 except the header's, a dock row's count at 12 and a digest
 line's time at 13. On the Board, monospace also sets a column's count chip, the strip's count chip and a pill's card
-number, a card's and a Needs you entry's reference and a Ready card's rank digit, at 11 except the rank digit at 11.5.
+number, a card's and a Needs you entry's reference and a Ready card's rank digit, at 11 except a strip pill's card
+number at 12 and the rank digit at 11.5.
 
 ### Decisions view
 
@@ -439,29 +440,30 @@ chips do.
 The side sheet takes the Floor's roles. The tolerated literals are the spacing, the sizes and the shapes. Spacing: the
 strip's 16 sides, 8 between its parts and 6 between its lead and its count chip; a pill's 9 sides and 6 between its
 parts; the columns' 12 sides, 12 above and below and 10 between columns; the lines above the columns' 16 sides, 12 above
-and 8 between lines; a column header's 12 sides, 8 above and below, 8 between its row's parts and 4 between the row and
-the column's note, its notice's 12 sides and 8 above, and its list's 8 sides, 8 above and below and 8 between cards; a
-card's body of 10 sides, 8 above and below and 6 between its parts and within its meta row; a card footer's 6 sides, 4
-above and below and 4 between its rows, 6 between its controls, which wrap, and 4 inside its lines; a Needs you entry's
-10 sides, 8 above and below, 6 between its parts and 8 between its chip and its reference; a merged entry's 10 sides and
-8 above and below, with 6 between its title and its bottom line and between the bottom line's parts, which wrap; a
-blocked note's 8 sides and 6 above and below. Shapes: a 40 high strip, a 24 high strip pill of 12 radius with an 8 dot
-and a 16 high count chip of 4 radius and 5 sides; a column of 10 radius, equal in width to the others and at least 214
-wide, with a 2 high rule at its top in its role; an 8 radius card, Needs you entry and merged entry, a 3 wide rule at the
-left of a card and of a Needs you entry, a 20 by 20 badge of 5 radius, a blocked note of 5 radius, a state chip's 6 dot,
-a 24 high Show me first switch of 12 radius holding a 26 by 16 track of 8 radius and a 10 knob, which sits 2 from the
-track's top and 2 from its left while off and 12 while on, a move control of 24 high, the two icon-only ones 24 wide,
-holding a 14 icon, the Merged column's outlined controls at least 24 by 24 of 6 radius, a 4 radius focus outline on a
-title and a link, and a 2 high drop mark inset 8 from each side of a card. Each column takes the full height of the row,
-and its list scrolls inside it. Sizes: 16 for the folder name; 13.5 for a card's title, a Needs you entry's title and a
-merged entry's subject; 12.5 for the Coordinator line and a blocked note; 12 for the read time, the strip's lead and
-pills, a Needs you entry's summary, a proposal's line, a move's or Show me first's success, refusal or not-read line and
-the line under an In review card's switch and a merged entry's time; 11.5 for a column's note and notice, a badge's digit,
-the "Next" label and the switch's words; 11 for a column's title, a count chip, a card's reference and a Needs you
-entry's; 14 for the "↑" of Move up; with weight 600 for the folder name, a column's title, a count chip, a card's title,
-a merged entry's subject, a badge's digit, the "Next" label, the strip's lead and the switch's state word, and a 1.4 line
-height on a blocked note. Motion: the side sheet's slide, as on the Floor, and the switch knob's 120 ms slide. Opacity: 60
-percent on a dragged card while a column would take it, as on a disabled button.
+and 8 between lines; a column header's 12 sides, 8 above and below, 8 between its row's parts, which wrap, and 4 between
+the row and the column's note, its notice's 12 sides and 8 above, and its list's 8 sides, 8 above and below and 8
+between cards; a card's body of 10 sides, 8 above and below and 6 between its parts and within its meta row; a card
+footer's 6 sides, 4 above and below and 4 between its rows, 6 between its controls, which wrap, and 4 inside its lines;
+a Needs you entry's 10 sides, 8 above and below, 6 between its parts and 8 between its chip and its reference; a merged
+entry's 10 sides and 8 above and below, with 6 between its title and its bottom line and between the bottom line's
+parts, which wrap; a blocked note's 8 sides and 6 above and below. Shapes: a 40 high strip, a 24 high strip pill of 12
+radius with an 8 dot and a 16 high count chip of 4 radius and 5 sides; a column of 10 radius, equal in width to the
+others and at least 214 wide, with a 2 high rule at its top in its role; an 8 radius card, Needs you entry and merged
+entry, a 3 wide rule at the left of a card and of a Needs you entry, a 20 by 20 badge of 5 radius, a blocked note of 5
+radius, a state chip's 6 dot, a 24 high Show me first switch of 12 radius holding a 26 by 16 track of 8 radius and a 10
+knob, which sits 2 from the track's top and 2 from its left while off and 12 while on, a move control of 24 high, the
+two icon-only ones 24 wide, holding a 14 icon, the Merged column's outlined controls at least 24 by 24 of 6 radius, a 4
+radius focus outline on a title and a link, and a 2 high drop mark inset 8 from each side of a card. Each column takes
+the full height of the row, and its list scrolls inside it. Sizes: 16 for the folder name; 13.5 for a card's title, a
+Needs you entry's title and a merged entry's subject; 12.5 for the Coordinator line and a blocked note; 12 for the read
+time, the strip's lead and pills, a Needs you entry's summary, a proposal's line, a move's or Show me first's success,
+refusal or not-read line and the line under an In review card's switch and a merged entry's time; 11.5 for a column's
+note and notice, a badge's digit, the "Next" label and the switch's words; 11 for a column's title, a count chip, a
+card's reference and a Needs you entry's; 14 for the "↑" of Move up; with weight 600 for the folder name, a column's
+title, a count chip, a card's title, a merged entry's subject, a badge's digit, the "Next" label, the strip's lead and
+the switch's state word, and a 1.4 line height on a blocked note. Motion: the side sheet's slide, as on the Floor, and
+the switch knob's 120 ms slide. Opacity: 60 percent on a dragged card while a column would take it, as on a disabled
+button.
 
 #### Component patterns
 
@@ -510,7 +512,8 @@ percent on a dragged card while a column would take it, as on a disabled button.
   - The meta row of a ranked card holds the rank badge, then "Next" in `foreground` semibold on the rank 1 card, then
     the card's reference "#<n>" in monospace `muted`, and ends with a "Blocked" chip where the card is blocked. An
     unranked card's row holds the reference, then "Merging" on a card in review or "Awaiting your yes" on a card
-    awaiting push, as a chip in the state's role. A blocked card with no badge shows its blocked note and no chip.
+    awaiting push, as a chip in the state's role. A blocked card with no badge shows its blocked note and no Blocked
+    chip, and keeps the chip of its state where it has one.
   - The rank is the card's place among the Ready cards whose titles do not start "Proposed: ", in board order. A badge
     is a monospace digit in `foreground`: rank 1 on a 15 percent `ansi5` fill outlined `ansi5`, every other rank on
     `surface` outlined `border`.
@@ -540,9 +543,9 @@ percent on a dragged card while a column would take it, as on a disabled button.
   when it turns `foreground`. Under it the bottom line holds the New chip while the merge is unseen, "merged at
   <hh:mm>" and, while unseen, an outlined "Mark as seen" control at the line's end, named "Mark <subject> as seen".
   Mark as seen marks the merge seen without opening its sheet and moves focus to its title button.
-- The Merged column's header ends with an outlined "Mark all seen" control while any of its merges is unseen. It marks
-  every merge the column lists seen at once, hidden ones included, without opening a sheet, and moves focus to the
-  newest merge's title button.
+- The Merged column's header ends with an outlined "Mark all seen" control while any of its merges is unseen, on a
+  second line where the column is too narrow for one. It marks every merge the column lists seen at once, hidden ones
+  included, without opening a sheet, and moves focus to the newest merge's title button.
 - With more than three merges the Merged column shows the newest three and every merge whose report says its record does
   not add up, in the column's order, then an outlined "Show all <n> merges" control naming the whole count. Pressed, the
   column shows every merge and the control reads "Show fewer"; the control keeps the keyboard. The Board reads its
