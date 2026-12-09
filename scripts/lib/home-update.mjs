@@ -121,14 +121,12 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   } catch (error) {
     return refuse(message(error));
   }
-  // The staged entry is one stage-0 entry with C0's mode and blob. The lock has no filter attribute, so Git applies only
-  // its built-in line-ending and encoding conversion, and the working lock, a regular file, hashes through that conversion
-  // to C0's blob. Where core.fileMode is true its owner-execute bit is set exactly when the staged mode is 100755. Git's
-  // own diff is not run: it would refresh the index and consult what the checkout configures.
+  // The staged entry is one stage-0 entry with C0's mode and blob. The working lock, a regular file, agrees when its bytes
+  // equal C0's blob or that blob with CR LF line endings, and where core.fileMode is true its owner-execute bit is set
+  // exactly when the staged mode is 100755. No Git comparison, attribute or conversion is consulted, so nothing the
+  // checkout configures runs and the index is not refreshed; a rewrite that changes only line endings may be overwritten.
   const agrees = () => {
     if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return false;
-    const filter = git(['check-attr', '-z', 'filter', '--', LOCK_PATH]).split('\0')[2];
-    if (filter !== 'unspecified' && filter !== 'unset') return false;
     let working;
     let mode;
     try {
@@ -137,7 +135,8 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     } catch {
       return false;
     }
-    if (git(['hash-object', '--stdin', `--path=${LOCK_PATH}`], { input: working }).trim() !== entry.oid) return false;
+    const blob = gitBytes(['cat-file', 'blob', entry.oid]);
+    if (!working.equals(blob) && !working.equals(Buffer.from(blob.toString('latin1').replace(/\n/g, '\r\n'), 'latin1'))) return false;
     if (git(['config', '--type=bool', '--default', 'true', '--get', 'core.fileMode']).trim() !== 'true') return true;
     return ((mode & 0o100) !== 0) === (entry.mode === '100755');
   };
