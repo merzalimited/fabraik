@@ -458,6 +458,9 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   ])) {
     assert.throws(() => reviewFingerprint(edit(DEFERRED, '## Review\n', `${lines}\n\n## Review\n`), 'the saved write-up'), DEFINES, label);
   }
+  // new behaviour: the verdict stops as unreadable on such a body, though an approval matches its Review section.
+  assert.throws(() => held(edit(DEFERRED, '## Review\n', `${CARD_LINK}\n\n## Review\n`), approved), DEFINES,
+    'a definition above Review stops the verdict, though the approval at HEAD matches its Review section');
   const belowReview = (address) => `${DEFERRED}\n[card]: ${address}\n`;
   assert.notEqual(reviewFingerprint(belowReview('https://github.com/o/r/issues/214'), 'the saved write-up'),
     reviewFingerprint(belowReview('https://github.com/o/r/issues/215'), 'the saved write-up'), 'a definition below Review is covered');
