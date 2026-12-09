@@ -1809,7 +1809,7 @@
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
-      "sha256": "0eb74134a961b72b2e9fe1aa5e6a7a9c758f1cf86e45a2b9f617b02e234256bc"
+      "sha256": "83df5c30140f261e4537d08fe6c29a61d0619a9a26f3bde45850c92188f0a732"
     },
     {
       "path": "scripts/lib/test-output-filter.test.mjs",
@@ -1883,7 +1883,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "c3d7a2e2566f3f18e325e24c2d65d9097d223166e62044bd3c1b00771db27634"
+      "sha256": "a301268d33bd5b33bf7bc4bbeaf7cc802926b3453b16ce64ab1cb0998b7a11b3"
     },
     {
       "path": "scripts/settings.mjs",

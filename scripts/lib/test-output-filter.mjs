@@ -79,7 +79,7 @@ export function filterRunnerOutput(outputText, exitStatus, runner = '') {
   if (RUN_LOGS.some((pattern) => pattern.test(runner))) {
     // Known limit: a process outliving run-log, a non-logger alias spelled like `run-log`, or an npm
     // post-script can print a receipt-shaped line after or instead of the genuine one; the worklog stays the authority.
-    // A genuine receipt holds no second receipt start (run-log escapes `|` in its fields), so the
+    // A genuine receipt holds no second receipt start (run-log refuses one in its label and escapes `|` in its other fields), so the
     // rightmost valid start on a line is the genuine one; an earlier unterminated write may share the line.
     const receipt = lines.toReversed()
       .flatMap((line) => [...line.matchAll(RECEIPT_STARTS)].reverse().map((match) => line.slice(match.index)))
