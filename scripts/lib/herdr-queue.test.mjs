@@ -5624,7 +5624,7 @@ test('the Board heads its project and places each card in its column, a proposal
   assert.equal(sizeOf(tree, 'a'), 16, 'the folder name is 16');
 
   assert.deepEqual(boardColumns(tree).map((column) => strings(column).slice(0, 2)),
-    [['Needs you', '0'], ['Backlog', '4'], ['Ready to build', '1'], ['In progress', '3'], ['Merged', '0 new']], 'five columns in order, each with its count');
+    [['NEEDS YOU', '0'], ['BACKLOG', '4'], ['READY TO BUILD', '1'], ['IN PROGRESS', '3'], ['MERGED', '0 new']], 'five columns in order, each with its count');
   assert.deepEqual(titlesIn(boardColumnOf(tree, 'backlog')), ['Later', 'Add a thing', 'Unsorted', 'Ready idea'],
     'Backlog holds Backlog, no column and every proposal, in board order');
   assert.deepEqual(titlesIn(boardColumnOf(tree, 'ready')), ['Build it'], 'Ready holds the Ready card that is no proposal');
@@ -5638,6 +5638,42 @@ test('the Board heads its project and places each card in its column, a proposal
   assert.equal(colourOf(tree, unknown), 'foreground', 'the problem line is in the foreground');
   assert.ok(!boardColumns(tree).some((column) => strings(column).includes(unknown)), 'the problem line is in no column');
   assert.ok(!titlesIn(tree).includes('Odd') && !titlesIn(tree).includes('Elsewhere'), "neither that card nor another project's is drawn");
+});
+
+// new behaviour: the Board's columns are wells, each under a 2 high rule in its role, with an uppercase muted title and a tinted monospace count.
+test("the Board's columns are five equal-width wells on canvas, each under a 2 high rule in its role, with an uppercase muted title named in sentence case and a tinted monospace count", async () => {
+  const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [boardCard(1, 'Later', 'Backlog', 1)])] });
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  const expected = [
+    ['needs', 'blocked', 'Needs you', '0'], ['backlog', 'idle', 'Backlog', '1'], ['ready', 'ansi5', 'Ready to build', '0'],
+    ['progress', 'working', 'In progress', '0'], ['merged', 'done', 'Merged', '0 new'],
+  ];
+  assert.equal(boardColumns(tree).length, 5, 'five columns');
+  for (const [id, role, label, count] of expected) {
+    const column = boardColumnOf(tree, id);
+    const last = (node, name) => called(node, name).at(-1)?.[0];
+    assert.equal(called(column, 'flex_1').length, 1, `${label}: the well shares the width equally`);
+    assert.equal(last(column, 'min_w'), 214, `${label}: the well is at least 214 wide`);
+    assert.equal(last(column, 'bg'), 'canvas', `${label}: the well is on canvas`);
+    assert.equal(called(column, 'w').length, 0, `${label}: the well has no fixed width`);
+    const rule = column.kids[0];
+    assert.equal(last(rule, 'h'), 2, `${label}: the first kid is a 2 high rule`);
+    assert.equal(last(rule, 'bg'), role, `${label}: the rule is in the ${role} role`);
+
+    const title = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === label.toUpperCase());
+    assert.ok(title, `${label}: the title is drawn in capitals: ${strings(column).join(' | ')}`);
+    assert.equal(last(title, 'text_size'), 11, `${label}: the title is 11`);
+    assert.equal(called(title, 'font_semibold').length, 1, `${label}: the title is semibold`);
+    assert.equal(last(title, 'text_color'), 'muted', `${label}: the title is muted`);
+    assert.equal(last(title, 'accessibility_label'), label, `${label}: the title is named in sentence case`);
+
+    const chip = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === count);
+    assert.ok(chip, `${label}: the count ${count} is drawn alone`);
+    assert.equal(last(chip, 'bg'), `${role}26`, `${label}: the count is tinted in the role`);
+    assert.equal(last(chip, 'text_color'), 'foreground', `${label}: the count is in the foreground`);
+    assert.deepEqual(called(chip, 'font_family').at(-1), ['Fira Code'], `${label}: the count is monospace`);
+  }
 });
 
 // Every Coordinator line card 858's plan writes, so a test can see that a view draws exactly one of them.
@@ -6193,7 +6229,7 @@ test("the Board Needs you column lists this project's waiting items and their re
   const needs = () => boardColumnOf(host.render(), 'needs');
   const entries = (column) => buttonsIn(column).filter((button) => button.elementId?.startsWith(`${BOARD_ID}needs-`));
   assert.deepEqual(entries(needs()).map(labelOf), ['Merge awaiting your yes, card 5, a5', 'Run failed, card 7, a7'], "this project's items, in queue order");
-  assert.deepEqual(strings(needs()).slice(0, 2), ['Needs you', '2'], 'the column counts them');
+  assert.deepEqual(strings(needs()).slice(0, 2), ['NEEDS YOU', '2'], 'the column counts them');
   for (const line of ['Ship it.', 'stopped']) assert.ok(strings(needs()).includes(line), `an item shows its summary ${line}`);
 
   await host.click(entries(needs())[1]);
@@ -6202,7 +6238,7 @@ test("the Board Needs you column lists this project's waiting items and their re
   await host.press('escape');
   assert.deepEqual(entries(needs()).map(labelOf), ['Merge awaiting your yes, card 5, a5'], 'a handled item is no longer an entry');
   for (const line of ['a card 7, a7', 'Dismissed']) assert.ok(strings(needs()).includes(line), `its receipt shows ${line}`);
-  assert.deepEqual(strings(needs()).slice(0, 2), ['Needs you', '1'], 'the count leaves the handled item out');
+  assert.deepEqual(strings(needs()).slice(0, 2), ['NEEDS YOU', '1'], 'the count leaves the handled item out');
 
   const empty = await boardScene('/repos/a', { ...panelCache([inRepository('b', 'question', 3)]), boards });
   assert.ok(strings(boardColumnOf(empty.render(), 'needs')).includes('Nothing waiting on you'), 'a project with nothing waiting says so');
