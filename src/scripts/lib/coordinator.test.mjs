@@ -11329,6 +11329,141 @@ function enrolledBoardPage(nodes) {
   return { data: { user: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
 }
 
+function enrollmentFixture(t, blocked = false) {
+  const folder = 'candidate.name';
+  const repository = `${ENROLLED_OWNER}/${folder}`;
+  const board = { tracker: 'github', owner: ENROLLED_OWNER, project: 8 };
+  const otherFolder = 'CANDIDATE-NAME';
+  const { root, calls, run, fake, git } = wireFixture(t, {
+    projects: blocked ? [folder, otherFolder] : [folder], useRealGit: true, privateCommands: true,
+    listing: (_name, home) => ({ spaces: blocked ? [] : [withCoordinator(
+      space('spcandidate', 'Candidate', [['tbjob5', 'job 5']], null, join(dirname(home), folder)), ['t10'])] }),
+  });
+  const clone = join(dirname(root), folder);
+  const listPath = join(root, '.agents', 'home-projects.json');
+  const projects = [{ name: 'candidate', path: clone, repository, board, coordinated: false }];
+  if (blocked) {
+    projects.push({ name: 'other', path: join(dirname(root), otherFolder), repository: `${ENROLLED_OWNER}/${otherFolder}`,
+      board: { ...board, project: 9 }, coordinated: true });
+    git(clone, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/other-repository.git`);
+  }
+  mkdirSync(dirname(listPath), { recursive: true });
+  const list = JSON.stringify({ projects });
+  writeFileSync(listPath, list);
+
+  const { id, closed, fields } = enrolledBoardPage([]).data.user.projectV2;
+  if (blocked) {
+    const replaced = fields.nodes.find(({ name }) => name === 'Status')?.options?.find(({ name }) => name === 'Ready');
+    assert.ok(replaced, 'the board fixture has a Ready status to replace');
+    replaced.name = 'Ready for enrollment';
+  }
+  const boardReply = { data: { user: { login: board.owner, projectV2: { id, number: board.project, closed, fields } } } };
+  const settings = settingsText({ herdr: !blocked });
+  fake('gh', `
+const argValue = (...flags) => args.find((arg, index) => flags.includes(args[index - 1]))
+  ?? args.find((arg) => flags.some((flag) => arg.startsWith(flag + '=')))?.split(/=(.*)/s)[1];
+const method = argValue('-X', '--method');
+const query = args.find((arg) => arg.startsWith('query='))?.slice(6) ?? '';
+const endpoint = args.find((arg) => /^(?:\\/?repos\\/|https:\\/\\/api\\.github\\.com\\/repos\\/)/.test(arg));
+const url = endpoint && new URL(endpoint, 'https://api.github.com/');
+const say = (read, text) => { record({ read }); process.stdout.write(text); };
+if (args[0] === 'api' && (!method || method === 'GET')
+    && url?.pathname === '/repos/${repository}/contents/.agents/factory-settings.json'
+    && (url.searchParams.get('ref') === 'main' || (method === 'GET' && args.includes('ref=main')))) {
+  const accept = argValue('-H', '--header');
+  const select = argValue('-q', '--jq');
+  const settings = ${JSON.stringify(settings)};
+  const content = Buffer.from(settings).toString('base64');
+  say('settings', accept?.includes('raw') || select?.includes('@base64d') ? settings
+    : select === '.content' ? content : JSON.stringify({ encoding: 'base64', content }));
+} else if (args[0] === 'api' && args.includes('users/${board.owner}') && (!method || method === 'GET')) {
+  say('owner', argValue('-q', '--jq') === '.type' ? 'User' : JSON.stringify({ type: 'User' }));
+} else if (args[0] === 'api' && args.includes('graphql') && (!method || method === 'POST')
+    && !/\\b(?:mutation|items)\\b/.test(query) && /\\bfields\\s*\\(/.test(query)
+    && /\\buser\\s*\\(\\s*login\\s*:\\s*"${board.owner}"/.test(query)
+    && /\\bprojectV2\\s*\\(\\s*number\\s*:\\s*${board.project}\\s*\\)/.test(query)) {
+  say('board fields', ${JSON.stringify(JSON.stringify(boardReply))});
+} else {
+  process.stderr.write('unexpected GitHub request in enrollment fixture');
+  process.exitCode = 1;
+}`);
+  fake('claude', `
+if (args.length !== 1 || args[0] !== '--version') process.exit(1);
+${blocked ? "process.stderr.write('Claude version probe failed\\n'); process.exitCode = 9;" : "process.stdout.write('2.1.0 (Claude Code)\\n');"}`);
+
+  const retained = keptTerminal('t15', 5, 'finished', {
+    ...keptLabels(5), 'fabraik.space': 'spcandidate', 'herdr.space': 'spcandidate',
+    'fabraik.runtime': 'codex', 'fabraik.stopped': 'overload',
+  });
+  const terminals = [{ ...retained.entry, agent: 'codex', cwd: clone }];
+  fake('hc', `
+if (args[0] === 'ls') process.stdout.write(args.includes('--all') ? ${JSON.stringify(JSON.stringify({
+    ...JSON.parse(NO_TERMINALS), terminals: blocked ? [] : terminals,
+  }))} : ${JSON.stringify(NO_TERMINALS)});
+else if (args[0] === 'get' && args.includes('t10')) process.stdout.write(${JSON.stringify(JSON.stringify({
+    ...liveRecord(), address: 't10', cwd: clone,
+  }))});
+else if (args[0] === 'get' && args.includes('t15')) process.stdout.write(${JSON.stringify(JSON.stringify({
+    ...retained.record, cwd: clone, argv: ['codex'], status: { app: 'codex', state: 'done' },
+  }))});
+else process.exitCode = 1;`);
+
+  const gitState = () => [root, ...projects.map(({ path }) => path)].map((path) => [
+    git(path, 'rev-parse', 'HEAD'), git(path, 'show-ref'), git(path, 'status', '--porcelain=v1', '--untracked-files=all'),
+    readFileSync(join(path, '.git', 'config'), 'utf8'),
+  ]);
+  const before = gitState();
+  return (status) => {
+    const fixtureSecret = 'enrollment-fixture-secret';
+    const result = run(['check-enrollment', '--project', 'candidate'], { GH_TOKEN: fixtureSecret, CLAUDE_CODE_OAUTH_TOKEN: fixtureSecret });
+    const said = result.stdout + result.stderr;
+    assert.equal(said.includes(fixtureSecret), false, 'enrollment output does not expose credentials');
+    assert.equal(result.status, status, said);
+    assert.equal(readFileSync(listPath, 'utf8'), list);
+    assert.deepEqual(gitState(), before);
+    const history = calls();
+    const reads = history.flatMap(({ read }) => read ? [read] : []);
+    assert.ok(reads.includes('settings') && reads.includes('board fields'), 'reads the listed repository at main and the listed board fields');
+    assert.equal(history.filter(({ tool }) => tool === 'gh').length, reads.length, 'GitHub receives only enrollment reads');
+    assert.deepEqual(history.filter(({ tool }) => tool === 'claude').map(({ args }) => args), [['--version']]);
+    for (const { tool, args } of history) {
+      if (tool === 'git') {
+        let gitArgs = args;
+        while (['-C', '-c', '--no-optional-locks'].includes(gitArgs[0])) {
+          gitArgs = gitArgs.slice(gitArgs[0] === '--no-optional-locks' ? 1 : 2);
+        }
+        const [verb, operation] = gitArgs;
+        assert.ok(['rev-parse', 'status', 'show', 'show-ref', 'ls-tree', 'for-each-ref', 'cat-file'].includes(verb)
+          || (verb === 'config' && ['--get', '--get-all', 'get'].includes(operation))
+          || (verb === 'remote' && ['get-url', '-v', '--verbose'].includes(operation))
+          || (verb === 'worktree' && operation === 'list'), `unexpected Git call: ${args.join(' ')}`);
+      }
+      if (tool === 'herdr-app') assert.equal(args[0], 'ls');
+      if (tool === 'hc') assert.ok(['ls', 'get'].includes(args[0]), `unexpected Herdr call: ${args.join(' ')}`);
+    }
+    return said;
+  };
+}
+
+// new behaviour
+test('Home enrollment passes with both read-only Herdr warnings', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t)(0);
+  for (const result of [/^PASS Home list entry\b/m, /^PASS Clone origin\b/m, /^PASS Claude Code\b/m,
+    /^PASS Main Herdr setting\b/m, /^PASS Board schema\b/m, /^PASS Folder key\b/m]) assert.match(said, result);
+  const warnings = said.match(/^WARN\b.*$/gm) ?? [];
+  assert.equal(warnings.length, 2, said);
+  assert.ok(warnings.some((line) => /\bCoordinator\b/.test(line)), said);
+  assert.ok(warnings.some((line) => /\bretained Codex job\b/i.test(line)), said);
+});
+
+// new behaviour
+test('Home enrollment names unmet prerequisites and exits nonzero', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, true)(1);
+  for (const result of [/^PASS Home list entry\b/m, /^FAIL Clone origin\b.*enrolled-owner\/other-repository\b/m,
+    /^FAIL Claude Code\b.*(?:--version|version probe)/im, /^FAIL Main Herdr setting\b.*\bfalse\b/m,
+    /^FAIL Board schema\b.*\bReady for enrollment\b/m, /^FAIL Folder key\b.*\bcandidate-name\b/m]) assert.match(said, result);
+});
+
 // new behaviour
 test('coordinator home: start --project refuses a name the home does not coordinate, before any Herdr call', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
