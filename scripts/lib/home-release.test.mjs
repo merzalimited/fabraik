@@ -1,13 +1,15 @@
 // home-release.test.mjs — a Home's lock and cache: runCheck on a Home re-verifies its lock against the attested release and its
-// cache against that release. A Home is written here by hand from a synthetic release of three files, one executable:
-// lock bytes, and a cache folder whose files and modes the test sets itself. The release is served in process by an
+// cache against that release, and runUpdate on a Home activates another release with a one-file lock commit. A Home is
+// written here by hand from synthetic releases of three or four files, one executable: lock bytes, and a cache folder
+// whose files and modes the test sets itself. The releases and their one catalog page are served in process by an
 // `exec` double (the attestation calls) and a mocked `fetch` (the public release route). No expected value is computed
 // by the production code under test.
-// One in-process runHomeInit test publishes a competing lock mid-run, two unit tests call localReadEnv and unbornHead
-// directly, and one runs Git's own existence check on scratch repositories of both ref formats.
+// One in-process runHomeInit test publishes a competing lock mid-run, the update tests move the Home's branch or lock
+// from inside the `exec` and `log` doubles, two unit tests call localReadEnv and unbornHead directly, and one runs Git's
+// own existence check on scratch repositories of both ref formats.
 // Run: node --test scripts/lib/home-release.test.mjs
 //
-// Price tag: a handful of scratch git repositories and small cache folders; no test reaches GitHub.
+// Price tag: a few dozen scratch git repositories and small cache folders; no test reaches GitHub.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runCheck } from './fabraik-check.mjs';
+import { runUpdate } from './fabraik-update.mjs';
 import { MANIFEST_PATH, gitEnvironment } from './factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
 import { localReadEnv, unbornHead } from './home-release.mjs';
@@ -33,23 +36,41 @@ const FILES = [
   { path: 'docs/home-fixture.md', bytes: '# Home fixture\n' },
   { path: 'scripts/lib/home-fixture.mjs', bytes: 'export const fixture = 1;\n' },
 ];
-const FOLDERS = ['.githooks', 'docs', 'scripts/lib', 'scripts'];
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const entries = FILES.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
-const payload = JSON.stringify({
-  format: 1, tag: TAG, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [],
-  manifest: { canonical: CANONICAL, entries },
-  files: FILES.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') })),
-});
-const DIGEST = `sha256:${hash(payload)}`;
 const RELEASES = `https://api.github.com/repos/${CANONICAL}/releases`;
-const METADATA = JSON.stringify({
-  id: ID, url: `${RELEASES}/${ID}`, tag_name: TAG, draft: false, prerelease: false, immutable: true, published_at: '2026-01-01T00:00:00Z',
-  assets: [{ id: ASSET_ID, url: `${RELEASES}/assets/${ASSET_ID}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(payload), digest: DIGEST }],
+
+// A synthetic release from hand-written files: its payload, metadata, digest, cache folder name and the folders its
+// files sit in.
+function release({ tag, id, assetId, commit, publishedAt, files }) {
+  const entries = files.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
+  const payload = JSON.stringify({
+    format: 1, tag, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [],
+    manifest: { canonical: CANONICAL, entries },
+    files: files.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') })),
+  });
+  const digest = `sha256:${hash(payload)}`;
+  const metadata = JSON.stringify({
+    id, url: `${RELEASES}/${id}`, tag_name: tag, draft: false, prerelease: false, immutable: true, published_at: publishedAt,
+    assets: [{ id: assetId, url: `${RELEASES}/assets/${assetId}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(payload), digest }],
+  });
+  const folders = [...new Set(files.flatMap(({ path }) => path.split('/').slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join('/'))))];
+  return { tag, id, assetId, commit, files, payload, digest, metadata, folders, folderName: digest.replace(':', '-') };
+}
+
+// T1 is the release every `home check` and `home init` test serves. T2 and T3 are the update targets: T3 is the newest
+// by publish time and carries a lower version number than T2, and only T2 ships the builder seat.
+const T1 = release({ tag: TAG, id: ID, assetId: ASSET_ID, commit: COMMIT, publishedAt: '2026-01-01T00:00:00Z', files: FILES });
+const T2 = release({
+  tag: 'v1.6.0', id: 43, assetId: 430, commit: '2'.repeat(40), publishedAt: '2026-02-01T00:00:00Z',
+  files: [FILES[0], { path: 'docs/home-fixture.md', bytes: '# Home fixture, release two\n' }, FILES[2], { path: '.claude/agents/builder.md', bytes: '---\nname: builder\nmodel: opus\n---\n' }],
 });
+const T3 = release({
+  tag: 'v1.5.0', id: 42, assetId: 420, commit: '3'.repeat(40), publishedAt: '2026-03-01T00:00:00Z',
+  files: [FILES[0], { path: 'docs/home-fixture.md', bytes: '# Home fixture, release three\n' }, FILES[2]],
+});
+const { payload, digest: DIGEST, metadata: METADATA, folderName: FOLDER_NAME, folders: FOLDERS } = T1;
 const OTHER_DIGEST = `sha256:${'1'.repeat(64)}`;
-const FOLDER_NAME = DIGEST.replace(':', '-');
 
 // The lock bytes a Home locked to the release holds, written out by hand; `fields` replace or add raw JSON values.
 function lockText(fields = {}) {
@@ -57,17 +78,29 @@ function lockText(fields = {}) {
   return `{\n${Object.entries(record).map(([key, value]) => `  "${key}": ${value}`).join(',\n')}\n}\n`;
 }
 
-// The release served the way GitHub serves it: attestation through `exec`, metadata and asset through fetch.
-function serve(t, { metadata = METADATA, asset = payload } = {}) {
+// The lock bytes a Home locked to `locked` holds.
+const lockFor = (locked) => lockText({ tag: `"${locked.tag}"`, commit: `"${locked.commit}"`, id: String(locked.id), assetId: String(locked.assetId), digest: `"${locked.digest}"` });
+
+// The releases served the way GitHub serves them: attestation through `exec`, metadata, assets and the one catalog
+// page through fetch. `metadata` and `asset` replace T1's; `catalog` lists the releases the catalog page holds.
+function serve(t, { metadata = METADATA, asset = payload, catalog = [T1, T2, T3] } = {}) {
+  const others = [T2, T3];
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = String(input);
     if (url === `${RELEASES}/tags/${TAG}`) return new Response(metadata);
     if (url === `${RELEASES}/assets/${ASSET_ID}`) return new Response(asset);
+    for (const other of others) {
+      if (url === `${RELEASES}/tags/${other.tag}`) return new Response(other.metadata);
+      if (url === `${RELEASES}/assets/${other.assetId}`) return new Response(other.payload);
+    }
+    if (url === `${RELEASES}?per_page=100&page=1`) return new Response(`[${catalog.map((listed) => listed.metadata).join(',')}]`);
     throw new Error(`unexpected fetch ${url}`);
   });
   return (args) => {
     if (args[0] === 'release' && args[1] === 'verify') {
-      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: `pkg:github/${CANONICAL}@${TAG}`, digest: { sha1: COMMIT } }] } } });
+      const verified = [T1, ...others].find((candidate) => candidate.tag === args[2]);
+      if (verified === undefined) throw new Error(`unexpected release ${args[2]}`);
+      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: `pkg:github/${CANONICAL}@${verified.tag}`, digest: { sha1: verified.commit } }] } } });
     }
     if (args[0] === 'release' && args[1] === 'verify-asset') return '';
     throw new Error(`unexpected gh invocation: ${args.join(' ')}`);
@@ -85,12 +118,30 @@ function makeWritable(root) {
   for (const name of readdirSync(root)) makeWritable(join(root, name));
 }
 
+// The read-only cache folder of `cached` under the cache root `root`, written from its hand-written files; `change`
+// edits the files before they are made read-only.
+/** @param {string} root @param {ReturnType<typeof release>} cached @param {(folder: string) => void} [change] */
+function writeCache(root, cached, change = () => {}) {
+  const folder = join(root, cached.folderName);
+  for (const { path, bytes } of cached.files) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), bytes);
+  }
+  change(folder);
+  for (const { path, executable } of cached.files) chmodSync(join(folder, path), executable ? 0o555 : 0o444);
+  if (process.platform !== 'win32') {
+    for (const path of cached.folders) chmodSync(join(folder, path), 0o555);
+    chmodSync(folder, 0o555);
+  }
+  return folder;
+}
+
 // A Home: a git work tree holding `lock` (unless null) with `committed` (by default the same bytes, unless null) committed
-// at HEAD, and the cache the release's files make, read-only, unless `cache` is false. The cache sits where the platform
-// keeps it, under the scratch folder.
+// at HEAD, and the cache the files of `locked` (by default T1) make, read-only, unless `cache` is false. The cache sits
+// where the platform keeps it, under the scratch folder.
 // `refFormat`, where given, pins the ref store's format.
-/** @param {import('node:test').TestContext} t @param {{ lock?: string | null, committed?: string | null, cache?: boolean, refFormat?: string }} [options] */
-function home(t, { lock = lockText(), committed = lock, cache = true, refFormat } = {}) {
+/** @param {import('node:test').TestContext} t @param {{ locked?: ReturnType<typeof release>, lock?: string | null, committed?: string | null, cache?: boolean, refFormat?: string }} [options] */
+function home(t, { locked = T1, lock = lockFor(locked), committed = lock, cache = true, refFormat } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'fabraik-home-check-'));
   t.after(() => {
     makeWritable(join(base, 'cache'));
@@ -117,18 +168,8 @@ function home(t, { lock = lockText(), committed = lock, cache = true, refFormat 
   }
   const posix = process.platform !== 'win32';
   const cacheBase = process.platform === 'darwin' ? join(user, 'Library', 'Caches') : join(base, 'cache');
-  const folder = join(cacheBase, 'fabraik', 'releases', FOLDER_NAME);
-  if (cache) {
-    for (const { path, bytes, executable } of FILES) {
-      mkdirSync(dirname(join(folder, path)), { recursive: true });
-      writeFileSync(join(folder, path), bytes);
-      chmodSync(join(folder, path), executable ? 0o555 : 0o444);
-    }
-    if (posix) {
-      for (const path of FOLDERS) chmodSync(join(folder, path), 0o555);
-      chmodSync(folder, 0o555);
-    }
-  }
+  const folder = join(cacheBase, 'fabraik', 'releases', locked.folderName);
+  if (cache) writeCache(dirname(folder), locked);
   const env = { XDG_CACHE_HOME: join(base, 'cache'), LOCALAPPDATA: join(base, 'cache') };
   const check = async (exec) => {
     const lines = [];
@@ -140,7 +181,7 @@ function home(t, { lock = lockText(), committed = lock, cache = true, refFormat 
     makeWritable(folder);
     change();
     if (posix) {
-      for (const path of FOLDERS) chmodSync(join(folder, path), 0o555);
+      for (const path of locked.folders) chmodSync(join(folder, path), 0o555);
       chmodSync(folder, 0o555);
     }
   };
@@ -987,4 +1028,337 @@ test('localReadEnv removes every spelling of the six Git read variables and sets
     git_icase_pathspecs: '1', Git_Icase_Pathspecs: '1',
   };
   assert.deepEqual(localReadEnv(env), { PATH: '/usr/bin', Other: 'kept', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' });
+});
+
+// ── home update ──────────────────────────────────────────────────────────────
+// Every update below runs as from a distribution naming the legacy repository, so only the lock's canonical repository
+// can lead it to the releases the doubles serve.
+const LEGACY = 'zaingulel/fabraik';
+// The safe-repair message every lock mismatch prints, word for word; a command may be set off in backticks.
+const SAFE_REPAIR = /wait for any running `?fabraik update`? to finish; review the lock with `?git diff --cached`? and `?git diff`?, saving any edit you mean to keep; then run `?git restore --staged --worktree -- \.agents\/fabraik-lock\.json`?/;
+const LEFTOVER = '.agents/.fabraik-lock.json.update-';
+const noHooks = (fx) => `core.hooksPath=${join(fx.base, 'no-hooks')}`;
+
+// A Git runner in the Home that fails the test on any nonzero exit and returns the trimmed output.
+function homeGit(fx) {
+  return (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(step.status, 0, `git ${args.join(' ')}: ${step.stderr}`);
+    return step.stdout.trim();
+  };
+}
+
+// A Home with a commit identity, ready to update.
+/** @param {import('node:test').TestContext} t @param {Parameters<typeof home>[1]} [options] */
+function updatable(t, options) {
+  const fx = home(t, options);
+  setIdentity(fx);
+  return fx;
+}
+
+// runUpdate on the Home, in process, for `tag` (none where undefined); `log` sees each line as it is logged.
+async function homeUpdate(fx, tag, exec, log = (_line) => {}) {
+  const lines = [];
+  const options = {
+    target: fx.target, canonical: LEGACY, tag, exec, log: (line) => { lines.push(line); log(line); },
+    env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user,
+  };
+  // Cast through unknown: the options carry an absent tag and the Home's environment, which the installed update's type need not admit.
+  const status = await runUpdate(/** @type {Parameters<typeof runUpdate>[0]} */ (/** @type {unknown} */ (options)));
+  return { status, lines, text: lines.join('\n') };
+}
+
+// HEAD, the lock's staged entry and the working lock's bytes: what a refused update leaves as it found them.
+function lockState(fx) {
+  const git = homeGit(fx);
+  return { head: git('rev-parse', 'HEAD'), staged: git('ls-files', '--stage', '--', LOCK), working: readFileSync(join(fx.target, LOCK), 'utf8') };
+}
+
+// Commits `bytes` as the lock on the Home's branch by plumbing from an index of its own, leaving the Home's index and
+// working lock as they are, as a competing activation does before it updates the checkout; returns the commit.
+let asides = 0;
+function commitLockAside(fx, bytes) {
+  asides += 1;
+  const file = join(fx.base, `aside-lock-${asides}.json`);
+  writeFileSync(file, bytes);
+  const env = {
+    ...gitEnvironment(), GIT_INDEX_FILE: join(fx.base, `aside-index-${asides}`),
+    GIT_AUTHOR_NAME: 'Competitor', GIT_AUTHOR_EMAIL: 'competitor@example.invalid', GIT_COMMITTER_NAME: 'Competitor', GIT_COMMITTER_EMAIL: 'competitor@example.invalid',
+  };
+  const git = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env });
+    assert.equal(step.status, 0, `git ${args.join(' ')}: ${step.stderr}`);
+    return step.stdout.trim();
+  };
+  const parent = git('rev-parse', 'HEAD');
+  git('read-tree', parent);
+  git('update-index', '--cacheinfo', `100644,${git('hash-object', '-w', '--no-filters', file)},${LOCK}`);
+  const commit = git('commit-tree', git('write-tree'), '-p', parent, '-m', 'competing lock');
+  git('update-ref', `refs/heads/${git('symbolic-ref', '--short', 'HEAD')}`, commit, parent);
+  return commit;
+}
+
+// new behaviour
+test('ANTI-REGRESSION: home update activates a verified release with a one-file lock commit', async (t) => {
+  await t.test('a named tag: only the lock is committed, and the staged path, both product clones and the old cache stay as they were', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const git = homeGit(fx);
+    const products = ['product-one', 'product-two'].map((name) => {
+      const path = join(fx.base, name);
+      for (const args of [
+        ['init', '--quiet', path],
+        ['-C', path, 'remote', 'add', 'origin', `https://github.com/example/${name}.git`],
+        ['-C', path, '-c', 'user.name=Product', '-c', 'user.email=product@example.invalid', '-c', 'commit.gpgSign=false', '-c', noHooks(fx), 'commit', '--quiet', '--allow-empty', '-m', 'product'],
+      ]) {
+        const step = spawnSync('git', args, { encoding: 'utf8', env: gitEnvironment() });
+        assert.equal(step.status, 0, step.stderr);
+      }
+      return { name, path };
+    });
+    const list = { projects: products.map(({ name, path }) => ({ name, path, repository: `example/${name}`, board: { tracker: 'github', owner: 'example', project: 1 }, coordinated: true })) };
+    writeFileSync(join(fx.target, '.agents', 'home-projects.json'), `${JSON.stringify(list, null, 2)}\n`);
+    git('add', '--', '.agents/home-projects.json');
+    git('-c', 'commit.gpgSign=false', '-c', noHooks(fx), 'commit', '--quiet', '-m', 'enrol two products');
+    writeFileSync(join(fx.target, 'unrelated.txt'), 'staged before the update\n');
+    git('add', '--', 'unrelated.txt');
+    const productImage = () => products.map(({ path }) => [['rev-parse', 'HEAD'], ['status', '--porcelain=v1', '--untracked-files=all']]
+      .map((args) => spawnSync('git', ['-C', path, ...args], { encoding: 'utf8', env: gitEnvironment() }).stdout));
+    const productsBefore = productImage();
+    const oldCache = snapshot(fx.folder);
+    const c0 = git('rev-parse', 'HEAD');
+    const branch = git('symbolic-ref', '--short', 'HEAD');
+
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    assert.ok(result.lines.includes(`update: ${branch} now locks ${T2.tag}; updating the checkout`), reply(result));
+    assert.equal(git('rev-parse', 'HEAD^'), c0, 'the update is not one commit on the branch');
+    assert.equal(git('diff', '--name-only', 'HEAD^', 'HEAD'), LOCK);
+    assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T2).trim());
+    assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockFor(T2));
+    assert.equal(git('ls-files', '--stage', '--', LOCK).split(/\s/)[1], git('rev-parse', `HEAD:${LOCK}`), 'the staged lock is not the committed one');
+    assert.equal(git('diff', '--cached', '--name-only'), 'unrelated.txt', 'the staged path left the index or entered the commit');
+    assert.equal(git('diff', '--name-only'), '', 'the checkout differs from the index');
+    assert.deepEqual(productImage(), productsBefore, 'a product clone changed');
+    assert.deepEqual(snapshot(fx.folder), oldCache, 'the T1 cache folder changed');
+    assert.ok(existsSync(join(dirname(fx.folder), T2.folderName)), 'the T2 cache folder is absent');
+  });
+
+  await t.test('no tag: the newest release by publish time, though another carries a higher version number', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const git = homeGit(fx);
+    const c0 = git('rev-parse', 'HEAD');
+    const result = await homeUpdate(fx, undefined, exec);
+    assert.equal(result.status, 0, reply(result));
+    assert.ok(result.lines.includes(`update: no tag given; newest release by publish time is ${T3.tag}`), reply(result));
+    assert.equal(git('rev-parse', 'HEAD^'), c0, 'the update is not one commit on the branch');
+    assert.equal(git('diff', '--name-only', 'HEAD^', 'HEAD'), LOCK);
+    assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockFor(T3));
+  });
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update refuses an unverifiable target, lock unchanged', async (t) => {
+  await t.test('the target asset attestation fails', async (st) => {
+    const served = serve(st);
+    const fx = updatable(st);
+    const before = lockState(fx);
+    const exec = (args) => {
+      if (args[0] === 'release' && args[1] === 'verify-asset' && args[2] === T2.tag) throw new Error('asset attestation refused');
+      return served(args);
+    };
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(result.text.includes(`release asset fabraik-release.json of ${T2.tag} attestation could not be verified`), reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
+
+  await t.test('the catalog lists no release', async (st) => {
+    const exec = serve(st, { catalog: [] });
+    const fx = updatable(st);
+    const before = lockState(fx);
+    const result = await homeUpdate(fx, undefined, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(!result.lines.some((line) => line.includes('newest release by publish time')), reply(result));
+    assert.doesNotMatch(result.text, /undefined|Cannot read|invalid numbered release tag/, reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
+
+  await t.test('the target lacks a seat the Home settings override', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st, { locked: T2 });
+    writeFileSync(join(fx.target, '.agents', 'factory-settings.json'), '{\n  "version": 1,\n  "seats": { "claude": { "builder": { "model": "opus" } } }\n}\n');
+    const before = lockState(fx);
+    const result = await homeUpdate(fx, T3.tag, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(result.text.includes('names the seat .claude/agents/builder.md, which is not a file entry of the manifest'), reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update refuses a damaged cache, lock unchanged', async (t) => {
+  const docs = 'docs/home-fixture.md';
+  await t.test('a taken target folder that does not verify', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    writeCache(dirname(fx.folder), T2, (folder) => writeFileSync(join(folder, docs), '# Home fixture, tampered\n'));
+    const before = lockState(fx);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(result.lines.some((line) => line.includes(T2.folderName) && line.includes('is already taken and does not verify')), reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
+
+  await t.test('an active folder that does not verify', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    fx.edit(() => { chmodSync(join(fx.folder, docs), 0o644); writeFileSync(join(fx.folder, docs), '# Home fixture, edited\n'); chmodSync(join(fx.folder, docs), 0o444); });
+    const before = lockState(fx);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(result.lines.some((line) => line.includes(docs) && line.includes(`remove the folder after making it writable, then run fabraik init --home ${TAG}`)), reply(result));
+    assert.deepEqual(lockState(fx), before);
+  });
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update loses a competing activation', async (t) => {
+  const served = serve(t);
+  const fx = updatable(t);
+  const before = lockState(fx);
+  let competitor;
+  // The competitor activates T3 while this run proves T2.
+  const exec = (args) => {
+    if (competitor === undefined && args[0] === 'release' && args[1] === 'verify-asset' && args[2] === T2.tag) competitor = commitLockAside(fx, lockFor(T3));
+    return served(args);
+  };
+  const result = await homeUpdate(fx, T2.tag, exec);
+  assert.ok(competitor !== undefined, `the competitor never ran: ${reply(result)}`);
+  assert.equal(result.status, 1, reply(result));
+  assert.deepEqual(lockState(fx), { ...before, head: competitor }, 'the competing commit does not stand');
+  assert.equal(homeGit(fx)('show', `HEAD:${LOCK}`), lockFor(T3).trim());
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair message', async (t) => {
+  const exec = serve(t);
+  const safeRepair = (result) => {
+    assert.match(result.text, SAFE_REPAIR, reply(result));
+    assert.ok(result.text.includes(LEFTOVER), reply(result));
+  };
+  const headOnT2 = (fx) => commitLockAside(fx, lockFor(T2));
+  const states = [
+    { what: 'HEAD on T2 with the index and the working lock on T1', tag: T2.tag, make: headOnT2 },
+    { what: 'a T3 update from HEAD on T2 with the index and the working lock on T1 leaves the ref unchanged', tag: T3.tag, make: headOnT2 },
+    {
+      what: 'HEAD and the index on T2 with the working lock on T1', tag: T3.tag,
+      make: (fx) => {
+        const git = homeGit(fx);
+        writeFileSync(join(fx.target, LOCK), lockFor(T2));
+        git('add', '--', LOCK);
+        git('-c', 'commit.gpgSign=false', '-c', noHooks(fx), 'commit', '--quiet', '-m', 'lock on T2');
+        writeFileSync(join(fx.target, LOCK), lockFor(T1));
+      },
+    },
+    {
+      what: 'a staged lock edit under a clean working lock', tag: T2.tag,
+      make: (fx) => {
+        writeFileSync(join(fx.target, LOCK), lockFor(T3));
+        homeGit(fx)('add', '--', LOCK);
+        writeFileSync(join(fx.target, LOCK), lockFor(T1));
+      },
+    },
+    { what: 'a staged mode-only change', tag: T2.tag, make: (fx) => homeGit(fx)('update-index', '--chmod=+x', LOCK) },
+  ];
+  for (const { what, tag, make } of states) {
+    await t.test(what, async (st) => {
+      const fx = updatable(st);
+      make(fx);
+      const before = lockState(fx);
+      const result = await homeUpdate(fx, tag, exec);
+      assert.equal(result.status, 1, reply(result));
+      safeRepair(result);
+      assert.deepEqual(lockState(fx), before, 'the ref, the staged entry or the working lock changed');
+    });
+  }
+
+  await t.test('a working lock edited during verification is caught before activation', async (st) => {
+    const fx = updatable(st);
+    const before = lockState(fx);
+    let edited = false;
+    const editing = (args) => {
+      if (!edited && args[0] === 'release' && args[1] === 'verify-asset' && args[2] === T2.tag) {
+        edited = true;
+        writeFileSync(join(fx.target, LOCK), lockFor(T3));
+      }
+      return exec(args);
+    };
+    const result = await homeUpdate(fx, T2.tag, editing);
+    assert.ok(edited, `the edit never ran: ${reply(result)}`);
+    assert.equal(result.status, 1, reply(result));
+    safeRepair(result);
+    assert.deepEqual(lockState(fx), { ...before, working: lockFor(T3) }, 'the ref or the staged entry changed, or the edit was lost');
+  });
+
+  await t.test('HEAD moved while the checkout is updated leaves the index and the working lock untouched, exit 4', async (st) => {
+    const fx = updatable(st);
+    const before = lockState(fx);
+    const branch = homeGit(fx)('symbolic-ref', '--short', 'HEAD');
+    let mover;
+    const moving = (line) => {
+      if (mover === undefined && line === `update: ${branch} now locks ${T2.tag}; updating the checkout`) mover = commitLockAside(fx, lockFor(T3));
+    };
+    const result = await homeUpdate(fx, T2.tag, exec, moving);
+    assert.ok(mover !== undefined, `HEAD was never moved: ${reply(result)}`);
+    assert.equal(result.status, 4, reply(result));
+    safeRepair(result);
+    assert.deepEqual(lockState(fx), { ...before, head: mover }, 'the staged entry or the working lock changed');
+  });
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update runs no index or ref hook', async (t) => {
+  const exec = serve(t);
+  const fx = updatable(t);
+  const git = homeGit(fx);
+  const hooks = join(fx.base, 'hooks');
+  mkdirSync(hooks);
+  const names = ['post-index-change', 'reference-transaction'];
+  const marker = (name) => join(fx.base, `${name}-ran`);
+  for (const name of names) writeFileSync(join(hooks, name), `#!/bin/sh\n: > '${marker(name).replaceAll('\\', '/')}'\n`, { mode: 0o755 });
+  git('config', 'core.hooksPath', hooks);
+
+  const result = await homeUpdate(fx, T2.tag, exec);
+  const ran = names.filter((name) => existsSync(marker(name)));
+  assert.equal(result.status, 0, reply(result));
+  assert.deepEqual(ran, [], 'a hook ran during the update');
+  // Git's own index and ref writes in this Home run both hooks, so their silence above is the update's.
+  git('update-ref', 'refs/heads/hook-control', 'HEAD');
+  git('update-index', '--add', '--cacheinfo', `100644,${git('rev-parse', `HEAD:${LOCK}`)},hook-control.json`);
+  assert.deepEqual(names.filter((name) => existsSync(marker(name))), names, 'the hooks do not run in this Home');
+});
+
+// new behaviour
+test("ANTI-REGRESSION: home update rolls back through update <older tag>, reusing and verifying T1's folder", async (t) => {
+  const exec = serve(t);
+  const fx = updatable(t);
+  const git = homeGit(fx);
+  const oldCache = snapshot(fx.folder);
+  const forward = await homeUpdate(fx, T2.tag, exec);
+  assert.equal(forward.status, 0, reply(forward));
+  const activated = git('rev-parse', 'HEAD');
+
+  const back = await homeUpdate(fx, TAG, exec);
+  assert.equal(back.status, 0, reply(back));
+  assert.equal(git('rev-parse', 'HEAD^'), activated, 'the rollback is not one commit on the branch');
+  assert.equal(git('diff', '--name-only', 'HEAD^', 'HEAD'), LOCK);
+  assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T1).trim());
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockFor(T1));
+  assert.deepEqual(snapshot(fx.folder), oldCache, 'the T1 cache folder was rebuilt or changed');
+  assert.ok(existsSync(join(dirname(fx.folder), T2.folderName)), 'the T2 cache folder was removed');
+  const check = await fx.check(exec);
+  assert.equal(check.status, 0, reply(check));
+  assert.ok(check.lines.some((line) => line.startsWith('cache: healthy; ') && line.includes(FOLDER_NAME)), reply(check));
 });
