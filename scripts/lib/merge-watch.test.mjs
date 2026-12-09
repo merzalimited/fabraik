@@ -2774,12 +2774,13 @@ if (code === 0) done(0, body); else done(code, '', body);
 after(() => routeGh.cleanup());
 
 test('the fake gh environment drops inherited Herdr job variables and keeps one the test sets', () => {
-  const dropped = ['FABRAIK_COORDINATED_JOB', 'PRE_APPROVED_RUN_SESSION', 'PRE_APPROVED_RUN_CARD', 'HC_TERMINAL_ID', 'HC_SCOPE', 'HC_TERMINAL_SOCKET', 'HERDR_TEST_MARK'];
+  const dropped = ['FABRAIK_COORDINATED_JOB', 'PRE_APPROVED_RUN_SESSION', 'PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'HC_TERMINAL_ID', 'HC_SCOPE', 'HC_TERMINAL_SOCKET', 'HERDR_TEST_MARK'];
   const set = {
     FABRAIK_COORDINATED_JOB: '1',
     FABRAIK_WORKFLOW_ROOT: '/inherited/root',
     PRE_APPROVED_RUN_SESSION: '2026-01-01T00:00:00Z',
     PRE_APPROVED_RUN_CARD: '7',
+    PRE_APPROVED_RUN_REPO: 'R_inherited',
     HC_TERMINAL_ID: 't1',
     HC_SCOPE: 'inherited-scope',
     HC_TERMINAL_SOCKET: '/inherited/socket',
@@ -3269,6 +3270,15 @@ test('checks wait: origin, repository, identity and default-branch refusals stop
   assert.equal(renamed.status, 1, renamed.lines.join('\n'));
   assert.equal(renamed.last, 'the origin owner/repo does not match the repository GitHub reports, other/repo');
   assert.ok(renamed.calls.every((call) => call[0] === 'repo'), 'no pull request read follows a mismatching repository');
+
+  // A bound job waits only on the repository it is bound to: another id is refused before the required-set read.
+  const boundElsewhere = await checksWait(steps, { env: { GH_HOST: 'ghe.example.com', PRE_APPROVED_RUN_REPO: 'R_other' } });
+  assert.equal(boundElsewhere.status, 1, `a mismatched bound id reached the checks: ${boundElsewhere.lines.join('\n')}`);
+  assert.equal(boundElsewhere.last, 'the origin owner/repo is not the repository this job is bound to');
+  assert.ok(boundElsewhere.calls.every((call) => call[0] === 'repo'), 'no required-set or pull request read follows a mismatching bound id');
+  const boundHere = await checksWait(steps, { env: { GH_HOST: 'ghe.example.com', PRE_APPROVED_RUN_REPO: 'R_origin' } });
+  assert.equal(boundHere.status, 0, boundHere.lines.join('\n'));
+  assert.equal(boundHere.last, `required checks passed on ${HEAD}`);
 
   const lookup = await checksWait(steps, { origin: { url: ORIGIN.url, reply: [1, 'boom'] } });
   assert.equal(lookup.status, 74, lookup.lines.join('\n'));

@@ -4,13 +4,15 @@
 // The run's mark reaches the publishing rule here: under PRE_APPROVED_RUN_SESSION a session publishes in its own
 // checkout and origin, pushes only its own branch, and readies or merges nothing while its card carries show-me-first;
 // an unreadable call is refused, not passed. PRE_APPROVED_RUN_CARD, which the coordinator sets on each job session it
-// starts, binds that session to the one card it names. FABRAIK_COORDINATED_JOB=1, which a Herdr coordinator sets on the
+// starts, binds that session to the one card it names, and PRE_APPROVED_RUN_REPO, which the Home sets on a job it starts
+// for an enrolled project, binds it to that repository's id and its registered job checkout. FABRAIK_COORDINATED_JOB=1, which a Herdr coordinator sets on the
 // job it starts, makes the guard take the Herdr path, which also needs the head its review named.
 // A session the desktop app started in its sidebar has no such environment, so with no mark in the
 // environment the first is read as a whole line of the first message of the transcript the payload
 // names. In the desktop app a first message that cannot be read refuses every publish.
 import { blockReason, cleanupPermission } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, cleanupTrust, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
+import { gitRunner } from "../../scripts/lib/factory-sync.mjs";
 import { fileRunMarks } from "../../scripts/lib/run-marks.mjs";
 import { LOCAL_HERDR_TERMINAL, treeSettings } from "../../scripts/lib/runtimes.mjs";
 import { workflowRoots } from "../../scripts/lib/workflow-pin.mjs";
@@ -20,10 +22,25 @@ const { code, operating: installedRoot } = workflowRoots(import.meta.url);
 const environmentMarks = {
   preApprovedStart: process.env.PRE_APPROVED_RUN_SESSION,
   boundCard: process.env.PRE_APPROVED_RUN_CARD,
+  boundRepository: process.env.PRE_APPROVED_RUN_REPO,
   coordinated: process.env.FABRAIK_COORDINATED_JOB === "1",
 };
 const environmentMarked = environmentMarks.preApprovedStart !== undefined;
 const inDesktopApp = process.env.CLAUDE_CODE_ENTRYPOINT === "claude-desktop";
+
+// A bound job's registered checkout, read only on the bound path so every other path loads without coordinator.mjs.
+// A failed load refuses the bound publish instead of crashing the hook, whose crash would let the call through.
+async function boundBinding(repositoryId, card) {
+  let checkedJobCheckout;
+  try {
+    ({ checkedJobCheckout } = await import("../../scripts/lib/coordinator.mjs"));
+  } catch (error) {
+    checkedJobCheckout = () => {
+      throw error;
+    };
+  }
+  return { repositoryId, worktree: () => checkedJobCheckout(installedRoot, card, gitRunner(installedRoot)).worktree };
+}
 
 /** @returns {never} */
 function refusePublishing(session, why) {
@@ -78,8 +95,10 @@ process.stdin.on("end", async () => {
   if (unresolved) {
     console.error(`block-unsafe-git: ${unresolved.slice(0, 400)}; the integration-checkout rule is NOT applied to this call.`);
   }
+  const bound = marks.preApprovedStart !== undefined && marks.boundRepository !== undefined
+    ? { bound: await boundBinding(marks.boundRepository, marks.boundCard) } : {};
   const reason = blockReason(cmd, checkout, {
-    preApproved: marks.preApprovedStart === undefined ? null : { boundCard: marks.boundCard, coordinated: marks.coordinated === true },
+    preApproved: marks.preApprovedStart === undefined ? null : { boundCard: marks.boundCard, coordinated: marks.coordinated === true, ...bound },
     runMarkUnreadable: marks.unreadable ?? "",
     homeJobs: () => homeJobWorktrees(installedRoot),
   });

@@ -10,6 +10,7 @@ import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkd
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { longRealpath } from './factory-sync.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
 import { parseReceipt } from './run-receipt.mjs';
 import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, RUNTIMES } from './runtimes.mjs';
@@ -1147,7 +1148,7 @@ function readPinnedPull(number, origin, exec) {
 
 /** @typedef {{ worktree: string, card: number, repositoryId: string, runStart: string }} CodexDeliveryBinding */
 /** @typedef {{ env?: NodeJS.ProcessEnv, exec?, git?, platform?: NodeJS.Platform, exists?: typeof existsSync, executable?: (path: string) => boolean, listHooks?: (folder: string) => { name: string, file: boolean, executable?: boolean }[] }} PublicationObservations */
-/** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, cwd, repository?: string }} PublicationOptions */
+/** @typedef {PublicationObservations & { boundCard?, coordinated?: boolean, appJob?, codexHerdr?: CodexDeliveryBinding, bound?: { repositoryId: string, worktree: () => string }, completeCard?: boolean, pinnedPull?: { number: string, head?: string }, pinnedSource?: string, cwd, repository?: string }} PublicationOptions */
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
@@ -1161,7 +1162,7 @@ export function publishCheck(kind, segment, options) {
 }
 
 /** @param {string} kind @param {string} segment @param {PublicationOptions} options @returns {string} */
-function publicationDecision(kind, segment, { boundCard, coordinated = false, appJob, codexHerdr, completeCard = false, pinnedPull, pinnedSource,
+function publicationDecision(kind, segment, { boundCard, coordinated = false, appJob, codexHerdr, bound, completeCard = false, pinnedPull, pinnedSource,
   env = process.env, exec, git, platform = process.platform, exists = existsSync, executable = isExecutable, listHooks = readHooks, cwd,
   repository }) {
   const refuse = (why) => `${REFUSAL}${why}`;
@@ -1233,8 +1234,17 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
         return refuse('could not verify its bound worktree');
       }
     }
+    if (bound) {
+      try {
+        const topLevel = runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '');
+        if (longRealpath(topLevel) !== longRealpath(bound.worktree())) return refuse('publishes only from its registered job checkout');
+      } catch {
+        return refuse('could not verify its registered job checkout');
+      }
+    }
     const origin = originRepository(runners);
     if (codexHerdr && origin.id !== codexHerdr.repositoryId) return refuse('publishes only in its bound origin repository');
+    if (bound && origin.id !== bound.repositoryId) return refuse('publishes only in its bound origin repository');
     if (repository !== undefined) {
       if (origin.nameWithOwner.toLowerCase() !== repository.toLowerCase()) {
         return refuse(`publishes only in the named repository ${repository}, and the worktree's origin is ${origin.nameWithOwner}`);

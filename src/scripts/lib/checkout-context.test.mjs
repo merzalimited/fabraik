@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkoutContext } from './checkout-context.mjs';
+import { checkoutContext, homeJobWorktrees } from './checkout-context.mjs';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 
@@ -39,6 +39,32 @@ test('checkoutContext tells the main working tree from a linked worktree, and sa
     const outside = checkoutContext(scratch);
     assert.equal(outside.checkout, undefined);
     assert.match(outside.unresolved, /cannot resolve the working directory/);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("homeJobWorktrees lists a job worktree linked to its enrolled clone and leaves out a substitute clone's job worktree with the same branch and origin", () => { // existing behaviour
+  const scratch = mkdtempSync(join(tmpdir(), 'checkout-context-'));
+  try {
+    const clone = (path, origin) => {
+      mkdirSync(path, { recursive: true });
+      git(path, 'init', '-q', '-b', 'main');
+      git(path, 'remote', 'add', 'origin', `https://github.com/${origin}.git`);
+      git(path, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init');
+    };
+    const root = join(scratch, 'home');
+    const jobOf = (project) => join(root, 'projects', project, '.claude', 'worktrees', 'job-5');
+    clone(join(root, 'projects', 'alpha'), 'acme/alpha');
+    clone(join(root, 'projects', 'beta'), 'acme/beta');
+    clone(join(scratch, 'substitute'), 'acme/beta');
+    git(join(root, 'projects', 'alpha'), 'worktree', 'add', '-q', jobOf('alpha'), '-b', 'job/5');
+    git(join(scratch, 'substitute'), 'worktree', 'add', '-q', jobOf('beta'), '-b', 'job/5');
+
+    const found = homeJobWorktrees(root);
+    assert.deepEqual(found.map(({ path, branch, repository }) => ({ path, branch, repository })),
+      [{ path: jobOf('alpha'), branch: 'refs/heads/job/5', repository: 'acme/alpha' }],
+      'only the worktree linked to its own enrolled clone is listed');
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

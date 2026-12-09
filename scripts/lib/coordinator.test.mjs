@@ -28,7 +28,7 @@ import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
-import { coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
+import { checkedJobCheckout, coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
@@ -38,11 +38,12 @@ import { parseJobHistory } from './job-history.mjs';
 import { openEventRoute } from './merge-watch.mjs';
 import { isHerdrPath, treeSettings } from './runtimes.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { gitExecutable } from './posix-shell.mjs';
 import { STORE, repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { SCRIPTS, COMMAND, OFF_LINUX, OID, settingsText, gitFor, ROOT, space, withCoordinator, cardDetail, RESET_SECONDS, SESSION, RUN_AT,
   committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit, LANE_CONTRACT, writable, pinnedRoot, pinMark,
-  WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
+  WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, BOUND_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
   DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS, READY, OPEN_PR, deliveryWorld, nodeProcessFixture,
   WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
@@ -174,10 +175,11 @@ const CLAIM_HERE = 'Claim: here, Claude Code, 2026-11-18T09:00Z';
 // (`drafts`) answers `drafts`, each `{ number, headRefName }`. Where `details` or `drafts` is a function, its read answers what
 // the function returns, or fails with what it throws. A direct read of one card's issue (`issue` in the log) answers that card's
 // state from `issues` by card number, only for the exact `--repo <board repository> --json state` form, and fails as GitHub does for a card it does not name.
+// With `repository`, `repo view --json id,nameWithOwner,defaultBranchRef -- <url>` answers its id and nameWithOwner on the default branch main.
 /** @typedef {Record<number, string[] | { newest: string[], older: number }> | ((args: string[]) => string)} DetailReplies */
 /** @typedef {{ number: number, headRefName: string }[] | ((args: string[]) => string)} DraftReplies */
-/** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string> }} options */
-function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, refuseOlder = false, details = {}, drafts = [], issues = {} }) {
+/** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, repository?: { id: string, nameWithOwner: string } }} options */
+function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, refuseOlder = false, details = {}, drafts = [], issues = {}, repository }) {
   const paged = onePageAtATime(boardReadExec({ board: pages }).exec);
   /** @type {{ gh: string[], calls: string[][] }} */
   const log = { gh: [], calls: [] };
@@ -188,6 +190,9 @@ function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, re
     if (args[1] === 'rate_limit') {
       log.gh.push('probe');
       return JSON.stringify({ resources: { graphql: { limit: 5000, remaining: refuseSecondPage || refuseDetails || refuseOlder ? 0 : 4999, reset: RESET_SECONDS } } });
+    }
+    if (repository && args.slice(0, 5).join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef --' && args.length === 6) {
+      return JSON.stringify({ ...repository, defaultBranchRef: { name: 'main' } });
     }
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--draft')) {
       log.gh.push('drafts');
@@ -308,8 +313,8 @@ test('a refused coordinator read prints its reset time and exits 6 without waiti
 // A test changes `terminals` and `details` between starts. `start` runs from coordinator terminal t0 unless its options say
 // otherwise, with the injected clock, session id, host name `here`, transcript lookup, model and effort a coordinator
 // wires; the repository holds the job branches `branches` and job worktrees `worktrees` (see gitFor), and the tracker answers
-// the card comments `details` and the draft pull requests `drafts` (see trackerFor). `unfinished` lists the unfinished jobs over
-// the same tools.
+// the card comments `details` and the draft pull requests `drafts` and the origin's repository `repository` (see trackerFor),
+// and the origin URL reads as `origin` (see gitFor). `unfinished` lists the unfinished jobs over the same tools.
 // The transcript lookup answers what `{id}.jsonl` is in a Claude project folder: 'file' a regular file, 'link' a symbolic
 // link, undefined none; by default there is none.
 const JOB_PROMPT = (card) => `Run the resume skill for card #${card} as a Herdr job.`;
@@ -319,9 +324,9 @@ const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card)} ${CO
 // `text` as a regular expression that matches it literally.
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
-function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], tabNew, onLaunch }) {
-  const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues });
+/** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], origin?: string, repository?: { id: string, nameWithOwner: string }, tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
+function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
+  const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
   const fixture = { terminals: /** @type {{ address: string, state?: string, labels?: Record<string, string>, [field: string]: unknown }[]} */ ([]),
     details: /** @type {Record<string, any>} */ ({ t0: { ...liveRecord({ foregroundPid: 100 }), address: 't0', cwd: root } }), // any because a typed record fails tsc where tests read `details.t7.labels` (TS18048 at 680, 1045 and 1051 if optional) and the liveRecord and listing builders set `labels` on none or `status` to null (TS2322 at 1640 and 1776 if required)
     coordinatorAddresses: ['t0'], app: /** @type {string[][]} */ ([]), helpPanes: new Set(),
@@ -409,7 +414,7 @@ function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refu
     }
     return fixture.launch;
   };
-  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, worktrees });
+  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, worktrees, origin });
   // The options a coordinator wires beyond the tracker tools are typed loosely so the fake hands startJob what the command does.
   fixture.herdrApp = herdrApp;
   fixture.hc = hc;
@@ -451,9 +456,16 @@ const jobRunArgs = (name, card, tab, root) => {
     'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high', 'claude', '--permission-mode', 'auto', '--session-id', SESSION, '--', JOB_PROMPT(card)];
 };
 // A clone of workflowRepository's repository in a folder named `name`, fabraik unless given, so its jobs carry ROOT's job
-// names; the clone's path.
-function fabraikRepository(t, name = 'fabraik') {
+// names; the clone's path. With `marker`, the repository first commits it as its capability marker.
+/** @param {import('node:test').TestContext} t @param {string} [name] @param {string | null} [marker] */
+function fabraikRepository(t, name = 'fabraik', marker = null) {
   const source = workflowRepository(t);
+  if (marker !== null) {
+    writeFileSync(join(source, WORKFLOW_CAPABILITIES), marker);
+    pinGit(source, 'add', WORKFLOW_CAPABILITIES);
+    pinGit(source, 'commit', '-m', 'Workflow capabilities');
+    pinGit(source, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
   pinGit(source, 'clone', '--quiet', source, name);
   return join(source, name);
 }
@@ -6062,7 +6074,7 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     paginatedLabels = false, partialCard = false, busyCard = false, originUnavailable = false, reports = checks,
     savedHead = fixture.head, publishedHead = fixture.head, method = 'SQUASH', noRequiredChecks = false, review = '',
     statuses = /** @type {Record<string, string> | undefined} */ (undefined),
-    workflowLabel = '', missingWorkflowRoot = false,
+    workflowLabel = '', missingWorkflowRoot = false, boundRepository = '',
     existingJob = /** @type {ReturnType<ReturnType<typeof deliveryWorld>['job']> | undefined} */ (undefined),
     mode = '--queue-submit', entryId = '', admissionReceipt = '', enqueueReply = '', dequeueReply = '',
     observations = /** @type {{ pull?: { mergeQueueEntry?: object, timelineItems?: ReturnType<typeof queueTimeline> }, repoId?: string, unreadable?: boolean }[]} */ ([]),
@@ -6079,6 +6091,8 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     if (history) writeFileSync(join(job.worktree, '.agents', 'factory-settings.json'), settingsText({ jobHistory: true }));
     if (workflowLabel) job.terminal.labels['fabraik.workflow'] = workflowLabel;
     if (missingWorkflowRoot) delete env?.FABRAIK_WORKFLOW_ROOT;
+    // A bound Claude job carries the repository id the Home enrolled it under.
+    if (boundRepository && env) env.PRE_APPROVED_RUN_REPO = boundRepository;
     const folder = join(job.worktree, '.claude', 'worklog', `job_${card}-review-${head}`);
     mkdirSync(folder, { recursive: true });
     // `review` is a Review section both the saved write-up and the published body end with.
@@ -7292,10 +7306,115 @@ test('ANTI-REGRESSION: Herdr readiness ignores malformed records for unrelated r
     writeFileSync(foreignReady, '{');
     const invalidJson = await job.run(READY);
     assert.deepEqual({ invalidRecord, invalidJson }, { invalidRecord: 0, invalidJson: 0 }, job.output.join('\n'));
+
+    // A bound job reads readiness only where its origin verifies as its bound repository, and refuses before any lease read.
+    const bound = { env: { HC_TERMINAL_ID: job.address, PRE_APPROVED_RUN_REPO: DELIVERY_ID } };
+    const elsewhere = (args) => args[0] === 'repo'
+      ? JSON.stringify({ id: 'R_other_repository', nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } })
+      : job.ghExec(args);
+    let leaseReads = 0;
+    const countedLease = async () => {
+      leaseReads += 1;
+      throw new Error('the fixture counts lease reads');
+    };
+    const boundElsewhere = await job.run(READY, { ...bound, ghExec: elsewhere });
+    await job.run(READY, { ...bound, ghExec: elsewhere, readDeliveryLease: countedLease });
+    const boundHere = await job.run(READY, bound);
+    assert.deepEqual({ boundElsewhere, leaseReads, boundHere }, { boundElsewhere: 1, leaseReads: 0, boundHere: 0 }, job.output.join('\n'));
+
+    // A bound job whose origin verifies reads only its bound repository's lane, so a lease recorded for another repository id is not ready.
+    rmSync(foreignReady);
+    const foreignHold = foreign.go(HOLD);
+    try {
+      await world.observed(() => foreignHold.done || world.sleeping(foreign));
+      assert.equal(foreignHold.done, false, foreign.output.join('\n'));
+      assert.equal(await foreign.run(READY), 0, foreign.output.join('\n'));
+      const boundToOther = { env: { HC_TERMINAL_ID: foreign.address, PRE_APPROVED_RUN_REPO: DELIVERY_ID } };
+      const verifiesAsBound = (args) => args[0] === 'repo'
+        ? JSON.stringify({ id: DELIVERY_ID, nameWithOwner: 'example/two', defaultBranchRef: { name: 'main' } })
+        : foreign.ghExec(args);
+      const sleeps = world.sleepCount(foreign);
+      const otherLease = foreign.go(READY, { ...boundToOther, ghExec: verifiesAsBound });
+      await world.observed(() => otherLease.done || world.sleepCount(foreign) > sleeps);
+      if (!otherLease.done) world.tick(1_000);
+      assert.equal(await otherLease.result, 75, foreign.output.join('\n'));
+    } finally {
+      foreign.stop();
+      await foreignHold.result;
+    }
   } finally {
     job.stop();
     await hold.result;
   }
+});
+
+// new behaviour: a bound Claude job reserves and submits only where its origin verifies as its bound repository id, and a
+// mismatch is refused before the lane, the lease or the native queue.
+test('a bound Claude delivery refuses an origin that is not its bound repository before any lane read', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const job = world.job(17);
+  const bound = (repositoryId) => ({ env: { HC_TERMINAL_ID: job.address, PRE_APPROVED_RUN_REPO: repositoryId } });
+  const refused = job.go(HOLD, bound('R_other_repository'));
+  await world.observed(() => refused.done || world.sleeping(job));
+  const held = !refused.done;
+  if (held) {
+    // A held reservation is released before the test fails, so the failure cannot hang.
+    try {
+      await heldDelivery(world, job, refused);
+    } finally {
+      await stopDelivery(job, refused);
+      job.restart();
+    }
+  }
+  const hold = { held, status: held ? 'released' : await refused.result, lanes: readdirSync(world.lockRoot), receipt: existsSync(world.durable) };
+
+  const { command, mutationAttempts, assertNoReservation, unexpectedCalls } = queueDeliveryWorld(t, { claude: true });
+  const [fixture] = QUEUE_PULLS;
+  const elsewhere = command(fixture, { boundRepository: 'R_other_repository' });
+  const submit = { status: await elsewhere.result, enqueues: mutationAttempts.length };
+  assert.deepEqual({ hold, submit }, {
+    hold: { held: false, status: 1, lanes: [], receipt: false },
+    submit: { status: 1, enqueues: 0 },
+  }, `${job.output.join('\n')}\n${elsewhere.invocationOutput()}`);
+  assertNoReservation();
+
+  // The binding is the job's Herdr record label, not the caller's environment: an environment that omits the mark or
+  // names another id cannot drop or replace it.
+  const recorded = { held: false, status: 1, lanes: [], receipt: false };
+  const holdWithRecord = async (recordId, env) => {
+    const recordWorld = deliveryWorld(t);
+    const recordJob = recordWorld.job(17);
+    recordJob.terminal.labels['fabraik.repository'] = recordId;
+    const attempt = recordJob.go(HOLD, { env: { HC_TERMINAL_ID: recordJob.address, ...env } });
+    await recordWorld.observed(() => attempt.done || recordWorld.sleeping(recordJob));
+    const heldNow = !attempt.done;
+    if (heldNow) {
+      try {
+        await heldDelivery(recordWorld, recordJob, attempt);
+      } finally {
+        await stopDelivery(recordJob, attempt);
+        recordJob.restart();
+      }
+    }
+    return { held: heldNow, status: heldNow ? 'released' : await attempt.result, lanes: readdirSync(recordWorld.lockRoot), receipt: existsSync(recordWorld.durable) };
+  };
+  assert.deepEqual({
+    recordOnly: await holdWithRecord('R_other_repository', {}),
+    recordOverEnvironment: await holdWithRecord('R_other_repository', { PRE_APPROVED_RUN_REPO: DELIVERY_ID }),
+    environmentOverRecord: await holdWithRecord(DELIVERY_ID, { PRE_APPROVED_RUN_REPO: 'R_other_repository' }),
+  }, { recordOnly: recorded, recordOverEnvironment: recorded, environmentOverRecord: recorded }, 'the record decides the binding');
+  const recordedHolder = deliveryWorld(t);
+  const recordedJob = recordedHolder.job(17);
+  recordedJob.terminal.labels['fabraik.repository'] = DELIVERY_ID;
+  await stopDelivery(recordedJob, await heldDelivery(recordedHolder, recordedJob, recordedJob.go(HOLD)));
+
+  const holder = await heldDelivery(world, job, job.go(HOLD, bound(DELIVERY_ID)));
+  await stopDelivery(job, holder);
+  const here = command(fixture, { boundRepository: DELIVERY_ID });
+  assert.equal(await here.result, 0, here.invocationOutput());
+  assert.deepEqual(here.queueCalls.filter(({ operation }) => operation === 'enqueue').length, 1, here.invocationOutput());
+  assert.deepEqual(unexpectedCalls, []);
 });
 
 // existing behaviour: a held delivery whose readiness record was replaced ends instead of sleeping again
@@ -7714,6 +7833,23 @@ test('ANTI-REGRESSION: a stopped Herdr auto-merge settles before the next delive
   await lateWatchRecovery(t);
 });
 
+test('a delivery receipt naming another repository id stops the next delivery and keeps its bytes', async (t) => { // existing behaviour
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const first = world.job(17);
+  const hold = await heldDelivery(world, first);
+  const foreign = JSON.stringify({ ...JSON.parse(await armPrior(world, first)), repositoryId: 'R_another_repository' });
+  await stopDelivery(first, hold);
+  writeFileSync(world.durable, foreign);
+  world.setProvider(MERGED_PR);
+  const next = world.job(18);
+  assert.equal(await next.run(HOLD), 1, next.output.join('\n'));
+  assert.equal(next.history().at(-1)?.reason,
+    'Delivery stopped: the previous delivery receipt does not match the verified repository and merge-watch state context.');
+  assert.equal(readFileSync(world.durable, 'utf8'), foreign, 'a refused receipt keeps its bytes');
+  assert.equal(next.history().some((entry) => entry.phase === 'ready'), false, 'no readiness is published');
+});
+
 // new behaviour: a held Claude delivery arms its watch only on a pull request with no auto-merge request, since the
 // job merges the checked head itself; one already queued is refused, even where the job's own receipt names it, and
 // the receipt keeps its bytes.
@@ -7997,6 +8133,31 @@ test('967 a held Claude delivery stops before the webhook when GitHub does not c
     assert.deepEqual(routes.calls, [], `${differs}: no forwarder or hook call`);
     assert.equal(routes.hooks.size, 0, differs);
   }
+
+  // A bound job's watch refuses an origin that verifies as another id before its receipt read: no deliver event and no
+  // watch-state record. Its bound id with a name GitHub reports differently still reaches the webhook check.
+  const state = mkdtempSync(join(tmpdir(), 'bound-watch-history-'));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const settings = join(a.worktree, '.agents', 'factory-settings.json');
+  writeFileSync(settings, settingsText({ jobHistory: true }));
+  const historyFile = join(state, 'fabraik', 'job-history', 'github.com', 'example', 'one', '17.jsonl');
+  const bound = { env: { HC_TERMINAL_ID: a.address, XDG_STATE_HOME: state, PRE_APPROVED_RUN_REPO: DELIVERY_ID } };
+  for (const [name, verified, events, claims] of /** @type {[string, { id?: string, nameWithOwner?: string }, string[], number][]} */ ([
+    ['another id', { id: 'R_other_repository' }, [], 0],
+    ['its bound id', { nameWithOwner: 'Example/One' }, ['deliver'], 1],
+  ])) {
+    const routes = deliveryEventHost(world);
+    routes.releaseCleanup();
+    const endAtOnce = (pr, options) => routes.watch(pr, { ...options, untilSignal: async () => 'stopped' });
+    a.output.length = 0;
+    assert.equal(await a.run(['17', '--held-delivery'], { ...bound, ghExec: confirming(verified), watch: endAtOnce }), 1, `${name}: ${a.output.join('\n')}`);
+    const records = /** @type {Record<string, any>[]} */ (existsSync(historyFile) ? parseJobHistory(readFileSync(historyFile, 'utf8')).records : []); // any because a parsed record's fields are read by name
+    const recorded = records.map((record) => record.event.value);
+    assert.deepEqual({ events: recorded, claims: routes.claims.length, watchRecord: existsSync(world.watchFile) },
+      { events, claims, watchRecord: false }, `bound watch, origin verifies as ${name}: ${a.output.join('\n')}`);
+    assert.deepEqual(routes.calls, [], `${name}: no forwarder or hook call`);
+  }
+  writeFileSync(settings, settingsText());
 
   const routes = deliveryEventHost(world);
   const watching = a.go(['17', '--held-delivery'], { ghExec: confirming({}), watch: routes.watch });
@@ -10744,8 +10905,10 @@ test('the launch-job command starts claude with the job marks in its environment
 
 // The home coordinator runs each enrolled project from the home: the owner of every enrolled project below, its board number
 // 7, and an enrolled clone whose origin reads as that owner's GitHub repository of the clone's name while fetches stay local.
-function enrolledRepository(t, name) {
-  const clone = fabraikRepository(t, name);
+// Its workflow version carries the capability marker `marker`, BOUND_CAPABILITIES unless given, or none where null.
+/** @param {import('node:test').TestContext} t @param {string} name @param {string | null} [marker] */
+function enrolledRepository(t, name, marker = BOUND_CAPABILITIES) {
+  const clone = fabraikRepository(t, name, marker);
   const origin = `https://github.com/${ENROLLED_OWNER}/${name}.git`;
   pinGit(clone, 'remote', 'set-url', 'origin', origin);
   pinGit(clone, 'config', `url.${dirname(clone)}.insteadOf`, origin);
@@ -10754,10 +10917,13 @@ function enrolledRepository(t, name) {
 // A home beside the clone `clone`: a repository of one empty commit named home.
 const homeBeside = (clone) => committedRoot(join(dirname(clone), 'home'));
 // A start of the clone `root` from `home`: the home space holds the Coordinator t0, running from the home, and an empty tab
-// job 5 tbhomejob5; `project` is the clone's own space and `others` the further spaces listed between them.
-/** @param {{ root: string, home: string, project: object, others?: object[], pages?: unknown, branches?: number[] }} options */
-function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(), branches = [] }) {
-  const job = jobFixture({ root, coordinatorFolder: home, pages, branches,
+// job 5 tbhomejob5; `project` is the clone's own space and `others` the further spaces listed between them. The clone's origin
+// reads as `origin`, its enrolled GitHub repository unless given, and GitHub names that origin's repository R_<folder> as
+// `nameWithOwner`, the enrolled owner's repository of the folder's name unless given.
+/** @param {{ root: string, home: string, project: object, others?: object[], pages?: unknown, branches?: number[], origin?: string, nameWithOwner?: string }} options */
+function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(), branches = [],
+  origin = `https://github.com/${ENROLLED_OWNER}/${basename(root)}.git`, nameWithOwner = `${ENROLLED_OWNER}/${basename(root)}` }) {
+  const job = jobFixture({ root, coordinatorFolder: home, pages, branches, origin, repository: { id: `R_${basename(root)}`, nameWithOwner },
     spaces: [space('sphome', 'home', [['tbhomejob5', 'job 5']], null, home), ...others, project] });
   job.details.t0.cwd = home;
   return job;
@@ -10765,6 +10931,114 @@ function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(
 const runFlag = (run, flag) => run[run.indexOf(flag) + 1];
 const runLabels = (run) => run.filter((_, index) => run[index - 1] === '--label');
 const changingCalls = (job) => job.calls.filter(([verb]) => ['label', 'send', 'run'].includes(verb));
+const repoLookups = (job) => job.tracker.log.calls.filter(([tool, verb]) => tool === 'repo' && verb === 'view').length;
+
+// The clone `root` owing a drain: fetched main changes a shared workflow contract that local main lacks.
+function oweContractDrain(root) {
+  const local = pinGit(root, 'rev-parse', 'refs/heads/main');
+  writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin changed\n');
+  pinGit(root, 'commit', '-am', 'Change a shared contract');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  pinGit(root, 'reset', '--hard', local);
+  return local;
+}
+// A runner for the clone `root` that reads its refs and trees from the real repository and answers every other call, the origin
+// `origin` included, as the fake git of `job` does.
+const realRefsGit = (root, fake) => (args) => (args[0] === 'rev-parse' && (args.includes('--verify') || args.includes('--absolute-git-dir')) || ['ls-tree', 'cat-file'].includes(args[0])
+  ? execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }) : fake(args));
+
+// new behaviour
+test('coordinator home: an enrolled start looks up its origin once and refuses an origin changed during the follow-main drain', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const fixture = (origin) => {
+    const enrolled = enrolledRepository(t, 'enrolled');
+    const home = homeBeside(enrolled);
+    const local = oweContractDrain(enrolled);
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+    const fake = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root: enrolled, origin: origin ?? `https://github.com/${ENROLLED_OWNER}/enrolled.git` });
+    return { enrolled, home, local, job, git: realRefsGit(enrolled, fake) };
+  };
+  // The root owes a drain that no job holds, and the origin names another repository: the start is refused with no lookup of it.
+  const foreign = fixture(`https://github.com/${ENROLLED_OWNER}/renamed.git`);
+  assert.equal(await foreign.job.start(5, { coordinatorRoot: foreign.home, repository, git: foreign.git }), 1, foreign.job.lines.join('\n'));
+  assert.equal(repoLookups(foreign.job), 0, `repo view calls; ${foreign.job.lines.join('\n')}`);
+  assert.equal(foreign.job.lines.at(-1), `Card 5 not started: the origin of ${foreign.enrolled} is ${ENROLLED_OWNER}/renamed, not the enrolled ${repository}.`);
+  assert.deepEqual(changingCalls(foreign.job), [], 'no label, send or run');
+  // With the enrolled origin and a retained job pinned to local main, the same drain still pauses the start.
+  const held = fixture(undefined);
+  addRetained(held.job, 't11', retainedArgv([pinMark(held.enrolled, held.local)]), { ...workflowLabels(held.local), 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' });
+  assert.equal(await held.job.start(6, { coordinatorRoot: held.home, repository, git: held.git }), 1, held.job.lines.join('\n'));
+  assert.ok(held.job.lines.at(-1)?.includes(FRESH_STARTS_PAUSE), held.job.lines.join('\n'));
+  // A delivery state in a scratch folder, so the drain's lane read touches nothing of the host's.
+  const scratchDelivery = () => {
+    const world = deliveryWorld(t);
+    return { platform: 'linux', accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir };
+  };
+  // With the enrolled origin and no job holding the drain, the drain reaches the clear delivery lane: the origin is looked up
+  // once, the job launches bound to that lookup's repository id, and the open-draft read names the enrolled repository.
+  const clear = fixture(undefined);
+  assert.equal(await clear.job.start(5, { coordinatorRoot: clear.home, repository, git: clear.git, deliveryState: scratchDelivery() }), 0, clear.job.lines.join('\n'));
+  assert.equal(repoLookups(clear.job), 1, `repo view calls; ${clear.job.lines.join('\n')}`);
+  const { id } = JSON.parse(clear.job.tracker.options.rawGh(['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', `https://github.com/${repository}.git`]));
+  const [run, ...more] = clear.job.runs();
+  assert.deepEqual(more, [], clear.job.lines.join('\n'));
+  const launched = run.slice(run.indexOf('--json') + 2);
+  assert.deepEqual(launched.filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), [`PRE_APPROVED_RUN_REPO=${id}`], launched.join(' '));
+  assert.deepEqual(runLabels(run).filter((label) => label.startsWith('fabraik.repository=')), [`fabraik.repository=${id}`], run.join(' '));
+  const draftReads = clear.job.tracker.log.calls.filter(([tool, verb]) => tool === 'pr' && verb === 'list');
+  assert.notEqual(draftReads.length, 0, 'the open draft pull requests are read');
+  for (const read of draftReads) assert.equal(read[read.indexOf('--repo') + 1], `github.com/${repository}`, read.join(' '));
+  // The effective origin switches to another repository at the drain's first Herdr call and stays switched: the start is
+  // refused after the drain, with no lookup of the new origin and nothing labelled, sent or run.
+  const changed = fixture(undefined);
+  let switched = false;
+  const git = (args) => (switched && args[0] === 'remote' && args[1] === 'get-url' ? `https://github.com/${ENROLLED_OWNER}/foreign.git\n` : changed.git(args));
+  const herdrApp = (args) => {
+    if (repoLookups(changed.job) > 0) switched = true;
+    return changed.job.herdrApp(args);
+  };
+  assert.equal(await changed.job.start(5, { coordinatorRoot: changed.home, repository, git, herdrApp, deliveryState: scratchDelivery() }), 1, changed.job.lines.join('\n'));
+  assert.equal(repoLookups(changed.job), 1, `repo view calls; ${changed.job.lines.join('\n')}`);
+  assert.ok(!changed.job.tracker.log.calls.some(([tool, verb, ...rest]) => tool === 'repo' && verb === 'view' && rest.some((arg) => arg.includes('foreign'))), 'no lookup of the changed origin');
+  assert.equal(changed.job.lines.at(-1), `Card 5 not started: the origin of ${changed.enrolled} changed while the workflow drain was read; nothing was started.`);
+  assert.deepEqual(changingCalls(changed.job), [], 'no label, send or run');
+  // GitHub names the enrolled repository but with an id longer than delivery accepts: the start is refused as delivery
+  // would refuse it, before any drain or launch.
+  const malformed = fixture(undefined);
+  const longId = (args) => {
+    const reply = malformed.job.tracker.options.rawGh(args);
+    return args[0] === 'repo' && args[1] === 'view' ? JSON.stringify({ ...JSON.parse(reply), id: 'R'.repeat(257) }) : reply;
+  };
+  assert.equal(await malformed.job.start(5, { coordinatorRoot: malformed.home, repository, git: malformed.git, rawGh: longId, deliveryState: scratchDelivery() }), 1, malformed.job.lines.join('\n'));
+  assert.deepEqual(changingCalls(malformed.job), [], 'no label, send or run');
+  assert.deepEqual(malformed.job.runs(), [], malformed.job.lines.join('\n'));
+  assert.equal(malformed.job.lines.at(-1), `Card 5 not started: GitHub did not return a usable repository identity for the origin of ${malformed.enrolled}.`);
+  // A delivery readiness record in the lane of the verified repository id holds the start: the drain reads the project's own lane.
+  const own = fixture(undefined);
+  const ownState = scratchDelivery();
+  const ownLane = join(ownState.lockRoot, createHash('sha256').update(id).digest('hex'));
+  mkdirSync(ownLane, { mode: 0o700 });
+  writeFileSync(join(ownLane, 'ready.json'), JSON.stringify({}), { mode: 0o600 });
+  assert.equal(await own.job.start(5, { coordinatorRoot: own.home, repository, git: own.git, deliveryState: ownState }), 1, own.job.lines.join('\n'));
+  assert.deepEqual(changingCalls(own.job), [], 'no label, send or run');
+  assert.ok(own.job.lines.at(-1)?.includes('a delivery readiness record must drain before a shared contract changes.'), own.job.lines.join('\n'));
+  // The effective origin cannot be read after the drain: the start is refused as unreadable, not as changed.
+  const unreadable = fixture(undefined);
+  let failing = false;
+  const unreadableGit = (args) => {
+    if (failing && args[0] === 'remote' && args[1] === 'get-url') throw new Error('fatal: not a git repository');
+    return unreadable.git(args);
+  };
+  const failingHerdr = (args) => {
+    if (repoLookups(unreadable.job) > 0) failing = true;
+    return unreadable.job.herdrApp(args);
+  };
+  assert.equal(await unreadable.job.start(5, { coordinatorRoot: unreadable.home, repository, git: unreadableGit, herdrApp: failingHerdr, deliveryState: scratchDelivery() }), 1, unreadable.job.lines.join('\n'));
+  assert.equal(repoLookups(unreadable.job), 1, `repo view calls; ${unreadable.job.lines.join('\n')}`);
+  assert.deepEqual(changingCalls(unreadable.job), [], 'no label, send or run');
+  assert.equal(unreadable.job.lines.at(-1), `Card 5 not started: the origin of ${unreadable.enrolled} could not be read after the workflow drain; nothing was started.`);
+});
 
 // new behaviour
 test("coordinator home: two enrolled projects each start card 5 under the home's coordinator", async (t) => {
@@ -10780,9 +11054,10 @@ test("coordinator home: two enrolled projects each start card 5 under the home's
   Object.assign(next.terminals[0], { name: 'enrolled-job-5', cwd: enrolled });
   next.details.t20.name = 'enrolled-job-5';
   next.launch = { code: 0, stdout: JSON.stringify({ address: 't21' }), stderr: '' };
+  const bound = [];
   for (const { job, root, projectSpace, name } of [{ job: first, root: enrolled, projectSpace: 'spenrolled', name: 'enrolled-job-5' },
     { job: next, root: second, projectSpace: 'spsecond', name: 'second-job-5' }]) {
-    assert.equal(await job.start(5, { coordinatorRoot: home }), 0, `${name}: ${job.lines.join('\n')}`);
+    assert.equal(await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/${basename(root)}` }), 0, `${name}: ${job.lines.join('\n')}`);
     const runs = job.runs();
     assert.equal(runs.length, 1, name);
     const [run] = runs;
@@ -10794,6 +11069,121 @@ test("coordinator home: two enrolled projects each start card 5 under the home's
       assert.ok(labels.includes(label), `${name}: ${label} in ${labels.join(' ')}`);
     }
     assert.ok(!job.app.some((args) => args[1] === 'tab.new'), `${name}: the project's open tab job 5 is reused`);
+    // The job is bound to its own project's repository id, in its launch environment and on its record.
+    const id = `R_${basename(root)}`;
+    const launched = run.slice(run.indexOf('--json') + 2);
+    assert.deepEqual(launched.filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), [`PRE_APPROVED_RUN_REPO=${id}`], `${name}: ${launched.join(' ')}`);
+    assert.deepEqual(labels.filter((label) => label.startsWith('fabraik.repository=')), [`fabraik.repository=${id}`], `${name}: ${labels.join(' ')}`);
+    bound.push(id);
+  }
+  assert.notEqual(bound[0], bound[1], 'each project binds its own repository id');
+});
+
+// new behaviour
+test('coordinator home: an enrolled start refuses an origin that is not the enrolled github.com repository and a workflow version without project-bound publication', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  // The clone's raw config names the enrolled repository throughout; the effective origin is what the fake git prints.
+  for (const { label, marker, origin, nameWithOwner, lookups, refusal } of [
+    { label: 'an effective origin on another host', origin: `https://gitlab.com/${repository}.git`, lookups: 0,
+      refusal: () => 'Card 5 not started: Delivery stopped: the origin is not an explicit github.com repository.' },
+    { label: 'an effective github.com origin carrying credentials', origin: `https://user:token@github.com/${repository}.git`, lookups: 0,
+      refusal: () => 'Card 5 not started: admission origin must not contain credentials' },
+    { label: 'a GitHub repository of another name', nameWithOwner: `${ENROLLED_OWNER}/other`, lookups: 1,
+      refusal: (root) => `Card 5 not started: the origin of ${root} is ${repository} on GitHub as ${ENROLLED_OWNER}/other, not the enrolled ${repository}.` },
+    { label: 'an origin naming another repository that GitHub redirects to the enrolled one', origin: `https://github.com/${ENROLLED_OWNER}/renamed.git`, lookups: 0,
+      refusal: (root) => `Card 5 not started: the origin of ${root} is ${ENROLLED_OWNER}/renamed, not the enrolled ${repository}.` },
+    { label: 'a workflow version without the marker', marker: null,
+      refusal: (root) => `Card 5 not started: its workflow version ${pinGit(root, 'rev-parse', 'refs/heads/main')} predates project-bound publication.` },
+  ]) {
+    const enrolled = enrolledRepository(t, 'enrolled', marker);
+    const home = homeBeside(enrolled);
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
+      origin, nameWithOwner });
+    const status = await job.start(5, { coordinatorRoot: home, repository });
+    if (lookups !== undefined) assert.equal(repoLookups(job), lookups, `${label}: repo view calls; ${job.lines.join('\n')}`);
+    assert.equal(status, 1, `${label}: ${job.lines.join('\n')}`);
+    assert.equal(job.lines.at(-1), refusal(enrolled), label);
+    assert.deepEqual(changingCalls(job), [], `${label}: no label, send or run`);
+  }
+  // The enrolled effective origin is looked up exactly once and starts the card.
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = homeBeside(enrolled);
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+  assert.equal(await job.start(5, { coordinatorRoot: home, repository }), 0, job.lines.join('\n'));
+  assert.equal(repoLookups(job), 1, 'the enrolled origin makes one repo view call');
+});
+
+// new behaviour
+test('coordinator home: an enrolled recorded session resumes only under its recorded repository binding', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = homeBeside(enrolled);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const main = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
+  const refusal = (bound) => `Card 5's session ${KEPT_SESSION} could not be resumed: its record is bound to ${bound}, not ${repository} (R_enrolled); `
+    + 'nothing was started. hc rm t11 lets start begin card 5 afresh.';
+  const unconfirmed = (carried) => `Card 5's session ${KEPT_SESSION} could not be resumed: its replacement t20 carries fabraik.repository ${carried}, not R_enrolled; the replacement was removed, and the old record t11 is kept, so start 5 tries again.`;
+  for (const { label, binding, second, replacementBinding = 'R_enrolled', replaced, refused } of [
+    { label: 'another repository id', binding: 'R_old', refused: refusal('R_old') },
+    { label: 'no repository label', binding: undefined, refused: refusal('no repository') },
+    { label: 'records carrying different repository ids', binding: 'R_enrolled', second: 'R_old',
+      refused: `Card 5's session ${KEPT_SESSION} could not be resumed: its records carry different fabraik.repository labels; nothing was started. hc rm t11 and hc rm t12 lets start begin card 5 as a new session.` },
+    { label: 'a replacement whose read-back omits the repository label', binding: 'R_enrolled', replacementBinding: null, replaced: true, refused: unconfirmed('undefined') },
+    { label: 'a replacement whose read-back carries another repository id', binding: 'R_enrolled', replacementBinding: 'R_old', replaced: true, refused: unconfirmed('R_old') },
+    { label: 'the enrolled repository id', binding: 'R_enrolled', refused: undefined },
+  ]) {
+    // Card 5's finished job of the enrolled project, kept in its tab job 5 with its session, run start and binding.
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches: [5] });
+    const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' };
+    addKept(job, 't11', 5, 'finished', { ...keptLabels(5), ...scope, ...(binding === undefined ? {} : { 'fabraik.repository': binding }) });
+    if (second) addKept(job, 't12', 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': second });
+    Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
+    for (const address of second ? ['t11', 't12'] : ['t11']) Object.assign(job.details[address], { cwd: enrolled, name: 'enrolled-job-5' });
+    launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, ...(replacementBinding === null ? {} : { 'fabraik.repository': replacementBinding }) });
+    const status = await job.start(5, { coordinatorRoot: home, repository, ...resumeOptions('file') });
+    const said = `${label}: ${job.lines.join('\n')}`;
+    if (refused) {
+      assert.equal(status, 1, said);
+      assert.equal(job.lines.at(-1), refused, said);
+      const changes = job.calls.filter(([verb]) => ['run', 'kill', 'rm'].includes(verb));
+      if (replaced) {
+        assert.deepEqual(changes.map(([verb, address]) => (verb === 'run' ? verb : `${verb} ${address}`)), ['run', 'kill t20', 'rm t20'], `${label}: only the replacement is removed`);
+        assert.ok(job.details.t11, `${label}: the old record stays`);
+      } else {
+        assert.deepEqual(changes, [], `${label}: nothing is started or removed`);
+      }
+    } else {
+      assert.equal(status, 0, said);
+      const [run, ...more] = job.runs();
+      assert.deepEqual(more, [], said);
+      assert.ok(run.includes('--resume') && run.includes(KEPT_SESSION), `${label}: ${run.join(' ')}`);
+      assert.deepEqual(run.slice(run.indexOf('--json') + 2).filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), ['PRE_APPROVED_RUN_REPO=R_enrolled'], `${label}: ${run.join(' ')}`);
+      assert.ok(runLabels(run).includes('fabraik.repository=R_enrolled'), `${label}: ${run.join(' ')}`);
+    }
+  }
+  // A live stopped job is continued only under the verified repository id.
+  for (const { label, binding } of [
+    { label: 'a stopped job bound to another repository id', binding: 'R_old' },
+    { label: 'a stopped job with no repository label', binding: undefined },
+    { label: 'a stopped job bound to the enrolled repository id', binding: 'R_enrolled' },
+  ]) {
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
+      pages: [leanBoardPage([issue(5, { status: 'In progress' })])], branches: [5] });
+    job.addJob('t15', 5, 'claude', 'done', { 'fabraik.stopped': 'overload', 'fabraik.space': 'spenrolled', ...(binding === undefined ? {} : { 'fabraik.repository': binding }) });
+    Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
+    Object.assign(job.details.t15, { cwd: enrolled, name: 'enrolled-job-5' });
+    const status = await job.start(5, { coordinatorRoot: home, repository });
+    const said = `${label}: ${job.lines.join('\n')}`;
+    const carried = job.calls.filter(([verb]) => ['label', 'send'].includes(verb));
+    if (binding === 'R_enrolled') {
+      assert.equal(status, 0, said);
+      assert.deepEqual(carried, [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']], said);
+    } else {
+      assert.deepEqual(carried, [], `${label}: no label cleared and no carry-on sent`);
+      assert.equal(status, 1, said);
+      assert.equal(job.details.t15.labels['fabraik.stopped'], 'overload', `${label}: the stop marker stays`);
+    }
   }
 });
 
@@ -10969,6 +11359,7 @@ test("coordinator home: start --project starts only on the project's own Ready s
     if (started) {
       assert.equal(ran.status, 0, said);
       assert.equal(launches.length, 1, said);
+      assert.ok(launches[0].args.includes('PRE_APPROVED_RUN_REPO=R_enrolled'), `${said}\n${launches[0].args.join(' ')}`);
     } else {
       assert.equal(ran.status, 1, said);
       assert.ok(ran.stdout.split('\n').includes('Card 5 is not a startable Ready card.'), said);
@@ -11166,7 +11557,8 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // The job belongs to the second of two coordinated projects, the first being idle. Its folder is only compared between its
   // listing and its record, so any one absolute path serves. A live job holds the home's root while fetched main changes
-  // the home's project list, here the first project's board number; a retained one while it changes a shared contract.
+  // the home's project list, here the first project's board number; a retained one while it changes a shared contract,
+  // the capability marker included.
   const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
     space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
     space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
@@ -11183,6 +11575,14 @@ test("coordinator home: follow-main holds the home's root while a job of an enro
         mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
         writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin\n');
         pinGit(root, 'add', 'scripts/lib/workflow-pin.mjs');
+        pinGit(root, 'commit', '-m', 'Fetched main');
+      } },
+    { label: 'capability', status: 7, report: /retained job record t5\b/,
+      replies: { [jobKey]: listed('finished'), 'get:t5:--json': record('finished') },
+      commit: (root) => {
+        mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+        writeFileSync(join(root, WORKFLOW_CAPABILITIES), BOUND_CAPABILITIES);
+        pinGit(root, 'add', WORKFLOW_CAPABILITIES);
         pinGit(root, 'commit', '-m', 'Fetched main');
       } },
     { label: 'idle', status: 0, report: ROOT_ADVANCED, replies: {}, commit: empty },
@@ -11268,12 +11668,8 @@ test("ANTI-REGRESSION: a pending contract drain pauses fresh starts in its scope
   // root's follow-main would hold. A fresh start of card 6 pauses; card 5's own resume continues.
   const ownScope = async (card) => {
     const root = workflowRepository(t);
-    const local = pinGit(root, 'rev-parse', 'refs/heads/main');
+    const local = oweContractDrain(root);
     repairWorkflowSnapshot({ cwd: root, commit: local });
-    writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin changed\n');
-    pinGit(root, 'commit', '-am', 'Change a shared contract');
-    pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    pinGit(root, 'reset', '--hard', local);
     pinGit(root, 'branch', 'job/5');
     const job = pinnedFixture(root);
     addRetained(job, 't11', retainedArgv([pinMark(root, local)]), workflowLabels(local));
@@ -11676,8 +12072,8 @@ test('coordinator home: a home Coordinator runtime the project does not install 
   ]) {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
     job.details.t0 = { ...record, address: 't0', cwd: home };
-    const status = await job.start(5, { coordinatorRoot: home, runtimeOverride,
-      git: gitFor(settingsText({ runtimes: ['claude'] }), [], { root: enrolled, branches: [] }) });
+    const status = await job.start(5, { coordinatorRoot: home, runtimeOverride, repository: `${ENROLLED_OWNER}/enrolled`,
+      git: gitFor(settingsText({ runtimes: ['claude'] }), [], { root: enrolled, branches: [], origin: `https://github.com/${ENROLLED_OWNER}/enrolled.git` }) });
     assert.equal(status, 0, `${label}: ${job.lines.join('\n')}`);
     const runs = job.runs();
     assert.equal(runs.length, 1, label);
@@ -11907,4 +12303,30 @@ test('ANTI-REGRESSION: unfinished reports a closed draft-only card as unknown wi
   assert.equal(await job.unfinished({ classify }), 0, job.lines.join('\n'));
   assert.deepEqual(job.lines, ['#13 held: its card is closed, sweep class unknown']);
   assert.deepEqual(classified, []);
+});
+
+// The bound hook finds a job's registered checkout through a real Git run: the inventory holds a prunable sibling whose
+// folder is gone, and Git prints its own spelling of the paths (forward slashes on native Windows) while the root and the
+// expected worktree are native paths. This checks the registered-checkout lookup against a real Git worktree inventory.
+test('a bound job\'s registered checkout is found in Git\'s own path spelling beside a prunable sibling worktree', (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-registered-')));
+  t.after(() => {
+    writable(root);
+    rmSync(root, { recursive: true, force: true });
+  });
+  pinGit(root, 'init', '-b', 'main');
+  writeFileSync(join(root, 'notes.txt'), 'M1\n');
+  pinGit(root, 'add', '.');
+  pinGit(root, 'commit', '-m', 'M1');
+  const worktrees = join(root, '.claude', 'worktrees');
+  mkdirSync(worktrees, { recursive: true });
+  for (const card of [5, 6]) pinGit(root, 'worktree', 'add', '-b', `job/${card}`, join(worktrees, `job-${card}`));
+  rmSync(join(worktrees, 'job-6'), { recursive: true, force: true });
+  const env = gitEnvironment(5000);
+  const executable = gitExecutable({ env });
+  assert.ok(executable, 'local Git is available');
+  const git = (args) => execFileSync(executable, args, { cwd: root, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+  assert.match(git(['worktree', 'list', '--porcelain']), /prunable/, 'Git reports the deleted sibling as prunable');
+  assert.equal(checkedJobCheckout(root, 5, git).worktree, realpathSync.native(join(worktrees, 'job-5')));
+  assert.throws(() => checkedJobCheckout(root, 7, git), /job worktree inventory is ambiguous/);
 });

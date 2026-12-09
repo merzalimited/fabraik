@@ -25,10 +25,13 @@ export const STORE = 'fabraik-workflow';
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 // The shared contract whose change a retained delivery receipt holds for the owner.
 export const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
-// The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
-const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', DELIVERY_LANE_CONTRACT];
 // The marker naming what a workflow version's code supports; a version without it supports nothing it names.
 const CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
+// The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
+const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', DELIVERY_LANE_CONTRACT];
+// The paths whose change the follow-main drain holds on: the marker counts here but not for pin drift, where a path
+// absent on both sides would read as drift though it is none.
+const DRAIN_CONTRACTS = [...SHARED_CONTRACTS, CAPABILITIES];
 
 /**
  * @param {string} cwd
@@ -441,14 +444,15 @@ const readContract = (cwd, commit, path, what = 'the shared contract') => {
 };
 
 /**
- * Returns the shared contracts, as repository-relative paths, that differ between the commits `from` and `to`. The
- * settings file is compared by its parsed `hooks` value, every other path by its blob ID, so a line-ending-only change
- * counts. A path absent at both is unchanged. Throws an Error naming `<commit>:<path>` for any contract it cannot read.
+ * Returns the shared contracts and the capability marker, as repository-relative paths, that differ between the commits
+ * `from` and `to`. The settings file is compared by its parsed `hooks` value, every other path by its blob ID, so a
+ * line-ending-only change counts. A path absent at both is unchanged. Throws an Error naming `<commit>:<path>` for any
+ * contract it cannot read.
  * @param {{ cwd: string, from: string, to: string }} options
  * @returns {string[]}
  */
 export function contractChanges({ cwd, from, to }) {
-  return SHARED_CONTRACTS.filter((path) => {
+  return DRAIN_CONTRACTS.filter((path) => {
     const before = readContract(cwd, from, path);
     const after = readContract(cwd, to, path);
     if (before === undefined || after === undefined) return before !== after;

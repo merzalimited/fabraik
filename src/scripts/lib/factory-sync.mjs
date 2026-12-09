@@ -54,10 +54,11 @@
 // seat bytes its caller reads, which a push gate compares with a pushed commit. retuneCanonicalSeats is the canonical
 // repository's counterpart, which edits the seat files themselves.
 
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -67,6 +68,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { gitExecutable } from './posix-shell.mjs';
 import { checkContained, kindOf, leftOutCause, readSettingsFile, SETTINGS_PATH } from './runtimes.mjs';
 import { overrideProblems, parseSettings, seatsByPath, seatsRecord, substituteSeatSettings } from './seat-settings.mjs';
 
@@ -383,6 +385,20 @@ export function gitEnvironment(timeout, options) {
   }
   env.GIT_TERMINAL_PROMPT = '0';
   return env;
+}
+
+// A plain Git runner in `folder`: the Git is resolved first (on Windows only an absolute PATH entry's git.exe, never
+// the working directory), every spawn uses it, and the repository variables the environment carries are cleared.
+/** @param {string} folder
+ * @param {{ platform?: NodeJS.Platform, env?: NodeJS.ProcessEnv,
+ *   exists?: (path: any) => boolean, // any because tests inject partial stand-ins for the node functions
+ *   spawnSync?: (...args: any[]) => any, // any because tests inject partial stand-ins for the node functions
+ *   execFileSync?: (...args: any[]) => any }} [options] */ // any because tests inject partial stand-ins for the node functions
+export function gitRunner(folder, { platform = process.platform, env = process.env, exists = existsSync, spawnSync: spawn = spawnSync, execFileSync: execFile = execFileSync } = {}) {
+  const executable = gitExecutable({ platform, env, exists });
+  if (!executable) throw new Error('local Git is unavailable');
+  const cleared = gitEnvironment(5000, { executable, env, cwd: folder, platform, spawnSync: spawn });
+  return (args) => execFile(executable, args, { cwd: folder, env: cleared, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
 function git(root, ...args) {

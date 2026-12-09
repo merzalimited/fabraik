@@ -100,17 +100,13 @@ function canonicalWorktreeKey(path) {
   return longRealpath(path).normalize('NFC').toLowerCase();
 }
 
-function readWorktreeRecords(git) {
+export function readWorktreeRecords(git) {
   const records = parseWorktreeList(git(['worktree', 'list', '--porcelain', '-z']));
   if (!records) throw new Error('Git worktree inventory has an unreadable record');
   return records.map((record) => {
     if (CONTROL.test(record.path)) throw new Error('Git worktree inventory path contains a control character');
     return { path: record.path, branch: record.branch?.replace(/^refs\/heads\//, ''), head: record.HEAD };
   });
-}
-
-export function readWorktreeInventory(git) {
-  return readWorktreeRecords(git).map((record) => ({ ...record, key: canonicalWorktreeKey(record.path) }));
 }
 
 function readRunInventory(exec, git, records = readWorktreeRecords(git), closing = new Map(), board = fetchBoard(exec), suppliedDetails) {

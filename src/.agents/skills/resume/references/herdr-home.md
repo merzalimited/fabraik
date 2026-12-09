@@ -44,6 +44,11 @@ listed project, as [home-job.md](home-job.md) item 4a says.
   fit more than one waiting job, the home's own and any enrolled project's alike, such as `release #5` with a card 5
   waiting in the home and in a project, the coordinator changes no label, sends no answer, asks the owner one question
   naming each candidate and leaves the command pending; it resolves the exact live job before any write.
+- **Bound to its project.** Each Claude job the coordinator starts for an enrolled project carries that project's GitHub
+  repository id as well as its card, so the job publishes only from its registered job checkout, and publishes,
+  delivers and waits on checks only where its origin is that repository. A start refuses an origin that is not the
+  enrolled github.com repository, and a resumed session keeps the repository its record names. A project whose pinned
+  workflow version predates this binding starts no Home job until it is updated.
 - **Reads of every project.** At its startup, on each wake and before it ends its turn to sleep, the home runs
   `unfinished --project <name>` and `cards --project <name>` for each coordinated entry of `home-projects.json`, beside
   its own `unfinished` and `cards`, and starts a startable card of any project, so a home with no Ready card of its own

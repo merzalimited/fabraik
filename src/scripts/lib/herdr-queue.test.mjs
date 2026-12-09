@@ -10731,8 +10731,9 @@ test("answer-menu writes only the named ask's answer and refuses a changed, answ
   const blue = { [COLOUR.question]: { choices: ['Blue'] } };
   const text = (value) => ({ [COLOUR.question]: { text: value } });
 
-  const open = writeAsk(home, 't1', 1);
-  writeAsk(home, 't2', 2);
+  // Two projects run card 5 at once, and their asks share one id: only the named terminal's ask may take the answer.
+  const open = writeAsk(home, 't1', 1, { fields: { repository: 'acme/alpha', card: '5', worktree: '/projects/alpha/.claude/worktrees/job-5' } });
+  writeAsk(home, 't2', 1, { fields: { repository: 'acme/beta', card: '5', worktree: '/projects/beta/.claude/worktrees/job-5', askedAt: MENU_START + 9000 } });
   // Each refusal by why: the terminal and ask named, and the payload that would otherwise be taken.
   const refusals = {
     'an ask that is not there': { at: 't3', id: askIdOf(90), payload: reply(90, blue) },

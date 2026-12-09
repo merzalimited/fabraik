@@ -241,9 +241,10 @@ function apiClearsMarker(args) {
 // Returns a reason string when `cmd` should be blocked, or "" when it's allowed. `checkout` is the
 // hook's working-directory context, `{ cwd, isRootCheckout(dir), platform }`, whose platform picks the
 // path rules the walk resolves with; without it the root-checkout rule is not judged, and every other
-// rule is unchanged. `preApproved`, `{ boundCard, coordinated }` plus the optional `appJob`, `codexHerdr` and runner
-// injections publishCheck takes, identifies a pre-approved run; a `start` or `tracker` it carries is not read.
-// `coordinated` marks a Claude Herdr job and `codexHerdr` carries the verified Codex job binding.
+// rule is unchanged. `preApproved`, `{ boundCard, coordinated }` plus the optional `appJob`, `codexHerdr`, `bound` and
+// runner injections publishCheck takes, identifies a pre-approved run; a `start` or `tracker` it carries is not read.
+// `coordinated` marks a Claude Herdr job, `bound` carries a Claude job's repository id and registered checkout, and
+// `codexHerdr` carries the verified Codex job binding.
 // `appRun` marks an enrolled native session; `runUnavailable` is a refusal used for publication when
 // native classification failed. Either protects the reserved metadata name.
 // `runMarkUnreadable` is the cause where a desktop app session's first message, which may hold a run mark, cannot

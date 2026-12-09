@@ -285,6 +285,7 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   // reads, absent unless `preflightAt[at]`, else `preflight`, names a read's last argument, then the clone's own
   // inventory and fetched main.
   const cloneAnswer = (clone, at, rest) => {
+    if (rest[0] === '-C') return cloneAnswer(clone, rest[1], rest.slice(2));
     const key = rest.join(' ');
     if (rest[0] === 'config' && rest.includes('--show-origin')) return clone.preflightAt?.[at]?.[rest.at(-1)] ?? clone.preflight?.[rest.at(-1)] ?? reply(1);
     if (key === 'rev-parse --path-format=absolute --git-path hooks' || key === 'rev-parse --path-format=absolute --git-path modules') {
@@ -293,7 +294,25 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     if (key === 'ls-files --stage -z') return reply(0, '');
     if (at !== clone.root) {
       const record = clone.records.find(({ path }) => path === at);
-      return rest[0] === 'rev-parse' && rest.at(-1) === 'HEAD' ? reply(0, `${record.head}\n`) : undefined;
+      if (rest[0] === 'rev-parse' && rest.at(-1) === 'HEAD') return reply(0, `${record.head}\n`);
+      if (key === 'status --porcelain -z --untracked-files=normal --ignored=matching') return reply(0, '');
+      return key === 'ls-files -v -z' ? reply(0, 'H kept.txt\0') : undefined;
+    }
+    // A removal of one of the clone's registered worktrees deletes its folder and record, and a forced branch delete its tip.
+    const removed = /^worktree remove (?:--force )?(.+)$/.exec(key)?.[1];
+    const target = clone.records.find(({ path }) => path === removed);
+    if (target) {
+      rmSync(target.path, { recursive: true });
+      clone.records = clone.records.filter((entry) => entry !== target);
+      return reply(0);
+    }
+    const job = /^branch -d job\/([1-9]\d*)$/.exec(key)?.[1];
+    if (job) return reply(1, '', NOT_MERGED.replaceAll('job/23', `job/${job}`));
+    const forced = /^branch -D -- job\/([1-9]\d*)$/.exec(key)?.[1]
+      ?? /^-c branch\.job\/([1-9]\d*)\.remote=\. -c branch\.job\/\1\.merge=refs\/remotes\/origin\/main branch -d -- job\/\1$/.exec(key)?.[1];
+    if (forced) {
+      delete clone.tips[forced];
+      return reply(0);
     }
     if (key === 'config --get remote.origin.url' || key === 'remote get-url origin') return reply(0, `https://github.com/${clone.repository}.git\n`);
     if (key === 'worktree list --porcelain -z') return reply(0, worktreeListing([{ path: clone.root, branch: 'refs/heads/main' }, ...clone.records]));
@@ -302,9 +321,13 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     }
     const card = /^rev-parse --verify --quiet refs\/heads\/job\/([1-9]\d*)$/.exec(key)?.[1];
     if (card) return clone.tips?.[card] ? reply(0, `${clone.tips[card]}\n`) : reply(1);
+    const tipped = /^rev-parse --verify refs\/heads\/job\/([1-9]\d*)$/.exec(key)?.[1];
+    if (tipped) return clone.tips?.[tipped] ? reply(0, `${clone.tips[tipped]}\n`) : reply(128, '', 'fatal: Needed a single revision\n');
     if (key === 'rev-parse --verify --quiet refs/remotes/origin/main') return reply(0, `${MAIN}\n`);
     if (key === 'rev-parse --path-format=absolute --git-common-dir') return reply(0, `${join(clone.root, '.git')}\n`);
     if (key === `merge-base --is-ancestor ${AFTER} ${MAIN}`) return reply(1);
+    if (rest[0] === 'merge-base' && rest[1] === '--is-ancestor' && rest[3] === MAIN && state.commits?.[rest[2]]) return state.commits[rest[2]].inMain;
+    if (key.startsWith('log -1 --format=%B ') && state.commits?.[rest.at(-1)]) return state.commits[rest.at(-1)].message ?? reply(0, 'job changes\n');
     return defaultCleanupSettings(key);
   };
   // The card read and merged pull request list of a card other than job/23's, in the repository or a home's clone.
@@ -325,7 +348,7 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     const key = args.join(' ');
     if (name === 'git') {
       // A merged pull request's branch is deleted in the C locale.
-      if (/^branch -d job\/[1-9]\d*$/.test(key)) assert.deepEqual(options.env, { ...GIT.env, LC_ALL: 'C' });
+      if (/^(?:-C \S+ )?branch -d job\/[1-9]\d*$/.test(key)) assert.deepEqual(options.env, { ...GIT.env, LC_ALL: 'C' });
       else assert.equal(options.env, GIT.env, `git ran without the seam's environment: ${key}`);
       if (/^(?:-C .* )?config --null --get-all branch\.job\/[1-9]\d*\.merge$/.test(key)) return reply(1);
       if (args[0] === '-C' && state.clones) {
@@ -6144,6 +6167,34 @@ test('ANTI-REGRESSION: sweep: an orphan Codex outer folder holding only its mark
     assert.equal(readFileSync(join(settled, CODEX_MARKER), 'utf8'), '');
     assert.deepEqual(s.unexpected, []);
   });
+});
+
+test("sweep: a home sweep cleans one project's finished job 5 and keeps the sibling project's job 5 checkout and branch", { skip: SKIP_POSIX }, async (t) => { // existing behaviour
+  const s = emptyScenario(t);
+  const [alpha, beta] = homeClones(s, ['alpha', 'beta']);
+  const jobOf = (clone) => join(s.mainDir, 'worktrees', clone.name, 'job-5');
+  for (const clone of [alpha, beta]) {
+    mkdirSync(jobOf(clone), { recursive: true });
+    clone.records.push({ path: jobOf(clone), branch: 'refs/heads/job/5', head: OWN_TIP });
+    clone.tips = { 5: OWN_TIP };
+  }
+  alpha.jobs = { 5: { prs: [listedPr({ headRefName: 'job/5', headRefOid: OWN_TIP, url: 'https://github.com/example/alpha/pull/42' })] } };
+  beta.jobs = { 5: { card: { state: 'OPEN', stateReason: null }, prs: [] } };
+  s.state.commits = { [OWN_TIP]: { inMain: reply(1) }, [MERGE]: { inMain: reply(0) } };
+  const result = await s.cleanup(['--sweep']);
+  const report = JSON.stringify(result);
+  assert.equal(existsSync(jobOf(alpha)), false, report);
+  assert.equal(alpha.tips[5], undefined, report);
+  assert.ok(existsSync(jobOf(beta)), report);
+  assert.equal(beta.tips[5], OWN_TIP, report);
+  // Each git command run in a clone, without its `-C <clone>`.
+  const inClone = (clone) => s.calls
+    .filter(([command, ...args]) => command === 'git' && args.includes('-C') && [clone.root, jobOf(clone)].includes(args[args.indexOf('-C') + 1]))
+    .map(([, ...args]) => args.filter((_, index) => index !== args.indexOf('-C') && index !== args.indexOf('-C') + 1).join(' '));
+  assert.ok(inClone(alpha).some((command) => command.startsWith('worktree remove ')), report);
+  assert.deepEqual(inClone(beta).filter((command) => /^(?:worktree remove|branch -[dD])/.test(command)), [], report);
+  assert.ok(result.out.some((line) => line.startsWith('sweep #5 open: untouched')), report);
+  assert.deepEqual(s.unexpected, []);
 });
 
 test('ANTI-REGRESSION: sweep: a home clone whose preflight reads find a file monitor or hook is held, no other git command runs in it, and the next project is still swept', { skip: SKIP_POSIX }, async (t) => { // new behaviour

@@ -29,7 +29,7 @@ import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRep
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
-import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeInventory, readyOnBoard } from './pre-approved-run.mjs';
+import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeRecords, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, CODEX_ROOT_THREAD, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef } from './tracker.mjs';
 import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
@@ -1248,9 +1248,10 @@ const AWAITING_PUSH = 'Awaiting push';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 
 // The cards with a local branch job/N, a registered job worktree or an open draft pull request from a branch job/N, in card
-// order: card → `{ branch, worktree, draft }`, with the worktree's registered path and the pull request's number.
-/** @param {{ worktrees: Map<number, string>, git: (args: string[]) => string, gh: (args: string[]) => string }} reads */
-function jobSources({ worktrees, git, gh }) {
+// order: card → `{ branch, worktree, draft }`, with the worktree's registered path and the pull request's number. Given
+// `repository`, the draft read names that github.com repository instead of the one gh infers from the checkout.
+/** @param {{ worktrees: Map<number, string>, git: (args: string[]) => string, gh: (args: string[]) => string, repository?: string }} reads */
+function jobSources({ worktrees, git, gh, repository }) {
   /** @type {Map<number, { branch: boolean, worktree: string | undefined, draft: number | undefined }>} */
   const sources = new Map();
   const of = (card) => {
@@ -1260,7 +1261,7 @@ function jobSources({ worktrees, git, gh }) {
   };
   for (const card of jobBranchCards(git)) of(card).branch = true;
   for (const [card, path] of worktrees) of(card).worktree = path;
-  const drafts = readOf('the open draft pull requests', () => JSON.parse(gh(DRAFT_READ)));
+  const drafts = readOf('the open draft pull requests', () => JSON.parse(gh(repository ? [...DRAFT_READ, '--repo', `github.com/${repository}`] : DRAFT_READ)));
   if (!Array.isArray(drafts) || !drafts.every((pull) => Number.isInteger(pull?.number) && typeof pull.headRefName === 'string')) {
     throw new Error('the open draft pull requests could not be read: gh pr list printed no list of pull requests');
   }
@@ -1361,11 +1362,11 @@ function unfinishedVerdicts({ root, sources, cards, details, running, hostname, 
 // and the comments of each card found through the gated `gh`, and Herdr through `hc`. A card missing from the board read is
 // read from its issue: a closed one enters `cards` as closed, an open one throws in unfinishedVerdicts, and one whose issue cannot
 // be read throws here, naming the card and the cause; it throws, naming the cause, where any read fails.
-/** @param {{ root: string, git: (args: string[]) => string, gate: ReturnType<typeof trackerGate>, board?: import('./board.mjs').BoardIdentity, hc: HerdrCommand, space: string | undefined, hostname: string, only?: number, platform?: NodeJS.Platform, worktrees: Map<number, string>, except?: string, stoppedWindowsLaunchers?: boolean, classify?: (card: number, source: { branch: boolean }) => { cls: string } | undefined }} reads */
+/** @param {{ root: string, git: (args: string[]) => string, gate: ReturnType<typeof trackerGate>, board?: import('./board.mjs').BoardIdentity, hc: HerdrCommand, space: string | undefined, hostname: string, only?: number, platform?: NodeJS.Platform, worktrees: Map<number, string>, repository?: string, except?: string, stoppedWindowsLaunchers?: boolean, classify?: (card: number, source: { branch: boolean }) => { cls: string } | undefined }} reads */
 async function unfinishedJobs({ root, git, gate, board, hc, space, hostname, only, platform = process.platform,
-  worktrees, except, stoppedWindowsLaunchers, classify }) {
+  worktrees, repository, except, stoppedWindowsLaunchers, classify }) {
   const { gh } = gate;
-  const sources = jobSources({ worktrees, git, gh });
+  const sources = jobSources({ worktrees, git, gh, repository });
   if (only !== undefined) for (const card of sources.keys()) if (card !== only) sources.delete(card);
   if (sources.size === 0) return [];
   const numbers = [...sources.keys()];
@@ -1420,8 +1421,11 @@ const RUN_START = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 const gitPaths = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir'];
 
+// Git for Windows prints forward-slash paths; compare them in the host's native form there and exactly elsewhere.
+const gitHostPath = (path) => process.platform === 'win32' ? win32.normalize(path) : path;
+
 export function integrationGitDir(root, git) {
-  const paths = git(gitPaths).trimEnd().split('\n');
+  const paths = git(gitPaths).trimEnd().split('\n').map(gitHostPath);
   const gitDir = join(root, '.git');
   if (!isDeepStrictEqual(paths, [root, gitDir, gitDir]) || realpathSync.native(gitDir) !== gitDir) {
     throw new Error('unverified Git integration root');
@@ -1431,11 +1435,12 @@ export function integrationGitDir(root, git) {
 
 export function checkedJobCheckout(root, card, git) {
   const gitDir = integrationGitDir(root, git);
-  const matches = readWorktreeInventory(git).filter(({ branch }) => branch === `job/${card}`);
+  // Only this job's record is resolved on disk, so a sibling's missing folder cannot fail its check.
+  const matches = readWorktreeRecords(git).filter(({ branch }) => branch === `job/${card}`);
   if (matches.length !== 1) throw new Error('job worktree inventory is ambiguous');
-  const [{ path: worktree }] = matches;
+  const worktree = gitHostPath(matches[0].path);
   if (worktree === root || !managedPath(worktree) || realpathSync.native(worktree) !== worktree) throw new Error('noncanonical worktree');
-  const [top, admin, common, ...extra] = git(['-C', worktree, ...gitPaths]).trimEnd().split('\n');
+  const [top, admin, common, ...extra] = git(['-C', worktree, ...gitPaths]).trimEnd().split('\n').map(gitHostPath);
   if (extra.length || top !== worktree || common !== gitDir || admin === common || !isAbsolute(admin)
       || realpathSync.native(admin) !== admin) throw new Error('unverified linked worktree');
   return { worktree, admin };
@@ -1535,9 +1540,11 @@ const WORKFLOW_ROOT_MARK = 'FABRAIK_WORKFLOW_ROOT=';
 export const ENVIRONMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for `suffix`.
 const jobTerminalName = (root, suffix) => basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
-// The launch marks of a job; only a Claude job carries its pinned workflow root `workflowRoot`.
-export const jobLaunchMarks = (card, runStart, workflowRoot) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
-  `PRE_APPROVED_RUN_CARD=${card}`, 'FABRAIK_COORDINATED_JOB=1', ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];
+// The launch marks of a job; only a Claude job carries its pinned workflow root `workflowRoot`, and only a Claude job a home
+// starts for an enrolled project the GitHub id `repositoryId` of the repository it is bound to.
+export const jobLaunchMarks = (card, runStart, workflowRoot, repositoryId) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
+  `PRE_APPROVED_RUN_CARD=${card}`, ...(repositoryId === undefined ? [] : [`PRE_APPROVED_RUN_REPO=${repositoryId}`]), 'FABRAIK_COORDINATED_JOB=1',
+  ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];
 
 // Leaves the store's copy of `commit` verified, repairing it, which prints the paths it moves, where it fails the check.
 function ensureWorkflowSnapshot(root, commit, dir) {
@@ -1832,10 +1839,11 @@ function recordedCodexChoice(labels, argv, thread) {
   return { model, effort };
 }
 
-// The session card `card`'s job `records` hold, and whether it can be resumed: `{ session, runStart, workflow, model?, effort? }`, its workflow
+// The session card `card`'s job `records` hold, and whether it can be resumed: `{ session, runStart, workflow, model?, effort?, repository? }`, its workflow
 // `{ commit, mark? }` or undefined for a pre-pin job (see recordWorkflow) and its recorded fabraik.model and fabraik.effort, both
 // absent for a job recorded before they were labelled and then taken from the one model and effort its records' launch arguments carry
-// (ANTHROPIC_MODEL and CLAUDE_CODE_EFFORT_LEVEL entries before the first `claude` element), or `{ session, cause }` where the records disagree,
+// (ANTHROPIC_MODEL and CLAUDE_CODE_EFFORT_LEVEL entries before the first `claude` element) and its fabraik.repository label, absent
+// for a job no home bound to a repository, or `{ session, cause }` where the records disagree,
 // a label is malformed, or `transcript(session)` finds no regular transcript file ('file'; 'link' or undefined refuse). The
 // session is checked as a v4 UUID before it names any path.
 function recordedSession(records, transcript) {
@@ -1896,7 +1904,9 @@ function recordedSession(records, transcript) {
     return { session, cause: `its records carry different workflow versions (${records.map(({ address }, i) => `${address} ${claims[i]?.commit ?? 'none'}`).join(', ')})` };
   }
   const workflow = claims.find((claim) => claim?.mark) ?? claims[0] ?? undefined;
-  return { session, runStart, workflow, model: model ?? launch?.model, effort: effort ?? launch?.effort };
+  const repositories = recorded('fabraik.repository');
+  if (repositories.length > 1) return { session, cause: 'its records carry different fabraik.repository labels' };
+  return { session, runStart, workflow, model: model ?? launch?.model, effort: effort ?? launch?.effort, repository: repositories[0] };
 }
 
 // The model and effort the launch arguments of job `records` carry, as `{ model, effort }`; undefined where no record's carry either, or `{ cause }` where one repeats a variable, is a half pair, malformed, or the pairs differ.
@@ -3186,9 +3196,9 @@ export function deliveryLaneHold(lane, laneChanged) {
 // project's job and the delivery lane; then the home drain, which holds while a job of a project either list coordinates
 // is live or retained and the change touches the project list or the home coordinator contract. It returns undefined
 // where nothing is owed, else `{ code, reason }`: 7 holds, 1 where the decision cannot be read. `gitDir`, `localChanges`,
-// `lane` and `laneHold` expose the reads it cached for the locked recheck.
-/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string }} options */
-function rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid }) {
+// `lane` and `laneHold` expose the reads it cached for the locked recheck. `verified` is passed to deliveryLaneRecords.
+/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string }} options */
+function rootDrain({ git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }) {
   let gitDir;
   let localChanges;
   let lane;
@@ -3215,7 +3225,7 @@ function rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, f
     if (!localChanges.length) return undefined;
     const holder = unpinned ?? (await projectJob(listAt(localOid)))?.address;
     if (holder) return pinHold(holder);
-    lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform } });
+    lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform }, verified });
     return laneHold();
   };
   const homeDrain = async () => {
@@ -3246,8 +3256,8 @@ function rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, f
 
 // The drain `root`'s follow-main would owe now, read through `git` bound to it: undefined where local main and fetched
 // main agree or nothing is owed, else rootDrain's `{ code, reason }`, code 1 where it cannot be read.
-/** @param {{ root: string, git: (args: string[]) => string, gh: (args: string[]) => string, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform }} options */
-async function pendingRootDrain({ root, git, gh, hc, herdrApp, platform }) {
+/** @param {{ root: string, git: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform }} options */
+async function pendingRootDrain({ root, git, gh, deliveryState, verified, hc, herdrApp, platform }) {
   try {
     const ref = (name) => {
       try {
@@ -3265,7 +3275,7 @@ async function pendingRootDrain({ root, git, gh, hc, herdrApp, platform }) {
     const records = here.length
       ? await rootJobActivity({ hc, space: here[0].id, root, worktrees: registeredWorktrees(root, git, platform), platform, store: storeOf(git, platform) })
       : { pins: new Map() };
-    return await rootDrain({ git, gh, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
+    return await rootDrain({ git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
   } catch (error) {
     return { code: 1, reason: reasonOf(error) };
   }
@@ -3612,9 +3622,12 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // runtime is checked against the project's installed runtimes. Before any label, send or run it refuses, exit 1, while the
 // project's own space runs a Coordinator, and refuses any Codex job, fresh, recorded or stopped, whose binding needs a
 // Coordinator in the project's space. A fresh start pauses, exit 1, while its root's follow-main owes a drain, and a
-// project's also while the home's does, read through `homeGit` bound to `coordinatorRoot`.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, homeGit?: (args: string[]) => string, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
-export async function startJob({ root, coordinatorRoot = root, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print,
+// project's also while the home's does, read through `homeGit` bound to `coordinatorRoot`. A home's job is bound to the
+// GitHub id of the project's origin: it refuses, exit 1, an origin that is not the github.com repository `repository`
+// names, a recorded session whose fabraik.repository label is not that id and a workflow version without project-bound
+// publication, and launches the Claude job with PRE_APPROVED_RUN_REPO=<id> and the label fabraik.repository=<id>.
+/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
+export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, readBoard, ...tracker }) {
   if (!parent) {
@@ -3670,7 +3683,7 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
     board = readBoard?.(gate.gh);
     const worktrees = registeredWorktrees(root, git);
     earlierWorktree = worktrees.get(card);
-    [unfinished] = await unfinishedJobs({ root, git, gate, board, hc, space: space.id, hostname, only: card, worktrees, stoppedWindowsLaunchers });
+    [unfinished] = await unfinishedJobs({ root, git, gate, board, hc, space: space.id, hostname, only: card, worktrees, repository, stoppedWindowsLaunchers });
   } catch (error) {
     const ended = gate.ended(print);
     if (ended !== undefined) return ended;
@@ -3733,20 +3746,6 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
         || (holder && stopped?.detail !== `${holder.stopped}, terminal ${holder.address}`)) {
         throw new Error('the job terminal records changed since the card was read');
       }
-      // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
-      if (!stopped && records.length === 0) {
-        const scopes = [{ root, git, whose: '' }];
-        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, whose: ` in the home ${coordinatorRoot}` });
-        for (const scope of scopes) {
-          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, hc, herdrApp, platform });
-          if (pending) {
-            print(pending.code === 7
-              ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
-              : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`);
-            return 1;
-          }
-        }
-      }
       const requireJobRuntime = (jobRuntime) => {
         if (runtimeOverride !== undefined && runtimeOverride !== jobRuntime) {
           throw new Error(`the recorded job runtime is ${jobRuntime}; using ${runtimeOverride} would switch an existing job's runtime`);
@@ -3760,6 +3759,58 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
         print(`Card ${card} not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.`);
         return 1;
       }
+      // A failed origin lookup or an origin off github.com throws, refused below as the card not started.
+      let verified;
+      let origin;
+      let slug;
+      if (coordinatorRoot !== root) {
+        // The effective origin must name the enrolled github.com repository before any provider lookup, and the lookup must read that same origin.
+        origin = readOrigin({ git });
+        slug = deliveryOriginSlug(origin);
+        const enrolled = repository?.toLowerCase();
+        if (slug.toLowerCase() !== enrolled) {
+          print(`Card ${card} not started: the origin of ${root} is ${slug}, not the enrolled ${repository}.`);
+          return 1;
+        }
+        verified = originRepository({ git, exec: gate.gh, origin });
+        if (!deliveryIdentity(verified)) {
+          print(`Card ${card} not started: GitHub did not return a usable repository identity for the origin of ${root}.`);
+          return 1;
+        }
+        if (verified.nameWithOwner.toLowerCase() !== enrolled) {
+          print(`Card ${card} not started: the origin of ${root} is ${slug} on GitHub as ${verified.nameWithOwner}, not the enrolled ${repository}.`);
+          return 1;
+        }
+      }
+      // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
+      if (!stopped && records.length === 0) {
+        // The project's lane read reuses the identity verified above rather than reading and looking up the origin again.
+        const scopes = [{ root, git, whose: '', verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug } }];
+        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined });
+        for (const scope of scopes) {
+          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, deliveryState, hc, herdrApp, platform });
+          if (pending) {
+            print(pending.code === 7
+              ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
+              : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`);
+            return 1;
+          }
+        }
+        // The effective origin can still change after this check, so the bound publication hook and delivery verify the repository binding again before acting.
+        if (verified) {
+          let current;
+          try {
+            current = readOrigin({ git });
+          } catch {
+            print(`Card ${card} not started: the origin of ${root} could not be read after the workflow drain; nothing was started.`);
+            return 1;
+          }
+          if (current !== origin) {
+            print(`Card ${card} not started: the origin of ${root} changed while the workflow drain was read; nothing was started.`);
+            return 1;
+          }
+        }
+      }
       if (stopped) {
         if (runtimeOverride !== undefined) {
           const address = stopped.address;
@@ -3768,6 +3819,11 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
             && stoppedKind(interpretTerminal(native, true)) === holder.stopped && stoppedJobRuntime(native, root, platform, node);
           if (!jobRuntime) throw new Error(`the recorded job runtime at ${address} could not be verified`);
           requireJobRuntime(jobRuntime);
+        }
+        const stoppedBinding = verified && (await readRecord(hc, stopped.address, 'verify the stopped job repository binding', (record) => record))?.labels?.['fabraik.repository'];
+        if (verified && stoppedBinding !== verified.id) {
+          print(`Card ${card}'s stopped job ${stopped.address} was not continued: its record is bound to ${stoppedBinding ?? 'no repository'}, not ${repository} (${verified.id}); nothing was sent.`);
+          return 1;
         }
         // The label goes first and is not put back: a failed send leaves the job counted again, the safe side.
         const cleared = await hc(['label', stopped.address, 'fabraik.stopped=']);
@@ -3783,6 +3839,10 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
       const recorded = recordedRuntime === 'claude' ? recordedSession(records, transcript) : undefined;
       if (recorded?.cause) {
         print(`Card ${card}'s session ${recorded.session} could not be resumed: ${recorded.cause}; nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} as a new session.`);
+        return 1;
+      }
+      if (verified && recorded && recorded.repository !== verified.id) {
+        print(`Card ${card}'s session ${recorded.session} could not be resumed: its record is bound to ${recorded.repository ?? 'no repository'}, not ${repository} (${verified.id}); nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
         return 1;
       }
       const jobRuntime = recordedRuntime ?? runtimeOverride ?? jobChoice?.runtime ?? jobRuntimeUnder(runtime, settings.installed);
@@ -3877,6 +3937,10 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
           pin = { commit, dir: join(store, commit) };
           ensureWorkflowSnapshot(root, commit, pin.dir);
         }
+        if (verified && !pinCapabilities({ cwd: root, commit: pin.commit }).has('project-bound-publish')) {
+          print(`Card ${card} not started: its workflow version ${pin.commit} predates project-bound publication.`);
+          return 1;
+        }
         if (recorded) {
           let drifted;
           try {
@@ -3916,7 +3980,7 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
         }
         return launched;
       };
-      const marks = jobLaunchMarks(card, runStart, pin?.dir);
+      const marks = jobLaunchMarks(card, runStart, pin?.dir, verified?.id);
       if (codexPreflight) {
         const { executable, verifyExecutable } = codexPreflight;
         const thread = predecessor?.binding.threadId;
@@ -3966,7 +4030,8 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
       const labels = { 'fabraik.card': String(card), 'fabraik.session': session, 'fabraik.runstart': runStart, 'fabraik.workflow': workflow, 'fabraik.model': model, 'fabraik.effort': effort };
       // Windows has no /usr/bin/env: its tab runs the pinned version's launch-job command, which sets the same marks.
       const launcher = platform === 'win32' ? [node, win32.join(/** @type {{ dir: string }} */ (pin).dir, 'scripts', 'coordinator.mjs'), 'launch-job'] : marks.slice(0, 1);
-      const run = (claude) => launch([`fabraik.session=${session}`, `fabraik.workflow=${workflow}`, `fabraik.model=${model}`, `fabraik.effort=${effort}`], [...launcher, ...marks.slice(1), `ANTHROPIC_MODEL=${model}`,
+      const run = (claude) => launch([`fabraik.session=${session}`, `fabraik.workflow=${workflow}`, `fabraik.model=${model}`, `fabraik.effort=${effort}`,
+        ...(verified ? [`fabraik.repository=${verified.id}`] : [])], [...launcher, ...marks.slice(1), `ANTHROPIC_MODEL=${model}`,
         `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'claude', '--permission-mode', 'auto', ...claude]);
       if (!recorded) {
         const launched = await run(['--session-id', session, '--', jobPrompt(card)]);
@@ -4006,7 +4071,9 @@ export async function startJob({ root, coordinatorRoot = root, card, login, runt
       let mismatch;
       try {
         const carried = await readRecord(hc, replacement, 'show its labels', (record) => record.labels);
-        mismatch = RESUMED_LABELS.filter((label) => carried?.[label] !== labels[label]).map((label) => `${label} ${carried?.[label]}, not ${labels[label]}`).join('; ');
+        const expected = verified ? { ...labels, 'fabraik.repository': verified.id } : labels;
+        const confirmed = verified ? [...RESUMED_LABELS, 'fabraik.repository'] : RESUMED_LABELS;
+        mismatch = confirmed.filter((label) => carried?.[label] !== expected[label]).map((label) => `${label} ${carried?.[label]}, not ${expected[label]}`).join('; ');
       } catch (error) {
         mismatch = /** @type {Error} */ (error).message;
       }
@@ -4120,6 +4187,7 @@ const DELIVERY_CLEANUP = 'Waiting for the previous merge watch to finish cleanin
 const DELIVERY_LABEL = 'fabraik.delivery';
 const DELIVERY_PROCESS_EXITED = 'FABRAIK_DELIVERY_PROCESS_EXITED';
 const DELIVERY_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+const deliveryIdentity = ({ id, nameWithOwner }) => DELIVERY_REPO.test(nameWithOwner) && id.length <= 256;
 const DELIVERY_HEAD = /^[a-f0-9]{40}$/;
 const DELIVERY_DIGEST = /^[a-f0-9]{64}$/;
 const positiveNumber = (value) => Number.isSafeInteger(value) && value > 0;
@@ -4174,11 +4242,11 @@ function sameDeliveryProcess({ pid, start }, readProcessStart) {
   }
 }
 
-function verifyDeliveryOrigin({ git, gh, origin, slug, binding }) {
+function verifyDeliveryOrigin({ git, gh, origin, slug, binding, bound }) {
   const verified = originRepository({ git, exec: gh, origin });
   const { id, nameWithOwner: repo } = verified;
-  if (!DELIVERY_REPO.test(repo) || repo.toLowerCase() !== slug.toLowerCase() || id.length > 256
-    || (binding && binding.repositoryId !== id)) {
+  if (!deliveryIdentity(verified) || repo.toLowerCase() !== slug.toLowerCase()
+    || (binding && binding.repositoryId !== id) || (bound !== undefined && bound !== id)) {
     throw deliveryError('GitHub could not verify the explicit origin repository.');
   }
   return verified;
@@ -4524,22 +4592,30 @@ function deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresen
 }
 
 // The delivery lane of the repository `git` reads, verified by one provider read of the origin's identity, with
-// presence checks for the records a shared contract change must wait on.
-/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, state?: DeliveryState }} options */
-export function deliveryLaneRecords({ git, gh, state }) {
+// presence checks for the records a shared contract change must wait on. A caller that has already verified the origin
+// passes that identity as `verified`, and the lane is built from it with no origin read or provider lookup.
+/** @typedef {{ id: string, repo: string, slug: string }} VerifiedDeliveryRepository */
+/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, state?: DeliveryState, verified?: VerifiedDeliveryRepository }} options */
+export function deliveryLaneRecords({ git, gh, state, verified }) {
   const storage = deliveryStorage(state ?? {});
   const inventory = parseWorktreeList(git(['worktree', 'list', '--porcelain', '-z']), storage.platform);
   if (!inventory) throw deliveryError('the Git worktree inventory could not be verified.');
   if (storage.platform === 'win32') for (const entry of inventory) entry.path = normalize(entry.path);
-  const origin = readOrigin({ git });
-  const slug = deliveryOriginSlug(origin);
-  if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
-  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined });
+  const { id, repo, slug } = verified ?? discoverDeliveryRepository({ git, gh });
   const context = deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresenceOnly: true });
   return { storage, repo, context,
     readiness: () => context.lane(false) && entryAt(context.readyPath) !== undefined,
     watcher: () => context.watchStatus(repo) !== undefined,
     receipt: () => context.checkReceiptDirectory() && entryAt(context.receiptPath) !== undefined };
+}
+
+/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string }} options @returns {VerifiedDeliveryRepository} */
+function discoverDeliveryRepository({ git, gh }) {
+  const origin = readOrigin({ git });
+  const slug = deliveryOriginSlug(origin);
+  if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
+  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined, bound: undefined });
+  return { id, repo, slug };
 }
 
 /**
@@ -5318,7 +5394,14 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       || binding.parentAddress !== generation.parent || binding.threadId !== env.CODEX_THREAD_ID)) {
       throw deliveryError('the live Codex binding does not match the delivery job.');
     }
-    const verifyOrigin = () => verifyDeliveryOrigin({ git, gh, origin, slug, binding });
+    // A Claude job the Home bound to an enrolled project delivers only where its origin verifies as that repository id.
+    // The binding is the one on the job's own Herdr record; an environment mark may repeat it but never drop or change it.
+    const recordedRepository = labels['fabraik.repository'];
+    if (recordedRepository !== undefined && env.PRE_APPROVED_RUN_REPO !== undefined && env.PRE_APPROVED_RUN_REPO !== recordedRepository) {
+      throw deliveryError('the delivery environment names a repository other than the one the job record is bound to.');
+    }
+    const bound = recordedRepository ?? env.PRE_APPROVED_RUN_REPO;
+    const verifyOrigin = () => verifyDeliveryOrigin({ git, gh, origin, slug, binding, bound });
 
     const processIdentity = { pid, start: readProcessStart(pid) };
     const liveRow = async () => {
@@ -5354,7 +5437,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
             throw deliveryError('native queue delivery requires the pinned workflow version of the live Claude job.');
           }
         }
-        verified = verifyDeliveryOrigin({ git, gh: originGh, origin, slug, binding });
+        verified = verifyDeliveryOrigin({ git, gh: originGh, origin, slug, binding, bound });
       } catch (error) {
         if (options.mode === 'route') return routeVerdict(output, 'hold', ROUTE_UNVERIFIED);
         if (options.mode === 'queue-submit' || !(error instanceof OriginLookupUnavailable)) throw error;
@@ -5366,7 +5449,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     }
     const leaseContext = { lockRoot, accountHome, platform, worktree, generation, origin, assertLive, signal };
     if (options.mode === 'ready') {
-      const readLease = () => readDeliveryLease(leaseContext, binding?.repositoryId);
+      if (bound !== undefined) verifyOrigin();
+      const readLease = () => readDeliveryLease(leaseContext, binding?.repositoryId ?? bound);
       return await deliveryReadiness({ now, output, assertLive, waitTo, readLease }, options.seconds, generation.delivery);
     }
 
@@ -5379,7 +5463,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     let base;
     if (options.mode === 'watch') {
       if (codex) throw deliveryError('only the current Claude delivery holder can start an armed merge watch.');
-      const local = await readDeliveryLease(leaseContext, undefined);
+      if (bound !== undefined) verifyOrigin();
+      const local = await readDeliveryLease(leaseContext, bound);
       if (!local) throw deliveryError('the current job has no matching live delivery reservation.');
       id = local.repositoryId;
     } else {
