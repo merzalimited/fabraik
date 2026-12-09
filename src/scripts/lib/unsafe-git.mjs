@@ -198,16 +198,17 @@ const FIELD_FLAGS = ['-f', '-F', '--field', '--raw-field'];
 const STATUSES_ENDPOINT = /^\/?repos\/[^/]+\/[^/]+\/statuses\/[^/?#]+(?:[?#][\s\S]*)?$/;
 
 // Whether a Herdr job's command, split into `segments` as clearsMarker takes them, gives the owner's approval of its
-// deferred findings: a `gh api` write to a commit's statuses whose field value `context=` is DEFERRAL_CONTEXT in any
-// letter case, or a segment that runs owner-queue.mjs `approve-deferral`, by `node` with the script as its first
-// argument or by the script path itself. An accident-catcher (AGENTS.md guarantee 1). Known limit: a context
-// sent through `--input`, a glued field flag, a node option before the script and other spellings it does
-// not read.
+// deferred findings: a `gh api` call to a commit's statuses whose method is not GET and whose field value `context=` is
+// DEFERRAL_CONTEXT in any letter case, or a segment that runs owner-queue.mjs `approve-deferral`, by `node` with the
+// script as its first argument or by the script path itself. An accident-catcher (AGENTS.md guarantee 1). Known
+// limit: a context sent through `--input`, a glued field flag, a glued method flag, a node option before the script
+// and other spellings it does not read.
 function approvesDeferral(segments) {
   return segments.some((segment) => {
     if (isGh(segment)) {
       const words = withoutRepo(segment);
       return words[1] === 'api' && words.some((word) => STATUSES_ENDPOINT.test(word))
+        && !words.some((word, at) => ['-X', '--method'].includes(words[at - 1]) && word.toUpperCase() === 'GET')
         && words.some((word, at) => FIELD_FLAGS.includes(words[at - 1]) && word.startsWith('context=')
           && word.slice('context='.length).toLowerCase() === DEFERRAL_CONTEXT);
     }
