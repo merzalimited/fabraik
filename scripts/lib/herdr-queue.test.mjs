@@ -3514,13 +3514,14 @@ test('the Inbox list has its background on canvas', async () => {
   assert.equal(called(list, 'bg').at(-1)?.[0], 'canvas', 'the list is on canvas');
 });
 
-// new behaviour: an answer box's outline is `input`, as the mockup draws it; its background stays `background`.
-test("an answer box's outline is input on a background fill", async () => {
+// new behaviour: an answer box's outline is `muted`, not the mockup's `input`: `input` measured 1.45:1 against the card, below
+// the 3:1 non-text contrast of WCAG 1.4.11. Its background stays `background`.
+test("an answer box's outline is muted on a background fill, so its edge passes non-text contrast", async () => {
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [waitingMenu(1, { questions: [COLOUR_QUESTION] })], problems: [] }) });
   const boxes = nodesOf(host.render(), 'input');
   assert.ok(boxes.length > 0, 'an answer box is drawn');
   for (const box of boxes) {
-    assert.equal(called(box, 'border_color').at(-1)?.[0], 'input', 'the outline is input');
+    assert.equal(called(box, 'border_color').at(-1)?.[0], 'muted', 'the outline is muted');
     assert.equal(called(box, 'bg').at(-1)?.[0], 'background', 'the background is background');
   }
 });
