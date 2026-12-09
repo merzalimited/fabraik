@@ -355,14 +355,15 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   // new behaviour: once either body defers a finding, both must carry the approved count and fingerprint.
   const dropped = mergeReady(edit(DEFERRED, DEFERRED_SECTION, deferredSection(0, [])));
 
-  // new behaviour: the fingerprint covers the Review section only before the collapsed Decision card block the pull
-  // request template places at its end, so updating the card's mirrored check summaries keeps the approval. The
-  // approval names the SHA-256 of the literal Review lines before that block's `<details>` line, which here are
-  // DEFERRED_SECTION's lines.
+  // new behaviour: the fingerprint covers the Review lines without the collapsed Decision card block the pull request
+  // template places at its end, so updating the card's mirrored check summaries keeps the approval. The approval names
+  // the SHA-256 of the literal Review lines with that block's own lines removed.
   const cardInReview = (body) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
     [passedSummary, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, 'Untested: none', passLine].join('\n'))
     + ['', '<details>', '', '<summary>Decision card</summary>', '', '**Checks:**', passedSummary, 'Failed: none', 'Untested: none', '', '</details>', ''].join('\n');
-  const beforeCard = { [head]: statusReply(head, [deferralStatus(approvalOf(1, DEFERRED_SECTION))]) };
+  // The approval names the Review lines without the card block: DEFERRED_SECTION's lines and the one blank line that
+  // preceded the block.
+  const beforeCard = { [head]: statusReply(head, [deferralStatus(approvalOf(1, `${DEFERRED_SECTION}\n`))]) };
   const withCard = cardInReview(DEFERRED);
   const cardChangedFinding = cardInReview(replaced);
 

@@ -200,8 +200,8 @@ const STATUSES_ENDPOINT = /^\/?repos\/[^/]+\/[^/]+\/statuses\/[^/?#]+(?:[?#][\s\
 // Whether a Herdr job's command, split into `segments` as clearsMarker takes them, gives the owner's approval of its
 // deferred findings: a `gh api` write to a commit's statuses whose field value `context=` is DEFERRAL_CONTEXT in any
 // letter case, or a segment that runs owner-queue.mjs `approve-deferral`, by `node` with the script as its first
-// non-flag argument or by the script path itself. An accident-catcher (AGENTS.md guarantee 1). Known limit: a context
-// sent through `--input`, a glued field flag, a node option that takes a separate value and other spellings it does
+// argument or by the script path itself. An accident-catcher (AGENTS.md guarantee 1). Known limit: a context
+// sent through `--input`, a glued field flag, a node option before the script and other spellings it does
 // not read.
 function approvesDeferral(segments) {
   return segments.some((segment) => {
@@ -211,8 +211,8 @@ function approvesDeferral(segments) {
         && words.some((word, at) => FIELD_FLAGS.includes(words[at - 1]) && word.startsWith('context=')
           && word.slice('context='.length).toLowerCase() === DEFERRAL_CONTEXT);
     }
-    const script = /(?:^|\/)node$/.test(segment[0] ?? '') ? segment.findIndex((word, at) => at > 0 && !word.startsWith('-')) : 0;
-    return script !== -1 && /(?:^|\/)owner-queue\.mjs$/.test(segment[script] ?? '')
+    const script = /(?:^|\/)node$/.test(segment[0] ?? '') ? 1 : 0;
+    return /(?:^|\/)owner-queue\.mjs$/.test(segment[script] ?? '')
       && segment.slice(script + 1).find((word) => !word.startsWith('-')) === 'approve-deferral';
   });
 }

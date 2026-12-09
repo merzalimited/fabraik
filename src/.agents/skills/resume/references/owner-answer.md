@@ -47,7 +47,7 @@ again.
   question with its first answer `I removed the marker`. It names the card, the full head, the deferred count with
   each follow-up card and the review fingerprint, which the job prints from its saved write-up with
   `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
-  the lowercase 64 hex SHA-256 of the Review section above the Decision card.
+  the lowercase 64 hex SHA-256 of the Review section without its Decision card block.
   The coordinator's step below records the owner's approval; the guard refuses a job's own plainly written attempt with `a Herdr job never
   approves its own deferred findings: the owner does`. A moved head or a changed finding asks again.
 - **The deferral approval.** On the owner's own message releasing that card, before `show-first --state=off`, the

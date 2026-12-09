@@ -604,13 +604,16 @@ const DEFERRAL_DESCRIPTION = /^Owner approved (?:(1) deferred finding|([2-9]|[1-
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 
 // The lowercase hex SHA-256 of the write-up's readable Review section lines joined with a line feed, so any change to
-// a finding, its disposition or its count changes it. The lines stop before the `<details>` line that opens the
-// collapsed Decision card block, whose mirrored check summaries change after Ready on the same review.
+// a finding, its disposition or its count changes it. The lines of the collapsed Decision card block, from the
+// `<details>` line that opens it through its closing `</details>` line, are left out wherever it sits, since its
+// mirrored check summaries change after Ready on the same review. Without that block the whole section is hashed.
 export const reviewFingerprint = (body, source) => {
   const lines = sectionLines(readable(body), 'Review', source) ?? [];
   const summary = lines.findIndex((line) => line.trim() === '<summary>Decision card</summary>');
-  const card = lines.findLastIndex((line, at) => at < summary && line.startsWith('<details>'));
-  return createHash('sha256').update(lines.slice(0, card === -1 ? undefined : card).join('\n')).digest('hex');
+  const open = lines.findLastIndex((line, at) => at < summary && line.startsWith('<details>'));
+  const close = summary === -1 ? -1 : lines.findIndex((line, at) => at > summary && line.trim() === '</details>');
+  const kept = open === -1 || close === -1 ? lines : [...lines.slice(0, open), ...lines.slice(close + 1)];
+  return createHash('sha256').update(kept.join('\n')).digest('hex');
 };
 
 // The owner's approval at `head` as { count, fingerprint }, or null where no status has the deferral context or its

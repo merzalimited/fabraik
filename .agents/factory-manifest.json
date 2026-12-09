@@ -319,11 +319,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "cd5cd31e38ada862bea31e840135603c6e966c1e6f29480105b74db81a6d4c00"
+      "sha256": "c11d72b14959add493294596f29e5281af050a7c4ffdd2e31141ec7c00a18bf5"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "609334d955f8a93e609a0d71e3fdbcb791929858bb7a3561834417bb6801db88"
+      "sha256": "43f3799b454c15a63eb677c6217f9807f8e6c5c909d4cd3deccf8336a9b993ee"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -983,11 +983,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "cd5cd31e38ada862bea31e840135603c6e966c1e6f29480105b74db81a6d4c00"
+      "sha256": "c11d72b14959add493294596f29e5281af050a7c4ffdd2e31141ec7c00a18bf5"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "609334d955f8a93e609a0d71e3fdbcb791929858bb7a3561834417bb6801db88"
+      "sha256": "43f3799b454c15a63eb677c6217f9807f8e6c5c909d4cd3deccf8336a9b993ee"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",
@@ -1437,11 +1437,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "03b22f4f337c6e045858b1d8c68eaa5245df4ee221d27fa2e76e828910c10790"
+      "sha256": "d88175d8d60576b8039e3d03b32bb613fc150e5962ce0d4fec3f94a999762a54"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "92de6b32dbf41187a834a71a5dfb5777b75377936c3a3a0e3defa69273a54478"
+      "sha256": "adbf39303b5101fa639c1bfeae13a566c22e4c0dd6f01caa7a87c268b52a0764"
     },
     {
       "path": "scripts/lib/azure-api.mjs",
@@ -1913,7 +1913,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "4bf37a5a9d03e0a0ee1df1f13590d586e78a102a1cc31c43957e11792c5a61d1"
+      "sha256": "6baeacc92e6d1ca16a7d9b2ad2ef0a32441708894db00fcc073f62948b243abc"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
