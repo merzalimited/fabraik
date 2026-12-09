@@ -102,7 +102,7 @@ not JSON, a key not listed and a missing key. A refusal names the profile and th
 
 | Key | What it holds | What the build refuses |
 |---|---|---|
-| `title` | The site's name: the page title and the logo's alternative text. | An empty or non-text value. |
+| `title` | The site's name: the page title and the navbar logo link's accessible name. | An empty or non-text value. |
 | `url` | The site's address, which each release site's address extends. | Anything but an `https:` origin: a path, query or credentials, or another scheme. |
 | `repository` | The GitHub `owner/name` that source links, commit links and the release list name. | A value that is not `owner/name`, or whose name is `.` or `..`. |
 | `brand.folder` | The folder of brand files, served at the site's root. | A path that is not a relative folder of plain segments (no empty, `.` or `..` segment, no backslash, no leading slash), or a folder that is absent or whose real path leaves the repository. A standalone build refuses special files under the brand folder. It accepts a symbolic link only if it resolves to a regular file inside the resolved brand folder. |

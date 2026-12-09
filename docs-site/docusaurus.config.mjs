@@ -333,8 +333,9 @@ export default {
     // The diagram font is the documentation font token.
     mermaid: { theme: { light: 'neutral', dark: 'dark' }, options: { fontFamily: '"Instrument Sans Variable", "Trebuchet MS", Arial, sans-serif' } },
     navbar: {
+      title: profile.title,
       logo: {
-        alt: profile.title,
+        alt: '',
         src: brandHref(profile.brand.logo.light),
         srcDark: brandHref(profile.brand.logo.dark),
         href: '/',

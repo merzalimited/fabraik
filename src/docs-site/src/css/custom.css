@@ -89,6 +89,15 @@ h3,
   border-bottom: 1px solid var(--rule-banner-panel);
 }
 
+.navbar__brand > .navbar__title {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Set on the menus, not :root, because the phone "On this page" button also reads this variable. */
 .menu {
   --ifm-menu-color-background-active: var(--rule-banner-panel);
