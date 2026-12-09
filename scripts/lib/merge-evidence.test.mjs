@@ -416,6 +416,11 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const indentedCard = reviewSection(...findingsBlock([DEFERRED_FINDING]), '', ...cardLines.map((line) => `    ${line}`));
   assert.equal(reviewFingerprint(withSection(indentedCard), 'the saved write-up'), fingerprint(indentedCard),
     'an indented Decision card leaves the whole section hashed');
+  // regression guard: a tab before the opener expands to column 4 under GitHub Flavored Markdown's tab stops
+  // (https://github.github.com/gfm/#tabs), so the tabbed card is a literal code block and the whole section stays hashed.
+  const tabCard = reviewSection(...findingsBlock([DEFERRED_FINDING]), '', '\t' + cardLines[0], ...cardLines.slice(1));
+  assert.equal(reviewFingerprint(withSection(tabCard), 'the saved write-up'), fingerprint(tabCard),
+    'a tab before the Decision card opener leaves the whole section hashed');
   // new behaviour: GitHub Flavored Markdown still starts an HTML block whose opener has one to three leading spaces
   // (https://github.github.com/gfm/#html-blocks), so that card block is left out. The oracle is the SHA-256 of the
   // section's literal lines with the card block's lines removed.
