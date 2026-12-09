@@ -95,11 +95,6 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     settingsText = readSettingsFile(root);
     readSettingsHeader(settingsText, SETTINGS_PATH);
     gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
-    // The committed lock is judged first, so a folder committed at the lock path is refused as irregular rather than
-    // failing the missing-file probe on a path under the working lock.
-    const committed = lock === undefined ? undefined : committedLockState(root, env, lock);
-    if (committed === 'irregular') throw new Error(`the lock committed at HEAD is not a regular file; commit ${LOCK_PATH} as a regular file`);
-    if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
     // A detached HEAD passes (exit 1); a HEAD naming a ref outside refs/heads/ is no branch to commit the lock to.
     const symbolic = spawnSync('git', ['-C', root, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8', env });
@@ -109,6 +104,11 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
       if (!unbornHead((args) => spawnSync('git', ['-C', root, ...args], { env }))) throw new Error('HEAD does not resolve to a commit');
     }
     if (symbolic.status !== 0 && symbolic.status !== 1) throw failure(symbolic);
+    // The committed lock is judged before the tracked-path reads, so a folder committed at the lock path is refused as irregular rather than
+    // failing the missing-file probe on a path under the working lock.
+    const committed = lock === undefined ? undefined : committedLockState(root, env, lock);
+    if (committed === 'irregular') throw new Error(`the lock committed at HEAD is not a regular file; commit ${LOCK_PATH} as a regular file`);
+    if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     const paths = [...POLICY_FILES.map(([path]) => path), LOCK_PATH];
     const tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
     const missing = tracked.find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
@@ -206,7 +206,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
       log(`init --home: incomplete: the Home files are written but not committed (${message(error)}); run fabraik init --home ${tag} again`);
       status = 4;
     }
-    // A Git filter or hook can change the lock on its way into the commit; the commit must hold the lock this run verified.
+    // A Git filter or hook can change the lock on its way into the commit; both copies must hold the lock this run verified.
     if (status === 0 && untracked.includes(LOCK_PATH)) {
       let state;
       let unreadable;
@@ -218,16 +218,17 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
       if (unreadable !== undefined) {
         log(`init --home: incomplete: the lock committed at HEAD could not be read (${unreadable}); run fabraik check to judge it`);
         status = 4;
-      } else if (state !== 'same') {
+      } else {
         let working;
         try {
           working = readLock(root);
         } catch {
           working = undefined;
         }
-        if (isDeepStrictEqual(working, verified)) log(`init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit ${LOCK_PATH} as it stands`);
-        else log(`init --home: incomplete: the lock committed at HEAD and in the checkout differs from the verified lock, so a Git hook changed it; remove that hook, delete ${LOCK_PATH} and commit the deletion, then run fabraik init --home ${tag} again`);
-        status = 4;
+        if (state !== 'same' || !isDeepStrictEqual(working, verified)) {
+          log(`init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the verified lock; run fabraik check, which names the difference`);
+          status = 4;
+        }
       }
     }
   }

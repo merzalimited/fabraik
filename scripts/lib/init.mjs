@@ -606,16 +606,24 @@ function judgeUntracked(target, env, linked, refusals) {
 }
 
 // Whether HEAD's tree holds an entry at the lock path, read with no replacement view and no fetch. A Git older than
-// 2.45 cannot refuse a fetch, so it reads nothing here and the working-copy check decides: a known limit.
-function commitsLock(target, env) {
+// 2.45 cannot refuse a fetch, so it reads nothing here and the working-copy check decides: a known limit. An unborn
+// HEAD commits nothing; a tree Git cannot read adds a refusal, since it could hold a lock.
+function commitsLock(target, env, refusals) {
   const read = localReadEnv(env);
   try {
     requireNoFetch(read);
   } catch {
     return false;
   }
+  const head = spawnSync('git', ['-C', target, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { env: read });
+  if (head.status !== 0) return false;
   const run = spawnSync('git', ['-C', target, 'ls-tree', '--name-only', 'HEAD', '--', LOCK_PATH], { encoding: 'utf8', env: read });
-  return run.status === 0 && run.stdout !== '';
+  if (run.status !== 0) {
+    const cause = run.stderr.trim().split('\n')[0] || `exit ${run.status}`;
+    refusals.push(`${LOCK_PATH}: HEAD's tree could not be read without fetching (${cause}), so init cannot rule out a Fabraik Home; fetch the missing objects, then run init again`);
+    return false;
+  }
+  return run.stdout !== '';
 }
 
 export function preflight({ source, manifest, target, answers: asked, env = process.env, read = diskReader(source) }) {
@@ -634,7 +642,7 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   const blocked = blockedPaths(target, manifest, answers, refusals);
   // Any entry at the lock path marks a Home. A linked or file .agents blocks the manifest path above, so nothing is read through it.
   // A lock HEAD commits but the checkout deleted marks one too; any other answer of Git leaves the decision to the working-copy check, a known limit.
-  if (!blocked.has(MANIFEST_PATH) && (lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined || commitsLock(target, env))) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
+  if (!blocked.has(MANIFEST_PATH) && (lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined || commitsLock(target, env, refusals))) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);
   const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings ? settingsText : undefined, seatDefaults, blocked, refusals);
