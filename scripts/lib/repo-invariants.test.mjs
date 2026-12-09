@@ -804,7 +804,7 @@ test("the testing strategy's convergence block names exactly the convergence tab
   assert.equal(convergenceBlocks(tree.children).length, 1, 'the strategy must hold exactly one `json title="Convergence paths"` block');
   const [block] = convergenceBlocks(section);
   assert.ok(block, 'the convergence block must sit in section 6 with its table');
-  assert.deepEqual(JSON.parse(block.value).map(({ argv }) => argv.join(' ')).sort(), [...commands].sort());
+  assert.deepEqual(JSON.parse(block.value).map(({ argv }) => argv).sort(), commands.map((command) => command?.split(' ')).sort());
 
   // Imported at run time, through unknown, so the type check passes before the export exists.
   const { owedConvergenceChecks } = /** @type {{ owedConvergenceChecks: (strategy: string, changedPaths: string[]) => { checks: { argv: string[], owed: boolean }[] } }} */ (

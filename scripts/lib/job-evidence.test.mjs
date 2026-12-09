@@ -2010,6 +2010,30 @@ test('pre-review: a red run whose recorded failures leave out the declared test 
 });
 
 // new behaviour
+test('pre-review: a red run that did not fail the declared test is refused by name', () => {
+  const grouped = pickedBy('(?:foo|bar) works');
+  const skipped = encodeTests({ pass: 0, skip: 1, todo: 0, cancelled: 0, fail: 1, nested: 0, notPassed: [['x.test.mjs', 'foo works', 0, 'skip'], ['x.test.mjs', 'bar works', 0, 'fail']] });
+  const fixture = preReviewFixture('pre-review-red-not-failed', { pass: grouped, red: { ...grouped, tests: skipped }, restored: grouped });
+  const result = runPreReview(fixture, { tests: [newTest('foo works'), newTest('bar works')], mutations: [triplet({ test: 'foo works' })] });
+  const label = `${result.lines.join(' / ')} ${result.stderr}`;
+  assert.equal(result.status, EXIT_OWED, label);
+  assert.deepEqual(fieldLines(result).map((line) => line.split(':')[0]), ['mutations[0].red.tests'], label);
+  assert.ok(!result.lines.some((line) => line.startsWith('mutation ')), label);
+});
+
+// new behaviour
+test('pre-review: a nested declared test recorded by its leaf name is left to the reviewer, not refused', () => {
+  const picked = pickedBy('suite nested fails');
+  const nested = encodeTests({ pass: 0, skip: 0, todo: 0, cancelled: 0, fail: 2, nested: 1, notPassed: [['x.test.mjs', 'suite', 0, 'fail'], ['x.test.mjs', 'nested fails', 1, 'fail']] });
+  const fixture = preReviewFixture('pre-review-red-nested', { pass: picked, red: { ...picked, tests: nested }, restored: picked });
+  const result = runPreReview(fixture, { tests: [newTest('suite nested fails')], mutations: [triplet({ test: 'suite nested fails' })] });
+  const label = `${result.lines.join(' / ')} ${result.stderr}`;
+  assert.equal(result.status, EXIT_OK, label);
+  assert.deepEqual(fieldLines(result).filter((line) => line.startsWith('mutations[0].red.tests:')), ['mutations[0].red.tests: not machine-checked'], label);
+  assert.equal(result.lines.at(-1), 'pre-review: ready', label);
+});
+
+// new behaviour
 test('pre-review: an explicit --format, --tier or --extra-rounds is refused as invalid input', () => {
   const fixture = preReviewFixture('pre-review-explicit-options');
   for (const [option, value] of [['--format', 'json'], ['--format', 'text'], ['--tier', 'code'], ['--extra-rounds', '0']]) {
