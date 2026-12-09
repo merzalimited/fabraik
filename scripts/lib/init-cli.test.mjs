@@ -1693,6 +1693,7 @@ test('fabraik init refuses a clone missing the tree HEAD names, since it cannot 
   const lines = readFileSync(trace, 'utf8').split('\n');
   assert.equal(result.status, 1, report(result));
   assert.match(result.stdout, UNREAD_TREE_LINE, report(result));
+  assert.doesNotMatch(result.stdout, /this repository is a Fabraik Home/, report(result));
   assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone');
   assert.equal(fetchAt(lines), -1, `init fetched\n${lines.join('\n')}`);
 });
