@@ -101,7 +101,7 @@ const TRACKER_PATH = 'docs/ISSUE-TRACKER.md';
 const BOARD_CONFIG_PATH = 'scripts/lib/board-config.mjs';
 const PACKAGE_PATH = 'package.json';
 const WORKFLOW_PATH = '.github/workflows/tests.yml';
-// home-release.mjs imports fabraik-release.mjs, which imports this module: only its functions are imported here, used at call time, never its constants.
+// Not imported from home-release.mjs: it imports fabraik-release.mjs, which imports this module.
 const LOCK_PATH = '.agents/fabraik-lock.json';
 const IGNORE_PATH = '.gitignore';
 const ATTRIBUTES_PATH = '.gitattributes';
@@ -620,7 +620,8 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   const blocked = blockedPaths(target, manifest, answers, refusals);
   // Any entry at the lock path marks a Home. A linked or file .agents blocks the manifest path above, so nothing is read through it.
   // A known limit: a lock HEAD commits but the checkout deleted, or one `init --home` publishes while init waits for
-  // confirmation (#235), is not seen here; `fabraik check` refuses the mixed repository afterwards.
+  // confirmation (#235), is not seen here. `fabraik check` refuses the race case afterwards, since the lock and the
+  // manifest are then both in the checkout; it does not see the deleted lock.
   if (!blocked.has(MANIFEST_PATH) && lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);

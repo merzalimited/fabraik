@@ -1277,11 +1277,10 @@ test('fabraik init --home TAG under an older Git is refused for any Home and wri
 });
 
 // A tree-filtered clone of a committed Home that holds none of the trees its HEAD names, with its content taken now.
-/** @param {import('node:test').TestContext} t @param {ReturnType<typeof homeRelease>} release @param {(fx: ReturnType<typeof homeScratch>) => void} [prepare] */
-function treelessClone(t, release, prepare = () => undefined) {
+/** @param {import('node:test').TestContext} t @param {ReturnType<typeof homeRelease>} release */
+function treelessClone(t, release) {
   const fx = homeScratch(t, release);
   writeFileSync(join(fx.target, 'README.md'), 'a Home\n');
-  prepare(fx);
   fx.commit();
   const git = (cwd, ...args) => {
     const step = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: fx.env });
