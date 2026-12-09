@@ -94,8 +94,9 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   - A vendored skill's diagram is never edited. The site adds its title, description and a one-sentence text
     equivalent beneath it at build time, through `markdown.preprocessor` in `docs-site/docusaurus.config.mjs`. The build
     fails if the vendored diagram changes, so the added text is revisited rather than lost.
-- The logo shows the full logo `logo-height` tall, with the alternative text Fabraik documentation. It uses
-  `logo-on-light.svg` in light mode and `logo-on-dark.svg` under `data-theme="dark"`. Its 24px floor is the brand's
+- The logo shows the full logo `logo-height` tall. The navbar title gives its link the accessible name Fabraik
+  documentation. The title is visually clipped and remains available to assistive technology. The decorative images are
+  `logo-on-light.svg` in light mode and `logo-on-dark.svg` under `data-theme="dark"`. The 24px floor is the brand's
   smallest full-logo size. The logo keeps the artwork's colours: never recolour it or draw it with the semantic tokens.
   Choose the version made for the mode, as [the brand rules](brand/README.md#rules) say.
 - Every page head links the brand icons in this order:
