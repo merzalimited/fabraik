@@ -34,11 +34,12 @@ session follows as a written rule:
 
 A Herdr job reads no card comment, local file or menu answer as approval, on either runtime and at
 every review level. The `show-me-first` marker on its card is the only hold the owner clears, and removing it is the
-only approval. The owner removes it on the Queue panel's switch or on the tracker, or tells the coordinator to, as
+only approval, except for a deferral, which **The deferral approval** below covers. The owner removes it on the
+Queue panel's switch or on the tracker, or tells the coordinator to, as
 [herdr-lead.md](herdr-lead.md) says under **Releasing a marked job**; the guard refuses a job's own plainly
 written attempt with `a Herdr job never clears the show-me-first marker: the owner removes it`. Once the marker is gone
 every later repair merges when its checks and review are clear, with no further question, and adding it again holds
-again.
+again; a deferral asks again on a moved head, as **A deferral question** says.
 
 - **The question.** A job whose card still carries the marker asks one question through its question menu,
   AskUserQuestion on Claude Code and `request_user_input` on Codex, with the answer `I removed the marker` as its first
@@ -47,7 +48,8 @@ again.
   question with its first answer `I removed the marker`. It names the card, the full head, the deferred count with
   each follow-up card and the review fingerprint, which the job prints from its saved write-up with
   `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reviewFingerprint} from './scripts/lib/merge-evidence.mjs'; console.log(reviewFingerprint(readFileSync(process.argv[1], 'utf8'), 'body.md'))" <body.md>`:
-  the lowercase 64 hex SHA-256 of the Review section without its Decision card block.
+  the lowercase 64 hex SHA-256 of the body from its one `## Review` line through its end, with line endings read as
+  line feeds.
   The coordinator's step below records the owner's approval; the guard refuses a job's own plainly written attempt with `a Herdr job never
   approves its own deferred findings: the owner does`. A moved head or a changed finding asks again.
 - **The deferral approval.** On the owner's own message releasing that card, before `show-first --state=off`, the

@@ -346,7 +346,7 @@ Rank first, drop the covered, then file the top five of what remains.
 ## The card check
 
 Each run shows the owner two merged jobs, so the owner can test the decision card against the write-up. A candidate
-is a kept pull request whose Review section holds a `<summary>Decision card</summary>` block, the copy of the card
+is a kept pull request whose body holds a `<summary>Decision card</summary>` block, the copy of the card
 the owner answered. A body without one is not a candidate. The retro never guesses at or rebuilds its card. So the
 check skips a routine's own pull request and a job from before the block existed.
 

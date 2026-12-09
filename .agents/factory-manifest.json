@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "ea9fac5b78a1a85c5b37d3cff95cbf796a169612924720ecfefba20dc5b31922"
+      "sha256": "666a1f4e793937ed2bba5393adc6ba98910b05944738e7f389cac814b2b99e72"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -319,11 +319,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "c11d72b14959add493294596f29e5281af050a7c4ffdd2e31141ec7c00a18bf5"
+      "sha256": "f12546b9c7a6d5ed2021cc5d68afe6ec55dc3b160f81430d0a368590638e9335"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "43f3799b454c15a63eb677c6217f9807f8e6c5c909d4cd3deccf8336a9b993ee"
+      "sha256": "8cab6bcfed64b153265c2d0fff7ae80b1c56ef0f5e6b86b59ac5047aa93748c0"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "ea9fac5b78a1a85c5b37d3cff95cbf796a169612924720ecfefba20dc5b31922"
+      "sha256": "666a1f4e793937ed2bba5393adc6ba98910b05944738e7f389cac814b2b99e72"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -983,11 +983,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "c11d72b14959add493294596f29e5281af050a7c4ffdd2e31141ec7c00a18bf5"
+      "sha256": "f12546b9c7a6d5ed2021cc5d68afe6ec55dc3b160f81430d0a368590638e9335"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "43f3799b454c15a63eb677c6217f9807f8e6c5c909d4cd3deccf8336a9b993ee"
+      "sha256": "8cab6bcfed64b153265c2d0fff7ae80b1c56ef0f5e6b86b59ac5047aa93748c0"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",
@@ -1363,7 +1363,7 @@
     },
     {
       "path": "docs/WEEKLY-RETRO.md",
-      "sha256": "3856198e0689248fd73f327bf2d936b61d292991d02a1db5cf8bf9c71d06634d"
+      "sha256": "6ee285c764d09d36965cb311376efc8b33ff68d02c05a51ba0282015e63ba1b0"
     },
     {
       "path": "scripts/antigravity-guard.mjs",

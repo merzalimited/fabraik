@@ -200,15 +200,17 @@ ordinary verdict.
 6. **Confirm.** Run `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <number> <head>` (Codex, the
    same command without the pinned path), then release the reservation and run `closeout`.
 
-**An owner-deferred finding.** On the pull request route, where the review is settled and the verdict prints
-`waits <card>: check` only because a true finding is deferred to a follow-up card, the job asks the owner before it
+**An owner-deferred finding.** On the pull request route, where the review is settled and the verdict, the
+[Ready verdict](merge-on-evidence.md#before-ready) where a check is declared, prints `waits <card>: check` only
+because a true finding is deferred to a follow-up card, the job asks the owner before it
 reserves:
 
 1. With no reservation held, fetch and rebase onto `main` while draft, push the head and replace the draft's body and
    screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says, where this deferral's `check` is the one hold its verdict recheck lets pass.
 2. Add `show-me-first` to its own card, move it to `Awaiting push`, post `Waiting for you: <reasons>` and ask once as
    [A Herdr job](owner-answer.md#a-herdr-job) gives.
-3. On `I removed the marker`, rerun the verdict. On `merges <card>`, reserve, take the final rebase and continue at
+3. On `I removed the marker`, rerun the verdict, using the [Ready verdict](merge-on-evidence.md#before-ready) for a
+   declared check. Where it clears, printing `merges <card>` or, for a declared check, a `ready <card>:` line, reserve, take the final rebase and continue at
    step 2 where the head is unchanged. Where it moved, release the reservation and return to step 1 at the new head, since
    the owner's approval covers only the head and review he was shown. Where the verdict still holds, because he removed
    the marker on the panel alone, tell him that switch does not approve a deferral and ask again.
