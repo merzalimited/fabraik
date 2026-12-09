@@ -654,13 +654,13 @@ test('rendered Evidence and Review Markdown retains mutation-red proof receipts,
           'Carried receipts: npm run lint',
           '',
         ].join('\n')),
+      '<details>\n\n<summary>Decision card</summary>\n\nPassed: Publication check.\nFailed: none\nUntested: none\n\n</details>',
       `## Review\n${review.replace('</details>', [
         '- Fixed: Private trace reached the renderer.',
         '- Dismissed: The focused receipt is absent. Both receipt triplets are present.',
         'Plan review: The selection boundary and recovery oracle were approved.',
         '</details>',
       ].join('\n'))}`,
-      '<details>\n\n<summary>Decision card</summary>\n\nPassed: Publication check.\nFailed: none\nUntested: none\n\n</details>',
     ].join('\n\n');
   };
 

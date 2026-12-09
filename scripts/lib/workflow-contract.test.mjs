@@ -2203,8 +2203,8 @@ test('the pull request template carries each section and slot once, in order, wi
       '## Not done',
       '## Merge Danger', 'Undo:', 'Reach:',
       '## Evidence', BEFORE, AFTER, 'Passed:', 'Failed:', 'Untested:', '<details>', '<summary>Test receipts</summary>', RECEIPT_TABLE, ...CARRIED_SLOTS, '</details>',
-      '## Review', REVIEW_SLOT, '<details>', '<summary>Review findings</summary>', '</details>',
       '<details>', '<summary>Decision card</summary>', '</details>',
+      '## Review', REVIEW_SLOT, '<details>', '<summary>Review findings</summary>', '</details>',
     ],
     'the pull request template must carry exactly these sections, slots and collapsed sections, in this order',
   );
