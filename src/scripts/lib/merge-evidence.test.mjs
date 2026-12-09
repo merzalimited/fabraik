@@ -445,6 +445,8 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     'a ## Review heading with a trailing space above a fenced literal ## Review line');
   assert.throws(() => reviewFingerprint(edit(DEFERRED, '## Review\n', '## Review \n'), 'the saved write-up'), ONE_LINE,
     'a ## Review heading with a trailing space and no literal ## Review line');
+  assert.throws(() => reviewFingerprint(edit(withSection(fencedLiteral), '## Review\n', '## Findings\n'), 'the saved write-up'), ONE_LINE,
+    'a lone literal ## Review line inside a fence and no Review heading');
 
   const missingOpener = withSection(missingOpenerSection([DEFERRED_FINDING]));
   const missingOpenerChanged = withSection(missingOpenerSection(changedFindings));
