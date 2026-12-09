@@ -148,7 +148,17 @@ function home(t, { lock = lockText(), committed = lock, cache = true, refFormat 
 }
 
 // Whether this Git has `git refs migrate`; -h prints the usage with no pager or manual, and an older Git has no such command.
-const CAN_MIGRATE = /^usage: git refs migrate/.test(spawnSync('git', ['refs', 'migrate', '-h'], { encoding: 'utf8', env: gitEnvironment() }).stdout);
+// The probe runs in a fresh repository, so the answer does not depend on the folder the tests were started from.
+const CAN_MIGRATE = (() => {
+  const folder = mkdtempSync(join(tmpdir(), 'fabraik-migrate-probe-'));
+  try {
+    const init = spawnSync('git', ['init', '--quiet'], { cwd: folder, encoding: 'utf8', env: gitEnvironment() });
+    assert.equal(init.status, 0, init.stderr);
+    return /^usage: git refs migrate/.test(spawnSync('git', ['refs', 'migrate', '-h'], { cwd: folder, encoding: 'utf8', env: gitEnvironment() }).stdout);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+})();
 
 // Every entry under `root` with its type, mode and file bytes, to compare a folder before and after a refused command.
 function snapshot(root) {
@@ -643,6 +653,7 @@ test('home check: a linked cache parent is refused with the link to replace and 
 // The cache folder as a symbolic link to a valid cache copy kept beside the cache, whose snapshot is returned.
 function linkCacheFolder(t, fx) {
   const outside = join(fx.base, 'cache', 'outside-copy');
+  mkdirSync(dirname(outside), { recursive: true });
   chmodSync(fx.folder, 0o755);
   renameSync(fx.folder, outside);
   chmodSync(outside, 0o555);
@@ -681,6 +692,10 @@ test('home init: a linked cache folder is refused with the link to remove, and t
 });
 
 test('home check: a cache entry whose name is not UTF-8 is refused by name and exits 1', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows names are UTF-16 and cannot hold the byte 0xFF, so there is no such name to refuse');
+    return;
+  }
   // A release listing a file whose name holds U+FFFD; the cache holds it and an entry whose name has a 0xFF byte there.
   const files = [FILES[0], { path: 'docs/home-fixture\uFFFD.md', bytes: '# Replacement\n' }, FILES[2]];
   const own = JSON.stringify({
@@ -701,13 +716,13 @@ test('home check: a cache entry whose name is not UTF-8 is refused by name and e
   try {
     writeFileSync(Buffer.concat([Buffer.from(`${join(folder, 'docs')}/home-fixture`), Buffer.from([0xff]), Buffer.from('.md')]), 'x\n');
   } catch (error) {
-    t.diagnostic(`Skipped the invalid name because this filesystem refuses it (${/** @type {NodeJS.ErrnoException} */ (error).code})`);
+    // macOS refuses a name that is not UTF-8 with EILSEQ; any other write error is a fault in the fixture.
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EILSEQ') throw error;
+    t.skip('This filesystem refuses a name that is not UTF-8 (EILSEQ), so there is no such entry to refuse');
     return;
   }
-  if (process.platform !== 'win32') {
-    for (const path of FOLDERS) chmodSync(join(folder, path), 0o555);
-    chmodSync(folder, 0o555);
-  }
+  for (const path of FOLDERS) chmodSync(join(folder, path), 0o555);
+  chmodSync(folder, 0o555);
   const result = await fx.check(exec);
   assert.equal(result.status, 1, reply(result));
   assert.ok(result.lines.some((line) => line.startsWith('cache: ') && line.includes('name is not UTF-8') && line.includes('home-fixture\uFFFD.md')), reply(result));

@@ -193,7 +193,7 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
 - Git is older than 2.45, so it cannot read without fetching: `Git 2.45 or later is needed to read a Home without fetching`.
 - Git cannot be run, or its probe is ended by a signal: `Git could not be run (<cause>)`.
 - The Home's current branch's ref names no commit, with or without a lock: `HEAD does not resolve to a commit`.
-- `HEAD` names a ref that is not a branch, such as a tag: `HEAD names <ref>, not a branch; check out a branch`.
+- `HEAD` names a ref that is not a branch, such as a tag, where init has a file to commit: `HEAD names <ref>, not a branch; check out a branch`. A cache-only run proceeds on such a `HEAD`, since it moves no ref.
 - The project list or the settings file is a link, is not a regular file, or does not parse.
 - A commit is needed and there is no Git identity.
 - The cache folder is a link: `the cache folder <folder> is a link; remove the link itself, removing nothing through it, and run again`.
@@ -219,11 +219,13 @@ the cache folder was missing, the rerun rebuilds it and exits 0.
 | 3 | Already set up: `already set up: nothing written; the Home is locked to <tag> (<digest>), cache <folder> verified, commit <commit>` |
 | 4 | Incomplete |
 
-Exit 4 has four causes, each with a message that names the next step:
+Exit 4 has six causes, each with a message that names the next step:
 
 - A file was written and a later one failed: `init --home: incomplete: <files> written but the Home is not set up (<cause>); run fabraik init --home <tag> again`.
 - The files are written but the commit failed: `init --home: incomplete: the Home files are written but not committed (<cause>); run fabraik init --home <tag> again`.
 - The lock committed at `HEAD` differs from the verified lock, so a Git filter changed it: `init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit .agents/fabraik-lock.json as it stands`.
+- The lock committed at `HEAD` and in the checkout differ from the verified lock, so a Git hook changed it: `init --home: incomplete: the lock committed at HEAD and in the checkout differs from the verified lock, so a Git hook changed it; remove that hook, delete .agents/fabraik-lock.json and commit the deletion, then run fabraik init --home <tag> again`.
+- The lock committed at `HEAD` cannot be read: `init --home: incomplete: the lock committed at HEAD could not be read (<cause>); run fabraik check to judge it`.
 - The staging folder could not be removed: `init --home: incomplete: the staging folder <folder> could not be removed (<cause>); remove it`.
 
 When the staging folder cannot be removed after a refusal or another failure, its line follows that failure's line and
