@@ -10847,6 +10847,8 @@ test('coordinator home: an enrolled start refuses an origin that is not the enro
       refusal: () => 'Card 5 not started: Delivery stopped: the origin is not an explicit github.com repository.' },
     { label: 'a GitHub repository of another name', nameWithOwner: `${ENROLLED_OWNER}/other`,
       refusal: (root) => `Card 5 not started: the origin of ${root} is ${repository} on GitHub as ${ENROLLED_OWNER}/other, not the enrolled ${repository}.` },
+    { label: 'an origin naming another repository that GitHub redirects to the enrolled one', origin: `https://github.com/${ENROLLED_OWNER}/renamed.git`,
+      refusal: (root) => `Card 5 not started: the origin of ${root} is ${ENROLLED_OWNER}/renamed on GitHub as ${repository}, not the enrolled ${repository}.` },
     { label: 'a workflow version without the marker', marker: null,
       refusal: (root) => `Card 5 not started: its workflow version ${pinGit(root, 'rev-parse', 'refs/heads/main')} predates project-bound publication.` },
   ]) {
@@ -10869,17 +10871,20 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
   const main = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
   const refusal = (bound) => `Card 5's session ${KEPT_SESSION} could not be resumed: its record is bound to ${bound}, not ${repository} (R_enrolled); `
     + 'nothing was started. hc rm t11 lets start begin card 5 afresh.';
-  for (const { label, binding, refused } of [
+  for (const { label, binding, second, refused } of [
     { label: 'another repository id', binding: 'R_old', refused: refusal('R_old') },
     { label: 'no repository label', binding: undefined, refused: refusal('no repository') },
+    { label: 'records carrying different repository ids', binding: 'R_enrolled', second: 'R_old',
+      refused: `Card 5's session ${KEPT_SESSION} could not be resumed: its records carry different fabraik.repository labels; nothing was started. hc rm t11 and hc rm t12 lets start begin card 5 as a new session.` },
     { label: 'the enrolled repository id', binding: 'R_enrolled', refused: undefined },
   ]) {
     // Card 5's finished job of the enrolled project, kept in its tab job 5 with its session, run start and binding.
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches: [5] });
     const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' };
     addKept(job, 't11', 5, 'finished', { ...keptLabels(5), ...scope, ...(binding === undefined ? {} : { 'fabraik.repository': binding }) });
+    if (second) addKept(job, 't12', 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': second });
     Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
-    Object.assign(job.details.t11, { cwd: enrolled, name: 'enrolled-job-5' });
+    for (const address of second ? ['t11', 't12'] : ['t11']) Object.assign(job.details[address], { cwd: enrolled, name: 'enrolled-job-5' });
     launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
     const status = await job.start(5, { coordinatorRoot: home, repository, ...resumeOptions('file') });
     const said = `${label}: ${job.lines.join('\n')}`;
