@@ -25,12 +25,22 @@ import { basename, dirname, isAbsolute, join, normalize, parse, posix, relative,
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { herdrCommand, readRecord } from './board-claim.mjs';
+import {
+  findMountAtOrBelow,
+  inspectListenerUse,
+  inspectTargetUse,
+  namesPath,
+  readMountPoints,
+  UNREADABLE_MOUNT_TABLE,
+  UNSUPPORTED_PLATFORM_REASON,
+} from './closeout-target-use.mjs';
 import { gitEnvironment, githubRepositoryOf, isGithubRepository } from './factory-sync.mjs';
 import { coordinatedHomeProjects, homeRepositories, localHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJobWorktrees } from './job-cards.mjs';
 import { hasPublishedReceipt, readable, readFetchedSettings } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
+import { atOrBelow, pathRelation, relates } from './process-inspection.mjs';
 import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { processesUsing, runFolderPrefix, stopProcesses } from './run-folder.mjs';
 import { LINEAR_IDENTIFIER } from './tracker.mjs';
@@ -38,15 +48,12 @@ import { LINEAR_IDENTIFIER } from './tracker.mjs';
 const POSITIVE_INTEGER = /^[1-9]\d*$/;
 const CONTAINER_ID = /^[0-9a-f]{64}$/;
 const VANISHED = /^Error(?: response from daemon)?: No such container: ([0-9a-f]{64})$/;
-const LSOF_WARNING = /^lsof: WARNING: can't stat\(\) \S+ file system (\/.*)$/;
-const LSOF_INCOMPLETE = '      Output information may be incomplete.';
 // eslint-disable-next-line no-control-regex -- a path argument holding a control character is refused
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const NON_BIND_MOUNT_TYPES = new Set(['volume', 'tmpfs', 'npipe', 'cluster', 'image']);
 // Only a name this plain reaches the command line; any other, whatever Docker would accept, is refused as unreadable.
 const VOLUME_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
-const SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'dash', 'ksh']);
 const DATA_VOLUME = '/System/Volumes/Data';
 const ABOVE_FIRMLINKS = new Set([DATA_VOLUME, '/System/Volumes', '/System']);
 // eslint-disable-next-line no-restricted-syntax -- plain realpath: not-windows, on Windows every canonicalPath run ends in retention
@@ -244,12 +251,12 @@ function wholeRunRefusal(mainRecord, job, worktree, seams) {
   if (mainRecord.branch === `refs/heads/${job}`) return `${job} is checked out in the main worktree ${mainRecord.path}`;
   if (worktree) {
     const script = canonicalPath(seams.scriptPath);
-    if (script.unresolved) return `the command's own path could not be resolved: ${script.unresolved}`;
+    if (script.unresolved !== undefined) return `the command's own path could not be resolved: ${script.unresolved}`;
     if (worktree.canonical && atOrBelow(script.path, worktree.canonical)) {
       return "this is the job worktree's copy of the command; run the verifier checkout's copy";
     }
   }
-  if (seams.platform === 'win32') return 'no in-use check on this platform';
+  if (seams.platform === 'win32') return UNSUPPORTED_PLATFORM_REASON;
   return null;
 }
 
@@ -521,8 +528,8 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       } else {
         report.retained('scratch', path, retained);
         // Removing the worktree would delete a retained target inside it.
-        const places = worktree ? [worktree.path, worktree.canonical].filter(Boolean) : [];
-        if (relates(forms, places, ['equal', 'below'])) retainWorktree(`holds retained scratch ${path}`);
+        const places = worktree ? [worktree.path, ...(worktree.canonical ? [worktree.canonical] : [])] : [];
+        if (forms && relates(forms, places, ['equal', 'below'])) retainWorktree(`holds retained scratch ${path}`);
       }
     }
 
@@ -621,11 +628,11 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
 function worktreeChecks(worktree, record, docker, seams, report, retainWorktree) {
   if (docker?.failure) retainWorktree(`docker failed: ${docker.failure}`);
   const cwd = canonicalPath(seams.cwd);
-  if (cwd.unresolved) retainWorktree(`the working directory could not be resolved: ${cwd.unresolved}`);
+  if (cwd.unresolved !== undefined) retainWorktree(`the working directory could not be resolved: ${cwd.unresolved}`);
   else if (atOrBelow(cwd.path, worktree.canonical)) retainWorktree('the command runs inside it');
   if (record?.prunable !== undefined) retainWorktree('run `git worktree prune`, then this command again');
   if (!worktree.retained) {
-    const listener = listenerRetention(seams.run, [worktree.path, worktree.canonical]);
+    const listener = inspectListenerUse(seams.run, [worktree.path, worktree.canonical]);
     if (listener) retainWorktree(listener);
   }
   return docker?.records ? removeWorktreeContainers(docker, worktree, report, retainWorktree) : { gone: new Set(), clean: false };
@@ -1449,7 +1456,7 @@ function sweepOuterFolders(records, seams, tally, protection) {
       continue;
     }
     if (seams.platform === 'win32') {
-      held(path, 'no in-use check on this platform');
+      held(path, UNSUPPORTED_PLATFORM_REASON);
       continue;
     }
     if (Date.now() - Math.max(before.mtimeMs, marker.mtimeMs) < SETTLED_MS) {
@@ -1563,7 +1570,7 @@ function checkPath(path, seams, snapshot) {
   const target = readTarget(path);
   if (target.absent) return { verb: 'absent' };
   if (target.retained) return { verb: 'unverifiable', reason: target.retained };
-  if (seams.platform === 'win32') return { verb: 'unverifiable', reason: 'no in-use check on this platform' };
+  if (seams.platform === 'win32') return { verb: 'unverifiable', reason: UNSUPPORTED_PLATFORM_REASON };
   const notes = [];
   const held = useChecks(path, target.forms, false, target.before.isDirectory(), {
     seams, docker: snapshot(), containers: { gone: new Set() }, note: (text) => notes.push(text),
@@ -2158,18 +2165,6 @@ function removeCodexOuterFolder({ path, forms, before, settledMarker, unreadable
   report.removed('outer folder', path);
 }
 
-// How one normalized absolute path stands to another, compared by whole components.
-export function pathRelation(path, other) {
-  const within = (inner, outer) => inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
-  if (path === other) return 'equal';
-  if (within(path, other)) return 'below';
-  if (within(other, path)) return 'above';
-  return 'unrelated';
-}
-
-const atOrBelow = (path, other) => ['equal', 'below'].includes(pathRelation(path, other));
-const relates = (paths, others, relations) =>
-  paths.some((path) => others.some((other) => relations.includes(pathRelation(path, other))));
 // Whether a container's processes can run, from Docker's State.Status: running, paused and restarting are live;
 // created, exited and dead are stopped and hold nothing; any other or missing status is unreadable.
 const LIVE_STATUSES = new Set(['running', 'paused', 'restarting']);
@@ -2182,86 +2177,6 @@ function containerLiveness(record) {
 // A container whose process may still reach a parent folder of the target: every record not read as stopped.
 const holdsFromAbove = (record, sources, forms) => containerLiveness(record) !== 'stopped' &&
   relates(sources.map(({ path }) => path).filter(Boolean), forms, ['above']);
-
-// The processes of lsof's field output (-F with p, c, f and n), each { pid, command, files } with a file per f line
-// as { fd, name }; a name with no f line before it, as -d cwd prints, is a file of unknown fd. Null on any other line.
-export function parseLsof(stdout) {
-  const processes = [];
-  for (const line of stdout.split('\n').filter(Boolean)) {
-    const [field, value] = [line[0], line.slice(1)];
-    const current = processes.at(-1);
-    if (field === 'p' && POSITIVE_INTEGER.test(value)) processes.push({ pid: value, command: '', files: [] });
-    else if (!current || !['c', 'f', 'n'].includes(field)) return null;
-    else if (field === 'c') current.command = value;
-    else if (field === 'f') current.files.push({ fd: value });
-    else if (field === 'n') {
-      const file = current.files.at(-1);
-      if (file && file.name === undefined) file.name = value;
-      else current.files.push({ fd: null, name: value });
-    }
-  }
-  return processes;
-}
-
-// The rows of `ps -ww -A -o pid= -o ppid= -o pgid= -o tpgid= -o tty= -o args=`, right-aligned numbers, the terminal's
-// name, then the arguments, each { pid, ppid, pgid, tpgid, tty, args }; tpgid is the foreground process group of the
-// process's terminal, -1 or 0 when it has none; tty is `?` or `??` when ps cannot name the terminal; null when any
-// row is unreadable.
-export function parsePs(stdout) {
-  const rows = [];
-  for (const line of stdout.split('\n').filter(Boolean)) {
-    const row = /^ *(\d+) +(\d+) +(\d+) +(-?\d+) +(\S+)(?: +(.*))?$/.exec(line);
-    if (!row) return null;
-    rows.push({ pid: row[1], ppid: row[2], pgid: row[3], tpgid: row[4], tty: row[5], args: row[6] ?? '' });
-  }
-  return rows;
-}
-
-// lsof's stderr as the mounts it warned it could not stat: { mounts }, or { unrecognised } with the first line that
-// is not such a warning and its continuation.
-/** @param {string} stderr */
-export function classifyLsofStderr(stderr) {
-  const lines = stderr.split('\n');
-  if (lines.at(-1) === '') lines.pop();
-  const mounts = [];
-  for (let index = 0; index < lines.length; index += 2) {
-    const warning = LSOF_WARNING.exec(lines[index]);
-    if (!warning || lines[index + 1] !== LSOF_INCOMPLETE) return { unrecognised: lines[index] };
-    mounts.push(warning[1]);
-  }
-  return { mounts };
-}
-
-// Every lsof result read one way: { processes }, or { retain } with the reason when lsof is absent or failed,
-// printed unrecognised output, or warned about a mount holding a target or at or below one. Its exit status is
-// never read: it exits 1 both when nothing matches and when it warns.
-function readLsof(result, targets) {
-  if (result.absent) return { retain: 'no in-use check: lsof is not installed' };
-  if (result.failed) return { retain: `lsof failed: ${result.failed}` };
-  const stderr = classifyLsofStderr(result.stderr);
-  if (stderr.unrecognised !== undefined) return { retain: `lsof reported: ${firstLine(stderr.unrecognised)}` };
-  const mount = stderr.mounts.find((path) => relates(targets, [path], ['equal', 'below', 'above']));
-  if (mount) return { retain: `lookup incomplete: lsof could not stat the file system at ${mount}` };
-  const processes = parseLsof(result.stdout);
-  if (!processes) return { retain: 'lsof printed a field it was not asked for' };
-  return { processes };
-}
-
-// The reason a listening process serves the worktree, or null when none does.
-function listenerRetention(run, targets) {
-  const listening = readLsof(run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpc']), targets);
-  if (listening.retain !== undefined) return listening.retain;
-  if (!listening.processes.length) return null;
-  const pids = listening.processes.map(({ pid }) => pid).join(',');
-  const directories = readLsof(run('lsof', ['-nP', '-a', '-p', pids, '-d', 'cwd', '-Fpn']), targets);
-  if (directories.retain !== undefined) return directories.retain;
-  for (const { pid, command } of listening.processes) {
-    const cwd = directories.processes.find((entry) => entry.pid === pid)?.files[0]?.name;
-    if (cwd === undefined) return `pid ${pid} (${command}) listens, and its working directory could not be read`;
-    if (targets.some((target) => atOrBelow(cwd, target))) return `pid ${pid} (${command}) serves it`;
-  }
-  return null;
-}
 
 const unreadableState = (short) => `container ${short} has a state that could not be read`;
 const unresolvedSource = (short, { unresolved }) => `container ${short} has a bind source that could not be resolved: ${unresolved}`;
@@ -2389,26 +2304,6 @@ function readIgnoredLink(relative, worktree, records) {
   }
 }
 
-const UNREADABLE_MOUNT_TABLE = 'could not read the mount table';
-
-// The mount points of this process's mount table, or null when it cannot be read whole. Platforms other than Linux
-// have no such table to read.
-function readMountPoints({ run, platform }) {
-  if (platform !== 'linux') return [];
-  const table = run('cat', ['/proc/self/mountinfo'], { env: nativeEnvironment(process.env) });
-  if (!completeCommand(table)) return null;
-  const lines = table.stdout.split('\n');
-  if (lines.pop() !== '') return null;
-  const points = [];
-  for (const line of lines) {
-    const fields = line.split(' ');
-    const separator = fields.indexOf('-');
-    if (separator < 5 || fields.length - separator - 1 < 3) return null;
-    points.push(fields[4].replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))));
-  }
-  return points;
-}
-
 // Removal deletes ignored entries, and an ordinary removal edits hidden by index flags too, without refusing, so verify
 // both. In `forced` mode, a merged job's on Linux, the job's own files keep nothing; in ordinary mode untracked entries,
 // tracked changes and index flags hold it, and ignored entries hold it only off Linux, where no mount table is read.
@@ -2491,10 +2386,10 @@ function removeWorktree({ git, worktree, records, seams, docker }, retainWorktre
 
 // Any removal can delete what a mount exposes, even when Git reports a clean worktree.
 function worktreeContents(worktree, seams, ignored) {
-  const mounts = readMountPoints(seams);
+  const mounts = readMountPoints(seams.run, seams.platform);
   if (!mounts) return UNREADABLE_MOUNT_TABLE;
-  const mount = mounts.find((point) => relates([point], [worktree.path, worktree.canonical], ['equal', 'below']));
-  if (mount !== undefined) return `mount ${mount} is at or below it`;
+  const mount = findMountAtOrBelow(mounts, [worktree.path, worktree.canonical]);
+  if (mount) return `mount ${mount} is at or below it`;
   return ignored ? checkoutWithin(worktree.path, true) : null;
 }
 
@@ -2709,11 +2604,11 @@ function temporaryContents(path, identity, seams, { allowGit }) {
   if (identityAt(path) !== identity) return REPLACED;
   const top = lstatSync(path);
   if (top.isDirectory() && seams.platform !== 'linux') return 'a mount inside it cannot be ruled out off Linux';
-  const mounts = readMountPoints(seams);
+  const mounts = readMountPoints(seams.run, seams.platform);
   if (!mounts) return UNREADABLE_MOUNT_TABLE;
   const resolved = pathForms(path);
   if (resolved.unresolved) return `could not be resolved: ${resolved.unresolved}`;
-  if (relates(mounts, resolved.forms, ['equal', 'below'])) return 'a filesystem is mounted inside it';
+  if (findMountAtOrBelow(mounts, resolved.forms)) return 'a filesystem is mounted inside it';
   return top.isDirectory() ? checkoutWithin(path, allowGit) : null;
 }
 
@@ -2858,34 +2753,9 @@ function readTarget(path) {
 // lsof or process check that holds it (inUse when it found a use, else it could not tell), or null. A sitting shell
 // leading its terminal's foreground with no child is passed over with a note. `stopped`, when given, collects as
 // containerRetention says the stopped containers passed over.
-//
-// lsof lists only processes using the target and may escape bytes of the names it prints, so every row it returns is a
-// use whatever its names read, except a sitting shell, whose every file lsof lists is its working directory. `-x f`
-// makes +D cross into file systems mounted below the target. ps then rules a sitting shell idle: it is no process's
-// parent, leads its terminal's foreground process group and was started as a plain interactive shell. A shell with no
-// ps row has exited or is not yet listed, so it holds and is waited out to the next run.
 function useChecks(path, forms, inside, directory, { seams, docker, containers, note }, stopped) {
-  const container = containerRetention(forms, inside, { docker, containers }, stopped);
-  if (container) return container;
-  const lsof = readLsof(seams.run('lsof', directory ? ['-nP', '-Fpcfn', '-x', 'f', '+D', path] : ['-nP', '-Fpcfn', path]), forms);
-  if (lsof.retain !== undefined) return unverifiable(lsof.retain);
-  const uses = ({ pid, command }) => found(`pid ${pid} (${command}) uses it`);
-  const busy = lsof.processes.find((user) => !sittingShell(user));
-  if (busy) return uses(busy);
-  const ps = readPs(seams.run);
-  if (ps.retain !== undefined) return unverifiable(ps.retain);
-  const parents = new Set(ps.rows.map(({ ppid }) => ppid));
-  const withChild = lsof.processes.find(({ pid }) => parents.has(pid));
-  if (withChild) return uses(withChild);
-  const rowOf = new Map(ps.rows.map((row) => [row.pid, row]));
-  const notLeading = lsof.processes.find(({ pid }) => !leadsForeground(rowOf.get(pid)));
-  if (notLeading) return uses(notLeading);
-  const naming = processRetention(forms, ps.rows, seams.pid);
-  if (naming) return naming;
-  const notPlain = lsof.processes.find(({ pid }) => !plainInteractiveStart(rowOf.get(pid).args));
-  if (notPlain) return uses(notPlain);
-  for (const { pid, command } of lsof.processes) note(`idle shell pid ${pid} (${command}) in ${path} is not a hold`);
-  return null;
+  return containerRetention(forms, inside, { docker, containers }, stopped)
+    ?? inspectTargetUse({ path, forms, directory, run: seams.run, pid: seams.pid, note });
 }
 
 const unverifiable = (reason) => ({ reason, inUse: false });
@@ -2958,59 +2828,9 @@ function containerRetention(forms, inside, { docker, containers }, stopped) {
   return null;
 }
 
-// Whether an lsof process is a shell sitting at a prompt: a shell by name, a login form's leading `-` aside, holding
-// at least one file and every file it holds a working directory.
-const sittingShell = ({ command, files }) =>
-  SHELLS.has(command.replace(/^-/, '')) && files.length > 0 && files.every(({ fd }) => fd === 'cwd');
-
-// Whether a ps row leads its terminal's foreground process group, as a shell at its prompt does; no row, no terminal
-// or a terminal ps cannot name never leads.
-const leadsForeground = (row) =>
-  row !== undefined && row.pgid === row.pid && row.tpgid === row.pid && row.tty !== '?' && row.tty !== '??';
-
-// Whether ps arguments are a shell started with nothing to run: the shell program, a path or a login form's leading
-// `-` aside, followed only by `-i`, `-l` or `--login`. A script or command string means the shell is working.
-const plainInteractiveStart = (args) => {
-  const [program, ...options] = args.trim().split(/\s+/);
-  return SHELLS.has(basename(program).replace(/^-/, '')) && options.every((option) => ['-i', '-l', '--login'].includes(option));
-};
-
-// Every process, read from a ps run that exited 0: { rows }, or { retain } with the reason when ps is absent, failed
-// or printed a row that could not be read.
-function readPs(run) {
-  const columns = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'args='];
-  const ps = run('ps', ['-ww', '-A', ...columns.flatMap((column) => ['-o', column])]);
-  if (ps.absent) return { retain: 'no process check: ps is not installed' };
-  if (ps.failed) return { retain: `ps failed: ${ps.failed}` };
-  if (ps.status !== 0) return { retain: `ps failed: ${describe(ps)}` };
-  const rows = parsePs(ps.stdout);
-  if (!rows) return { retain: 'ps printed a row that could not be read' };
-  return { rows };
-}
-
-// The hold a process other than this command and its ancestors puts on the target by naming it in its arguments, or
-// null. The arguments are not reported, since they may carry secrets.
-function processRetention(forms, rows, pid) {
-  const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
-  const ancestors = new Set();
-  for (let current = String(pid); current !== undefined && !ancestors.has(current); current = parents.get(current)) {
-    ancestors.add(current);
-  }
-  const user = rows.find((row) => !ancestors.has(row.pid) && forms.some((form) => names(row.args, form)));
-  return user ? found(`pid ${user.pid} names it in its arguments`) : null;
-}
-
-// Whether text names the path: holds it followed by its end or a character no path component continues with.
-function names(text, path) {
-  for (let index = text.indexOf(path); index !== -1; index = text.indexOf(path, index + 1)) {
-    if (!/[A-Za-z0-9._-]/.test(text.charAt(index + path.length))) return true;
-  }
-  return false;
-}
-
 // Whether any key or string in a container record, walked whole, names one of the paths.
 function recordNames(value, forms) {
-  if (typeof value === 'string') return forms.some((form) => names(value, form));
+  if (typeof value === 'string') return forms.some((form) => namesPath(value, form));
   if (Array.isArray(value)) return value.some((item) => recordNames(item, forms));
   if (isObject(value)) return Object.entries(value).some(([key, item]) => recordNames(key, forms) || recordNames(item, forms));
   return false;

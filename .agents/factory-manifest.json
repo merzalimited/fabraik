@@ -1541,7 +1541,7 @@
     },
     {
       "path": "scripts/lib/board-toolkit-copy.mjs",
-      "sha256": "ad9c142a29b9b1b6916d5ab68a5ae1ec1f194ceb31dbd37b3309f2d0bc0b0d19"
+      "sha256": "106c021b0280158eddebcf6f8704bfcadea97dcf6f9be95114ce4cff049278ff"
     },
     {
       "path": "scripts/lib/board.mjs",
@@ -1577,7 +1577,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "206fd8a2fc374e735404b02738fef26d680c4fda63eb02d675716c96bac64a7c"
+      "sha256": "4d752dda74bf4c6ce31640c8f4012bd78d0ca0f5abe329b7a4c065bbe6517c5d"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "1b23482377413fb9fcadc6c551219a3d5c16d96f71a6b2512f720b8492ad9e4a"
+      "sha256": "a5e9bfd3b75841278f77ae5457a073f101e79c2ee6b98e231384064c34bf2fb8"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
