@@ -1584,6 +1584,14 @@
       "sha256": "ff15ca9f1c3fb597776179fa0845e557d73da106a3e298d54d5028603d4a7c6e"
     },
     {
+      "path": "scripts/lib/closeout-target-use.mjs",
+      "sha256": "1dc4c9a3b5f13dd384cdb177af1fe109fb75e3bc699ba2d10318a3c3464c8df1"
+    },
+    {
+      "path": "scripts/lib/closeout-target-use.test.mjs",
+      "sha256": "3697f3990ff715635daf548290634b7bb6a40ee6a4399839c992c11b3744c4e4"
+    },
+    {
       "path": "scripts/lib/codex-hook-adapters.mjs",
       "sha256": "6ce5aef65939949f8c3670ad26d26537c2582017eb8f2eebb58a7a2c3af46b6c"
     },
