@@ -94,7 +94,6 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   let branch;
   let entry;
   let lock;
-  let committedBytes;
   try {
     if (!isWorkTreeRoot(root, env)) throw new Error(`${root} is not the top folder of a git repository`);
     if (lstatSync(join(root, MANIFEST_PATH), { throwIfNoEntry: false }) !== undefined) throw new Error('target holds both a Home lock and an installed manifest; keep only one of them');
@@ -118,27 +117,31 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     // Read as bytes, so a lock that is not UTF-8 is refused as such rather than decoded.
     const committed = spawnSync('git', ['-C', root, 'cat-file', 'blob', oid], { env });
     if (committed.status !== 0) throw new Error('the lock committed at HEAD could not be read');
-    committedBytes = committed.stdout;
-    lock = parseLock(committedBytes);
+    lock = parseLock(committed.stdout);
   } catch (error) {
     return refuse(message(error));
   }
-  // The staged entry is one stage-0 entry with C0's mode and blob, and the working lock is a regular file whose bytes are
-  // C0's blob or that blob with CR LF line endings, as Git's own checkout writes it. The bytes catch an edit an index flag
-  // hides, and Git's own comparison catches a mode or line-ending edit the bytes cannot judge.
+  // The staged entry is one stage-0 entry with C0's mode and blob, and that entry carries neither assume-unchanged nor
+  // skip-worktree. The lock has no filter attribute, so Git applies only its built-in line-ending and encoding conversion,
+  // and the working lock, a regular file, hashes through that conversion to C0's blob. Where core.fileMode is true its
+  // owner-execute bit is set exactly when the staged mode is 100755. Git's own diff is not run: it would refresh the index
+  // and consult what the checkout configures.
   const agrees = () => {
     if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return false;
+    if (git(['ls-files', '-v', '-z', '--', LOCK_PATH]) !== `H ${LOCK_PATH}\0`) return false;
+    const filter = git(['check-attr', '-z', 'filter', '--', LOCK_PATH]).split('\0')[2];
+    if (filter !== 'unspecified' && filter !== 'unset') return false;
+    let working;
+    let mode;
     try {
-      const working = readRegular(root, LOCK_PATH);
-      if (!working.equals(committedBytes) && !working.equals(Buffer.from(committedBytes.toString('latin1').replaceAll('\n', '\r\n'), 'latin1'))) return false;
+      working = readRegular(root, LOCK_PATH);
+      mode = lstatSync(join(root, LOCK_PATH)).mode;
     } catch {
       return false;
     }
-    const diffArgs = [...NO_HOOKS, 'diff', '--quiet', '--no-ext-diff', '--no-textconv', '--', LOCK_PATH];
-    const unchanged = spawnSync('git', ['-C', root, '-c', 'core.fsmonitor=false', ...diffArgs], { env });
-    if (unchanged.status === 0) return true;
-    if (unchanged.status === 1) return false;
-    throw gitFailure(diffArgs, unchanged);
+    if (git(['hash-object', '--stdin', `--path=${LOCK_PATH}`], { input: working }).trim() !== entry.oid) return false;
+    if (git(['config', '--type=bool', '--default', 'true', '--get', 'core.fileMode']).trim() !== 'true') return true;
+    return ((mode & 0o100) !== 0) === (entry.mode === '100755');
   };
   try {
     if (!agrees()) return disagree(1);
