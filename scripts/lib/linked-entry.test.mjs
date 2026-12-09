@@ -1,5 +1,5 @@
 // linked-entry.test.mjs — every shared command run through a linked path to the repository behaves as a direct run.
-// Recurring cost: 36 short node processes (each command refused once directly, once linked); no network.
+// Recurring cost: 40 short node processes (each command refused once directly, once linked); no network.
 // Run: node --test scripts/lib/linked-entry.test.mjs
 
 import { test } from 'node:test';
@@ -31,14 +31,19 @@ const COMMANDS = [
   'scripts/lib/azure-api.mjs',
   'scripts/lib/jira-api.mjs',
   '.agents/herdr/fabraik-queue/queue.mjs',
+  'docs-site/open.mjs',
+  'docs-site/build-releases.mjs',
 ];
 
 function run(base, path, cwd) {
+  // The published list is removed so build-releases refuses on its missing list whatever the caller's environment.
+  const env = { ...process.env };
+  delete env.FABRAIK_DOCS_PUBLISHED;
   const r = spawnSync(process.execPath, [join(base, path), '--no-such-option'], {
     cwd,
     input: '',
     encoding: 'utf8',
-    env: process.env,
+    env,
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
