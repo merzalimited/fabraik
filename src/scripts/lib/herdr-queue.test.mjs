@@ -3972,7 +3972,7 @@ test("a Decisions rail row rests on raised with its kind's 3 wide rule and goes 
     return style.calls;
   });
   for (const [card, role] of [[3, 'ansi5'], [2, 'blocked'], [5, 'ansi2'], [9, 'working']]) {
-    const row = railRowOf(tree, keyOf(card));
+    const row = railRowOf(tree, railItems().find((item) => item.card === card).key);
     assert.ok(row, `the rail row of card ${card} is drawn`);
     assert.equal(called(row, 'bg').at(-1)?.[0], 'raised', `card ${card}: the row rests on raised`);
     assert.equal(called(row, 'border_color').at(-1)?.[0], 'border', `card ${card}: the row is outlined in border`);
@@ -5916,7 +5916,7 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   }
 });
 
-test('a coordinator line draws its label muted and its state word in the foreground, on the Board header, the Floor row and the Decisions dock row', async () => {
+test('a coordinator line draws its label muted and its state word in the foreground, on the Board header, the Floor row and the Decisions dock row, which draws a Coordinator not waiting on you wholly muted', async () => {
   const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
   // A blocked Coordinator, since the Floor row draws a coordinator line only when it waits on the owner.
   const scene = (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'blocked')], machineList: [{ name: null, layout: 'ready' }] });
@@ -5927,6 +5927,10 @@ test('a coordinator line draws its label muted and its state word in the foregro
     assert.equal(colourOf(tree, 'Coordinator '), 'muted', `${why}: the label is muted`);
     assert.equal(colourOf(tree, 'waiting on you'), 'foreground', `${why}: the state word is in the foreground`);
   }
+  // The Decisions dock row draws a Coordinator that is not waiting on the owner wholly muted.
+  const working = Object.assign(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] }),
+    { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'working')], machineList: [{ name: null, layout: 'ready' }] }).render();
+  assert.equal(colourOf(working, 'Coordinator working'), 'muted', 'the Decisions dock row: a working Coordinator is muted');
 });
 
 test('929 dispatches one coordinator open from a registered project', async (t) => {
@@ -8562,12 +8566,12 @@ function chipRowOf(view, host, merge) {
   assert.ok(found, `${view.name}: ${merge.subject} draws its chip row`);
   return found;
 }
-// The chip is the one element holding the word New, outlined in accent's tint and leading its chip row.
+// The chip is the one element holding the word New, outlined in done's tint and leading its chip row.
 function assertNew(row, marked, message) {
   const chips = [...walk(row)].map(([node]) => node).filter((node) => node.kids.includes('New'));
   assert.equal(chips.length, marked ? 1 : 0, `${message}: ${marked ? 'marked New' : 'not marked New'}`);
   if (!marked) return;
-  assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'accent26', `${message}: the chip is outlined in accent`);
+  assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'ansi226', `${message}: the chip is outlined in done`);
   assert.equal(flowOf(row)[0], 'New', `${message}: the chip leads its row`);
 }
 const seenWrites = (host) => host.sets.filter(([key]) => key === SEEN_KEY).map(([, value]) => value);

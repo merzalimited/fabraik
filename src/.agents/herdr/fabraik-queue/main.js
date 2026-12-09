@@ -567,8 +567,8 @@ const seenNotice = (t) => {
   return cause === null ? [] : [problemLine(t, `Seen merges not read: ${cause}`)];
 };
 
-// The chip leading a merge the owner has not seen: "New" in the foreground on a tint of accent, outlined in it.
-const newChip = (t) => roleChip(t, t.accent, "New");
+// The chip leading a merge the owner has not seen: "New" in the foreground on a tint of done, outlined in it.
+const newChip = (t) => roleChip(t, t.done, "New");
 
 // A merged opener's first row: its first line, led by the New chip while the merge is unseen.
 const mergeRow = (t, unseen, first) => (unseen ? h_flex().max_w_full().items_center().gap(6).child(newChip(t)).child(first.min_w_0()) : first);
@@ -594,7 +594,8 @@ const waitedLine = (item) => (waitUnread(item) === null ? timeLine("waiting sinc
 // The kind chip, the item's reference and its wait time, which lead a row and an open card.
 function cardHeading(t, item) {
   return h_flex().items_center().gap(8).child(kindChip(t, item, false))
-    .child(h_flex().text_size(11).text_color(t.muted).child(div().font_family(monoFace()).child(cardRef(item))).child(div().child(`, ${waitedText(item)}`)));
+    .child(h_flex().text_size(11).text_color(t.muted).child(div().font_family(monoFace()).child(cardRef(item)))
+      .child(div().text_color(t.dim).child(`, ${waitedText(item)}`)));
 }
 
 // The one line a closed item shows under its title.
@@ -2287,10 +2288,11 @@ export default class Queue extends View {
     const fetched = fetchedAt === null ? "last fetch unknown" : stamp("Fetched", fetchedAt);
     const line = ({ repository, sha, at, subject }) => this.sheetOpener(`${DIGEST_ID}${repository}@${sha}`, { repository, sha, at })
       .w_full().min_h(24).px(6).flex().justify_start().items_center().gap(6).rounded(6).border_1().border_color(t.surface)
-      .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.popover))
+      .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover))
       .when(isUnseen(repository, sha), (el) => el.child(newChip(t)))
-      .child(`${folderName(repository)}: ${subject}, `).child(monoSpan(clock(at)));
-    return [v_flex().flex_none().px(24).py(10).gap(8).border_t(1).border_color(t.border)
+      .child(h_flex().child(div().text_color(t.muted).child(`${folderName(repository)}:`)).child(` ${subject}, `))
+      .child(monoSpan(clock(at)).text_color(t.dim));
+    return [v_flex().flex_none().px(24).py(10).gap(8).bg(t.surface).border_t(1).border_color(t.border)
       .child(h_flex().justify_between().items_center()
         .child(h_flex().gap(8).items_center()
           .child(div().font_semibold().child("Merged in the last day"))
@@ -2299,7 +2301,7 @@ export default class Queue extends View {
           this.beneathSheet() ? null : (_event, cx) => this.clear(cx)))))
       .child(digest.length === 0
         ? (unread ? problemLine(t, `Merges not read for ${unread}`) : mutedLine(t, "Nothing new merged in the last day"))
-        : v_flex().id("fabraik-queue-merged-lines").max_h(112).overflow_y_scrollbar().border_l(3).border_color(t.ansi2).pl(8).gap(4)
+        : v_flex().id("fabraik-queue-merged-lines").max_h(112).overflow_y_scrollbar().border_l(2).border_color(t.done).pl(8).gap(4)
           .children(digest.map(line)))
       .when(digest.length > 0 && Boolean(unread), (el) => el.child(problemLine(t, `Not read: ${unread}`)))];
   }
@@ -2402,11 +2404,11 @@ export default class Queue extends View {
       .child(div().text_size(18).font_semibold().child("Nothing waiting on you"))
       .when(handled > 0, (el) => el.child(mutedLine(t,
         `You handled ${plural(handled, "card")} today. Cards answered in chat leave when the queue next confirms them.`)))] : [];
-    const rail = v_flex().w(380).min_w(300).flex_shrink(1).min_h(0).bg(t.canvas).border_r(1).border_color(t.border)
+    const rail = v_flex().w(380).min_w(300).flex_shrink(1).min_h(0).bg(t.surface).border_r(1).border_color(t.border)
       .child(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().pb(10)
         .children(sections.filter(([, rows]) => rows.length > 0).map(([name, rows]) => v_flex().px(12).pt(10).gap(8)
           .child(h_flex().justify_between().items_center().gap(8)
-            .child(div().text_size(12.5).font_semibold().child(name))
+            .child(div().text_size(12.5).font_semibold().text_color(t.dim).child(name))
             .child(monoSpan(String(rows.length)).text_size(11).text_color(t.muted)))
           .child(v_flex().gap(4).children(rows)))))
       .when(projects.length > 0, (el) => el.child(this.dock(t, projects.map((repository) => {
@@ -2434,11 +2436,12 @@ export default class Queue extends View {
       .child(svg(this.dockOpen ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(DOCK))
       .child(monoSpan(String(projects.length)).flex_none().text_size(11).text_color(t.muted));
-    const dot = (blocked) => div().w(6).h(6).flex_none().rounded(3).bg(blocked ? t.blocked : t.muted);
+    const dot = ({ blocked, word }) => div().w(6).h(6).flex_none().rounded(3)
+      .bg(blocked ? t.blocked : word === "working" ? t.working : word === "idle" ? t.idle : t.muted);
     return v_flex().flex_none().max_h("45%").gap(6).px(12).py(10).border_t(1).border_color(t.border).child(heading)
       .children(this.dockOpen ? [v_flex().id("fabraik-queue-dock-rows").flex_shrink(1).min_h(0).overflow_y_scrollbar().gap(6)
         .children(projects.map((project) => this.dockRow(t, project, dot)))]
-        : projects.filter(({ line }) => line.blocked).map(({ repository }) => h_flex().items_center().gap(6).child(dot(true))
+        : projects.filter(({ line }) => line.blocked).map(({ repository, line }) => h_flex().items_center().gap(6).child(dot(line))
           .child(div().min_w(0).text_size(12).text_color(t.foreground).child(`${folderName(repository)}: Coordinator waiting on you`))));
   }
 
@@ -2452,35 +2455,41 @@ export default class Queue extends View {
       if (!this.dockRows.delete(repository)) this.dockRows.add(repository);
       cx.notify();
     };
-    return v_flex().gap(6).px(10).py(8).rounded(8).bg(t.raised).border_1().border_color(line.blocked ? t.blocked : t.border)
+    const ground = line.blocked ? faint(t, t.blocked) : t.surface;
+    return v_flex().gap(6).px(10).py(8).rounded(8).bg(ground).border_1().border_color(line.blocked ? t.blocked : t.border)
       .child(pressedBy(Button.new(`fabraik-queue-dock-row:${repository}`).w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
-        .border_color(t.raised).focus((s) => s.border_color(t.foreground))
+        .border_color(ground).focus((s) => s.border_color(t.foreground))
         .accessibility_label(`${folder}, ${open ? "hide" : "show"} Coordinator controls`), inert ? null : toggle)
         .when(!inert, (el) => el.cursor_pointer())
-        .child(dot(line.blocked))
+        .child(dot(line))
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(folder))
         .child(div().flex_none().text_size(12).text_color(t.muted)
           .child(waiting === 0 ? "Nothing for you" : h_flex().child(monoSpan(String(waiting))).child(" need you"))))
-      .child(div().w_full().text_size(12).child(coordinatorLine(t, line)))
+      .child(div().w_full().text_size(12).child(line.blocked || line.word === undefined ? coordinatorLine(t, line)
+        : mutedLine(t, `Coordinator ${line.word}`)))
       .children(open ? this.coordinatorControls(t, board, line) : []);
   }
 
   // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press
-  // selects it. The selected row is on `selected` with a `muted` outline and its secondary text in `foreground`.
+  // selects it. A row rests on `raised`, outlined in `border`, with its kind's 3 wide rule, and goes `hover` under the pointer.
+  // The selected row is on `selected` with a `muted` outline and its secondary text in `foreground`, or `muted` in a
+  // mockup theme.
   railRow(t, item, selected) {
+    const secondary = selected && t[MOCKUP] === undefined ? t.foreground : t.muted;
     const folder = item.repository === undefined ? PROJECT_UNREAD : folderName(item.repository);
     const ref = isCoordinatorMenu(item) ? menuRecipient(item) : `${folder} card ${item.card}`;
     const agent = itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null).name;
     const inert = this.beneathSheet();
     return pressedBy(Button.new(`fabraik-queue-row:${item.key}`).w_full().px(10).py(8).flex().flex_col().items_start().gap(4).rounded(8)
-      .border_1().border_color(selected ? t.muted : t.canvas).when(selected, (el) => el.bg(t.selected))
+      .relative().overflow_hidden().border_1().border_color(selected ? t.muted : t.border).bg(selected ? t.selected : t.raised)
       .focus((s) => s.border_color(t.foreground)), inert ? null : (_event, cx) => { this.selected = item.key; cx.notify(); })
-      .when(!inert, (el) => el.cursor_pointer().when(!selected, (row) => row.hover((s) => s.bg(t.popover))))
+      .when(!inert, (el) => el.cursor_pointer().when(!selected, (row) => row.hover((s) => s.bg(t.hover))))
       .child(h_flex().w_full().justify_between().items_center().gap(8)
         .child(kindChip(t, item, false))
-        .child(waitedLine(item).flex_none().text_size(11).text_color(selected ? t.foreground : t.muted)))
+        .child(waitedLine(item).flex_none().text_size(11).text_color(secondary)))
       .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
-      .child(div().w_full().font_family(monoFace()).text_size(11).text_color(selected ? t.foreground : t.muted).child(`${ref}, ${agent}`));
+      .child(div().w_full().font_family(monoFace()).text_size(11).text_color(secondary).child(`${ref}, ${agent}`))
+      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t[CHIP_ROLES[item.category]]));
   }
 
   // The agents the Floor reads for its projects: the tied terminals (ties is null where the terminal list was not read,
@@ -2911,7 +2920,7 @@ export default class Queue extends View {
         : h_flex().child(monoSpan(String(waiting))).child(" waiting, ").child(monoSpan(String(handled))).child(" handled"),
       ...(total === 0 ? [] : [Progress.new("fabraik-queue-progress").value(percent).w_full()
         .child(ProgressTrack.new().w_full().h(4).rounded(2).bg(t.selected)
-          .child(ProgressIndicator.new().h(4).rounded(2).bg(t.ansi2).w(`${percent}%`).transition("width", 200)))]),
+          .child(ProgressIndicator.new().h(4).rounded(2).bg(t.done).w(`${percent}%`).transition("width", 200)))]),
     ];
   }
 
