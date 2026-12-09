@@ -3271,6 +3271,15 @@ test('checks wait: origin, repository, identity and default-branch refusals stop
   assert.equal(renamed.last, 'the origin owner/repo does not match the repository GitHub reports, other/repo');
   assert.ok(renamed.calls.every((call) => call[0] === 'repo'), 'no pull request read follows a mismatching repository');
 
+  // A bound job waits only on the repository it is bound to: another id is refused before the required-set read.
+  const boundElsewhere = await checksWait(steps, { env: { GH_HOST: 'ghe.example.com', PRE_APPROVED_RUN_REPO: 'R_other' } });
+  assert.equal(boundElsewhere.status, 1, `a mismatched bound id reached the checks: ${boundElsewhere.lines.join('\n')}`);
+  assert.equal(boundElsewhere.last, 'the origin owner/repo is not the repository this job is bound to');
+  assert.ok(boundElsewhere.calls.every((call) => call[0] === 'repo'), 'no required-set or pull request read follows a mismatching bound id');
+  const boundHere = await checksWait(steps, { env: { GH_HOST: 'ghe.example.com', PRE_APPROVED_RUN_REPO: 'R_origin' } });
+  assert.equal(boundHere.status, 0, boundHere.lines.join('\n'));
+  assert.equal(boundHere.last, `required checks passed on ${HEAD}`);
+
   const lookup = await checksWait(steps, { origin: { url: ORIGIN.url, reply: [1, 'boom'] } });
   assert.equal(lookup.status, 74, lookup.lines.join('\n'));
 

@@ -6073,7 +6073,7 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     paginatedLabels = false, partialCard = false, busyCard = false, originUnavailable = false, reports = checks,
     savedHead = fixture.head, publishedHead = fixture.head, method = 'SQUASH', noRequiredChecks = false, review = '',
     statuses = /** @type {Record<string, string> | undefined} */ (undefined),
-    workflowLabel = '', missingWorkflowRoot = false,
+    workflowLabel = '', missingWorkflowRoot = false, boundRepository = '',
     existingJob = /** @type {ReturnType<ReturnType<typeof deliveryWorld>['job']> | undefined} */ (undefined),
     mode = '--queue-submit', entryId = '', admissionReceipt = '', enqueueReply = '', dequeueReply = '',
     observations = /** @type {{ pull?: { mergeQueueEntry?: object, timelineItems?: ReturnType<typeof queueTimeline> }, repoId?: string, unreadable?: boolean }[]} */ ([]),
@@ -6090,6 +6090,8 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
     if (history) writeFileSync(join(job.worktree, '.agents', 'factory-settings.json'), settingsText({ jobHistory: true }));
     if (workflowLabel) job.terminal.labels['fabraik.workflow'] = workflowLabel;
     if (missingWorkflowRoot) delete env?.FABRAIK_WORKFLOW_ROOT;
+    // A bound Claude job carries the repository id the Home enrolled it under.
+    if (boundRepository && env) env.PRE_APPROVED_RUN_REPO = boundRepository;
     const folder = join(job.worktree, '.claude', 'worklog', `job_${card}-review-${head}`);
     mkdirSync(folder, { recursive: true });
     // `review` is a Review section both the saved write-up and the published body end with.
@@ -7303,10 +7305,64 @@ test('ANTI-REGRESSION: Herdr readiness ignores malformed records for unrelated r
     writeFileSync(foreignReady, '{');
     const invalidJson = await job.run(READY);
     assert.deepEqual({ invalidRecord, invalidJson }, { invalidRecord: 0, invalidJson: 0 }, job.output.join('\n'));
+
+    // A bound job reads readiness only where its origin verifies as its bound repository, and refuses before any lease read.
+    const bound = { env: { HC_TERMINAL_ID: job.address, PRE_APPROVED_RUN_REPO: DELIVERY_ID } };
+    const elsewhere = (args) => args[0] === 'repo'
+      ? JSON.stringify({ id: 'R_other_repository', nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } })
+      : job.ghExec(args);
+    let leaseReads = 0;
+    const countedLease = async () => {
+      leaseReads += 1;
+      throw new Error('the fixture counts lease reads');
+    };
+    const boundElsewhere = await job.run(READY, { ...bound, ghExec: elsewhere });
+    await job.run(READY, { ...bound, ghExec: elsewhere, readDeliveryLease: countedLease });
+    const boundHere = await job.run(READY, bound);
+    assert.deepEqual({ boundElsewhere, leaseReads, boundHere }, { boundElsewhere: 1, leaseReads: 0, boundHere: 0 }, job.output.join('\n'));
   } finally {
     job.stop();
     await hold.result;
   }
+});
+
+// new behaviour: a bound Claude job reserves and submits only where its origin verifies as its bound repository id, and a
+// mismatch is refused before the lane, the lease or the native queue.
+test('a bound Claude delivery refuses an origin that is not its bound repository before any lane read', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const job = world.job(17);
+  const bound = (repositoryId) => ({ env: { HC_TERMINAL_ID: job.address, PRE_APPROVED_RUN_REPO: repositoryId } });
+  const refused = job.go(HOLD, bound('R_other_repository'));
+  await world.observed(() => refused.done || world.sleeping(job));
+  const held = !refused.done;
+  if (held) {
+    // A held reservation is released before the test fails, so the failure cannot hang.
+    try {
+      await heldDelivery(world, job, refused);
+    } finally {
+      await stopDelivery(job, refused);
+      job.restart();
+    }
+  }
+  const hold = { held, status: held ? 'released' : await refused.result, lanes: readdirSync(world.lockRoot), receipt: existsSync(world.durable) };
+
+  const { command, mutationAttempts, assertNoReservation, unexpectedCalls } = queueDeliveryWorld(t, { claude: true });
+  const [fixture] = QUEUE_PULLS;
+  const elsewhere = command(fixture, { boundRepository: 'R_other_repository' });
+  const submit = { status: await elsewhere.result, enqueues: mutationAttempts.length };
+  assert.deepEqual({ hold, submit }, {
+    hold: { held: false, status: 1, lanes: [], receipt: false },
+    submit: { status: 1, enqueues: 0 },
+  }, `${job.output.join('\n')}\n${elsewhere.invocationOutput()}`);
+  assertNoReservation();
+
+  const holder = await heldDelivery(world, job, job.go(HOLD, bound(DELIVERY_ID)));
+  await stopDelivery(job, holder);
+  const here = command(fixture, { boundRepository: DELIVERY_ID });
+  assert.equal(await here.result, 0, here.invocationOutput());
+  assert.deepEqual(here.queueCalls.filter(({ operation }) => operation === 'enqueue').length, 1, here.invocationOutput());
+  assert.deepEqual(unexpectedCalls, []);
 });
 
 // existing behaviour: a held delivery whose readiness record was replaced ends instead of sleeping again
@@ -8025,6 +8081,31 @@ test('967 a held Claude delivery stops before the webhook when GitHub does not c
     assert.deepEqual(routes.calls, [], `${differs}: no forwarder or hook call`);
     assert.equal(routes.hooks.size, 0, differs);
   }
+
+  // A bound job's watch refuses an origin that verifies as another id before its receipt read: no deliver event and no
+  // watch-state record. Its bound id with a name GitHub reports differently still reaches the webhook check.
+  const state = mkdtempSync(join(tmpdir(), 'bound-watch-history-'));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const settings = join(a.worktree, '.agents', 'factory-settings.json');
+  writeFileSync(settings, settingsText({ jobHistory: true }));
+  const historyFile = join(state, 'fabraik', 'job-history', 'github.com', 'example', 'one', '17.jsonl');
+  const bound = { env: { HC_TERMINAL_ID: a.address, XDG_STATE_HOME: state, PRE_APPROVED_RUN_REPO: DELIVERY_ID } };
+  for (const [name, verified, events, claims] of /** @type {[string, { id?: string, nameWithOwner?: string }, string[], number][]} */ ([
+    ['another id', { id: 'R_other_repository' }, [], 0],
+    ['its bound id', { nameWithOwner: 'Example/One' }, ['deliver'], 1],
+  ])) {
+    const routes = deliveryEventHost(world);
+    routes.releaseCleanup();
+    const endAtOnce = (pr, options) => routes.watch(pr, { ...options, untilSignal: async () => 'stopped' });
+    a.output.length = 0;
+    assert.equal(await a.run(['17', '--held-delivery'], { ...bound, ghExec: confirming(verified), watch: endAtOnce }), 1, `${name}: ${a.output.join('\n')}`);
+    const records = /** @type {Record<string, any>[]} */ (existsSync(historyFile) ? parseJobHistory(readFileSync(historyFile, 'utf8')).records : []); // any because a parsed record's fields are read by name
+    const recorded = records.map((record) => record.event.value);
+    assert.deepEqual({ events: recorded, claims: routes.claims.length, watchRecord: existsSync(world.watchFile) },
+      { events, claims, watchRecord: false }, `bound watch, origin verifies as ${name}: ${a.output.join('\n')}`);
+    assert.deepEqual(routes.calls, [], `${name}: no forwarder or hook call`);
+  }
+  writeFileSync(settings, settingsText());
 
   const routes = deliveryEventHost(world);
   const watching = a.go(['17', '--held-delivery'], { ghExec: confirming({}), watch: routes.watch });

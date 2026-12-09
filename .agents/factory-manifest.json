@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "0f964135ace21074f0f9cd3a3e270465179cd511b87321a00cb7bc70ac911f85"
+      "sha256": "eb89b39e70e27d248e0e72f805831cc9315ca8379b504ab06b2f36dd720be98e"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "a62f30c2cca1ed15914a8d67103198d04e93370332de075ffd04edf5ee8145e8"
+      "sha256": "9b89599c75977a0ae45839df1f4a41ebb73cf3dd77e6238bf1be571c5d405348"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
