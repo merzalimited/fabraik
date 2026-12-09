@@ -36,9 +36,9 @@ const COMMANDS = [
 ];
 
 function run(base, path, cwd) {
-  // The published list is removed so build-releases refuses on its missing list whatever the caller's environment.
-  const env = { ...process.env };
-  delete env.FABRAIK_DOCS_PUBLISHED;
+  // The published list is removed so build-releases refuses on its missing list whatever the caller's environment. A
+  // copied environment keeps each name's own case, and Windows matches names in any case, so every spelling goes.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'FABRAIK_DOCS_PUBLISHED'));
   const r = spawnSync(process.execPath, [join(base, path), '--no-such-option'], {
     cwd,
     input: '',
