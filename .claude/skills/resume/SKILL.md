@@ -281,7 +281,7 @@ startable cards build meanwhile.
   plan review before any build. Any other card whose design comes from a mockup or whose design choices are still open
   after work-pick gets an `architect` plan. Everything else gets a short plan in the pull request body.
 - For a mockup-led card, complete [mockup planning](references/visual.md#plan-from-a-mockup) before any required plan review.
-- The plan review is dispatched only after reading [references/review-and-push.md](references/review-and-push.md) whole.
+- The plan review is dispatched only after reading [references/plan-review.md](references/plan-review.md) whole.
 - Every plan follows `docs/CODING-STANDARDS.md`, the session's own short plan for a card without an architect
   included. Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
 - Where the project has a user interface, a plan with a user-facing change, the session's own short plan included, reads
