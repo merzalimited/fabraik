@@ -53,8 +53,8 @@ refusal and recovery messages. A source ownership view can distinguish authored 
 
 ## Design examples
 
-Use [Show what the reader will see](../docs/DOCUMENTATION-STANDARD.md#show-what-the-reader-will-see) on the landing page
-and for the colour references and Queue panel specifications named under [Design: product visuals](#design-product-visuals).
+Use [Show what the reader will see](../docs/DOCUMENTATION-STANDARD.md#show-what-the-reader-will-see) for Fabraik's
+colour references, Queue panel specifications and landing page.
 
 ## Evidence and maintenance
 
@@ -77,7 +77,7 @@ Rule documents and past release notes are judged only on their links, their corr
 (site). The writing items, W1 to K4, do not apply to them. Rule documents are the files an agent follows: `AGENTS.md`,
 `CLAUDE.md`, each skill and its references, each seat charter and the instruction documents `scripts/lib/docs-route.mjs`
 names. Past release notes are the pages under `docs/releases/`.
-The design system pages also follow the product visual items that name them.
+The design system pages also follow the product visual items that apply to them.
 [One page, one place](../docs/DOCUMENTATION-STANDARD.md#one-page-one-place) in the shared standard says which pages may
 summarise a fact beside its link, and
 [Start with the reader's question](../docs/DOCUMENTATION-STANDARD.md#start-with-the-readers-question) says how a page
@@ -192,7 +192,6 @@ for a planned card; it adds nothing to what the documentation routines may repai
   list organised by component or page. Source: Stripe, [documentation home](https://docs.stripe.com/).
 - **D4.** The page states the knowledge it assumes and links where a reader without it starts. Source: Next.js,
   [documentation home](https://nextjs.org/docs).
-
 - **D5.** Once a product built with Fabraik ships publicly, show one such product on the landing page. Name what it does
   and link to its public release. Source: Docusaurus showcase, [sites built with Docusaurus](https://docusaurus.io/showcase).
 
@@ -251,8 +250,8 @@ for a planned card; it adds nothing to what the documentation routines may repai
 
 ### Design: product visuals
 
-- **V1.** (site) In the design system's colour references, show a swatch beside each documented hex colour value. Keep
-  the exact hex value readable and copyable on the site and on GitHub. Source: Fabraik,
+- **V1.** (site) Show a swatch beside each documented hex colour value. Keep the exact hex value readable and copyable
+  on the site and on GitHub. Source: Fabraik,
   [design system swatch captures](https://github.com/merzalimited/fabraik/pull/210).
 - **V2.** In the [Herdr add-on design system](../docs/DESIGN-SYSTEM-HERDR.md) and
   [view specifications](../docs/DESIGN-SYSTEM-VIEWS.md), put a screenshot of the shipped Queue panel beside each
