@@ -3769,7 +3769,13 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         return 1;
       }
       // A failed origin lookup or an origin off github.com throws, refused below as the card not started.
-      const verified = coordinatorRoot === root ? undefined : originRepository({ git, exec: gate.gh });
+      let verified;
+      if (coordinatorRoot !== root) {
+        // The effective origin must name github.com before any provider lookup, and the lookup must read that same origin.
+        const origin = readOrigin({ git });
+        deliveryOriginSlug(origin);
+        verified = originRepository({ git, exec: gate.gh, origin });
+      }
       if (verified) {
         const slug = deliveryOriginSlug(verified.origin);
         const enrolled = repository?.toLowerCase();
@@ -3786,6 +3792,11 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
             && stoppedKind(interpretTerminal(native, true)) === holder.stopped && stoppedJobRuntime(native, root, platform, node);
           if (!jobRuntime) throw new Error(`the recorded job runtime at ${address} could not be verified`);
           requireJobRuntime(jobRuntime);
+        }
+        const stoppedBinding = verified && (await readRecord(hc, stopped.address, 'verify the stopped job repository binding', (record) => record))?.labels?.['fabraik.repository'];
+        if (verified && stoppedBinding !== verified.id) {
+          print(`Card ${card}'s stopped job ${stopped.address} was not continued: its record is bound to ${stoppedBinding ?? 'no repository'}, not ${repository} (${verified.id}); nothing was sent.`);
+          return 1;
         }
         // The label goes first and is not put back: a failed send leaves the job counted again, the safe side.
         const cleared = await hc(['label', stopped.address, 'fabraik.stopped=']);
@@ -4033,7 +4044,9 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       let mismatch;
       try {
         const carried = await readRecord(hc, replacement, 'show its labels', (record) => record.labels);
-        mismatch = RESUMED_LABELS.filter((label) => carried?.[label] !== labels[label]).map((label) => `${label} ${carried?.[label]}, not ${labels[label]}`).join('; ');
+        const expected = verified ? { ...labels, 'fabraik.repository': verified.id } : labels;
+        const confirmed = verified ? [...RESUMED_LABELS, 'fabraik.repository'] : RESUMED_LABELS;
+        mismatch = confirmed.filter((label) => carried?.[label] !== expected[label]).map((label) => `${label} ${carried?.[label]}, not ${expected[label]}`).join('; ');
       } catch (error) {
         mismatch = /** @type {Error} */ (error).message;
       }

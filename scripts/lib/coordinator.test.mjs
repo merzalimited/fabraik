@@ -10985,13 +10985,13 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
   const main = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
   const refusal = (bound) => `Card 5's session ${KEPT_SESSION} could not be resumed: its record is bound to ${bound}, not ${repository} (R_enrolled); `
     + 'nothing was started. hc rm t11 lets start begin card 5 afresh.';
-  const unconfirmed = (carried) => `Card 5's session ${KEPT_SESSION} could not be resumed: its replacement t20 carries fabraik.repository ${carried}, not R_enrolled; the replacement was removed, and the old record t11 is kept.`;
+  const unconfirmed = (carried) => `Card 5's session ${KEPT_SESSION} could not be resumed: its replacement t20 carries fabraik.repository ${carried}, not R_enrolled; the replacement was removed, and the old record t11 is kept, so start 5 tries again.`;
   for (const { label, binding, second, replacementBinding = 'R_enrolled', replaced, refused } of [
     { label: 'another repository id', binding: 'R_old', refused: refusal('R_old') },
     { label: 'no repository label', binding: undefined, refused: refusal('no repository') },
     { label: 'records carrying different repository ids', binding: 'R_enrolled', second: 'R_old',
       refused: `Card 5's session ${KEPT_SESSION} could not be resumed: its records carry different fabraik.repository labels; nothing was started. hc rm t11 and hc rm t12 lets start begin card 5 as a new session.` },
-    { label: 'a replacement whose read-back omits the repository label', binding: 'R_enrolled', replacementBinding: undefined, replaced: true, refused: unconfirmed('undefined') },
+    { label: 'a replacement whose read-back omits the repository label', binding: 'R_enrolled', replacementBinding: null, replaced: true, refused: unconfirmed('undefined') },
     { label: 'a replacement whose read-back carries another repository id', binding: 'R_enrolled', replacementBinding: 'R_old', replaced: true, refused: unconfirmed('R_old') },
     { label: 'the enrolled repository id', binding: 'R_enrolled', refused: undefined },
   ]) {
@@ -11002,7 +11002,7 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
     if (second) addKept(job, 't12', 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': second });
     Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
     for (const address of second ? ['t11', 't12'] : ['t11']) Object.assign(job.details[address], { cwd: enrolled, name: 'enrolled-job-5' });
-    launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, ...(replacementBinding === undefined ? {} : { 'fabraik.repository': replacementBinding }) });
+    launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, ...(replacementBinding === null ? {} : { 'fabraik.repository': replacementBinding }) });
     const status = await job.start(5, { coordinatorRoot: home, repository, ...resumeOptions('file') });
     const said = `${label}: ${job.lines.join('\n')}`;
     if (refused) {
