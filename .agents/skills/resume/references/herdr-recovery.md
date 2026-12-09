@@ -1,0 +1,53 @@
+# Recover stopped delivery
+
+This file is part of the `resume` skill: a section number or quoted heading in it names a section of
+[its SKILL.md](../SKILL.md). It holds a coordinated Herdr job's stopped-delivery recovery under
+[Delivery in the job](herdr-job.md#delivery-in-the-job).
+
+The job row shows the waiting or stopped reason. Follow the case it names.
+
+Before publishing readiness, the next holder settles any previous delivery receipt. It archives the receipt only
+after GitHub confirms the exact pull request on its recorded head is merged or closed, the watch record is absent
+and the previous holder is proved to have exited. It prints the archive path. A queued open pull request still waits
+for GitHub to settle. An exact open draft with no auto-merge can still recover once the watch record is absent and
+the previous holder has exited. Other open states, a live holder or unsafe or unverified state stop readiness.
+
+- **GitHub still has the prior pull request queued.** Keep the same reservation task and continue the local
+  readiness wait at the next check-in. The task resumes delivery automatically after it confirms settlement.
+  When the earlier job needs a runner, follow that repository's runner instructions to unblock the same request.
+- **A previous merge watch still needs cleanup.** If the earlier watch is live, let it finish its own cleanup.
+  If the reason persists after it ends, run `node scripts/merge-watch.mjs <number>` from the original job in the
+  same verified repository and watch-state context. If it names a hook it cannot prove it owns, the owner confirms
+  the old forwarder is stopped and that the named hook has been removed through an authorized GitHub operation
+  before rerunning the command. After verified cleanup, retry the waiting job's original reservation and
+  readiness steps.
+- **GitHub or the watch state cannot verify the recorded target.** Keep delivery stopped until the original job
+  verifies its exact repository, pull request, head and watch-state context. The original job can use its guarded
+  return-to-draft route to settle its own request and confirm it is no longer queued. After verification,
+  retry the waiting job's reservation and readiness steps. Before publishing again, the original job needs
+  fresh readiness and current delivery checks.
+
+A Claude Code job holds a workflow version and runs from its snapshot, as [Guard and capability
+activation](../../shared-files/SKILL.md#guard-and-capability-activation) says. Its recovery differs in order and spelling:
+
+1. Resume the job through the coordinator. Resume keeps the recorded workflow version, repairs that version's
+   snapshot and prints each path it wrote. A shared contract that has moved on since is named in the job's resume
+   notice, and delivery stays stopped until the cleanup in step 3 ends.
+2. While the pull request is still open, the job withdraws it with `gh pr ready <number> --undo`.
+3. It runs `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" <number>` until no watcher record is retained.
+   That one-argument run only clears a retained watcher record and opens no new watch, whether or not a contract has
+   moved.
+4. Only then are the job's records removed and a new job started.
+
+Only when the job's commit cannot be read, take the owner route instead:
+
+1. Confirm the exact repository and the job's original watch-state directory, which the stopped-delivery message
+   prints as the directory the record was read from. Where it cannot be established, hold and report.
+2. On GitHub, convert the pull request to draft, turn off auto-merge and remove the named forwarding hook.
+3. Wait for the old watch to end.
+4. From the root checkout, with `XDG_STATE_HOME` set so that directory is the state directory, run
+   `node scripts/merge-watch.mjs <number>`.
+5. Confirm the original record file is absent before removing the predecessor.
+
+A pinned job checks itself: an accidentally replaced frozen copy is caught only at the next start or resume, where
+it is repaired. Callers without a pinned job keep the bullets above.

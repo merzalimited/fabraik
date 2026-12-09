@@ -27,7 +27,7 @@ A coordinated Herdr job follows its [verdict](herdr-job.md#choose-the-delivery-r
 On the pinned route, finish direct-route eligibility and convergence or pull request steps 1 and 2 and step 3
 up to **Open** before reserving. Use the shared preparation here, including the squash checks and draft review.
 Once review is settled, findings are closed and nothing waits on the owner,
-step 4 reserves for the final rebase, required checks and merge. Wait for readiness before that rebase. On either
+[step 4](deliver-reserve.md) reserves for the final rebase, required checks and merge. Wait for readiness before that rebase. On either
 runtime follow [the merge route](herdr-job.md#the-merge-route). In Codex, use [Codex Herdr delivery](herdr-job.md#codex-herdr-jobs)
 for the marker wait, final push or merge commands, required checks and confirmation.
 
@@ -42,6 +42,10 @@ above the `document` tier takes the pull request route whatever the gate's exit,
 job a Herdr coordinator started, whose mark refuses a push to `main`, and a coordinator delivering a job whose named
 session still runs, whose yes covers only that job's branch and pull request.
 
+A change that qualifies reads [deliver-direct.md](deliver-direct.md) whole before **Settle and squash**: **Push**,
+**After a refusal**, **The Claude Code Herdr push guard** and a Codex Herdr job's **Deliver directly to main** are
+there.
+
 **Settle and squash.** Settle convergence on `<head>` under **Receipt reuse**, applying only commit-on-top carry
 on this route. Use evidence-only rendering as [Review and push](review-and-push.md#7-push-authorisation-owner-gate-two)
 says. Record any carry and use the strategy's `Pushed checks:` line in place of receipts for checks it leaves to the
@@ -49,31 +53,6 @@ pre-push hook. Then squash with `git reset --soft <origin-main>` and `git commit
 request title, a blank line, the approved body with the refreshed evidence, a blank line, `Closes #<issue>`, and the
 attribution lines. Before pushing, confirm `git rev-parse HEAD^{tree}` equals `git rev-parse <head>^{tree}`. If they
 differ, stop and settle the checks again.
-
-**Push.** A
-Codex Herdr job uses its [checked squash push](herdr-job.md#deliver-directly-to-main). Other sessions push with
-`git push origin HEAD:main`. In both cases the pre-push hook uses the gate on remote `main` and refuses an
-ineligible change. Keep a coordinated job's reservation while its standalone push command runs, then release it
-when the tool finishes. A direct push has no pull request status. Skip the draft, external review, ready, auto-merge
-and merge-watch steps and run `closeout` on success.
-
-**After a refusal.** A refusal from the gate or the direct push guard means the pull
-request route. After a refused push, which released a coordinated job's holder when the push tool finished, the session
-confirms that `git rev-parse HEAD^{tree}` still prints what
-`git rev-parse <head>^{tree}` prints and returns its branch to the version it showed with `git reset --soft <head>`, so
-the pull request publishes the head the saved write-up and any owner answer name; where the two differ it stops, and the
-work is saved and shown again as a new version. A coordinated job whose preflight refused before any squash restores
-nothing and releases its holder. Either way it then prepares that route's draft, settles the review that route needs and
-reserves again as **Reserve for the final rebase** says.
-
-**The Claude Code Herdr push guard.** For a Claude Code job that a Herdr coordinator started, the guard
-admits `git push origin HEAD:main` only where HEAD is one commit whose parent is the fetched `origin/main`, an ancestor
-of `<head>`, and whose tree is `<head>`'s, `<head>` being what `ORIG_HEAD` names after the squash's `git reset --soft`,
-so nothing that moves `ORIG_HEAD` or fetches `main` again runs between the squash and the push; only where
-`core.hooksPath` is `.githooks`, HEAD's `.githooks` is fetched `main`'s and the working tree's `.githooks` has no
-uncommitted change and the session user may execute its `pre-push`, so the pre-push hook that judges the push is the
-remote `main`'s, and no ref named `ORIG_HEAD` exists; and only where the card carries no `show-me-first` marker and
-the saved write-up at `<head>` names `<head>` on its `Reviewed commit:` line.
 
 ### Receipt reuse
 
@@ -193,20 +172,20 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    [sign-off fallback](review-routes.md#sign-off-fallback-with-an-owner-skip). Rebase while draft, settle checks
    under **Receipt reuse** and push. On a moved head, refresh the saved and draft evidence after validating
    review for that head, revalidate any skip and repeat step 2 if needed.
-   A coordinated Herdr job on the pinned route pushes here only as **Release while waiting** in step 4 allows, then reserves, takes the
+   A coordinated Herdr job on the pinned route pushes here only as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) allows, then reserves, takes the
    final rebase and publishes the
-   draft's **Open** state as step 4 says before Ready. For a Codex Herdr job,
+   draft's **Open** state as **Verify the pull request** in [deliver-reserve.md](deliver-reserve.md) says before Ready. For a Codex Herdr job,
    continue with its [checked pull request route](herdr-job.md#deliver-a-pull-request) from `before ready` through
    confirmation. For other jobs, before each `gh pr ready <pr>`, take the step the `before ready` row of the Conventions
    table in `.agents/REPOSITORY.md` names. A row that is absent, reads "None" or still holds its "Starter:" prompt names
    no step. A declared check follows [Run before merge](merge-on-evidence.md#run-before-merge) before and after Ready.
    Otherwise judge automatic delivery again under **At push** in [Merging on evidence](merge-on-evidence.md).
    Revalidate any skip before Ready and merge. Use `gh pr ready <pr>` to start continuous integration (CI).
-   A Claude Code Herdr job arms the pull request and holds its watch as step 4 says before
+   A Claude Code Herdr job arms the pull request and holds its watch as **Watch a Claude Code Herdr merge** in [deliver-reserve.md](deliver-reserve.md) says before
    [the pinned merge](herdr-job.md#the-merge-route). Other jobs without a declared check run the standalone
    `gh pr merge --auto --squash --delete-branch <pr>` so GitHub waits for the required `test` check.
    If CI needs a repair, use `gh pr ready <pr> --undo` before pushing; a coordinated job instead releases its
-   reservation as **Release while waiting** in step 4 says, which orders its return to draft. Complete local repair evidence, settling the
+   reservation as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says, which orders its return to draft. Complete local repair evidence, settling the
    convergence checks under the Receipt reuse rule, and
    reassess the full pull-request diff against the section 6 tiers; repeat step 2 only when the external review is
    required. An unchanged-head CI retry needs no new review.
@@ -214,14 +193,9 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    In a coordinated Herdr job, use the runtime's tasks in the job terminal. Run each delivery command from the
    registered job worktree.
 
-   **Reserve for the final rebase.** Only once the job's review is settled, every finding is closed and nothing waits on
-   the owner, since a held reservation keeps every other ready job from delivering, run `node scripts/merge-watch.mjs --hold-delivery`; a Claude Code job runs it as
-   `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --hold-delivery`, and every later merge-watch command here
-   takes the same pinned spelling. Start it in
-   Claude Code with a background Bash task and keep its task ID. In Codex, start it with unified execution,
-   `tty: true` and `yield_time_ms: 1000`, then keep the yielded holder session ID. A job that learns while its holder is
-   still queued that it is no longer ready, a new finding, the marker or an owner question, ends that holder as
-   **Release the reservation** says.
+   A coordinated Herdr job that reserves delivery, on a `reserved` [verdict](herdr-job.md#choose-the-delivery-route)
+   or for a direct push, or that holds the reservation, reads [deliver-reserve.md](deliver-reserve.md) whole before it
+   reserves.
 
    Each delivery form reads the job's own `.agents/factory-settings.json` only for `herdr`, so a pull request may
    introduce a setting the pinned copy does not know: that read passes over a top-level key its copy does not know
@@ -229,82 +203,19 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    own required check judges the new key. A key already on fetched `main` that the pinned copy does not know still
    stops publication: withdraw the job and start a fresh one from current `main`.
 
-   Before readiness, [retire a finished delivery receipt](herdr-job.md#recover-stopped-delivery) as the receipt checks there describe.
-
-   Run `node scripts/merge-watch.mjs --delivery-ready <seconds>` (pinned for Claude Code) as a local readiness wait for that same holder.
-   Use 590 seconds unless the next active communication or observation deadline requires a shorter whole-second
-   budget. This leaves up to ten seconds to deliver the result within Claude Code's 600-second Bash limit.
-   In Claude Code, await it in foreground Bash. In Codex, resume a yielded readiness call with `write_stdin` on
-   that readiness session, bounded by the active deadline. Continue on exit 0. On exit 75, report the waiting
-   reason at the check-in and wait again on the same holder. On exit 1, follow
-   [stopped delivery](herdr-job.md#recover-stopped-delivery) before proceeding.
-
    **Final rebase.** On exit 0, before fetching, recheck `node scripts/board.mjs --waits <card> --herdr` or use
    [Run before merge](merge-on-evidence.md#run-before-merge). A hold, failed command or new finding releases at once
-   as **Release while waiting** says. Fetch `main` and rebase as step 1 says on every attempt. Step 1 of
+   as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says. Fetch `main` and rebase as step 1 says on every attempt. Step 1 of
    [the merge route](herdr-job.md#the-merge-route) says when the review stands. Where it stands, a pull request job publishes in this turn: it pushes with `git push --force-with-lease
    origin job/<issue>`, which changes nothing where GitHub already shows its head; brings into the saved write-up the
    external review records the `greptile` skill keeps in the published body, its allowance, requests and outcomes each
    with the head it named, and makes the one `Review:` line total every local and external round and disposition so far,
    then replaces the draft's body with it through `gh pr edit <pr> --body-file <body>`; attaches each screenshot again
    from the review folder of its head as [the visual reference](visual.md) says under **Attaching screenshots**; and
-   verifies the pull request as below. On the direct route, the eligibility check, `<origin-main>`, `<head>`, the
-   receipt settlement and the squash take the base and head this rebase leaves. If the push, body update, attachment
-   or verification fails, the job releases as **Release while waiting** says and takes the **Final rebase** again on
+   verifies the pull request as **Verify the pull request** in [deliver-reserve.md](deliver-reserve.md) says. On the direct route, the eligibility check, `<origin-main>`, `<head>`, the
+   receipt settlement and the squash take the base and head this rebase leaves. A refusal at that check follows **After a refusal** in [deliver-direct.md](deliver-direct.md). If the push, body update, attachment
+   or verification fails, the job releases as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says and takes the **Final rebase** again on
    its next turn, starting from what GitHub shows.
-
-   **Push-only turn.** A Claude Code job that armed since it last held, and whose external review add-on needs an
-   attempt on its head that it has not settled, takes this turn instead of the final rebase once its local review is
-   settled, every known finding is closed, except an external finding the `greptile` skill closes only once its fix is
-   pushed, which this turn publishes and which counts as closed for its reservation and recheck, and nothing waits on
-   the owner. It reserves and takes readiness and the recheck as **Final rebase** says, does not rebase, pushes its
-   local head with `git push --force-with-lease origin job/<issue>` unless GitHub already shows it, replaces the draft's
-   body and attaches its screenshots again as **Final rebase** says, and ends its holder as **Release the reservation**
-   says without arming, the pull request still a draft. It then requests the attempt as the `greptile` skill says and,
-   once the attempt settles, reserves again for the final rebase. If the push, the body update or an attachment fails,
-   it still ends its holder without arming: where the push succeeded, it finishes the draft update and requests the
-   attempt outside the turn; where the push failed, it settles the cause and gets the attempt as step 1 of [the merge
-   route](herdr-job.md#the-merge-route) says for a job that has not armed since it last held.
-
-   **Verify the pull request.** Use literal values for the pull request number `<pr>` and full checked Git object ID
-   `<head>`. While holding the reservation, use `node scripts/merge-watch.mjs --delivery-pr <pr> <head>` (pinned for Claude Code) to verify
-   the draft and show **Open**. A Herdr job uses this command again after its pinned merge, including after a branch
-   cleanup error. Use the observed GitHub state to decide whether to close out. Codex uses its checked pull
-   request route through confirmation.
-
-   **Watch a Claude Code Herdr merge.** After Ready, follow [Run before merge](merge-on-evidence.md#run-before-merge)
-   for a declared check. Arm with
-   `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <pr> <head> --arm`. It writes the receipt and refuses queued auto-merge.
-   Start `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" <pr> --held-delivery` in background Bash. Keep its task
-   ID and await its native completion notification. Keep the reservation while idle. For questions or repairs, see **Release while waiting**.
-   The watch exits 0 with `required checks passed on <head>` when every required check passes or skips on that head,
-   and 1 on a failed check, moved head or closed pull request. After exit 0 and any declared check's clear
-   `--before-merge` verdict, run the pinned merge. Confirm with
-   `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <pr> <head>`, which shows **Merged** only on
-   GitHub's merged state.
-
-   **Release the reservation.** After delivery settles, or before handing off or stopping, end the runtime's
-   holder. In Claude Code, to stop an active watch, use `TaskStop` on its task ID and await its final cleanup
-   before ending the holder separately with `TaskStop`. In Codex, send Ctrl+C with `write_stdin` to the holder's
-   terminal session. If the job stops while GitHub still has its merge queued, the next delivery follows
-   [stopped delivery](herdr-job.md#recover-stopped-delivery).
-
-   **Release while waiting.** A coordinated job holding the reservation releases it before it asks the owner anything
-   and, on a new finding or a failed required check, before it starts the repair, so the next queued job delivers
-   meanwhile. Before it releases, where it has an open pull request, GitHub must show it as a draft with no auto-merge
-   request, on the head it armed where it armed one since it last held, because the next job's reservation stops on a
-   ready pull request or a moved head; a job with no pull request ends its holder directly. It runs `gh pr ready <pr>
-   --undo` first where the pull request is ready, and where GitHub shows another head while the pull request is still
-   ready, it first arms that head with `--delivery-pr <pr> <head GitHub shows> --arm`, pinned for Claude Code, which
-   replaces its own receipt. Where the pull request is already a draft on another head, it keeps the reservation through
-   the wait or repair and arms the new head itself, since no other job can settle a receipt that names another head.
-   An armed Claude Code job may edit the Ready body only to publish the declared same-head settlement while holding.
-   Pushes and draft-body edits wait for its next reservation. Repair and review stay local until **Final rebase**
-   or **Push-only turn**. Otherwise it releases
-   as **Release the reservation** says and waits until the holder has ended. Once the answer arrives, or the repair is
-   done and its review settled with every finding closed, it reserves again as **Reserve for the final rebase** says and
-   takes the **Final rebase** with its open draft rather than opening another. A stop for a job waiting for a machine it
-   can start itself keeps the reservation and the pull request ready, as **Merge watch results** says.
 
    **Merge watch results.** Use the pull request number for `<pr>`. The watch requires `cli/gh-webhook` and repository
    admin access. If either is missing, it stops with a reason and does not poll. It exits 0 only on merge or when
@@ -327,12 +238,12 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    Follow the action for the stall reason.
 
    - **No test run created.** A coordinated job, whatever retry the watch prints, goes straight to **Release while
-     waiting** and then **Reserve for the final rebase**, its review standing where the head has not moved. Any other
+     waiting** and then **Reserve for the final rebase** in [deliver-reserve.md](deliver-reserve.md), its review standing where the head has not moved. Any other
      job returns the pull request to draft with `gh pr ready <pr> --undo` to cancel the queued merge, follows step 3
      again from its `before ready` step, then uses this step's watch command for the same runtime; step 3 covers an
      unchanged-head CI retry.
    - **A job waiting for a machine.** The stop names the job and its runner labels. Start that runner where the
      repository says how, then run the watch again once the runner is up, never marking the pull request draft for this
-     stop. Where only the owner can start it, a coordinated job first releases as **Release while waiting** says, which
+     stop. Where only the owner can start it, a coordinated job first releases as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says, which
      returns the pull request to draft, and then tells the owner which machine is offline and what it waits for; any
      other job tells the owner and keeps the pull request ready.

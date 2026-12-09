@@ -23,7 +23,7 @@ title, each question with its options and any recommendation, and the owner answ
 only a live job whose screen shows no prompt and whose `waiting-menu` exits 1 ending `the relay allows typing into the job`:
 `hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."`
 Any other result follows that procedure. A redirected job asks only where the decision is still unanswered and no
-ask of its own waits, after following **Release while waiting** in [Deliver](deliver.md#delivery).
+ask of its own waits, after following **Release while waiting** in [Deliver](deliver-reserve.md).
 
 Worked examples, one per runtime:
 
@@ -49,61 +49,14 @@ remains live and may depend on the root's pinned workflow. The project's coordin
 
 On the [pinned route](#the-merge-route), taken by a direct push or a `reserved` [verdict](#choose-the-delivery-route),
 reserve delivery once the review is settled and before the final rebase,
-as [Deliver](deliver.md#delivery) says. Jobs sharing a GitHub repository on that route deliver one at a time.
+as [Deliver](deliver-reserve.md) says. Jobs sharing a GitHub repository on that route deliver one at a time.
 The reservation and merge watch run inside the job's one Herdr terminal. The job's Agents row shows
 a green **Open** or purple **Merged** pull request icon with its state in words and a link to that pull request.
 **Merged** requires GitHub confirmation for the exact pull request and head. After the job tab closes, find the
 kept merge report in the Fabraik Queue Inbox.
 
-### Recover stopped delivery
-
-The job row shows the waiting or stopped reason. Follow the case it names.
-
-Before publishing readiness, the next holder settles any previous delivery receipt. It archives the receipt only
-after GitHub confirms the exact pull request on its recorded head is merged or closed, the watch record is absent
-and the previous holder is proved to have exited. It prints the archive path. A queued open pull request still waits
-for GitHub to settle. An exact open draft with no auto-merge can still recover once the watch record is absent and
-the previous holder has exited. Other open states, a live holder or unsafe or unverified state stop readiness.
-
-- **GitHub still has the prior pull request queued.** Keep the same reservation task and continue the local
-  readiness wait at the next check-in. The task resumes delivery automatically after it confirms settlement.
-  When the earlier job needs a runner, follow that repository's runner instructions to unblock the same request.
-- **A previous merge watch still needs cleanup.** If the earlier watch is live, let it finish its own cleanup.
-  If the reason persists after it ends, run `node scripts/merge-watch.mjs <number>` from the original job in the
-  same verified repository and watch-state context. If it names a hook it cannot prove it owns, the owner confirms
-  the old forwarder is stopped and that the named hook has been removed through an authorized GitHub operation
-  before rerunning the command. After verified cleanup, retry the waiting job's original reservation and
-  readiness steps.
-- **GitHub or the watch state cannot verify the recorded target.** Keep delivery stopped until the original job
-  verifies its exact repository, pull request, head and watch-state context. The original job can use its guarded
-  return-to-draft route to settle its own request and confirm it is no longer queued. After verification,
-  retry the waiting job's reservation and readiness steps. Before publishing again, the original job needs
-  fresh readiness and current delivery checks.
-
-A Claude Code job holds a workflow version and runs from its snapshot, as [Guard and capability
-activation](../../shared-files/SKILL.md#guard-and-capability-activation) says. Its recovery differs in order and spelling:
-
-1. Resume the job through the coordinator. Resume keeps the recorded workflow version, repairs that version's
-   snapshot and prints each path it wrote. A shared contract that has moved on since is named in the job's resume
-   notice, and delivery stays stopped until the cleanup in step 3 ends.
-2. While the pull request is still open, the job withdraws it with `gh pr ready <number> --undo`.
-3. It runs `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" <number>` until no watcher record is retained.
-   That one-argument run only clears a retained watcher record and opens no new watch, whether or not a contract has
-   moved.
-4. Only then are the job's records removed and a new job started.
-
-Only when the job's commit cannot be read, take the owner route instead:
-
-1. Confirm the exact repository and the job's original watch-state directory, which the stopped-delivery message
-   prints as the directory the record was read from. Where it cannot be established, hold and report.
-2. On GitHub, convert the pull request to draft, turn off auto-merge and remove the named forwarding hook.
-3. Wait for the old watch to end.
-4. From the root checkout, with `XDG_STATE_HOME` set so that directory is the state directory, run
-   `node scripts/merge-watch.mjs <number>`.
-5. Confirm the original record file is absent before removing the predecessor.
-
-A pinned job checks itself: an accidentally replaced frozen copy is caught only at the next start or resume, where
-it is repaired. Callers without a pinned job keep the bullets above.
+A job whose row shows a waiting or stopped delivery reason, or that a delivery step sends to stopped delivery, reads
+[Recover stopped delivery](herdr-recovery.md) whole before it acts on that reason.
 
 ### After the merge
 
@@ -117,7 +70,7 @@ as the last line of the reply. Forcing the send would type into the owner's ques
 A coordinated Herdr job delivering a pull request runs `node scripts/merge-watch.mjs --delivery-route`, as
 `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-route` in Claude Code. A direct push takes no
 verdict and reserves. Only exit 0 with the one line `queue` or `reserved` is a verdict. Any other result stops
-delivery while draft, releases a held reservation as **Release while waiting** in [Deliver](deliver.md#delivery)
+delivery while draft, releases a held reservation as **Release while waiting** in [Deliver](deliver-reserve.md)
 says and reports the printed reason.
 
 - `queue`: fetched `main` sets `deliveryLane` to `false` and GitHub confirms one native squash merge queue rule on
@@ -208,7 +161,7 @@ tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-
 a repair after a first head starts no question. `node scripts/board.mjs --waits <card> --herdr` prints the
 ordinary verdict.
 
-1. **Review, then reserve.** Rebase onto fetched `main` before dispatching the review. Reserve as [Deliver](deliver.md#delivery) says, a pull request only on a `reserved` [verdict](#choose-the-delivery-route),
+1. **Review, then reserve.** Rebase onto fetched `main` before dispatching the review. Reserve as [Deliver](deliver-reserve.md) says, a pull request only on a `reserved` [verdict](#choose-the-delivery-route),
    only once the review is settled with every finding closed, the write-up is saved
    naming its head and `node scripts/board.mjs --waits <card> --herdr` prints `merges <card>` or the declared
    check clears the [Ready verdict](merge-on-evidence.md#before-ready). Settle a hold or failed command without
@@ -222,12 +175,12 @@ ordinary verdict.
    review folder, the covered head's folder kept, its `Reviewed commit:` line naming the new head and, beside it under
    `## Evidence`, the line `Review carried from: <head the review covered>`. Where the final rebase leaves the head
    unchanged, the review folder and any `Review carried from:` line stay as they are. Any other final rebase is a
-   setback: the job releases as [Deliver](deliver.md#delivery) says under **Release while waiting**, at a conflict stop
+   setback: the job releases as [Deliver](deliver-reserve.md) says under **Release while waiting**, at a conflict stop
    before settling it, then, without the reservation, settles the rebase and its convergence checks,
    reviews the rebased head and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
    that has not armed since it last held pushes the head, updates
    its draft's body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says and takes step 2 there,
-   all outside the reservation; a Claude Code job that armed since it last held takes the **Push-only turn** there
+   all outside the reservation; a Claude Code job that armed since it last held takes the **Push-only turn** in [deliver-reserve.md](deliver-reserve.md)
    instead.
 2. **Name the head.** The saved write-up and the published body each carry exactly one line, `Reviewed commit: <full
    lowercase commit ID>`, under `## Evidence`, naming the head. The guard refuses a ready or merge where either copy
@@ -236,7 +189,7 @@ ordinary verdict.
    For a declared check, confirm matching draft evidence and recheck the
    [Ready verdict](merge-on-evidence.md#before-ready). Then run `gh pr ready <number>` and record its UTC time.
 4. **Wait for the checks.** A Claude Code job arms the pull request and starts its held watch as [Deliver step
-   4](deliver.md#delivery) says. A Codex job reads the checks as [Deliver a pull request](#deliver-a-pull-request) says.
+   4](deliver-reserve.md) says. A Codex job reads the checks as [Deliver a pull request](#deliver-a-pull-request) says.
    A Claude Code job with a declared check follows [Run before merge](merge-on-evidence.md#run-before-merge)
    from Ready through the merge verdict.
 5. **Merge the pinned head.** Revalidate any recorded skip for this head. For a declared check, require
@@ -247,7 +200,7 @@ ordinary verdict.
 6. **Confirm.** Run `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <number> <head>` (Codex, the
    same command without the pinned path), then release the reservation and run `closeout`.
 
-A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver.md#delivery) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question. A job never clears
+A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question. A job never clears
 the marker itself; where the card carries it, the job moves the card to `Awaiting push`, releases the reservation the
 same way where it holds it and asks once through its
 question menu for the answer `I removed the marker`, as [A Herdr job](owner-answer.md#a-herdr-job) gives. That answer carries through every later repair.
@@ -262,31 +215,20 @@ After preparation, use the registered physical Git worktree for that card and ru
 On restart, the coordinator resumes the recorded Codex thread. Bind again before claims or worktree changes. A job
 that was waiting on the marker first runs `node scripts/board.mjs --waits <card> --herdr`, as the resume prompt says.
 
-### Wait for the marker
-
-Prepare the route under [Deliver](deliver.md) without the reservation. For a pull request, finish the rebase, the draft
-and its settled review first. For direct
-delivery, finish eligibility and convergence checks and keep the unsquashed head. Judge the card with `node
-scripts/board.mjs --waits <card> --herdr` or use the [Ready verdict](merge-on-evidence.md#before-ready) for a
-declared check. On a clear verdict, proceed on current evidence. Where the line names
-`show-me-first`, move the card to `Awaiting push`, release the reservation where it holds it, as
-[Deliver](deliver.md#delivery) says under **Release while waiting**, call `request_user_input` with one question whose first option is
-`I removed the marker`, and wait. The answer only wakes the job, which judges the card again as
-[A Herdr job](owner-answer.md#a-herdr-job) says. Free text, cancellation or a refusal leaves the job waiting, and a
-provider error holds.
+A Codex Herdr job reads [Wait for the marker](herdr-codex-marker.md) whole before it prepares delivery.
 
 ### Deliver a pull request
 
 1. Holding the reservation, past the final rebase of step 1 of [the merge route](#the-merge-route), start with the
    checked open draft and confirm there is no queue entry or auto-merge request. Take any
-   `before ready` step the repository names. Judge the card again as [Wait for the marker](#wait-for-the-marker)
+   `before ready` step the repository names. Judge the card again as [Wait for the marker](herdr-codex-marker.md)
    says. Confirm any recorded skip still covers the checked head. For a declared check, confirm matching draft
    evidence as [Before Ready](merge-on-evidence.md#before-ready) says.
 
    Run `gh pr ready <number>` and record its UTC time. Start the repository's local runners where required. For a declared check follow
    [Run before merge](merge-on-evidence.md#run-before-merge) alongside steps 2 and 3. From then until the merge, whenever
    the job knows a required runner only the owner can start is offline, at runner start, while checks report or on any
-   watch result, it releases as [Deliver](deliver.md#delivery) says under **Release while waiting**
+   watch result, it releases as [Deliver](deliver-reserve.md) says under **Release while waiting**
    before asking him to start it.
 2. Run `node scripts/merge-watch.mjs --checks <number> <head> <ready> <deadline>` in queue step 4's spelling, with
    the full head, the worklog's UTC Ready time and a deadline 45 minutes after it or a declared check's earlier
@@ -301,7 +243,7 @@ provider error holds.
    [merge verdict](merge-on-evidence.md#merge-or-return-to-draft). Run the standalone
    `gh pr merge --squash --delete-branch --match-head-commit <head> <number>` with the literal full head and pull
    request number. The guard checks the marker and both `Reviewed commit:` lines immediately before submission.
-5. Read the exact pull request again as [Deliver step 4](deliver.md#delivery) says, including after an error during
+5. Read the exact pull request again as [Deliver step 4](deliver-reserve.md) says, including after an error during
    branch cleanup. If GitHub confirms the merge, release the reservation, follow the repository's runner stop
    rule and run `closeout`. If the result is uncertain, report the observed state and hold. Follow the runner stop
    rule before parking.
@@ -310,24 +252,6 @@ Recording the declared check’s result for the same head, with its result recei
 Decision card summaries, keeps the current Ready attempt. Any other evidence change after Ready takes the pull
 request back to draft with `gh pr ready <number> --undo`. Confirm there is no queued merge, release the
 reservation, and follow the final-rebase route again after the repair and its review.
-
-### Deliver directly to main
-
-Holding the reservation, past the final rebase of step 1 of [the merge route](#the-merge-route), use the [direct-route
-preflight and squash recipe](deliver.md#delivery) with the checked pre-squash head, tree and fetched base that rebase
-left. Once the card is clear of the marker, squash it. With replacement refs disabled
-for the Git reads, check that the squash has the same tree and one parent equal to the fetched base. Check that
-the base is an ancestor of the pre-squash head and that the unambiguous `ORIG_HEAD` names that head. Keep
-`ORIG_HEAD` and fetched main pinned between the squash and push so the guard can check the approved version.
-
-Run the standalone `git push --no-follow-tags origin <squash>^{object}:refs/heads/main` with the full lowercase
-hexadecimal squash ID (40 characters, or 64 in a SHA-256 repository). The `^{object}` suffix selects the object even
-if a ref has the same name, and `--no-follow-tags` prevents configured tag following from adding refs to the push.
-Release the reservation when the push tool finishes. On success, run `closeout`.
-
-If the preflight refuses before the squash, nothing is restored and the reservation is released. If the push fails after
-the squash, use the same recipe to verify and restore the checked pre-squash version. Either way, then prepare the
-pull request route and its review before reserving again.
 
 ## Claude Code Herdr jobs
 
