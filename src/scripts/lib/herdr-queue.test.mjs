@@ -4653,6 +4653,7 @@ test('a Floor sheet slides in from the right and closes at once', async (t) => {
 
   const opening = host.click(cardTileOf(host.render(), 2));
   assert.equal(called(nodeWithId(host.render(), SHEET_ID), 'bg').length, 0, 'the clipping sheet itself has no fill');
+  assert.equal(lastCall(nodeWithId(host.render(), SHEET_BODY_ID), 'bg'), 'canvas', 'the sheet body fill is canvas');
   assert.deepEqual(called(panelOf(), 'left').at(-1), [420], 'the first draw is the panel off the sheet right edge');
   assert.deepEqual(called(panelOf(), 'transition').at(-1), ['left', slide], 'the panel transitions its left offset over 150 ms, ease-out');
   await opening;
@@ -7196,7 +7197,7 @@ test("a side sheet's body sits on canvas under a surface head, its times dim and
   assert.equal(fillOf(mergedTree, mergedHead), mockup.surface, 'a merge sheet head sits on surface');
   assert.equal(fillOf(mergedTree, nodeWithId(mergedTree, SHEET_BODY_ID)), mockup.canvas, 'a merge sheet body sits on canvas');
   assert.equal(colourOf(mergedHead, 'merged at 09:05'), mockup.dim, 'merged at is dim');
-  const footer = nodeWithId(mergedTree, SHEET_SEEN_ID);
+  const footer = nodeWithId(mergedTree, SHEET_PULL_ID);
   assert.ok(footer, 'a merge sheet draws its seen control in its footer');
   const footerRow = [...walk(nodeWithId(mergedTree, SHEET_PANEL_ID))].map(([node]) => node)
     .find((node) => called(node, 'border_t').length > 0 && [...walk(node)].some(([kid]) => kid === footer));

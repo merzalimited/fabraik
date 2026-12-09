@@ -3000,6 +3000,7 @@ export default class Queue extends View {
     const stageLine = this.view === "board" ? `Column: ${card.column ?? "none"}`
       : stage === null ? `Not on the Floor now: the card ${card.column === null ? "has no column" : `is in ${card.column}`}`
       : `Stage: ${/** @type {{ label: string }} */ (STAGES.find(({ id }) => id === stage)).label}${stage === "building" && card.column === "In review" ? ", merging" : ""}`;
+    const stageRole = this.view === "board" ? undefined : STAGES.find(({ id }) => id === stage)?.role;
     const agentLine = agent ? `${program.name}: ${AGENT_LINES.get(agent.report?.state ?? null)}`
       : claim ? `Claimed on ${claim.machine}${claim.runtime ? ` in ${claim.runtime}` : ""}` : "Not claimed";
     const item = cache.items.find((found) => found.repository === repository && found.card === number && TIERS.includes(found.category));
@@ -3007,14 +3008,14 @@ export default class Queue extends View {
       div().text_size(16).font_semibold().line_height(1.3).child(floorTitle(card.title)),
       v_flex().gap(6).children(outcomeLines),
       v_flex().gap(6)
-        .child(div().child(stageLine))
+        .child(stageRole === undefined ? div().child(stageLine) : h_flex().child(roleChip(t, t[stageRole], stageLine)))
         .children(this.view === "board" ? this.sheetShowFirst(t, board, card) : [])
-        .child(blocked ? div().border_l(2).border_color(t.idle).pl(6).child(blocked) : mutedLine(t, "No open blockers"))
+        .child(blocked ? div().text_color(t.muted).border_l(2).border_color(t.idle).pl(6).child(blocked) : mutedLine(t, "No open blockers"))
         .child(coordinatorLine(t, coordinator))
         .children(detailsUnread ? [] : [
           mutedLine(t, agentLine),
           ...(unmatched === null ? [] : [problemLine(t, unmatched)]),
-          ...(light ? [div().font_semibold().border_l(2).border_color(t[light.role]).pl(6).child(light.label)] : []),
+          ...(light ? [div().font_semibold().when(light.role === "blocked", (el) => el.text_color(ink(t, t.blocked))).border_l(2).border_color(t[light.role]).pl(6).child(light.label)] : []),
           ...(waitsUnread.length === 0 ? [] : [problemLine(t, `What cards wait on not read: ${waitsUnread.join(", ")}`)]),
           ...(light || waitsUnread.length > 0 || unmatched !== null ? [] : [mutedLine(t, "Nothing here waits on you")]),
         ]),
@@ -3050,7 +3051,7 @@ export default class Queue extends View {
   reportFooter(t) {
     const { checking, reading, failure, report } = /** @type {ReportState} */ (this.report);
     if (checking || reading) return null;
-    const row = h_flex().flex_none().flex_wrap().gap(6).px(16).py(12).border_t(1).border_color(t.border);
+    const row = h_flex().flex_none().flex_wrap().gap(6).px(16).py(12).bg(t.popover).border_t(1).border_color(t.border);
     if (failure !== undefined) {
       return row
         .child(controlButton(t, SHEET_TRY_ID, "Try again", (_event, cx) => { this.takeKeyboardInSheet(); this.readReport(cx); }))
@@ -3132,11 +3133,11 @@ export default class Queue extends View {
           .child(h_flex().flex_none().px(16).py(12).gap(8).justify_between().items_start().border_b(1).border_color(t.border)
             .child(v_flex().min_w(0).gap(2)
               .child(div().text_size(14).font_semibold().truncate().child(heading))
-              .when(merge, (el) => el.child(mutedLine(t, `merged at ${clock(at)}`).text_size(12)))
+              .when(merge, (el) => el.child(div().text_color(t.dim).text_size(12).child(`merged at ${clock(at)}`)))
               .when(!merge && Boolean(cache), (el) => el.child(readAge().text_size(12))))
             .child(controlButton(t, SHEET_CLOSE_ID, "Close", (_event, cx) => this.closeSheet(cx)).track_focus(this.sheetClose)))
           .child(v_flex().id(SHEET_BODY_ID).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12).text_size(13)
-            .line_height(1.45).children(merge ? this.reportBody(t) : this.sheetBody(t, cache)))
+            .bg(t.canvas).line_height(1.45).children(merge ? this.reportBody(t) : this.sheetBody(t, cache)))
           .when(footer !== null, (el) => el.child(footer))
           .child(div().id(SHEET_END_ID).track_focus(this.sheetEnd).tab_stop(true))),
     ];
@@ -3317,7 +3318,7 @@ export default class Queue extends View {
   render(cx) {
     const t = palette(theme(), presetThemes());
     const cache = this.state.kind === "read" ? this.state.cache : null;
-    const readAge = () => stampLine("Read", cache.refreshedAt).text_color(t.muted);
+    const readAge = () => stampLine("Read", cache.refreshedAt).text_color(t.dim);
     const failures = [
       ...(this.refreshFailure ? [problemLine(t, `Refresh failed: ${this.refreshFailure}`)] : []),
       ...(this.clearFailure ? [problemLine(t, `Clear failed: ${this.clearFailure}`)] : []),
