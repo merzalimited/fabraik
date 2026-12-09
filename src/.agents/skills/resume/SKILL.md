@@ -275,7 +275,7 @@ startable cards build meanwhile.
 ## 4. Plan
 
 - Before any other step here, on every route into this step, run the
-  [reviewer preflight](references/review-routes.md#reviewer-preflight) and, where the repository's testing strategy
+  [reviewer preflight](references/reviewer-preflight.md) and, where the repository's testing strategy
   at the job's base holds a `Baseline:` line, the [baseline preflight](references/merge-on-evidence.md#baselined-checks).
 - Plan-first surfaces are the Surfaces table's `plan-first` row. They get an `architect` plan and one read-only
   plan review before any build. Any other card whose design comes from a mockup or whose design choices are still open
