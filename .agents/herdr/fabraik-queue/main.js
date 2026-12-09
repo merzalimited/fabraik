@@ -1141,11 +1141,16 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
       .children(list.length === 0 && empty !== null ? [mutedLine(t, empty)] : list));
 }
 
-// A Ready card's place in the build order, a monospace digit in the foreground: rank 1 on a tint of the Ready role,
-// outlined in it, the others on `surface` outlined in `border`.
+// A Ready card's place in the build order, a monospace digit: rank 1 on a tint of the Ready role in its text shade,
+// outlined in it, the others in the foreground on `surface` outlined in `border`.
 const rankBadge = (t, rank) => div().flex_none().size(20).rounded(5).flex().items_center().justify_center().font_family(monoFace())
-  .text_size(11.5).font_semibold().text_color(t.foreground).border_1()
+  .text_size(11).font_semibold().text_color(rank === 1 ? ink(t, t.ansi5) : t.foreground).border_1()
   .border_color(rank === 1 ? t.ansi5 : t.border).bg(rank === 1 ? tint(t, t.ansi5) : t.surface).child(String(rank));
+
+// The note on an In review card that its switch does not stop a queued merge: a box on `popover` outlined in `border`, in
+// 11 muted with the control that does in semibold.
+const queuedNote = (t) => h_flex().flex_wrap().px(7).py(6).rounded(5).bg(t.popover).border_1().border_color(t.border).text_size(11).text_color(t.muted)
+  .child("If its merge is already queued, Show me first does not stop it: use ").child(div().font_semibold().child("Disable auto-merge")).child(" on its pull request");
 
 // Opens `view` over the window in Herdr's one window overlay of this key, so a view opened while another shows takes its
 // place there.
@@ -2778,15 +2783,16 @@ export default class Queue extends View {
   }
 
   // What a card that offers Show me first draws for it: its switch, or, where its marker was not read, the line saying so
-  // in the switch's place; under an In review card's switch, the line saying a queued merge is not stopped.
+  // in the switch's place, and whether the card is In review, where its switch does not stop a queued merge.
   showFirstSlot(t, id, board, card, off, fromSheet) {
-    if (!offersShowFirst(board, card)) return { toggle: null, lines: [] };
+    if (!offersShowFirst(board, card)) return { toggle: null, lines: [], queued: false };
     if (typeof card.showFirst === "object") {
-      return { toggle: null, lines: [problemLine(t, `${SHOW_FIRST} not read: ${card.showFirst.unread}`).text_size(12)] };
+      return { toggle: null, lines: [problemLine(t, `${SHOW_FIRST} not read: ${card.showFirst.unread}`).text_size(12)], queued: false };
     }
     return {
       toggle: this.showFirstSwitch(t, id, board, card, off, fromSheet),
-      lines: card.column === "In review" ? [mutedLine(t, SHOW_FIRST_QUEUED).text_size(12)] : [],
+      lines: [],
+      queued: card.column === "In review",
     };
   }
 
@@ -2805,8 +2811,9 @@ export default class Queue extends View {
 
   // A Board card: a 3 wide rule at its left in the role of its state, where one applies; a meta row of a Ready card's
   // rank, Next on the first, its monospace reference and, where it has one, a chip of its state; its title, which opens its sheet; a
-  // proposal's line, dashed on `surface`; the box of what blocks it; and, on a `popover` footer drawn only when it holds
-  // one, a row of its move controls and Show me first switch, then the lines of that switch and of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
+  // proposal's line, dashed on `surface`; the box of what blocks it; the note that an In review card's queued merge is not
+  // stopped; and, on a `popover` footer drawn only when it holds one, a row of its move controls and Show me first switch,
+  // then the lines of that switch and of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
   // drags while it offers a move control that is on, and a ranked card tells a drag the pointer is near it.
   boardCard(t, board, card, rank, ordered) {
     const ref = floorRef(card.card);
@@ -2819,7 +2826,7 @@ export default class Queue extends View {
     const key = `${board.repository}#${card.card}`;
     const moves = cardMoves(board, card, rank, ordered);
     const off = this.boardMove !== null || this.boardMoved !== null || this.sheetOpen;
-    const { toggle, lines } = this.showFirstSlot(t, `${BOARD_ID}show-first-${card.card}`, board, card, off, false);
+    const { toggle, lines, queued } = this.showFirstSlot(t, `${BOARD_ID}show-first-${card.card}`, board, card, off, false);
     const failure = this.boardFailures.get(key);
     const controls = moves.length > 0 || toggle !== null ? h_flex().flex_wrap().items_center().gap(6).min_h(24)
       .children(moves.map((move) => this.moveControl(t, board, card, key, move, off)))
@@ -2833,15 +2840,15 @@ export default class Queue extends View {
     const before = this.drag?.target?.before;
     const mark = rank === null || before === undefined ? null
       : before === rank ? "top" : before === (this.drag?.count ?? 0) + 1 && rank === this.drag?.count ? "bottom" : null;
-    return h_flex().id(`${BOARD_ID}card-${card.card}`).flex_none().items_stretch().rounded(8).border_1().border_color(t.border)
-      .overflow_hidden().bg(proposal ? t.surface : t.raised).hover((s) => s.bg(t.popover))
+    return h_flex().id(`${BOARD_ID}card-${card.card}`).flex_none().items_stretch().rounded(6).border_1().border_color(t.border)
+      .overflow_hidden().bg(proposal ? t.surface : t.raised)
       .when(proposal, (el) => el.border_dashed())
       .when(rule !== null, (el) => el.border_l(0).child(div().flex_none().w(3).bg(rule)))
       .child(v_flex().flex_1().min_w(0)
-        .child(v_flex().px(10).py(8).gap(6)
+        .child(v_flex().pt(7).px(9).pb(8).gap(5)
           .child(h_flex().items_center().gap(6)
             .when(rank !== null, (row) => row.child(rankBadge(t, rank))
-              .when(rank === 1, (next) => next.child(div().text_size(11.5).font_semibold().text_color(t.foreground).child("Next"))))
+              .when(rank === 1, (next) => next.child(div().text_size(10).font_bold().text_color(ink(t, t.ansi5)).accessibility_label("Next").child("Next"))))
             .child(monoSpan(ref).text_size(11).text_color(t.muted))
             .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true, true).ml_auto()))
             .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true, true)] : []))
@@ -2849,10 +2856,11 @@ export default class Queue extends View {
             .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
             .focus((s) => s.border_color(t.foreground))
             .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
-            .child(div().text_size(13.5).font_semibold().line_height("19px").max_h(57).overflow_hidden()
+            .child(div().text_size(13).font_medium().line_height("17px").max_h(51).overflow_hidden()
               .when(proposal, (el) => el.text_color(t.muted)).child(title)))
           .when(proposal, (el) => el.child(div().text_size(12).text_color(t.accent).child(SUGGESTED_LINE)))
-          .when(Boolean(blocked), (el) => el.child(this.blockerNote(t, board, card, rank === 1))))
+          .when(Boolean(blocked), (el) => el.child(this.blockerNote(t, board, card, rank === 1)))
+          .when(queued, (el) => el.child(queuedNote(t))))
         .when(controls !== null || notes.length > 0, (el) => el.child(v_flex().px(6).py(4).gap(4).bg(t.popover).border_t(1).border_color(t.border)
           .when(controls !== null, (footer) => footer.child(controls)).children(notes))))
       .when(moves.length > 0 && !off, (el) => el.cursor_grab().on_mouse_down("left", (event, cx) => this.holdCard(board, card, rank, moves, event, cx)))
@@ -2866,16 +2874,15 @@ export default class Queue extends View {
   // link opening its own sheet, one off it is named with why it does not open. The next card says it is skipped until
   // the blockers merge.
   blockerNote(t, board, card, next) {
-    return v_flex().gap(2).px(8).py(6).rounded(5).bg(faint(t, t.blocked)).border_1().border_color(tint(t, t.blocked))
-      .text_size(12.5).line_height(1.4)
+    return v_flex().gap(3).px(7).py(6).rounded(5).bg(faint(t, t.blocked)).border_1().border_color(tint(t, t.blocked))
+      .text_size(11.5).line_height(1.4)
       .children(card.blockers.map((blocker) => {
         const found = board.cards.find((other) => other.card === blocker);
-        const what = found === undefined
-          ? div().min_w(0).child(`card ${blocker}, not on this board, so the panel cannot open it`)
-          : this.sheetOpener(`${BOARD_ID}blocker-${card.card}-${blocker}`, { repository: board.repository, card: blocker }).min_w(0).max_w_full().flex().flex_col().items_start()
-            .rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground)).text_color(t.foreground).underline()
-            .child(div().line_height(1.4).child(`card ${blocker}, ${floorTitle(found.title)}`));
-        return h_flex().flex_wrap().items_center().gap(4).child("Blocked: waits for").child(what).child("to merge first.");
+        if (found === undefined) return div().child(`Blocked: waits for card ${floorRef(blocker)} to merge first. It is not on this board, so the panel cannot open it.`);
+        const link = this.sheetOpener(`${BOARD_ID}blocker-${card.card}-${blocker}`, { repository: board.repository, card: blocker }).flex_none()
+          .rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
+          .font_family(monoFace()).font_semibold().text_color(ink(t, t.blocked)).child(floorRef(blocker));
+        return h_flex().flex_wrap().items_center().child("Blocked: waits for card ").child(link).child(`, ${floorTitle(found.title)} to merge first.`);
       }))
       .when(next, (el) => el.child(mutedLine(t, "Skipped until these blockers merge.")));
   }
@@ -3031,11 +3038,12 @@ export default class Queue extends View {
   // refused or written line. The switch is off while a Board write runs or its line shows, never for the open sheet.
   sheetShowFirst(t, board, card) {
     const key = `${board.repository}#${card.card}`;
-    const { toggle, lines } = this.showFirstSlot(t, SHEET_SHOW_FIRST_ID, board, card, this.boardMove !== null || this.boardMoved !== null, true);
+    const { toggle, lines, queued } = this.showFirstSlot(t, SHEET_SHOW_FIRST_ID, board, card, this.boardMove !== null || this.boardMoved !== null, true);
     const failure = this.boardFailures.get(key);
     return [
       ...(toggle === null ? [] : [h_flex().child(toggle)]),
       ...lines,
+      ...(queued ? [mutedLine(t, SHOW_FIRST_QUEUED).text_size(12)] : []),
       ...(failure === undefined ? [] : [problemLine(t, failure).text_size(12)]),
       ...(this.boardMoved?.key === key ? [mutedLine(t, this.boardMoved.line).text_size(12)] : []),
     ];
