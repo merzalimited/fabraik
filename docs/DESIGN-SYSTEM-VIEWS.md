@@ -46,9 +46,9 @@ blocker link's number at 11.5.
 |---|---|
 | `surface` | View background; the rail's, a dock row's at rest, the detail pane's and the digest strip's background |
 | `canvas` | The view tabs' background |
-| `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a dock alert, the current tab and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
-| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline; an answer box's outline at rest; a Coordinator done's dot |
-| `dim` | A disabled control, Send and the Board tab included; the read time, a card's wait time, a rail section's name and a digest line's time |
+| `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a selected rail row's kind chip label, a dock alert, the current tab and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
+| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline; an answer box's outline at rest; a Coordinator done's dot; a digest line's time |
+| `dim` | A disabled control, Send and the Board tab included; the read time, a card's wait time and a rail section's name |
 | `raised` | Background of the detail card, a rail row at rest, the current tab and the empty block |
 | `popover` | Background of a card's response footer |
 | `selected` | The selected rail row's background; the progress track |
@@ -148,7 +148,7 @@ panel, and the progress fill's width changes over 200 milliseconds.
 - The dock, "Projects & Coordinators", sits at the bottom of the rail on a `border` upper edge.
   - Its heading is a button at least 24 high: the name with the count of projects, and a 14 chevron-down icon while the
     dock is open or chevron-right while it is closed. It is labelled "Projects & Coordinators, open" or
-    "Projects & Coordinators, closed".
+    "Projects & Coordinators, closed". It is a ghost control, with no visible outline at rest and a `foreground` outline on focus.
   - Each project has a row, outlined in `blocked` while its Coordinator waits on the owner and in `border`
     otherwise. The row holds a 6 dot in `blocked` while its Coordinator waits on the owner and in `muted` otherwise,
     the folder name in semibold and, at the right, "<n> need you" or "Nothing for you", counting the project's cards
@@ -180,7 +180,7 @@ panel, and the progress fill's width changes over 200 milliseconds.
     `blocked` 6 dot and "<folder>: Coordinator waiting on you" in `foreground`.
 - The digest is a strip docked at the bottom of the detail pane on a `border` upper edge. It holds the "Merged in
   the last day" heading, the fetch age, the "Clear (c)" control, the marker bar and the problem lines. Its lines
-  scroll within 112. Each line reads "<folder>: <subject>, <hh:mm>", the folder in `muted` and the time in monospace `dim`. Each is a button that
+  scroll within 112. Each line reads "<folder>: <subject>, <hh:mm>", the folder in `muted` and the time in monospace `muted`. Each is a button that
   opens its merge's sheet and carries the New chip while its merge is unseen, as in the panel.
 - A problem line starts with its label: "Problem:" for the queue's own problems, and the panel's labels for a failed
   Refresh or Clear press. Each sits above the rail and the pane.

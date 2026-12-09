@@ -4015,15 +4015,15 @@ test("a selected Decisions rail row draws its kind chip's label in foreground, i
     await host.panel.load();
     await selectCard(host, keyOf(7));
     const tree = host.render();
-    const chipLabel = (card, label) => {
-      const row = railRowOf(tree, keyOf(card));
-      assert.ok(row, `${name}: the rail row of card ${card} is drawn`);
+    const chipLabel = (key, label) => {
+      const row = railRowOf(tree, key);
+      assert.ok(row, `${name}: the rail row of ${key} is drawn`);
       const chip = [...walk(row)].map(([node]) => node).find((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
-      assert.ok(chip, `${name}: card ${card} draws its ${label} chip`);
+      assert.ok(chip, `${name}: ${key} draws its ${label} chip`);
       return lastCall(chip, 'text_color');
     };
-    assert.equal(chipLabel(7, 'Suggested card'), MOCKUP[name].foreground, `${name}: the selected row's chip label is foreground`);
-    assert.equal(chipLabel(3, 'Blocking question'), MOCKUP_SHADES[name].ansi5, `${name}: an unselected row's chip label keeps its role's ink shade`);
+    assert.equal(chipLabel(keyOf(7), 'Suggested card'), MOCKUP[name].foreground, `${name}: the selected row's chip label is foreground`);
+    assert.equal(chipLabel('/repos/b#3', 'Blocking question'), MOCKUP_SHADES[name].ansi5, `${name}: an unselected row's chip label keeps its role's ink shade`);
   }
 });
 

@@ -2335,7 +2335,7 @@ export default class Queue extends View {
       .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover))
       .when(isUnseen(repository, sha), (el) => el.child(newChip(t)))
       .child(h_flex().child(div().text_color(t.muted).child(`${folderName(repository)}:`)).child(` ${subject}, `))
-      .child(monoSpan(clock(at)).text_color(t.dim));
+      .child(monoSpan(clock(at)).text_color(t.muted));
     return [v_flex().flex_none().px(24).py(10).gap(8).bg(t.surface).border_t(1).border_color(t.border)
       .child(h_flex().justify_between().items_center()
         .child(h_flex().gap(8).items_center()
@@ -2474,7 +2474,7 @@ export default class Queue extends View {
   dock(t, projects) {
     const inert = this.beneathSheet();
     const heading = pressedBy(Button.new("fabraik-queue-dock").w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
-      .border_color(t.canvas).focus((s) => s.border_color(t.foreground)).accessibility_label(`${DOCK}, ${this.dockOpen ? "open" : "closed"}`),
+      .border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground)).accessibility_label(`${DOCK}, ${this.dockOpen ? "open" : "closed"}`),
     inert ? null : (_event, cx) => { this.dockOpen = !this.dockOpen; cx.notify(); })
       .when(!inert, (el) => el.cursor_pointer())
       .child(svg(this.dockOpen ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted))
@@ -2516,7 +2516,7 @@ export default class Queue extends View {
 
   // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press
   // selects it. A row rests on `raised`, outlined in `border`, with its kind's 3 wide rule, and goes `hover` under the pointer.
-  // The selected row is on `selected` with a `muted` outline and its secondary text in `foreground`, or `muted` in a
+  // The selected row is on `selected` with a `muted` outline, its kind chip's label in `foreground` and its secondary text in `foreground`, or `muted` in a
   // mockup theme.
   railRow(t, item, selected) {
     const secondary = selected && t[MOCKUP] === undefined ? t.foreground : t.muted;
@@ -2529,7 +2529,7 @@ export default class Queue extends View {
       .focus((s) => s.border_color(t.foreground)), inert ? null : (_event, cx) => { this.selected = item.key; cx.notify(); })
       .when(!inert, (el) => el.cursor_pointer().when(!selected, (row) => row.hover((s) => s.bg(t.hover))))
       .child(h_flex().w_full().justify_between().items_center().gap(8)
-        .child(kindChip(t, item, false))
+        .child(kindChip(t, item, false).when(selected, (chip) => chip.text_color(t.foreground)))
         .child(waitedLine(item).flex_none().text_size(11).text_color(secondary)))
       .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
       .child(div().w_full().font_family(monoFace()).text_size(11).text_color(secondary).child(`${ref}, ${agent}`))
