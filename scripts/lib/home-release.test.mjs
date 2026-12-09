@@ -1728,6 +1728,54 @@ test('ANTI-REGRESSION: home update treats a denied rename as taken only where th
 });
 
 // new behaviour
+test('ANTI-REGRESSION: home update reports a cache folder that vanishes during the update as changed, lock unchanged', async (t) => {
+  const failStagedRename = (st, code) => {
+    const original = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (basename(String(from)).startsWith('.staging-')) throw Object.assign(new Error(`${code}: rename '${from}' -> '${to}'`), { code });
+      return original(from, to);
+    };
+    syncBuiltinESMExports();
+    st.after(() => { fs.renameSync = original; syncBuiltinESMExports(); });
+  };
+  const expectChanged = (result, fx, before) => {
+    assert.equal(result.status, 1, reply(result));
+    assert.ok(result.lines.some((line) => line.includes('changed during the update; run again') && line.includes(T2.folderName)), reply(result));
+    assert.ok(!result.text.includes('already taken'), reply(result));
+    assert.deepEqual(lockState(fx), before);
+  };
+
+  await t.test('a taken rename whose folder is gone', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const before = lockState(fx);
+    failStagedRename(st, 'EEXIST');
+    expectChanged(await homeUpdate(fx, T2.tag, exec), fx, before);
+  });
+
+  await t.test('a denied rename whose folder vanishes after the existence check', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const before = lockState(fx);
+    const target = join(dirname(fx.folder), T2.folderName);
+    failStagedRename(st, 'EACCES');
+    // The first look at the target folder, the existence check, finds a folder; every later look finds it gone.
+    const original = fs.lstatSync;
+    let looked = false;
+    fs.lstatSync = /** @type {typeof fs.lstatSync} */ (/** @type {unknown} */ ((path, ...rest) => {
+      if (!looked && String(path) === target) {
+        looked = true;
+        return original(dirname(target));
+      }
+      return original(path, ...rest);
+    }));
+    syncBuiltinESMExports();
+    st.after(() => { fs.lstatSync = original; syncBuiltinESMExports(); });
+    expectChanged(await homeUpdate(fx, T2.tag, exec), fx, before);
+  });
+});
+
+// new behaviour
 test("ANTI-REGRESSION: home update rolls back through update <older tag>, reusing and verifying T1's folder", async (t) => {
   const exec = serve(t);
   const fx = updatable(t);
