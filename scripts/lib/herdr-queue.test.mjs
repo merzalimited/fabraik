@@ -7849,6 +7849,37 @@ test("a Board card's move controls are ghost controls on its popover footer, Mov
   }
 });
 
+// new behaviour: the mockup's footer (.btn-sec "Move to Ready →"; ghost "↑" and "↶" before the switch). Herdr's own role
+// names stand for the mockup's colours: the outlined button is outlined in `border`, a ghost one is clear at rest.
+test("a Backlog card's footer holds the outlined Move to Ready, and a rank-two Ready card's holds Move up then Back to Backlog before its switch", async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  const ready = named(boardCardOf(tree, 1), 'Move card 1 to Ready');
+  assert.equal(lastCall(ready, 'border_color'), 'border', 'Move to Ready is outlined in border');
+  assert.ok(!called(ready, 'bg').some(([role]) => role === 'solid'), 'Move to Ready is not solid');
+  assert.deepEqual(nodesOf(ready, 'svg'), [], 'Move to Ready draws no icon');
+  assert.deepEqual(strings(ready).map((text) => text.trim()).filter(Boolean), ['Move to Ready →'], 'Move to Ready reads with its arrow');
+
+  const node = boardCardOf(tree, 6);
+  const up = named(node, 'Move card 6 up to place 1');
+  const back = named(node, 'Move card 6 back to Backlog');
+  assert.equal(lastCall(up, 'border_color'), 'foreground00', 'Move up is a ghost control');
+  assert.equal(lastCall(back, 'border_color'), 'foreground00', 'Back to Backlog is a ghost control');
+  assert.deepEqual(strings(up).map((text) => text.trim()), ['↑'], 'Move up is the up arrow');
+  assert.deepEqual([strings(back).map((text) => text.trim()), nodesOf(back, 'svg')], [['↶'], []], 'Back to Backlog is the undo glyph, no icon');
+  assert.deepEqual(holderOf(node, up, 'its first move').kids, [up, back, switchOf(tree, 6)], 'the row holds Move up, then Back to Backlog, then the switch');
+});
+
+// new behaviour: the mockup's switch shows only "Show me first"; its state is the accessible name's ", on|off" and its pressed state.
+test('the Show me first switch shows only its words, and its name and pressed state say on or off', async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  for (const [card, on] of [[4, true], [6, false]]) {
+    const toggle = switchOf(tree, card);
+    assert.equal(switchText(toggle), 'Show me first', `card ${card}'s switch shows only its words`);
+    assert.equal(labelOf(toggle), `Show me first for card ${card}, ${on ? 'on' : 'off'}`, `card ${card}'s switch is named with its state`);
+    assert.equal(checkedOf(toggle), on, `card ${card}'s switch is ${on ? 'pressed' : 'not pressed'}`);
+  }
+});
+
 // new behaviour: the Show me first switch is a sliding knob on a track. The expected roles, sizes, offsets and
 // transition are written by hand from the plan's Visual direction Switch bullet, which transcribes the driven preview's
 // CSS and card criterion 4; the words are the ones the ANTI-REGRESSION test above pins.
