@@ -246,7 +246,7 @@ errors. Outside a Home, `update` still needs a tag. The lock's `canonical` repos
 read.
 
 The command works in this order. A step before step 5 that fails leaves the lock unchanged; once step 5 has moved the
-branch, a failure exits 4 and prints the repair below.
+branch, a failure exits 4 and says what to do.
 
 1. It requires a branch, a Git identity and no installed manifest. The lock committed at `HEAD`, its staged entry and the
    lock in the checkout must agree.

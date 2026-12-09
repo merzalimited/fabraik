@@ -13,10 +13,10 @@
 // Known limit: a lock moved out of band (`git revert`, `reset`, `merge` or `pull`) is not judged here.
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { lstatSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { readRegular } from './fabraik-check.mjs';
 import { listReleases, loadRelease, quote, validReleaseTag } from './fabraik-release.mjs';
 import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
@@ -71,8 +71,9 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   if (scoped === undefined) return refuse('the Git environment could not be read');
   const env = localReadEnv(scoped);
   /** @param {string} folder */
-  const gitIn = (folder) => /** @param {string[]} args @param {{ input?: string, index?: string }} [options] */ (args, { input, index } = {}) => {
-    const run = spawnSync('git', ['-C', folder, ...args], { encoding: 'utf8', input, env: index === undefined ? env : { ...env, GIT_INDEX_FILE: index } });
+  const gitIn = (folder) => /** @param {string[]} args @param {{ input?: string }} [options] */ (args, { input } = {}) => {
+    // No fsmonitor hook of the checkout runs, as none of its index or ref hooks does.
+    const run = spawnSync('git', ['-C', folder, '-c', 'core.fsmonitor=false', ...args], { encoding: 'utf8', input, env });
     if (run.status !== 0) throw new Error(`git ${args[args[0] === '-c' ? 2 : 0]} failed: ${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n')[0] || `exit ${run.status}`)}`);
     return run.stdout;
   };
@@ -83,6 +84,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   let branch;
   let entry;
   let lock;
+  let committedBytes;
   try {
     if (!isWorkTreeRoot(root, env)) throw new Error(`${root} is not the top folder of a git repository`);
     if (lstatSync(join(root, MANIFEST_PATH), { throwIfNoEntry: false }) !== undefined) throw new Error('target holds both a Home lock and an installed manifest; keep only one of them');
@@ -106,19 +108,18 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     // Read as bytes, so a lock that is not UTF-8 is refused as such rather than decoded.
     const committed = spawnSync('git', ['-C', root, 'cat-file', 'blob', oid], { env });
     if (committed.status !== 0) throw new Error('the lock committed at HEAD could not be read');
-    lock = parseLock(committed.stdout);
+    committedBytes = committed.stdout;
+    lock = parseLock(committedBytes);
   } catch (error) {
     return refuse(message(error));
   }
-  // The staged entry is one stage-0 entry with C0's mode and blob, the working lock is what Git sees as that entry, and it
-  // holds C0's record.
+  // The staged entry is one stage-0 entry with C0's mode and blob, and the working lock is a regular file whose bytes are
+  // C0's blob or that blob with CR LF line endings, as Git's own checkout writes it; no Git command judges the working file.
   const agrees = () => {
     if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return false;
-    const diff = spawnSync('git', ['-C', root, 'diff', '--quiet', '--no-ext-diff', '--no-textconv', '--', LOCK_PATH], { encoding: 'utf8', env });
-    if (diff.status === 1) return false;
-    if (diff.status !== 0) throw new Error(`git diff failed: ${/** @type {NodeJS.ErrnoException | undefined} */ (diff.error)?.code ?? (diff.stderr.trim().split('\n')[0] || `exit ${diff.status}`)}`);
     try {
-      return isDeepStrictEqual(readLock(root), lock);
+      const working = readRegular(root, LOCK_PATH);
+      return working.equals(committedBytes) || working.equals(Buffer.from(committedBytes.toString('latin1').replaceAll('\n', '\r\n'), 'latin1'));
     } catch {
       return false;
     }
@@ -190,17 +191,22 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
       return refuse(message(error));
     }
 
-    // 7. One commit on C0 holding only the new lock, built in an index of its own; the branch moves only from C0.
+    // 7. One commit on C0 holding only the new lock, built with no index; the branch moves only from C0.
     let commit;
     let blob;
-    let scratch;
     try {
-      scratch = mkdtempSync(join(tmpdir(), 'fabraik-home-update-'));
-      const index = join(scratch, 'index');
       blob = git(['hash-object', '-w', '--no-filters', '--stdin'], { input: bytes }).trim();
-      git([...NO_HOOKS, 'read-tree', c0], { index });
-      git([...NO_HOOKS, 'update-index', '--cacheinfo', `${entry.mode},${blob},${LOCK_PATH}`], { index });
-      const tree = git([...NO_HOOKS, 'write-tree'], { index }).trim();
+      const [folderName, fileName] = LOCK_PATH.split('/');
+      /** @param {string} treeish @param {string} name @param {string} replacement */
+      const withEntry = (treeish, name, replacement) => {
+        const entries = git(['ls-tree', '-z', treeish]).split('\0').filter((line) => line !== '');
+        const at = entries.findIndex((line) => line.slice(line.indexOf('\t') + 1) === name);
+        if (at === -1) throw new Error(`${name} is not in ${treeish}`);
+        entries[at] = replacement;
+        return git(['mktree', '-z'], { input: entries.map((line) => `${line}\0`).join('') }).trim();
+      };
+      const folderTree = withEntry(`${c0}:${folderName}`, fileName, `${entry.mode} blob ${blob}\t${fileName}`);
+      const tree = withEntry(c0, folderName, `040000 tree ${folderTree}\t${folderName}`);
       commit = git(['commit-tree', tree, '-p', c0, '-m', `Lock Fabraik Home to ${tag}`]).trim();
       try {
         git([...NO_HOOKS, 'update-ref', '-m', `fabraik update: lock ${tag}`, `refs/heads/${branch}`, commit, c0]);
@@ -209,15 +215,6 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
       }
     } catch (error) {
       return refuse(message(error));
-    } finally {
-      // A cleanup error never replaces the outcome.
-      if (scratch !== undefined) {
-        try {
-          rmSync(scratch, { recursive: true, force: true });
-        } catch (error) {
-          log(`update: the scratch folder ${scratch} could not be removed (${message(error)}); it is safe to delete`);
-        }
-      }
     }
     log(`update: ${branch} now locks ${tag}; updating the checkout`);
 
@@ -227,8 +224,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
       git([...NO_HOOKS, 'update-index', '--cacheinfo', `${entry.mode},${blob},${LOCK_PATH}`]);
       // Written beside the lock, so the rename stays on one filesystem.
       const written = join(root, '.agents', `.fabraik-lock.json.update-${process.pid}`);
-      writeFileSync(written, bytes, { flag: 'wx' });
-      chmodSync(written, entry.mode === '100755' ? 0o755 : 0o644);
+      writeFileSync(written, bytes, { flag: 'wx', mode: entry.mode === '100755' ? 0o755 : 0o644 });
       renameSync(written, join(root, LOCK_PATH));
     } catch (error) {
       log(`update: incomplete: ${branch} locks ${tag} but the checkout could not be updated (${message(error)}); ${SAFE_REPAIR}.`);
