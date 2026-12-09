@@ -7286,6 +7286,25 @@ const headerScene = async (view, /** @type {(host: PanelHost) => unknown} */ app
 };
 
 // new behaviour
+test("every view's header draws its Read at stamp wholly in monospace at 11, in dim", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
+  for (const view of HEADER_VIEWS) {
+    const host = await loadPanel(OK, { ...view.props, overlay: 'overlay-7' });
+    Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' } });
+    host.setCache({ ...panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]), boards: [boardOf('a', [])],
+      refreshedAt: new Date(2026, 10, 19, 14, 2).toISOString() });
+    await host.panel.load();
+    const stamps = [...walk(headerOf(host.render()))].map(([node]) => node)
+      .filter((node) => node.kids.some((kid) => typeof kid === 'string') && flatText(node) === 'Read at 14:02');
+    assert.equal(stamps.length, 1, `${view.name}: the header holds one Read at stamp, found ${stamps.length}`);
+    const [stamp] = stamps;
+    assert.equal(lastCall(stamp, 'text_size'), 11, `${view.name}: the stamp is set at 11`);
+    assert.equal(lastCall(stamp, 'text_color'), MOCKUP.graphite.dim, `${view.name}: the stamp reads in dim`);
+    assert.deepEqual(called(stamp, 'font_family').at(-1), ['Fira Code'], `${view.name}: the stamp, its words included, is set in the monospace face`);
+  }
+});
+
+// new behaviour
 test("every view's header is a 48 high surface bar whose middle part sits between a left and a right part of equal basis", async () => {
   for (const view of HEADER_VIEWS) {
     const header = headerOf((await headerScene(view)).render());
