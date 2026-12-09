@@ -1920,7 +1920,8 @@ const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 // in `runs` and returns null, as Herdr's does, so a panel that imports it shows each command it ran; `openOverlay` records
 // each spec in `overlays` and returns `overlay-<n>`, and `closeOverlay` records each id in `closedOverlays` and returns null.
 // `shared()` reads `sharedState` and `setShared()` writes it, each write recorded in `sets`. `settings()` gives `settingsValue`,
-// live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it.
+// live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it. `theme()` gives `theme`, live,
+// or each role's own name unless a test sets it, and `themes()` gives `themes`, live, or no preset.
 // `timers` records each `cx.timer.every` as `{ ms, handler, cancelled, cancel }`, which a test runs through `host.cx`.
 // `terminals()` gives `terminalList` and `knownAgents()` resolves `agentPrograms`, each an empty list unless a test sets it,
 // and each throws or rejects with it when it is an Error, as Herdr's do; `agents()` gives `agentList`, live, as Herdr's
@@ -2041,7 +2042,8 @@ async function loadPanel(execResult, props = {}, { lifecycle = false } = {}) {
       if (host.refusedWatches.has(path)) entry.reject(new Error(host.refusedWatches.get(path)));
       return watch;
     },
-    theme: () => new Proxy({}, { get: (_target, name) => String(name) }),
+    theme: () => host.theme ?? new Proxy({}, { get: (_target, name) => String(name) }),
+    themes: () => host.themes ?? [],
     readTextFile: async (path) => {
       if (path !== '/herdr/home/fabraik-queue/queue.json') return host.files[path] ?? null;
       assert.notEqual(cacheText, undefined, 'the test set no cache for the panel to read');
@@ -7005,6 +7007,178 @@ test('while a card is dragged over a column that would take it the column is out
   assert.deepEqual(marked(drag.tree), { outlined: ['backlog'], filled: ['backlog'], dim: [6], marks: [] },
     'card 6 over Backlog: Backlog outlined and filled, card 6 dim, no mark');
   assert.deepEqual(ran(host), [], 'a release over a column that would not take the card runs nothing');
+});
+
+// The mockup's colours for each theme, written by hand from the theme variables of
+// .claude/worklog/job-113-reference/fabraik-queue-master-prototype.html under Herdr's role names, never read off the panel:
+// `ansi2` is the theme's `done`, and `dim` is its passing shade from the plan's text shade table.
+const MOCKUP = {
+  graphite: {
+    surface: '#1b1d21', canvas: '#14161a', raised: '#22252b', popover: '#262a31', chrome: '#16181c', selected: '#2c313a',
+    hover: '#2a2e36', background: '#121417', foreground: '#e6e8ec', muted: '#98a0ad', dim: '#89919e', border: '#313640',
+    input: '#3c4350', accent: '#6aa6ff', accent_foreground: '#0d131d', blocked: '#f06a6a', working: '#e6b450', done: '#56c288',
+    idle: '#7b8494', ansi5: '#b48ef7', solid: '#e6e8ec', solid_foreground: '#14161a', ansi2: '#56c288',
+  },
+  ink: {
+    surface: '#151c27', canvas: '#0f151e', raised: '#1c2533', popover: '#212c3c', chrome: '#111722', selected: '#253347',
+    hover: '#233043', background: '#0c1118', foreground: '#e7eef8', muted: '#93a6be', dim: '#8393a9', border: '#2a394e',
+    input: '#374a64', accent: '#7cc4fa', accent_foreground: '#0c1520', blocked: '#f27474', working: '#f0be67', done: '#58c996',
+    idle: '#7c90aa', ansi5: '#c19bf8', solid: '#e7eef8', solid_foreground: '#0f151e', ansi2: '#58c996',
+  },
+  paper: {
+    surface: '#ffffff', canvas: '#f4f6f9', raised: '#ffffff', popover: '#f8f9fb', chrome: '#eef1f5', selected: '#e5eaf1',
+    hover: '#edf0f5', background: '#ffffff', foreground: '#182230', muted: '#556375', dim: '#637284', border: '#d5dce6',
+    input: '#bcc6d4', accent: '#1864ab', accent_foreground: '#ffffff', blocked: '#c92a2a', working: '#b4690e', done: '#1f7a4c',
+    idle: '#68778a', ansi5: '#7048e8', solid: '#182230', solid_foreground: '#ffffff', ansi2: '#1f7a4c',
+  },
+};
+// Each role's passing text shade, from the plan's text shade table.
+const MOCKUP_SHADES = {
+  graphite: { blocked: '#f28181', working: '#e6b450', done: '#56c288', accent: '#6fa9ff', idle: '#9ba2ae', ansi5: '#b995f8' },
+  ink: { blocked: '#f48484', working: '#f0be67', done: '#58c996', accent: '#7cc4fa', idle: '#96a6bb', ansi5: '#c19bf8' },
+  paper: { blocked: '#bc2727', working: '#93560b', done: '#1d7247', accent: '#1864ab', idle: '#596576', ansi5: '#6b41e7' },
+};
+// Every colour role Herdr's `theme()` names (gpui-kit.d.ts).
+const HERDR_ROLES = ['background', 'surface', 'canvas', 'chrome', 'popover', 'raised', 'hover', 'selected', 'border', 'input',
+  'foreground', 'muted', 'dim', 'accent', 'accent_foreground', 'solid', 'solid_foreground', 'selection', 'working', 'blocked',
+  'done', 'idle', 'unknown', ...Array.from({ length: 16 }, (_, index) => `ansi${index}`)];
+// Herdr made to show its preset `name`: `theme()` gives that preset's colours and `themes()` lists it. Each role has its
+// own hex led by `lead`, which no mockup colour or shade uses, so a drawn colour names the role and its source.
+const presetScene = (name, lead) => {
+  const colors = Object.fromEntries(HERDR_ROLES.map((role, index) => [role, `#${lead}00${index.toString(16).padStart(2, '0')}`]));
+  return { theme: { ...colors }, themes: [{ name, light: name === 'paper', colors }] };
+};
+const GRAPHITE_SCENE = presetScene('graphite', '10');
+const PAPER_SCENE = presetScene('paper', '30');
+// Each role's own name, which the stub's `theme()` gives by default, as a preset's colours.
+const ROLE_NAMES = Object.fromEntries(HERDR_ROLES.map((role) => [role, role]));
+
+// Every colour a tree draws, its focus and hover styles included.
+const coloursDrawn = (tree) => [...walk(tree)].map(([node]) => node).flatMap((node) => [node,
+  ...['focus', 'hover'].flatMap((name) => called(node, name).filter(([declare]) => typeof declare === 'function').map(([declare]) => {
+    const style = element('div');
+    declare(style);
+    return style;
+  }))])
+  .flatMap((node) => ['bg', 'text_color', 'border_color'].flatMap((name) => called(node, name).map(([colour]) => colour)));
+// A hex colour without its alpha.
+const opaque = (colour) => (/^#[0-9a-f]{8}$/i.test(colour) ? colour.slice(0, 7) : colour);
+const PALETTE_CARDS = [
+  boardCard(1, 'Later', 'Backlog', 1),
+  boardCard(3, 'Proposed: Add a thing', 'Backlog', 2, { waitsOn: 'suggested' }),
+  boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] }),
+  boardCard(2, 'Second work', 'Ready', 2, { blockers: [4] }),
+  boardCard(5, 'Running', 'In progress', 1),
+  boardCard(7, 'Merging one', 'In review', 1),
+  boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+];
+// The trees `apply` draws, run on each host before it loads: a Board of every card state, Decisions with two waiting
+// merges, which draws the progress, and Decisions with nothing read, whose Board tab is off.
+async function paletteTrees(apply) {
+  const board = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  const decisions = await loadPanel(OK, { view: 'decisions' });
+  const empty = await loadPanel(OK, { view: 'decisions' });
+  for (const host of [board, decisions, empty]) apply(host);
+  board.setCache({ ...panelCache([]), boards: [boardOf('a', PALETTE_CARDS)] });
+  decisions.setCache(panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]));
+  empty.setCache(panelCache([]));
+  for (const host of [board, decisions, empty]) await host.panel.load();
+  return { board: board.render(), decisions: decisions.render(), empty: empty.render() };
+}
+// The panel on Herdr's own colours, each a role's name in these scenes or `override` where the theme sets it: `done` drawn as
+// `ansi2`, `dim` as `muted`, a chip's label in the foreground, and no mockup colour.
+function assertHerdrColours({ board, decisions, empty }, why, override) {
+  const drawn = [board, decisions, empty].flatMap(coloursDrawn);
+  assert.deepEqual(drawn.filter((colour) => colour.startsWith('done') || colour.startsWith('dim')), [],
+    `${why}: done reads as ansi2 and dim as muted`);
+  assert.equal(lastCall(nodeWithId(empty, 'fabraik-queue-view-tab-board'), 'text_color'), 'muted', `${why}: the off Board tab is muted`);
+  assert.equal(lastCall(nodesOf(decisions, 'progress-indicator')[0], 'bg'), 'ansi2', `${why}: the progress fills in ansi2`);
+  for (const [card, label] of [[2, 'Blocked'], [7, 'Merging'], [8, 'Awaiting your yes']]) {
+    assert.equal(colourOf(boardCardOf(board, card), label), 'foreground', `${why}: card ${card}'s ${label} chip reads in the foreground`);
+  }
+  assert.deepEqual([...new Set(drawn.filter((colour) => colour.startsWith('#')).map(opaque))], override === undefined ? [] : [override],
+    `${why}: the only hex drawn is the theme's own`);
+}
+
+// new behaviour: a theme that is a mockup theme's preset draws the mockup's colours in place of Herdr's.
+test("under a theme named graphite, ink or paper whose colours match its preset, the panel draws the mockup's colour for every role, green for done and ansi2, and its passing shade for dim", async () => {
+  for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'ink', scene: presetScene('ink', '20') },
+    { name: 'paper', scene: PAPER_SCENE }]) {
+    const mockup = MOCKUP[name];
+    const { board, decisions, empty } = await paletteTrees((host) => Object.assign(host, scene));
+    const drawn = new Set([board, decisions, empty].flatMap(coloursDrawn).map(opaque));
+    const replaced = Object.keys(mockup);
+    const herdrDrawn = replaced.filter((role) => drawn.has(scene.theme[role]));
+    assert.deepEqual(herdrDrawn, [], `${name}: no role the mockup names is drawn in Herdr's colour`);
+    const allowed = new Set([...Object.values(mockup), ...Object.values(MOCKUP_SHADES[name]),
+      ...HERDR_ROLES.filter((role) => !replaced.includes(role)).map((role) => scene.theme[role])]);
+    assert.deepEqual([...drawn].filter((colour) => !allowed.has(colour)), [], `${name}: every colour drawn is the mockup's, a shade or a role it leaves`);
+    const boardDrawn = new Set(coloursDrawn(board).map(opaque));
+    for (const role of ['canvas', 'raised', 'surface', 'popover', 'border', 'foreground', 'muted', 'blocked', 'working', 'done', 'idle', 'ansi5', 'accent']) {
+      assert.ok(boardDrawn.has(mockup[role]), `${name}: the Board draws ${role} as the mockup's ${mockup[role]}`);
+    }
+    assert.equal(lastCall(nodesOf(decisions, 'progress-indicator')[0], 'bg'), mockup.done, `${name}: ansi2 is the mockup's green done`);
+    assert.equal(lastCall(nodesOf(decisions, 'progress-track')[0], 'bg'), mockup.selected, `${name}: the track is the mockup's selected`);
+    assert.equal(lastCall(nodeWithId(empty, 'fabraik-queue-view-tab-board'), 'text_color'), mockup.dim,
+      `${name}: the off Board tab is dim's passing shade`);
+  }
+});
+
+// new behaviour: in a known theme a chip, a blocker note and a drag target take the mockup's tints, and a chip's label
+// its role's passing shade.
+test("a chip, a Board blocker note and a drag target in a known theme take their role's mockup tints, and a chip its passing shade for text", async () => {
+  const mockup = MOCKUP.graphite;
+  const shades = MOCKUP_SHADES.graphite;
+  const { board } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE));
+  for (const [card, label, role] of [[2, 'Blocked', 'blocked'], [7, 'Merging', 'working'], [8, 'Awaiting your yes', 'done']]) {
+    const chip = pathTo(boardCardOf(board, card), label).at(-1);
+    assert.equal(lastCall(chip, 'bg'), `${mockup[role]}29`, `card ${card}: the ${label} chip is tinted ${role} at 29`);
+    assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `card ${card}: the ${label} chip is outlined in its tint`);
+    assert.equal(lastCall(chip, 'text_color'), shades[role], `card ${card}: the ${label} chip reads in ${role}'s passing shade`);
+  }
+  const note = [...walk(boardCardOf(board, 4))].map(([node]) => node).find((node) => strings(node).includes('Blocked: waits for')
+    && called(node, 'border_1').length > 0);
+  assert.ok(note, 'card 4 draws its blocker note box');
+  assert.equal(lastCall(note, 'bg'), `${mockup.blocked}1f`, 'the blocker note is tinted blocked at 1f');
+  assert.equal(lastCall(note, 'border_color'), `${mockup.blocked}29`, 'the blocker note is outlined in blocked at 29');
+
+  const host = await boardScene('/repos/a', moveCache());
+  Object.assign(host, GRAPHITE_SCENE);
+  const drag = dragOn(host);
+  drag.press(1, centreOf(1));
+  drag.move(IN_READY);
+  assert.equal(lastCall(nodeWithId(drag.tree, `${BOARD_ID}list-ready`), 'bg'), `${mockup.accent}1f`, 'the drag target is tinted accent at 1f');
+});
+
+// new behaviour: a theme the mockup does not draw, or one whose replaced roles the person changed, keeps Herdr's colours.
+test("a theme that matches no mockup theme, or a mockup theme with a role it replaces overridden, draws Herdr's colours with done as ansi2, dim as muted and role text in the foreground", async () => {
+  const mockupPresets = [GRAPHITE_SCENE, presetScene('ink', '20'), PAPER_SCENE].flatMap((scene) => scene.themes);
+  // Herdr's documented layout override of Graphite's accent: every other role as the Graphite preset has it.
+  const accent = '#a7b4c6';
+  const overridden = (host) => {
+    host.theme = new Proxy({}, { get: (_target, name) => (name === 'accent' ? accent : String(name)) });
+    host.themes = [{ name: 'graphite', light: false, colors: ROLE_NAMES }];
+  };
+  for (const [why, apply, override] of [
+    ['Moss', (host) => { host.themes = [{ name: 'moss', light: false, colors: ROLE_NAMES }, ...mockupPresets]; }, undefined],
+    ['a custom theme', (host) => { host.themes = mockupPresets; }, undefined],
+    ['Graphite with its accent overridden', overridden, accent],
+  ]) {
+    const trees = await paletteTrees(apply);
+    assertHerdrColours(trees, why, override);
+    if (override !== undefined) assert.ok(coloursDrawn(trees.board).map(opaque).includes(accent), `${why}: the Board draws ${accent}`);
+  }
+});
+
+// new behaviour: a themes list the panel cannot read leaves it on Herdr's colours and never stops a view drawing.
+test("a themes list that throws, is not a list or holds an entry without colours leaves the panel on Herdr's colours", async () => {
+  for (const [why, apply] of [
+    ['a list that throws', (host) => { Object.defineProperty(host, 'themes', { get() { throw new Error('no themes'); } }); }],
+    ['a list that is not a list', (host) => { host.themes = { name: 'graphite', light: false, colors: ROLE_NAMES }; }],
+    ['an entry without colours', (host) => { host.themes = [{ name: 'graphite', light: false }]; }],
+  ]) {
+    assertHerdrColours(await paletteTrees(apply), why);
+  }
 });
 
 test('a release away from a column that takes the card, Esc from the press on, or a press after a release the Board never saw ends the drag with no move', async () => {
