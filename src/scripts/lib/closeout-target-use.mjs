@@ -20,13 +20,6 @@ function firstLine(text) {
   return (text.split('\n').map((line) => line.trimEnd()).find(Boolean) ?? '').slice(0, 200);
 }
 
-/** @param {CommandResult} result */
-function describeResult(result) {
-  if (result.absent) return 'not installed';
-  if (result.failed !== undefined) return `failed: ${result.failed}`;
-  return firstLine(result.stderr) || `exit status ${result.status}`;
-}
-
 /** @returns {NodeJS.ProcessEnv} */
 function nativeEnvironment() {
   return { ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }), LC_ALL: 'C' };
@@ -76,7 +69,7 @@ function readPs(run) {
   const ps = run('ps', ['-ww', '-A', ...columns.flatMap((column) => ['-o', column])]);
   if (ps.absent) return { retain: 'no process check: ps is not installed' };
   if (ps.failed !== undefined) return { retain: `ps failed: ${ps.failed}` };
-  if (ps.status !== 0) return { retain: `ps failed: ${describeResult(ps)}` };
+  if (ps.status !== 0) return { retain: `ps failed: ${firstLine(ps.stderr) || `exit status ${ps.status}`}` };
   const rows = parsePs(ps.stdout);
   if (!rows) return { retain: 'ps printed a row that could not be read' };
   return { rows };

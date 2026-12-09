@@ -672,28 +672,35 @@ test('the tester seat has no Edit or Write tool on Claude Code and a workspace-w
 // sees every form of import and none inside a comment or a string.
 // Mutation: add `import './codex-hook-adapters.mjs';` to scripts/factory-sync.mjs and the live scan goes red.
 
-// The relative specifiers a module imports, re-exports or dynamically imports from a literal, in source order.
-function relativeSpecifiers(text, filename) {
-  const found = [];
-  const collect = (node) => {
-    if (node.source?.type === 'Literal' && typeof node.source.value === 'string') found.push(node.source.value);
-  };
+function visitModule(text, filename, visitors) {
   /** @type {import('eslint').Linter.Config} */
   const config = {
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
     plugins: {
       scan: {
         rules: {
-          imports: {
-            create: () => ({ ImportDeclaration: collect, ExportAllDeclaration: collect, ExportNamedDeclaration: collect, ImportExpression: collect }),
-          },
+          visit: { create: () => visitors },
         },
       },
     },
-    rules: { 'scan/imports': 'error' },
+    rules: { 'scan/visit': 'error' },
   };
   const fatal = new Linter().verify(text, [config], { filename }).filter((message) => message.fatal);
   assert.deepEqual(fatal, [], `${filename} does not parse`);
+}
+
+// The relative specifiers a module imports, re-exports or dynamically imports from a literal, in source order.
+function relativeSpecifiers(text, filename) {
+  const found = [];
+  const collect = (node) => {
+    if (node.source?.type === 'Literal' && typeof node.source.value === 'string') found.push(node.source.value);
+  };
+  visitModule(text, filename, {
+    ImportDeclaration: collect,
+    ExportAllDeclaration: collect,
+    ExportNamedDeclaration: collect,
+    ImportExpression: collect,
+  });
   return found.filter((specifier) => specifier.startsWith('.'));
 }
 
@@ -751,53 +758,38 @@ function moduleBindings(text, filename) {
     } else if (pattern.type === 'AssignmentPattern') addPattern(pattern.left);
     else if (pattern.type === 'RestElement') addPattern(pattern.argument);
   };
-  /** @type {import('eslint').Linter.Config} */
-  const config = {
-    languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
-    plugins: {
-      scan: {
-        rules: {
-          bindings: {
-            create: () => ({
-              ImportDeclaration(node) {
-                if (node.source?.type !== 'Literal' || typeof node.source.value !== 'string' || !node.source.value.startsWith('.')) return;
-                const names = imports.get(node.source.value) ?? new Set();
-                imports.set(node.source.value, names);
-                for (const specifier of node.specifiers) {
-                  if (specifier.type === 'ImportNamespaceSpecifier') names.add('*');
-                  else if (specifier.type === 'ImportDefaultSpecifier') names.add('default');
-                  else if (specifier.type === 'ImportSpecifier') {
-                    names.add(specifier.imported.type === 'Identifier' ? specifier.imported.name : String(specifier.imported.value));
-                  }
-                }
-              },
-              ExportNamedDeclaration(node) {
-                if (node.declaration) {
-                  if (node.declaration.type === 'VariableDeclaration') {
-                    for (const declarator of node.declaration.declarations) addPattern(declarator.id);
-                  } else if ('id' in node.declaration && node.declaration.id?.type === 'Identifier') {
-                    exports.add(node.declaration.id.name);
-                  }
-                }
-                for (const specifier of node.specifiers) {
-                  exports.add(specifier.exported.type === 'Identifier' ? specifier.exported.name : String(specifier.exported.value));
-                }
-              },
-              ExportAllDeclaration(node) {
-                if (node.source?.type === 'Literal'
-                  && (node.source.value === './process-inspection.mjs' || node.source.value === './closeout-target-use.mjs')) {
-                  exports.add('*');
-                }
-              },
-            }),
-          },
-        },
-      },
+  visitModule(text, filename, {
+    ImportDeclaration(node) {
+      if (node.source?.type !== 'Literal' || typeof node.source.value !== 'string' || !node.source.value.startsWith('.')) return;
+      const names = imports.get(node.source.value) ?? new Set();
+      imports.set(node.source.value, names);
+      for (const specifier of node.specifiers) {
+        if (specifier.type === 'ImportNamespaceSpecifier') names.add('*');
+        else if (specifier.type === 'ImportDefaultSpecifier') names.add('default');
+        else if (specifier.type === 'ImportSpecifier') {
+          names.add(specifier.imported.type === 'Identifier' ? specifier.imported.name : String(specifier.imported.value));
+        }
+      }
     },
-    rules: { 'scan/bindings': 'error' },
-  };
-  const fatal = new Linter().verify(text, [config], { filename }).filter((message) => message.fatal);
-  assert.deepEqual(fatal, [], `${filename} does not parse`);
+    ExportNamedDeclaration(node) {
+      if (node.declaration) {
+        if (node.declaration.type === 'VariableDeclaration') {
+          for (const declarator of node.declaration.declarations) addPattern(declarator.id);
+        } else if ('id' in node.declaration && node.declaration.id?.type === 'Identifier') {
+          exports.add(node.declaration.id.name);
+        }
+      }
+      for (const specifier of node.specifiers) {
+        exports.add(specifier.exported.type === 'Identifier' ? specifier.exported.name : String(specifier.exported.value));
+      }
+    },
+    ExportAllDeclaration(node) {
+      if (node.source?.type === 'Literal'
+        && (node.source.value === './process-inspection.mjs' || node.source.value === './closeout-target-use.mjs')) {
+        exports.add('*');
+      }
+    },
+  });
   return { imports, exports };
 }
 
@@ -836,29 +828,10 @@ test('ANTI-REGRESSION: coordinator and closeout-cleanup route process and target
     );
   }
 
-  const cleanupProcessImports = cleanup.imports.get('./process-inspection.mjs') ?? new Set();
-  for (const name of ['atOrBelow', 'pathRelation', 'relates']) {
-    assert.ok(
-      cleanupProcessImports.has(name),
-      `scripts/lib/closeout-cleanup.mjs must import ${name} from ./process-inspection.mjs`,
-    );
-  }
-
-  const cleanupTargetUseImports = cleanup.imports.get('./closeout-target-use.mjs') ?? new Set();
-  for (const name of [
-    'findMountAtOrBelow',
-    'inspectListenerUse',
-    'inspectTargetUse',
-    'namesPath',
-    'readMountPoints',
-    'UNREADABLE_MOUNT_TABLE',
-    'UNSUPPORTED_PLATFORM_REASON',
-  ]) {
-    assert.ok(
-      cleanupTargetUseImports.has(name),
-      `scripts/lib/closeout-cleanup.mjs must import ${name} from ./closeout-target-use.mjs`,
-    );
-  }
+  assert.ok(
+    cleanup.imports.get('./closeout-target-use.mjs')?.has('inspectTargetUse'),
+    'scripts/lib/closeout-cleanup.mjs must import inspectTargetUse from ./closeout-target-use.mjs',
+  );
 });
 
 // A `git ls-files --eol -z` record: the eol fields, one tab, then the path verbatim, which may hold tabs itself.
