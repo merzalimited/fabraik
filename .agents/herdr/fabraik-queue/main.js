@@ -2685,7 +2685,7 @@ export default class Queue extends View {
     return [h_flex().flex_none().h(38).px(12).gap(6).items_center().overflow_x_scrollbar().whitespace_nowrap().bg(t.canvas)
       .border_b(1).border_color(t.border)
       .child(h_flex().flex_none().items_center().gap(6).child(div().font_medium().text_size(11.5).text_color(t.muted).child("Also waiting on you"))
-        .child(countChip(t, t.blocked, String(others.length))))
+        .child(countChip(t, t.blocked, String(others.length), true)))
       .children(others.slice(0, STRIP_CHIPS).map((item) => this.sheetOpener(`${BOARD_ID}strip-${item.key}`, { repository: item.repository, card: item.card })
         .tooltip(`${kindLabel(item)}, ${cardRef(item)}, ${item.title}`).flex_none().h(24).px(9).gap(6).flex().items_center().rounded(12)
         .bg(t.surface).border_1().border_color(t.border).focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover)).text_size(11.5)
@@ -2716,7 +2716,7 @@ export default class Queue extends View {
           .child(h_flex().flex_wrap().items_center().gap(6).child(monoSpan(floorRef(item.card)).text_size(11).text_color(t.dim))
             .child(roleChip(t, role, kindLabel(item), true, true)))
           .child(this.sheetOpener(`${BOARD_ID}needs-${item.key}`, opener).accessibility_label(`${kindLabel(item)}, card ${item.card}, ${item.title}`)
-            .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
+            .w_full().min_w(0).min_h(24).flex().flex_col().items_start().justify_center().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
             .focus((s) => s.border_color(t.foreground))
             .when(this.boardReturn?.key === item.key, (el) => el.track_focus(this.boardReturn?.handle))
             .child(div().text_size(13.5).font_semibold().line_height("19px").child(item.title)))
@@ -2734,7 +2734,7 @@ export default class Queue extends View {
       ...lines.map((line, at) => div().w_full().min_w(0).whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(11.5)
         .text_color(t.muted).child(more && at === lines.length - 1 ? `${line} …` : line)),
       h_flex().child(this.sheetOpener(`${BOARD_ID}scope-${item.key}`, opener).rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
-        .focus((s) => s.border_color(t.foreground)).text_size(11.5).text_color(t.accent).child("Full scope")),
+        .focus((s) => s.border_color(t.foreground)).min_h(24).text_size(11.5).text_color(t.accent).child("Full scope")),
     ];
   }
 
@@ -2935,8 +2935,8 @@ export default class Queue extends View {
             .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true, true).ml_auto()))
             .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true, true)] : []))
           .child(this.sheetOpener(`${BOARD_ID}title-${card.card}`, { repository: board.repository, card: card.card }).accessibility_label(name).tooltip(name)
-            .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
-            .focus((s) => s.border_color(t.foreground))
+            .w_full().min_w(0).min_h(24).flex().flex_col().items_start().justify_center().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
+            .focus((s) => s.border_color(t.foreground)).hover((s) => s.underline())
             .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
             .child(div().text_size(13).font_medium().line_height("17px").max_h(51).overflow_hidden()
               .when(proposal, (el) => el.text_color(t.muted)).child(title)))
@@ -2962,7 +2962,7 @@ export default class Queue extends View {
         const found = board.cards.find((other) => other.card === blocker);
         if (found === undefined) return div().child(`Blocked: waits for card ${floorRef(blocker)} to merge first. It is not on this board, so the panel cannot open it.`);
         const link = this.sheetOpener(`${BOARD_ID}blocker-${card.card}-${blocker}`, { repository: board.repository, card: blocker }).flex_none()
-          .rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
+          .min_h(24).min_w(24).flex().items_center().justify_center().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
           .font_family(monoFace()).font_semibold().text_color(ink(t, t.blocked)).child(floorRef(blocker));
         return h_flex().flex_wrap().items_center().children(words("Blocked: waits for card "))
           .child(h_flex().flex_none().child(link).child(", ")).children(words(`${floorTitle(found.title)} to merge first.`));

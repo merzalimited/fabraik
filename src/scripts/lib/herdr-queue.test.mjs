@@ -6597,7 +6597,7 @@ test("the Board strip counts other projects' waiting items and opens each in pla
 });
 
 // new behaviour: the plan's Header section follows the Also waiting lead with a compact blocked count, the compact count chip
-// that draws the role's ink text outlined in its tint, not the plain chip's foreground text with no outline.
+// outlined in its tint, 6 sides and 10.5 text, where the plain chip has no outline, 5 sides and 11.
 test("the Board's Also waiting strip counts its items in the compact count chip", async () => {
   const items = [inRepository('a', 'merge', 1), inRepository('b', 'merge', 5)];
   const boards = [
@@ -6610,7 +6610,8 @@ test("the Board's Also waiting strip counts its items in the compact count chip"
   const chip = [...walk(strip)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '1');
   assert.ok(chip, 'the count 1 is drawn alone');
   assert.equal(lastCall(chip, 'border_color'), 'blocked26', 'the count chip is outlined in the blocked tint');
-  assert.notEqual(lastCall(chip, 'text_color'), 'foreground', "the count reads in the blocked role's ink, not the foreground");
+  assert.equal(lastCall(chip, 'px'), 6, 'the compact count chip has 6 at its sides');
+  assert.equal(lastCall(chip, 'text_size'), 10.5, 'the compact count chip text is 10.5');
 });
 
 // new behaviour: the plan's "Every interactive target is at least 24x24" and WCAG 2.2 target size minimum (2.5.8): each Board

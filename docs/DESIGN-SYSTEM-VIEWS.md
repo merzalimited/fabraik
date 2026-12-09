@@ -34,7 +34,7 @@ the 14 x icon, `muted` at rest and `foreground` under the pointer, labelled "Clo
 clock times and card references: the Decisions tab's count at 10.5 and the header's read time at 11, a side sheet's read
 time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the detail card's
 reference and a digest line's time, each at 11 except a dock row's count at 12 and a digest line's time at 13. On the
-Board, monospace also sets a column's count chip at 10.5, the strip's count chip at 11, a strip pill's card number at
+Board, monospace also sets a column's count chip at 10.5, the strip's count chip at 10.5, a strip pill's card number at
 11.5, a card's and a Needs you entry's reference, a merged entry's time and a Ready card's rank digit at 11, and a
 blocker link's number at 11.5.
 
@@ -467,7 +467,7 @@ number and its chip, which wrap, with its footer 30 high at least, 6 at its side
 controls; a merged entry's body of 9 sides, 7 above, 8 below and 5 between its parts, with 6 between the parts of its
 first line, which wraps; a blocked note's 7 sides, 6 above and below and 3 between lines; the In review note's 7 sides
 and 6 above and below. Shapes: a 38 high strip that scrolls across, a 24 high strip pill of 12 radius with a 6 dot and a
-16 high count chip of 4 radius and 5 sides; a column of 8 radius, equal in width to the others and at least 214 wide,
+16 high compact count chip of 4 radius and 6 sides; a column of 8 radius, equal in width to the others and at least 214 wide,
 with a 2 high rule at its top in its role; a 6 radius card, Needs you entry and merged entry, with a 3 wide rule at the
 left of a card, of a Needs you entry and of an unseen merged entry; a 20 by 20 badge of 5 radius; a 19 high chip of 4
 radius and 6 sides, with a 6 dot, and a 16 high count chip in a column header of 4 radius and 6 sides; a blocked note and
@@ -499,7 +499,7 @@ percent on a dragged card while a column would take it, as on a disabled button.
   offered.
 - A strip under the header, 38 high on `canvas` with a `border` lower edge, drawn only while other projects have items
   waiting on the owner that are not handled. It scrolls across where it is narrower than its parts. It reads "Also
-  waiting on you" in medium `muted`, then a `blocked` count chip holding <n>, then up to three pills, each a round
+  waiting on you" in medium `muted`, then a `blocked` compact count chip holding <n>, then up to three pills, each a round
   `surface` pill outlined in `border`, `hover` under the pointer, holding a dot in the item's kind role,
   "<folder>:" in `muted`, the kind (merge, question, stopped, suggested or failed run) and the card's number in
   monospace, "#<n>". A pill is named "<folder>: <kind> #<n>"; its tooltip holds the kind's full name, the card and its
@@ -526,11 +526,11 @@ percent on a dragged card while a column would take it, as on a disabled button.
 - A Needs you entry is a `raised` box of 6 radius outlined in `border`, with a 3 wide rule at its left in its kind's
   role. Its body holds, in order:
   - a first row of the card's number in monospace 11 `dim`, "#<n>", then the kind chip, led by a dot in that role;
-  - the title, a button at 13.5 semibold that opens the card's sheet, named "<kind>, card <n>, <title>", its outline
+  - the title, a button at least 24 high at 13.5 semibold that opens the card's sheet, named "<kind>, card <n>, <title>", its outline
     clear at rest and `foreground` on focus;
   - a `muted` summary at 11.5, held to one line and cut with an ellipsis;
   - for a suggestion, its scope excerpt: the first three non-blank lines of its scope in `muted` at 11.5, each held to
-    one clipped line, the third ending in "…" where more lines follow, then an `accent` "Full scope" link that opens the
+    one clipped line, the third ending in "…" where more lines follow, then an `accent` "Full scope" link, at least 24 high, that opens the
     card's sheet. A scope that is absent or blank shows "Accept needs its What to build and acceptance criteria:
     answer it in chat" in place of the excerpt;
   - the line naming a refused action, as a problem line.
@@ -561,13 +561,13 @@ percent on a dragged card while a column would take it, as on a disabled button.
     card's `order` is a positive whole number, and each column's cards, the column of no name included, carry 1, 2, 3
     and on with no gap and no repeat, in the order the cache lists them. Otherwise the Ready column's note is followed
     by "Order not read: <cause>", and no badge is drawn.
-  - The title button opens the side sheet. The title is 13 medium, `muted` on a proposal. Its outline shows only on focus, when it turns `foreground`, the title is cut
+  - The title button opens the side sheet. The title is 13 medium, `muted` on a proposal, and underlined on hover. The button is at least 24 high, with a one-line title centred in it. Its outline shows only on focus, when it turns `foreground`, the title is cut
     at three lines with the tooltip holding all of it, and its name is "<ref> <title>. <blocked line>". It takes no
     press while the sheet is open.
   - A blocked note is a box in the faint tint of `blocked` outlined in its chip tint, with one line for each blocker:
     "Blocked: waits for card <n>, <title> to merge first." On a blocker on this board only "#<n>" is a link that opens
     its own sheet, in monospace semibold in the text shade of `blocked`, its outline clear at rest and `foreground` on
-    focus; a line longer than the note wraps onto further lines inside the card at the note's line height. A blocker
+    focus, at least 24 high and 24 wide; a line longer than the note wraps onto further lines inside the card at the note's line height. A blocker
     that is not on this board reads "Blocked: waits for card #<n> to merge first. It is not on this board, so the
     panel cannot open it" and is no control, because the read keeps a blocker's number and not its project. The rank 1 card adds
     "Skipped until these blockers merge."
