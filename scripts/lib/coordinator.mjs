@@ -16,7 +16,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { herdrCommand, jobTerminalListing, jobTerminals, interpretTerminal, isLive, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
 import { CONFIGURED_BOARD, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
-import { classifyLsofStderr, jobSeams, parseLsof, parsePs, pathRelation, sweepJobs } from './closeout-cleanup.mjs';
+import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
+import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { deliveryOriginSlug, projectsFromListBytes } from './home-project.mjs';
@@ -2572,7 +2573,7 @@ const inForeground = (terminal, row) => row.tty === terminal.tty && row.pgid ===
 /** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], holders: PosixHolder[], coordinatorPid: number, platform: NodeJS.Platform }} options */
 function posixScope({ ops, terminals, holders, coordinatorPid, platform }) {
   const { status, stdout, stderr } = ops.run('ps', ['-ww', '-A', ...MANUAL_PS_FIELDS.flatMap((field) => ['-o', field])]);
-  // The last column is process birth here, and opaque argv in the shared closeout parser.
+  // The last column is process birth here, and opaque argv in the shared process parser.
   const rows = status === 0 && stderr === '' ? parsePs(stdout) : null;
   if (!rows?.length) throw new Error();
   const byPid = new Map(rows.map((row) => [row.pid, row]));
@@ -2681,7 +2682,7 @@ function darwinForegroundDirectories(ops, pids, folders) {
   for (const { pid, files } of processes) {
     const [cwd] = files;
     if (!expected.delete(pid) || files.length !== 1 || cwd.fd !== 'cwd'
-      || !nonempty(cwd.name) || PRINTED_PATH_ESCAPE.test(cwd.name)) throw new Error();
+      || typeof cwd.name !== 'string' || !nonempty(cwd.name) || PRINTED_PATH_ESCAPE.test(cwd.name)) throw new Error();
     const directory = manualDirectory(cwd.name);
     directories.set(pid, directory);
     relevant.push(cwd.name, directory);

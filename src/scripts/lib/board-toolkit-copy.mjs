@@ -69,6 +69,8 @@ export const TOOLKIT_LIB = [
   'runtimes.mjs',
   'seat-settings.mjs',
   'check-agents.mjs',
+  'process-inspection.mjs',
+  'closeout-target-use.mjs',
   'closeout-cleanup.mjs',
   'job-cards.mjs',
   // The claim's history record, and the checkout reads it makes.

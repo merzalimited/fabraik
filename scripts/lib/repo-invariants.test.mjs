@@ -672,28 +672,35 @@ test('the tester seat has no Edit or Write tool on Claude Code and a workspace-w
 // sees every form of import and none inside a comment or a string.
 // Mutation: add `import './codex-hook-adapters.mjs';` to scripts/factory-sync.mjs and the live scan goes red.
 
-// The relative specifiers a module imports, re-exports or dynamically imports from a literal, in source order.
-function relativeSpecifiers(text, filename) {
-  const found = [];
-  const collect = (node) => {
-    if (node.source?.type === 'Literal' && typeof node.source.value === 'string') found.push(node.source.value);
-  };
+function visitModule(text, filename, visitors) {
   /** @type {import('eslint').Linter.Config} */
   const config = {
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
     plugins: {
       scan: {
         rules: {
-          imports: {
-            create: () => ({ ImportDeclaration: collect, ExportAllDeclaration: collect, ExportNamedDeclaration: collect, ImportExpression: collect }),
-          },
+          visit: { create: () => visitors },
         },
       },
     },
-    rules: { 'scan/imports': 'error' },
+    rules: { 'scan/visit': 'error' },
   };
   const fatal = new Linter().verify(text, [config], { filename }).filter((message) => message.fatal);
   assert.deepEqual(fatal, [], `${filename} does not parse`);
+}
+
+// The relative specifiers a module imports, re-exports or dynamically imports from a literal, in source order.
+function relativeSpecifiers(text, filename) {
+  const found = [];
+  const collect = (node) => {
+    if (node.source?.type === 'Literal' && typeof node.source.value === 'string') found.push(node.source.value);
+  };
+  visitModule(text, filename, {
+    ImportDeclaration: collect,
+    ExportAllDeclaration: collect,
+    ExportNamedDeclaration: collect,
+    ImportExpression: collect,
+  });
   return found.filter((specifier) => specifier.startsWith('.'));
 }
 
@@ -733,6 +740,101 @@ test('ANTI-REGRESSION: Herdr commands do not import panel implementation files',
   }
   assert.ok(seen > 0, 'the panel boundary scan saw no relative imports');
   assert.deepEqual(violations, [], 'production modules must be independent of the standalone Herdr panel');
+});
+
+// Relative static import bindings and named exports of an ES module, read through eslint's parser.
+function moduleBindings(text, filename) {
+  /** @type {Map<string, Set<string>>} */
+  const imports = new Map();
+  /** @type {Set<string>} */
+  const exports = new Set();
+  const addPattern = (pattern) => {
+    if (!pattern) return;
+    if (pattern.type === 'Identifier') exports.add(pattern.name);
+    else if (pattern.type === 'ObjectPattern') {
+      for (const property of pattern.properties) addPattern(property.type === 'RestElement' ? property.argument : property.value);
+    } else if (pattern.type === 'ArrayPattern') {
+      for (const element of pattern.elements) addPattern(element);
+    } else if (pattern.type === 'AssignmentPattern') addPattern(pattern.left);
+    else if (pattern.type === 'RestElement') addPattern(pattern.argument);
+  };
+  visitModule(text, filename, {
+    ImportDeclaration(node) {
+      if (node.source?.type !== 'Literal' || typeof node.source.value !== 'string' || !node.source.value.startsWith('.')) return;
+      const names = imports.get(node.source.value) ?? new Set();
+      imports.set(node.source.value, names);
+      for (const specifier of node.specifiers) {
+        if (specifier.type === 'ImportNamespaceSpecifier') names.add('*');
+        else if (specifier.type === 'ImportDefaultSpecifier') names.add('default');
+        else if (specifier.type === 'ImportSpecifier') {
+          names.add(specifier.imported.type === 'Identifier' ? specifier.imported.name : String(specifier.imported.value));
+        }
+      }
+    },
+    ExportNamedDeclaration(node) {
+      if (node.declaration) {
+        if (node.declaration.type === 'VariableDeclaration') {
+          for (const declarator of node.declaration.declarations) addPattern(declarator.id);
+        } else if ('id' in node.declaration && node.declaration.id?.type === 'Identifier') {
+          exports.add(node.declaration.id.name);
+        }
+      }
+      for (const specifier of node.specifiers) {
+        exports.add(specifier.exported.type === 'Identifier' ? specifier.exported.name : String(specifier.exported.value));
+      }
+    },
+    ExportAllDeclaration(node) {
+      if (node.source?.type === 'Literal'
+        && (node.source.value === './process-inspection.mjs' || node.source.value === './closeout-target-use.mjs')) {
+        exports.add('*');
+      }
+    },
+  });
+  return { imports, exports };
+}
+
+test('ANTI-REGRESSION: coordinator and closeout-cleanup route process and target-use inspection through shared modules', () => { // new behaviour
+  const SHARED_PARSERS = ['classifyLsofStderr', 'parseLsof', 'parsePs', 'pathRelation'];
+
+  const coordinator = moduleBindings(readFileSync('scripts/lib/coordinator.mjs', 'utf8'), 'scripts/lib/coordinator.mjs');
+  const coordinatorProcessImports = coordinator.imports.get('./process-inspection.mjs') ?? new Set();
+  for (const name of SHARED_PARSERS) {
+    assert.ok(
+      coordinatorProcessImports.has(name),
+      `scripts/lib/coordinator.mjs must import ${name} from ./process-inspection.mjs`,
+    );
+  }
+  const coordinatorCleanupImports = coordinator.imports.get('./closeout-cleanup.mjs') ?? new Set();
+  assert.ok(
+    !coordinatorCleanupImports.has('*'),
+    'scripts/lib/coordinator.mjs must not namespace-import ./closeout-cleanup.mjs',
+  );
+  for (const name of SHARED_PARSERS) {
+    assert.ok(
+      !coordinatorCleanupImports.has(name),
+      `scripts/lib/coordinator.mjs must not import ${name} from ./closeout-cleanup.mjs`,
+    );
+  }
+
+  const cleanup = moduleBindings(readFileSync('scripts/lib/closeout-cleanup.mjs', 'utf8'), 'scripts/lib/closeout-cleanup.mjs');
+  assert.ok(
+    !cleanup.exports.has('*'),
+    'scripts/lib/closeout-cleanup.mjs must not wildcard re-export ./process-inspection.mjs or ./closeout-target-use.mjs',
+  );
+  for (const name of SHARED_PARSERS) {
+    assert.ok(
+      !cleanup.exports.has(name),
+      `scripts/lib/closeout-cleanup.mjs must not export ${name}`,
+    );
+  }
+
+  const cleanupTargetUseImports = cleanup.imports.get('./closeout-target-use.mjs') ?? new Set();
+  for (const name of ['inspectTargetUse', 'readMountPoints', 'findMountAtOrBelow']) {
+    assert.ok(
+      cleanupTargetUseImports.has(name),
+      `scripts/lib/closeout-cleanup.mjs must import ${name} from ./closeout-target-use.mjs`,
+    );
+  }
 });
 
 // A `git ls-files --eol -z` record: the eol fields, one tab, then the path verbatim, which may hold tabs itself.
