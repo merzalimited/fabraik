@@ -1115,6 +1115,33 @@ function commitLockAside(fx, bytes) {
   return commit;
 }
 
+// Raw Git output as a latin1 string, so every byte survives; `input` is fed to Git as bytes.
+function homeGitBytes(fx, args, input) {
+  const step = spawnSync('git', ['-C', fx.target, ...args], { env: gitEnvironment(), input, maxBuffer: 1 << 28 });
+  assert.equal(step.status, 0, `git ${args.join(' ')}: ${step.stderr}`);
+  return step.stdout.toString('latin1');
+}
+
+// Gives the Home's HEAD commit extra blob entries named by the Buffers `root` and `agents`, in the root tree and the
+// `.agents` tree, built with `mktree -z` from bytes and written to no disk; returns the new HEAD's `ls-tree -r -z` listing.
+function addEntries(fx, root, agents) {
+  const git = (args, input) => homeGitBytes(fx, args, input);
+  const blob = git(['hash-object', '-w', '--stdin'], Buffer.from('extra\n')).trim();
+  const entry = (name) => `100644 blob ${blob}\t${Buffer.from(name).toString('latin1')}\0`;
+  const tree = (listing, names) => git(['mktree', '-z'], Buffer.from(listing + names.map(entry).join(''), 'latin1')).trim();
+  const agentsTree = tree(git(['ls-tree', '-z', 'HEAD:.agents']), agents);
+  const rootListing = git(['ls-tree', '-z', 'HEAD']).split('\0').filter((line) => line !== '' && !line.endsWith('\t.agents'));
+  const rootTree = tree(`${rootListing.map((line) => `${line}\0`).join('')}040000 tree ${agentsTree}\t.agents\0`, root);
+  const parent = git(['rev-parse', 'HEAD']).trim();
+  const commit = git(['commit-tree', rootTree, '-p', parent, '-m', 'extra entries']).trim();
+  git(['update-ref', `refs/heads/${git(['symbolic-ref', '--short', 'HEAD']).trim()}`, commit, parent]);
+  git(['read-tree', 'HEAD']);
+  return git(['ls-tree', '-r', '-z', 'HEAD']);
+}
+
+// The entries of an `ls-tree -r -z` listing other than the lock's.
+const exceptLock = (listing) => listing.split('\0').filter((line) => !line.endsWith(`\t${LOCK}`));
+
 // new behaviour
 test('ANTI-REGRESSION: home update activates a verified release with a one-file lock commit', async (t) => {
   await t.test('a named tag: only the lock is committed, and the staged path, both product clones and the old cache stay as they were', async (st) => {
@@ -1204,7 +1231,32 @@ test('ANTI-REGRESSION: home update activates a verified release with a one-file 
     assert.equal(git('status', '--porcelain'), '', 'the checkout differs from the update commit');
   });
 
-  // existing behaviour
+  await t.test('an unrelated entry whose name is not UTF-8 is committed unchanged', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const odd = (where) => Buffer.concat([Buffer.from(`odd-${where}-`), Buffer.from([0xff])]);
+    const c0 = addEntries(fx, [odd('root')], [odd('agents')]);
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    const after = homeGitBytes(fx, ['ls-tree', '-r', '-z', 'HEAD']);
+    assert.deepEqual(exceptLock(after), exceptLock(c0), 'an unrelated entry changed');
+    assert.notDeepEqual(after, c0, 'the lock did not change');
+  });
+
+  await t.test('a tree listing larger than one mebibyte activates', async (st) => {
+    const exec = serve(st);
+    const fx = updatable(st);
+    const names = Array.from({ length: 4500 }, (_, index) => `n${index}`.padEnd(200, 'x'));
+    const c0 = addEntries(fx, [], names);
+    assert.ok(homeGitBytes(fx, ['ls-tree', '-z', 'HEAD:.agents']).length > 1024 * 1024, 'the listing is not above one mebibyte');
+    const result = await homeUpdate(fx, T2.tag, exec);
+    assert.equal(result.status, 0, reply(result));
+    const after = homeGitBytes(fx, ['ls-tree', '-r', '-z', 'HEAD']);
+    assert.deepEqual(exceptLock(after), exceptLock(c0), 'an unrelated entry changed');
+    assert.notDeepEqual(after, c0, 'the lock did not change');
+  });
+
+  // new behaviour
   await t.test('a working lock checked out with CR LF line endings activates', async (st) => {
     const exec = serve(st);
     const fx = updatable(st);
@@ -1386,9 +1438,24 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
         homeGit(fx)('update-index', '--assume-unchanged', LOCK);
       },
     },
+    {
+      what: 'an unstaged executable-bit change is kept', tag: T2.tag, skip: process.platform === 'win32' && 'Git on Windows does not observe a file mode in the checkout',
+      make: (fx) => {
+        homeGit(fx)('config', 'core.fileMode', 'true');
+        chmodSync(join(fx.target, LOCK), 0o755);
+      },
+      kept: (fx) => assert.equal(statSync(join(fx.target, LOCK)).mode & 0o100, 0o100, 'the working lock lost its executable bit'),
+    },
+    {
+      what: 'a CR LF rewrite where Git converts no line endings is kept', tag: T2.tag,
+      make: (fx) => {
+        homeGit(fx)('config', 'core.autocrlf', 'false');
+        writeFileSync(join(fx.target, LOCK), lockFor(T1).replaceAll('\n', '\r\n'));
+      },
+    },
   ];
-  for (const { what, tag, make } of states) {
-    await t.test(what, async (st) => {
+  for (const { what, tag, make, skip, kept } of states) {
+    await t.test(what, { skip }, async (st) => {
       const fx = updatable(st);
       make(fx);
       const before = lockState(fx);
@@ -1396,6 +1463,7 @@ test('ANTI-REGRESSION: home update refuses every mismatch with the safe-repair m
       assert.equal(result.status, 1, reply(result));
       safeRepair(result);
       assert.deepEqual(lockState(fx), before, 'the ref, the staged entry or the working lock changed');
+      kept?.(fx);
     });
   }
 
