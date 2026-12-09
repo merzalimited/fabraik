@@ -2249,14 +2249,14 @@ test('pre-review: a strategy without a convergence block reports owed checks una
 // new behaviour
 test('pre-review: a failed release check is reported for publication, not counted as owed', () => {
   const fixture = convergenceFixture('pre-review-release-check', null);
-  const command = ['node', 'scripts/fabraik.mjs', 'check', '--target', '.'];
+  const command = ['node', '/dist/scripts/fabraik.mjs', 'check', '--target', '.'];
   mkdirSync(join(fixture.dir, '.claude', 'worklog'), { recursive: true });
   writeFileSync(join(fixture.dir, '.claude', 'worklog', 'job_1203.md'),
     `${makeReceipt({ label: 'fabraik check', command, outcome: 'exit 4', head: fixture.head })}\n`);
   const result = runPreReview(fixture, NO_CHECKS_DECLARED);
   const report = `${result.lines.join('\n')}\n${result.stderr}`;
   assert.equal(result.status, EXIT_OK, report);
-  assert.ok(result.lines.includes('release check (fabraik check): exit 4 for node scripts/fabraik.mjs check --target .; judged by --release-check at publication'), report);
+  assert.ok(result.lines.includes('release check (fabraik check): exit 4 for node /dist/scripts/fabraik.mjs check --target .; judged by --release-check at publication'), report);
   assert.ok(!result.lines.some((line) => line.startsWith('unresolved failure')), report);
   assert.equal(result.lines.at(-1), 'pre-review: ready', report);
 });
