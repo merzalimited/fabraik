@@ -502,12 +502,12 @@ export function validUpdateTags(tag, from) {
   return validReleaseTag(tag) && (from === undefined || validReleaseTag(from));
 }
 
-/** @param {{ target: string, source?: string, canonical?: string, tag?: string, from?: string, readAnswers?: (missing: string[]) => unknown, exec: (args: string[]) => string, log: (line: string) => void, deliveryState?: import('./coordinator.mjs').DeliveryState, env?: Record<string, string | undefined>, platform?: string, home?: string }} options */
-export async function runUpdate({ target, source, canonical = CANONICAL, tag, from, readAnswers, exec, log, deliveryState, env = process.env, platform = process.platform, home = homedir() }) {
+/** @param {{ target: string, source?: string, canonical?: string, tag?: string, from?: string, readAnswers?: (missing: string[]) => unknown, exec: (args: string[]) => string, log: (line: string) => void, deliveryState?: import('./coordinator.mjs').DeliveryState, herdrApp?: import('./board-claim.mjs').HerdrCommand, hc?: import('./board-claim.mjs').HerdrCommand, gh?: (args: string[]) => string, env?: Record<string, string | undefined>, platform?: string, home?: string }} options */
+export async function runUpdate({ target, source, canonical = CANONICAL, tag, from, readAnswers, exec, log, deliveryState, herdrApp, hc, gh, env = process.env, platform = process.platform, home = homedir() }) {
   // A Home names its release in its lock, so it takes no --from, and its canonical repository is the lock's.
   if (holdsHomeLock(target)) {
     if (from !== undefined) { log('usage: --from names the release of an installed workflow, and a Home names its release in its lock'); return 2; }
-    return runHomeUpdate({ root: resolve(target), tag, exec, log, env, platform, home });
+    return runHomeUpdate({ root: resolve(target), tag, exec, log, env, platform, home, herdrApp, hc, gh, deliveryState });
   }
   if (!validUpdateTags(tag, from)) { log('usage: update TAG requires numbered release tags'); return 2; }
   try {

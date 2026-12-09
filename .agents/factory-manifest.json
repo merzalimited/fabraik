@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "a5e9bfd3b75841278f77ae5457a073f101e79c2ee6b98e231384064c34bf2fb8"
+      "sha256": "04e9860c51530e4d7c33e575a0e16dfe0f7d616157672d76f377aac7c063c57f"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1869,7 +1869,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "e12eb558885f94c7212cf85c2d11d6d5ded2fd931cd422f4fdc6078cb257ee0f"
+      "sha256": "e0397ed4c24bd507ca6e0fdd1ec93d3d4e48b4a43bb892574b1f8160b9b29d42"
     },
     {
       "path": "scripts/lib/settings-state.mjs",

@@ -4,9 +4,12 @@
 // is built by plumbing from C0, the HEAD the run started on, and the branch moves to it only if it still names C0. No
 // digest folder is ever altered or removed, so an older release stays resolvable and `update <older tag>` rolls back.
 // The lock's canonical repository is the authority for every catalog and release read.
+// An activation that changes the delivery-lane or Home coordinator contract is held while a job, live or retained, of a
+// project the list committed at C0 coordinates remains, or a delivery record of its lane; on Linux and Windows every such
+// lane stays locked from that read through the write.
 //   holdsHomeLock(target): whether `target` holds a Home lock, as `check` decides a Home.
 //   runHomeUpdate(options): 0 activated, 1 refused with the lock unchanged, 2 usage, 3 already at the target,
-//     4 incomplete.
+//     4 incomplete or the hold undecided, 7 held with the target's cache staged.
 // Known limit: a lock moved out of band (`git revert`, `reset`, `merge` or `pull`) is not judged here.
 
 import { spawnSync } from 'node:child_process';
@@ -16,14 +19,14 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { listReleases, loadRelease, quote, validReleaseTag } from './fabraik-release.mjs';
 import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
+import { ghExec } from './gh-exec.mjs';
 import { readLock } from './home-init.mjs';
 import { LOCK_PATH, buildCache, cacheRoot, committedLockState, localReadEnv, lockProblem, parseLock, renderLock, requireNoFetch, verifyCache } from './home-release.mjs';
 import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
 import { readSettingsFile } from './runtimes.mjs';
+import { NO_HOOKS } from './settings-save.mjs';
+import { DELIVERY_LANE_CONTRACT } from './workflow-pin.mjs';
 
-// An index write runs the post-index-change hook and a ref update the reference-transaction hook; the activation runs
-// neither. settings-save.mjs keeps the same constant unexported.
-const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 const SAFE_REPAIR = `wait for any running \`fabraik update\` to finish; review the lock with \`git diff --cached\` and \`git diff\`, saving any edit you mean to keep; then run \`git restore --staged --worktree -- ${LOCK_PATH}\`. A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs`;
 const DISAGREE = 'the lock committed at HEAD, its staged entry and the lock in the checkout disagree';
 
@@ -41,9 +44,11 @@ export function holdsHomeLock(target) {
 
 /**
  * @param {{ root: string, tag?: string, exec: (args: string[]) => string, log: (line: string) => void,
- *   env: Record<string, string | undefined>, platform: string, home: string }} options
+ *   env: Record<string, string | undefined>, platform: string, home: string,
+ *   herdrApp?: import('./board-claim.mjs').HerdrCommand, hc?: import('./board-claim.mjs').HerdrCommand,
+ *   gh?: (args: string[]) => string, deliveryState?: Omit<import('./coordinator.mjs').DeliveryState, 'platform'> }} options
  */
-export async function runHomeUpdate({ root, tag, exec, log, env: handed, platform, home }) {
+export async function runHomeUpdate({ root, tag, exec, log, env: handed, platform, home, herdrApp, hc, gh = ghExec, deliveryState }) {
   if (tag !== undefined && !validReleaseTag(tag)) {
     log('usage: update in a Home takes an optional numbered release tag');
     return 2;
@@ -65,12 +70,13 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   const scoped = withoutRepositoryVariables(handed);
   if (scoped === undefined) return refuse('the Git environment could not be read');
   const env = localReadEnv(scoped);
-  /** @param {string[]} args @param {{ input?: string, index?: string }} [options] */
-  const git = (args, { input, index } = {}) => {
-    const run = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', input, env: index === undefined ? env : { ...env, GIT_INDEX_FILE: index } });
+  /** @param {string} folder */
+  const gitIn = (folder) => /** @param {string[]} args @param {{ input?: string, index?: string }} [options] */ (args, { input, index } = {}) => {
+    const run = spawnSync('git', ['-C', folder, ...args], { encoding: 'utf8', input, env: index === undefined ? env : { ...env, GIT_INDEX_FILE: index } });
     if (run.status !== 0) throw new Error(`git ${args[args[0] === '-c' ? 2 : 0]} failed: ${/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n')[0] || `exit ${run.status}`)}`);
     return run.stdout;
   };
+  const git = gitIn(root);
 
   // 1. Preconditions: C0's lock, its staged entry and the working lock agree.
   let c0;
@@ -160,64 +166,112 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   const verified = { version: 1, canonical: next.manifest.canonical, commit: next.commit, ...next.metadata };
   const bytes = renderLock(verified);
 
-  // 6. An edit made to the staged entry or the working lock during verification is caught; a moved branch is left to
-  // the compare-and-swap below.
-  try {
-    if (!agrees()) return disagree(1);
-  } catch (error) {
-    return refuse(message(error));
-  }
-
-  // 7. One commit on C0 holding only the new lock, built in an index of its own; the branch moves only from C0.
-  let commit;
-  let blob;
-  const scratch = mkdtempSync(join(tmpdir(), 'fabraik-home-update-'));
-  try {
-    const index = join(scratch, 'index');
-    blob = git(['hash-object', '-w', '--no-filters', '--stdin'], { input: bytes }).trim();
-    git([...NO_HOOKS, 'read-tree', c0], { index });
-    git([...NO_HOOKS, 'update-index', '--cacheinfo', `${entry.mode},${blob},${LOCK_PATH}`], { index });
-    const tree = git([...NO_HOOKS, 'write-tree'], { index }).trim();
-    commit = git(['commit-tree', tree, '-p', c0, '-m', `Lock Fabraik Home to ${tag}`]).trim();
+  // Steps 6 to 9, run once the hold allows.
+  const activate = async () => {
+    // 6. An edit made to the staged entry or the working lock during verification is caught; a moved branch is left to
+    // the compare-and-swap below.
     try {
-      git([...NO_HOOKS, 'update-ref', '-m', `fabraik update: lock ${tag}`, `refs/heads/${branch}`, commit, c0]);
+      if (!agrees()) return disagree(1);
     } catch (error) {
-      return refuse(`${branch} moved since this update began, so the activation was not committed (${message(error)}); run fabraik check, then update again`);
+      return refuse(message(error));
     }
-  } catch (error) {
-    return refuse(message(error));
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-  log(`update: ${branch} now locks ${tag}; updating the checkout`);
 
-  // 8. The checkout follows only while HEAD is the new commit and the staged entry and working lock are still C0's.
-  try {
-    if (git(['rev-parse', 'HEAD']).trim() !== commit || !agrees()) return disagree(4);
-    git([...NO_HOOKS, 'update-index', '--cacheinfo', `${entry.mode},${blob},${LOCK_PATH}`]);
-    // Written beside the lock, so the rename stays on one filesystem.
-    const written = join(root, '.agents', `.fabraik-lock.json.update-${process.pid}`);
-    writeFileSync(written, bytes, { flag: 'wx' });
-    renameSync(written, join(root, LOCK_PATH));
-  } catch (error) {
-    log(`update: incomplete: ${branch} locks ${tag} but the checkout could not be updated (${message(error)}); ${SAFE_REPAIR}.`);
-    return 4;
-  }
+    // 7. One commit on C0 holding only the new lock, built in an index of its own; the branch moves only from C0.
+    let commit;
+    let blob;
+    const scratch = mkdtempSync(join(tmpdir(), 'fabraik-home-update-'));
+    try {
+      const index = join(scratch, 'index');
+      blob = git(['hash-object', '-w', '--no-filters', '--stdin'], { input: bytes }).trim();
+      git([...NO_HOOKS, 'read-tree', c0], { index });
+      git([...NO_HOOKS, 'update-index', '--cacheinfo', `${entry.mode},${blob},${LOCK_PATH}`], { index });
+      const tree = git([...NO_HOOKS, 'write-tree'], { index }).trim();
+      commit = git(['commit-tree', tree, '-p', c0, '-m', `Lock Fabraik Home to ${tag}`]).trim();
+      try {
+        git([...NO_HOOKS, 'update-ref', '-m', `fabraik update: lock ${tag}`, `refs/heads/${branch}`, commit, c0]);
+      } catch (error) {
+        return refuse(`${branch} moved since this update began, so the activation was not committed (${message(error)}); run fabraik check, then update again`);
+      }
+    } catch (error) {
+      return refuse(message(error));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    log(`update: ${branch} now locks ${tag}; updating the checkout`);
 
-  // 9. Both copies hold the lock this run verified.
-  let state;
-  let working;
+    // 8. The checkout follows only while HEAD is the new commit and the staged entry and working lock are still C0's.
+    try {
+      if (git(['rev-parse', 'HEAD']).trim() !== commit || !agrees()) return disagree(4);
+      git([...NO_HOOKS, 'update-index', '--cacheinfo', `${entry.mode},${blob},${LOCK_PATH}`]);
+      // Written beside the lock, so the rename stays on one filesystem.
+      const written = join(root, '.agents', `.fabraik-lock.json.update-${process.pid}`);
+      writeFileSync(written, bytes, { flag: 'wx' });
+      renameSync(written, join(root, LOCK_PATH));
+    } catch (error) {
+      log(`update: incomplete: ${branch} locks ${tag} but the checkout could not be updated (${message(error)}); ${SAFE_REPAIR}.`);
+      return 4;
+    }
+
+    // 9. Both copies hold the lock this run verified.
+    let state;
+    let working;
+    try {
+      state = committedLockState(root, scoped, verified);
+      working = readLock(root);
+    } catch (error) {
+      log(`update: incomplete: the lock could not be read back (${message(error)}); run fabraik check to judge it`);
+      return 4;
+    }
+    if (state !== 'same' || !isDeepStrictEqual(working, verified)) {
+      log('update: incomplete: the lock committed at HEAD or the one in the checkout is not the lock this run verified; find what changed it before you rely on this Home');
+      return 4;
+    }
+    log(`update: the Home is locked to ${tag} (${next.metadata.digest}), cache ${cache.folder} ${cache.built ? 'built' : 'verified'}, commit ${commit}`);
+    return 0;
+  };
+
+  // 5. The hold. Each contract is judged alone by its bytes, presence included, in the active and target releases.
+  const coordinator = await import('./coordinator.mjs');
+  /** @param {string} path */
+  const contractChanged = (path) => {
+    const bytesOf = (release) => release.manifest.entries.find((listed) => listed.path === path)?.sha256;
+    return bytesOf(active) !== bytesOf(next);
+  };
+  const laneChanged = contractChanged(DELIVERY_LANE_CONTRACT);
+  if (!laneChanged && !contractChanged(coordinator.HOME_COORDINATOR_CONTRACT)) return activate();
+  const held = (cause) => {
+    log(`update: held (${cause}); the lock is unchanged and ${tag}'s cache is staged at ${cache.folder}; update again once it drains.`);
+    return 7;
+  };
+  /** @type {number | undefined} */
+  let activated;
+  // The coordinator's reads take the platform as Node names it.
+  const nodePlatform = /** @type {NodeJS.Platform} */ (platform);
   try {
-    state = committedLockState(root, scoped, verified);
-    working = readLock(root);
+    const projects = coordinator.committedCoordinatedProjects(git, c0);
+    const { herdrCommand } = await import('./board-claim.mjs');
+    const job = await coordinator.firstProjectJob({ hc: hc ?? herdrCommand('hc', 5_000), spaces: await coordinator.listSpaces(herdrApp ?? herdrCommand('herdr-app', 5_000)), projects, platform: nodePlatform });
+    if (job !== undefined) return held(`a job of project ${job.name} is live or retained in terminal ${job.address}`);
+    // Two enrolled clones of one repository share its lane, which is locked once.
+    const lanes = [...new Map(projects.map(({ path }) => {
+      const lane = coordinator.deliveryLaneRecords({ git: gitIn(path), gh, state: { ...deliveryState, platform: nodePlatform } });
+      return [lane.context.lockPath, lane];
+    })).values()];
+    const laneHold = () => lanes.map((lane) => coordinator.deliveryLaneHold(lane, laneChanged)).find((hold) => hold !== undefined);
+    const decide = async () => {
+      const hold = laneHold();
+      if (hold !== undefined) return held(hold.reason.replace(/\.$/, ''));
+      return (activated = await activate());
+    };
+    // Only Linux and Windows keep a locked delivery lane; elsewhere the lanes are read again just before the write.
+    if (platform !== 'linux' && platform !== 'win32') return await decide();
+    /** @param {number} at @returns {Promise<number>} */
+    const lockedFrom = (at) => (at === lanes.length ? decide() : coordinator.withDeliveryLaneLocked(lanes[at].context, () => lockedFrom(at + 1)));
+    return await lockedFrom(0);
   } catch (error) {
-    log(`update: incomplete: the lock could not be read back (${message(error)}); run fabraik check to judge it`);
+    // A lock released with an error after the activation ran leaves that activation's outcome standing.
+    if (activated !== undefined) return activated;
+    log(`update: incomplete (the hold could not be decided: ${message(error)}); the lock is unchanged.`);
     return 4;
   }
-  if (state !== 'same' || !isDeepStrictEqual(working, verified)) {
-    log('update: incomplete: the lock committed at HEAD or the one in the checkout is not the lock this run verified; find what changed it before you rely on this Home');
-    return 4;
-  }
-  log(`update: the Home is locked to ${tag} (${next.metadata.digest}), cache ${cache.folder} ${cache.built ? 'built' : 'verified'}, commit ${commit}`);
-  return 0;
 }
