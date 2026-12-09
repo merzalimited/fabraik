@@ -3773,6 +3773,10 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           return 1;
         }
         verified = originRepository({ git, exec: gate.gh, origin });
+        if (!deliveryIdentity(verified)) {
+          print(`Card ${card} not started: GitHub did not return a usable repository identity for the origin of ${root}.`);
+          return 1;
+        }
         if (verified.nameWithOwner.toLowerCase() !== enrolled) {
           print(`Card ${card} not started: the origin of ${root} is ${slug} on GitHub as ${verified.nameWithOwner}, not the enrolled ${repository}.`);
           return 1;
@@ -3798,7 +3802,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           try {
             current = readOrigin({ git });
           } catch {
-            current = undefined;
+            print(`Card ${card} not started: the origin of ${root} could not be read after the workflow drain; nothing was started.`);
+            return 1;
           }
           if (current !== origin) {
             print(`Card ${card} not started: the origin of ${root} changed while the workflow drain was read; nothing was started.`);
@@ -4182,6 +4187,7 @@ const DELIVERY_CLEANUP = 'Waiting for the previous merge watch to finish cleanin
 const DELIVERY_LABEL = 'fabraik.delivery';
 const DELIVERY_PROCESS_EXITED = 'FABRAIK_DELIVERY_PROCESS_EXITED';
 const DELIVERY_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+const deliveryIdentity = ({ id, nameWithOwner }) => DELIVERY_REPO.test(nameWithOwner) && id.length <= 256;
 const DELIVERY_HEAD = /^[a-f0-9]{40}$/;
 const DELIVERY_DIGEST = /^[a-f0-9]{64}$/;
 const positiveNumber = (value) => Number.isSafeInteger(value) && value > 0;
@@ -4239,7 +4245,7 @@ function sameDeliveryProcess({ pid, start }, readProcessStart) {
 function verifyDeliveryOrigin({ git, gh, origin, slug, binding, bound }) {
   const verified = originRepository({ git, exec: gh, origin });
   const { id, nameWithOwner: repo } = verified;
-  if (!DELIVERY_REPO.test(repo) || repo.toLowerCase() !== slug.toLowerCase() || id.length > 256
+  if (!deliveryIdentity(verified) || repo.toLowerCase() !== slug.toLowerCase()
     || (binding && binding.repositoryId !== id) || (bound !== undefined && bound !== id)) {
     throw deliveryError('GitHub could not verify the explicit origin repository.');
   }
