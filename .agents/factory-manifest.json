@@ -1255,7 +1255,7 @@
     },
     {
       "path": "docs-site/build-releases.mjs",
-      "sha256": "7d3757d87954219057bd813bc336c258965c7b318ed623d9fbb027a81dbd608d"
+      "sha256": "0ac04a6a85a20401b17825055ead6a1e072e8718631b29a3638eb27009158db1"
     },
     {
       "path": "docs-site/build.mjs",
@@ -1267,7 +1267,7 @@
     },
     {
       "path": "docs-site/open.mjs",
-      "sha256": "8a784f58ad1623b3c5f320ab9b2c122c3b3e71aed20bae44c7277c61754a01bf"
+      "sha256": "39e6a66704dab5560a2394470e1302f5344dca211085a65389831a81909cdcda"
     },
     {
       "path": "docs-site/package-lock.json",
