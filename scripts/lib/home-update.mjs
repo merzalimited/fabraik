@@ -57,8 +57,22 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     log(`update: refused (${cause}); the lock is unchanged.`);
     return 1;
   };
-  const disagree = (status) => {
-    log(`update: ${status === 1 ? 'refused' : 'incomplete'} (${DISAGREE}); ${SAFE_REPAIR}.`);
+  const disagree = (status, reason) => {
+    let repair = SAFE_REPAIR;
+    let separator = ';';
+    if (status === 1 && reason === 'bytes') {
+      try {
+        const fields = git(['check-attr', '-z', 'working-tree-encoding', '--', LOCK_PATH]).split('\0');
+        if (fields.length === 4 && fields[0] === LOCK_PATH && fields[1] === 'working-tree-encoding' && fields[3] === ''
+          && fields[2] !== '' && !/^(?:set|unset|unspecified|utf-?8)$/i.test(fields[2])) {
+          separator = '.';
+          repair = `working-tree-encoding is set on the lock. Wait for any running \`fabraik update\` to finish. Review the lock with \`git diff --cached\` and \`git diff\`, saving any edit you mean to keep. Locate the attributes file with \`git rev-parse --git-path info/attributes\`, create it if absent, and append \`${LOCK_PATH} !working-tree-encoding\` on a new line. Then run \`git restore --staged --worktree -- ${LOCK_PATH}\` and retry. A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs`;
+        }
+      } catch {
+        // A failed attribute lookup leaves the generic repair available.
+      }
+    }
+    log(`update: ${status === 1 ? 'refused' : 'incomplete'} (${DISAGREE})${separator} ${repair}.`);
     return status;
   };
   // Every Git read sees only local objects with no replacement view, and takes paths literally, as `init --home` reads.
@@ -123,25 +137,26 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   }
   // The staged entry is one stage-0 entry with C0's mode and blob. The working lock, a regular file, agrees when its bytes
   // equal C0's blob or that blob with CR LF line endings, and where core.fileMode is true its owner-execute bit is set
-  // exactly when the staged mode is 100755. No Git comparison, attribute or conversion is consulted, so nothing the
-  // checkout configures runs and the index is not refreshed; a rewrite that changes only line endings may be overwritten.
-  const agrees = () => {
-    if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return false;
+  // exactly when the staged mode is 100755. Attributes inform advice only; no configured conversion runs and the index
+  // is not refreshed. A rewrite that changes only line endings may be overwritten.
+  const mismatch = () => {
+    if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return 'other';
     let working;
     let mode;
     try {
       working = readRegular(root, LOCK_PATH);
       mode = lstatSync(join(root, LOCK_PATH)).mode;
     } catch {
-      return false;
+      return 'other';
     }
     const blob = gitBytes(['cat-file', 'blob', entry.oid]);
-    if (!working.equals(blob) && !working.equals(Buffer.from(blob.toString('latin1').replace(/\n/g, '\r\n'), 'latin1'))) return false;
-    if (git(['config', '--type=bool', '--default', 'true', '--get', 'core.fileMode']).trim() !== 'true') return true;
-    return ((mode & 0o100) !== 0) === (entry.mode === '100755');
+    if (!working.equals(blob) && !working.equals(Buffer.from(blob.toString('latin1').replace(/\n/g, '\r\n'), 'latin1'))) return 'bytes';
+    if (git(['config', '--type=bool', '--default', 'true', '--get', 'core.fileMode']).trim() !== 'true') return null;
+    return ((mode & 0o100) !== 0) === (entry.mode === '100755') ? null : 'other';
   };
   try {
-    if (!agrees()) return disagree(1);
+    const reason = mismatch();
+    if (reason !== null) return disagree(1, reason);
   } catch (error) {
     return refuse(message(error));
   }
@@ -202,7 +217,8 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     // 6. An edit made to the staged entry or the working lock during verification is caught; a moved branch is left to
     // the compare-and-swap below.
     try {
-      if (!agrees()) return disagree(1);
+      const reason = mismatch();
+      if (reason !== null) return disagree(1, reason);
     } catch (error) {
       return refuse(message(error));
     }
@@ -239,7 +255,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
 
     // 8. The checkout follows only while HEAD is the new commit and the staged entry and working lock are still C0's.
     try {
-      if (git(['rev-parse', 'HEAD']).trim() !== commit || !agrees()) return disagree(4);
+      if (git(['rev-parse', 'HEAD']).trim() !== commit || mismatch() !== null) return disagree(4, null);
       git([...NO_HOOKS, 'update-index', '--cacheinfo', `${entry.mode},${blob},${LOCK_PATH}`]);
       // Written beside the lock, so the rename stays on one filesystem.
       const written = join(root, '.agents', `.fabraik-lock.json.update-${process.pid}`);
