@@ -7116,7 +7116,7 @@ test('on Windows the delivery process start time is read through PowerShell', ()
     return '638680000000000000\r\n';
   };
   // The fake returns the string `encoding: 'utf8'` gives, which execFileSync's declared Buffer overloads do not admit.
-  const start = /** @type {(pid: number, platform: string, exec: Function) => string} */ (/** @type {unknown} */ (deliveryProcessStart))(4242, 'win32', exec);
+  const start = deliveryProcessStart(4242, 'win32', /** @type {typeof execFileSync} */ (/** @type {unknown} */ (exec)));
   assert.equal(start, '638680000000000000');
   assert.deepEqual(calls, [{ file: 'powershell.exe', pid: '4242',
     args: ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id $env:FABRAIK_DELIVERY_PID).StartTime.ToUniversalTime().Ticks'] }]);
