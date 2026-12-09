@@ -1192,6 +1192,9 @@ function olderGitPath(base, path) {
   return `${folder}${delimiter}${path}`;
 }
 
+// `text` as the inside of a shell single-quoted string.
+const shellEscaped = (text) => text.replaceAll("'", "'\\''");
+
 // The PATH that puts a stand-in before `path` which runs `action`, a line of shell, whenever `argument` is one of the
 // arguments of the call, and runs the real Git found on `path` otherwise. POSIX only.
 function standInGitPath(base, name, path, argument, action) {
@@ -1202,7 +1205,7 @@ function standInGitPath(base, name, path, argument, action) {
     'for arg in "$@"; do',
     `  if [ "$arg" = '${argument}' ]; then ${action}; fi`,
     'done',
-    `PATH='${path.replaceAll("'", "'\\''")}'`,
+    `PATH='${shellEscaped(path)}'`,
     'export PATH',
     'exec git "$@"',
     '',
@@ -1448,7 +1451,7 @@ test('fabraik init --home TAG and check report a Git that cannot be run', async 
 });
 
 // What init prints, and exits 4 on, where the commit or the checkout does not hold the verified lock.
-const LOCK_MISMATCH_LINE = 'init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the verified lock; run fabraik check, which names the difference';
+const LOCK_MISMATCH_LINE = 'init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the lock this run verified; find what changed it before you rely on this Home';
 
 test('fabraik check logs a variable listing ended by a signal as Git not running and exits 4', (t) => {
   if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
@@ -1482,7 +1485,7 @@ test('fabraik check runs no program from the target through a relative PATH entr
   assert.equal(set.status, 0, report(set));
   const marker = join(fx.base, 'target-git-ran');
   mkdirSync(join(fx.target, 'bin'));
-  writeFileSync(join(fx.target, 'bin', 'git'), `#!/bin/sh\necho ran >'${marker}'\nexit 1\n`, { mode: 0o755 });
+  writeFileSync(join(fx.target, 'bin', 'git'), `#!/bin/sh\necho ran >'${shellEscaped(marker)}'\nexit 1\n`, { mode: 0o755 });
 
   const result = fx.runWith({ PATH: `bin${delimiter}${fx.env.PATH}` }, 'check', '--target', fx.target);
   assert.equal(existsSync(marker), false, `check ran the Git program in the target\n${report(result)}`);
@@ -1538,7 +1541,7 @@ test('fabraik init --home TAG reports a commit that holds another lock in both H
   const release = homeRelease();
   const fx = homeScratch(t, release);
   const tampered = tamperedLock(fx, release);
-  const PATH = standInGitPath(fx.base, 'both-copies-git', String(fx.env.PATH), 'commit', `cp '${tampered.path}' '${join(fx.target, LOCK)}' && git -C '${fx.target}' add -- ${LOCK}`);
+  const PATH = standInGitPath(fx.base, 'both-copies-git', String(fx.env.PATH), 'commit', `cp '${shellEscaped(tampered.path)}' '${shellEscaped(join(fx.target, LOCK))}' && git -C '${shellEscaped(fx.target)}' add -- ${LOCK}`);
 
   const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
   assert.equal(fx.git('show', `HEAD:${LOCK}`), tampered.bytes, 'the stand-in did not change the committed lock');
@@ -1552,8 +1555,8 @@ test('fabraik init --home TAG reports a checked-out lock another than the verifi
   const release = homeRelease();
   const fx = homeScratch(t, release);
   const tampered = tamperedLock(fx, release);
-  const real = String(fx.env.PATH).replaceAll("'", "'\\''");
-  const PATH = standInGitPath(fx.base, 'checkout-only-git', String(fx.env.PATH), 'commit', `(PATH='${real}'; export PATH; git "$@") || exit $?; cp '${tampered.path}' '${join(fx.target, LOCK)}'; exit 0`);
+  const real = shellEscaped(String(fx.env.PATH));
+  const PATH = standInGitPath(fx.base, 'checkout-only-git', String(fx.env.PATH), 'commit', `(PATH='${real}'; export PATH; git "$@") || exit $?; cp '${shellEscaped(tampered.path)}' '${shellEscaped(join(fx.target, LOCK))}'; exit 0`);
 
   const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
   assert.equal(fx.git('show', `HEAD:${LOCK}`), lockBytes(release), 'the commit does not hold the verified lock');
@@ -1712,4 +1715,41 @@ test('fabraik init under an older Git in a clone missing the tree HEAD names fet
   const fetch = fetchAt(lines);
   assert.ok(fetch === -1 || (read !== -1 && fetch > read), `init fetched before its workflow read\n${lines.slice(0, fetch + 1).join('\n')}`);
   assert.notEqual(read, -1, `init never reached its workflow read\n${report(result)}`);
+});
+
+// What init prints, and exits 1 on, where HEAD names no commit though the branch exists, so it cannot rule out a Home.
+const UNRESOLVED_HEAD_LINE = /^\.agents\/fabraik-lock\.json: HEAD does not resolve to a commit, so init cannot rule out a Fabraik Home; repair HEAD, then run init again$/m;
+
+test('fabraik init refuses a repository whose branch ref names a tree, not a commit, since it cannot rule out a Home, and writes nothing', (t) => {
+  const release = homeRelease();
+  // A loose ref file is written because `update-ref` refuses a tree under refs/heads/, so the repository is made again with loose refs.
+  const fx = homeScratch(t, release, { refFormat: 'files' });
+  mkdirSync(join(fx.target, '.agents'), { recursive: true });
+  writeFileSync(join(fx.target, LOCK), lockBytes(release));
+  fx.commit();
+  rmSync(join(fx.target, LOCK));
+  const ref = readFileSync(join(fx.target, '.git', 'HEAD'), 'utf8').trim().slice('ref: '.length);
+  writeFileSync(join(fx.target, '.git', ref), `${fx.git('rev-parse', 'HEAD^{tree}').trim()}\n`);
+  const resolved = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env: fx.env });
+  assert.equal(resolved.status, 1, `HEAD^{commit} exited ${resolved.status}`);
+  assert.equal(spawnSync('git', ['-C', fx.target, 'show-ref', '--exists', ref], { env: fx.env }).status, 0, 'the branch ref is absent');
+  const before = treeDigest(fx.target);
+
+  const refused = fx.run('init', '--target', fx.target, '--answers', fx.answersFile('answers.json', ANSWERS));
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, UNRESOLVED_HEAD_LINE, report(refused));
+  assert.deepEqual(treeDigest(fx.target), before);
+});
+
+test('fabraik init names Git\'s own error as the cause of an unreadable tree under GIT_TRACE, never a trace line', (t) => {
+  const release = homeRelease();
+  const { fx, clone, before } = treelessClone(t, release);
+
+  const result = fx.runWith({ GIT_TRACE: '1' }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  assert.equal(result.status, 1, report(result));
+  const cause = /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \((.+)\), so init cannot rule out a Fabraik Home; .+$/m.exec(result.stdout)?.[1];
+  assert.ok(cause !== undefined, `no unreadable-tree line\n${report(result)}`);
+  assert.doesNotMatch(cause, /trace:/, report(result));
+  assert.match(cause, /^fatal: /, report(result));
+  assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone');
 });
