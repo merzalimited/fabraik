@@ -1248,9 +1248,10 @@ const AWAITING_PUSH = 'Awaiting push';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 
 // The cards with a local branch job/N, a registered job worktree or an open draft pull request from a branch job/N, in card
-// order: card → `{ branch, worktree, draft }`, with the worktree's registered path and the pull request's number.
-/** @param {{ worktrees: Map<number, string>, git: (args: string[]) => string, gh: (args: string[]) => string }} reads */
-function jobSources({ worktrees, git, gh }) {
+// order: card → `{ branch, worktree, draft }`, with the worktree's registered path and the pull request's number. Given
+// `repository`, the draft read names that github.com repository instead of the one gh infers from the checkout.
+/** @param {{ worktrees: Map<number, string>, git: (args: string[]) => string, gh: (args: string[]) => string, repository?: string }} reads */
+function jobSources({ worktrees, git, gh, repository }) {
   /** @type {Map<number, { branch: boolean, worktree: string | undefined, draft: number | undefined }>} */
   const sources = new Map();
   const of = (card) => {
@@ -1260,7 +1261,7 @@ function jobSources({ worktrees, git, gh }) {
   };
   for (const card of jobBranchCards(git)) of(card).branch = true;
   for (const [card, path] of worktrees) of(card).worktree = path;
-  const drafts = readOf('the open draft pull requests', () => JSON.parse(gh(DRAFT_READ)));
+  const drafts = readOf('the open draft pull requests', () => JSON.parse(gh(repository ? [...DRAFT_READ, '--repo', `github.com/${repository}`] : DRAFT_READ)));
   if (!Array.isArray(drafts) || !drafts.every((pull) => Number.isInteger(pull?.number) && typeof pull.headRefName === 'string')) {
     throw new Error('the open draft pull requests could not be read: gh pr list printed no list of pull requests');
   }
@@ -1361,11 +1362,11 @@ function unfinishedVerdicts({ root, sources, cards, details, running, hostname, 
 // and the comments of each card found through the gated `gh`, and Herdr through `hc`. A card missing from the board read is
 // read from its issue: a closed one enters `cards` as closed, an open one throws in unfinishedVerdicts, and one whose issue cannot
 // be read throws here, naming the card and the cause; it throws, naming the cause, where any read fails.
-/** @param {{ root: string, git: (args: string[]) => string, gate: ReturnType<typeof trackerGate>, board?: import('./board.mjs').BoardIdentity, hc: HerdrCommand, space: string | undefined, hostname: string, only?: number, platform?: NodeJS.Platform, worktrees: Map<number, string>, except?: string, stoppedWindowsLaunchers?: boolean, classify?: (card: number, source: { branch: boolean }) => { cls: string } | undefined }} reads */
+/** @param {{ root: string, git: (args: string[]) => string, gate: ReturnType<typeof trackerGate>, board?: import('./board.mjs').BoardIdentity, hc: HerdrCommand, space: string | undefined, hostname: string, only?: number, platform?: NodeJS.Platform, worktrees: Map<number, string>, repository?: string, except?: string, stoppedWindowsLaunchers?: boolean, classify?: (card: number, source: { branch: boolean }) => { cls: string } | undefined }} reads */
 async function unfinishedJobs({ root, git, gate, board, hc, space, hostname, only, platform = process.platform,
-  worktrees, except, stoppedWindowsLaunchers, classify }) {
+  worktrees, repository, except, stoppedWindowsLaunchers, classify }) {
   const { gh } = gate;
-  const sources = jobSources({ worktrees, git, gh });
+  const sources = jobSources({ worktrees, git, gh, repository });
   if (only !== undefined) for (const card of sources.keys()) if (card !== only) sources.delete(card);
   if (sources.size === 0) return [];
   const numbers = [...sources.keys()];
@@ -3195,9 +3196,9 @@ export function deliveryLaneHold(lane, laneChanged) {
 // project's job and the delivery lane; then the home drain, which holds while a job of a project either list coordinates
 // is live or retained and the change touches the project list or the home coordinator contract. It returns undefined
 // where nothing is owed, else `{ code, reason }`: 7 holds, 1 where the decision cannot be read. `gitDir`, `localChanges`,
-// `lane` and `laneHold` expose the reads it cached for the locked recheck.
-/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string }} options */
-function rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid }) {
+// `lane` and `laneHold` expose the reads it cached for the locked recheck. `verified` is passed to deliveryLaneRecords.
+/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string }} options */
+function rootDrain({ git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }) {
   let gitDir;
   let localChanges;
   let lane;
@@ -3224,7 +3225,7 @@ function rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, f
     if (!localChanges.length) return undefined;
     const holder = unpinned ?? (await projectJob(listAt(localOid)))?.address;
     if (holder) return pinHold(holder);
-    lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform } });
+    lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform }, verified });
     return laneHold();
   };
   const homeDrain = async () => {
@@ -3255,8 +3256,8 @@ function rootDrain({ git, gh, deliveryState, hc, herdrApp, platform, localOid, f
 
 // The drain `root`'s follow-main would owe now, read through `git` bound to it: undefined where local main and fetched
 // main agree or nothing is owed, else rootDrain's `{ code, reason }`, code 1 where it cannot be read.
-/** @param {{ root: string, git: (args: string[]) => string, gh: (args: string[]) => string, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform }} options */
-async function pendingRootDrain({ root, git, gh, hc, herdrApp, platform }) {
+/** @param {{ root: string, git: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform }} options */
+async function pendingRootDrain({ root, git, gh, deliveryState, verified, hc, herdrApp, platform }) {
   try {
     const ref = (name) => {
       try {
@@ -3274,7 +3275,7 @@ async function pendingRootDrain({ root, git, gh, hc, herdrApp, platform }) {
     const records = here.length
       ? await rootJobActivity({ hc, space: here[0].id, root, worktrees: registeredWorktrees(root, git, platform), platform, store: storeOf(git, platform) })
       : { pins: new Map() };
-    return await rootDrain({ git, gh, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
+    return await rootDrain({ git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
   } catch (error) {
     return { code: 1, reason: reasonOf(error) };
   }
@@ -3625,8 +3626,8 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // GitHub id of the project's origin: it refuses, exit 1, an origin that is not the github.com repository `repository`
 // names, a recorded session whose fabraik.repository label is not that id and a workflow version without project-bound
 // publication, and launches the Claude job with PRE_APPROVED_RUN_REPO=<id> and the label fabraik.repository=<id>.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
-export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print,
+/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
+export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, readBoard, ...tracker }) {
   if (!parent) {
@@ -3682,7 +3683,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
     board = readBoard?.(gate.gh);
     const worktrees = registeredWorktrees(root, git);
     earlierWorktree = worktrees.get(card);
-    [unfinished] = await unfinishedJobs({ root, git, gate, board, hc, space: space.id, hostname, only: card, worktrees, stoppedWindowsLaunchers });
+    [unfinished] = await unfinishedJobs({ root, git, gate, board, hc, space: space.id, hostname, only: card, worktrees, repository, stoppedWindowsLaunchers });
   } catch (error) {
     const ended = gate.ended(print);
     if (ended !== undefined) return ended;
@@ -3760,10 +3761,12 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       }
       // A failed origin lookup or an origin off github.com throws, refused below as the card not started.
       let verified;
+      let origin;
+      let slug;
       if (coordinatorRoot !== root) {
         // The effective origin must name the enrolled github.com repository before any provider lookup, and the lookup must read that same origin.
-        const origin = readOrigin({ git });
-        const slug = deliveryOriginSlug(origin);
+        origin = readOrigin({ git });
+        slug = deliveryOriginSlug(origin);
         const enrolled = repository?.toLowerCase();
         if (slug.toLowerCase() !== enrolled) {
           print(`Card ${card} not started: the origin of ${root} is ${slug}, not the enrolled ${repository}.`);
@@ -3777,14 +3780,28 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       }
       // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
       if (!stopped && records.length === 0) {
-        const scopes = [{ root, git, whose: '' }];
-        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, whose: ` in the home ${coordinatorRoot}` });
+        // The project's lane read reuses the identity verified above rather than reading and looking up the origin again.
+        const scopes = [{ root, git, whose: '', verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug } }];
+        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined });
         for (const scope of scopes) {
-          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, hc, herdrApp, platform });
+          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, deliveryState, hc, herdrApp, platform });
           if (pending) {
             print(pending.code === 7
               ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
               : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`);
+            return 1;
+          }
+        }
+        // The effective origin can still change after this check, so the bound publication hook and delivery verify the repository binding again before acting.
+        if (verified) {
+          let current;
+          try {
+            current = readOrigin({ git });
+          } catch {
+            current = undefined;
+          }
+          if (current !== origin) {
+            print(`Card ${card} not started: the origin of ${root} changed while the workflow drain was read; nothing was started.`);
             return 1;
           }
         }
@@ -4569,22 +4586,30 @@ function deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresen
 }
 
 // The delivery lane of the repository `git` reads, verified by one provider read of the origin's identity, with
-// presence checks for the records a shared contract change must wait on.
-/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, state?: DeliveryState }} options */
-export function deliveryLaneRecords({ git, gh, state }) {
+// presence checks for the records a shared contract change must wait on. A caller that has already verified the origin
+// passes that identity as `verified`, and the lane is built from it with no origin read or provider lookup.
+/** @typedef {{ id: string, repo: string, slug: string }} VerifiedDeliveryRepository */
+/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string, state?: DeliveryState, verified?: VerifiedDeliveryRepository }} options */
+export function deliveryLaneRecords({ git, gh, state, verified }) {
   const storage = deliveryStorage(state ?? {});
   const inventory = parseWorktreeList(git(['worktree', 'list', '--porcelain', '-z']), storage.platform);
   if (!inventory) throw deliveryError('the Git worktree inventory could not be verified.');
   if (storage.platform === 'win32') for (const entry of inventory) entry.path = normalize(entry.path);
-  const origin = readOrigin({ git });
-  const slug = deliveryOriginSlug(origin);
-  if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
-  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined, bound: undefined });
+  const { id, repo, slug } = verified ?? discoverDeliveryRepository({ git, gh });
   const context = deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresenceOnly: true });
   return { storage, repo, context,
     readiness: () => context.lane(false) && entryAt(context.readyPath) !== undefined,
     watcher: () => context.watchStatus(repo) !== undefined,
     receipt: () => context.checkReceiptDirectory() && entryAt(context.receiptPath) !== undefined };
+}
+
+/** @param {{ git: (args: string[]) => string, gh: (args: string[]) => string }} options @returns {VerifiedDeliveryRepository} */
+function discoverDeliveryRepository({ git, gh }) {
+  const origin = readOrigin({ git });
+  const slug = deliveryOriginSlug(origin);
+  if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
+  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined, bound: undefined });
+  return { id, repo, slug };
 }
 
 /**
