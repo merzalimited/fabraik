@@ -1386,7 +1386,7 @@ test('fabraik init refuses a target holding a Home lock before any board call an
       const { base, target, run, answersFile } = scratch(st);
       if (prepare({ base, target }) === 'unsupported') return st.diagnostic('this Windows account may not create file symlinks (EPERM)');
       const before = treeDigest(target);
-      const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+      const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
       assert.equal(refused.status, 1, report(refused));
       assert.match(refused.stdout, says, report(refused));
       assert.doesNotMatch(refused.stderr, /^\s+at /m, report(refused));
@@ -1653,7 +1653,7 @@ test('fabraik init refuses a repository whose HEAD commits the Home lock though 
   assert.equal(git('ls-tree', '--name-only', 'HEAD', '--', LOCK), `${LOCK}\n`);
   const before = treeDigest(target);
 
-  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(refused.status, 1, report(refused));
   assert.match(refused.stdout, /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m, report(refused));
   assert.deepEqual(treeDigest(target), before);
@@ -1671,7 +1671,7 @@ test('fabraik init refuses a Home lock HEAD commits though a replacement view of
   assert.equal(git('ls-tree', '--name-only', 'HEAD', '--', LOCK), '', 'the replacement view does not hide the lock');
   const before = treeDigest(target);
 
-  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(refused.status, 1, report(refused));
   assert.match(refused.stdout, /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m, report(refused));
   assert.deepEqual(treeDigest(target), before);
@@ -1689,7 +1689,7 @@ test('fabraik init refuses a clone missing the tree HEAD names, since it cannot 
   const { fx, clone, before } = treelessClone(t, release);
   const trace = join(fx.base, 'git-trace.txt');
 
-  const result = fx.runWith({ GIT_TRACE: trace }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const result = fx.runWith({ GIT_TRACE: trace }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS), '--yes');
   const lines = readFileSync(trace, 'utf8').split('\n');
   assert.equal(result.status, 1, report(result));
   assert.match(result.stdout, UNREAD_TREE_LINE, report(result));
@@ -1737,7 +1737,7 @@ test('fabraik init refuses a repository whose branch ref names a tree, not a com
   assert.equal(spawnSync('git', ['-C', fx.target, 'show-ref', '--exists', ref], { env: fx.env }).status, 0, 'the branch ref is absent');
   const before = treeDigest(fx.target);
 
-  const refused = fx.run('init', '--target', fx.target, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const refused = fx.run('init', '--target', fx.target, '--answers', fx.answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(refused.status, 1, report(refused));
   assert.match(refused.stdout, UNRESOLVED_HEAD_LINE, report(refused));
   assert.deepEqual(treeDigest(fx.target), before);
@@ -1747,7 +1747,7 @@ test('fabraik init names how Git ended as the cause of an unreadable tree, never
   const release = homeRelease();
   const { fx, clone, before } = treelessClone(t, release);
 
-  const result = fx.runWith({ GIT_TRACE: '1', GIT_TRACE_PERFORMANCE: '1' }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const result = fx.runWith({ GIT_TRACE: '1', GIT_TRACE_PERFORMANCE: '1' }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(result.status, 1, report(result));
   assert.match(result.stdout, UNREAD_TREE_LINE, report(result));
   assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone');
@@ -1759,7 +1759,7 @@ test('fabraik init names the signal that ended Git\'s tree read as the cause of 
   const { fx, clone, before } = treelessClone(t, release);
   const PATH = standInGitPath(fx.base, 'killed-ls-tree-git', String(fx.env.PATH), 'ls-tree', 'kill -KILL $$');
 
-  const result = fx.runWith({ PATH }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const result = fx.runWith({ PATH }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS), '--yes');
   assert.equal(result.status, 1, report(result));
   assert.match(result.stdout, /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \(SIGKILL\), so init cannot rule out a Fabraik Home; fetch any missing objects or put Git right, then run init again$/m, report(result));
   assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone');
