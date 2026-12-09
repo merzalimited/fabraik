@@ -111,14 +111,13 @@ tint of one or a text shade of one.
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows |
 | `surface` | The Inbox header's background, a compact Needs you card's and an option tile's background; the outline of a digest line at rest |
 | `foreground` | Text, including the Inbox hero, every problem line, which its label leads, and a chip's label on Herdr's own colours; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
-| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, and a Handled or Running heading and its count |
+| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and program line, a Running row's program, a section count, a ghost control's text at rest, "Nobody needs you. <n> running.", the label of a coordinator line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, and a Handled or Running heading and its count |
 | `dim` | A disabled control, a disabled send control's icon included; a wait time and the no-Undo line of a Handled row |
 | `raised` | Background of a Needs you card with an ask and of a card drawn whole |
 | `popover` | Background of a card's response footer band |
 | `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with the alpha `a6`, 65 percent, appended |
 | `selected` | The Inbox button while the Inbox is open |
 | `border` | Outline of a Needs you card, a detail well, an option tile, a card drawn whole, a receipt; the digest strip's upper edge, the Inbox header's bottom edge, a section heading's and each Handled and Running row's bottom edge, the footer's top edge; the send control and the outlined controls (Clear, Open Decisions, a compact card's Open) |
-| `input` | An answer box's outline at rest |
 | `accent` | The chip tint of a suggested card's chip; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
 | `blocked` | The bar and pill of a Blocked card; the chip tint of a waiting menu's and a failure's chip |
@@ -242,7 +241,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     record.
 - The footer's main answer is the one solid button, first in the row, where the card has one; the other answers are
   outlined controls, all in one wrapping row. The answer box is one box spanning the footer's width, outlined in
-  `input`, with a square send control flush at its right end, as high as the box and 28 wide,
+  `muted`, with a square send control flush at its right end, as high as the box and 28 wide,
   outlined in `border`, with the chevron-right icon at 14 in `muted` from Herdr's workspace-chrome icons and no text arrow. The
   control is labelled "Send answer for card <n>", is off and in `dim` while the box is empty or a command of the card
   runs, and shows the spinner while the answer is sent; Enter in the box presses it. In a view's card the send control is instead a solid "Send" at the box's height, with the same label, off state

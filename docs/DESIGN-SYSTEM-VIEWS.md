@@ -47,7 +47,7 @@ blocker link's number at 11.5.
 | `surface` | View background; the rail's, a dock row's at rest, the detail pane's and the digest strip's background |
 | `canvas` | The view tabs' background |
 | `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a dock alert, the current tab and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
-| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline |
+| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline; an answer box's outline at rest |
 | `dim` | A disabled control, Send and the Board tab included; the read time, a card's wait time, a rail section's name and a digest line's time |
 | `raised` | Background of the detail card, a rail row at rest, the current tab and the empty block |
 | `popover` | Background of a card's response footer |
@@ -58,7 +58,6 @@ blocker link's number at 11.5.
 | `working` | The chip tint of a usage-limit stop's chip; a Coordinator working's dot |
 | `accent` | The chip tint of a suggested card's chip |
 | `idle` | A Coordinator idle's dot |
-| `input` | An answer box's outline at rest |
 | `blocked` | The chip tint of a failed run's and a waiting menu's chip; a dock row's dot, outline and, as its faint tint, fill while its Coordinator waits on the owner, and a dock alert's dot |
 | `solid`, `solid_foreground` | The main answer's and Send's background and outline at rest, and their text; focused, they take `accent` and `accent_foreground`, as in the panel |
 | `background`, `hover` | An answer box's background, and an outlined or ghost control, a rail row and a digest line under the pointer, as in the panel |
