@@ -279,6 +279,29 @@ test('a timed git environment lookup is killed outright and a failed one throws 
   }
 });
 
+// Oracle: Windows' default executable search and a relative PATH entry both reach the working directory, so the hook's
+// Git must be the first git.exe in an absolute PATH entry (posix-shell.mjs). Recurring cost: stubbed spawns, no process.
+// new behaviour
+test("the bound hook's Git runner on Windows spawns only the absolute Git from PATH and refuses before any spawn without one", () => {
+  const spawned = [];
+  const stubs = {
+    spawnSync: (file, args, options) => (spawned.push({ file, cwd: options?.cwd }), { status: 0, stdout: 'GIT_DIR\n', stderr: '' }),
+    execFileSync: (file) => (spawned.push({ file }), 'out'),
+  };
+  const env = { Path: '.;C:\\Git\\cmd' };
+  const git = 'C:\\Git\\cmd\\git.exe';
+
+  const run = sync.gitRunner('C:\\job', { platform: 'win32', env, exists: (candidate) => candidate === git, ...stubs });
+  run(['rev-parse', '--show-toplevel']);
+  assert.ok(spawned.length > 0, 'the runner spawned Git');
+  assert.deepEqual([...new Set(spawned.map(({ file }) => file))], [git]);
+  assert.equal(spawned.at(-1).cwd, 'C:\\job');
+
+  spawned.length = 0;
+  assert.throws(() => sync.gitRunner('C:\\job', { platform: 'win32', env, exists: () => false, ...stubs })(['rev-parse', '--show-toplevel']));
+  assert.deepEqual(spawned, []);
+});
+
 // The index says executable and the disk does not, so only a read of the disk reports drift;
 // the global and system configuration are shut out so the lookup sees only the repository's unset value.
 test('an unset core.fileMode reads the executable bit from the disk', (t) => {

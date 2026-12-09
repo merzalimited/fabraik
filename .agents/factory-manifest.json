@@ -1657,7 +1657,7 @@
     },
     {
       "path": "scripts/lib/factory-sync.test.mjs",
-      "sha256": "726f94e829d2de640e08011b47d6fddfa7d89088af0ab5c1719e8333932d2992"
+      "sha256": "c5e91b70419ac0ff611a9d5c08a4b2a6f1d9896e2161617eeb25692b1cd49e9f"
     },
     {
       "path": "scripts/lib/fake-gh.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "b0c50b9a38074477047e0068ac5f84c94758f802baad19f1a492681635570181"
+      "sha256": "f45975f1a0dd9a69cca0c52522f4f600e1f50da96877129bd96b27ed866a1714"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
