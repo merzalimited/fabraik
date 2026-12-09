@@ -5767,6 +5767,75 @@ test('a Board column header lets its action wrap below its title and count, so a
   assert.equal(called(row, 'flex_wrap').length, 1, 'the header row wraps, so Mark all seen drops below the title and count instead of being clipped');
 });
 
+// new behaviour: the mockup's unseen Merged card (.brd-card.l-done) leads its body with the "New" chip, the bare time in `dim`
+// monospace and a ghost "✓" named for its merge and tooltipped "Mark as seen", under a `done` rule at its left; a seen card
+// holds "merged at hh:mm" in `dim` and a muted title (`.brd-tbtn.muted`). Run on the graphite scene, where `dim` and `muted`
+// differ; the 24 by 24 size of the check stays as the existing mark-seen test holds it.
+test('a Merged entry not yet seen carries a done rule, a New chip, its time and a check to mark it seen, and a seen one its merge time and a muted title', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [unseen, seen] = MERGES;
+  const host = await seenScene(MERGE_VIEW_PROPS[2], mergeCache(), OK, { [SEEN_KEY]: { [mergeKey(seen)]: SEEN_NOW } });
+  Object.assign(host, GRAPHITE_SCENE);
+  host.settingsValue = { font_family: 'Fira Code' };
+  const tree = host.render();
+  const mockup = MOCKUP.graphite;
+  const entryOf = (merge) => nodeWithId(tree, `${BOARD_ID}merged-entry-${merge.sha}`);
+  const ruleOf = (entry) => [...walk(entry)].map(([node]) => node).find((node) => called(node, 'w').some(([width]) => width === 3));
+
+  const open = entryOf(unseen);
+  assert.ok(open, 'the unseen merge is drawn');
+  const rule = ruleOf(open);
+  assert.ok(rule, 'an unseen entry has a 3 wide rule');
+  assert.equal(lastCall(rule, 'bg'), mockup.done, 'the rule is done');
+  const chip = [...walk(open)].map(([node]) => node).find((node) => node.kids.includes('New'));
+  assert.ok(chip, 'an unseen entry draws its New chip');
+  const check = nodeWithId(tree, `${BOARD_ID}merged-seen-${unseen.sha}`);
+  assert.ok(check, 'an unseen entry draws its check');
+  assert.deepEqual(flowOf(nodeWithId(tree, `${BOARD_ID}merged-line-${unseen.sha}`)), ['New', unseen.time, '✓'],
+    'the line reads the chip, the bare time, then the check');
+  assert.equal(colourOf(open, unseen.time), mockup.dim, 'the time is dim');
+  assert.equal(sizeOf(open, unseen.time), 11, 'the time is 11');
+  assert.equal(pathTo(open, unseen.time).flatMap((found) => called(found, 'font_family')).at(-1)?.[0], 'Fira Code', 'the time is monospace');
+  assert.deepEqual(strings(check), ['✓'], 'the check holds the glyph alone');
+  assert.equal(labelOf(check), `Mark ${unseen.subject} as seen`, 'the check is named for its merge');
+  assert.equal(tooltipOf(check), 'Mark as seen', 'the check is tooltipped Mark as seen');
+  assert.equal(lastCall(check, 'border_color'), `${mockup.foreground}00`, 'the check is a ghost control, its outline clear at rest');
+  assert.equal(colourOf(open, unseen.subject), mockup.foreground, 'an unseen title is in foreground');
+
+  const done = entryOf(seen);
+  assert.ok(done, 'the seen merge is drawn');
+  assert.equal(ruleOf(done), undefined, 'a seen entry has no rule');
+  assert.ok(![...walk(done)].some(([node]) => node.kids.includes('New')), 'a seen entry has no New chip');
+  assert.equal(colourOf(done, `merged at ${seen.time}`), mockup.dim, 'a seen entry holds its merge time in dim');
+  assert.equal(colourOf(done, seen.subject), mockup.muted, 'a seen title is muted');
+});
+
+// new behaviour: the mockup's Merged column ends in a footer slot (.brd-cfoot: 8 by 6 padding, a top border) holding a
+// full-width outlined "Show all n merges" of at least 26 high; the control no longer sits in the list.
+test("the Merged column's Show all control fills a footer below its list", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merges = [...MERGES, mergeOf('a'.repeat(40), 'Third merge (#14)', '09:30'), mergeOf('b'.repeat(40), 'Fourth merge (#15)', '09:40')];
+  const host = await seenScene(MERGE_VIEW_PROPS[2], mergeCache(merges), OK, {});
+  Object.assign(host, GRAPHITE_SCENE);
+  const tree = host.render();
+  const mockup = MOCKUP.graphite;
+  const column = boardColumnOf(tree, 'merged');
+  const list = nodeWithId(tree, `${BOARD_ID}list-merged`);
+  const more = nodeWithId(tree, `${BOARD_ID}merged-more`);
+  assert.ok(list && more, 'the column draws its list and its Show all control');
+  assert.equal(nameOf(more), 'Show all 4 merges', 'the control names the whole count');
+  assert.ok(!drawnIn(list, more), 'the control is not in the list');
+  const footer = column.kids.find((kid) => typeof kid !== 'string' && drawnIn(kid, more));
+  assert.ok(footer, 'the control sits in a footer of the column');
+  assert.ok(column.kids.indexOf(footer) > column.kids.indexOf(list), 'the footer follows the list');
+  assert.deepEqual(called(footer, 'border_t').at(-1), [1], 'the footer has a 1 high top border');
+  assert.equal(lastCall(footer, 'border_color'), mockup.border, 'the footer border is in border');
+  assert.deepEqual([lastCall(footer, 'px'), lastCall(footer, 'py')], [8, 6], 'the footer pads 8 across and 6 down');
+  assert.equal(lastCall(more, 'min_h'), 26, 'the control is at least 26 high');
+  assert.equal(called(more, 'w_full').length, 1, 'the control fills the footer');
+  assert.equal(lastCall(more, 'border_color'), mockup.border, 'the control is outlined in border');
+});
+
 // Every Coordinator line card 858's plan writes, so a test can see that a view draws exactly one of them.
 const COORDINATOR_LINES = ['Coordinator working', 'Coordinator waiting on you', 'Coordinator done', 'Coordinator idle', 'Coordinator starting',
   "No Coordinator tab in this project's space", 'Coordinator not running', 'No Herdr space for this project',
