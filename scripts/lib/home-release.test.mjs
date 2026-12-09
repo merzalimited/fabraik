@@ -707,6 +707,22 @@ test('home check: a linked cache parent is refused with the link to replace and 
   assert.deepEqual(readdirSync(outside), []);
 });
 
+// Attaches index and fsmonitor probes to the Home and returns their marker path function.
+function indexAndFsmonitorProbe(fx) {
+  const git = homeGit(fx);
+  const hooks = join(fx.base, 'hooks');
+  mkdirSync(hooks);
+  const marker = (name) => join(fx.base, `${name}-ran`);
+  const script = (name) => `#!/bin/sh\n: > '${marker(name).replaceAll('\\', '/')}'\n`;
+  writeFileSync(join(hooks, 'post-index-change'), script('post-index-change'), { mode: 0o755 });
+  const monitor = join(fx.base, 'fsmonitor');
+  writeFileSync(monitor, script('fsmonitor'), { mode: 0o755 });
+  git('config', 'core.hooksPath', hooks);
+  // A shell runs the hook command, so its path takes forward slashes to survive Windows.
+  git('config', 'core.fsmonitor', monitor.replaceAll('\\', '/'));
+  return marker;
+}
+
 // Attaches a clean filter that records its run to the lock, leaves the working lock's bytes, and returns the marker's path.
 function cleanFilterProbe(fx) {
   const marker = join(fx.base, 'clean-filter-ran');
@@ -1451,15 +1467,7 @@ test('ANTI-REGRESSION: home update gives a working repair for an encoded lock', 
   writeFileSync(join(fx.target, LOCK), encoded);
   const before = lockState(fx);
   const index = readFileSync(join(fx.target, '.git', 'index'));
-  const hooks = join(fx.base, 'hooks');
-  mkdirSync(hooks);
-  const marker = (name) => join(fx.base, `${name}-ran`);
-  const script = (name) => `#!/bin/sh\n: > '${marker(name).replaceAll('\\', '/')}'\n`;
-  writeFileSync(join(hooks, 'post-index-change'), script('post-index-change'), { mode: 0o755 });
-  const monitor = join(fx.base, 'fsmonitor');
-  writeFileSync(monitor, script('fsmonitor'), { mode: 0o755 });
-  git('config', 'core.hooksPath', hooks);
-  git('config', 'core.fsmonitor', monitor.replaceAll('\\', '/'));
+  const marker = indexAndFsmonitorProbe(fx);
 
   const result = await homeUpdate(fx, T2.tag, exec);
   assert.equal(result.status, 1, reply(result));
@@ -1706,16 +1714,7 @@ test('ANTI-REGRESSION: home update comparing a stat-dirty working lock runs no f
   const exec = serve(t);
   const fx = updatable(t);
   const git = homeGit(fx);
-  const hooks = join(fx.base, 'hooks');
-  mkdirSync(hooks);
-  const marker = (name) => join(fx.base, `${name}-ran`);
-  const script = (name) => `#!/bin/sh\n: > '${marker(name).replaceAll('\\', '/')}'\n`;
-  writeFileSync(join(hooks, 'post-index-change'), script('post-index-change'), { mode: 0o755 });
-  const monitor = join(fx.base, 'fsmonitor');
-  writeFileSync(monitor, script('fsmonitor'), { mode: 0o755 });
-  git('config', 'core.hooksPath', hooks);
-  // A shell runs the hook command, so its path takes forward slashes to survive Windows.
-  git('config', 'core.fsmonitor', monitor.replaceAll('\\', '/'));
+  const marker = indexAndFsmonitorProbe(fx);
   // The working lock keeps its bytes but no longer matches the index's recorded stat data.
   const later = new Date(Date.now() + 60_000);
   utimesSync(join(fx.target, LOCK), later, later);

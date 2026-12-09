@@ -27,7 +27,11 @@ import { readSettingsFile } from './runtimes.mjs';
 import { NO_HOOKS } from './settings-save.mjs';
 import { DELIVERY_LANE_CONTRACT } from './workflow-pin.mjs';
 
-const SAFE_REPAIR = `wait for any running \`fabraik update\` to finish; review the lock with \`git diff --cached\` and \`git diff\`, saving any edit you mean to keep; then run \`git restore --staged --worktree -- ${LOCK_PATH}\`. A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs`;
+const WAIT_FOR_UPDATE = 'for any running `fabraik update` to finish';
+const REVIEW_LOCK = 'the lock with `git diff --cached` and `git diff`, saving any edit you mean to keep';
+const RESTORE_LOCK = `\`git restore --staged --worktree -- ${LOCK_PATH}\``;
+const LEFTOVER_FILE = 'A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs';
+const SAFE_REPAIR = `wait ${WAIT_FOR_UPDATE}; review ${REVIEW_LOCK}; then run ${RESTORE_LOCK}. ${LEFTOVER_FILE}`;
 const DISAGREE = 'the lock committed at HEAD, its staged entry and the lock in the checkout disagree';
 
 const message = (error) => /** @type {Error} */ (error).message;
@@ -66,7 +70,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
         if (fields.length === 4 && fields[0] === LOCK_PATH && fields[1] === 'working-tree-encoding' && fields[3] === ''
           && fields[2] !== '' && !/^(?:set|unset|unspecified|utf-?8)$/i.test(fields[2])) {
           separator = '.';
-          repair = `working-tree-encoding is set on the lock. Wait for any running \`fabraik update\` to finish. Review the lock with \`git diff --cached\` and \`git diff\`, saving any edit you mean to keep. Locate the attributes file with \`git rev-parse --git-path info/attributes\`, create it if absent, and append \`${LOCK_PATH} !working-tree-encoding\` on a new line. Then run \`git restore --staged --worktree -- ${LOCK_PATH}\` and retry. A leftover .agents/.fabraik-lock.json.update-* file is safe to delete once no update runs`;
+          repair = `working-tree-encoding is set on the lock. Wait ${WAIT_FOR_UPDATE}. Review ${REVIEW_LOCK}. Locate the attributes file with \`git rev-parse --git-path info/attributes\`, create it if absent, and append \`${LOCK_PATH} !working-tree-encoding\` on a new line. Then run ${RESTORE_LOCK} and retry. ${LEFTOVER_FILE}`;
         }
       } catch {
         // A failed attribute lookup leaves the generic repair available.
