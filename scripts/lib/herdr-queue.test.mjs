@@ -3659,7 +3659,7 @@ test('the ask folder is watched through the data folder until it exists, and a r
 
 // D2 a: the inbox's deliver ask keeps the Decisions view's safeguard, reading the decision card from the saved queue: Yes
 // only where the saved merge is the version the job asked about, else the decline and the control that opens Decisions.
-test('a deliver ask in the inbox offers Yes only where the saved queue holds the asked version, else Open Decisions', async () => {
+test('a deliver ask in the inbox offers Yes only where the saved queue holds the asked version, else Read it in Decisions', async () => {
   const deliver = waitingMenu(1, { version: DELIVER_VERSION });
   const printed = () => ({ items: [deliver], problems: [] });
   const agents = [herdrAgent('t1', 'blocked', 1)];
@@ -3671,7 +3671,7 @@ test('a deliver ask in the inbox offers Yes only where the saved queue holds the
   ];
   for (const { why, cache, line } of cases) {
     const host = await inboxScene({ agents, printed, cache });
-    assert.deepEqual(choices(host), ['No, put aside', READ_IN_DECISIONS], `${why}: the decline and Open Decisions, no Yes`);
+    assert.deepEqual(choices(host), ['No, put aside', READ_IN_DECISIONS], `${why}: the decline and Read it in Decisions, no Yes`);
     assert.deepEqual(nodesOf(cardOf(host.render(), deliver.key), 'input'), [], `${why}: no chat field`);
     if (line) assert.equal(strings(host.render()).filter(line).length, 1, `${why}: one line says why`);
     await host.click(buttonOf(host.render(), deliver.key, READ_IN_DECISIONS));
