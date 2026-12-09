@@ -6433,9 +6433,8 @@ test('a Board card marks its state with a 3 wide rule at its left, a proposal is
   assert.equal(lastCall(box, 'rounded'), 5, 'the blocked note box is rounded 5');
   assert.ok(called(box, 'border_1').length > 0, 'the blocked note box is outlined');
   assert.equal(lastCall(box, 'border_color'), 'blocked26', 'the blocked note box is outlined in blocked26');
-  for (const line of ['Blocked: waits for card ', 'Skipped until these blockers merge.']) {
-    assert.ok(strings(box).includes(line), `the blocked note box holds ${line}`);
-  }
+  assert.ok(flatText(box).includes('Blocked: waits for card '), 'the blocked note box holds its blocker line');
+  assert.ok(strings(box).includes('Skipped until these blockers merge.'), 'the blocked note box holds its skipped line');
 });
 
 // existing behaviour: a proposal names itself a suggested card and never takes a column's state, as the Board did before the redesign.
@@ -6480,7 +6479,9 @@ test('a Board blocker on the board links to its sheet, and one off the board is 
   const card = boardCardOf(tree, 11);
   const offBoard = 'Blocked: waits for card #3 to merge first. It is not on this board, so the panel cannot open it.';
   const shown = strings(card);
-  for (const line of [offBoard, 'Blocked', 'Blocked: waits for card ', `, ${long} to merge first.`, 'Skipped until these blockers merge.']) assert.ok(shown.includes(line), `card 11 shows ${line}: ${shown.join(' | ')}`);
+  for (const line of [offBoard, 'Blocked', 'Skipped until these blockers merge.']) assert.ok(shown.includes(line), `card 11 shows ${line}: ${shown.join(' | ')}`);
+  const onBoard = `Blocked: waits for card #12, ${long} to merge first.`;
+  assert.ok(flatText(card).replace(/\s+/g, ' ').includes(onBoard), `card 11 shows ${onBoard}: ${flatText(card)}`);
   const links = buttonsIn(card).filter((button) => button.elementId !== `${BOARD_ID}title-11`);
   assert.deepEqual(links.map(nameOf), ['#12'], 'one link, to the blocker on the board, covering only its number');
   assert.equal(colourOf(card, '#12'), 'foreground', 'the link reads in the blocked role text shade');
@@ -7505,7 +7506,7 @@ test("a chip, a Board blocker note and a drag target in a known theme take their
     assert.equal(lastCall(chip, 'border_color'), `${mockup[role]}29`, `card ${card}: the ${label} chip is outlined in its tint`);
     assert.equal(lastCall(chip, 'text_color'), shades[role], `card ${card}: the ${label} chip reads in ${role}'s passing shade`);
   }
-  const note = [...walk(boardCardOf(board, 4))].map(([node]) => node).filter((node) => strings(node).includes('Blocked: waits for card ')
+  const note = [...walk(boardCardOf(board, 4))].map(([node]) => node).filter((node) => flatText(node).includes('Blocked: waits for card ')
     && called(node, 'border_1').length > 0).at(-1);
   assert.ok(note, 'card 4 draws its blocker note box');
   assert.equal(lastCall(note, 'bg'), `${mockup.blocked}1f`, 'the blocker note is tinted blocked at 1f');
@@ -7590,8 +7591,44 @@ test('a card in review carries its queued-merge note as a muted box in its body,
   assert.equal(lastCall(note, 'rounded'), 5, 'the note is rounded 5');
   assert.equal(lastCall(note, 'text_size'), 11, 'the note is 11');
   assert.equal(lastCall(note, 'text_color'), mockup.muted, 'the note is muted');
-  const phrase = nodes.find((node) => node.kids.includes('Disable auto-merge'));
-  assert.ok(phrase && called(phrase, 'font_semibold').length > 0, 'Disable auto-merge is semibold');
+  for (const word of ['Disable', 'auto-merge']) assert.ok(drawnSemibold(note, word), `${word} is semibold`);
+});
+
+// Whether the node of `root` holding a string with `word` in it, or one of its ancestors below `root`, is drawn semibold.
+function drawnSemibold(root, word) {
+  const parents = new Map([...walk(root)].map(([node, parent]) => [node, parent]));
+  let node = [...parents.keys()].find((found) => found.kids.some((kid) => typeof kid === 'string' && kid.includes(word)));
+  assert.ok(node, `${word} is drawn`);
+  for (; node !== root; node = parents.get(node)) if (called(node, 'font_semibold').length > 0) return true;
+  return false;
+}
+
+// new behaviour: Herdr wraps a row only between its children, so the Board's blocker line and the queued-merge note hold each
+// plain run as one child per word, and the blocker link keeps the comma after it in one unit no line can break inside.
+test('a Board blocker line and a queued-merge note wrap between words: each plain run is one word per child, and a blocker link keeps its comma', async () => {
+  const cards = [boardCard(1, 'Stand-in in review', 'In review', 1), boardCard(4, 'Top work', 'Ready', 1, { blockers: [1] })];
+  const board = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  const link = buttonsIn(boardCardOf(board, 4)).find((button) => button.elementId === `${BOARD_ID}blocker-4-1`);
+  assert.ok(link, 'card 4 draws its blocker link');
+  const row = [...walk(boardCardOf(board, 4))].map(([node]) => node)
+    .find((node) => called(node, 'flex_wrap').length > 0 && flatText(node).startsWith('Blocked: waits for card '));
+  assert.ok(row, 'card 4 draws its blocker line as a wrapping row');
+  assert.equal(flatText(row), 'Blocked: waits for card #1, Stand-in in review to merge first.', 'the blocker line reads as it did');
+  const wordsOf = (node) => [...walk(node)].flatMap(([found]) => found.kids.filter((kid) => typeof kid === 'string'));
+  for (const text of wordsOf(row)) assert.ok(!/\s/.test(text.trim()), `the blocker line holds one word per child, not ${JSON.stringify(text)}`);
+  const unit = [...walk(row)].find(([node]) => node.kids.includes(link))?.[0];
+  assert.ok(unit && unit !== row && called(unit, 'flex_wrap').length === 0, 'the blocker link sits in a unit that is neither the wrapping row nor wraps itself');
+  assert.equal(flatText(unit).trim(), '#1,', 'the unit holds the link and the comma after it');
+
+  const host = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  host.setCache(moveCache(SHOW_CARDS));
+  await host.panel.load();
+  const note = [...walk(boardCardOf(host.render(), 7))].map(([node]) => node)
+    .filter((node) => called(node, 'border_1').length > 0 && flatText(node).replace(/\s+/g, ' ').trim() === SHOW_FIRST_QUEUED).at(-1);
+  assert.ok(note, 'card 7 draws its queued-merge note');
+  assert.equal(flatText(note), SHOW_FIRST_QUEUED, 'the queued-merge note reads as it did');
+  for (const text of wordsOf(note)) assert.ok(!/\s/.test(text.trim()), `the queued-merge note holds one word per child, not ${JSON.stringify(text)}`);
+  for (const word of ['Disable', 'auto-merge']) assert.ok(drawnSemibold(note, word), `${word} is semibold`);
 });
 
 // new behaviour: a theme the mockup does not draw, or one whose replaced roles the person changed, keeps Herdr's colours.
