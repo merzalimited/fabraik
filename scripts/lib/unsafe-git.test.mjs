@@ -2323,6 +2323,11 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
   const section = deferredSection(finding);
   const deferred = edit(edit(CLEAR, 'Nothing', finding), `## Review\n\n${REVIEW_LINE}\n`, `## Review\n${section}`);
   const replaced = edit(deferred, section, deferredSection('- The cache key ignores the locale; deferred to #215.'));
+  const deferredLine = 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1';
+  // new behaviour: once either body defers a finding, both must carry the approved count and fingerprint, so a published
+  // body that drops the finding to a balanced deferred=0, or whose review line is unreadable, is refused.
+  const dropped = edit(deferred, section, ['', REVIEW_LINE, ''].join('\n'));
+  const unreadableLine = edit(deferred, `${deferredLine}\n`, '');
   const approval = (sha) => JSON.stringify({ sha, total_count: 2, statuses: [
     { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null },
     { context: 'fabraik/owner-deferral', state: 'success', target_url: null,
@@ -2338,6 +2343,8 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
     ['no approval at HEAD', PINNED_MERGE, pinnedMerge, deferred, deferred, {}, 'held', true],
     ['an approval on another head only', PINNED_MERGE, pinnedMerge, deferred, deferred, { [ANSWERED_COMMIT]: approval(ANSWERED_COMMIT) }, 'held', true],
     ['a published review that differs from the approved one', PINNED_MERGE, pinnedMerge, deferred, replaced, approved, 'held', true],
+    ['a published body dropping the approved finding to a balanced deferred=0', PINNED_MERGE, pinnedMerge, deferred, dropped, approved, 'held', true],
+    ['a published body whose review line is unreadable', PINNED_MERGE, pinnedMerge, deferred, unreadableLine, approved, 'held', true],
     ['an unreadable status reply', PINNED_MERGE, pinnedMerge, deferred, deferred, { [HEAD_COMMIT]: 'not JSON' }, 'unreadable', true],
     ['marking ready with no approval', READY, { pinnedPull: { ...PINNED_PULL, isDraft: true } }, deferred, deferred, {}, 'admitted', false],
     ['a merge deferring nothing', PINNED_MERGE, pinnedMerge, CLEAR, CLEAR, {}, 'admitted', false],
@@ -2462,6 +2469,9 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
   ];
   const allowed = [
     `gh api ${statuses} -f state=success -f context=ci/tests -f 'description=All tests passed'`,
+    // new behaviour: the refusal reads the command only where the segment runs the script, never where it is mere text
+    // (AGENTS.md guarantee 1: a refusal that refuses more than its guarantee needs is a finding).
+    'echo scripts/owner-queue.mjs approve-deferral 213',
   ];
   const outcomes = (pick) => Object.fromEntries(marks.flatMap(([mark, options]) => [...refused, ...allowed].map((command) => [`${mark}: ${command}`, pick(command, options)])));
   assert.deepEqual(

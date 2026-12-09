@@ -351,6 +351,38 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const merge = { beforeMerge: 12 };
   assert.deepEqual(held(saved, approved, merge, snapshot(saved)), [], 'before merge, an approval covering both bodies lifts the deferral');
   assert.deepEqual(held(saved, approved, merge, snapshot(mergeReady(replaced))), ['check'], 'before merge, a published body whose review differs holds');
+
+  // new behaviour: once either body defers a finding, both must carry the approved count and fingerprint.
+  const dropped = mergeReady(edit(DEFERRED, DEFERRED_SECTION, deferredSection(0, [])));
+
+  // new behaviour: the fingerprint covers the Review section only before the collapsed Decision card block the pull
+  // request template places at its end, so updating the card's mirrored check summaries keeps the approval. The
+  // approval names the SHA-256 of the literal Review lines before that block's `<details>` line, which here are
+  // DEFERRED_SECTION's lines.
+  const cardInReview = (body) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+    [passedSummary, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, 'Untested: none', passLine].join('\n'))
+    + ['', '<details>', '', '<summary>Decision card</summary>', '', '**Checks:**', passedSummary, 'Failed: none', 'Untested: none', '', '</details>', ''].join('\n');
+  const beforeCard = { [head]: statusReply(head, [deferralStatus(approvalOf(1, DEFERRED_SECTION))]) };
+  const withCard = cardInReview(DEFERRED);
+  const cardChangedFinding = cardInReview(replaced);
+
+  // new behaviour: an approval lifts only the ordinary deferred hold; a sign-off fallback needs deferred=0 whatever the
+  // approval, as the pull request template and review-routes.md require.
+  const declaration = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
+  const signOffSection = ['', 'Review: tier=sign-off rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', declaration, '',
+    '<details>', '<summary>Review findings</summary>', '', DEFERRED_FINDING, '', '</details>', ''].join('\n');
+  const signOffDeferred = edit(edit(CLEAR, 'Untested: none', `Untested: none\nReviewed commit: ${head}`), `## Review\n\n${REVIEW}\n`, `## Review\n${signOffSection}`);
+  const signOffApproved = { [head]: statusReply(head, [deferralStatus(approvalOf(1, signOffSection))]) };
+
+  // Each row: its label, the saved write-up, the status replies, the options, the published body and the held reasons.
+  const rows = /** @type {[string, string, Record<string, string>, object, (() => string) | undefined, string[]][]} */ ([
+    ['before merge, a published body dropping the finding to a balanced deferred=0', saved, approved, merge, snapshot(dropped), ['check']],
+    ['before merge, an approval of the Review lines before the Decision card after its summaries changed from pending to passed', withCard, beforeCard, merge, snapshot(withCard), []],
+    ['before merge, a changed finding above the Decision card', cardChangedFinding, beforeCard, merge, snapshot(cardChangedFinding), ['check']],
+    ['a sign-off fallback deferring a finding under a matching approval', signOffDeferred, signOffApproved, { greptile: false }, undefined, ['check']],
+  ]);
+  assert.deepEqual(rows.map(([label, body, replies, options, published]) => ({ label, held: held(body, replies, options, published) })),
+    rows.map(([label, , , , , expected]) => ({ label, held: expected })));
 });
 
 // new behaviour: a status reply the reader cannot trust throws with a one-line reason, so an unreadable approval is
