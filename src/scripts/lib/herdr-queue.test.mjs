@@ -6483,6 +6483,19 @@ test("a Needs you entry carries a 3 wide rule and a dotted kind chip in its kind
   }
 });
 
+// new behaviour: an entry in a column narrowed to its minimum keeps its card number whole by wrapping it under the kind chip.
+test('a Needs you entry lets its card number wrap below its kind chip, so a narrow column never clips it', async () => {
+  const boards = [boardOf('a', [boardCard(5, 'Ship it', 'Awaiting push', 2, { waitsOn: 'merge' })])];
+  const host = await boardScene('/repos/a', { ...panelCache([queueItem('merge', 5)]), boards });
+  const entry = nodeWithId(host.render(), `${BOARD_ID}needs-${keyOf(5)}`);
+  assert.ok(entry, 'the entry for card 5 is drawn');
+  const chipPath = pathTo(entry, 'Merge awaiting your yes');
+  const refPath = pathTo(entry, '#5');
+  const row = chipPath.filter((node, at) => refPath[at] === node).at(-1);
+  assert.notEqual(row, entry, 'the kind chip and the card number sit in a row inside the entry');
+  assert.equal(called(row, 'flex_wrap').length, 1, 'the row holding the kind chip and the card number wraps');
+});
+
 test("the Board's Needs you claims no count and nothing waiting while some cards were not read", async () => {
   const incomplete = 'Not every card was read, so more may be waiting on you';
   const unreadCard = boardCard(3, 'Unread one', 'In progress', 1, { unread: 'its details were not read' });
