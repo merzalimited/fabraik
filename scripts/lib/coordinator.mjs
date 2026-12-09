@@ -3745,20 +3745,6 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         || (holder && stopped?.detail !== `${holder.stopped}, terminal ${holder.address}`)) {
         throw new Error('the job terminal records changed since the card was read');
       }
-      // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
-      if (!stopped && records.length === 0) {
-        const scopes = [{ root, git, whose: '' }];
-        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, whose: ` in the home ${coordinatorRoot}` });
-        for (const scope of scopes) {
-          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, hc, herdrApp, platform });
-          if (pending) {
-            print(pending.code === 7
-              ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
-              : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`);
-            return 1;
-          }
-        }
-      }
       const requireJobRuntime = (jobRuntime) => {
         if (runtimeOverride !== undefined && runtimeOverride !== jobRuntime) {
           throw new Error(`the recorded job runtime is ${jobRuntime}; using ${runtimeOverride} would switch an existing job's runtime`);
@@ -3787,6 +3773,20 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         if (verified.nameWithOwner.toLowerCase() !== enrolled) {
           print(`Card ${card} not started: the origin of ${root} is ${slug} on GitHub as ${verified.nameWithOwner}, not the enrolled ${repository}.`);
           return 1;
+        }
+      }
+      // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
+      if (!stopped && records.length === 0) {
+        const scopes = [{ root, git, whose: '' }];
+        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, whose: ` in the home ${coordinatorRoot}` });
+        for (const scope of scopes) {
+          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, hc, herdrApp, platform });
+          if (pending) {
+            print(pending.code === 7
+              ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
+              : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`);
+            return 1;
+          }
         }
       }
       if (stopped) {
