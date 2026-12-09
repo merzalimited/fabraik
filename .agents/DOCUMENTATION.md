@@ -51,20 +51,25 @@ refusal and recovery messages. A source ownership view can distinguish authored 
 [AGENTS.md's source index](../AGENTS.md#sources-of-truth) and
 [the profile's grounding authorities](REPOSITORY.md#grounding) identify the owners.
 
+## Design examples
+
+Use [Show what the reader will see](../docs/DOCUMENTATION-STANDARD.md#show-what-the-reader-will-see) for Fabraik's
+colour references, Queue panel specifications and landing page.
+
 ## Evidence and maintenance
 
 [The testing strategy](../docs/TESTING-STRATEGY.md#construction-modes) owns evidence for text-only changes, including
 fresh semantic review and mechanical document lint. Document lint's scan does not cover this page's body and its link
 check does not validate anchor meaning or external health.
 
-Maintain affected documentation with the behavior-changing job. Recheck answers, diagrams, transcripts, exact contracts
+Maintain affected documentation with the behavior-changing job. Recheck answers, diagrams, transcripts, screenshots, exact contracts
 and connected links against the changed source. The documentation routines have their own scoped manuals;
 this standard grants them no additional permissions.
 
 ## Quality bar
 
 A review judges every page this addition governs, and every shared guide page, against the items that follow. It
-judges the hosted site against the items marked (site), and the landing items D1 to D4 on
+judges the hosted site against the items marked (site), and the landing items D1 to D5 on
 [`README.md`](../README.md), the site's root page. A page passes when it passes every item that applies to it, apart
 from the advisory W3. A review records pass or fail per item ID, and a note for W3 where a sentence runs longer.
 
@@ -72,14 +77,15 @@ Rule documents and past release notes are judged only on their links, their corr
 (site). The writing items, W1 to K4, do not apply to them. Rule documents are the files an agent follows: `AGENTS.md`,
 `CLAUDE.md`, each skill and its references, each seat charter and the instruction documents `scripts/lib/docs-route.mjs`
 names. Past release notes are the pages under `docs/releases/`.
+The design system pages also follow the product visual items that apply to them.
 [One page, one place](../docs/DOCUMENTATION-STANDARD.md#one-page-one-place) in the shared standard says which pages may
 summarise a fact beside its link, and
 [Start with the reader's question](../docs/DOCUMENTATION-STANDARD.md#start-with-the-readers-question) says how a page
 orders its journey.
 
-Each item names the exemplar it is taken from: Stripe, Tailwind CSS, Supabase, Next.js or the
+Each item names the exemplar it is taken from: Fabraik, Stripe, Tailwind CSS, Supabase, Next.js or the
 [Docusaurus showcase](https://docusaurus.io/showcase). Docusaurus showcase items come from the generator's defaults,
-which a showcase site keeps unless it changes them, or from Jest, a showcase favourite. Each source is the exemplar
+which a showcase site keeps unless it changes them, or from Jest, a showcase favourite. D5 comes from the showcase listing itself. Each source is the exemplar
 page as read when its item was added; reread it before extending the item.
 
 Tutorial, how-to, reference and explanation are the shared standard's Learning, Task, Reference and Explanation
@@ -186,6 +192,8 @@ for a planned card; it adds nothing to what the documentation routines may repai
   list organised by component or page. Source: Stripe, [documentation home](https://docs.stripe.com/).
 - **D4.** The page states the knowledge it assumes and links where a reader without it starts. Source: Next.js,
   [documentation home](https://nextjs.org/docs).
+- **D5.** Once a product built with Fabraik ships publicly, show one such product on the landing page. Name what it does
+  and link to its public release. Source: Docusaurus showcase, [sites built with Docusaurus](https://docusaurus.io/showcase).
 
 ### Design: navigation
 
@@ -239,6 +247,16 @@ for a planned card; it adds nothing to what the documentation routines may repai
   showcase, [diagrams](https://docusaurus.io/docs/markdown-features/diagrams).
 - **G2.** A diagram node that names another documentation page links to it. Source: Stripe,
   [Markdoc article](https://stripe.dev/blog/markdoc).
+
+### Design: product visuals
+
+- **V1.** (site) Show a swatch beside each documented hex colour value. Keep the exact hex value readable and copyable
+  on the site and on GitHub. Source: Fabraik,
+  [design system swatch captures](https://github.com/merzalimited/fabraik/pull/210).
+- **V2.** In the [Herdr add-on design system](../docs/DESIGN-SYSTEM-HERDR.md) and
+  [view specifications](../docs/DESIGN-SYSTEM-VIEWS.md), put a screenshot of the shipped Queue panel beside each
+  specification it helps the reader identify. Show the state described. Source: Fabraik,
+  [Board overlay captures](https://github.com/merzalimited/fabraik/pull/233).
 
 ### Design: dark mode
 

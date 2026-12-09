@@ -82,6 +82,21 @@ the important callers and ownership. Examples help but do not replace the contra
 differs from one for an empty result, and a queued action differs from a confirmed one. Private functions need no
 individual documentation unless their boundary matters to the reader.
 
+## Show what the reader will see
+
+Where the project has a visual user interface, apply this practice to current human-facing documentation. Rule
+documents and past release notes follow their own review requirements.
+
+Show a state or result beside the text that explains it when recognising it helps the reader act. Choose the smallest
+example that answers the reader's question, such as a screenshot or cropped control for an interface state, a swatch
+beside a colour value, or captured output for a command.
+
+Keep exact values in text. Give informative images alternative text that names the detail the reader should notice.
+Capture the behaviour the page describes using public or synthetic data. Label mockups and hypothetical results as
+illustrative. Check captures for secrets and private data before publishing.
+
+Recheck affected captures in the same change. Replace a stale capture or describe the state in text after removing it.
+
 ## Draw relationships that prose alone obscures
 
 Choose a view to answer a question. [C4](https://c4model.com/diagrams) offers context, container and component levels,
@@ -131,7 +146,7 @@ independently read sources, and ask whether a reviewer would notice a plausible 
 Confirm cited paths and anchors, because a document lint does not show that a link's target means what the text says.
 
 Maintain affected documentation with the change that alters the behavior it explains. Recheck answers, diagrams, their
-text equivalents, exact contracts and connected links against the changed source. Respect the owning instruction's edit
+text equivalents, screenshots, exact contracts and connected links against the changed source. Respect the owning instruction's edit
 and publication route. When the documentation sweep and its day-after triage write or repair a page, they follow this
 standard. Each stays within the scope and permissions its own manual sets. Write current manuals, and leave history to
 version control.
