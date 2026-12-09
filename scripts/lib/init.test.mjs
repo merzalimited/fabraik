@@ -24,7 +24,7 @@ import { dirname, join, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MANIFEST_PATH, REGION_END, REGION_START, computeEntries, entryState, gitEnvironment, honoursFileModes, readManifest, regionText, renderSettings, verifyManifest } from './factory-sync.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
-import { applyInstall, preflight, proveSource, readConfiguredBoard, renderInstall, runInit } from './init.mjs';
+import { applyInstall, preflight, proveSource, readConfiguredBoard, renderInstall, runInit, withoutRepositoryVariables } from './init.mjs';
 import { askAnswers, parseAnswers, validateAnswers } from './init-answers.mjs';
 import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile } from './init-documents.mjs';
 import { buildTrackedSet, checkPathRefs, extractPathRefs, pathExists } from './doc-lint.mjs';
@@ -4442,4 +4442,9 @@ test('init refuses, before any board call and write, a folder held at the settin
   assert.equal(lines.at(-1), `${SETTINGS}: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.`);
   assert.deepEqual(calls, [], 'no board call');
   assert.deepEqual(treeDigest(fx.target), before, 'nothing is written');
+});
+
+test('withoutRepositoryVariables drops a repository variable in any case and keeps the rest', () => {
+  const kept = withoutRepositoryVariables({ Git_Dir: '/elsewhere', git_index_file: '/elsewhere/index', PATH: process.env.PATH });
+  assert.deepEqual(kept, { PATH: process.env.PATH });
 });

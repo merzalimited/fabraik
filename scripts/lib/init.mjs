@@ -604,6 +604,12 @@ function judgeUntracked(target, env, linked, refusals) {
   }
 }
 
+// Whether HEAD's tree holds an entry at the lock path.
+function commitsLock(target, env) {
+  const run = spawnSync('git', ['--literal-pathspecs', '-C', target, 'ls-tree', '--name-only', 'HEAD', '--', LOCK_PATH], { encoding: 'utf8', env });
+  return run.status === 0 && run.stdout !== '';
+}
+
 export function preflight({ source, manifest, target, answers: asked, env = process.env, read = diskReader(source) }) {
   const refusals = [];
   // Read once: every judgement of the held file, the summary and the later binding use these bytes. blockedPaths refuses
@@ -619,7 +625,8 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   const answers = settledAnswers(asked, settingsText);
   const blocked = blockedPaths(target, manifest, answers, refusals);
   // Any entry at the lock path marks a Home. A linked or file .agents blocks the manifest path above, so nothing is read through it.
-  if (!blocked.has(MANIFEST_PATH) && lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
+  // A lock HEAD commits but the checkout deleted marks one too; any other answer of Git leaves the decision to the working-copy check, a known limit.
+  if (!blocked.has(MANIFEST_PATH) && (lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined || commitsLock(target, env))) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);
   const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings ? settingsText : undefined, seatDefaults, blocked, refusals);
@@ -880,12 +887,13 @@ export function isWorkTreeRoot(target, env) {
   return run.status === 0 && sameDirectory(run.stdout.replace(/\n$/, ''), target);
 }
 
-// `env` without the repository-scoped variables git lists, or undefined where git cannot be asked for them.
+// `env` without the repository-scoped variables git lists, whatever the case of their names (Windows reads them in any
+// case), or undefined where git cannot be asked for them.
 export function withoutRepositoryVariables(env) {
   const list = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env });
   if (list.status !== 0) return undefined;
   const scoped = list.stdout.split('\n').filter(Boolean);
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !scoped.includes(name)));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !scoped.includes(name.toUpperCase())));
 }
 
 const gitFailure = (run) => run.error?.code ?? (run.stderr.trim().split('\n')[0] || `exit ${run.status}`);

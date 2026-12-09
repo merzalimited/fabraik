@@ -57,15 +57,22 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     log(`init --home: refused (${cause}); nothing was written to the Home.`);
     return 1;
   };
+  // Every Git read sees the objects a clone receives, with no replacement view and no fetch, and takes paths literally.
+  // The probe runs first, so every later Git call is made by a Git that runs and can refuse a fetch.
+  try {
+    requireNoFetch(localReadEnv(handed));
+  } catch (error) {
+    return refuse(message(error));
+  }
   const scoped = withoutRepositoryVariables(handed);
   if (scoped === undefined) return refuse('the Git environment could not be read');
-  // Every Git read sees the objects a clone receives, with no replacement view and no fetch, and takes paths literally.
   const env = localReadEnv(scoped);
   const root = resolve(target);
+  const failure = (run) => new Error(/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n')[0] || `git exited with status ${run.status}`));
   /** @param {string[]} args */
   const git = (args) => {
     const run = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', env });
-    if (run.status !== 0) throw new Error(/** @type {NodeJS.ErrnoException | undefined} */ (run.error)?.code ?? (run.stderr.trim().split('\n')[0] || `git exited with status ${run.status}`));
+    if (run.status !== 0) throw failure(run);
     return run.stdout;
   };
   try {
@@ -87,8 +94,6 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     settingsText = readSettingsFile(root);
     readSettingsHeader(settingsText, SETTINGS_PATH);
     gitDir = git(['rev-parse', '--absolute-git-dir']).trim();
-    // committedLockState makes the fetch check itself, so it is made here only where there is no working lock.
-    if (lock === undefined) requireNoFetch(env);
     // The committed lock is judged first, so a folder committed at the lock path is refused as irregular rather than
     // failing the missing-file probe on a path under the working lock.
     const committed = lock === undefined ? undefined : committedLockState(root, env, lock);
@@ -96,6 +101,10 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
     if (head === '' && !unbornHead((args) => spawnSync('git', ['-C', root, ...args], { env }))) throw new Error('HEAD does not resolve to a commit');
+    // A detached HEAD passes (exit 1); a HEAD naming a ref outside refs/heads/ is no branch to commit the lock to.
+    const symbolic = spawnSync('git', ['-C', root, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8', env });
+    if (symbolic.status === 0 && !symbolic.stdout.trim().startsWith('refs/heads/')) throw new Error(`HEAD names ${symbolic.stdout.trim()}, not a branch; check out a branch`);
+    if (symbolic.status !== 0 && symbolic.status !== 1) throw failure(symbolic);
     const paths = [...POLICY_FILES.map(([path]) => path), LOCK_PATH];
     const tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
     const missing = tracked.find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
@@ -189,6 +198,19 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     } catch (error) {
       log(`init --home: incomplete: the Home files are written but not committed (${message(error)}); run fabraik init --home ${tag} again`);
       status = 4;
+    }
+    // A Git filter can change the lock on its way into the commit; the commit must hold the lock this run verified.
+    if (status === 0 && untracked.includes(LOCK_PATH)) {
+      let state;
+      try {
+        state = committedLockState(root, env, /** @type {Record<string, unknown>} */ (readLock(root)));
+      } catch {
+        state = undefined;
+      }
+      if (state !== 'same') {
+        log(`init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit ${LOCK_PATH} as it stands`);
+        status = 4;
+      }
     }
   }
   const stagingLine = removeStaging();

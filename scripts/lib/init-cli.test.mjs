@@ -1391,3 +1391,83 @@ test('fabraik init refuses a target holding a Home lock before any board call an
     symlinkSync(join(base, 'outside-agents'), join(target, '.agents'), process.platform === 'win32' ? 'junction' : 'dir');
   });
 });
+
+// An empty folder as PATH leaves no Git to run; the command itself starts by process.execPath. POSIX only: Windows reads
+// its search path from Path and from the system folders.
+function emptyGitPath(st, fx) {
+  if (process.platform === 'win32') {
+    st.diagnostic('Not run: Windows finds programs beyond PATH');
+    return undefined;
+  }
+  const PATH = join(fx.base, 'no-git');
+  mkdirSync(PATH);
+  return PATH;
+}
+
+test('fabraik init --home TAG and check report a Git that cannot be run', async (t) => {
+  const release = homeRelease();
+  await t.test('init refuses with the cause and writes nothing', (st) => {
+    const fx = homeScratch(st, release);
+    const PATH = emptyGitPath(st, fx);
+    if (PATH === undefined) return;
+    const before = homeImage(fx);
+    const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+    assert.equal(result.status, 1, report(result));
+    assert.match(result.stdout, /^init --home: refused \(Git could not be run \(ENOENT\)\); nothing was written to the Home\.$/m, report(result));
+    assert.deepEqual(homeImage(fx), before);
+  });
+
+  await t.test('check logs it as unavailable and exits 4', (st) => {
+    const fx = homeScratch(st, release);
+    const PATH = emptyGitPath(st, fx);
+    if (PATH === undefined) return;
+    const result = fx.runWith({ PATH }, 'check', '--target', fx.target);
+    assert.equal(result.status, 4, report(result));
+    assert.ok(result.stdout.split('\n').includes('check unavailable: Git could not be run (ENOENT); install Git, then check again'), report(result));
+  });
+});
+
+test('fabraik init --home TAG reports a Git filter that changed the committed lock as incomplete', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, '.gitattributes'), `${LOCK} filter=wipe\n`);
+  fx.git('config', 'filter.wipe.clean', 'cat >/dev/null; printf "{}"');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes(`init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit ${LOCK} as it stands`), report(result));
+});
+
+test('fabraik init --home TAG refuses a HEAD that names a tag, not a branch, and writes nothing', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'README.md'), 'a Home\n');
+  fx.commit();
+  fx.git('tag', 'v1');
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/v1\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/v1\n');
+  const tag = fx.git('rev-parse', 'refs/tags/v1');
+  const before = homeImage(fx);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, /^init --home: refused \(HEAD names refs\/tags\/v1, not a branch; check out a branch\); nothing was written to the Home\.$/m, report(result));
+  assert.equal(fx.git('rev-parse', 'refs/tags/v1'), tag, 'the tag moved');
+  assert.deepEqual(homeImage(fx), before);
+});
+
+test('fabraik init refuses a repository whose HEAD commits the Home lock though the checkout deleted it', (t) => {
+  const { target, run, answersFile, git, commit } = scratch(t);
+  mkdirSync(join(target, '.agents'), { recursive: true });
+  writeFileSync(join(target, LOCK), lockBytes(homeRelease()));
+  commit();
+  rmSync(join(target, LOCK));
+  assert.equal(git('ls-tree', '--name-only', 'HEAD', '--', LOCK), `${LOCK}\n`);
+  const before = treeDigest(target);
+
+  const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS));
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m, report(refused));
+  assert.deepEqual(treeDigest(target), before);
+  assert.deepEqual(refused.transcript, []);
+});

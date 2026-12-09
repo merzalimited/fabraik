@@ -95,6 +95,12 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
   if (from !== undefined && !validReleaseTag(from)) { log('usage: --from must name a numbered release tag'); return 2; }
   let root;
   let gitEnv;
+  // A Git that cannot be spawned or is ended by a signal is its own cause, whichever Git call meets it first.
+  const probe = spawnSync('git', ['--version']);
+  if (probe.error !== undefined || probe.status === null) {
+    log(`check unavailable: Git could not be run (${/** @type {NodeJS.ErrnoException | undefined} */ (probe.error)?.code ?? probe.signal}); install Git, then check again`);
+    return 4;
+  }
   try {
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, the typed root goes to Git -C and sameDirectory and anchors later file reads
     root = realpathSync(resolve(target));
