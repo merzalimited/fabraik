@@ -6919,7 +6919,7 @@ test("a weekly retro in the Board's Needs you has no scope lines and no footer, 
 });
 
 // new behaviour: the Board's chips are the compact chip, 19 high with 6 sides, 4 radius and 10.5 text (the plan's Compact chip
-// section; docs/DESIGN-SYSTEM-VIEWS.md), and a kind chip keeps its dot.
+// section and the Board's design system page), and a kind chip keeps its dot.
 test("a Board Needs you entry's kind chip is the compact chip, 19 high with 6 sides, 4 radius and 10.5 text", async () => {
   const host = await needsScene([queueItem('suggested', 8, { scope: 'Scope one' })]);
   const entry = nodeWithId(boardColumnOf(host.render(), 'needs'), `${BOARD_ID}needs-entry-${keyOf(8)}`);
@@ -7469,7 +7469,7 @@ test('while a card is dragged over a column that would take it the column is out
 
 // The mockup's colours for each theme, written by hand from the theme variables of the Queue panel's master prototype
 // under Herdr's role names, never read off the panel: `ansi2` is the theme's `done`, and `dim` is its passing shade from
-// the text shade table in docs/DESIGN-SYSTEM-HERDR.md.
+// the Herdr design system page's text shade table.
 const MOCKUP = {
   graphite: {
     surface: '#1b1d21', canvas: '#14161a', raised: '#22252b', popover: '#262a31', chrome: '#16181c', selected: '#2c313a',
