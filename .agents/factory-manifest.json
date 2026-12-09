@@ -283,11 +283,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "f1ba159a37dba6eb1144177663557939c83d8554d61e7a6da6bd394902688dfe"
+      "sha256": "35d950c3428b2a65b84833d3063d4cbff62c914efd030f01d6a5b7441b497bb7"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "fc59c40263311a7e32935a95f3595f352fe0d7350a6c5d523b8c920a62691828"
+      "sha256": "ea9fac5b78a1a85c5b37d3cff95cbf796a169612924720ecfefba20dc5b31922"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -319,11 +319,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "a3f215c88c276c8907987a631778551a042f4ed5f1a1e1d5ed0defc2aa219f87"
+      "sha256": "cd5cd31e38ada862bea31e840135603c6e966c1e6f29480105b74db81a6d4c00"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "c55cbf082ef10b3a999145239cca2ba05c32c041f86ec1e5016a16d63f80ef03"
+      "sha256": "609334d955f8a93e609a0d71e3fdbcb791929858bb7a3561834417bb6801db88"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -947,11 +947,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "f1ba159a37dba6eb1144177663557939c83d8554d61e7a6da6bd394902688dfe"
+      "sha256": "35d950c3428b2a65b84833d3063d4cbff62c914efd030f01d6a5b7441b497bb7"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "fc59c40263311a7e32935a95f3595f352fe0d7350a6c5d523b8c920a62691828"
+      "sha256": "ea9fac5b78a1a85c5b37d3cff95cbf796a169612924720ecfefba20dc5b31922"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -983,11 +983,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "a3f215c88c276c8907987a631778551a042f4ed5f1a1e1d5ed0defc2aa219f87"
+      "sha256": "cd5cd31e38ada862bea31e840135603c6e966c1e6f29480105b74db81a6d4c00"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "c55cbf082ef10b3a999145239cca2ba05c32c041f86ec1e5016a16d63f80ef03"
+      "sha256": "609334d955f8a93e609a0d71e3fdbcb791929858bb7a3561834417bb6801db88"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",

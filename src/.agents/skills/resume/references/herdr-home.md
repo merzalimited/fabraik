@@ -32,6 +32,7 @@ stays in the home's space.
 | Stale-claim reads and assignee removal | home root | `gh issue view <N> --repo <repository>` and `gh issue edit <N> --repo <repository>`, with the board read of [claim-reads.md](claim-reads.md) taking the entry's board owner and repository | the entry's repository |
 | Root update | home root | `node scripts/coordinator.mjs follow-main --project <name> <local> <origin>` | the entry's clone |
 | Project sweep | home root | `node scripts/coordinator.mjs sweep --project <name>` | the enrolled clone after its six preflight reads and origin check |
+| Deferral approval | the enrolled clone, once its origin matches the entry's repository | `node scripts/owner-queue.mjs approve-deferral --card=<N> --head=<head> --review=<fingerprint>`, before the marker release, which runs only after its exit 0 | the entry's repository |
 | Marker release | home root | `gh issue edit <N> --repo <repository> --remove-label show-me-first`, read back with `gh issue view <N> --repo <repository> --json labels,state`, then `answer-menu` | the project the owner named |
 
 `board.mjs --project` serves the listing modes, `--closeout`, `--intake` and `--waits`;
