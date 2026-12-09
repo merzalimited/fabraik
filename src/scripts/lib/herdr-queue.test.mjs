@@ -7159,6 +7159,51 @@ test('a Floor tile lights merge in done and a question in ansi5 on a faint fill,
   assert.equal(lastCall(rule, 'bg'), mockup.done, 'the merged tile rule is done');
 });
 
+// new behaviour: the mockup's side sheet sits its body on `canvas` under a `surface` head, draws "merged at" and the "Read at"
+// stamp in `dim`, and sits a merge sheet's footer on `popover`. Run on the graphite scene, whose colours are the mockup's.
+test("a side sheet's body sits on canvas under a surface head, its times dim and its footer on popover", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const mockup = MOCKUP.graphite;
+  // The fill a part is drawn on: the innermost bg on the path from the sheet's panel down to it, within one tree.
+  const fillOf = (tree, part) => {
+    assert.ok(part, 'the sheet part is drawn');
+    return [...walk(nodeWithId(tree, SHEET_PANEL_ID))].map(([node]) => node)
+      .filter((node) => node === part || [...walk(node)].some(([kid]) => kid === part)).flatMap((node) => called(node, 'bg')).at(-1)?.[0];
+  };
+  const headIn = (tree) => nodeWithId(tree, SHEET_PANEL_ID).kids.find((kid) => typeof kid !== 'string' && called(kid, 'border_b').length > 0);
+
+  const card = await floorScene(sheetCache(SHEET_CARDS));
+  Object.assign(card, GRAPHITE_SCENE);
+  await card.panel.load();
+  await card.click(cardTileOf(card.render(), 2));
+  const cardTree = card.render();
+  const cardHead = headIn(cardTree);
+  assert.equal(fillOf(cardTree, cardHead), mockup.surface, 'a card sheet head sits on surface');
+  assert.equal(fillOf(cardTree, nodeWithId(cardTree, SHEET_BODY_ID)), mockup.canvas, 'a card sheet body sits on canvas');
+  const readAt = strings(cardHead).find((line) => /^Read\b/.test(line));
+  const readClock = strings(cardHead).find((line) => /^\d{1,2}:\d{2}$/.test(line));
+  assert.ok(readAt && readClock, `the card sheet head draws a Read at stamp: ${strings(cardHead).join(' | ')}`);
+  assert.equal(colourOf(cardHead, readAt), mockup.dim, 'the Read at words are dim');
+  assert.equal(colourOf(cardHead, readClock), mockup.dim, 'the Read at time is dim');
+
+  const [merge] = MERGES;
+  const merged = await floorScene(mergeCache(), () => reportRead(merge));
+  Object.assign(merged, GRAPHITE_SCENE);
+  await merged.panel.load();
+  await merged.click(floorTileOf(merged.render(), merge));
+  const mergedTree = merged.render();
+  const mergedHead = headIn(mergedTree);
+  assert.equal(fillOf(mergedTree, mergedHead), mockup.surface, 'a merge sheet head sits on surface');
+  assert.equal(fillOf(mergedTree, nodeWithId(mergedTree, SHEET_BODY_ID)), mockup.canvas, 'a merge sheet body sits on canvas');
+  assert.equal(colourOf(mergedHead, 'merged at 09:05'), mockup.dim, 'merged at is dim');
+  const footer = nodeWithId(mergedTree, SHEET_SEEN_ID);
+  assert.ok(footer, 'a merge sheet draws its seen control in its footer');
+  const footerRow = [...walk(nodeWithId(mergedTree, SHEET_PANEL_ID))].map(([node]) => node)
+    .find((node) => called(node, 'border_t').length > 0 && [...walk(node)].some(([kid]) => kid === footer));
+  assert.ok(footerRow, 'a merge sheet draws its footer row');
+  assert.equal(lastCall(footerRow, 'bg'), mockup.popover, 'a merge sheet footer sits on popover');
+});
+
 // Every colour a tree draws, its focus and hover styles included.
 const coloursDrawn = (tree) => [...walk(tree)].map(([node]) => node).flatMap((node) => [node,
   ...['focus', 'hover'].flatMap((name) => called(node, name).filter(([declare]) => typeof declare === 'function').map(([declare]) => {
