@@ -14,6 +14,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shortAlias } from './board-toolkit-copy.mjs';
 import { blockReason, cleanupPermission, CODEX_HERDR_UNAVAILABLE } from './unsafe-git.mjs';
 
 const REASON_ADMIN = 'gh pr merge --admin merges past the required checks: drop --admin so the checks gate the merge';
@@ -1137,7 +1138,8 @@ const OWN_CLAIM = claimBy('owner', '2026-11-04T12:05:00Z');
  *   pinnedNumber?: number, gitTop?: string, objectFormat?: string, localHead?: string,
  *   pinnedReads?: string[], issue?: Record<string, unknown>, comments?: object[], viewer?: string, repositoryId?: string,
  *   graphqlError?: string, settingOid?: string, answeredAncestor?: boolean, squash?: Partial<SquashFixture>, cwd?: string,
- *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>
+ *   pullBody?: string | Error, platform?: NodeJS.Platform, pushTarget?: string | null, statuses?: Record<string, string>,
+ *   bound?: { repositoryId: string, worktree: () => string }
  * }} PreApprovedFixture
  */
 
@@ -1175,6 +1177,7 @@ function preApprovedRun({
   platform = 'linux',
   pushTarget = 'origin/job/7',
   statuses,
+  bound,
 } = {}) {
   const calls = [];
   // Given `squash`, its commit defaults to SQUASH_COMMIT, and it sets parents, tree and ORIG_HEAD: ORIG_HEAD is HEAD_COMMIT (null for
@@ -1225,7 +1228,7 @@ function preApprovedRun({
       return `${localHead}\n`;
     }
     calls.push(call);
-    if (pinnedReads && call === 'git rev-parse --show-toplevel') return `${gitTop ?? squashed?.top ?? cwd}\n`;
+    if ((pinnedReads || bound) && call === 'git rev-parse --show-toplevel') return `${gitTop ?? squashed?.top ?? cwd}\n`;
     if (pinnedReads && call === 'git rev-parse --show-object-format') return `${objectFormat}\n`;
     // Git hashes the raw bytes of each top hook file under --no-filters, in the order given: fetched main's oid unless
     // `edited` names it.
@@ -1348,7 +1351,7 @@ function preApprovedRun({
     }
     throw new Error(`unexpected read: ${call}`);
   };
-  return { calls, cwd, preApproved: { start, tracker, boundCard, env, exec, git, executable, listHooks, platform } };
+  return { calls, cwd, preApproved: { start, tracker, boundCard, env, exec, git, executable, listHooks, platform, ...(bound === undefined ? {} : { bound }) } };
 }
 
 const judged = (command, fixture, options = {}) => {
@@ -1378,6 +1381,73 @@ test("ANTI-REGRESSION: a resumed job session, bound to its card under an earlier
       assert.deepEqual(calls.filter(isGh), [], `${command}, bound to ${JSON.stringify(boundCard)}`);
     }
   }
+});
+
+// ── a Home job bound to its enrolled project ────────────────────────────────
+// The expected outcomes come from card #88's criteria: a coordinated Home job carries its enrolled repository's id and
+// its registered job checkout, so a mismatched origin or a substituted checkout is refused, and the job's own
+// publication is unchanged. The git stand-in answers the top level with the session folder each case runs in.
+const BOUND_ORIGIN = `${PRE_APPROVED}publishes only in its bound origin repository`;
+const BOUND_CHECKOUT = `${PRE_APPROVED}publishes only from its registered job checkout`;
+const BOUND_UNVERIFIED = `${PRE_APPROVED}could not verify its registered job checkout`;
+const ONLY_WINDOWS = { skip: process.platform !== 'win32' && 'only Windows gives a folder an 8.3 short name' };
+
+// new behaviour: the binding is the repository's id, so a same-named origin under another id is another project.
+test("a coordinated job bound to its project's repository publishes only where its origin carries that repository id", () => {
+  const actual = {};
+  const expected = {};
+  for (const command of [PUSH, READY]) {
+    for (const [repositoryId, outcome] of [['R_other', BOUND_ORIGIN], [ORIGIN_ID, '']]) {
+      actual[`${command}, bound to ${repositoryId}`] = judged(command, { bound: { repositoryId, worktree: () => CLEAR_SESSION } }).reason;
+      expected[`${command}, bound to ${repositoryId}`] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: a foreign clone or the integration checkout of the same origin is not the job's registered checkout.
+test('a coordinated job bound to its project publishes only from its registered job checkout', (t) => {
+  const cleanup = (remove) => t.after(remove);
+  const registered = sessionDirectory({ 'body.md': CLEAR }, cleanup);
+  const foreign = sessionDirectory({ 'body.md': CLEAR }, cleanup);
+  const integration = sessionDirectory({ 'body.md': CLEAR }, cleanup);
+  const linked = join(integration, '.claude', 'worktrees', 'job-7');
+  mkdirSync(linked, { recursive: true });
+  const unreadable = () => {
+    throw new Error('job worktree inventory is ambiguous');
+  };
+  const rows = /** @type {[string, string, () => string, string][]} */ ([
+    ['the registered checkout', registered, () => registered, ''],
+    ['a foreign clone', foreign, () => registered, BOUND_CHECKOUT],
+    ['the integration checkout', integration, () => linked, BOUND_CHECKOUT],
+    ['an unreadable registration', registered, unreadable, BOUND_UNVERIFIED],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const command of [PUSH, READY]) {
+    for (const [label, cwd, worktree, outcome] of rows) {
+      actual[`${command}, ${label}`] = judged(command, { cwd, bound: { repositoryId: ORIGIN_ID, worktree } }).reason;
+      expected[`${command}, ${label}`] = outcome;
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: Git prints a checkout's long form, so a registration that names it by its 8.3 alias is the same checkout.
+test("short name: a bound job's publication sees its registered checkout through its 8.3 alias and refuses a foreign checkout", ONLY_WINDOWS, (t) => {
+  const cleanup = (remove) => t.after(remove);
+  const registered = sessionDirectory({ 'body.md': CLEAR }, cleanup);
+  const foreign = sessionDirectory({ 'body.md': CLEAR }, cleanup);
+  const alias = shortAlias(t, registered);
+  if (alias === undefined) return;
+  const bound = { repositoryId: ORIGIN_ID, worktree: () => alias };
+  assert.deepEqual({
+    registered: judged(PUSH, { cwd: registered, bound }).reason,
+    foreign: judged(PUSH, { cwd: foreign, bound }).reason,
+  }, {
+    registered: '',
+    foreign: BOUND_CHECKOUT,
+  });
 });
 
 // ── what a run or Herdr job publishes ───────────────────────────────────────

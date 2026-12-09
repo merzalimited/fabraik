@@ -480,7 +480,7 @@ const GUARD_MODULES = [
 // An undefined value leaves a variable out of the hook's environment, whatever session runs the suite.
 const MARKS_OFF = {
   GH_REPO: undefined, GH_HOST: undefined, PRODUCT_MANAGER_RUN_SESSION: undefined, PRE_APPROVED_RUN_SESSION: undefined,
-  PRE_APPROVED_RUN_CARD: undefined, CLAUDE_CODE_ENTRYPOINT: undefined, FABRAIK_COORDINATED_JOB: undefined,
+  PRE_APPROVED_RUN_CARD: undefined, PRE_APPROVED_RUN_REPO: undefined, CLAUDE_CODE_ENTRYPOINT: undefined, FABRAIK_COORDINATED_JOB: undefined,
   FABRAIK_WORKFLOW_ROOT: undefined, HC_TERMINAL_ID: undefined, HC_SESSION: undefined, HC_SCOPE: undefined,
   HC_TERMINAL_SOCKET: undefined,
 };
@@ -590,7 +590,7 @@ if (args[0] === 'repo' && args[1] === 'view') {
 }
 `);
   chmodSync(join(bin, 'gh'), 0o755);
-  return { bin, calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []) };
+  return { bin, id: repository.id, calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []) };
 }
 
 test('ANTI-REGRESSION: the Claude guard refuses git push in a pre-approved run session off a job branch and passes it unmarked or under the retired product manager mark', { skip: without('claude') }, (t) => {
@@ -667,17 +667,24 @@ test('ANTI-REGRESSION: the Claude guard knows a desktop app card session by the 
   });
 });
 
-// A job/7 checkout whose fetched main enables the run, and the stand-in gh the hook reads the card through.
+// The job/7 linked worktree, at .claude/worktrees/job-7, of an integration checkout on main whose fetched main enables
+// the run, and the stand-in gh the hook reads the card through. The hook runs from the integration checkout, which
+// resolves its job's registered checkout through coordinator.mjs, linked here to this tree's copy.
 function markedDeliveryFixture(t, runtime) {
-  const { dir, git, hook } = guardFixture(t, runtime, 'job/7');
+  const { dir, git, hookRaw } = guardFixture(t, runtime, 'main');
+  const root = join(dir, 'repo');
   git('remote', 'add', 'origin', 'https://github.com/o/fixture.git');
-  mkdirSync(join(dir, 'repo/.agents'));
-  writeFileSync(join(dir, 'repo/.agents/factory-settings.json'), '{"version":1,"waitForOwner":"when-needed"}');
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.agents/factory-settings.json'), '{"version":1,"waitForOwner":"when-needed"}');
   git('add', '.agents/factory-settings.json');
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'enabled fetched settings');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const worktree = join(root, '.claude/worktrees/job-7');
+  git('worktree', 'add', '-q', '-b', 'job/7', worktree);
+  symlinkSync(join(ROOT, 'scripts/lib/coordinator.mjs'), join(root, 'scripts/lib/coordinator.mjs'));
   const gh = standInGh(dir);
-  return { gh, push: (marks) => hook('git push -u origin job/7', { PATH: `${gh.bin}${delimiter}${process.env.PATH}`, PRE_APPROVED_RUN_SESSION: RUN_START, ...marks }) };
+  const env = (marks) => ({ PATH: `${gh.bin}${delimiter}${process.env.PATH}`, PRE_APPROVED_RUN_SESSION: RUN_START, ...marks });
+  return { gh, push: (marks) => hookRaw(JSON.stringify(GUARDS[runtime].payload(worktree, 'git push -u origin job/7')), env(marks)) };
 }
 
 function assertAdmitsMarkedDeliveryPush(t, runtime) {
@@ -1425,6 +1432,24 @@ test('ANTI-REGRESSION: the real Claude hook admits a marked delivery push for it
 
 test('ANTI-REGRESSION: the real Codex hook admits a marked delivery push for its own card at when-needed',{ skip: without('codex') || withoutStandInGh }, (t) => {
   assertAdmitsMarkedDeliveryPush(t, 'codex');
+});
+
+// new behaviour: card #88's criteria: a Home job bound by PRE_APPROVED_RUN_REPO to its enrolled repository's id publishes
+// only where its origin carries that id, from its registered job checkout, and its own push is unchanged.
+// Recurring cost: one disposable Git fixture with a linked worktree and two hook starts with a stand-in gh, no network.
+test('the real Claude hook refuses a marked delivery push outside its bound repository and registered checkout', { skip: without('claude') || withoutStandInGh }, (t) => {
+  const { gh, push } = markedDeliveryFixture(t, 'claude');
+  const BOUND = 'a pre-approved run session publishes only in its bound origin repository';
+  // Each start's exit code, and whether its stderr names BOUND, or the stderr whole where it does not.
+  const outcome = (run) => ({ status: run.status, stderr: run.stderr.includes(BOUND) ? BOUND : run.stderr });
+
+  assert.deepEqual({
+    own: outcome(push({ PRE_APPROVED_RUN_CARD: '7', PRE_APPROVED_RUN_REPO: gh.id })),
+    other: outcome(push({ PRE_APPROVED_RUN_CARD: '7', PRE_APPROVED_RUN_REPO: 'R_other' })),
+  }, {
+    own: { status: 0, stderr: '' },
+    other: { status: 2, stderr: BOUND },
+  });
 });
 
 // The independent oracle is card #1285's agreed design: from a home, a --repo merge pinned to a home job worktree's HEAD

@@ -1753,7 +1753,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "ee4c4d7be9ac3e37a7f0e4db228ddd55e418053f4257669b99173fb6e827b3aa"
+      "sha256": "a62f30c2cca1ed15914a8d67103198d04e93370332de075ffd04edf5ee8145e8"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1921,7 +1921,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "a6488bbdc9a4e96402cd13cf36acaa5d0419459821e64e3bf6cea1204eb07d77"
+      "sha256": "760c29817b0fa5be8c39b5735e31ec93dff836e2f459b6947b38b33ef03a9bd4"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "3b97fbb521913c3e1a9887ff141a1d91422274f9f172c40b2c95c0f11d925794"
+      "sha256": "4c6d70356d764865c686e921145afdd5cdff162557b3bf5c8cc544e5a0cfd058"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
