@@ -1260,7 +1260,8 @@ test('new behaviour: missing token usage reads as unavailable with its cause, ne
 test('new behaviour: a corrupt outcome.json makes wall time unavailable and a corrupt review.md makes recall unavailable, each naming its file', () => {
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
-    writeFileSync(join(folders['t1/1'], 'attempt', 'supplemental', 'outcome.json'), '{not json');
+    // A valid seat whose outcome.json holds no times; a corrupt outcome.json would make the seat invalid instead.
+    writeFileSync(join(folders['t1/1'], 'attempt', 'supplemental', 'outcome.json'), JSON.stringify({ seat: 'supplemental', runtime: 'claude', valid: true }));
     const { tuning, holdout } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
     assert.match(String(tuning.wallTimeMs.supplemental), /^unavailable: .*outcome\.json/);
     assert.match(String(tuning.wallTimeMs.pair), UNAVAILABLE);
@@ -1323,40 +1324,97 @@ test('new behaviour: a bare-JSON review ending with the delivery line scores lik
 
 const encrypted = 'the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch';
 
-test('new behaviour: an invalid seat\'s metrics are named unavailable, never zero, and counted as an invalid attempt', () => {
+test('new behaviour: a case with an invalid seat is unresolved and left out of every aggregate and denominator, and named', () => {
   withScratch((scratch) => {
-    // The invalid primary still wrote a review.md that would score if it were read.
+    // The invalid primary still wrote a review.md that would score if it were read; t1's valid supplemental holds d1 and d2.
     const spec = scoreSpec();
     Object.assign(findRun(spec, 't1').primary, { valid: false, cause: encrypted });
     const { corpus } = buildScoreCorpus(scratch, spec);
     const { metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
-    const { tuning, holdout, overall, runs } = metrics;
-    const named = new RegExp(`^unavailable: case t1 pass 1 primary invalid: ${encrypted}`);
-    for (const leaf of [
-      tuning.pairRecall, tuning.uniqueCatches.primary, tuning.uniqueCatches.supplemental, tuning.newFindings,
-      tuning.falsePositives.perPairReview, tuning.wallTimeMs.primary, tuning.wallTimeMs.pair, tuning.tokens.primary, tuning.tokens.pair,
-      overall.falsePositives.perPairReview,
-    ]) {
-      assert.match(String(leaf), named);
-    }
-    // The other seat, the control runs and the other split keep their numbers.
-    assert.equal(tuning.tokens.supplemental, 10_560);
-    assert.equal(overall.falsePositives.perControl, 1);
+    const { tuning, holdout, clean, overall, runs } = metrics;
+    // Tuning over t2 and c1 alone: d3 is the only defect and is missed; t1's d1 and d2 are not in the denominator.
+    assert.equal(tuning.pairRecall.caught, 0);
+    assert.equal(tuning.pairRecall.total, 1);
+    assert.equal(tuning.pairRecall.value, 0);
+    assert.deepEqual(tuning.pairRecall.missed, ['d3']);
+    assert.equal(tuning.uniqueCatches.primary, 1); // new:race
+    assert.equal(tuning.uniqueCatches.supplemental, 1); // new:handle-leak; t1's d2 is not counted
+    assert.equal(tuning.newFindings, 2);
+    assert.equal(tuning.falsePositives.perPairReview, 3 / 2); // t2 2, c1 1 over two runs
+    assert.equal(tuning.falsePositives.perControl, 1);
+    assert.equal(tuning.wallTimeMs.primary, 90_000); // median of 100 and 80
+    assert.equal(tuning.wallTimeMs.supplemental, 50_000); // median of 40 and 60
+    assert.equal(tuning.wallTimeMs.pair, 90_000); // median of 100 and 80
+    assert.equal(tuning.tokens.primary, 5500);
+    assert.equal(tuning.tokens.supplemental, 6160);
+    assert.equal(tuning.tokens.pair, 11_660);
+    assert.deepEqual(tuning.cases, { scored: 2, total: 3 });
     assert.equal(holdout.pairRecall.value, 1);
+    assert.equal(holdout.tokens.pair, 3190);
+    assert.deepEqual(holdout.cases, { scored: 2, total: 2 });
+    // Clean, over t2, c1, h1 and c2: d4 caught of d3 and d4.
+    assert.equal(clean.pairRecall.caught, 1);
+    assert.equal(clean.pairRecall.total, 2);
+    assert.deepEqual(clean.pairRecall.missed, ['d3']);
+    assert.equal(clean.tokens.pair, 14_850);
+    assert.deepEqual(clean.cases, { scored: 4, total: 5 });
+    // All runs: false positives 2, 1, 0 and 1 over four runs; control runs 1 and 1.
+    assert.equal(overall.falsePositives.perPairReview, 1);
+    assert.equal(overall.falsePositives.perControl, 1);
+    // The unresolved case and its invalid attempt stay named and counted.
     assert.deepEqual(runs.invalidAttempts, { count: 1, causes: [{ caseId: 't1', pass: '1', seat: 'primary', cause: encrypted }] });
     assert.deepEqual(runs.unresolvedCases, ['t1']);
-    assert.match(bench.publicSummary({ corpus, configuration: 'post' }), /target: undecided: /);
+    const text = bench.publicSummary({ corpus, configuration: 'post' });
+    assert.match(text, /target: gaps/);
+    assert.ok(text.includes('cases scored: 2 of 3'), 'the summary must hold the tuning scored count');
+    assert.ok(text.includes('cases scored: 2 of 2'), 'the summary must hold the holdout scored count');
+    assert.ok(text.includes('unresolved cases: t1'));
   });
   withScratch((scratch) => {
-    // An outcome that records no `valid` is not a valid seat.
+    // An outcome that records no `valid` is not a valid seat; its case is unresolved the same way.
     const { corpus, folders } = buildScoreCorpus(scratch);
     const file = join(folders['t2/1'], 'attempt', 'supplemental', 'outcome.json');
     const { valid: _dropped, ...withoutValid } = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify(withoutValid));
     const { tuning, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
-    assert.match(String(tuning.pairRecall), /^unavailable: case t2 pass 1 supplemental invalid: /);
+    assert.equal(tuning.pairRecall.caught, 2);
+    assert.equal(tuning.pairRecall.total, 2);
+    assert.deepEqual(tuning.cases, { scored: 2, total: 3 });
     assert.equal(runs.invalidAttempts.count, 1);
     assert.deepEqual(runs.invalidAttempts.causes.map(({ caseId, seat }) => [caseId, seat]), [['t2', 'supplemental']]);
+    assert.deepEqual(runs.unresolvedCases, ['t2']);
+  });
+  withScratch((scratch) => {
+    // A corrupt review.md of a VALID seat still makes its metric unavailable, even beside an unresolved case.
+    const spec = scoreSpec();
+    Object.assign(findRun(spec, 't1').primary, { valid: false, cause: encrypted });
+    const { corpus, folders } = buildScoreCorpus(scratch, spec);
+    writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\n');
+    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.match(String(tuning.pairRecall), /^unavailable: case t2 pass 1 supplemental review\.md invalid/);
+  });
+});
+
+test('new behaviour: a split whose every case is unresolved has every aggregate unavailable naming that cause, and the target is undecided', () => {
+  withScratch((scratch) => {
+    const spec = scoreSpec();
+    for (const caseId of ['h1', 'c2']) Object.assign(findRun(spec, caseId).primary, { valid: false, cause: encrypted });
+    const { corpus } = buildScoreCorpus(scratch, spec);
+    const { holdout, tuning, overall, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    const named = /^unavailable: every case of the holdout split is unresolved/;
+    for (const leaf of [
+      holdout.pairRecall, holdout.uniqueCatches.primary, holdout.uniqueCatches.supplemental, holdout.newFindings,
+      holdout.falsePositives.perPairReview, holdout.falsePositives.perControl,
+      holdout.wallTimeMs.primary, holdout.wallTimeMs.supplemental, holdout.wallTimeMs.pair,
+      holdout.tokens.primary, holdout.tokens.supplemental, holdout.tokens.pair,
+    ]) {
+      assert.match(String(leaf), named);
+    }
+    assert.deepEqual(holdout.cases, { scored: 0, total: 2 });
+    assert.equal(tuning.pairRecall.value, 2 / 3);
+    assert.equal(overall.falsePositives.perPairReview, 4 / 3);
+    assert.deepEqual(runs.unresolvedCases, ['h1', 'c2']);
+    assert.match(bench.publicSummary({ corpus, configuration: 'post' }), /target: undecided: .*holdout pair recall unavailable: every case of the holdout split is unresolved/);
   });
 });
 

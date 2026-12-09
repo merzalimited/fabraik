@@ -761,7 +761,7 @@ function leaf({ blocked, runs, none, read, finish }) {
   return finish(values);
 }
 
-function splitMetrics({ scope, runs, blocked }) {
+function splitMetrics({ scope, entries, runs, blocked }) {
   const control = runs.filter((run) => run.entry.kind === 'control');
   const over = (selected, none, read, finish) => leaf({ blocked, runs: selected, none: `${none} in ${scope}`, read, finish });
   const everyRun = (read, finish) => over(runs, 'no included runs', read, finish);
@@ -769,6 +769,7 @@ function splitMetrics({ scope, runs, blocked }) {
   const seatWall = (seat) => everyRun((run) => mapReading(run.seats[seat].times, ({ launch, exit }) => exit - launch), median);
   const seatTokens = (seat) => everyRun((run) => run.seats[seat].tokens, sum);
   return {
+    cases: { scored: new Set(runs.map((run) => run.entry.id)).size, total: entries.length },
     pairRecall: over(runs.filter((run) => run.entry.kind === 'defect'), 'no defect-case runs', (run) => mapReading(catchesOf(run), (sets) => ({ defects: run.entry.defects.map((defect) => defect.id), found: new Set(sets.flatMap((set) => [...set])) })), (found) => {
       const missed = found.map(({ defects, found: ids }) => defects.filter((id) => !ids.has(`known:${id}`)));
       const total = sum(found.map(({ defects }) => defects.length));
@@ -884,13 +885,22 @@ export function scoreCorpus({ corpus, configuration }) {
   }
   rmSync(sheetFile, { force: true });
 
-  const blockedIn = (split) => manifest.cases.filter((entry) => entry.split === split && blockedCases.has(entry.id)).map((entry) => blockedCases.get(entry.id))[0] ?? null;
-  const [tuning, holdout] = ['tuning', 'holdout'].map((name) => splitMetrics({ scope: `the ${name} split`, runs: runs.filter((run) => run.entry.split === name), blocked: blockedIn(name) }));
+  // A case with an invalid seat in any run is unresolved: its runs leave every aggregate, and a scope whose every case is
+  // unresolved has nothing to score.
+  const unresolvedIds = new Set(runs.filter((run) => SEATS.some((seat) => run.seats[seat].invalid !== null)).map((run) => run.entry.id));
+  const resolved = runs.filter((run) => !unresolvedIds.has(run.entry.id));
+  const scopeMetrics = (scope, entries) => {
+    const ids = new Set(entries.map((entry) => entry.id));
+    const blocked = entries.map((entry) => blockedCases.get(entry.id)).find((cause) => cause !== undefined)
+      ?? (entries.length > 0 && entries.every((entry) => unresolvedIds.has(entry.id)) ? `every case of ${scope} is unresolved by an invalid seat` : null);
+    return splitMetrics({ scope, entries, runs: resolved.filter((run) => ids.has(run.entry.id)), blocked });
+  };
+  const [tuning, holdout] = ['tuning', 'holdout'].map((name) => scopeMetrics(`the ${name} split`, manifest.cases.filter((entry) => entry.split === name)));
   const isClean = (entry) => !touchesAny(touchedPaths(entry.source, entry.base, entry.head), manifest.configurationPaths);
-  const cleanIds = new Set(manifest.cases.filter(isClean).map((entry) => entry.id));
-  const clean = splitMetrics({ scope: 'the non-mixed cases', runs: runs.filter((run) => cleanIds.has(run.entry.id)), blocked: [...blockedCases].find(([id]) => cleanIds.has(id))?.[1] ?? null });
-  const pooled = splitMetrics({ scope: 'all splits', runs, blocked: [...blockedCases.values()][0] ?? null });
-  return { sheet, metrics: { excluded, tuning, holdout, clean, mixedCases: manifest.cases.length - cleanIds.size, overall: { falsePositives: pooled.falsePositives }, runs: runsMetrics({ runs, cases: manifest.cases }) } };
+  const cleanEntries = manifest.cases.filter(isClean);
+  const clean = scopeMetrics('the non-mixed cases', cleanEntries);
+  const pooled = scopeMetrics('all splits', manifest.cases);
+  return { sheet, metrics: { excluded, tuning, holdout, clean, mixedCases: manifest.cases.length - cleanEntries.length, overall: { falsePositives: pooled.falsePositives }, runs: runsMetrics({ runs, cases: manifest.cases }) } };
 }
 
 const figure = (value) => (typeof value === 'string' || Number.isInteger(value) ? String(value) : value.toFixed(3));
@@ -929,9 +939,10 @@ function runsLines({ writers, directions, invalidAttempts, unresolvedCases, elap
 const recallText = (recall) => (typeof recall === 'string' ? recall : `${recall.caught}/${recall.total} (${figure(recall.value)}), missed ${recall.missed.length > 0 ? recall.missed.join(', ') : 'none'}`);
 
 function splitLines(name, split) {
-  const { pairRecall, uniqueCatches, newFindings, falsePositives, wallTimeMs, tokens } = split;
+  const { cases, pairRecall, uniqueCatches, newFindings, falsePositives, wallTimeMs, tokens } = split;
   return [
     `${name}`,
+    `  cases scored: ${cases.scored} of ${cases.total}`,
     `  pair recall: ${recallText(pairRecall)}`,
     `  unique catches: primary ${figure(uniqueCatches.primary)}, supplemental ${figure(uniqueCatches.supplemental)}`,
     `  new findings: ${figure(newFindings)}`,
