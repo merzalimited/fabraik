@@ -994,9 +994,9 @@ function boundedBytes(file) {
   }
 }
 
-// The commit the saved write-up of card `card` at `head`, in the review folder below `cwd`, names as the one its review
-// covered, or undefined where it names no single one; a throw names the folder where it holds no readable write-up.
-function savedReviewedCommit(card, cwd, head) {
+// The saved write-up of card `card` at `head`, in the review folder below `cwd`, as text; a throw names the folder where
+// it holds no readable write-up.
+function savedWriteUp(card, cwd, head) {
   const folder = reviewFolder(card, head);
   const bodyFile = join(cwd, folder, 'body.md');
   let bytes;
@@ -1005,7 +1005,7 @@ function savedReviewedCommit(card, cwd, head) {
   } catch (error) {
     throw new Error(`${folder} holds no readable saved write-up (${/** @type {Error} */ (error).message})`);
   }
-  return reviewedCommit(readable(decodeReviewText(bytes, `saved write-up ${bodyFile}`)), SAVED_WRITE_UP);
+  return decodeReviewText(bytes, `saved write-up ${bodyFile}`);
 }
 
 // The version deliver.md's squash showed, read in the session checkout by `git` with replacement refs disabled, as the
@@ -1126,9 +1126,10 @@ function readPinnedPull(number, origin, exec) {
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
-// push also need the head its review named. `cwd` is the directory the publish runs in, and an injected `git` receives
-// it as its second argument. Given `repository`, the owner/name a home ready or merge names, gh acts on that repository
-// and `cwd`'s origin must be it. Withdrawal to draft need not satisfy the publication policy.
+// push also need the head its review named, and its merge of owner-deferred findings the owner's approval at HEAD.
+// `cwd` is the directory the publish runs in, and an injected `git` receives it as its second argument. Given
+// `repository`, the owner/name a home ready or merge names, gh acts on that repository and `cwd`'s origin must be it.
+// Withdrawal to draft need not satisfy the publication policy.
 /** @type {(kind, segment, options: PublicationOptions) => string} */
 export function publishCheck(kind, segment, options) {
   return publicationDecision(kind, segment, options);
@@ -1242,7 +1243,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       const ungated = gateLapse(runners.git, { platform, executable, listHooks });
       if (ungated !== undefined) return refuse(`pushes main only where the pre-push hook on the remote's main judges it: ${ungated}`);
       // The saved write-up of the version the squash was made from names that version as the one its review covered.
-      const lapse = reviewLapse(SAVED_WRITE_UP, savedReviewedCommit(card, reviewBase(), shown.head), shown.head);
+      const lapse = reviewLapse(SAVED_WRITE_UP, reviewedCommit(readable(savedWriteUp(card, reviewBase(), shown.head)), SAVED_WRITE_UP), shown.head);
       if (lapse) return refuse(lapse);
       heldAction = `pushes nothing to main while a wait reason holds for ${shown.head}`;
     } else if (herdr) {
@@ -1254,12 +1255,23 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
       const localHead = runners.git(['rev-parse', 'HEAD']).trim();
       if (pr.headRefOid !== localHead) throw new Error(`pull request #${number} head ${pr.headRefOid} does not match the checked HEAD ${localHead}`);
       // The saved write-up and the published body each name the one commit their review covered, and it is HEAD.
-      const saved = savedReviewedCommit(card, reviewBase(), localHead);
+      const saved = savedWriteUp(card, reviewBase(), localHead);
       const publishedSource = `the published body of pull request #${number}`;
-      const published = readable(decodeReviewText(publishedBody(number, runners.exec).body, publishedSource));
-      const lapse = reviewLapse(SAVED_WRITE_UP, saved, localHead) ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), localHead);
+      const publishedText = decodeReviewText(publishedBody(number, runners.exec).body, publishedSource);
+      const published = readable(publishedText);
+      const lapse = reviewLapse(SAVED_WRITE_UP, reviewedCommit(readable(saved), SAVED_WRITE_UP), localHead)
+        ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), localHead);
       if (lapse) return refuse(lapse);
       if (!hasPublishedReceipt(published)) return refuse(`publishes nothing: ${publishedSource} carries no run-log receipt`);
+      // A merge of owner-deferred findings needs the owner's approval at HEAD of the exact review each body carries; a
+      // merge deferring nothing reads no status.
+      const bodies = [[SAVED_WRITE_UP, saved], [publishedSource, publishedText]];
+      if (kind === 'merge' && bodies.some(([source, body]) => deferredFindings(readable(body), source) > 0n)) {
+        const approval = readDeferralApproval(localHead, { exec: runners.exec, repository: origin });
+        if (!bodies.every(([source, body]) => deferralCovered(body, source, approval))) {
+          return refuse("merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD");
+        }
+      }
     }
     let read;
     try {
