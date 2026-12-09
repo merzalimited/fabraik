@@ -6621,6 +6621,130 @@ test('closing a sheet opened from a Needs you entry that became a receipt gives 
   assert.ok(host.handles[0].is_focused(), 'the view holds the keyboard');
 });
 
+// The Needs you action tests' expectations are written by hand from the plan's S5 section and Visual direction Needs you
+// entry, after the mockup's Needs you cards (a .btn-solid "Review merge"; an outlined Accept and a ghost Reject) and the
+// owner's scope excerpt. Every scope line these tests draw begins "Scope", which tells an excerpt line from the summary.
+const NO_SCOPE = 'Accept needs its What to build and acceptance criteria: answer it in chat';
+const NEEDS_CARDS = [boardCard(5, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
+  ...[8, 9, 10].map((card) => boardCard(card, `Proposed: Idea ${card}`, 'Backlog', card, { waitsOn: 'suggested' }))];
+const needsCache = (items) => ({ ...panelCache(items), boards: [boardOf('a', NEEDS_CARDS)] });
+const needsScene = (items, /** @type {Exec} */ execResult = OK) => boardScene('/repos/a', needsCache(items), execResult);
+// The elements of `node` drawn as one clipped line of a scope excerpt.
+const excerptLines = (node) => [...walk(node)].map(([found]) => found).filter((found) => flatText(found).startsWith('Scope')
+  && ['whitespace_nowrap', 'overflow_hidden', 'text_ellipsis'].every((name) => called(found, name).length > 0));
+// The Needs you entry `control` belongs to: the innermost element above it that also holds the entry's title `title`.
+function entryHolding(tree, control, title) {
+  const parents = new Map(walk(tree));
+  let node = parents.get(control);
+  while (node && !strings(node).includes(title)) node = parents.get(node);
+  assert.ok(node, `the entry titled ${title} holds its control`);
+  return node;
+}
+
+// new behaviour: a merge entry's footer is the mockup's solid "Review merge", which opens the card's sheet in place.
+test("a Needs you merge offers Review merge, which opens its card's sheet and runs only the sheet's read", async () => {
+  const host = await needsScene([queueItem('merge', 5)]);
+  const column = boardColumnOf(host.render(), 'needs');
+  const review = named(column, 'Review merge');
+  assert.ok(called(review, 'bg').some(([role]) => role === 'solid'), 'Review merge is solid');
+  assert.ok(!buttonsIn(column).some((button) => ['Full scope', 'Accept', 'Reject'].includes(nameOf(button))), 'a merge offers no suggestion control');
+  await host.click(review);
+  assert.equal(labelOf(nodeWithId(host.render(), SHEET_ID)), 'a card #5', "Review merge opens its card's sheet");
+  assert.deepEqual(host.runs, [], 'it runs no Herdr command');
+  assert.ok(onlyRefreshes(host), `it runs no queue command but a refresh: ${JSON.stringify(ran(host))}`);
+});
+
+// new behaviour: the owner's scope excerpt, up to three of the scope's non-blank lines, each one clipped visual line, the
+// third ending in "…" where more follows, then the accent "Full scope" link to the sheet.
+test('a Needs you suggestion shows its scope\'s first three lines, each held to one line with an ellipsis, the third ending in an ellipsis where more follows, and a Full scope link that opens its sheet', async () => {
+  const long = `Scope ${'x'.repeat(594)}`;
+  for (const [why, scope, lines, more] of /** @type {[string, string, string[], boolean][]} */ ([
+    ['a five-line scope', 'Scope one\n\n  Scope   two\nScope three\nScope four\nScope five', ['Scope one', 'Scope two', 'Scope three'], true],
+    ['a two-line scope', 'Scope one\nScope two', ['Scope one', 'Scope two'], false],
+    ['a scope of one 600-character line', long, [long], false],
+  ])) {
+    const host = await needsScene([queueItem('suggested', 8, { scope })]);
+    const column = boardColumnOf(host.render(), 'needs');
+    const drawn = excerptLines(column).map(flatText);
+    assert.deepEqual(drawn.map((text) => text.replace(/\s*…$/, '')), lines, `${why}: its first non-blank lines, one clipped line each: ${strings(column).join(' | ')}`);
+    assert.deepEqual(drawn.map((text) => text.endsWith('…')), lines.map((_line, at) => more && at === 2), `${why}: only a third line with more after it ends in an ellipsis`);
+    const link = named(column, 'Full scope');
+    assert.equal(colourOf(link, 'Full scope'), 'accent', `${why}: Full scope is an accent link`);
+    await host.click(link);
+    assert.equal(labelOf(nodeWithId(host.render(), SHEET_ID)), 'a card #8', `${why}: Full scope opens its card's sheet`);
+    assert.deepEqual(host.runs, [], `${why}: Full scope runs no Herdr command`);
+    assert.ok(onlyRefreshes(host), `${why}: Full scope runs no queue command but a refresh`);
+  }
+});
+
+// new behaviour: Accept is drawn only beside a scope's excerpt, from the same read, so it accepts the version shown;
+// Reject is always offered, and a scope that is absent, not text or blank says why there is no Accept, in Decisions too.
+test('Accept on a scoped Needs you suggestion runs keep for the version whose excerpt it shows, and one with no scope or a blank one offers Reject and says why', async () => {
+  const host = await needsScene([queueItem('suggested', 8, { scope: 'Scope old' })]);
+  assert.deepEqual(excerptLines(boardColumnOf(host.render(), 'needs')).map(flatText), ['Scope old'], 'the first read shows its scope');
+  host.setCache(needsCache([queueItem('suggested', 8, { scope: 'Scope new', version: CHANGED })]));
+  await host.panel.load();
+  const column = boardColumnOf(host.render(), 'needs');
+  assert.deepEqual(excerptLines(column).map(flatText), ['Scope new'], 'the re-read shows its new scope');
+  const accept = named(column, 'Accept card 8');
+  assert.equal(lastCall(accept, 'border_color'), 'border', 'Accept is outlined in border');
+  assert.ok(!called(accept, 'bg').some(([role]) => role === 'solid'), 'Accept is not solid');
+  named(column, 'Reject card 8');
+  await host.click(accept);
+  assert.deepEqual(ran(host), [queueCall('act', keyOf(8), 'keep', CHANGED)], 'Accept keeps the version whose scope it shows');
+  assert.ok(strings(boardColumnOf(host.render(), 'needs')).includes('Accepted; the queue confirms on its next read'), 'the entry becomes its receipt');
+
+  for (const [why, fields] of [['no scope', {}], ['a scope that is not text', { scope: 7 }], ['a blank scope', { scope: ' \n\t\n ' }]]) {
+    const unscoped = await needsScene([queueItem('suggested', 9, fields)]);
+    const needs = boardColumnOf(unscoped.render(), 'needs');
+    assert.ok(!buttonsIn(needs).some((button) => labelOf(button) === 'Accept card 9' || nameOf(button) === 'Accept'), `${why}: no Accept`);
+    const reject = named(needs, 'Reject card 9');
+    assert.equal(lastCall(reject, 'border_color'), 'foreground00', `${why}: Reject is a ghost control`);
+    assert.ok(strings(needs).includes(NO_SCOPE), `${why}: the entry says why there is no Accept: ${strings(needs).join(' | ')}`);
+    await unscoped.click(reject);
+    assert.deepEqual(ran(unscoped), [queueCall('act', keyOf(9), 'drop', versionOf(9))], `${why}: Reject drops the item`);
+  }
+
+  const decisions = (await itemScene([queueItem('suggested', 10, { scope: ' \n\t\n ' })])).render();
+  assert.deepEqual(itemNames(decisions, keyOf(10)), ['Reject'], 'Decisions offers only Reject for a blank scope');
+  assert.ok(strings(decisions).includes(NO_SCOPE), 'Decisions says why there is no Accept for a blank scope');
+});
+
+// new behaviour: an entry's own controls lie beneath the open sheet, taking no press and no Tab, while the sheet's work.
+test("a Needs you entry's buttons are off and out of the Tab order while a sheet is open, and the sheet's own stay live", async () => {
+  const host = await needsScene([queueItem('merge', 5), queueItem('suggested', 8, { scope: 'Scope one' })]);
+  await host.click(titleOf(host.render(), 8));
+  const tree = host.render();
+  const sheet = nodeWithId(tree, SHEET_ID);
+  assert.equal(labelOf(sheet), 'a card #8', "card 8's sheet is open");
+  const column = boardColumnOf(tree, 'needs');
+  for (const name of ['Review merge', 'Full scope', 'Accept card 8', 'Reject card 8']) {
+    const control = named(column, name);
+    assert.equal(control.click, null, `${name} takes no press while the sheet is open`);
+    assert.equal(lastCall(control, 'tab_stop'), false, `${name} is no tab stop while the sheet is open`);
+  }
+  const reject = named(sheet, 'Reject');
+  assert.ok(reject.click !== null && !isDisabled(reject) && lastCall(reject, 'tab_stop') !== false, "the sheet's Reject is live");
+  await host.click(reject);
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] !== 'refresh'), [queueCall('act', keyOf(8), 'drop', versionOf(8))],
+    "the sheet's Reject drops the item, beside the sheet's own read");
+});
+
+// new behaviour: a refused Accept or Reject leaves the entry open, its reason drawn on that entry and on no other.
+test('a refused Needs you action names its reason on its entry', async () => {
+  const items = [queueItem('suggested', 8, { scope: 'Scope one' }), queueItem('suggested', 9, { scope: 'Scope two' })];
+  const host = await needsScene(items, { code: 1, stdout: '', stderr: 'the item changed\n' });
+  await host.click(named(boardColumnOf(host.render(), 'needs'), 'Accept card 8'));
+  const column = boardColumnOf(host.render(), 'needs');
+  assert.deepEqual(ran(host), [queueCall('act', keyOf(8), 'keep', versionOf(8))], 'Accept ran once');
+  const entry = entryHolding(column, named(column, 'Accept card 8'), 'a8');
+  assert.ok(strings(entry).some((text) => text.includes('the item changed')), `the refusal is on its entry: ${strings(entry).join(' | ')}`);
+  const other = entryHolding(column, named(column, 'Accept card 9'), 'a9');
+  assert.ok(!strings(other).some((text) => text.includes('the item changed')), 'the refusal is on no other entry');
+  named(column, 'Reject card 8');
+  assert.ok(!strings(column).includes('Accepted; the queue confirms on its next read'), 'a refused action leaves no receipt');
+});
+
 test("the Board Merged column lists the last day's merges and names a merge list it cannot read", async () => {
   const merged = [{ sha: 'm2', at: localTime(12, 9, 5), subject: 'Merged one (#10)' }, { sha: 'm1', at: localTime(11, 23, 59), subject: 'Old one (#11)' }];
   const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [], { merged })] });
