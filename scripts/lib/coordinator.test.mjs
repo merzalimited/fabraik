@@ -28,7 +28,7 @@ import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, KIND_LABELS } from './
 import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
-import { coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
+import { checkedJobCheckout, coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
@@ -38,6 +38,7 @@ import { parseJobHistory } from './job-history.mjs';
 import { openEventRoute } from './merge-watch.mjs';
 import { isHerdrPath, treeSettings } from './runtimes.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { gitExecutable } from './posix-shell.mjs';
 import { STORE, repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { SCRIPTS, COMMAND, OFF_LINUX, OID, settingsText, gitFor, ROOT, space, withCoordinator, cardDetail, RESET_SECONDS, SESSION, RUN_AT,
@@ -12169,4 +12170,30 @@ test('ANTI-REGRESSION: unfinished reports a closed draft-only card as unknown wi
   assert.equal(await job.unfinished({ classify }), 0, job.lines.join('\n'));
   assert.deepEqual(job.lines, ['#13 held: its card is closed, sweep class unknown']);
   assert.deepEqual(classified, []);
+});
+
+// The bound hook finds a job's registered checkout through a real Git run exactly as its `gitAt` builds it: the inventory
+// holds a prunable sibling whose folder is gone, and Git prints its own spelling of the paths (forward slashes on native
+// Windows) while the root and the expected worktree are native paths.
+test('a bound job\'s registered checkout is found in Git\'s own path spelling beside a prunable sibling worktree', (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-registered-')));
+  t.after(() => {
+    writable(root);
+    rmSync(root, { recursive: true, force: true });
+  });
+  pinGit(root, 'init', '-b', 'main');
+  writeFileSync(join(root, 'notes.txt'), 'M1\n');
+  pinGit(root, 'add', '.');
+  pinGit(root, 'commit', '-m', 'M1');
+  const worktrees = join(root, '.claude', 'worktrees');
+  mkdirSync(worktrees, { recursive: true });
+  for (const card of [5, 6]) pinGit(root, 'worktree', 'add', '-b', `job/${card}`, join(worktrees, `job-${card}`));
+  rmSync(join(worktrees, 'job-6'), { recursive: true, force: true });
+  const env = gitEnvironment(5000);
+  const executable = gitExecutable({ env });
+  assert.ok(executable, 'local Git is available');
+  const git = (args) => execFileSync(executable, args, { cwd: root, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+  assert.match(git(['worktree', 'list', '--porcelain']), /prunable/, 'Git reports the deleted sibling as prunable');
+  assert.equal(checkedJobCheckout(root, 5, git).worktree, realpathSync.native(join(worktrees, 'job-5')));
+  assert.throws(() => checkedJobCheckout(root, 7, git), /job worktree inventory is ambiguous/);
 });
