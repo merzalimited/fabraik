@@ -11003,6 +11003,41 @@ test('coordinator home: an enrolled start looks up its origin once and refuses a
   assert.ok(!changed.job.tracker.log.calls.some(([tool, verb, ...rest]) => tool === 'repo' && verb === 'view' && rest.some((arg) => arg.includes('foreign'))), 'no lookup of the changed origin');
   assert.equal(changed.job.lines.at(-1), `Card 5 not started: the origin of ${changed.enrolled} changed while the workflow drain was read; nothing was started.`);
   assert.deepEqual(changingCalls(changed.job), [], 'no label, send or run');
+  // GitHub names the enrolled repository but with an id longer than delivery accepts: the start is refused as delivery
+  // would refuse it, before any drain or launch.
+  const malformed = fixture(undefined);
+  const longId = (args) => {
+    const reply = malformed.job.tracker.options.rawGh(args);
+    return args[0] === 'repo' && args[1] === 'view' ? JSON.stringify({ ...JSON.parse(reply), id: 'R'.repeat(257) }) : reply;
+  };
+  assert.equal(await malformed.job.start(5, { coordinatorRoot: malformed.home, repository, git: malformed.git, rawGh: longId, deliveryState: scratchDelivery() }), 1, malformed.job.lines.join('\n'));
+  assert.deepEqual(changingCalls(malformed.job), [], 'no label, send or run');
+  assert.deepEqual(malformed.job.runs(), [], malformed.job.lines.join('\n'));
+  assert.equal(malformed.job.lines.at(-1), `Card 5 not started: GitHub did not return a usable repository identity for the origin of ${malformed.enrolled}.`);
+  // A delivery readiness record in the lane of the verified repository id holds the start: the drain reads the project's own lane.
+  const own = fixture(undefined);
+  const ownState = scratchDelivery();
+  const ownLane = join(ownState.lockRoot, createHash('sha256').update(id).digest('hex'));
+  mkdirSync(ownLane, { mode: 0o700 });
+  writeFileSync(join(ownLane, 'ready.json'), JSON.stringify({}), { mode: 0o600 });
+  assert.equal(await own.job.start(5, { coordinatorRoot: own.home, repository, git: own.git, deliveryState: ownState }), 1, own.job.lines.join('\n'));
+  assert.deepEqual(changingCalls(own.job), [], 'no label, send or run');
+  assert.ok(own.job.lines.at(-1)?.includes('a delivery readiness record must drain before a shared contract changes.'), own.job.lines.join('\n'));
+  // The effective origin cannot be read after the drain: the start is refused as unreadable, not as changed.
+  const unreadable = fixture(undefined);
+  let failing = false;
+  const unreadableGit = (args) => {
+    if (failing && args[0] === 'remote' && args[1] === 'get-url') throw new Error('fatal: not a git repository');
+    return unreadable.git(args);
+  };
+  const failingHerdr = (args) => {
+    if (repoLookups(unreadable.job) > 0) failing = true;
+    return unreadable.job.herdrApp(args);
+  };
+  assert.equal(await unreadable.job.start(5, { coordinatorRoot: unreadable.home, repository, git: unreadableGit, herdrApp: failingHerdr, deliveryState: scratchDelivery() }), 1, unreadable.job.lines.join('\n'));
+  assert.equal(repoLookups(unreadable.job), 1, `repo view calls; ${unreadable.job.lines.join('\n')}`);
+  assert.deepEqual(changingCalls(unreadable.job), [], 'no label, send or run');
+  assert.equal(unreadable.job.lines.at(-1), `Card 5 not started: the origin of ${unreadable.enrolled} could not be read after the workflow drain; nothing was started.`);
 });
 
 // new behaviour
