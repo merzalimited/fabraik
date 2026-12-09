@@ -77,6 +77,7 @@ import {
 } from './init-documents.mjs';
 import { createBoard, verifyBoard } from './init-board.mjs';
 import { loadRelease, quote, requireReleaseRepository, validReleaseTag } from './fabraik-release.mjs';
+import { localReadEnv, requireNoFetch } from './home-release.mjs';
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS } from './board-config.mjs';
 import { askChoice, DIRECT_DOCS_DISCLOSURE, YES_NO } from './init-answers.mjs';
 import { sameWindowsDirectory } from './init-paths.mjs';
@@ -101,7 +102,7 @@ const TRACKER_PATH = 'docs/ISSUE-TRACKER.md';
 const BOARD_CONFIG_PATH = 'scripts/lib/board-config.mjs';
 const PACKAGE_PATH = 'package.json';
 const WORKFLOW_PATH = '.github/workflows/tests.yml';
-// Not imported from home-release.mjs: it imports fabraik-release.mjs, which imports this module.
+// home-release.mjs imports fabraik-release.mjs, which imports this module: only its functions are imported here, used at call time, never its constants.
 const LOCK_PATH = '.agents/fabraik-lock.json';
 const IGNORE_PATH = '.gitignore';
 const ATTRIBUTES_PATH = '.gitattributes';
@@ -604,9 +605,16 @@ function judgeUntracked(target, env, linked, refusals) {
   }
 }
 
-// Whether HEAD's tree holds an entry at the lock path.
+// Whether HEAD's tree holds an entry at the lock path, read with no replacement view and no fetch. A Git older than
+// 2.45 cannot refuse a fetch, so it reads nothing here and the working-copy check decides: a known limit.
 function commitsLock(target, env) {
-  const run = spawnSync('git', ['--literal-pathspecs', '-C', target, 'ls-tree', '--name-only', 'HEAD', '--', LOCK_PATH], { encoding: 'utf8', env });
+  const read = localReadEnv(env);
+  try {
+    requireNoFetch(read);
+  } catch {
+    return false;
+  }
+  const run = spawnSync('git', ['-C', target, 'ls-tree', '--name-only', 'HEAD', '--', LOCK_PATH], { encoding: 'utf8', env: read });
   return run.status === 0 && run.stdout !== '';
 }
 

@@ -109,7 +109,18 @@ export async function runCheck({ target, from, exec, log, env = {}, platform = p
   try {
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, the typed root goes to Git -C and sameDirectory and anchors later file reads
     root = realpathSync(resolve(target));
-    gitEnv = { ...gitEnvironment(), GIT_OPTIONAL_LOCKS: '0' };
+    // The options form keeps the listing run, so a listing that cannot run is told from one that ran and failed.
+    let listing;
+    /** @type {(file: string, args: string[], options: import('node:child_process').SpawnSyncOptionsWithStringEncoding) => import('node:child_process').SpawnSyncReturns<string>} */
+    const keepListing = (file, args, options) => (listing = spawnSync(file, args, options));
+    try {
+      gitEnv = { ...gitEnvironment(undefined, { executable: 'git', env: process.env, cwd: root, platform: process.platform, spawnSync: keepListing }), GIT_OPTIONAL_LOCKS: '0' };
+    } catch (error) {
+      const listingFailure = listing === undefined ? null : gitRunFailure(listing);
+      if (listingFailure === null) throw error;
+      log(`check unavailable: Git could not be run (${listingFailure}); install Git, then check again`);
+      return 4;
+    }
     const git = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', env: gitEnv });
     if (git.status !== 0 || !sameDirectory(git.stdout.trim(), root)) throw new Error('target is not a git-worktree root');
   } catch (error) {

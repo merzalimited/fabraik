@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { readRegular } from './fabraik-check.mjs';
 import { loadRelease } from './fabraik-release.mjs';
 import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
@@ -100,16 +101,21 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
     if (committed === 'irregular') throw new Error(`the lock committed at HEAD is not a regular file; commit ${LOCK_PATH} as a regular file`);
     if (committed === 'differs') throw new Error(`lock differs from the lock committed at HEAD; restore ${LOCK_PATH} from Git history`);
     head = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', env }).stdout.trim();
-    if (head === '' && !unbornHead((args) => spawnSync('git', ['-C', root, ...args], { env }))) throw new Error('HEAD does not resolve to a commit');
     // A detached HEAD passes (exit 1); a HEAD naming a ref outside refs/heads/ is no branch to commit the lock to.
     const symbolic = spawnSync('git', ['-C', root, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8', env });
-    if (symbolic.status === 0 && !symbolic.stdout.trim().startsWith('refs/heads/')) throw new Error(`HEAD names ${symbolic.stdout.trim()}, not a branch; check out a branch`);
+    const notBranch = symbolic.status === 0 && !symbolic.stdout.trim().startsWith('refs/heads/') ? new Error(`HEAD names ${symbolic.stdout.trim()}, not a branch; check out a branch`) : undefined;
+    if (head === '') {
+      if (notBranch !== undefined) throw notBranch;
+      if (!unbornHead((args) => spawnSync('git', ['-C', root, ...args], { env }))) throw new Error('HEAD does not resolve to a commit');
+    }
     if (symbolic.status !== 0 && symbolic.status !== 1) throw failure(symbolic);
     const paths = [...POLICY_FILES.map(([path]) => path), LOCK_PATH];
     const tracked = head === '' ? [] : git(['ls-tree', '-r', '-z', '--name-only', head, '--', ...paths]).split('\0').filter(Boolean);
     const missing = tracked.find((path) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
     if (missing !== undefined) throw new Error(`${missing} is tracked at HEAD but missing; restore it from Git history`);
     untracked = paths.filter((path) => !tracked.includes(path));
+    // Only a run that commits needs a branch; a cache-only run moves no ref.
+    if (untracked.length > 0 && notBranch !== undefined) throw notBranch;
     if (untracked.length > 0) {
       try {
         for (const name of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(['var', name]);
@@ -139,7 +145,8 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   }
 
   const { digest } = release.metadata;
-  const files = [...POLICY_FILES, [LOCK_PATH, renderLock({ canonical: release.manifest.canonical, commit: release.commit, ...release.metadata })]];
+  const verified = { version: 1, canonical: release.manifest.canonical, commit: release.commit, ...release.metadata };
+  const files = [...POLICY_FILES, [LOCK_PATH, renderLock(verified)]];
   const absent = files.filter(([path]) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
   const cacheLine = `cache ${cache.folder} ${cache.built ? 'built' : 'verified'}`;
   if (absent.length === 0 && untracked.length === 0) {
@@ -199,16 +206,27 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
       log(`init --home: incomplete: the Home files are written but not committed (${message(error)}); run fabraik init --home ${tag} again`);
       status = 4;
     }
-    // A Git filter can change the lock on its way into the commit; the commit must hold the lock this run verified.
+    // A Git filter or hook can change the lock on its way into the commit; the commit must hold the lock this run verified.
     if (status === 0 && untracked.includes(LOCK_PATH)) {
       let state;
+      let unreadable;
       try {
-        state = committedLockState(root, env, /** @type {Record<string, unknown>} */ (readLock(root)));
-      } catch {
-        state = undefined;
+        state = committedLockState(root, env, verified);
+      } catch (error) {
+        unreadable = message(error);
       }
-      if (state !== 'same') {
-        log(`init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit ${LOCK_PATH} as it stands`);
+      if (unreadable !== undefined) {
+        log(`init --home: incomplete: the lock committed at HEAD could not be read (${unreadable}); run fabraik check to judge it`);
+        status = 4;
+      } else if (state !== 'same') {
+        let working;
+        try {
+          working = readLock(root);
+        } catch {
+          working = undefined;
+        }
+        if (isDeepStrictEqual(working, verified)) log(`init --home: incomplete: the lock committed at HEAD differs from the verified lock, so a Git filter changed it; remove that filter, then commit ${LOCK_PATH} as it stands`);
+        else log(`init --home: incomplete: the lock committed at HEAD and in the checkout differs from the verified lock, so a Git hook changed it; remove that hook, delete ${LOCK_PATH} and commit the deletion, then run fabraik init --home ${tag} again`);
         status = 4;
       }
     }

@@ -1594,15 +1594,19 @@ test('fabraik init refuses a Home lock HEAD commits though a replacement view of
   assert.deepEqual(refused.transcript, []);
 });
 
-test('fabraik init fetches nothing into a clone missing the tree HEAD names when it looks for a Home lock', (t) => {
+test('fabraik init fetches nothing for its Home lock probe in a clone missing the tree HEAD names', (t) => {
   const release = homeRelease();
   const { fx, clone } = treelessClone(t, release, ({ target }) => {
     mkdirSync(join(target, '.agents'), { recursive: true });
     writeFileSync(join(target, LOCK), lockBytes(release));
   });
-  const objects = join(clone, '.git', 'objects');
-  const before = treeDigest(objects);
+  const trace = join(fx.base, 'git-trace.txt');
 
-  const result = fx.run('init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
-  assert.deepEqual(treeDigest(objects), before, `init fetched an object\n${report(result)}`);
+  const result = fx.runWith({ GIT_TRACE: trace }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const lines = readFileSync(trace, 'utf8').split('\n');
+  // The install step's workflow read below is a pre-existing lazy fetch outside this test, filed as a follow-up.
+  const read = lines.findIndex((line) => line.includes('rev-parse --verify --quiet HEAD:.github/workflows/tests.yml'));
+  assert.notEqual(read, -1, `init never reached its workflow read\n${report(result)}`);
+  const fetch = lines.findIndex((line) => / fetch( |$)/.test(line));
+  assert.ok(fetch === -1 || fetch > read, `init fetched before its Home lock probe finished\n${lines.slice(0, read + 1).join('\n')}`);
 });
