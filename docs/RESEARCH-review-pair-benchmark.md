@@ -1,5 +1,5 @@
 ---
-description: This record states the method and the pre-declared target of the review-pair benchmark, which replays frozen pull requests through the review pair. Its Results section stays empty until a run is recorded.
+description: This record states the method, the pre-declared target and the recorded results of the review-pair benchmark, which replays frozen pull requests through the review pair.
 ---
 
 # Review-pair benchmark
@@ -124,13 +124,13 @@ Pair tokens and pair wall time are reported beside the outcome and compared betw
 
 ## Budget
 
-The budget is staged, with about 36 pair reviews in all. Reaching 36 stops the work and asks the owner.
+The budget is 54 pair reviews, the owner-approved total: three configurations over 18 cases, one pass each. Reaching 54 stops the work and asks the owner.
 
-Every configuration is labelled by its id, its commit and, for a candidate, its patch's SHA-256, as each run's `run.json` records. Pass 1 runs made before the job-worktree layout described under Sealing are superseded, and no result from them is recorded.
+Every configuration is labelled by its id, its commit and, for a candidate, its patch's SHA-256, as each run's `run.json` records.
 
-- Stage 1 runs one configuration, the current `main`, over about 12 cases: 8 to 9 defect cases, 2 controls and 2 holdout cases. It runs one pass. The first case runs alone as a smoke run, and the rest run up to four at a time.
-- Stage 2 adds the configuration from before the instruction change that preceded the benchmark, and one candidate, over the same cases, one pass each. It runs when stage 1 misses a known tuning defect, and may also run when stage 1 meets the target, to compare a prompt-trimming or other candidate.
-- If stage 1 misses no tuning defect, stage 2 does not run. The record then says that no earlier-configuration result exists and that no missed defect grounds a hypothesis.
+- The first configuration is the `main` commit at benchmark time. It runs over every case. The first case runs alone as a smoke run, and the rest run up to four at a time.
+- The second is the commit from before the instruction change that preceded the benchmark.
+- The third is one candidate: the first configuration plus one patch.
 
 ## Coverage limits
 
@@ -143,7 +143,98 @@ Every configuration is labelled by its id, its commit and, for a candidate, its 
 
 ## Results
 
-No run has been recorded yet. This section stays empty until the first run, and the target above is then judged against it.
+Every comparison here rests on one pass per case, so a difference of one or two defects is within noise.
+
+### Configurations
+
+| Configuration | Definition |
+|---|---|
+| `post-128` | Commit `7daa638e4271065aa3998caf2202a603bcd0ea8b`, the `main` of benchmark time. |
+| `pre-128` | Commit `07ac3a6a6be8cc48814aa9e4aab72efe1a4e69a0`, from before the instruction-trimming change. |
+| `candidate-h1` | `post-128` plus one five-line paragraph appended to lens 1, Correctness, of both twin reviewer charters. The patch SHA-256 is `f3fd0c4d5a602777ad4fdd115a6d3b5c46153cf965d303a0bbf707a41ff9da16`. |
+
+Every run used writer `claude`, the Codex primary `gpt-6.2-sol` on `direct-exec` with native verification, and the Antigravity supplemental `gemini-4-neon-high`. The corpus holds 18 cases: 13 tuning, 1 of them a control, and 5 holdout, 1 of them a control.
+
+### Validity
+
+The benchmark made 54 runs. 46 of them had both seats valid. Invalid attempts were 1 for `post-128`, 3 for `pre-128` and 4 for `candidate-h1`.
+
+- Six invalid attempts are Antigravity reviews whose reply held no parseable JSON review object.
+- Two are `candidate-h1` Codex reviews that native verification refused, because the standalone review had no matching loaded charter and user prompt. The cause is not diagnosed further, because the session records leave with the run.
+
+The owner decided to score valid cases only. Each configuration is scored over its resolved cases, and the score files name the unresolved ones privately.
+
+| Cases scored | `post-128` | `pre-128` | `candidate-h1` |
+|---|---|---|---|
+| Tuning | 12 of 13 | 11 of 13 | 9 of 13 |
+| Holdout | 5 of 5 | 4 of 5 | 5 of 5 |
+
+### Results by configuration
+
+Each column covers that configuration's resolved cases.
+
+| Measure | `post-128` | `pre-128` | `candidate-h1` |
+|---|---|---|---|
+| Tuning pair recall | 8/13 (0.615) | 7/11 (0.636) | 6/9 (0.667) |
+| Holdout pair recall | 7/11 (0.636) | 5/8 (0.625) | 8/11 (0.727) |
+| Clean-case pair recall | 7/8 | 5/5 | 4/6 |
+| False positives per pair review, all runs | 4.765 | 4.800 | 4.857 |
+| False positives per control review | 2.5 | 3 | 3 |
+| Unique catches in tuning, primary / supplemental | 20 / 19 | 15 / 14 | 12 / 12 |
+| New real findings, tuning + holdout | 38 + 20 | 29 + 23 | 28 + 25 |
+| Median pair wall time in tuning, ms | 571116 | 564929 | 548833 |
+| Tokens in tuning, primary / supplemental | 20246083 / 4125962 | 19383791 / 3744434 | 16813974 / 3277251 |
+| Tokens in holdout, primary / supplemental | 11589871 / 1704791 | 12220881 / 1708450 | 11772506 / 1684366 |
+
+The target outcome is `gaps` for all three configurations. Tuning recall is below 0.80, false positives per pair review are above 2, and false positives per control review are above 1. The holdout threshold of 0.50 holds for all three.
+
+### Common-case comparison
+
+The resolved cases differ between configurations, so recall is also compared over the defect cases that every compared configuration resolved.
+
+| Comparison | Cases | Recall |
+|---|---|---|
+| `post-128` against `candidate-h1` | 11 | 11/19 against 13/19 |
+| `post-128` against `pre-128` | 13 | 11/19 against 12/19 |
+| All three | 9 | 7/14, 8/14 and 8/14 |
+
+No configuration meets the target. The instruction trimming lost no measurable recall. The candidate shows a gain of two defects, which one pass cannot separate from noise, and it leaves false positives unchanged.
+
+The Codex primary uses about five times the supplemental's tokens per case. The pair's median wall time follows the supplemental, which takes about twice as long as the primary.
+
+### Adjudication
+
+Adjudication is blind: the judging seats see no configuration, seat or pass. The session checks every verdict mechanically for format, known ids of the case and completeness, and reads the judges' flagged close calls. A problem already labelled in an earlier round keeps its label.
+
+The last round judged 518 findings: 59 known defects, 211 new real findings and 248 false positives. Of the false positives, 142 are input artifacts: a complaint that receipts, approvals, security reviews or worklogs are absent from what the reviewer received.
+
+### Misses by class
+
+The table groups the 11 defects that at least one configuration missed, 7 in tuning and 4 in holdout. Most are missed by every configuration that resolved their case.
+
+| Class | Tuning | Holdout |
+|---|---|---|
+| A stop or failure value dropped across a call, or an error not marked as incomplete | 1 | 1 |
+| A procedural manual's failure or recovery steps | 2 | 0 |
+| A comment or link that is no longer true | 2 | 0 |
+| A test that does not construct the distinguishing state | 1 | 0 |
+| An error message that lacks context | 1 | 0 |
+| A path that skips checks another path applies | 0 | 1 |
+| An installer write that ignores the target's existing state | 0 | 2 |
+
+### Hypotheses round
+
+The read-only Antigravity seat read the reviewer files and the 7 tuning defects the `post-128` pair missed in the superseded pass. That pass's misses differ from the 7 in the class table above, so the counts below refer to the superseded pass. It returned three ranked hypotheses.
+
+1. Trace failure, stop and recovery transitions end to end. It targets 4 of 7 misses. This is the `candidate-h1` patch.
+2. Judge only the supplied inputs, and refocus Evidence on whether committed tests discriminate. It targets the input-artifact false-positive class, about half of all false positives, and should cut tokens.
+3. Extend the "is it TRUE?" check to changed comments and link targets. It targets 2 of 7 misses.
+
+The next step is to measure hypothesis 2 as the next candidate, because false positives are the target's largest gap.
+
+### Next step under acceptance criterion 5
+
+A winning change ships through a normal reviewed workflow change that carries its before and after evidence. That later change shadows the winner on fresh pull requests before any decision about the external reviewer. The shadow is not part of this record.
 
 ## Where to go next
 
