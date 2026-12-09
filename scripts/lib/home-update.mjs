@@ -13,7 +13,7 @@
 // Known limit: a lock moved out of band (`git revert`, `reset`, `merge` or `pull`) is not judged here.
 
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -21,7 +21,7 @@ import { listReleases, loadRelease, quote, validReleaseTag } from './fabraik-rel
 import { MANIFEST_PATH, settingsWithSeats } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { readLock } from './home-init.mjs';
-import { LOCK_PATH, buildCache, cacheRoot, committedLockState, localReadEnv, lockProblem, parseLock, renderLock, requireNoFetch, verifyCache } from './home-release.mjs';
+import { LOCK_PATH, buildCache, cacheParentProblem, cacheRoot, committedLockState, localReadEnv, lockProblem, parseLock, renderLock, requireNoFetch, verifyCache } from './home-release.mjs';
 import { isWorkTreeRoot, withoutRepositoryVariables } from './init.mjs';
 import { readSettingsFile } from './runtimes.mjs';
 import { NO_HOOKS } from './settings-save.mjs';
@@ -91,7 +91,8 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     c0 = head.stdout.trim();
     const symbolic = spawnSync('git', ['-C', root, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8', env });
     if (symbolic.status !== 0 || !symbolic.stdout.startsWith('refs/heads/')) throw new Error('HEAD is not on a branch; check out the Home branch');
-    branch = symbolic.stdout.trim().slice('refs/heads/'.length);
+    // Only Git's line ending is dropped, so a branch is named exactly as Git printed it.
+    branch = symbolic.stdout.replace(/\n$/, '').slice('refs/heads/'.length);
     try {
       for (const name of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) git(['var', name]);
     } catch {
@@ -109,9 +110,13 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   } catch (error) {
     return refuse(message(error));
   }
-  // The staged entry is one stage-0 entry with C0's mode and blob, and the working lock holds C0's record.
+  // The staged entry is one stage-0 entry with C0's mode and blob, the working lock is what Git sees as that entry, and it
+  // holds C0's record.
   const agrees = () => {
     if (git(['ls-files', '--stage', '-z', '--', LOCK_PATH]) !== `${entry.mode} ${entry.oid} 0\t${LOCK_PATH}\0`) return false;
+    const diff = spawnSync('git', ['-C', root, 'diff', '--quiet', '--no-ext-diff', '--no-textconv', '--', LOCK_PATH], { encoding: 'utf8', env });
+    if (diff.status === 1) return false;
+    if (diff.status !== 0) throw new Error(`git diff failed: ${/** @type {NodeJS.ErrnoException | undefined} */ (diff.error)?.code ?? (diff.stderr.trim().split('\n')[0] || `exit ${diff.status}`)}`);
     try {
       return isDeepStrictEqual(readLock(root), lock);
     } catch {
@@ -142,9 +147,18 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     return refuse(message(error));
   }
   const activeFolder = join(releases, active.metadata.digest.replace(':', '-'));
+  // The remedies `check` gives for the same findings.
+  const parentProblem = cacheParentProblem(releases);
+  if (parentProblem !== null) {
+    log(`cache: ${parentProblem}, then run fabraik init --home ${lock.tag}`);
+    return refuse(`the active release's cache ${activeFolder} does not verify`);
+  }
   const findings = verifyCache({ release: active, folder: activeFolder, platform });
+  if (findings.length === 1 && findings[0].path === '.' && findings[0].cause === 'a link, not a folder') {
+    log(`cache: ${activeFolder} is a link; remove the link itself, removing nothing through it, then run fabraik init --home ${lock.tag}`);
+    return refuse(`the active release's cache ${activeFolder} does not verify`);
+  }
   if (findings.length > 0) {
-    // The remedy `check` gives for the same findings.
     for (const { path, cause } of findings) log(`cache: ${quote(path)} ${cause}; remove the folder after making it writable, then run fabraik init --home ${lock.tag}`);
     return refuse(`the active release's cache ${activeFolder} does not verify`);
   }
@@ -179,8 +193,9 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     // 7. One commit on C0 holding only the new lock, built in an index of its own; the branch moves only from C0.
     let commit;
     let blob;
-    const scratch = mkdtempSync(join(tmpdir(), 'fabraik-home-update-'));
+    let scratch;
     try {
+      scratch = mkdtempSync(join(tmpdir(), 'fabraik-home-update-'));
       const index = join(scratch, 'index');
       blob = git(['hash-object', '-w', '--no-filters', '--stdin'], { input: bytes }).trim();
       git([...NO_HOOKS, 'read-tree', c0], { index });
@@ -195,7 +210,14 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     } catch (error) {
       return refuse(message(error));
     } finally {
-      rmSync(scratch, { recursive: true, force: true });
+      // A cleanup error never replaces the outcome.
+      if (scratch !== undefined) {
+        try {
+          rmSync(scratch, { recursive: true, force: true });
+        } catch (error) {
+          log(`update: the scratch folder ${scratch} could not be removed (${message(error)}); it is safe to delete`);
+        }
+      }
     }
     log(`update: ${branch} now locks ${tag}; updating the checkout`);
 
@@ -206,6 +228,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
       // Written beside the lock, so the rename stays on one filesystem.
       const written = join(root, '.agents', `.fabraik-lock.json.update-${process.pid}`);
       writeFileSync(written, bytes, { flag: 'wx' });
+      chmodSync(written, entry.mode === '100755' ? 0o755 : 0o644);
       renameSync(written, join(root, LOCK_PATH));
     } catch (error) {
       log(`update: incomplete: ${branch} locks ${tag} but the checkout could not be updated (${message(error)}); ${SAFE_REPAIR}.`);
@@ -215,14 +238,16 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     // 9. Both copies hold the lock this run verified.
     let state;
     let working;
+    let staged;
     try {
       state = committedLockState(root, scoped, verified);
       working = readLock(root);
+      staged = git(['ls-files', '--stage', '-z', '--', LOCK_PATH]);
     } catch (error) {
       log(`update: incomplete: the lock could not be read back (${message(error)}); run fabraik check to judge it`);
       return 4;
     }
-    if (state !== 'same' || !isDeepStrictEqual(working, verified)) {
+    if (state !== 'same' || !isDeepStrictEqual(working, verified) || staged !== `${entry.mode} ${blob} 0\t${LOCK_PATH}\0`) {
       log('update: incomplete: the lock committed at HEAD or the one in the checkout is not the lock this run verified; find what changed it before you rely on this Home');
       return 4;
     }
@@ -249,12 +274,14 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   const nodePlatform = /** @type {NodeJS.Platform} */ (platform);
   try {
     const projects = coordinator.committedCoordinatedProjects(git, c0);
+    if (projects.length === 0) return activate();
     const { herdrCommand } = await import('./board-claim.mjs');
     const job = await coordinator.firstProjectJob({ hc: hc ?? herdrCommand('hc', 5_000), spaces: await coordinator.listSpaces(herdrApp ?? herdrCommand('herdr-app', 5_000)), projects, platform: nodePlatform });
     if (job !== undefined) return held(`a job of project ${job.name} is live or retained in terminal ${job.address}`);
     // Two enrolled clones of one repository share its lane, which is locked once.
-    const lanes = [...new Map(projects.map(({ path }) => {
+    const lanes = [...new Map(projects.map(({ name, path, repository }) => {
       const lane = coordinator.deliveryLaneRecords({ git: gitIn(path), gh, state: { ...deliveryState, platform: nodePlatform } });
+      if (lane.repo.toLowerCase() !== repository.toLowerCase()) throw new Error(`project "${name}"'s clone origin is ${lane.repo}, not ${repository}`);
       return [lane.context.lockPath, lane];
     })).values()];
     const laneHold = () => lanes.map((lane) => coordinator.deliveryLaneHold(lane, laneChanged)).find((hold) => hold !== undefined);

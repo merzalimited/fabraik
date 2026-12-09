@@ -20,8 +20,8 @@
 // Init --home: 0 published, committed or rebuilt, 1 refused without writes to the Home, 2 usage, 3 already set up,
 // 4 incomplete. It asks no questions and takes no answers file.
 // Update: 0 updated, 1 refused without writes, 2 usage/answers, 3 verified no-op, 4 incomplete.
-// Update in a Home: 0 activated, 1 refused with the lock unchanged, 2 usage, 3 already at the target, 4 incomplete. It
-// takes no --from or --answers.
+// Update in a Home: 0 activated, 1 refused with the lock unchanged, 2 usage, 3 already at the target, 4 incomplete or
+// the hold undecided, 7 held. It takes no --from or --answers.
 // Check: 0 healthy, 1 actionable findings, 2 usage, 4 any category unavailable.
 // Docs: 0 installed, 1 refused without writes, 2 usage, 3 verified no-op, 4 incomplete.
 // Move-cards: 0 moved, 1 refused without writes, 2 usage/answers, 4 incomplete. Its answers file holds one `board` object.

@@ -245,13 +245,14 @@ In a Home, `update` moves the lock to another release. `{{TAG}}` is optional her
 errors. Outside a Home, `update` still needs a tag. The lock's `canonical` repository is the authority for every release
 read.
 
-The command works in this order, and each step that fails leaves the lock unchanged:
+The command works in this order. A step before step 5 that fails leaves the lock unchanged; once step 5 has moved the
+branch, a failure exits 4 and prints the repair below.
 
 1. It requires a branch, a Git identity and no installed manifest. The lock committed at `HEAD`, its staged entry and the
    lock in the checkout must agree.
 2. It verifies the active release: its lock and its cache folder. A damaged selection refuses the update.
-3. It verifies the target release as an install does, builds its cache folder, or reuses one that verifies, and applies
-   the Home's seat overrides to it. A cache folder is never altered or removed, so every earlier release stays
+3. It verifies the target release as an install does, builds its cache folder, or reuses one that verifies, and checks
+   the Home's seat overrides against it. A cache folder is never altered or removed, so every earlier release stays
    resolvable.
 4. It decides the hold, below.
 5. It commits the new lock alone, as a child of the commit it started from, and moves the branch only if the branch is
@@ -287,8 +288,10 @@ For each coordinated project enrolled in the list committed at `HEAD`, a live or
 
 A held update has staged the target's cache folder, so the update that follows finds it. Where the locks are
 unavailable, on macOS and with an installed coordinator, the records are read again just before the write and no lock
-excludes a delivery that starts after. Finish or pause deliveries before updating there. If a read cannot be made, such
-as an unreadable Herdr reply or a committed project list that does not parse, the update exits 4 with the lock unchanged.
+excludes a delivery that starts after. Finish or pause deliveries before updating there. No job start waits for an
+update, so pause job starts before an update that changes either contract, as step 1 of
+[Drain the delivery lane](INSTALL-UPDATE.md#drain-the-delivery-lane) says. If a read cannot be made, such as an
+unreadable Herdr reply or a committed project list that does not parse, the update exits 4 with the lock unchanged.
 
 ##### Repair and rollback
 
