@@ -9646,8 +9646,7 @@ function forwardFixture({ coordinator = 't1', scope = 'spproject1', tabs = [['tb
   return fixture;
 }
 
-// With no inherited job live, forward replaces a predecessor's finished watcher in the notes tab and preserves unrelated tabs.
-test('forward starts nothing when no job of an earlier coordinator runs', async () => {
+test("forward replaces a predecessor's finished watcher in the job notes tab and leaves other tabs open when no job of an earlier coordinator runs", async () => {
   const fixture = forwardFixture({ tabs: [['tb1', '1'], ['tbnotes', 'job notes'], ['tbother', 'job notes']],
     jobs: [{ address: 't4', card: 41, parent: 't1' }, { address: 't5', card: 42, parent: 't3', state: 'finished' }],
     forwarders: [{ address: 't6', parent: 't3', exit: 0, tab: 'tbnotes' }] });
