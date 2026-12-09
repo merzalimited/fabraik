@@ -5670,6 +5670,21 @@ test("the Board's columns are five equal-width wells on canvas, each under a 2 h
   }
 });
 
+// new behaviour: a column narrowed to its minimum keeps its header action whole by wrapping it to a second line.
+test('a Board column header lets its action wrap below its title and count, so a narrow column never clips it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await seenScene(MERGE_VIEW_PROPS[2], mergeCache(), OK, {});
+  const column = boardColumnOf(host.render(), 'merged');
+  const action = nodeWithId(column, `${BOARD_ID}merged-seen-all`);
+  assert.ok(action, 'the Merged column draws Mark all seen');
+  const title = [...walk(column)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === 'MERGED');
+  assert.ok(title, 'the Merged column draws its title');
+  const row = [...walk(column)].map(([node]) => node).filter((node) => drawnIn(node, title) && drawnIn(node, action)).at(-1);
+  assert.ok(row && row !== column, 'the title and Mark all seen share a header row inside the column');
+  assert.equal(lastCall(column, 'min_w'), 214, 'the column is at least 214 wide');
+  assert.equal(called(row, 'flex_wrap').length, 1, 'the header row wraps, so Mark all seen drops below the title and count instead of being clipped');
+});
+
 // Every Coordinator line card 858's plan writes, so a test can see that a view draws exactly one of them.
 const COORDINATOR_LINES = ['Coordinator working', 'Coordinator waiting on you', 'Coordinator done', 'Coordinator idle', 'Coordinator starting',
   "No Coordinator tab in this project's space", 'Coordinator not running', 'No Herdr space for this project',
@@ -7109,6 +7124,8 @@ const checkedOf = (toggle) => called(toggle, 'pressed').at(-1)?.[0];
 const switchText = (toggle) => strings(toggle).join(' ').replace(/\s+/g, ' ').trim();
 const isSemibold = (node, text) => pathTo(node, text).some((found) => called(found, 'font_semibold').length > 0);
 const drawOrder = (tree, node) => [...walk(tree)].findIndex(([found]) => found === node);
+// A node's content in reading order: its svg nodes and its strings, whatever wraps them.
+const readingOrder = (node) => (typeof node === 'string' || node.kind === 'svg' ? [node] : node.kids.flatMap(readingOrder));
 const showFirstCalls = (host) => ran(host).filter(({ args }) => args[1] === 'show-first');
 
 function switchOf(tree, card) {
@@ -7227,7 +7244,8 @@ test("a Board card's move controls are ghost controls on its popover footer, Mov
         assert.deepEqual(icons.map((icon) => icon.path), [chevronRight], `${name}: holds the chevron-right icon`);
         assert.equal(lastCall(icons[0], 'size'), 14, `${name}: the icon is 14`);
         assert.deepEqual(strings(button).map((text) => text.trim()), ['Move to Ready'], `${name}: holds its words`);
-        assert.ok(drawOrder(button, icons[0]) < drawOrder(button, pathTo(button, 'Move to Ready').at(-1)), `${name}: the icon leads its words`);
+        const content = readingOrder(button);
+        assert.ok(content.indexOf(icons[0]) < content.findIndex((item) => typeof item === 'string' && item.trim() === 'Move to Ready'), `${name}: the icon leads its words`);
       } else if (label === 'Back to Backlog') {
         assert.deepEqual(icons.map((icon) => icon.path), [chevronLeft], `${name}: holds the chevron-left icon`);
         assert.equal(lastCall(icons[0], 'size'), 14, `${name}: the icon is 14`);
@@ -7272,7 +7290,7 @@ test('the Show me first switch slides its knob right on an accent track while on
   }
 });
 
-// existing behaviour: the switch's words read as before the redesign, "Show me first: " flush with its state word.
+// new behaviour: the switch's words read as before the redesign, "Show me first: " flush with its state word.
 test('a Board Show me first switch keeps its words together beside its track', async () => {
   const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
   const toggle = switchOf(tree, 6);
