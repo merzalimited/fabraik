@@ -369,10 +369,10 @@ A coordinated Claude Code Herdr job is pinned to the workflow version recorded w
 run that version's copy, as `$FABRAIK_WORKFLOW_ROOT/.claude/hooks/<x>`, and its merge-watch commands run from that
 copy, as [Deliver](../resume/references/deliver-reserve.md) spells them; no guard checks that spelling. The pin covers the
 `hooks` of `.claude/settings.json`, `scripts/lib/workflow-pin.mjs` and the delivery-lane contract, the blob of
-its test file. Before applying an update that changes any of them or the capability marker
-`scripts/lib/workflow-capabilities.json`, defer and report while any live or retained Herdr job record, `ready.json`
-reservation or watcher record for the repository exists. For a named release update that replaces
-or removes the installed lane contract, follow the delivery drain in the destination distribution's update guide.
+its test file. Before applying an update that changes any of them or the Herdr capability marker, defer and report
+while any live or retained Herdr job record, `ready.json` reservation or watcher record for the repository exists. For
+a named release update that replaces or removes the installed lane contract, follow the delivery drain in the
+destination distribution's update guide.
 Once that drain leaves only a receipt, run the destination updater on the original delivery host, under the original
 account and merge-watch state directory. The updater archives the receipt only after verifying its exact pull request
 merged or closed and its holder exited. Codex jobs are not pinned.
