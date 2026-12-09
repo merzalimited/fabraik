@@ -4201,11 +4201,11 @@ function sameDeliveryProcess({ pid, start }, readProcessStart) {
   }
 }
 
-function verifyDeliveryOrigin({ git, gh, origin, slug, binding }) {
+function verifyDeliveryOrigin({ git, gh, origin, slug, binding, bound }) {
   const verified = originRepository({ git, exec: gh, origin });
   const { id, nameWithOwner: repo } = verified;
   if (!DELIVERY_REPO.test(repo) || repo.toLowerCase() !== slug.toLowerCase() || id.length > 256
-    || (binding && binding.repositoryId !== id)) {
+    || (binding && binding.repositoryId !== id) || (bound !== undefined && bound !== id)) {
     throw deliveryError('GitHub could not verify the explicit origin repository.');
   }
   return verified;
@@ -4561,7 +4561,7 @@ export function deliveryLaneRecords({ git, gh, state }) {
   const origin = readOrigin({ git });
   const slug = deliveryOriginSlug(origin);
   if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
-  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined });
+  const { id, nameWithOwner: repo } = verifyDeliveryOrigin({ git, gh, origin, slug, binding: undefined, bound: undefined });
   const context = deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresenceOnly: true });
   return { storage, repo, context,
     readiness: () => context.lane(false) && entryAt(context.readyPath) !== undefined,
@@ -5345,7 +5345,9 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       || binding.parentAddress !== generation.parent || binding.threadId !== env.CODEX_THREAD_ID)) {
       throw deliveryError('the live Codex binding does not match the delivery job.');
     }
-    const verifyOrigin = () => verifyDeliveryOrigin({ git, gh, origin, slug, binding });
+    // A Claude job the Home bound to an enrolled project delivers only where its origin verifies as that repository id.
+    const bound = env.PRE_APPROVED_RUN_REPO;
+    const verifyOrigin = () => verifyDeliveryOrigin({ git, gh, origin, slug, binding, bound });
 
     const processIdentity = { pid, start: readProcessStart(pid) };
     const liveRow = async () => {
@@ -5381,7 +5383,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
             throw deliveryError('native queue delivery requires the pinned workflow version of the live Claude job.');
           }
         }
-        verified = verifyDeliveryOrigin({ git, gh: originGh, origin, slug, binding });
+        verified = verifyDeliveryOrigin({ git, gh: originGh, origin, slug, binding, bound });
       } catch (error) {
         if (options.mode === 'route') return routeVerdict(output, 'hold', ROUTE_UNVERIFIED);
         if (options.mode === 'queue-submit' || !(error instanceof OriginLookupUnavailable)) throw error;
@@ -5393,7 +5395,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     }
     const leaseContext = { lockRoot, accountHome, platform, worktree, generation, origin, assertLive, signal };
     if (options.mode === 'ready') {
-      const readLease = () => readDeliveryLease(leaseContext, binding?.repositoryId);
+      if (bound !== undefined) verifyOrigin();
+      const readLease = () => readDeliveryLease(leaseContext, binding?.repositoryId ?? bound);
       return await deliveryReadiness({ now, output, assertLive, waitTo, readLease }, options.seconds, generation.delivery);
     }
 
@@ -5406,7 +5409,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     let base;
     if (options.mode === 'watch') {
       if (codex) throw deliveryError('only the current Claude delivery holder can start an armed merge watch.');
-      const local = await readDeliveryLease(leaseContext, undefined);
+      if (bound !== undefined) verifyOrigin();
+      const local = await readDeliveryLease(leaseContext, bound);
       if (!local) throw deliveryError('the current job has no matching live delivery reservation.');
       id = local.repositoryId;
     } else {

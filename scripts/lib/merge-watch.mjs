@@ -389,6 +389,9 @@ async function waitForChecks({ pr, head, ready, deadline, gitExec, gitEnv, ghExe
     if (repo.nameWithOwner.toLowerCase() !== slug.toLowerCase()) {
       return { exitCode: 1, reason: `the origin ${slug} does not match the repository GitHub reports, ${repo.nameWithOwner}` };
     }
+    if (env.PRE_APPROVED_RUN_REPO !== undefined && repo.id !== env.PRE_APPROVED_RUN_REPO) {
+      return { exitCode: 1, reason: `the origin ${slug} is not the repository this job is bound to` };
+    }
     const read = (args) => ghAwaited(args, bound(repo.nameWithOwner));
     const base = repo.defaultBranch;
     if (!PLAIN_BRANCH.test(base)) return { exitCode: 1, reason: `the default branch ${JSON.stringify(base)} is not one plain branch name` };
