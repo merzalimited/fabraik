@@ -10900,6 +10900,7 @@ function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(
 const runFlag = (run, flag) => run[run.indexOf(flag) + 1];
 const runLabels = (run) => run.filter((_, index) => run[index - 1] === '--label');
 const changingCalls = (job) => job.calls.filter(([verb]) => ['label', 'send', 'run'].includes(verb));
+const repoLookups = (job) => job.tracker.log.calls.filter(([tool, verb]) => tool === 'repo' && verb === 'view').length;
 
 // new behaviour
 test("coordinator home: two enrolled projects each start card 5 under the home's coordinator", async (t) => {
@@ -10944,12 +10945,15 @@ test("coordinator home: two enrolled projects each start card 5 under the home's
 test('coordinator home: an enrolled start refuses an origin that is not the enrolled github.com repository and a workflow version without project-bound publication', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const repository = `${ENROLLED_OWNER}/enrolled`;
-  for (const { label, marker, origin, nameWithOwner, refusal } of [
-    { label: 'an origin on another host', origin: `https://gitlab.com/${repository}.git`,
+  // The clone's raw config names the enrolled repository throughout; the effective origin is what the fake git prints.
+  for (const { label, marker, origin, nameWithOwner, lookups, refusal } of [
+    { label: 'an effective origin on another host', origin: `https://gitlab.com/${repository}.git`, lookups: 0,
       refusal: () => 'Card 5 not started: Delivery stopped: the origin is not an explicit github.com repository.' },
-    { label: 'a GitHub repository of another name', nameWithOwner: `${ENROLLED_OWNER}/other`,
+    { label: 'an effective github.com origin carrying credentials', origin: `https://user:token@github.com/${repository}.git`, lookups: 0,
+      refusal: () => 'Card 5 not started: admission origin must not contain credentials' },
+    { label: 'a GitHub repository of another name', nameWithOwner: `${ENROLLED_OWNER}/other`, lookups: 1,
       refusal: (root) => `Card 5 not started: the origin of ${root} is ${repository} on GitHub as ${ENROLLED_OWNER}/other, not the enrolled ${repository}.` },
-    { label: 'an origin naming another repository that GitHub redirects to the enrolled one', origin: `https://github.com/${ENROLLED_OWNER}/renamed.git`,
+    { label: 'an origin naming another repository that GitHub redirects to the enrolled one', origin: `https://github.com/${ENROLLED_OWNER}/renamed.git`, lookups: 1,
       refusal: (root) => `Card 5 not started: the origin of ${root} is ${ENROLLED_OWNER}/renamed on GitHub as ${repository}, not the enrolled ${repository}.` },
     { label: 'a workflow version without the marker', marker: null,
       refusal: (root) => `Card 5 not started: its workflow version ${pinGit(root, 'rev-parse', 'refs/heads/main')} predates project-bound publication.` },
@@ -10958,10 +10962,18 @@ test('coordinator home: an enrolled start refuses an origin that is not the enro
     const home = homeBeside(enrolled);
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
       origin, nameWithOwner });
-    assert.equal(await job.start(5, { coordinatorRoot: home, repository }), 1, `${label}: ${job.lines.join('\n')}`);
+    const status = await job.start(5, { coordinatorRoot: home, repository });
+    if (lookups !== undefined) assert.equal(repoLookups(job), lookups, `${label}: repo view calls; ${job.lines.join('\n')}`);
+    assert.equal(status, 1, `${label}: ${job.lines.join('\n')}`);
     assert.equal(job.lines.at(-1), refusal(enrolled), label);
     assert.deepEqual(changingCalls(job), [], `${label}: no label, send or run`);
   }
+  // The enrolled effective origin is looked up exactly once and starts the card.
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = homeBeside(enrolled);
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+  assert.equal(await job.start(5, { coordinatorRoot: home, repository }), 0, job.lines.join('\n'));
+  assert.equal(repoLookups(job), 1, 'the enrolled origin makes one repo view call');
 });
 
 // new behaviour
@@ -10973,11 +10985,14 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
   const main = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
   const refusal = (bound) => `Card 5's session ${KEPT_SESSION} could not be resumed: its record is bound to ${bound}, not ${repository} (R_enrolled); `
     + 'nothing was started. hc rm t11 lets start begin card 5 afresh.';
-  for (const { label, binding, second, refused } of [
+  const unconfirmed = (carried) => `Card 5's session ${KEPT_SESSION} could not be resumed: its replacement t20 carries fabraik.repository ${carried}, not R_enrolled; the replacement was removed, and the old record t11 is kept.`;
+  for (const { label, binding, second, replacementBinding = 'R_enrolled', replaced, refused } of [
     { label: 'another repository id', binding: 'R_old', refused: refusal('R_old') },
     { label: 'no repository label', binding: undefined, refused: refusal('no repository') },
     { label: 'records carrying different repository ids', binding: 'R_enrolled', second: 'R_old',
       refused: `Card 5's session ${KEPT_SESSION} could not be resumed: its records carry different fabraik.repository labels; nothing was started. hc rm t11 and hc rm t12 lets start begin card 5 as a new session.` },
+    { label: 'a replacement whose read-back omits the repository label', binding: 'R_enrolled', replacementBinding: undefined, replaced: true, refused: unconfirmed('undefined') },
+    { label: 'a replacement whose read-back carries another repository id', binding: 'R_enrolled', replacementBinding: 'R_old', replaced: true, refused: unconfirmed('R_old') },
     { label: 'the enrolled repository id', binding: 'R_enrolled', refused: undefined },
   ]) {
     // Card 5's finished job of the enrolled project, kept in its tab job 5 with its session, run start and binding.
@@ -10987,13 +11002,19 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
     if (second) addKept(job, 't12', 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': second });
     Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
     for (const address of second ? ['t11', 't12'] : ['t11']) Object.assign(job.details[address], { cwd: enrolled, name: 'enrolled-job-5' });
-    launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
+    launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, ...(replacementBinding === undefined ? {} : { 'fabraik.repository': replacementBinding }) });
     const status = await job.start(5, { coordinatorRoot: home, repository, ...resumeOptions('file') });
     const said = `${label}: ${job.lines.join('\n')}`;
     if (refused) {
       assert.equal(status, 1, said);
       assert.equal(job.lines.at(-1), refused, said);
-      assert.deepEqual(job.calls.filter(([verb]) => ['run', 'kill', 'rm'].includes(verb)), [], `${label}: nothing is started or removed`);
+      const changes = job.calls.filter(([verb]) => ['run', 'kill', 'rm'].includes(verb));
+      if (replaced) {
+        assert.deepEqual(changes.map(([verb, address]) => (verb === 'run' ? verb : `${verb} ${address}`)), ['run', 'kill t20', 'rm t20'], `${label}: only the replacement is removed`);
+        assert.ok(job.details.t11, `${label}: the old record stays`);
+      } else {
+        assert.deepEqual(changes, [], `${label}: nothing is started or removed`);
+      }
     } else {
       assert.equal(status, 0, said);
       const [run, ...more] = job.runs();
@@ -11001,6 +11022,29 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
       assert.ok(run.includes('--resume') && run.includes(KEPT_SESSION), `${label}: ${run.join(' ')}`);
       assert.deepEqual(run.slice(run.indexOf('--json') + 2).filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), ['PRE_APPROVED_RUN_REPO=R_enrolled'], `${label}: ${run.join(' ')}`);
       assert.ok(runLabels(run).includes('fabraik.repository=R_enrolled'), `${label}: ${run.join(' ')}`);
+    }
+  }
+  // A live stopped job is continued only under the verified repository id.
+  for (const { label, binding } of [
+    { label: 'a stopped job bound to another repository id', binding: 'R_old' },
+    { label: 'a stopped job with no repository label', binding: undefined },
+    { label: 'a stopped job bound to the enrolled repository id', binding: 'R_enrolled' },
+  ]) {
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
+      pages: [leanBoardPage([issue(5, { status: 'In progress' })])], branches: [5] });
+    job.addJob('t15', 5, 'claude', 'done', { 'fabraik.stopped': 'overload', 'fabraik.space': 'spenrolled', ...(binding === undefined ? {} : { 'fabraik.repository': binding }) });
+    Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
+    Object.assign(job.details.t15, { cwd: enrolled, name: 'enrolled-job-5' });
+    const status = await job.start(5, { coordinatorRoot: home, repository });
+    const said = `${label}: ${job.lines.join('\n')}`;
+    const carried = job.calls.filter(([verb]) => ['label', 'send'].includes(verb));
+    if (binding === 'R_enrolled') {
+      assert.equal(status, 0, said);
+      assert.deepEqual(carried, [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']], said);
+    } else {
+      assert.deepEqual(carried, [], `${label}: no label cleared and no carry-on sent`);
+      assert.equal(status, 1, said);
+      assert.equal(job.details.t15.labels['fabraik.stopped'], 'overload', `${label}: the stop marker stays`);
     }
   }
 });
