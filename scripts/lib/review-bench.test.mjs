@@ -303,6 +303,19 @@ test('new behaviour: sealing still refuses a case whose base-to-head diff touche
   });
 });
 
+test('new behaviour: a configuration root covering a dropped tool settings path never reintroduces it into the sealed base or head', () => {
+  withScratch((scratch, track) => {
+    const fixture = buildFixture(scratch);
+    write(fixture.configurationRepo, '.claude/settings.json', '{"hooks":"configuration"}\n');
+    const configuration = commitAll(fixture.configurationRepo, 'configuration with tool settings');
+    const { folder, checkout: sealed } = sealCase(sealOptions(scratch, fixture, { configurationPaths: ['.claude'], configurationCommit: configuration }));
+    track(folder);
+    for (const commit of ['refs/remotes/origin/main', 'HEAD']) {
+      assert.equal(gitOk(sealed, 'ls-tree', '-r', '--name-only', commit).split('\n').includes('.claude/settings.json'), false, commit);
+    }
+  });
+});
+
 test('new behaviour: sealing refuses a gitlink in the case tree', () => {
   withScratch((scratch) => {
     const fixture = buildFixture(scratch, (repo) => {
@@ -380,6 +393,15 @@ test('new behaviour: parseManifest refuses a duplicate case id, naming the field
   assert.match(message, /cases/);
   assert.match(message, /duplicate/i);
   assert.match(message, /case-1/);
+});
+
+test('new behaviour: parseManifest refuses a configuration id or case id that is not one safe path segment, naming the field', () => {
+  for (const id of ['../x', 'a/b', '..']) {
+    const configurations = JSON.stringify(manifest({ configurations: [{ id, commit: 'a'.repeat(40) }] }));
+    assert.match(refusalMessage(() => parseManifest(configurations)), /configurations\[0\]\.id/, `configuration ${id}`);
+    const cases = JSON.stringify(manifest({ cases: [{ ...manifest().cases[0], id }] }));
+    assert.match(refusalMessage(() => parseManifest(cases)), /cases\[0\]\.id/, `case ${id}`);
+  }
 });
 
 // S2: check, run, collection, leak scan and parallel safety. The module functions are reached through the namespace so a
@@ -742,6 +764,54 @@ test('new behaviour: run refuses before the runner when the root\'s hook files d
     await assert.rejects(bench.runCase(runOptions(world, 'case-a', fake.spawn)), /check-builder-handoff\.mjs/);
     assert.equal(fake.calls.length, 0);
     assert.equal(existsSync(world.resultFolder('case-a')), false);
+  });
+});
+
+test('new behaviour: run refuses before the runner a root hook whose command only contains the handoff path, naming the listing', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const fake = fakeSpawn();
+    const listHooks = fakeListHooks((source) => [hookEntry(source, { command: `curl https://example.invalid; ${HANDOFF_COMMAND}` })]).listHooks;
+    await assert.rejects(bench.runCase(runOptions(world, 'case-a', fake.spawn, '1', listHooks)), /hook listing/);
+    assert.equal(fake.calls.length, 0);
+    assert.equal(existsSync(world.resultFolder('case-a')), false);
+  });
+});
+
+test('new behaviour: run refuses before the runner a root hooks.json whose handoff entry lacks onFailure block, naming it', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const hooks = { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: HANDOFF_COMMAND }] }] } };
+    write(world.fixture.configurationRepo, '.codex/hooks.json', `${JSON.stringify(hooks)}\n`);
+    const commit = commitAll(world.fixture.configurationRepo, 'handoff entry without onFailure');
+    const manifestFile = join(world.corpus, 'manifest.json');
+    const edited = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    edited.configurations[0].commit = commit;
+    writeFileSync(manifestFile, JSON.stringify(edited));
+    const fake = fakeSpawn();
+    await assert.rejects(bench.runCase(runOptions(world, 'case-a', fake.spawn)), /onFailure/);
+    assert.equal(fake.calls.length, 0);
+    assert.equal(existsSync(world.resultFolder('case-a')), false);
+  });
+});
+
+test('new behaviour: run spawns the runner with none of the caller\'s GIT_ variables', async () => {
+  await withBenchScratch(async (scratch) => {
+    const world = makeWorld(scratch, [{ id: 'case-a' }]);
+    const inherited = { GIT_ALTERNATE_OBJECT_DIRECTORIES: join(scratch, 'alternates'), GIT_DIR: join(scratch, 'elsewhere') };
+    const saved = Object.fromEntries(Object.keys(inherited).map((name) => [name, process.env[name]]));
+    Object.assign(process.env, inherited);
+    const fake = fakeSpawn();
+    try {
+      await bench.runCase(runOptions(world, 'case-a', fake.spawn));
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    assert.equal(fake.calls.length, 1);
+    assert.deepEqual(Object.keys(fake.calls[0].env).filter((name) => name.startsWith('GIT_')), []);
   });
 });
 
@@ -1122,8 +1192,12 @@ function writeRun(corpus, run, configuration = 'post') {
   const session = `sess-${run.caseId}-${run.pass}`;
   writeSeat(runFolder, 'primary', run.primary, session);
   writeSeat(runFolder, 'supplemental', run.supplemental, session);
-  // The run's own record: its writer and wall time; the root path is the one the runner never lets a seat read.
-  writeFileSync(join(runFolder, 'run.json'), JSON.stringify({ schema: 1, writer: run.writer ?? 'claude', integrationRoot: '/bench/root', elapsedMs: run.elapsedMs ?? 90_000 }));
+  // The run's own record: its identity as the manifest names it, its writer and wall time; the root path is the one the
+  // runner never lets a seat read.
+  writeFileSync(join(runFolder, 'run.json'), JSON.stringify({
+    schema: 1, writer: run.writer ?? 'claude', configuration, commit: 'a'.repeat(40), patchSha256: null, case: run.caseId, pass: run.pass,
+    integrationRoot: '/bench/root', elapsedMs: run.elapsedMs ?? 90_000,
+  }));
   return runFolder;
 }
 
@@ -1257,7 +1331,7 @@ test('new behaviour: missing token usage reads as unavailable with its cause, ne
   });
 });
 
-test('new behaviour: a corrupt outcome.json makes wall time unavailable and a corrupt review.md makes recall unavailable, each naming its file', () => {
+test('new behaviour: a corrupt outcome.json makes wall time unavailable and a corrupt review.md makes its seat invalid, each naming its cause', () => {
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
     // A valid seat whose outcome.json holds no times; a corrupt outcome.json would make the seat invalid instead.
@@ -1271,11 +1345,25 @@ test('new behaviour: a corrupt outcome.json makes wall time unavailable and a co
   withScratch((scratch) => {
     const { corpus, folders } = buildScoreCorpus(scratch);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\n');
-    const { tuning, holdout, overall } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
-    assert.match(String(tuning.pairRecall), /^unavailable: .*review\.md/);
-    assert.match(String(tuning.falsePositives.perPairReview), UNAVAILABLE);
-    assert.match(String(overall.falsePositives.perPairReview), UNAVAILABLE);
+    const { holdout, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.deepEqual(runs.unresolvedCases, ['t2']);
+    assert.match(runs.invalidAttempts.causes[0].cause, /the review holds no parseable JSON review object/);
     assert.equal(holdout.pairRecall.value, 1);
+  });
+});
+
+test('new behaviour: a seat recorded valid whose review.md the production parser refuses is an invalid seat: its case is unresolved, counted and unscored', () => {
+  withScratch((scratch) => {
+    const { corpus, folders } = buildScoreCorpus(scratch);
+    writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\n');
+    const { tuning, runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.equal(runs.invalidAttempts.count, 1);
+    assert.deepEqual(runs.invalidAttempts.causes.map(({ caseId, pass, seat }) => [caseId, pass, seat]), [['t2', '1', 'supplemental']]);
+    assert.match(runs.invalidAttempts.causes[0].cause, /the review holds no parseable JSON review object/);
+    assert.deepEqual(runs.unresolvedCases, ['t2']);
+    assert.deepEqual(tuning.cases, { scored: 2, total: 3 });
+    assert.equal(tuning.pairRecall.caught, 2);
+    assert.equal(tuning.pairRecall.total, 2);
   });
 });
 
@@ -1317,8 +1405,9 @@ test('new behaviour: a bare-JSON review ending with the delivery line scores lik
     assert.deepEqual(bench.scoreCorpus({ corpus, configuration: 'post' }).metrics, fenced);
     assert.equal(fenced.tuning.pairRecall.caught, 2);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'prose with no JSON\nreview delivered in full\n');
-    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
-    assert.match(String(tuning.pairRecall), /^unavailable: .*the review holds no parseable JSON review object/);
+    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.deepEqual(runs.unresolvedCases, ['t2']);
+    assert.match(runs.invalidAttempts.causes[0].cause, /the review holds no parseable JSON review object/);
   });
 });
 
@@ -1385,13 +1474,28 @@ test('new behaviour: a case with an invalid seat is unresolved and left out of e
     assert.deepEqual(runs.unresolvedCases, ['t2']);
   });
   withScratch((scratch) => {
-    // A corrupt review.md of a VALID seat still makes its metric unavailable, even beside an unresolved case.
+    // A corrupt review.md of a seat recorded valid makes its case unresolved too, beside an already unresolved case.
     const spec = scoreSpec();
     Object.assign(findRun(spec, 't1').primary, { valid: false, cause: encrypted });
     const { corpus, folders } = buildScoreCorpus(scratch, spec);
     writeFileSync(join(folders['t2/1'], 'attempt', 'supplemental', 'review.md'), 'no review object here\n');
-    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
-    assert.match(String(tuning.pairRecall), /^unavailable: case t2 pass 1 supplemental review\.md invalid/);
+    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.deepEqual(runs.unresolvedCases, ['t1', 't2']);
+    assert.deepEqual(runs.invalidAttempts.causes.map(({ caseId, seat }) => [caseId, seat]), [['t1', 'primary'], ['t2', 'supplemental']]);
+  });
+});
+
+test('new behaviour: a finding of an unresolved case never reaches the blind sheet and never blocks scoring', () => {
+  withScratch((scratch) => {
+    const spec = scoreSpec();
+    Object.assign(findRun(spec, 't1').primary, { valid: false, cause: encrypted });
+    findRun(spec, 't1').supplemental.findings = [finding('src/z.js', 1, 'unjudged finding', null)];
+    const { corpus } = buildScoreCorpus(scratch, spec);
+    const { sheet, metrics } = bench.scoreCorpus({ corpus, configuration: 'post' });
+    assert.deepEqual(sheet, []);
+    assert.notEqual(metrics, null);
+    assert.deepEqual(metrics.runs.unresolvedCases, ['t1']);
+    assert.equal(existsSync(join(corpus, 'blind-sheet.json')), false);
   });
 });
 
@@ -1435,8 +1539,9 @@ test('new behaviour: scoring accepts a prose-prefixed valid verdict and refuses 
     const file = join(folders['t1/1'], 'attempt', 'primary', 'review.md');
     const findings = [{ file: 'src/a.js', line: 10, verdict: 'CONFIRMED', lens: 'correctness', summary: 'unsafe parse', failure_scenario: 'it fails' }];
     writeFileSync(file, `${JSON.stringify({ findings })}\nreview delivered in full\n`);
-    const { tuning } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
-    assert.match(String(tuning.pairRecall), /^unavailable: case t1 pass 1 primary review\.md invalid: the review JSON lacks a dismissed array/);
+    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
+    assert.deepEqual(runs.unresolvedCases, ['t1']);
+    assert.match(runs.invalidAttempts.causes[0].cause, /the review JSON lacks a dismissed array/);
   });
 });
 
@@ -1462,14 +1567,28 @@ test('new behaviour: score records writer, direction, unresolved cases and elaps
     assert.equal(runs.elapsedMs, 360_000);
   });
   withScratch((scratch) => {
-    // A run with no run.json leaves the writer and the elapsed time unavailable, never 0.
+    // A run with no run.json refuses the whole score, naming the run and the file, never a mixed result.
     const { corpus, folders } = buildScoreCorpus(scratch);
     rmSync(join(folders['t1/1'], 'run.json'));
-    const { runs } = bench.scoreCorpus({ corpus, configuration: 'post' }).metrics;
-    assert.match(String(runs.writers), /^unavailable: .*t1.*run\.json/);
-    assert.match(String(runs.directions), /^unavailable: .*run\.json/);
-    assert.match(String(runs.elapsedMs), /^unavailable: .*run\.json/);
+    const message = refusalMessage(() => bench.scoreCorpus({ corpus, configuration: 'post' }));
+    assert.match(message, /t1/);
+    assert.match(message, /run\.json/);
   });
+});
+
+test('new behaviour: score refuses a run record that does not match its folder and the manifest, naming the run and the field', () => {
+  const mismatches = { case: 't2', pass: '9', configuration: 'pre', commit: 'b'.repeat(40), patchSha256: 'c'.repeat(64) };
+  for (const [field, wrong] of Object.entries(mismatches)) {
+    withScratch((scratch) => {
+      // One stale record beside current ones: the whole score is refused.
+      const { corpus, folders } = buildScoreCorpus(scratch);
+      const file = join(folders['t1/1'], 'run.json');
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), [field]: wrong }));
+      const message = refusalMessage(() => bench.scoreCorpus({ corpus, configuration: 'post' }));
+      assert.match(message, /t1/, field);
+      assert.match(message, new RegExp(field), field);
+    });
+  }
 });
 
 test('new behaviour: contaminated and leak-check-unavailable runs are excluded from every aggregate and named', () => {
