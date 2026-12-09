@@ -7467,9 +7467,9 @@ test('while a card is dragged over a column that would take it the column is out
   assert.deepEqual(ran(host), [], 'a release over a column that would not take the card runs nothing');
 });
 
-// The mockup's colours for each theme, written by hand from the theme variables of
-// .claude/worklog/job-113-reference/fabraik-queue-master-prototype.html under Herdr's role names, never read off the panel:
-// `ansi2` is the theme's `done`, and `dim` is its passing shade from the plan's text shade table.
+// The mockup's colours for each theme, written by hand from the theme variables of the Queue panel's master prototype
+// under Herdr's role names, never read off the panel: `ansi2` is the theme's `done`, and `dim` is its passing shade from
+// the text shade table in docs/DESIGN-SYSTEM-HERDR.md.
 const MOCKUP = {
   graphite: {
     surface: '#1b1d21', canvas: '#14161a', raised: '#22252b', popover: '#262a31', chrome: '#16181c', selected: '#2c313a',

@@ -589,7 +589,7 @@ const seenNotice = (t) => {
   return cause === null ? [] : [problemLine(t, `Seen merges not read: ${cause}`)];
 };
 
-// The chip leading a merge the owner has not seen: "New" in the foreground on a tint of done, outlined in it.
+// The chip leading a merge the owner has not seen: "New" in done's text shade on a tint of done, outlined in it.
 const newChip = (t) => roleChip(t, t.done, "New");
 
 // A merged opener's first row: its first line, led by the New chip while the merge is unseen.
