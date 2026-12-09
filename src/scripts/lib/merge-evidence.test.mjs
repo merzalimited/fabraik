@@ -427,6 +427,10 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     assert.equal(reviewFingerprint(withSection(cardSection), 'the saved write-up'), fingerprint(cardSection),
       `a Decision card opener after ${indent.length} leading spaces leaves the whole section hashed`);
   }
+  // regression guard: a card opener and summary with no `</details>` closer after them leave the whole section hashed.
+  const unclosedCard = reviewSection(...findingsBlock([DEFERRED_FINDING]), '', ...cardLines.slice(0, -1));
+  assert.equal(reviewFingerprint(withSection(unclosedCard), 'the saved write-up'), fingerprint(unclosedCard),
+    'a Decision card with no closer leaves the whole section hashed');
   const wholeMissingOpener = { [head]: statusReply(head, [deferralStatus(approvalOf(1, missingOpenerSection([DEFERRED_FINDING])))]) };
 
   // new behaviour: an approval lifts only the ordinary deferred hold; a sign-off fallback needs deferred=0 whatever the
