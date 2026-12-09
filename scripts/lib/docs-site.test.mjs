@@ -568,6 +568,16 @@ test('navbar title names the logo link independently of either theme image', asy
   assert.ok(!config.themeConfig.navbar.logo.alt);
 });
 
+test('navbar title stays visually hidden and available to assistive technology', () => {
+  const site = cssRules(readFileSync(path.join(root, 'src/docs-site/src/css/custom.css'), 'utf8'));
+  const rule = site.find(([selectors]) => selectors.includes('.navbar__brand > .navbar__title'));
+  assert.ok(rule, 'the navbar title has a visually hidden rule');
+  const body = rule[1];
+  assert.match(body, /(?:^|;)\s*position\s*:\s*absolute\s*(?:!\s*important\s*)?(?:;|$)/i, 'the title is positioned outside layout');
+  assert.match(body, /(?:^|;)\s*clip-path\s*:\s*inset\(\s*50%\s*\)\s*(?:!\s*important\s*)?(?:;|$)/i, 'the title is visually clipped');
+  assert.doesNotMatch(body, /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|content-visibility\s*:\s*hidden)\s*(?:!\s*important\s*)?(?:;|$)/i, 'the title remains available to assistive technology');
+});
+
 test('site config keeps strict link checks and renders each skill once', async () => {
   const config = await canonicalConfig();
   const sitePackage = JSON.parse(readFileSync(path.join(root, 'docs-site/package.json'), 'utf8'));
