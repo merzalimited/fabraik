@@ -1,10 +1,10 @@
-// linked-entry.test.mjs — every shared command run through a linked path to the repository behaves as a direct run.
-// Recurring cost: 40 short node processes (each command refused once directly, once linked); no network.
+// linked-entry.test.mjs — shared and Fabraik commands run through a linked repository behave as direct runs.
+// Recurring cost: 48 short node processes and fixture setup; no network.
 // Run: node --test scripts/lib/linked-entry.test.mjs
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, realpathSync, copyFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +72,49 @@ test('linked entry: every shared command run through a linked repository behaves
         assert.equal(linked.status, direct.status, `status differs\n${shown}`);
         assert.equal(unlink(linked.stdout), direct.stdout, `stdout differs\n${shown}`);
         assert.equal(unlink(linked.stderr), direct.stderr, `stderr differs\n${shown}`);
+      });
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+
+test('linked entry: Fabraik commands report direct-run refusals', async (t) => {
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'linked-entry-fabraik-')));
+  try {
+    const fixture = join(temp, 'fixture');
+    mkdirSync(join(fixture, 'scripts', 'lib'), { recursive: true });
+    mkdirSync(join(fixture, '.agents'));
+    // Importing the doc-lint fixture helper would also register its unrelated tests.
+    for (const path of [
+      'scripts/doc-lint.mjs', 'scripts/lib/doc-lint.mjs', 'scripts/lib/doc-lint-links.mjs',
+      'scripts/lib/doc-lint-citations.mjs', 'scripts/lib/doc-lint-verdict.mjs', 'scripts/lib/runtimes.mjs',
+    ]) copyFileSync(join(root, path), join(fixture, path));
+    writeFileSync(join(fixture, '.agents', 'factory-settings.json'), '{invalid');
+    const cwd = join(temp, 'cwd');
+    mkdirSync(cwd);
+    const link = join(temp, 'link');
+    const fixtureLink = join(temp, 'fixture-link');
+    symlinkSync(root, link, 'junction');
+    symlinkSync(fixture, fixtureLink, 'junction');
+    const cases = [
+      { path: 'scripts/doc-lint.mjs', base: fixture, linked: fixtureLink, status: 1, diagnostic: 'is not valid JSON' },
+      { path: 'scripts/lib/docs-route.mjs', base: root, linked: link, status: 1, diagnostic: 'no changed paths to admit' },
+      { path: 'scripts/lib/factory-commit.mjs', base: root, linked: link, status: 2, diagnostic: 'usage: factory-commit.mjs' },
+      { path: 'scripts/lib/init-docs-route.mjs', base: root, linked: link, status: 1, diagnostic: 'cannot read .agents/factory-manifest.json' },
+    ];
+    for (const { path, base, linked, status, diagnostic } of cases) {
+      await t.test(path, () => {
+        const direct = run(base, path, cwd);
+        const throughLink = run(linked, path, cwd);
+        const shown = `direct: ${JSON.stringify(direct)}\nlinked: ${JSON.stringify(throughLink)}`;
+        assert.equal(direct.status, status, `canonical status\n${shown}`);
+        assert.equal(direct.stdout, '', `canonical stdout\n${shown}`);
+        assert.ok(direct.stderr.includes(diagnostic), `canonical diagnostic\n${shown}`);
+        assert.equal(throughLink.status, status, `linked status\n${shown}`);
+        assert.equal(throughLink.stdout, '', `linked stdout\n${shown}`);
+        assert.ok(throughLink.stderr.includes(diagnostic), `linked diagnostic\n${shown}`);
       });
     }
   } finally {
