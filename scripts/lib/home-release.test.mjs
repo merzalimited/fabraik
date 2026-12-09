@@ -1516,6 +1516,20 @@ test('ANTI-REGRESSION: home update holds an incompatible activation while a job 
     }
   });
 
+  await t.test('a held receipt write lock exits 4', { skip: UNLOCKED_LANE }, async (st) => {
+    const home = coordinatedHome(st, { locked: HOLD_BASE });
+    const lane = join(home.world.lockRoot, DELIVERY_LOCK_LEAF);
+    mkdirSync(lane, { mode: 0o700 });
+    const lock = await lockLeadFile(join(lane, 'receipt-write.lock'), { waitMs: 0 });
+    assert.ok(lock, 'the test holds the lane receipt write lock');
+    try {
+      const result = await refused(home, LANE_ONLY, 4);
+      assert.match(result.text, /receipt lock is held/i, reply(result));
+    } finally {
+      lock.release();
+    }
+  });
+
   await t.test('a change to neither contract activates while a live job remains', async (st) => {
     const { fx, runners } = coordinatedHome(st, { locked: HOLD_BASE, job: 'live' });
     const result = await homeUpdate(fx, NEITHER.tag, exec, undefined, runners);
