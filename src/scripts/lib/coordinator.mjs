@@ -15,7 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { herdrCommand, jobTerminalListing, jobTerminals, interpretTerminal, isLive, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
-import { CONFIGURED_BOARD, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
+import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
 import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
@@ -26,7 +26,7 @@ import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
 import { checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
-  readCardMarker, readCoordinator, readFetchedSettings, readOrigin, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
+  readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeRecords, readyOnBoard } from './pre-approved-run.mjs';
@@ -445,12 +445,17 @@ export async function coordinatorTerminals({ root, coordinatorRoot = root, herdr
   };
   const coordinatorSpace = soleSpace(coordinatorRoot);
   const space = coordinatorRoot === root ? coordinatorSpace : soleSpace(root);
+  return { space, ...await coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform }) };
+}
+
+/** @param {{ spaces: Awaited<ReturnType<typeof listSpaces>>, coordinatorSpace: Awaited<ReturnType<typeof listSpaces>>[number] | undefined, hc: HerdrCommand, platform: string }} options */
+async function coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform }) {
   const tabs = coordinatorSpace?.tabs.filter(({ name }) => name === COORDINATOR_TAB) ?? [];
   if (tabs.length > 1) {
     throw new Error(`herdr-app ls lists ${tabs.length} ${COORDINATOR_TAB} tabs (${tabs.map(({ id }) => id).join(', ')}) in space ${coordinatorSpace.id}; close all but one`);
   }
   const [tab] = tabs;
-  if (!tab) return { space, tab, terminals: [] };
+  if (!tab) return { tab, terminals: [] };
   if (!tab.id || spaces.flatMap(({ tabs }) => tabs).filter(({ id }) => id === tab.id).length !== 1) {
     throw new Error(`herdr-app ls lists an ambiguous ${COORDINATOR_TAB} tab identity in space ${coordinatorSpace.id}`);
   }
@@ -458,7 +463,140 @@ export async function coordinatorTerminals({ root, coordinatorRoot = root, herdr
   for (const address of coordinatorTabAddresses(tab)) {
     terminals.push(await readCoordinatorTerminal(hc, address, platform));
   }
-  return { space, tab, terminals };
+  return { tab, terminals };
+}
+
+function checkMainHerdrSetting(repository, gh) {
+  let raw;
+  try {
+    raw = gh(['api', `repos/${repository}/contents/.agents/factory-settings.json?ref=main`, '--method', 'GET',
+      '--header', 'Accept: application/vnd.github.raw+json']);
+  } catch {
+    throw new Error('The settings file on GitHub main is unavailable.');
+  }
+  let settings;
+  try {
+    settings = JSON.parse(raw);
+  } catch {
+    throw new Error('The settings file on GitHub main is invalid JSON.');
+  }
+  if (!isRecord(settings)) throw new Error('The settings file on GitHub main is invalid. Expected a JSON object.');
+  if (!Object.hasOwn(settings, 'herdr')) throw new Error('The herdr setting is missing on GitHub main.');
+  if (settings.herdr === false) throw new Error('The herdr setting is false on GitHub main.');
+  if (settings.herdr !== true) throw new Error('The herdr setting on GitHub main is invalid. Expected a boolean.');
+  try {
+    readSettingsHeader(raw, '.agents/factory-settings.json');
+  } catch {
+    throw new Error('The settings file on GitHub main is invalid for this copy of the workflow.');
+  }
+}
+
+function checkEnrollmentBoard(project, gh) {
+  const board = project.readBoard((args) => {
+    try {
+      return gh(args);
+    } catch {
+      throw new Error('The GitHub board owner type is unavailable.');
+    }
+  });
+  let reply;
+  try {
+    reply = JSON.parse(gh(['api', 'graphql', '--raw-field', `query=${boardFieldsQuery(board)}`]));
+  } catch {
+    throw new Error('The GitHub board fields are unavailable.');
+  }
+  if (reply?.errors !== undefined) throw new Error('The GitHub board fields are unavailable.');
+  let fields;
+  try {
+    fields = assertProject(reply, board.owner, board.project, board.ownerType).project.fields;
+  } catch {
+    throw new Error('GitHub did not confirm the listed board is the requested open project.');
+  }
+  assertFieldSchema(fields);
+}
+
+/** @param {{ root: string, herdrApp: HerdrCommand, hc: HerdrCommand, print: (line: string) => void }} options */
+async function enrollmentWarnings({ root, herdrApp, hc, print }) {
+  const unavailable = 'WARN Herdr warnings unavailable. The local project inventory could not be verified.';
+  let spaces;
+  let space;
+  const platform = process.platform;
+  try {
+    spaces = await listSpaces(herdrApp);
+    const here = localProjectSpaces(spaces, root, platform);
+    if (here.length > 1) throw new Error();
+    [space] = here;
+  } catch {
+    print(unavailable);
+    return;
+  }
+  if (!space) return;
+
+  let incomplete = false;
+  try {
+    const { terminals } = await coordinatorTabTerminals({ spaces, coordinatorSpace: space, hc, platform });
+    if (terminals.some(({ state, running }) => state === 'live' && running)) {
+      print('WARN A Coordinator is running in the project’s own Herdr space.');
+    }
+  } catch {
+    incomplete = true;
+  }
+  try {
+    const jobs = await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space.id}`], true);
+    for (const { address, state } of jobs) {
+      const codex = await readRecord(hc, address, 'identify the retained job runtime', (native) => {
+        if (native.address !== address || native.state !== state || !['live', 'finished'].includes(state)
+          || native.labels?.['fabraik.role'] !== 'job' || native.labels['fabraik.space'] !== space.id) throw new Error();
+        return isCodexJobRecord({ native });
+      });
+      if (!codex) continue;
+      print('WARN The project’s Herdr space has a retained Codex job.');
+      break;
+    }
+  } catch {
+    incomplete = true;
+  }
+  if (incomplete) print(unavailable);
+}
+
+/** @param {{ readProject: () => ReturnType<typeof import('./home-project.mjs').readEnrollmentProject>, gh: (args: string[]) => string,
+ *   herdrApp: HerdrCommand, hc: HerdrCommand, print: (line: string) => void }} options */
+export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) {
+  let failed = false;
+  /** @template T @param {string} label @param {() => T} probe */
+  const check = (label, probe) => {
+    try {
+      const result = probe();
+      print(`PASS ${label}`);
+      return result;
+    } catch (error) {
+      failed = true;
+      const detail = redact(reasonOf(error)).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[URL]')
+        .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').slice(0, 300);
+      print(`FAIL ${label}. ${detail}`);
+    }
+  };
+  const project = check('Home list entry', readProject);
+  const listed = () => {
+    if (!project) throw new Error('Unavailable without a verified Home list entry.');
+    return project;
+  };
+  check('Clone origin', () => listed().checkClone());
+  check('Claude Code', () => {
+    const probe = spawnSync('claude', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 });
+    if (probe.status !== 0 || !/\b\d+\.\d+\.\d+\b/.test(probe.stdout)) throw new Error('Could not read a version from claude --version.');
+  });
+  check('Main Herdr setting', () => checkMainHerdrSetting(listed().repository, gh));
+  check('Board schema', () => checkEnrollmentBoard(listed(), gh));
+  check('Folder key', () => {
+    const { key, sharedKey } = listed();
+    if (!key) throw new Error('The listed clone folder does not produce a project key.');
+    if (sharedKey) throw new Error(`The key "${key}" belongs to another coordinated project. Rename a clone folder.`);
+  });
+  if (project) await enrollmentWarnings({ root: project.root, herdrApp, hc, print });
+  else print('WARN Herdr warnings unavailable without a verified Home list entry.');
+  return failed ? 1 : 0;
 }
 
 // A Coordinator can keep its native tab in another space. Its exact running record supplies the launch root.

@@ -1412,7 +1412,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "6cba2c10d2a0409d9c7fcd74941caadf0348a0763329a7a025bc3faf965c6435",
+      "sha256": "3c9ef528d1df7f79abd38f2dd070773ece79c8869187f5234a9055d829c73a9c",
       "executable": true
     },
     {
@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "a0720b43fcb6f17417da2ed99833e4c62bd34217615b7c1f9452afe11fb6ce63"
+      "sha256": "50aa55cbf721b335cd21d758d2ac92200a72d7346e4b95398440a9cf0b73f145"
     },
     {
       "path": "scripts/lib/board.test.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "f03f230b45116ff9785cc9d7496667db55b2a4cce2bc3b8a0db4004fa274e5bd"
+      "sha256": "32010ea2632ef619e6949778d28e6e4dad960f0193687f72f8a63a91fcc4c201"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "f25f219ee7f326b28db6f87a97a7edb2d13a8e7bb001c5edbdf2d594774853c0"
+      "sha256": "80e6635d330e1bc39d5b44e2ac8220903330d734ceea83a43edf934f6c926e5b"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
