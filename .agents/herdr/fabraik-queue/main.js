@@ -1602,6 +1602,11 @@ export default class Queue extends View {
     this.handled.set(versioned(item), localDate());
     this.failures.delete(item.key);
     this.keepFocusInSheet(item);
+    if (this.boardReturn?.key === item.key) {
+      this.boardReturn?.handle.release();
+      this.boardReturn = null;
+      this.focusHandle.focus();
+    }
     cx.notify();
   }
 
@@ -2701,7 +2706,7 @@ export default class Queue extends View {
     const role = t[KIND_ROLES[item.category]];
     const opener = { repository: item.repository, card: item.card };
     const refused = this.failures.get(item.key);
-    const choices = item.category === "suggested" ? suggestedChoices(item) : null;
+    const choices = item.category === "suggested" && !isRetro(item) ? suggestedChoices(item) : null;
     const footer = this.needsFooter(t, item, opener, choices);
     return h_flex().id(`${BOARD_ID}needs-entry-${item.key}`).w_full().items_stretch().overflow_hidden().rounded(6).bg(t.raised)
       .border_1().border_color(t.border).border_l(0)
@@ -2709,10 +2714,11 @@ export default class Queue extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(v_flex().pt(7).px(9).pb(8).gap(5)
           .child(h_flex().flex_wrap().items_center().gap(6).child(monoSpan(floorRef(item.card)).text_size(11).text_color(t.dim))
-            .child(roleChip(t, role, kindLabel(item), true)))
+            .child(roleChip(t, role, kindLabel(item), true, true)))
           .child(this.sheetOpener(`${BOARD_ID}needs-${item.key}`, opener).accessibility_label(`${kindLabel(item)}, card ${item.card}, ${item.title}`)
             .w_full().min_w(0).flex().flex_col().items_start().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
             .focus((s) => s.border_color(t.foreground))
+            .when(this.boardReturn?.key === item.key, (el) => el.track_focus(this.boardReturn?.handle))
             .child(div().text_size(13.5).font_semibold().line_height("19px").child(item.title)))
           .when(Boolean(text), (el) => el.child(div().w_full().truncate().text_size(11.5).text_color(t.muted).child(text)))
           .children(choices === null ? [] : this.scopeLines(t, item, opener, choices.excerpt))
@@ -2735,10 +2741,14 @@ export default class Queue extends View {
   // A Needs you entry's footer row on `popover`: a merge's solid Review merge, which opens its card's sheet, or a
   // suggestion's outlined Accept, drawn only beside its excerpt, and ghost Reject, each running its written action with its
   // receipt; none for any other kind. `choices` is a suggestion's, from the read its excerpt shows. Every control is inert
-  // while the sheet is open.
+  // while the sheet is open. A press takes the keyboard to the entry's title, which keeps it through the command and a
+  // refusal, and gives it to the view once a success turns the entry into its receipt.
   needsFooter(t, item, opener, choices) {
     const choice = (action, label, receipt, build) => this.response(t, item, `board-${action}`, label,
-      this.sheetOpen ? null : (_event, cx) => this.press(item, label, ["act", item.key, action, item.version], receipt, cx), false, false, build)
+      this.sheetOpen ? null : (_event, cx) => {
+        this.holdBoardFocus(item.key, cx);
+        this.press(item, label, ["act", item.key, action, item.version], receipt, cx);
+      }, false, false, build)
       .text_size(11.5).accessibility_label(`${label} card ${item.card}`);
     const controls = item.category === "merge"
       ? [solidFace(t, this.sheetOpener(`${BOARD_ID}review-${item.key}`, opener)).min_h(24).text_size(11.5).child("Review merge")]
