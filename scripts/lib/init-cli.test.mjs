@@ -1172,6 +1172,9 @@ test('fabraik init --home TAG sets up a fresh Home on an unborn branch whose nam
   assertCache(fx, release);
 });
 
+// `text` as the inside of a shell single-quoted string.
+const shellEscaped = (text) => text.replaceAll("'", "'\\''");
+
 // The PATH that puts a stand-in for a Git older than 2.45 before `path`: it rejects --no-lazy-fetch as such a Git does,
 // drops GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git found on `path`. POSIX only.
 // home-release.test.mjs keeps its own copy, because the two test files share no helper module.
@@ -1184,16 +1187,13 @@ function olderGitPath(base, path) {
     '  if [ "$arg" = --no-lazy-fetch ]; then echo "unknown option: --no-lazy-fetch" >&2; exit 129; fi',
     'done',
     'unset GIT_NO_LAZY_FETCH',
-    `PATH='${path.replaceAll("'", "'\\''")}'`,
+    `PATH='${shellEscaped(path)}'`,
     'export PATH',
     'exec git "$@"',
     '',
   ].join('\n'), { mode: 0o755 });
   return `${folder}${delimiter}${path}`;
 }
-
-// `text` as the inside of a shell single-quoted string.
-const shellEscaped = (text) => text.replaceAll("'", "'\\''");
 
 // The PATH that puts a stand-in before `path` which runs `action`, a line of shell, whenever `argument` is one of the
 // arguments of the call, and runs the real Git found on `path` otherwise. POSIX only.
@@ -1678,7 +1678,7 @@ test('fabraik init refuses a Home lock HEAD commits though a replacement view of
 });
 
 // What init prints, and exits 1 on, where HEAD's tree cannot be read without a fetch, so it cannot rule out a Home.
-const UNREAD_TREE_LINE = /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \(.+\), so init cannot rule out a Fabraik Home; fetch any missing objects or put Git right, then run init again$/m;
+const UNREAD_TREE_LINE = /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \(exit 128\), so init cannot rule out a Fabraik Home; fetch any missing objects or put Git right, then run init again$/m;
 
 // The trace's first line that starts a fetch, or -1.
 const fetchAt = (lines) => lines.findIndex((line) => / fetch( |$)/.test(line));
@@ -1741,15 +1741,24 @@ test('fabraik init refuses a repository whose branch ref names a tree, not a com
   assert.deepEqual(treeDigest(fx.target), before);
 });
 
-test('fabraik init names Git\'s own error as the cause of an unreadable tree under GIT_TRACE, never a trace line', (t) => {
+test('fabraik init names how Git ended as the cause of an unreadable tree, never a line Git printed, under GIT_TRACE and GIT_TRACE_PERFORMANCE', (t) => {
   const release = homeRelease();
   const { fx, clone, before } = treelessClone(t, release);
 
-  const result = fx.runWith({ GIT_TRACE: '1' }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  const result = fx.runWith({ GIT_TRACE: '1', GIT_TRACE_PERFORMANCE: '1' }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
   assert.equal(result.status, 1, report(result));
-  const cause = /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \((.+)\), so init cannot rule out a Fabraik Home; .+$/m.exec(result.stdout)?.[1];
-  assert.ok(cause !== undefined, `no unreadable-tree line\n${report(result)}`);
-  assert.doesNotMatch(cause, /trace:/, report(result));
-  assert.match(cause, /^fatal: /, report(result));
+  assert.match(result.stdout, UNREAD_TREE_LINE, report(result));
+  assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone');
+});
+
+test('fabraik init names the signal that ended Git\'s tree read as the cause of an unreadable tree', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const release = homeRelease();
+  const { fx, clone, before } = treelessClone(t, release);
+  const PATH = standInGitPath(fx.base, 'killed-ls-tree-git', String(fx.env.PATH), 'ls-tree', 'kill -KILL $$');
+
+  const result = fx.runWith({ PATH }, 'init', '--target', clone, '--answers', fx.answersFile('answers.json', ANSWERS));
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, /^\.agents\/fabraik-lock\.json: HEAD's tree could not be read without fetching \(SIGKILL\), so init cannot rule out a Fabraik Home; fetch any missing objects or put Git right, then run init again$/m, report(result));
   assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone');
 });
