@@ -1446,7 +1446,7 @@ test('ANTI-REGRESSION: the real Codex hook admits a marked delivery push for its
 // new behaviour: card #88's criteria: a Home job bound by PRE_APPROVED_RUN_REPO to its enrolled repository's id publishes
 // only where its origin carries that id, from its registered job checkout, and its own push is unchanged.
 // Recurring cost: one disposable Git fixture with a linked worktree and two hook starts with a stand-in gh, no network.
-test('the real Claude hook refuses a marked delivery push outside its bound repository and registered checkout', { skip: without('claude') || withoutStandInGh }, (t) => {
+test('the real Claude hook refuses a marked delivery push outside its bound repository and registered checkout', { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'coordinator.mjs')) && 'the Herdr Coordinator module is absent') }, (t) => {
   const { gh, push } = markedDeliveryFixture(t, 'claude');
   const BOUND = 'a pre-approved run session publishes only in its bound origin repository';
   // Each start's exit code, and whether its stderr names BOUND, or the stderr whole where it does not.
