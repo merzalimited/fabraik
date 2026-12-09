@@ -1784,6 +1784,14 @@
       "sha256": "db8893f9e9f217589f3ad4aefdb51f808a55151c803c7ce49d2427f1ade109b8"
     },
     {
+      "path": "scripts/lib/process-inspection.mjs",
+      "sha256": "cdeeb65782ff98141d722469965289fc9146ea1eb24e91001fb2a32b00789620"
+    },
+    {
+      "path": "scripts/lib/process-inspection.test.mjs",
+      "sha256": "27c539afad99ad6c228abd6994a806dc690ecf27cb6b8721abc01a047954ac92"
+    },
+    {
       "path": "scripts/lib/resume-start.mjs",
       "sha256": "d9fe3537a4e0f84ee32edd64d76e32086f0245366cb536bbc3dc67e87e350999"
     },
