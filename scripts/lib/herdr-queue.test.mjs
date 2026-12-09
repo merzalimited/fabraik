@@ -6266,6 +6266,22 @@ test('a Board card marks its state with a 3 wide rule at its left, a proposal is
   }
 });
 
+// existing behaviour: a proposal names itself a suggested card and never takes a column's state, as the Board did before the redesign.
+test('a Board proposal carries no column state chip, whatever its tracker column', async () => {
+  const cards = [
+    boardCard(1, 'Proposed: Review idea', 'In review', 1, { waitsOn: 'suggested' }),
+    boardCard(2, 'Proposed: Push idea', 'Awaiting push', 1, { waitsOn: 'suggested' }),
+    boardCard(3, 'Merging one', 'In review', 1),
+  ];
+  const tree = (await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', cards)] })).render();
+  for (const card of [1, 2]) {
+    const lines = strings(boardCardOf(tree, card));
+    assert.ok(lines.includes('Suggested card: accept or reject it in Needs you'), `card ${card} is a suggested card`);
+    assert.ok(!lines.includes('Merging') && !lines.includes('Awaiting your yes'), `card ${card}: a proposal carries no column state chip`);
+  }
+  assert.ok(strings(boardCardOf(tree, 3)).includes('Merging'), 'card 3: an In review card still carries its state chip');
+});
+
 // new behaviour: a Board card's title and its blocker link rest with a clear outline and take a foreground outline on
 // keyboard focus, so no box shows around them on a proposal's surface or inside a blocked note's tinted box.
 test("a Board card's title and blocker link rest with a clear outline and outline in the foreground on focus", async () => {
@@ -7254,6 +7270,17 @@ test('the Show me first switch slides its knob right on an accent track while on
     assert.equal(switchText(toggle), `Show me first: ${word}`, `card ${card}'s switch keeps its words`);
     assert.ok(strings(toggle).includes('Show me first: '), `card ${card}'s switch keeps "Show me first: "`);
   }
+});
+
+// existing behaviour: the switch's words read as before the redesign, "Show me first: " flush with its state word.
+test('a Board Show me first switch keeps its words together beside its track', async () => {
+  const tree = (await boardScene('/repos/a', moveCache(SHOW_CARDS))).render();
+  const toggle = switchOf(tree, 6);
+  assert.equal(toggle.kids.length, 2, 'the switch holds its track and one label');
+  const [track, label] = toggle.kids;
+  assert.ok(typeof label !== 'string', 'the label is one element');
+  assert.equal(lastCall(track, 'w'), 26, 'the switch track is 26 wide');
+  assert.equal(strings(label).join(''), 'Show me first: off', 'the words sit together in one label');
 });
 
 test("a Show me first press runs queue show-first with the card's key and the state pressed, keeps the keyboard on its title, then refreshes", async () => {
