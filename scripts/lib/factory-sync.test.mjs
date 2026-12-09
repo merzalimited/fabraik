@@ -286,7 +286,7 @@ test("the bound hook's Git runner on Windows spawns only the absolute Git from P
   const spawned = [];
   const stubs = {
     spawnSync: (file, args, options) => (spawned.push({ file, cwd: options?.cwd }), { status: 0, stdout: 'GIT_DIR\n', stderr: '' }),
-    execFileSync: (file) => (spawned.push({ file }), 'out'),
+    execFileSync: (file, args, options) => (spawned.push({ file, cwd: options?.cwd }), 'out'),
   };
   const env = { Path: '.;C:\\Git\\cmd' };
   const git = 'C:\\Git\\cmd\\git.exe';

@@ -10,11 +10,9 @@
 // A session the desktop app started in its sidebar has no such environment, so with no mark in the
 // environment the first is read as a whole line of the first message of the transcript the payload
 // names. In the desktop app a first message that cannot be read refuses every publish.
-import { execFileSync } from "node:child_process";
 import { blockReason, cleanupPermission } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, cleanupTrust, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
-import { gitEnvironment } from "../../scripts/lib/factory-sync.mjs";
-import { gitExecutable } from "../../scripts/lib/posix-shell.mjs";
+import { gitRunner } from "../../scripts/lib/factory-sync.mjs";
 import { fileRunMarks } from "../../scripts/lib/run-marks.mjs";
 import { LOCAL_HERDR_TERMINAL, treeSettings } from "../../scripts/lib/runtimes.mjs";
 import { workflowRoots } from "../../scripts/lib/workflow-pin.mjs";
@@ -30,14 +28,6 @@ const environmentMarks = {
 const environmentMarked = environmentMarks.preApprovedStart !== undefined;
 const inDesktopApp = process.env.CLAUDE_CODE_ENTRYPOINT === "claude-desktop";
 
-// A plain Git runner in `folder`, with the repository variables the environment carries cleared.
-function gitAt(folder) {
-  const env = gitEnvironment(5000);
-  const executable = gitExecutable({ env });
-  if (!executable) throw new Error("local Git is unavailable");
-  return (args) => execFileSync(executable, args, { cwd: folder, env, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
-}
-
 // A bound job's registered checkout, read only on the bound path so every other path loads without coordinator.mjs.
 // A failed load refuses the bound publish instead of crashing the hook, whose crash would let the call through.
 async function boundBinding(repositoryId, card) {
@@ -49,7 +39,7 @@ async function boundBinding(repositoryId, card) {
       throw error;
     };
   }
-  return { repositoryId, worktree: () => checkedJobCheckout(installedRoot, card, gitAt(installedRoot)).worktree };
+  return { repositoryId, worktree: () => checkedJobCheckout(installedRoot, card, gitRunner(installedRoot)).worktree };
 }
 
 /** @returns {never} */

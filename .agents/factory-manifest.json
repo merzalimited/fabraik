@@ -679,7 +679,7 @@
     },
     {
       "path": ".claude/hooks/block-unsafe-git.mjs",
-      "sha256": "fa3179b7a30ea64e1cad3bd38f36539267420a0de960ebe71e178cf3d100de7d"
+      "sha256": "a3c0e7eeb6400b0f07c90aa596f13d18083ca9b1cbfcefb5e239da6f6dc785b9"
     },
     {
       "path": ".claude/hooks/check-builder-handoff.mjs",
@@ -1653,11 +1653,11 @@
     },
     {
       "path": "scripts/lib/factory-sync.mjs",
-      "sha256": "f37891d5d9f4faa44a1d32ce3b5af74865cbff3f2b967271b58f82692fc82982"
+      "sha256": "254c7d769253353e49b4ec1b0305498e2616c85bb7ea3c3758fefe52f8a6211f"
     },
     {
       "path": "scripts/lib/factory-sync.test.mjs",
-      "sha256": "c5e91b70419ac0ff611a9d5c08a4b2a6f1d9896e2161617eeb25692b1cd49e9f"
+      "sha256": "b4101835615aac22082f2f5264b66db3ab2806d0578ca8a4f7fce8c5eecfb07b"
     },
     {
       "path": "scripts/lib/fake-gh.mjs",
