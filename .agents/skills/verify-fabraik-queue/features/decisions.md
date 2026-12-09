@@ -35,7 +35,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   proof even with the dock row drawn.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
-- Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.
+- Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## Gotchas
 

@@ -36,7 +36,7 @@ progress on the board.
   full strength.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
   unreadable. That fails the proof even with the columns drawn.
-- Return: press the x at the header's right end, labelled Close. The overlay closes and the Inbox shows.
+- Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## Gotchas
 

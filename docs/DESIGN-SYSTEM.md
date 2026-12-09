@@ -73,8 +73,8 @@ Start at the page for the surface you change, and follow its links to any other 
 | Surface | Page |
 |---|---|
 | The repository documents site: theme mapping and component patterns | [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) |
-| The Herdr add-on's Agents delivery controls, queue panel and spaces list | [DESIGN-SYSTEM-HERDR.md](DESIGN-SYSTEM-HERDR.md) |
-| The Decisions, Floor and Board views over the Herdr window | [DESIGN-SYSTEM-VIEWS.md](DESIGN-SYSTEM-VIEWS.md) |
+| The Herdr add-on's Agents delivery controls, queue panel and spaces list, and the queue panel's per-theme palette | [DESIGN-SYSTEM-HERDR.md](DESIGN-SYSTEM-HERDR.md) |
+| The Decisions, Floor and Board views over the Herdr window, their shared header and the Board's Also waiting strip | [DESIGN-SYSTEM-VIEWS.md](DESIGN-SYSTEM-VIEWS.md), the Board at [Board view](DESIGN-SYSTEM-VIEWS.md#board-view) |
 
 ## Where to go next
 
