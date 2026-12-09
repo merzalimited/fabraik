@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "0a6569fbeceb0043dfd612721a7713a016985828d5ec7a8882b2dfdd66c9cb53"
+      "sha256": "73819cd996961933fa9f1d746dd8a73477cc77b1df237137c25551d302d4c1cb"
     },
     {
       "path": "scripts/lib/azure-api.mjs",
@@ -1497,7 +1497,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "c5df592a9f76109eaf3d731cf489491dc7b4de744d1dee82ef4d8c20310cb972"
+      "sha256": "b675493411622dc1f0f13adcff9ab8139afa93f1b3a6b41e2714891d6b466a55"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "f84cb62e13135d755728c2953360834398e58c2239abb0b7ae0504ed94d65024"
+      "sha256": "788ef2ec8e7f88df725e86137144560f0556ee82f3aeae232ae6f2dc2e969954"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "81a1f290324895593104e9f785bee78eacf039f89cbb891449e0e9f37e16df90"
+      "sha256": "f3032ea32ebeab05f1c0b3b1c12a92224ede941dfbf22e3db94587e26af66d04"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1917,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "ab5e4abc2cf25dba3706f4964339971c194a6291e76fd84e9f56637923282f96"
+      "sha256": "a6488bbdc9a4e96402cd13cf36acaa5d0419459821e64e3bf6cea1204eb07d77"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

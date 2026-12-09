@@ -2439,10 +2439,10 @@ if (reply === undefined) {
 
 // new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
 // `approve-deferral` writes on the pull request head he was shown, its description naming the deferred count and the
-// review fingerprint: the SHA-256 of the published body's Review section lines joined with a line feed, computed here
-// over the fixture's literal section. A stale head, a fingerprint that differs and a write-up deferring nothing each
-// exit 1 writing nothing; a repeat whose approval is already the latest writes nothing; a malformed argument exits 2
-// before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer that
+// review fingerprint: the SHA-256 of the published body from its one `## Review` line through its end, computed here
+// over the literal suffix the fixture ends with. A stale head, a fingerprint that differs, a write-up deferring nothing
+// and one with a second `## Review` line each exit 1 writing nothing; a repeat whose approval is already the latest
+// writes nothing; a malformed argument exits 2 before any read. The expected outcomes come from card #213's acceptance criteria 1 and 2 and the owner's answer that
 // the approval stamps the exact commit and review he was shown. The fixture fixes the pull request read as the
 // repository's open-branch read, `gh pr list --repo <repository> --head job/<card> --state open`.
 test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the exact head and review he was shown", async (t) => {
@@ -2454,8 +2454,11 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
     '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
   const deferredSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1');
   const settledSection = reviewSection('Review: tier=code rounds=1 raised=1 fixed=1 dismissed=0 deferred=0');
-  const fingerprintOf = (section) => createHash('sha256').update(section).digest('hex');
+  // The fingerprint of a body that ends with `## Review` and then `section`, as `bodyWith` writes it.
+  const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section}`).digest('hex');
   const bodyWith = (section) => `## Summary\n\nCard 7 ships the retry.\n\n## Review\n${section}`;
+  // A second `## Review` line inside a fence after the findings, so the body's readers see one Review section.
+  const fencedSecondSection = `${deferredSection}\n\`\`\`text\n## Review\n\`\`\`\n`;
   const description = `Owner approved 1 deferred finding at review ${fingerprintOf(deferredSection)}`;
   const otherStatus = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
   const approvalStatus = { context: 'fabraik/owner-deferral', state: 'success', description, target_url: null };
@@ -2491,7 +2494,7 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
   const approve = (head, review) => ['approve-deferral', '--card=7', `--head=${head}`, `--review=${review}`];
 
   // Each row: its label, the command, the pull request body and head statuses, and the exit code, the writes and, on
-  // exit 0, what it says. A refusal is one `owner-queue: ` line on stderr.
+  // exit 0, what it says. A refusal is one `owner-queue: ` line on stderr, matching the row's `stderr` where it has one.
   const rows = [
     { row: 'the exact head and review', args: approve(HEAD, fingerprintOf(deferredSection)), code: 0,
       writes: [{ endpoint: `repos/${BOARD_SLUG}/statuses/${HEAD}`, fields: { state: 'success', context: 'fabraik/owner-deferral', description } }],
@@ -2501,15 +2504,17 @@ test("ANTI-REGRESSION: approve-deferral writes the owner's approval only for the
     { row: 'a write-up deferring nothing', args: approve(HEAD, fingerprintOf(settledSection)), fixture: { body: bodyWith(settledSection) }, code: 1 },
     { row: 'a repeat whose approval is already the latest', args: approve(HEAD, fingerprintOf(deferredSection)),
       fixture: { statuses: [otherStatus, approvalStatus] }, code: 0, said: 'already approved' },
+    { row: 'a second `## Review` line inside a fence after the findings', args: approve(HEAD, fingerprintOf(fencedSecondSection)),
+      fixture: { body: bodyWith(fencedSecondSection) }, code: 1, stderr: /needs exactly one ## Review line/ },
   ];
   const observed = [];
-  for (const { row, args, fixture, code: expectedCode } of rows) {
+  for (const { row, args, fixture, code: expectedCode, stderr } of rows) {
     const { code, logged, errors, writes } = await run(args, fixture);
     const last = logged.at(-1) ?? '';
     observed.push({
       row, code, writes,
       said: code === 0 ? (/already approved/.test(last) ? 'already approved' : last) : undefined,
-      refused: expectedCode === 1 ? errors.length === 1 && errors[0].startsWith('owner-queue: ') : errors,
+      refused: expectedCode === 1 ? errors.length === 1 && errors[0].startsWith('owner-queue: ') && (stderr?.test(errors[0]) ?? true) : errors,
     });
   }
   assert.deepEqual(observed, rows.map(({ row, code, writes = [], said }) => ({ row, code, writes, said, refused: code === 1 ? true : [] })));

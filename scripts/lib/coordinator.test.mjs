@@ -6364,8 +6364,9 @@ test('ANTI-REGRESSION: bound Herdr jobs submit two checked queue entries without
 
 // new behaviour: a bound Herdr job whose write-up defers one finding to the owner submits its queue entry only where the
 // owner's approval at its head, the commit status `fabraik/owner-deferral`, names that count and the review fingerprint:
-// the SHA-256 of the Review section lines joined with a line feed, computed here over the fixture's literal section. An
-// entry without it is refused before any enqueue. The expected outcomes come from card #213's acceptance criteria 1 and 2.
+// the SHA-256 of the write-up from its one `## Review` line through its end, computed here over the literal suffix
+// both the saved write-up and the published body end with. An entry without it is refused before any enqueue. The
+// expected outcomes come from card #213's acceptance criteria 1 and 2.
 test("213 a bound Herdr job's queue submit enqueues an owner-approved deferral and refuses an unapproved one", async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
   const HOLD = "merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD";
@@ -6373,9 +6374,10 @@ test("213 a bound Herdr job's queue submit enqueues an owner-approved deferral a
   const { command, mutationAttempts, assertNoReservation, unexpectedCalls } = queueDeliveryWorld(t);
   const section = ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>',
     '<summary>Review findings</summary>', '', '- The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
-  const review = `\n\n## Review\n${section}`;
+  const suffix = `## Review\n${section}`;
+  const review = `\n\n${suffix}`;
   const approval = (sha) => JSON.stringify({ sha, total_count: 1, statuses: [{ context: 'fabraik/owner-deferral', state: 'success', target_url: null,
-    description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(section).digest('hex')}` }] });
+    description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(suffix).digest('hex')}` }] });
 
   const approved = command(approvedPull, { review, statuses: { [approvedPull.head]: approval(approvedPull.head) } });
   assert.equal(await approved.result, 0, approved.job.output.join('\n'));

@@ -708,8 +708,9 @@ test('967 board --waits --herdr prints the Herdr verdict', () => {
 });
 
 // new behaviour: with --herdr a write-up whose only hold is a deferred finding merges where the commit status
-// fabraik/owner-deferral at HEAD approves its count and review fingerprint, the SHA-256 of the Review section lines
-// computed here over the literal fixture, and waits on check without it; a write-up with no deferred finding reads no status.
+// fabraik/owner-deferral at HEAD approves its count and review fingerprint, the SHA-256 of the write-up from its one
+// `## Review` line through its end, computed here over the literal suffix the fixture ends with, and waits on check
+// without it; a write-up with no deferred finding reads no status.
 test('213 board --waits --herdr merges a card whose only hold is an owner-approved deferral', () => {
   const origin = 'https://github.com/example/project.git';
   const finding = '- The retry message names no cause; deferred to #214.';
@@ -719,7 +720,7 @@ test('213 board --waits --herdr merges a card whose only hold is an owner-approv
   assert.ok(deferred.endsWith(`## Review\n${section}`), 'the deferred write-up ends with its Review section');
   const approval = {
     context: 'fabraik/owner-deferral', state: 'success', target_url: null,
-    description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(section).digest('hex')}`,
+    description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(`## Review\n${section}`).digest('hex')}`,
   };
   const run = (writeUp, statuses) => {
     let head = '';

@@ -2310,10 +2310,11 @@ test('967 a Herdr publication needs the head its review named', (t) => {
 
 // new behaviour: a Herdr job, under either mark, merges a write-up that defers findings to the owner only where the
 // owner's approval at HEAD, the commit status `fabraik/owner-deferral`, names the deferred count and the review
-// fingerprint of both the saved write-up and the published body: the SHA-256 of each one's Review section lines joined
-// with a line feed, computed here over the fixture's literal section. A missing approval, one on another head, a
-// published review that differs from the approved one, and an unreadable status reply each refuse; marking ready and a
-// merge deferring nothing read no status. The expected outcomes come from card #213's acceptance criteria 1 and 2.
+// fingerprint of both the saved write-up and the published body: the SHA-256 of each one from its one `## Review` line
+// through its end, computed here over the literal suffix the fixture ends with. A missing approval, one on another
+// head, a published review that differs from the approved one, and an unreadable status reply each refuse; marking
+// ready and a merge deferring nothing read no status. The expected outcomes come from card #213's acceptance
+// criteria 1 and 2.
 test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner's approval of that review at HEAD", (t) => {
   const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
   const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
@@ -2322,6 +2323,7 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
   const finding = '- The retry message names no cause; deferred to #214.';
   const section = deferredSection(finding);
   const deferred = edit(edit(CLEAR, 'Nothing', finding), `## Review\n\n${REVIEW_LINE}\n`, `## Review\n${section}`);
+  assert.ok(deferred.endsWith(`## Review\n${section}`), 'the deferred write-up ends with its Review section');
   const replaced = edit(deferred, section, deferredSection('- The cache key ignores the locale; deferred to #215.'));
   const deferredLine = 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1';
   // new behaviour: once either body defers a finding, both must carry the approved count and fingerprint, so a published
@@ -2331,7 +2333,7 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
   const approval = (sha) => JSON.stringify({ sha, total_count: 2, statuses: [
     { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null },
     { context: 'fabraik/owner-deferral', state: 'success', target_url: null,
-      description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(section).digest('hex')}` },
+      description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(`## Review\n${section}`).digest('hex')}` },
   ] });
   const approved = { [HEAD_COMMIT]: approval(HEAD_COMMIT) };
   const statusRead = /^gh api repos\/acme\/widgets\/commits\/[0-9a-f]{40}\/status\?per_page=100$/;
