@@ -10948,14 +10948,14 @@ const realRefsGit = (root, fake) => (args) => (args[0] === 'rev-parse' && (args.
   ? execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }) : fake(args));
 
 // new behaviour
-test('coordinator home: an enrolled start refuses a foreign origin before the follow-main drain can look it up', async (t) => {
+test('coordinator home: an enrolled start looks up its origin once and refuses an origin changed during the follow-main drain', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const repository = `${ENROLLED_OWNER}/enrolled`;
   const fixture = (origin) => {
     const enrolled = enrolledRepository(t, 'enrolled');
     const home = homeBeside(enrolled);
     const local = oweContractDrain(enrolled);
-    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), origin });
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
     const fake = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root: enrolled, origin: origin ?? `https://github.com/${ENROLLED_OWNER}/enrolled.git` });
     return { enrolled, home, local, job, git: realRefsGit(enrolled, fake) };
   };
@@ -10970,6 +10970,39 @@ test('coordinator home: an enrolled start refuses a foreign origin before the fo
   addRetained(held.job, 't11', retainedArgv([pinMark(held.enrolled, held.local)]), { ...workflowLabels(held.local), 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' });
   assert.equal(await held.job.start(6, { coordinatorRoot: held.home, repository, git: held.git }), 1, held.job.lines.join('\n'));
   assert.ok(held.job.lines.at(-1)?.includes(FRESH_STARTS_PAUSE), held.job.lines.join('\n'));
+  // A delivery state in a scratch folder, so the drain's lane read touches nothing of the host's.
+  const scratchDelivery = () => {
+    const world = deliveryWorld(t);
+    return { platform: 'linux', accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir };
+  };
+  // With the enrolled origin and no job holding the drain, the drain reaches the clear delivery lane: the origin is looked up
+  // once, the job launches bound to that lookup's repository id, and the open-draft read names the enrolled repository.
+  const clear = fixture(undefined);
+  assert.equal(await clear.job.start(5, { coordinatorRoot: clear.home, repository, git: clear.git, deliveryState: scratchDelivery() }), 0, clear.job.lines.join('\n'));
+  assert.equal(repoLookups(clear.job), 1, `repo view calls; ${clear.job.lines.join('\n')}`);
+  const { id } = JSON.parse(clear.job.tracker.options.rawGh(['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', `https://github.com/${repository}.git`]));
+  const [run, ...more] = clear.job.runs();
+  assert.deepEqual(more, [], clear.job.lines.join('\n'));
+  const launched = run.slice(run.indexOf('--json') + 2);
+  assert.deepEqual(launched.filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), [`PRE_APPROVED_RUN_REPO=${id}`], launched.join(' '));
+  assert.deepEqual(runLabels(run).filter((label) => label.startsWith('fabraik.repository=')), [`fabraik.repository=${id}`], run.join(' '));
+  const draftReads = clear.job.tracker.log.calls.filter(([tool, verb]) => tool === 'pr' && verb === 'list');
+  assert.notEqual(draftReads.length, 0, 'the open draft pull requests are read');
+  for (const read of draftReads) assert.equal(read[read.indexOf('--repo') + 1], `github.com/${repository}`, read.join(' '));
+  // The effective origin switches to another repository at the drain's first Herdr call and stays switched: the start is
+  // refused after the drain, with no lookup of the new origin and nothing labelled, sent or run.
+  const changed = fixture(undefined);
+  let switched = false;
+  const git = (args) => (switched && args[0] === 'remote' && args[1] === 'get-url' ? `https://github.com/${ENROLLED_OWNER}/foreign.git\n` : changed.git(args));
+  const herdrApp = (args) => {
+    if (repoLookups(changed.job) > 0) switched = true;
+    return changed.job.herdrApp(args);
+  };
+  assert.equal(await changed.job.start(5, { coordinatorRoot: changed.home, repository, git, herdrApp, deliveryState: scratchDelivery() }), 1, changed.job.lines.join('\n'));
+  assert.equal(repoLookups(changed.job), 1, `repo view calls; ${changed.job.lines.join('\n')}`);
+  assert.ok(!changed.job.tracker.log.calls.some(([tool, verb, ...rest]) => tool === 'repo' && verb === 'view' && rest.some((arg) => arg.includes('foreign'))), 'no lookup of the changed origin');
+  assert.equal(changed.job.lines.at(-1), `Card 5 not started: the origin of ${changed.enrolled} changed while the workflow drain was read; nothing was started.`);
+  assert.deepEqual(changingCalls(changed.job), [], 'no label, send or run');
 });
 
 // new behaviour
@@ -11600,12 +11633,8 @@ test("ANTI-REGRESSION: a pending contract drain pauses fresh starts in its scope
   // root's follow-main would hold. A fresh start of card 6 pauses; card 5's own resume continues.
   const ownScope = async (card) => {
     const root = workflowRepository(t);
-    const local = pinGit(root, 'rev-parse', 'refs/heads/main');
+    const local = oweContractDrain(root);
     repairWorkflowSnapshot({ cwd: root, commit: local });
-    writeFileSync(join(root, 'scripts', 'lib', 'workflow-pin.mjs'), '// pin changed\n');
-    pinGit(root, 'commit', '-am', 'Change a shared contract');
-    pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    pinGit(root, 'reset', '--hard', local);
     pinGit(root, 'branch', 'job/5');
     const job = pinnedFixture(root);
     addRetained(job, 't11', retainedArgv([pinMark(root, local)]), workflowLabels(local));
