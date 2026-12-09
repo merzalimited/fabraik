@@ -17,10 +17,10 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, symlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validReleaseTag } from './fabraik-release.mjs';
 import { gitEnvironment, parseManifest, regionText, verifyManifest } from './factory-sync.mjs';
@@ -153,16 +153,20 @@ function sourceRelease(source, env) {
 
 // An empty repository to install into, and a way to start the command against it with standard input closed. The
 // environment keeps the Git configuration of the machine and of its user out, drops the variables git sets for a hook,
-// which would point every git call of the command at the repository the suite runs in, and points the home folder at
-// a seeded one.
+// which would point every git call of the command at the repository the suite runs in, points the home folder at
+// a seeded one and the cache folder of every platform beneath the scratch folder, so no run reaches a machine cache.
 /** @typedef {{ body?: string, status?: number, headers?: Record<string, string> }} PublicReply */
 /** @param {{ source?: string, path?: string } & ({ legacy?: undefined, public?: undefined } | { legacy: Record<string, string>, public: Record<string, PublicReply> })} [options] */
 function scratch(t, options = {}) {
   const { source = SOURCE } = options;
   const base = mkdtempSync(join(tmpdir(), 'fabraik-init-cli-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
   const target = join(base, 'target');
   const home = join(base, 'home');
+  t.after(() => {
+    // A Home's release cache is read-only, so it is made writable before it can be removed.
+    for (const cache of [join(base, 'cache'), join(home, 'Library', 'Caches')]) makeWritable(cache);
+    rmSync(base, { recursive: true, force: true });
+  });
   const releaseFile = join(base, 'release-replies.json');
   const publicFile = join(base, 'public-replies.json');
   for (const folder of ['.claude', '.codex']) mkdirSync(join(home, folder), { recursive: true });
@@ -172,7 +176,7 @@ function scratch(t, options = {}) {
   writeFileSync(globalConfig, '');
   const kept = gitEnvironment();
   const env = fakeGh.env(
-    { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config'), HOME: home, USERPROFILE: home, FAKE_BOARD, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, GIT_OPTIONAL_LOCKS: '0' },
+    { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: join(base, 'config'), XDG_CACHE_HOME: join(base, 'cache'), LOCALAPPDATA: join(base, 'cache'), HOME: home, USERPROFILE: home, FAKE_BOARD, FAKE_RELEASE: releaseFile, FAKE_PUBLIC_RELEASE: publicFile, GIT_OPTIONAL_LOCKS: '0' },
     Object.keys(process.env).filter((name) => !(name in kept)),
   );
   if (options.path !== undefined) env[Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'] = options.path;
@@ -183,13 +187,17 @@ function scratch(t, options = {}) {
   writeFileSync(publicFile, JSON.stringify(options.public ?? (release?.manifest.canonical === PUBLIC ? publicReplies(release) : {})));
 
   let runCount = 0;
-  const run = (...args) => {
+  // `overrides` change the command's environment; a name given as undefined is left out of it.
+  /** @param {Record<string, string | undefined>} overrides @param {string[]} args */
+  const runWith = (overrides, ...args) => {
     const callsFile = join(base, `calls-${runCount++}.jsonl`);
     writeFileSync(callsFile, '');
-    const result = spawnSync(process.execPath, [releaseFetchPreload, join(source, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, FAKE_RELEASE_CALLS: callsFile } });
+    const childEnv = Object.fromEntries(Object.entries({ ...env, ...overrides, FAKE_RELEASE_CALLS: callsFile }).filter(([, value]) => value !== undefined));
+    const result = spawnSync(process.execPath, [releaseFetchPreload, join(source, 'scripts/fabraik.mjs'), ...args], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
     const transcript = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     return { ...result, transcript };
   };
+  const run = (...args) => runWith({}, ...args);
   const answersFile = (name, answers) => {
     const path = join(base, name);
     writeFileSync(path, JSON.stringify(answers));
@@ -207,7 +215,19 @@ function scratch(t, options = {}) {
   };
   const index = () => git('ls-files', '--stage', '-z');
   const receipt = () => JSON.parse(readFileSync(join(target, MANIFEST), 'utf8')).release;
-  return { base, target, home, env, run, answersFile, release, commit, index, receipt };
+  return { base, target, home, env, run, runWith, answersFile, release, git, commit, index, receipt };
+}
+
+// Give every folder and file beneath `root` its write bit back, following no link.
+function makeWritable(root) {
+  const stat = lstatSync(root, { throwIfNoEntry: false });
+  if (stat === undefined || stat.isSymbolicLink()) return;
+  if (!stat.isDirectory()) {
+    chmodSync(root, 0o644);
+    return;
+  }
+  chmodSync(root, 0o755);
+  for (const name of readdirSync(root)) makeWritable(join(root, name));
 }
 
 // Every folder, file and link beneath `root`, the `.git` folder included: each file as its mode and the fingerprint of
@@ -764,4 +784,861 @@ test('ANTI-REGRESSION: a canonical migration proves both releases before writing
     assert.deepEqual(held.receipt(), previous.receipt, refusal.label);
     assert.deepEqual(image(held), before, refusal.label);
   }
+});
+
+// A Home: a hand-built public release of three files, one executable, and the paths and bytes `init --home` must
+// leave. The lock and the policy files are written out by hand from the plan's record, never rendered by the command.
+const HOME_TAG = 'v1.4.0';
+const HOME_COMMIT = '0123456789abcdef0123456789abcdef01234567';
+const LOCK = '.agents/fabraik-lock.json';
+const PROJECT_LIST = '.agents/home-projects.json';
+const SETTINGS = '.agents/factory-settings.json';
+const HOME_PATHS = [LOCK, SETTINGS, PROJECT_LIST].sort();
+const PROJECT_LIST_BYTES = '{"projects":[]}\n';
+const SETTINGS_BYTES = '{\n  "version": 1,\n  "seats": {}\n}\n';
+const HOME_FILES = [
+  { path: '.githooks/home-fixture', bytes: '#!/bin/sh\nexit 0\n', executable: true },
+  { path: 'docs/home-fixture.md', bytes: '# Home fixture\n' },
+  { path: 'scripts/lib/home-fixture.mjs', bytes: 'export const fixture = 1;\n' },
+];
+const HOME_CACHE_ENTRIES = ['.githooks/', '.githooks/home-fixture', 'docs/', 'docs/home-fixture.md', 'scripts/', 'scripts/lib/', 'scripts/lib/home-fixture.mjs'];
+
+function homeRelease(tag = HOME_TAG, id = 41, assetId = 410) {
+  const entries = HOME_FILES.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
+  const files = HOME_FILES.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') }));
+  return { ...releaseFixture({ canonical: PUBLIC, entries }, files, tag, id, assetId), commit: HOME_COMMIT };
+}
+
+// The lock a Home locked to `release` holds, byte for byte; `fields` replace or add values, each written as raw JSON.
+function lockBytes(release, fields = {}) {
+  const record = { version: '1', canonical: `"${PUBLIC}"`, tag: `"${release.tag}"`, commit: `"${release.commit}"`, id: String(release.receipt.id), assetId: String(release.receipt.assetId), digest: `"${release.receipt.digest}"`, ...fields };
+  return `{\n${Object.entries(record).map(([key, value]) => `  "${key}": ${value}`).join(',\n')}\n}\n`;
+}
+
+// A scratch target whose GitHub serves `release` on the public route, with a Git identity unless told otherwise, and its
+// repository made again with `refFormat` where one is given.
+/** @param {import('node:test').TestContext} t @param {ReturnType<typeof homeRelease>} release @param {{ identity?: boolean, legacy?: Record<string, string>, refFormat?: 'files' | 'reftable' }} [options] */
+function homeScratch(t, release, { identity = true, legacy = attestReplies(release), refFormat } = {}) {
+  const fx = scratch(t, { legacy, public: publicReplies(release) });
+  if (refFormat !== undefined) {
+    rmSync(join(fx.target, '.git'), { recursive: true });
+    fx.git('init', '--quiet', `--ref-format=${refFormat}`);
+    fx.git('config', 'maintenance.auto', 'false');
+  }
+  if (identity) {
+    fx.git('config', 'user.name', 'Home Owner');
+    fx.git('config', 'user.email', 'owner@example.invalid');
+  }
+  return fx;
+}
+
+// Where the platform keeps the cache, as the scratch environment places it: under XDG_CACHE_HOME or LOCALAPPDATA, or
+// under the home folder on macOS.
+const cacheBase = (fx) => process.platform === 'darwin' ? join(fx.home, 'Library', 'Caches') : join(fx.base, 'cache');
+const cacheRoot = (fx) => join(cacheBase(fx), 'fabraik', 'releases');
+const cacheFolder = (fx, release) => join(cacheRoot(fx), release.receipt.digest.replace(':', '-'));
+const headOf = (target, env) => spawnSync('git', ['-C', target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env }).stdout;
+const trackedPaths = (fx) => fx.git('ls-tree', '-r', '--name-only', 'HEAD').split('\n').filter(Boolean);
+// The target with its git folder, its HEAD, and the whole cache base.
+const homeImage = (fx) => ({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env), cache: existsSync(cacheBase(fx)) ? treeDigest(cacheBase(fx)) : 'absent' });
+
+// The cache folder of `release` holds exactly its files with their bytes, none writable; on POSIX every folder, the top
+// included, and the executable file are 0o555.
+function assertCache(fx, release) {
+  const folder = cacheFolder(fx, release);
+  assert.deepEqual(Object.keys(treeDigest(folder)).sort(), HOME_CACHE_ENTRIES);
+  for (const { path, bytes, executable } of HOME_FILES) {
+    const file = join(folder, path);
+    assert.ok(readFileSync(file).equals(Buffer.from(bytes)), `${path} bytes`);
+    const mode = lstatSync(file).mode & 0o777;
+    assert.equal(mode & 0o222, 0, `${path} is writable (${mode.toString(8)})`);
+    if (process.platform !== 'win32' && executable) assert.equal(mode, 0o555, path);
+  }
+  if (process.platform !== 'win32') {
+    for (const entry of ['', ...HOME_CACHE_ENTRIES.filter((path) => path.endsWith('/'))]) {
+      assert.equal((lstatSync(join(folder, entry)).mode & 0o777).toString(8), '555', `folder ${entry || 'top'}`);
+    }
+  }
+}
+
+test('fabraik init --home TAG commits only the lock and the two policy files and builds a read-only cache under the asset digest', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'unrelated.txt'), 'staged before the run\n');
+  fx.git('add', '--', 'unrelated.txt');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  assert.equal(fx.git('diff', '--cached', '--name-only').trim(), 'unrelated.txt', 'the staged file stays staged and out of the commit');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockBytes(release));
+  for (const { path } of HOME_FILES) assert.equal(existsSync(join(fx.target, path)), false, `${path} was written into the Home`);
+  assert.deepEqual(readdirSync(cacheRoot(fx)), [release.receipt.digest.replace(':', '-')]);
+  assertCache(fx, release);
+});
+
+test('fabraik init --home TAG reruns: nothing to do exits 3, a missing cache is rebuilt, and files left by an interrupted run are adopted and committed', async (t) => {
+  const release = homeRelease();
+  await t.test('all in place, then the cache folder removed', (st) => {
+    const fx = homeScratch(st, release);
+    const first = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(first.status, 0, report(first));
+    const before = homeImage(fx);
+    const again = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(again.status, 3, report(again));
+    assert.deepEqual(homeImage(fx), before);
+
+    makeWritable(cacheFolder(fx, release));
+    rmSync(cacheFolder(fx, release), { recursive: true });
+    const rebuilt = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(rebuilt.status, 0, report(rebuilt));
+    assertCache(fx, release);
+  });
+
+  await t.test('all in place, rerun under each pathspec preference', (st) => {
+    const fx = homeScratch(st, release);
+    const first = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(first.status, 0, report(first));
+    const before = homeImage(fx);
+    for (const name of ['GIT_GLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+      const again = fx.runWith({ [name]: '1' }, 'init', '--home', release.tag, '--target', fx.target);
+      assert.equal(again.status, 3, `${name}: ${report(again)}`);
+      assert.match(again.stdout, /^already set up: nothing written; /m, `${name}: ${report(again)}`);
+      assert.deepEqual(homeImage(fx), before, name);
+    }
+  });
+
+  await t.test('the three files left untracked by an interrupted run', (st) => {
+    const fx = homeScratch(st, release);
+    const left = { [LOCK]: lockBytes(release), [PROJECT_LIST]: PROJECT_LIST_BYTES, [SETTINGS]: SETTINGS_BYTES };
+    mkdirSync(join(fx.target, '.agents'));
+    for (const [path, bytes] of Object.entries(left)) writeFileSync(join(fx.target, path), bytes);
+    const adopted = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(adopted.status, 0, report(adopted));
+    assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+    for (const [path, bytes] of Object.entries(left)) assert.equal(readFileSync(join(fx.target, path), 'utf8'), bytes, path);
+  });
+
+  await t.test('a committed Home with no Git identity rebuilds its missing cache', (st) => {
+    const fx = homeScratch(st, release);
+    const first = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(first.status, 0, report(first));
+    const head = headOf(fx.target, fx.env);
+    fx.git('config', '--unset', 'user.name');
+    fx.git('config', '--unset', 'user.email');
+    fx.git('config', 'user.useConfigOnly', 'true');
+    makeWritable(cacheFolder(fx, release));
+    rmSync(cacheFolder(fx, release), { recursive: true });
+    const rebuilt = fx.runWith({ GIT_AUTHOR_NAME: undefined, GIT_AUTHOR_EMAIL: undefined, GIT_COMMITTER_NAME: undefined, GIT_COMMITTER_EMAIL: undefined, EMAIL: undefined }, 'init', '--home', release.tag, '--target', fx.target);
+    assert.equal(rebuilt.status, 0, report(rebuilt));
+    assertCache(fx, release);
+    assert.equal(headOf(fx.target, fx.env), head);
+    assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  });
+});
+
+test('fabraik init --home TAG refuses and writes nothing', async (t) => {
+  const release = homeRelease();
+  const writeHomeFile = (fx, path, bytes) => {
+    mkdirSync(dirname(join(fx.target, path)), { recursive: true });
+    writeFileSync(join(fx.target, path), bytes);
+  };
+  const linkOutside = (fx, name, link) => {
+    const outside = join(fx.base, name);
+    mkdirSync(outside);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+    return { check: () => assert.deepEqual(readdirSync(outside), [], `${name} stays empty`) };
+  };
+  // Each case prepares a fresh Home and may name what the refusal must say; `prepare` may return another target, extra
+  // environment, and a check of its own.
+  const cases = [
+    { what: 'manifest present', prepare: (fx) => writeHomeFile(fx, MANIFEST, '{}\n') },
+    { what: 'lock for another tag', prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(homeRelease('v1.3.0', 40, 400))) },
+    { what: 'lock with an unknown key', prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { x: '1' })) },
+    { what: 'lock with id 0', says: /lock id/, prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { id: '0' })) },
+    { what: 'lock for the same tag with another valid digest', says: /lock digest differs from the canonical release/, prepare: (fx) => writeHomeFile(fx, LOCK, lockBytes(release, { digest: `"sha256:${'1'.repeat(64)}"` })) },
+    {
+      what: 'a tracked lock deleted from the work tree', says: /\.agents\/fabraik-lock\.json is tracked at HEAD but missing; restore it from Git history/,
+      prepare: (fx) => {
+        const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+        assert.equal(set.status, 0, report(set));
+        rmSync(join(fx.target, LOCK));
+      },
+    },
+    {
+      what: 'a tracked lock deleted under a replacement view that hides it', says: /\.agents\/fabraik-lock\.json is tracked at HEAD but missing; restore it from Git history/,
+      prepare: (fx) => {
+        const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+        assert.equal(set.status, 0, report(set));
+        // HEAD's commit is replaced by one whose tree lacks the lock, built in an index of its own.
+        const hidden = (...args) => {
+          const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: { ...fx.env, GIT_INDEX_FILE: join(fx.base, 'hidden-index') } });
+          assert.equal(step.status, 0, step.stderr);
+          return step.stdout.trim();
+        };
+        hidden('read-tree', 'HEAD');
+        hidden('update-index', '--force-remove', LOCK);
+        const head = fx.git('rev-parse', 'HEAD').trim();
+        fx.git('replace', head, fx.git('commit-tree', hidden('write-tree'), '-m', 'the lock hidden').trim());
+        assert.ok(!trackedPaths(fx).includes(LOCK), 'the replacement view still shows the lock');
+        rmSync(join(fx.target, LOCK));
+      },
+    },
+    {
+      what: 'a lock committed at HEAD as a symlink', says: /the lock committed at HEAD is not a regular file; commit \.agents\/fabraik-lock\.json as a regular file/,
+      prepare: (fx) => {
+        // Git keeps a link's target in a blob, so the healthy lock text committed as a link parses as the lock.
+        writeHomeFile(fx, LOCK, lockBytes(release));
+        fx.git('update-index', '--add', '--cacheinfo', `120000,${fx.git('hash-object', '-w', LOCK).trim()},${LOCK}`);
+        fx.git('-c', 'core.hooksPath=.git/disabled-hooks', 'commit', '--quiet', '-m', 'lock as a link');
+        assert.match(fx.git('ls-tree', 'HEAD', '--', LOCK), /^120000 blob /);
+      },
+    },
+    {
+      what: 'a lock committed at HEAD as a folder', says: /the lock committed at HEAD is not a regular file; commit \.agents\/fabraik-lock\.json as a regular file/,
+      prepare: (fx) => {
+        writeHomeFile(fx, `${LOCK}/entry`, 'a file in a folder at the lock path\n');
+        fx.commit();
+        rmSync(join(fx.target, LOCK), { recursive: true });
+        writeHomeFile(fx, LOCK, lockBytes(release));
+        assert.match(fx.git('ls-tree', 'HEAD', '--', LOCK), /^040000 tree /);
+      },
+    },
+    {
+      what: 'a working lock that differs from the lock committed at HEAD', says: /lock differs from the lock committed at HEAD; restore \.agents\/fabraik-lock\.json from Git history/,
+      prepare: (fx) => {
+        writeHomeFile(fx, LOCK, lockBytes(homeRelease('v1.3.0', 40, 400)));
+        writeHomeFile(fx, PROJECT_LIST, PROJECT_LIST_BYTES);
+        writeHomeFile(fx, SETTINGS, SETTINGS_BYTES);
+        fx.commit();
+        writeHomeFile(fx, LOCK, lockBytes(release));
+      },
+    },
+    {
+      what: 'a lock committed at HEAD that is not valid JSON', says: /lock differs from the lock committed at HEAD; restore \.agents\/fabraik-lock\.json from Git history/,
+      prepare: (fx) => {
+        writeHomeFile(fx, LOCK, 'this is not json\n');
+        writeHomeFile(fx, PROJECT_LIST, PROJECT_LIST_BYTES);
+        writeHomeFile(fx, SETTINGS, SETTINGS_BYTES);
+        fx.commit();
+        writeHomeFile(fx, LOCK, lockBytes(release));
+      },
+    },
+    {
+      what: 'a corrupt current-branch ref with no working lock', says: /HEAD does not resolve to a commit/,
+      prepare: (fx) => {
+        // The Home is made again with loose refs, so that its current branch's ref is a file to corrupt.
+        rmSync(join(fx.target, '.git'), { recursive: true });
+        fx.git('init', '--quiet', '--ref-format=files');
+        fx.git('config', 'maintenance.auto', 'false');
+        fx.git('config', 'user.name', 'Home Owner');
+        fx.git('config', 'user.email', 'owner@example.invalid');
+        writeHomeFile(fx, 'README.md', 'a Home with history\n');
+        fx.commit();
+        // A malformed loose ref for the current branch makes HEAD exit 1 as an unborn branch does, though the branch exists.
+        const ref = readFileSync(join(fx.target, '.git', 'HEAD'), 'utf8').trim().slice('ref: '.length);
+        writeFileSync(join(fx.target, '.git', ref), 'not an object name\n');
+        const resolved = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: fx.env });
+        assert.equal(resolved.status, 1, `rev-parse exited ${resolved.status}`);
+        assert.equal(existsSync(join(fx.target, LOCK)), false, 'a working lock exists');
+      },
+    },
+    { what: 'invalid project list', prepare: (fx) => writeHomeFile(fx, PROJECT_LIST, 'not a project list\n') },
+    { what: 'invalid settings', prepare: (fx) => writeHomeFile(fx, SETTINGS, '{"version":2}\n') },
+    { what: 'failed attestation', legacy: { [verifyAssetLine(release)]: hash(release.bytes) } },
+    {
+      what: 'no Git identity', identity: false,
+      prepare: (fx) => {
+        fx.git('config', 'user.useConfigOnly', 'true');
+        return { env: { GIT_AUTHOR_NAME: undefined, GIT_AUTHOR_EMAIL: undefined, GIT_COMMITTER_NAME: undefined, GIT_COMMITTER_EMAIL: undefined, EMAIL: undefined } };
+      },
+    },
+    {
+      // The target is a plain folder: only the inherited variables would make it the work tree of the scratch repository.
+      what: 'an inherited GIT_DIR pointing to another repository',
+      prepare: (fx) => {
+        const plain = join(fx.base, 'plain');
+        mkdirSync(plain);
+        return { target: plain, env: { GIT_DIR: join(fx.target, '.git'), GIT_WORK_TREE: plain }, check: () => assert.deepEqual(readdirSync(plain), [], 'the plain folder stays empty') };
+      },
+    },
+    { what: '.agents linked to an outside folder', prepare: (fx) => linkOutside(fx, 'outside-agents', join(fx.target, '.agents')) },
+    { what: 'fabraik/releases linked to an outside folder', prepare: (fx) => linkOutside(fx, 'outside-releases', cacheRoot(fx)) },
+    {
+      what: 'an existing corrupt cache folder',
+      prepare: (fx) => {
+        for (const { path, bytes } of HOME_FILES) {
+          const file = join(cacheFolder(fx, release), path);
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, path.endsWith('.md') ? `${bytes}edited\n` : bytes);
+        }
+      },
+    },
+  ];
+  for (const { what, says, identity = true, legacy, prepare = () => undefined } of cases) {
+    await t.test(what, (st) => {
+      const fx = homeScratch(st, release, { identity, ...(legacy === undefined ? {} : { legacy }) });
+      const { target = fx.target, env = {}, check = () => {} } = prepare(fx) ?? {};
+      const before = homeImage(fx);
+      const refused = fx.runWith(env, 'init', '--home', release.tag, '--target', target);
+      assert.equal(refused.status, 1, report(refused));
+      if (says) assert.match(refused.stdout, says, report(refused));
+      assert.deepEqual(homeImage(fx), before);
+      check();
+    });
+  }
+});
+
+test('fabraik init --home TAG commits on the real HEAD under a replacement view', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'unrelated.txt'), 'committed before the run\n');
+  fx.commit();
+  const real = fx.git('rev-parse', 'HEAD').trim();
+  // A replacement of HEAD's commit by one with an empty tree hides the unrelated file from every read that honours it.
+  const emptyTree = spawnSync('git', ['-C', fx.target, 'mktree'], { encoding: 'utf8', env: fx.env, input: '' });
+  assert.equal(emptyTree.status, 0, emptyTree.stderr);
+  fx.git('replace', real, fx.git('commit-tree', emptyTree.stdout.trim(), '-m', 'the file hidden').trim());
+  assert.equal(fx.git('ls-tree', '-r', '--name-only', 'HEAD').trim(), '', 'the replacement view still shows the file');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  const atReal = (...args) => {
+    const step = spawnSync('git', ['-C', fx.target, ...args], { encoding: 'utf8', env: { ...fx.env, GIT_NO_REPLACE_OBJECTS: '1' } });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout;
+  };
+  assert.equal(atReal('rev-parse', 'HEAD^').trim(), real, 'the new commit is not on the real HEAD');
+  assert.deepEqual(atReal('ls-tree', '-r', '--name-only', 'HEAD').split('\n').filter(Boolean), ['unrelated.txt', ...HOME_PATHS].sort());
+  assert.equal(atReal('show', 'HEAD:unrelated.txt'), 'committed before the run\n');
+});
+
+test('fabraik init --home TAG sets up a fresh Home whose refs are kept in the reftable format', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release, { refFormat: 'reftable' });
+  assert.equal(fx.git('rev-parse', '--show-ref-format'), 'reftable\n');
+  assert.equal(headOf(fx.target, fx.env), '', 'the Home already has a commit');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), lockBytes(release));
+  assertCache(fx, release);
+});
+
+test('fabraik init --home TAG sets up a fresh reftable Home though the handed environment carries GIT_DIR naming another repository', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release, { refFormat: 'reftable' });
+  assert.equal(fx.git('rev-parse', '--show-ref-format'), 'reftable\n');
+  const other = join(fx.base, 'other');
+  mkdirSync(other);
+  const inOther = (...args) => spawnSync('git', ['-C', other, ...args], { encoding: 'utf8', env: fx.env });
+  assert.equal(inOther('init', '--quiet').status, 0);
+  assert.equal(inOther('-c', 'user.name=Other', '-c', 'user.email=other@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'other').status, 0);
+  const otherHead = headOf(other, fx.env);
+  assert.notEqual(otherHead, '', 'the other repository has no commit');
+  assert.equal(headOf(fx.target, fx.env), '', 'the Home already has a commit');
+
+  const result = fx.runWith({ GIT_DIR: join(other, '.git') }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1');
+  assert.deepEqual(trackedPaths(fx), HOME_PATHS);
+  assert.equal(headOf(other, fx.env), otherHead, 'the other repository moved');
+});
+
+test('fabraik init --home TAG sets up a fresh Home on an unborn branch whose name ends in a non-breaking space', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'README.md'), 'a commit on main\n');
+  fx.commit();
+  // A real `main` holds a commit; HEAD moves to an unborn branch whose name differs only by a trailing U+00A0.
+  fx.git('branch', '-m', 'main');
+  const main = fx.git('rev-parse', 'refs/heads/main');
+  fx.git('symbolic-ref', 'HEAD', 'refs/heads/main\u00a0');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/heads/main\u00a0\n');
+  assert.equal(fx.git('for-each-ref', '--format=%(refname)', 'refs/heads/main'), 'refs/heads/main\n');
+  const head = spawnSync('git', ['-C', fx.target, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', env: fx.env });
+  assert.equal(head.status, 1, `rev-parse exited ${head.status}`);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/heads/main\u00a0\n');
+  assert.equal(fx.git('rev-list', '--count', 'refs/heads/main\u00a0').trim(), '1');
+  assert.deepEqual(fx.git('ls-tree', '-r', '--name-only', 'refs/heads/main\u00a0').split('\n').filter(Boolean), HOME_PATHS);
+  assert.equal(fx.git('rev-parse', 'refs/heads/main'), main, 'main moved');
+  assertCache(fx, release);
+});
+
+// `text` as the inside of a shell single-quoted string.
+const shellEscaped = (text) => text.replaceAll("'", "'\\''");
+
+// The PATH that puts a stand-in for a Git older than 2.45 before `path`: it rejects --no-lazy-fetch as such a Git does,
+// drops GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git found on `path`. POSIX only.
+// home-release.test.mjs keeps its own copy, because the two test files share no helper module.
+function olderGitPath(base, path) {
+  const folder = join(base, 'older-git');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'git'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    '  if [ "$arg" = --no-lazy-fetch ]; then echo "unknown option: --no-lazy-fetch" >&2; exit 129; fi',
+    'done',
+    'unset GIT_NO_LAZY_FETCH',
+    `PATH='${shellEscaped(path)}'`,
+    'export PATH',
+    'exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return `${folder}${delimiter}${path}`;
+}
+
+// The PATH that puts a stand-in before `path` which runs `action`, a line of shell, whenever `argument` is one of the
+// arguments of the call, and runs the real Git found on `path` otherwise. POSIX only.
+function standInGitPath(base, name, path, argument, action) {
+  const folder = join(base, name);
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'git'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    `  if [ "$arg" = '${argument}' ]; then ${action}; fi`,
+    'done',
+    `PATH='${shellEscaped(path)}'`,
+    'export PATH',
+    'exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return `${folder}${delimiter}${path}`;
+}
+
+test('fabraik init --home TAG fetches nothing into a clone missing objects', async (t) => {
+  const release = homeRelease();
+  await t.test('a Git that can refuse a fetch', (st) => {
+    const { fx, clone, before } = treelessClone(st, release);
+    const result = fx.run('init', '--home', release.tag, '--target', clone);
+    assert.equal(result.status, 1, report(result));
+    assert.match(result.stdout, /^init --home: refused \(.*not a tree object.*\); nothing was written to the Home\.$/m, report(result));
+    assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
+    assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
+  });
+
+  await t.test('an older Git in a tree-less clone refuses with the Git it needs, and nothing is fetched', (st) => {
+    if (process.platform === 'win32') {
+      st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+      return;
+    }
+    const { fx, clone, before } = treelessClone(st, release);
+    const PATH = olderGitPath(fx.base, String(fx.env.PATH));
+    const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+    assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+    const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', clone);
+    assert.equal(result.status, 1, report(result));
+    assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a Home without fetching.*\); nothing was written to the Home\.$/m, report(result));
+    assert.deepEqual(treeDigest(clone), before, 'init wrote to the clone or fetched an object');
+    assert.equal(existsSync(cacheBase(fx)), false, 'init built a cache');
+  });
+});
+
+test('fabraik init --home TAG under an older Git is refused for any Home and writes nothing', async (t) => {
+  const release = homeRelease();
+  const cases = [
+    { what: 'an ordinary fresh Home without a lock', prepare: () => {} },
+    {
+      what: 'an ordinary Home with a committed lock',
+      prepare: (fx) => {
+        mkdirSync(join(fx.target, '.agents'), { recursive: true });
+        writeFileSync(join(fx.target, LOCK), lockBytes(release));
+        writeFileSync(join(fx.target, PROJECT_LIST), PROJECT_LIST_BYTES);
+        writeFileSync(join(fx.target, SETTINGS), SETTINGS_BYTES);
+        fx.commit();
+      },
+    },
+  ];
+  for (const { what, prepare } of cases) {
+    await t.test(what, (st) => {
+      if (process.platform === 'win32') {
+        st.diagnostic('Not run: a shell script cannot stand in for git on Windows');
+        return;
+      }
+      const fx = homeScratch(st, release);
+      prepare(fx);
+      const PATH = olderGitPath(fx.base, String(fx.env.PATH));
+      const probe = spawnSync('git', ['--no-lazy-fetch', 'version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+      assert.notEqual(probe.status, 0, 'the stand-in accepts --no-lazy-fetch as a current Git does');
+      const before = homeImage(fx);
+      const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+      assert.equal(result.status, 1, report(result));
+      assert.match(result.stdout, /^init --home: refused \(.*Git 2\.45 or later is needed to read a Home without fetching.*\); nothing was written to the Home\.$/m, report(result));
+      assert.deepEqual(homeImage(fx), before);
+    });
+  }
+});
+
+// A tree-filtered clone of a committed Home that holds none of the trees its HEAD names, with its content taken now.
+/** @param {import('node:test').TestContext} t @param {ReturnType<typeof homeRelease>} release */
+function treelessClone(t, release) {
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'README.md'), 'a Home\n');
+  fx.commit();
+  const git = (cwd, ...args) => {
+    const step = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: fx.env });
+    assert.equal(step.status, 0, step.stderr);
+    return step.stdout.trim();
+  };
+  const remote = join(fx.base, 'remote.git');
+  git(fx.base, 'clone', '--quiet', '--bare', fx.target, remote);
+  git(remote, 'config', 'uploadpack.allowFilter', 'true');
+  const clone = join(fx.base, 'clone');
+  git(fx.base, 'clone', '--quiet', '--no-checkout', '--filter=tree:0', pathToFileURL(remote).href, clone);
+  git(clone, 'config', 'user.name', 'Home Owner');
+  git(clone, 'config', 'user.email', 'owner@example.invalid');
+  const local = spawnSync('git', ['-C', clone, 'cat-file', '-e', 'HEAD^{tree}'], { encoding: 'utf8', env: { ...fx.env, GIT_NO_LAZY_FETCH: '1' } });
+  assert.notEqual(local.status, 0, 'the clone already holds the tree HEAD names');
+  return { fx, clone, before: treeDigest(clone) };
+}
+
+test('fabraik init --home TAG refuses when the cache cannot be published and leaves no staging folder', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const held = cacheFolder(fx, release);
+  const holder = 'a regular file holds the final name\n';
+  mkdirSync(cacheRoot(fx), { recursive: true });
+  writeFileSync(held, holder);
+  const before = { tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) };
+
+  const refused = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(refused.status, 1, report(refused));
+  assert.deepEqual(readdirSync(cacheRoot(fx)).filter((name) => name.startsWith('.staging-')), []);
+  assert.ok(lstatSync(held).isFile());
+  assert.equal(readFileSync(held, 'utf8'), holder);
+  assert.deepEqual({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) }, before);
+});
+
+test('fabraik init --home TAG reports a staging folder it cannot create as a refusal, never a crash', (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) {
+    t.diagnostic('Not run: a read-only git folder refuses a new staging folder only on POSIX, and never for root');
+    return;
+  }
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const gitFolder = join(fx.target, '.git');
+  chmodSync(gitFolder, 0o555);
+  // Restored here, not in t.after: after hooks run in the order they were added, so the scratch folder's removal would
+  // run first and fail on the read-only git folder.
+  try {
+    const before = { tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) };
+    const refused = fx.run('init', '--home', release.tag, '--target', fx.target);
+    assert.equal(refused.status, 1, report(refused));
+    assert.match(refused.stdout, /^init --home: refused \(.*EACCES.*\); nothing was written to the Home\.$/m, report(refused));
+    assert.doesNotMatch(refused.stderr, /^\s+at /m, report(refused));
+    assert.deepEqual({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env) }, before);
+  } finally {
+    chmodSync(gitFolder, 0o755);
+  }
+});
+
+test('fabraik init --home exits 2 with an answers file, --yes, a --from tag or a malformed tag', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const before = homeImage(fx);
+  const cases = [
+    { what: 'an answers file', args: ['--home', release.tag, '--answers', fx.answersFile('answers.json', ANSWERS)] },
+    { what: '--yes', args: ['--home', release.tag, '--yes'] },
+    { what: 'a --from tag', args: ['--home', release.tag, '--from', 'v1.3.0'] },
+    { what: 'a malformed tag', args: ['--home', 'not-a-tag'] },
+  ];
+  for (const { what, args } of cases) {
+    const refused = fx.run('init', ...args, '--target', fx.target);
+    assert.equal(refused.status, 2, `${what}: ${report(refused)}`);
+    assert.deepEqual(refused.transcript, [], what);
+    assert.deepEqual(homeImage(fx), before, what);
+    assert.match(refused.stderr, /\| init --home <tag> \[--target <dir>\] \|/, `${what}: ${report(refused)}`);
+  }
+});
+
+test('fabraik check on a Home reports the lock and cache healthy and refuses a corrupt lock with its cause', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+
+  const healthy = fx.run('check', '--target', fx.target);
+  assert.equal(healthy.status, 0, report(healthy));
+  assert.ok(healthy.stdout.split('\n').includes(`lock: healthy; ${release.tag} ${release.receipt.digest}, attested commit ${release.commit}`), report(healthy));
+  assert.match(healthy.stdout, new RegExp(`^cache: healthy; .*${release.receipt.digest.replace(':', '-')} verified, 3 files read-only$`, 'm'), report(healthy));
+
+  writeFileSync(join(fx.target, LOCK), lockBytes(release, { x: '1' }));
+  const refused = fx.run('check', '--target', fx.target);
+  assert.equal(refused.status, 1, report(refused));
+  assert.match(refused.stdout, /^lock: refused \(lock has an unknown key "x"\); restore \.agents\/fabraik-lock\.json from Git history$/m, report(refused));
+  assert.ok(refused.stdout.split('\n').includes('cache: not judged, because the lock was refused'), report(refused));
+});
+
+test('fabraik init refuses a target holding a Home lock before any board call and writes nothing', async (t) => {
+  const LOCK_LINE = /^\.agents\/fabraik-lock\.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock$/m;
+  const PARENT_LINE = /^\.agents\/factory-manifest\.json: a parent folder of this path is a link or a file, so nothing is read or written there\. Put a real folder there and run again\.$/m;
+  // Each case prepares a fresh scratch target, then init must refuse it, change nothing and make no board call.
+  const refuses = async (what, says, prepare) => {
+    await t.test(what, (st) => {
+      const { base, target, run, answersFile } = scratch(st);
+      if (prepare({ base, target }) === 'unsupported') return st.diagnostic('this Windows account may not create file symlinks (EPERM)');
+      const before = treeDigest(target);
+      const refused = run('init', '--target', target, '--answers', answersFile('answers.json', ANSWERS), '--yes');
+      assert.equal(refused.status, 1, report(refused));
+      assert.match(refused.stdout, says, report(refused));
+      assert.doesNotMatch(refused.stderr, /^\s+at /m, report(refused));
+      assert.deepEqual(treeDigest(target), before);
+      assert.deepEqual(refused.transcript, []);
+    });
+  };
+  await refuses('a regular file', LOCK_LINE, ({ target }) => {
+    mkdirSync(join(target, '.agents'), { recursive: true });
+    writeFileSync(join(target, LOCK), lockBytes(homeRelease()));
+  });
+  await refuses('a folder', LOCK_LINE, ({ target }) => mkdirSync(join(target, LOCK), { recursive: true }));
+  await refuses('a file link', LOCK_LINE, ({ base, target }) => {
+    mkdirSync(join(target, '.agents'), { recursive: true });
+    writeFileSync(join(base, 'outside-lock.json'), lockBytes(homeRelease()));
+    try {
+      symlinkSync(join(base, 'outside-lock.json'), join(target, LOCK), 'file');
+    } catch (error) {
+      if (process.platform !== 'win32' || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+      return 'unsupported';
+    }
+  });
+  await refuses('a regular file at .agents', PARENT_LINE, ({ target }) => writeFileSync(join(target, '.agents'), 'not a folder\n'));
+  await refuses('.agents linked to an outside folder', PARENT_LINE, ({ base, target }) => {
+    mkdirSync(join(base, 'outside-agents'));
+    symlinkSync(join(base, 'outside-agents'), join(target, '.agents'), process.platform === 'win32' ? 'junction' : 'dir');
+  });
+});
+
+// An empty folder as PATH leaves no Git to run; the command itself starts by process.execPath. POSIX only: Windows reads
+// its search path from Path and from the system folders.
+function emptyGitPath(st, fx) {
+  if (process.platform === 'win32') {
+    st.diagnostic('Not run: Windows finds programs beyond PATH');
+    return undefined;
+  }
+  const PATH = join(fx.base, 'no-git');
+  mkdirSync(PATH);
+  return PATH;
+}
+
+test('fabraik init --home TAG and check report a Git that cannot be run', async (t) => {
+  const release = homeRelease();
+  await t.test('init refuses with the cause and writes nothing', (st) => {
+    const fx = homeScratch(st, release);
+    const PATH = emptyGitPath(st, fx);
+    if (PATH === undefined) return;
+    const before = homeImage(fx);
+    const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+    assert.equal(result.status, 1, report(result));
+    assert.match(result.stdout, /^init --home: refused \(Git could not be run \(ENOENT\)\); nothing was written to the Home\.$/m, report(result));
+    assert.deepEqual(homeImage(fx), before);
+  });
+
+  await t.test('check logs it as unavailable and exits 4', (st) => {
+    const fx = homeScratch(st, release);
+    const PATH = emptyGitPath(st, fx);
+    if (PATH === undefined) return;
+    const result = fx.runWith({ PATH }, 'check', '--target', fx.target);
+    assert.equal(result.status, 4, report(result));
+    assert.ok(result.stdout.split('\n').includes('check unavailable: Git could not be run (ENOENT); install Git, then check again'), report(result));
+  });
+});
+
+// What init prints, and exits 4 on, where the commit or the checkout does not hold the verified lock.
+const LOCK_MISMATCH_LINE = 'init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the lock this run verified; find what changed it before you rely on this Home';
+
+test('fabraik check logs a variable listing ended by a signal as Git not running and exits 4', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const fx = homeScratch(t, homeRelease());
+  const PATH = standInGitPath(fx.base, 'listing-kill-git', String(fx.env.PATH), '--local-env-vars', 'kill -KILL $$');
+  const version = spawnSync('git', ['--version'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+  assert.equal(version.status, 0, 'the stand-in does not answer --version');
+  const listing = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+  assert.equal(listing.signal, 'SIGKILL', 'the stand-in does not end the listing by a signal');
+  const result = fx.runWith({ PATH }, 'check', '--target', fx.target);
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes('check unavailable: Git could not be run (SIGKILL); install Git, then check again'), report(result));
+});
+
+test('fabraik init --home TAG reports a Git filter that changed the committed lock as incomplete', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, '.gitattributes'), `${LOCK} filter=wipe\n`);
+  fx.git('config', 'filter.wipe.clean', 'cat >/dev/null; printf "{}"');
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes(LOCK_MISMATCH_LINE), report(result));
+});
+
+test('fabraik check runs no program from the target through a relative PATH entry, and judges the Home normally', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+  const marker = join(fx.base, 'target-git-ran');
+  mkdirSync(join(fx.target, 'bin'));
+  writeFileSync(join(fx.target, 'bin', 'git'), `#!/bin/sh\necho ran >'${shellEscaped(marker)}'\nexit 1\n`, { mode: 0o755 });
+
+  const result = fx.runWith({ PATH: `bin${delimiter}${fx.env.PATH}` }, 'check', '--target', fx.target);
+  assert.equal(existsSync(marker), false, `check ran the Git program in the target\n${report(result)}`);
+  assert.equal(result.status, 0, report(result));
+  assert.ok(result.stdout.split('\n').includes(`lock: healthy; ${release.tag} ${release.receipt.digest}, attested commit ${release.commit}`), report(result));
+});
+
+test('fabraik check on a target that is a regular file names it as no worktree root, never as a program that cannot be run', (t) => {
+  const fx = homeScratch(t, homeRelease());
+  const file = join(fx.base, 'a-file');
+  writeFileSync(file, 'not a folder\n');
+
+  const result = fx.run('check', '--target', file);
+  assert.equal(result.status, 4, report(result));
+  assert.match(result.stdout, /^check unavailable: .*target is not a git-worktree root.*; name the top folder of an accessible git worktree with --target DIR$/m, report(result));
+  assert.doesNotMatch(result.stdout, /Git could not be run/, report(result));
+});
+
+test('fabraik check with GIT_TRACE set reports no incomplete listing and judges the Home normally', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+
+  const result = fx.runWith({ GIT_TRACE: '1' }, 'check', '--target', fx.target);
+  assert.doesNotMatch(result.stdout, /incomplete list/, report(result));
+  assert.equal(result.status, 0, report(result));
+  assert.ok(result.stdout.split('\n').includes(`lock: healthy; ${release.tag} ${release.receipt.digest}, attested commit ${release.commit}`), report(result));
+});
+
+test('fabraik check reports the diagnostic of a variable listing that ends with exit 128', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const fx = homeScratch(t, homeRelease());
+  const PATH = standInGitPath(fx.base, 'listing-diagnostic-git', String(fx.env.PATH), '--local-env-vars', 'echo "fatal: stand-in diagnostic" >&2; exit 128');
+  const listing = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env: { ...fx.env, PATH } });
+  assert.equal(listing.status, 128, 'the stand-in does not end the listing with exit 128');
+
+  const result = fx.runWith({ PATH }, 'check', '--target', fx.target);
+  assert.equal(result.status, 4, report(result));
+  assert.match(result.stdout, /^check unavailable: .*fatal: stand-in diagnostic/m, report(result));
+});
+
+// The stand-in `commit` tests below place the verified lock's twin, another digest, in the checkout.
+const tamperedLock = (fx, release) => {
+  const path = join(fx.base, 'tampered-lock.json');
+  const bytes = lockBytes(release, { digest: `"sha256:${'2'.repeat(64)}"` });
+  writeFileSync(path, bytes);
+  return { path, bytes };
+};
+
+test('fabraik init --home TAG reports a commit that holds another lock in both HEAD and the checkout as incomplete', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const tampered = tamperedLock(fx, release);
+  const PATH = standInGitPath(fx.base, 'both-copies-git', String(fx.env.PATH), 'commit', `cp '${shellEscaped(tampered.path)}' '${shellEscaped(join(fx.target, LOCK))}' && git -C '${shellEscaped(fx.target)}' add -- ${LOCK}`);
+
+  const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(fx.git('show', `HEAD:${LOCK}`), tampered.bytes, 'the stand-in did not change the committed lock');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), tampered.bytes, 'the stand-in did not change the checked-out lock');
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes(LOCK_MISMATCH_LINE), report(result));
+});
+
+test('fabraik init --home TAG reports a checked-out lock another than the verified one, under a commit that holds the verified one, as incomplete', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const tampered = tamperedLock(fx, release);
+  const real = shellEscaped(String(fx.env.PATH));
+  const PATH = standInGitPath(fx.base, 'checkout-only-git', String(fx.env.PATH), 'commit', `(PATH='${real}'; export PATH; git "$@") || exit $?; cp '${shellEscaped(tampered.path)}' '${shellEscaped(join(fx.target, LOCK))}'; exit 0`);
+
+  const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(fx.git('show', `HEAD:${LOCK}`), lockBytes(release), 'the commit does not hold the verified lock');
+  assert.equal(readFileSync(join(fx.target, LOCK), 'utf8'), tampered.bytes, 'the stand-in did not change the checked-out lock');
+  assert.equal(result.status, 4, report(result));
+  assert.ok(result.stdout.split('\n').includes(LOCK_MISMATCH_LINE), report(result));
+});
+
+test('fabraik init --home TAG reports a committed lock Git cannot read as incomplete, never as a filter', (t) => {
+  if (process.platform === 'win32') return t.skip('a shell script cannot stand in for git on Windows');
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const PATH = standInGitPath(fx.base, 'unreadable-git', String(fx.env.PATH), 'cat-file', 'echo "fatal: unreadable object" >&2; exit 128');
+
+  const result = fx.runWith({ PATH }, 'init', '--home', release.tag, '--target', fx.target);
+  assert.equal(fx.git('rev-list', '--count', 'HEAD').trim(), '1', 'init did not reach its commit');
+  assert.equal(result.status, 4, report(result));
+  assert.match(result.stdout, /^init --home: incomplete: the lock committed at HEAD could not be read \(.*unreadable object.*\); run fabraik check to judge it$/m, report(result));
+  assert.doesNotMatch(result.stdout, /Git filter/, report(result));
+});
+
+test('fabraik init --home TAG refuses a HEAD that names an absent tag as not a branch, and writes nothing', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/absent\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/absent\n');
+  const before = homeImage(fx);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, /^init --home: refused \(HEAD names refs\/tags\/absent, not a branch; check out a branch\); nothing was written to the Home\.$/m, report(result));
+  assert.deepEqual(homeImage(fx), before);
+});
+
+test('fabraik init --home TAG refuses a HEAD that names an absent tag as not a branch though a valid lock is uncommitted, and writes nothing', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  mkdirSync(join(fx.target, '.agents'), { recursive: true });
+  writeFileSync(join(fx.target, LOCK), lockBytes(release));
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/absent\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/absent\n');
+  const before = homeImage(fx);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, /^init --home: refused \(HEAD names refs\/tags\/absent, not a branch; check out a branch\); nothing was written to the Home\.$/m, report(result));
+  assert.deepEqual(homeImage(fx), before);
+});
+
+test('fabraik init --home TAG rebuilds the cache of a Home on a HEAD that names a tag, writing no Home file and moving no ref', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  const set = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(set.status, 0, report(set));
+  fx.git('tag', 'v1');
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/v1\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/v1\n');
+  makeWritable(cacheBase(fx));
+  rmSync(cacheBase(fx), { recursive: true });
+  const state = () => ({ tree: treeDigest(fx.target), head: headOf(fx.target, fx.env), tag: fx.git('rev-parse', 'refs/tags/v1') });
+  const before = state();
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 0, report(result));
+  assert.deepEqual(state(), before);
+  assertCache(fx, release);
+});
+
+test('fabraik init --home TAG refuses a HEAD that names a tag, not a branch, and writes nothing', (t) => {
+  const release = homeRelease();
+  const fx = homeScratch(t, release);
+  writeFileSync(join(fx.target, 'README.md'), 'a Home\n');
+  fx.commit();
+  fx.git('tag', 'v1');
+  writeFileSync(join(fx.target, '.git', 'HEAD'), 'ref: refs/tags/v1\n');
+  assert.equal(fx.git('symbolic-ref', 'HEAD'), 'refs/tags/v1\n');
+  const tag = fx.git('rev-parse', 'refs/tags/v1');
+  const before = homeImage(fx);
+
+  const result = fx.run('init', '--home', release.tag, '--target', fx.target);
+  assert.equal(result.status, 1, report(result));
+  assert.match(result.stdout, /^init --home: refused \(HEAD names refs\/tags\/v1, not a branch; check out a branch\); nothing was written to the Home\.$/m, report(result));
+  assert.equal(fx.git('rev-parse', 'refs/tags/v1'), tag, 'the tag moved');
+  assert.deepEqual(homeImage(fx), before);
 });

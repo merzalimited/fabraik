@@ -19,6 +19,7 @@ every result.
 | Entry | What it gives |
 |---|---|
 | [The command](#the-command) | Options, defaults and the fixed order of work |
+| [Set up a Home](#set-up-a-home) | `init --home`: the lock, the cache, the commit, its refusals and rerun |
 | [The questions](#the-questions) | Each question, its answers-file key, whether it is required, accepted values and where the answer is recorded |
 | [The settings summary and confirmation](#the-settings-summary-and-confirmation) | What init shows before it writes, how `--yes` and a terminal confirm, and how to run it from a script |
 | [What it writes](#what-it-writes) | The shared files, the carried files and the files that belong to the project |
@@ -59,7 +60,7 @@ and `{{ANSWERS_FILE}}`.
 |---|---|---|---|
 | `--target {{TARGET}}` | The repository to install into | No | The current directory |
 | `--answers {{ANSWERS_FILE}}` | An answers file, as [The questions](#the-questions) describes | No | None: the command asks the questions at the terminal. With no terminal and no answers file, it exits 2 without asking |
-| `--yes` | Confirms the settings init shows, in place of a terminal's yes. Any other command refuses it as a usage error | No | None: a run with a terminal asks for the confirmation, and a run with neither a terminal nor `--yes` writes nothing and exits 1 |
+| `--yes` | Confirms the settings init shows, in place of a terminal's yes. `init --home` and any other command refuse it as a usage error | No | None: a run with a terminal asks for the confirmation, and a run with neither a terminal nor `--yes` writes nothing and exits 1 |
 
 `init` works in a fixed order. It first checks the arguments. Unknown or repeated options, extra arguments,
 or no answers file where standard input is no terminal are usage errors. It reports them before it looks at the
@@ -92,6 +93,147 @@ removes the directory during normal cleanup. If it cannot verify identity, it re
 If cleanup fails, it reports this message:
 
 `The temporary directory "<path>" could not be removed after checking directory identity, so nothing was installed. Remove that directory when no check is running, then run again.`
+
+### Set up a Home
+
+```text title="Usage"
+node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" init --home "{{TAG}}" [--target "{{TARGET}}"]
+```
+
+A Home is a repository that holds no installed workflow, only a lock naming one release and a read-only copy of that
+release on the machine. `init --home` sets one up from `{{TAG}}`, a numbered release tag. It takes no questions, and
+refuses `--answers`, `--yes` and `--from` as usage errors. `--target` defaults to the current directory and must be the top
+folder of a git work tree. Where `.agents/factory-manifest.json` is present the repository holds an installed workflow,
+and the command refuses it. Such a Home runs no jobs yet; it records and verifies its release and nothing more.
+
+The command proves the release as an install does: `gh` must be installed and signed in, and the release and its asset
+`fabraik-release.json` must verify against the canonical repository the distribution's manifest names. Git 2.45 or
+later is needed too, to read the Home without fetching. A failed proof refuses with nothing written.
+
+#### The files and the commit
+
+The command writes three files in the `.agents` folder, each only where its path holds nothing, and never overwrites or deletes one:
+
+| File | Holds |
+|---|---|
+| `home-projects.json` | `{"projects":[]}` |
+| `factory-settings.json` | `{ "version": 1, "seats": {} }`, the policy a Home's seat overrides go in |
+| `fabraik-lock.json` | The lock |
+
+The lock is one JSON object of seven fields, in this order. It is at most 4096 bytes, and an unknown or missing key is
+refused.
+
+| Field | Value |
+|---|---|
+| `version` | `1` |
+| `canonical` | The canonical release repository |
+| `tag` | The release tag |
+| `commit` | The 40-digit lowercase commit the release attests |
+| `id` | The release identifier |
+| `assetId` | The identifier of the asset `fabraik-release.json` |
+| `digest` | The asset digest, `sha256:` and 64 hex digits |
+
+The lock is written last. Each file is staged inside the repository's git folder and published by hard link, so a
+killed run leaves no partial file in the work tree.
+
+The command then commits whichever of the three files `HEAD` does not already track, with the message
+`Lock Fabraik Home to <tag>`. The commit is a pathspec commit: the three paths only, so any other staged change stays
+staged and out of the commit. Git commits each of those paths from its work-tree version, so a staged version of one
+of them is replaced by that work-tree copy. It uses the repository's own Git identity, which
+the command checks before it writes anything, and only where a commit is needed: a Home whose three files `HEAD`
+already tracks needs none, so a fresh clone can rebuild its cache without one. For the commit, Git's hooks folder is
+pointed at an empty folder, so no hook file in the repository's hooks folder runs. A hook configured with
+`hook.<name>.command` in Git's configuration still runs, as it does for any commit in that repository. Without an
+identity where a commit is needed, the command refuses with
+`no Git identity for the Home commit; set user.name and user.email in the Home repository`.
+
+#### The cache
+
+The release's files are also written under one folder per release, keyed by the lock's digest with the colon changed to
+a hyphen, as `sha256-<64 hex digits>`. The folder holds exactly the release's files at their manifest paths. It sits in
+`fabraik/releases` under the cache base of the platform:
+
+| Platform | Cache base |
+|---|---|
+| Windows | `%LOCALAPPDATA%` |
+| macOS | `~/Library/Caches` |
+| Other | `$XDG_CACHE_HOME`, or `~/.cache` where it is unset |
+
+A base that is not an absolute path is refused, and so is a Windows machine with no `LOCALAPPDATA`. A link or file at
+`fabraik` or `fabraik/releases`, a Windows junction included, is refused, naming the path to replace with a real folder.
+Remove nothing through a link there: a removal acts on the folder the link points to. The base itself is the user's
+own folder.
+
+The folder is built beside its final name, verified, and then renamed into place, so it never appears half built. A
+folder already there that verifies is reused. One that does not verify refuses the run with its first difference and
+tells you to make it writable, remove it and run again. On macOS, Linux and other POSIX systems an empty folder at the
+final name is replaced by the built one, since it holds nothing.
+
+On macOS, Linux and other POSIX systems, a file is mode `0444`, or `0555` where its manifest entry is executable, and
+every folder, the top one included, is `0555`. On Windows a file is read-only. Two limits apply on Windows: a folder
+cannot be made read-only, and there is no executable bit, so neither is judged there.
+
+Read-only protection only catches accidents. Integrity rests on [`check`](INSTALL-CHECK.md#check-a-home) verifying the lock
+and the cache against the attested release.
+
+#### Refusals and rerun
+
+A refusal prints `init --home: refused (<cause>); nothing was written to the Home.` and exits 1. The causes are:
+
+- The target is not the top folder of a git work tree.
+- The Home holds `.agents/factory-manifest.json`.
+- The lock is invalid, differs from the attested release, or names another tag. The message for the last reads
+  `the Home is locked to <tag>; init does not change a Home's lock`.
+- A file `HEAD` tracks is missing from the work tree:
+  `<path> is tracked at HEAD but missing; restore it from Git history`.
+- The lock differs from the lock committed at `HEAD`:
+  `lock differs from the lock committed at HEAD; restore .agents/fabraik-lock.json from Git history`.
+- The lock committed at `HEAD` is a link, a folder or another entry that is not a regular file:
+  `the lock committed at HEAD is not a regular file; commit .agents/fabraik-lock.json as a regular file`.
+- Git is older than 2.45, so it cannot read without fetching: `Git 2.45 or later is needed to read a Home without fetching`.
+- Git cannot be run, or its probe is ended by a signal: `Git could not be run (<cause>)`.
+- The Home's current branch's ref names no commit, with or without a lock: `HEAD does not resolve to a commit`.
+- `HEAD` names a ref that is not a branch, such as a tag, where init has a file to commit: `HEAD names <ref>, not a branch; check out a branch`. A cache-only run proceeds on such a `HEAD`, since it moves no ref.
+- The project list or the settings file is a link, is not a regular file, or does not parse.
+- A commit is needed and there is no Git identity.
+- The cache folder is a link: `the cache folder <folder> is a link; remove the link itself, removing nothing through it, and run again`.
+- The release cannot be proven, its cache cannot be published, or the staging folder cannot be made in the git folder.
+
+The command is safe to run again, and a rerun adopts whatever an interrupted run left:
+
+- Files already present, including one another run publishes while this one runs, are judged and kept, never
+  rewritten, before anything is committed. A file edited by hand after that judgement and before the commit is
+  committed as it stands, a known limit; check judges the lock afterwards. A lock must match the release, so a rerun
+  after a partial run completes it.
+- Files written but not committed are committed.
+- A cache folder that is missing is rebuilt, and the run exits 0.
+
+A Home whose three files are committed, whose lock matches the release and whose cache folder verifies exits 3. If only
+the cache folder was missing, the rerun rebuilds it and exits 0.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Something was published, committed or rebuilt: `init --home: the Home is locked to <tag> (<digest>), cache <folder> <built or verified>, commit <commit>` |
+| 1 | Refused; nothing was written to the Home |
+| 2 | Usage error: an unknown option, `--answers`, `--yes`, `--from`, or no valid release tag |
+| 3 | Already set up: `already set up: nothing written; the Home is locked to <tag> (<digest>), cache <folder> verified, commit <commit>` |
+| 4 | Incomplete |
+
+Exit 4 has five causes, each with a message that names the next step:
+
+- A file was written and a later one failed: `init --home: incomplete: <files> written but the Home is not set up (<cause>); run fabraik init --home <tag> again`.
+- The files are written but the commit failed: `init --home: incomplete: the Home files are written but not committed (<cause>); run fabraik init --home <tag> again`.
+- The lock committed at `HEAD` or the one in the checkout is not the verified lock, as a Git filter or hook can make it: `init --home: incomplete: the lock committed at HEAD or the one in the checkout is not the lock this run verified; find what changed it before you rely on this Home`.
+- The lock committed at `HEAD` cannot be read: `init --home: incomplete: the lock committed at HEAD could not be read (<cause>); run fabraik check to judge it`.
+- The staging folder could not be removed: `init --home: incomplete: the staging folder <folder> could not be removed (<cause>); remove it`.
+
+When the staging folder cannot be removed after a refusal or another failure, its line follows that failure's line and
+the run exits 4.
+
+#### Check a Home
+
+[`check`](INSTALL-CHECK.md#check-a-home) verifies a Home's lock and cache against the attested release and reports
+what it finds.
 
 ## The questions
 
@@ -479,6 +621,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | This copy of the workflow differs from its own manifest | Take a fresh copy and run again |
 | The target is the Fabraik copy itself, or not the root of a git work tree | Name the root of another repository with `--target` |
 | A file that differs from the shared file belongs at a shared path. `CLAUDE.md` is the usual one | Move or remove what is there and run again. For `CLAUDE.md`, move its content into `AGENTS.md` first: the `CLAUDE.md` this install writes loads `AGENTS.md`, and an install without Claude Code holds none |
+| The target holds the lock `fabraik-lock.json` in its `.agents` folder, so it is a Fabraik Home: the line reads `.agents/fabraik-lock.json: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`, before any board call | Set up and check a Home with [`init --home`](#set-up-a-home), or name a repository that holds no lock |
 | A link or folder stands where a file is written or kept (`AGENTS.md`, the manifest, the settings file or a file of the table in [What it writes](#what-it-writes)), or a parent folder of such a path, a document path included, is a link or a file | Move it aside, or put a real folder there, and run again |
 | This copy is at several release tags | Install from a copy at exactly one release tag |
 | This copy is at a release tag, and init cannot prove it is that release: `gh` is not installed or signed in, or an attestation fails (`release <tag> attestation could not be verified (<cause>)` or `release asset fabraik-release.json of <tag> attestation could not be verified (<cause>)`); the release cannot be read; its manifest names another canonical repository or differs from the one published with that release; or the tag names a commit other than the one the release attests (`the tag names commit <commit>, and the release attests <commit>`). Init also refuses where git cannot read the copy's tag, or a file of the tagged commit (`<path> is not in release commit <commit>, so nothing was installed`) | Install `gh` and run `gh auth login`, or take a fresh copy of that release, and run again; for a failed read, restore access to the canonical releases |
@@ -512,7 +655,7 @@ These exit 2, with nothing written:
 - an answers file that cannot be read; the line names the file and the cause, such as `ENOENT`
 - an answers file that names no `runtimes` where neither `claude` nor `codex` is on this machine's PATH, a `coordinator` where `herdr` is `false` or outside the allowed names, or a `waitForOwner` or `planApproval` outside its values
 - questions at the terminal cut short before every answer is given, or the input ending before the confirmation reply
-- an unknown argument, or `--yes` given to a command other than `init`
+- an unknown argument, or `--yes` given to a command other than `init` or to `init --home`
 
 These exit 1, with nothing written: declining the creation at the terminal, a no to the confirmation of the settings, and
 a run with no terminal and no `--yes`, which shows the settings and asks to be run again with `--yes`.
@@ -554,6 +697,8 @@ For the settings an install chooses, see [Settings chosen at install](INSTALL-UP
 | 1 | Refused, or the settings not confirmed; nothing asked of GitHub but reads, and nothing written or every written file put back. That includes a copy at several release tags and a copy at a release tag that cannot be proven to be that release. Where init created a board, the exit is 4 instead |
 | 2 | Usage error, answers that are invalid or cannot be read, or questions cut short; nothing written |
 | 4 | Incomplete: a board was created or may exist, activation left a path as it stands, or the install is complete with a problem |
+
+[Set up a Home](#set-up-a-home) lists the exit codes of `init --home`.
 
 Exit 4 has four causes:
 

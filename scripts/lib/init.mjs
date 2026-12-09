@@ -101,6 +101,8 @@ const TRACKER_PATH = 'docs/ISSUE-TRACKER.md';
 const BOARD_CONFIG_PATH = 'scripts/lib/board-config.mjs';
 const PACKAGE_PATH = 'package.json';
 const WORKFLOW_PATH = '.github/workflows/tests.yml';
+// Not imported from home-release.mjs: it imports fabraik-release.mjs, which imports this module.
+const LOCK_PATH = '.agents/fabraik-lock.json';
 const IGNORE_PATH = '.gitignore';
 const ATTRIBUTES_PATH = '.gitattributes';
 const DIRECT_DOCS_GATE = 'scripts/gates/pre-push-main';
@@ -616,6 +618,11 @@ export function preflight({ source, manifest, target, answers: asked, env = proc
   const settingsText = settingsBytes?.toString('utf8');
   const answers = settledAnswers(asked, settingsText);
   const blocked = blockedPaths(target, manifest, answers, refusals);
+  // Any entry at the lock path marks a Home. A linked or file .agents blocks the manifest path above, so nothing is read through it.
+  // A known limit: a lock HEAD commits but the checkout deleted, or one `init --home` publishes while init waits for
+  // confirmation (#235), is not seen here. `fabraik check` refuses the race case afterwards, since the lock and the
+  // manifest are then both in the checkout; it does not see the deleted lock.
+  if (!blocked.has(MANIFEST_PATH) && lstatSync(join(target, LOCK_PATH), { throwIfNoEntry: false }) !== undefined) refusals.push(`${LOCK_PATH}: this repository is a Fabraik Home; ordinary init would add a workflow tree beside its lock`);
   const { installed, bytes: manifestBytes, seatDefaults } = judgeManifest(target, manifest, blocked, refusals);
   const hasSettings = judgeSettings(settingsText, settingsUnread, asked, installed, blocked, refusals);
   const sharedWrites = judgeSharedPaths(target, manifest, answers, hasSettings ? settingsText : undefined, seatDefaults, blocked, refusals);
@@ -876,12 +883,13 @@ export function isWorkTreeRoot(target, env) {
   return run.status === 0 && sameDirectory(run.stdout.replace(/\n$/, ''), target);
 }
 
-// `env` without the repository-scoped variables git lists, or undefined where git cannot be asked for them.
-function withoutRepositoryVariables(env) {
+// `env` without the repository-scoped variables git lists, whatever the case of their names (Windows reads them in any
+// case), or undefined where git cannot be asked for them.
+export function withoutRepositoryVariables(env) {
   const list = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', env });
   if (list.status !== 0) return undefined;
   const scoped = list.stdout.split('\n').filter(Boolean);
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !scoped.includes(name)));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !scoped.includes(name.toUpperCase())));
 }
 
 const gitFailure = (run) => run.error?.code ?? (run.stderr.trim().split('\n')[0] || `exit ${run.status}`);
