@@ -2472,6 +2472,9 @@ test('ANTI-REGRESSION: a Herdr job never writes its own deferral approval in its
     // new behaviour: the refusal reads the command only where the segment runs the script, never where it is mere text
     // (AGENTS.md guarantee 1: a refusal that refuses more than its guarantee needs is a finding).
     'echo scripts/owner-queue.mjs approve-deferral 213',
+    // new behaviour: the script runs only where it is the segment's first word or directly follows `node`, so a node
+    // option such as `--check`, which runs nothing, leaves the command open (AGENTS.md guarantee 1).
+    'node --check scripts/owner-queue.mjs approve-deferral 213',
   ];
   const outcomes = (pick) => Object.fromEntries(marks.flatMap(([mark, options]) => [...refused, ...allowed].map((command) => [`${mark}: ${command}`, pick(command, options)])));
   assert.deepEqual(

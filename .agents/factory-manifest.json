@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "a7f755f192a0d61f06dffa89742c456c1b270c855c400f37e92dc44095a53cf6"
+      "sha256": "92de6b32dbf41187a834a71a5dfb5777b75377936c3a3a0e3defa69273a54478"
     },
     {
       "path": "scripts/lib/azure-api.mjs",
@@ -1917,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "4053a7c96e220db74c75caf61e7429c94a7871a7f01ff949806d36bb064c1a86"
+      "sha256": "cf8882aeef6d5dde7df95c31a5865f602f9970fdb9d7e77e68f6c79081bc8eb4"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

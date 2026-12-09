@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, WAIT_REASONS, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, WAIT_REASONS, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
 
 /** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, level: string, marked: boolean, herdr?: boolean }} options */
 function heldReasons(card, cwd, runners, pull, options) {
@@ -366,6 +366,23 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const withCard = cardInReview(DEFERRED);
   const cardChangedFinding = cardInReview(replaced);
 
+  // new behaviour: the fingerprint leaves out only the Decision card block's own lines, from its `<details>` line
+  // through its `</details>` line, wherever the block sits, so a Review findings block below the card stays covered.
+  // The approval names the SHA-256 of the literal Review lines with the card block's lines removed.
+  const cardLines = ['<details>', '', '<summary>Decision card</summary>', '', '**Checks:**', passedSummary, 'Failed: none', 'Untested: none', '', '</details>'];
+  const findingsBelowCard = (findings) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', ...cardLines, '',
+    '<details>', '<summary>Review findings</summary>', '', ...findings, '', '</details>', ''].join('\n');
+  const cardAbove = (findings) => edit(edit(DEFERRED, DEFERRED_SECTION, findingsBelowCard(findings)),
+    `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+    [passedSummary, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, 'Untested: none', passLine].join('\n'));
+  const withoutCard = ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '',
+    '<details>', '<summary>Review findings</summary>', '', DEFERRED_FINDING, '', '</details>', ''].join('\n');
+  const aroundCard = { [head]: statusReply(head, [deferralStatus(approvalOf(1, withoutCard))]) };
+  const cardAboveSaved = cardAbove([DEFERRED_FINDING]);
+  const cardAboveChangedFinding = cardAbove([edit(DEFERRED_FINDING, '#214', '#215')]);
+  // new behaviour: the saved body's fingerprint is that oracle, so the changed-finding row below holds on the finding.
+  assert.equal(reviewFingerprint(cardAboveSaved, 'the saved write-up'), fingerprint(withoutCard), 'the fingerprint leaves out only the Decision card block');
+
   // new behaviour: an approval lifts only the ordinary deferred hold; a sign-off fallback needs deferred=0 whatever the
   // approval, as the pull request template and review-routes.md require.
   const declaration = 'Primary review fallback: completed=codex unavailable=claude-code cause=quota evidence=Claude Code reported its usage limit on dispatch.';
@@ -379,6 +396,8 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
     ['before merge, a published body dropping the finding to a balanced deferred=0', saved, approved, merge, snapshot(dropped), ['check']],
     ['before merge, an approval of the Review lines before the Decision card after its summaries changed from pending to passed', withCard, beforeCard, merge, snapshot(withCard), []],
     ['before merge, a changed finding above the Decision card', cardChangedFinding, beforeCard, merge, snapshot(cardChangedFinding), ['check']],
+    ['before merge, a published finding below the Decision card changed at the same head and count', cardAboveSaved, aroundCard, merge, snapshot(cardAboveChangedFinding), ['check']],
+    ['before merge, a Decision card above the findings with only its mirrored summaries changed from pending to passed', cardAboveSaved, aroundCard, merge, snapshot(cardAboveSaved), []],
     ['a sign-off fallback deferring a finding under a matching approval', signOffDeferred, signOffApproved, { greptile: false }, undefined, ['check']],
   ]);
   assert.deepEqual(rows.map(([label, body, replies, options, published]) => ({ label, held: held(body, replies, options, published) })),
