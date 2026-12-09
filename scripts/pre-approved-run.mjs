@@ -11,8 +11,7 @@
 // It exits 0 for allow, 3 for wait, 1 for unavailable or 2 for invalid arguments.
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, normalize, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, isAbsolute, normalize } from 'node:path';
 import { gitEnvironment } from './lib/factory-sync.mjs';
 import { ghExec } from './lib/gh-exec.mjs';
 import { requireMergeOnEvidence } from './lib/merge-evidence.mjs';
@@ -204,6 +203,6 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
   return 2;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

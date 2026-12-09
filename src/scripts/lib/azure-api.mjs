@@ -1,6 +1,6 @@
 // Only the short-lived child reads credentials; requests cross stdin and sanitized JSON crosses stdout.
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -303,7 +303,4 @@ async function main() {
   }
 }
 
-// Node canonicalizes aliases in module URLs; compare physical entry files.
-if (process.argv[1] && existsSync(process.argv[1]) &&
-    // eslint-disable-next-line no-restricted-syntax -- plain realpath: entry, module-entry check matching Node's plain resolution of the entry
-    realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) await main();
+if (import.meta.main) await main();

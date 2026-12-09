@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 // Azure card rows print only after complete native confirmation.
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
 import * as boardConfig from './lib/board-config.mjs';
 import { trackerOf } from './lib/tracker.mjs';
 import { azureExec } from './lib/azure-api.mjs';
@@ -22,4 +20,4 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
     return /** @type {{ rateLimited?: boolean }} */ (error).rateLimited ? 3 : 1;
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = main();
+if (import.meta.main) process.exitCode = main();

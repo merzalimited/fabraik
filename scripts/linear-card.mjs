@@ -9,8 +9,6 @@
 // Exit 0 for done or a no-op (which prints ["no-op"]), 1 for a refusal or failure with its cause on stderr, and 2 for
 // a usage error before any request.
 
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
 import { configuredTracker } from './lib/board-markdown.mjs';
 import { linearExec } from './lib/linear-api.mjs';
 import { USAGE, parseCardArgs, runCardCommand } from './lib/linear-card.mjs';
@@ -37,6 +35,6 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = main();
 }

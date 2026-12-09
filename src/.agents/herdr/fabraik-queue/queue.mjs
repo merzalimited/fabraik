@@ -132,7 +132,6 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -2135,10 +2134,6 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
-// Both sides through realpath: a Herdr home may be a link, and Node loads a linked entry by its real path. An entry
-// that is not a file, such as standard input, is never this module.
-if (process.argv[1] && existsSync(process.argv[1])
-  // eslint-disable-next-line no-restricted-syntax -- plain realpath: entry, module-entry check matching Node's plain resolution of the entry
-  && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

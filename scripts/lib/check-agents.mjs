@@ -25,8 +25,7 @@
 // Pure logic exported for scripts/lib/check-agents.test.mjs; CLI at bottom.
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { basename, join } from 'node:path';
 import { CLAUDE_MODELS, CODEX_MODELS, EFFORT_LEVELS, presentRuntimes, SEATS } from './runtimes.mjs';
 
 const KNOWN_MODELS = [...CLAUDE_MODELS, 'inherit'];
@@ -324,7 +323,7 @@ export function checkSeatPolicy(filename, source, shared) {
 
 // CLI: node scripts/lib/check-agents.mjs [dir ...] — default the seat folder of each runtime the settings file of
 // the working directory names. Non-zero on any problem, a settings file that cannot be read among them (fail loud).
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   const dirs = process.argv.slice(2);
   const problems = [];
   /** @type {readonly string[]} */

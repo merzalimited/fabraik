@@ -25,8 +25,6 @@
 //      node scripts/merge-watch.mjs --checks <pull-request-number> <full-head> <ready> <deadline>
 
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
 import { gitEnvironment } from './lib/factory-sync.mjs';
 import { recordJobEvent } from './lib/job-history.mjs';
 import { treeSettings } from './lib/runtimes.mjs';
@@ -294,7 +292,7 @@ async function clearPinnedWatch() {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   const args = process.argv.slice(2);
   const routeForm = args[0] === '--delivery-route';
   const { refusal, cleanupOnly } = routeForm && args.length !== 1 || args[0] === '--checks' && !checksForm(args) ? {} : pinStanding(args);

@@ -22,8 +22,6 @@
 // 2 on a bad argument, before any external call.
 
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import * as boardConfig from './lib/board-config.mjs';
 import { checkPaths, jobSeams, parseCleanupArgs, runCommand, sweepJob, sweepJobs, sweepReport } from './lib/closeout-cleanup.mjs';
 import { trackerOf } from './lib/tracker.mjs';
@@ -69,6 +67,6 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   return (request.sweep ? sweepJobs(seams) : sweepJob(request, seams)).then((result) => printed(result, output));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = await main();
 }

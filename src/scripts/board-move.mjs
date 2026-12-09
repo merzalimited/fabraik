@@ -33,8 +33,6 @@
 // each, measured) and resolves the shared Status-field id ONCE per invocation, so a
 // batch move costs ~3 points per card instead of 308.
 
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
 import { isReady, moveCards, moveLanes, parseBatchArgs, placeCardAfter, wakeCoordinator } from './lib/board-move.mjs';
 import { PARKED_LANE } from './lib/board-config.mjs';
 import { moveLinearCards } from './lib/board-linear.mjs';
@@ -206,6 +204,6 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = main();
 }

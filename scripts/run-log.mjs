@@ -70,7 +70,6 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
 import { OUTCOME_COUNTS, outcomeSummaryProblem, parseReceipt } from './lib/run-receipt.mjs';
 
@@ -758,9 +757,7 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   return prepared.finished ?? launch(prepared);
 }
 
-// Both sides through realpath: Node loads a symlinked entry by its real path, and a mismatch would exit 0 with no receipt. An entry that is not a file, such as standard input, is never this module.
-// eslint-disable-next-line no-restricted-syntax -- plain realpath: entry, module-entry check matching Node's plain resolution of the entry
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+if (import.meta.main) {
   // Recorders stay registered from before preparation until after the receipt, so an interrupt never ends the logger
   // mid-preparation or before the receipt, and the fingerprint's scratch folder is always removed. An interrupt that
   // ends a Git call of preparation finishes the run there, with that signal. Preparation is synchronous, so one

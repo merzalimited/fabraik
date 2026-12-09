@@ -6,8 +6,6 @@
 // (TRACKER = 'markdown' in board-config.mjs), Linear, Jira or Azure board files no card this
 // way and refuses.
 
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
 import { ghExec } from './lib/gh-exec.mjs';
 import { addIssueToBoard } from './lib/board-add.mjs';
 import { isReady, wakeCoordinator } from './lib/board-move.mjs';
@@ -87,6 +85,6 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = main();
 }
