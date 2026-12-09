@@ -606,16 +606,16 @@ const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 // The lowercase hex SHA-256 of the write-up's readable Review section lines joined with a line feed, so any change to
 // a finding, its disposition or its count changes it. The collapsed Decision card block is left out, since its
 // mirrored check summaries change after Ready on the same review, only where the section holds exactly one
-// `<summary>Decision card</summary>` line, the nearest nonblank line above it starts with `<details>` after at most
-// three spaces, since more indentation renders as code, and a `</details>` line follows it: from that opener through
-// the first such closer. Any other section is hashed whole, so a missing opener or a misplaced summary never drops the
+// `<summary>Decision card</summary>` line, the nearest nonblank line above it starts with `<details>` at column zero,
+// as the pull request template writes it, and a `</details>` line follows it: from that opener through the first such
+// closer. Any other section is hashed whole, so a missing opener or a misplaced summary never drops the
 // findings.
 export const reviewFingerprint = (body, source) => {
   const lines = sectionLines(readable(body), 'Review', source) ?? [];
   const summaries = lines.flatMap((line, at) => (line.trim() === '<summary>Decision card</summary>' ? [at] : []));
   const summary = summaries.length === 1 ? summaries[0] : -1;
   const above = lines.findLastIndex((line, at) => at < summary && line.trim() !== '');
-  const open = above !== -1 && /^ {0,3}<details>/.test(lines[above]) ? above : -1;
+  const open = above !== -1 && lines[above].startsWith('<details>') ? above : -1;
   const close = open === -1 ? -1 : lines.findIndex((line, at) => at > summary && line.trim() === '</details>');
   const kept = close === -1 ? lines : [...lines.slice(0, open), ...lines.slice(close + 1)];
   return createHash('sha256').update(kept.join('\n')).digest('hex');
