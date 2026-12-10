@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
-import { parseReviewVerdict } from './review-pair.mjs';
+import { parseReviewVerdict } from './review-result.mjs';
 
 export const DEFAULT_CONFIGURATION_PATHS = [
   'AGENTS.md',

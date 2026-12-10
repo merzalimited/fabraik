@@ -22,15 +22,16 @@ import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
 import { parseReceiptAnyScope } from './run-receipt.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { readFetchedSettings } from './merge-evidence.mjs';
+import { isNativeAgentPath, timestamp } from './review-pair-native.mjs';
 import {
   directEventResult,
+  isNativeThreadId,
   parseCodexRelayEvents,
   parseReviewVerdict,
   validateAntigravityResult,
   validateClaudeResult,
   validateRelay,
-} from './review-pair.mjs';
-import { isNativeAgentPath, isNativeThreadId, timestamp } from './review-pair-native.mjs';
+} from './review-result.mjs';
 
 export const EXIT_OK = 0;
 export const EXIT_INVALID = 2;
