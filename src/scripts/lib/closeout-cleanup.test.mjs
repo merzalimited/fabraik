@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import * as boardConfig from './board-config.mjs';
 import { runCommand } from './closeout-cleanup.mjs';
+import { dockerSnapshot } from './closeout-docker.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
@@ -4073,6 +4074,25 @@ test('Docker cleanup pins its endpoint after selection', async (t) => {
     assert.equal(env.PATH, capturedPath);
   }
   assert.deepEqual(s.unexpected, []);
+});
+
+test('Docker adapter latches a changed filesystem identity', (t) => { // existing behaviour
+  const s = scenario(t);
+  withoutDockerSelection(() => {
+    const snapshot = dockerSnapshot({ run: s.run, platform: 'linux', home: s.root });
+    assert.deepEqual(snapshot.records, []);
+    assert.equal(snapshot.verify(), null);
+    s.state.native.ss = reply(0, PROOF_SS.replace('700 *', '701 *'));
+    s.state.native.stat = reply(0, PROOF_STAT.replace('10:700:', '10:701:'));
+    const reason = 'Docker filesystem relationship is unverifiable: native identity changed since initial observation';
+    assert.equal(snapshot.verify(), reason);
+    s.state.native.ss = PROOF_REPLIES.ss;
+    s.state.native.stat = PROOF_REPLIES.stat;
+    const observations = s.calls.filter(([name]) => name === 'ss' || name === 'stat').length;
+    assert.equal(snapshot.verify(), reason);
+    assert.equal(s.calls.filter(([name]) => name === 'ss' || name === 'stat').length, observations);
+    assert.deepEqual(s.unexpected, []);
+  });
 });
 
 test('Docker cleanup retains remaining targets when filesystem proof changes', async (t) => {
