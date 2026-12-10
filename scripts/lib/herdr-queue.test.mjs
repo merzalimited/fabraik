@@ -8742,6 +8742,45 @@ test('the shared sheet slides out inert and ignores stale motion callbacks', asy
   cleaned('current exit after reopening');
 });
 
+test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene(sheetCache(SHEET_CARDS));
+  /** @type {{ ms: number, release: () => void }[]} */
+  const waits = [];
+  host.cx.sleep = (ms) => new Promise((resolve) => waits.push({ ms, release: () => resolve(undefined) }));
+  const takeWait = (ms) => {
+    const wait = waits.shift();
+    assert.ok(wait, 'a motion callback is scheduled');
+    assert.equal(wait.ms, ms);
+    return wait.release;
+  };
+  const first = host.click(cardTileOf(host.render(), 2));
+  takeWait(32)();
+  await first;
+  const firstClose = host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
+  const releaseFirst = takeWait(182);
+  await host.click(cardTileOf(host.render(), 5));
+  const secondClose = host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
+  const releaseSecond = takeWait(182);
+  assert.deepEqual(waits, []);
+
+  releaseFirst();
+  await firstClose;
+  const exiting = host.render();
+  const sheet = nodeWithId(exiting, SHEET_ID);
+  const panel = nodeWithId(exiting, SHEET_PANEL_ID);
+  assert.ok(sheet && panel, 'the newer exit remains mounted after the previous cleanup');
+  assert.ok(lastCall(sheet, 'w') > 0 && lastCall(panel, 'left') >= lastCall(sheet, 'w'), 'the newer exit remains off-edge');
+  assert.ok(hasShade(exiting), 'the shade remains during the newer exit');
+  assert.ok(trackedFocused(cardTileOf(exiting, 5)), 'focus remains on the newer opener');
+
+  releaseSecond();
+  await secondClose;
+  const cleaned = host.render();
+  assert.equal(nodeWithId(cleaned, SHEET_ID), undefined, 'the newer cleanup removes the sheet');
+  assert.ok(!hasShade(cleaned), 'the newer cleanup removes the shade');
+});
+
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
 // space; a view opens over the window and closes with Esc, leaving sessions as they were) and Herdr's overlay contract in
 // herdr.d.ts: a window overlay is dragged by any press its mod does not stop, takes no keyboard unless the mod focuses
