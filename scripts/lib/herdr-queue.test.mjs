@@ -9644,6 +9644,78 @@ test('every merged digest line in the Decisions view starts at the left of its b
 // Whether `inner` is `outer` or drawn beneath it.
 const drawnIn = (outer, inner) => [...walk(outer)].some(([node]) => node === inner);
 
+test('Card and Merge sheets show four live facts and keep evidence above their action footer', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const rendered = (host, label, content) => {
+    const tree = host.render();
+    const sheet = nodeWithId(tree, SHEET_ID);
+    const panel = nodeWithId(tree, SHEET_PANEL_ID);
+    const body = nodeWithId(tree, SHEET_BODY_ID);
+    assert.ok(sheet && panel && body, `${label}: the opener draws the shared sheet and body`);
+    assert.equal(labelOf(sheet), label);
+    assert.ok(called(body, 'overflow_y_scrollbar').length > 0, `${label}: the body scrolls`);
+    const flow = flowOf(body);
+    assert.ok(flow.includes(content), `${label}: the body draws ${content}`);
+    return { tree, sheet, panel, body, flow, label };
+  };
+  const assertFacts = ({ body, flow, label }, facts) => {
+    const labels = facts.map(([name]) => name);
+    assert.deepEqual(flow.filter((line) => labels.includes(line)), labels,
+      `${label}: the body is drawn but its ordered fact labels differ: ${JSON.stringify(flow)}`);
+    const pairs = labels.map((name) => {
+      const group = pathTo(body, name).findLast((node) => flowOf(node).length > 1);
+      return flowOf(group);
+    });
+    assert.deepEqual(pairs, facts, `${label}: each fact groups its label and fixture value`);
+  };
+  const actionFooter = ({ panel, body, label }) => {
+    const footers = panel.kids.filter((kid) => typeof kid !== 'string' && called(kid, 'border_t').length > 0);
+    assert.equal(footers.length, 1, `${label}: the panel draws one action footer`);
+    const [footer] = footers;
+    assert.ok(panel.kids.indexOf(body) >= 0 && panel.kids.indexOf(footer) > panel.kids.indexOf(body),
+      `${label}: the action footer is a separate panel row below the scrolling body`);
+    return footer;
+  };
+
+  const floor = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+  await floor.click(cardTileOf(floor.render(), 5));
+  const floorCardSheet = rendered(floor, 'a card #5', 'Ship it');
+  const board = await boardScene('/repos/a', moveCache(SHOW_CARDS));
+  await board.click(titleOf(board.render(), 6));
+  const boardCardSheet = rendered(board, 'a card #6', 'Second work');
+  const mergeSheet = rendered(await openedReport(reportOf({ noScreen: true })), 'a merge 1a2b3c4', 'What changed');
+  const malformedSheet = rendered(await openedReport('queue: the reader printed this instead\n'), 'a merge 1a2b3c4', CANNOT_READ);
+
+  assertFacts(floorCardSheet, [['Stage', 'Awaiting your yes'], ['Agent', 'Not claimed'],
+    ['Blockers', 'No open blockers'], ['Coordinator', 'No Herdr space for this project']]);
+  const floorFooter = actionFooter(floorCardSheet);
+  assert.deepEqual(nodesOf(floorCardSheet.sheet, 'input').map((box) => box.state.placeholder), [MERGE_PLACEHOLDER],
+    'the Floor Card draws one answer input');
+  assert.ok(drawnIn(floorFooter, nodesOf(floorCardSheet.sheet, 'input')[0]), 'the answer input is in the action footer');
+  for (const name of [sendName(5), 'Put aside']) {
+    assert.ok(drawnIn(floorFooter, named(floorCardSheet.sheet, name)), `${name} is in the Floor Card action footer`);
+  }
+
+  assertFacts(boardCardSheet, [['Column', 'Ready'], ['Agent', 'Not claimed'],
+    ['Blockers', 'No open blockers'], ['Coordinator', 'No Herdr space for this project']]);
+  const toggle = sheetSwitchOf(boardCardSheet.tree);
+  assert.deepEqual(switchesIn(boardCardSheet.sheet), [toggle], 'the Board Card draws one Show me first control');
+  assert.ok(drawnIn(actionFooter(boardCardSheet), toggle), 'Show me first is in the Board Card action footer');
+
+  assertFacts(mergeSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', '#12'], ['Outcome', 'Nothing needed you']]);
+  const checks = ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'];
+  assertInOrder(mergeSheet.flow, ['Test results', ...checks], 'the scrolling merge body draws the saved check lines');
+  for (const check of checks) {
+    const font = pathTo(mergeSheet.body, check).flatMap((node) => called(node, 'font_family')).at(-1)?.[0];
+    assert.equal(font, 'Fira Code', `${check} is in the monospace face`);
+  }
+  const mergeFooter = actionFooter(mergeSheet);
+  assert.ok(drawnIn(mergeFooter, named(mergeSheet.sheet, 'Open pull request #12')), 'the pull request is in the Merge action footer');
+  assert.ok(strings(mergeFooter).includes('Seen'), 'the read receipt is in the Merge action footer');
+
+  assertFacts(malformedSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', 'Not read'], ['Outcome', 'Not read']]);
+});
+
 test("the merge sheet's footer is a row of its panel below the scrolling body, for a loaded report and a failed read", async () => {
   const loaded = await openedReport(reportOf({}));
   const failed = await openedReport('queue: the reader printed this instead\n');
