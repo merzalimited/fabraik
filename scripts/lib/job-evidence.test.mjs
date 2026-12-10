@@ -356,7 +356,12 @@ test('evaluateChecks handles clean-head reuse, dirty-tree invalidation, --allow-
 
 test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects failed exits with well-formed payloads, and marks Codex seats relay-valid', () => {
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
-  const goodReview = `${JSON.stringify({ findings: [{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }], dismissed: [], failure_trace: 'Checked edge case.' })}\n${DONE}\n`;
+  const expectedVerdict = {
+    findings: [{ file: 'a.txt', line: 2, verdict: 'CONFIRMED', lens: 'correctness', summary: 'a defect', failure_scenario: 'it breaks' }],
+    dismissed: [],
+    failure_trace: 'Checked edge case.',
+  };
+  const goodReview = `${JSON.stringify(expectedVerdict)}\n${DONE}\n`;
 
   const codex = inspectSeatArtifacts({
     seat: 'reviewer',
@@ -371,7 +376,7 @@ test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects f
   assert.equal(codex.runtime, 'codex');
   assert.equal(codex.verificationState, 'relay-valid');
   assert.equal(codex.head, HEAD_A);
-  assert.equal(codex.verdict?.findings.length, 1);
+  assert.deepEqual(codex.verdict, expectedVerdict);
   assert.deepEqual(codex.usage, { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3, reasoning_output_tokens: 1 });
 
   const agy = inspectSeatArtifacts({
@@ -387,6 +392,7 @@ test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects f
   assert.equal(agy.verificationState, 'valid');
   assert.equal(agy.runtime, 'antigravity');
   assert.equal(agy.threadId, 'conv-9');
+  assert.deepEqual(agy.verdict, expectedVerdict);
 
   const claude = inspectSeatArtifacts({
     seat: 'reviewer',
@@ -399,6 +405,7 @@ test('inspectSeatArtifacts requires recorded outcome.json exit status, rejects f
   });
   assert.equal(claude.valid, true);
   assert.equal(claude.runtime, 'claude');
+  assert.deepEqual(claude.verdict, expectedVerdict);
 
   // Well-formed Claude payload with recorded non-zero exit code MUST be rejected even if valid: true
   const failedClaude = inspectSeatArtifacts({
@@ -1648,7 +1655,8 @@ test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof no
   const attempt = 'r1';
   const physicalCwd = join(scratch, 'direct-unit-checkout');
   const promptText = `Review frozen base ${BASE} and head ${HEAD_A} for issue #1203.\n`;
-  const reviewText = `${JSON.stringify({ findings: [], dismissed: [], failure_trace: 'Traced direct path.' })}\n\n${DONE}\n`;
+  const expectedVerdict = { findings: [], dismissed: [], failure_trace: 'Traced direct path.' };
+  const reviewText = `${JSON.stringify(expectedVerdict)}\n\n${DONE}\n`;
   const threadId = '01a2310c-0100-7000-8000-000000000009'; // 2026-12-01T10:00:00.000Z
   const eventsText = [
     { type: 'thread.started', thread_id: threadId },
@@ -1672,6 +1680,7 @@ test('inspectSeatArtifacts refuses a direct-exec proof when neither the proof no
 
   const bound = inspect({ outcomeText: outcomeText(), expectedCwd: physicalCwd });
   assert.equal(bound.valid, true, `baseline direct-exec proof was refused: ${bound.cause}`);
+  assert.deepEqual(bound.verdict, expectedVerdict);
   const unbound = inspect({ outcomeText: outcomeText({ physicalCwd: undefined }) });
   assert.equal(unbound.valid, false, 'a direct-exec proof with no checkout named by proof or caller was accepted');
 });
