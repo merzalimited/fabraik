@@ -36,6 +36,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
 - Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`
   rows outlined in `border`, each row's left rule in its kind's role, and the digest's lines carry a green `done` rule
   and the New chip while their merge is unseen.
+- Digest: open a merged line and compare its real facts and evidence with the
+  [shared sheet design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet). Scroll the report and check that
+  its action footer stays visible. Exercise Escape, Close and a press outside in separate openings: each slides out,
+  makes controls inert immediately and returns focus to the line. Reopen during exit and check that the transition
+  reverses without losing the new content or focus.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
 - Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
