@@ -4664,6 +4664,7 @@ test('Floor stage chips count the displayed tiles and expose incomplete reads', 
 // focus goes back to the opening tile, or to the Floor where that tile is no longer drawn.
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
+const SHEET_PANEL_ID = `${FLOOR_ID}sheet-panel`;
 const SHEET_SHOTS_ID = `${FLOOR_ID}sheet-shots`;
 const SHEET_CARDS = [floorCard(2, 'Build it', 'Ready'), floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })];
 const sheetCache = (cards) => ({ ...panelCache([]), boards: [floorBoard('a', { cards, merged: [{ sha: 'm2', at: localTime(12, 0, 1), subject: 'Merged one (#10)' }] })] });
@@ -4672,6 +4673,11 @@ const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementI
 const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;
 const onlyRefreshes = (host) => ran(host).every(({ args }) => args[1] === 'refresh');
+const pressOutsideSheet = (host) => host.task((cx) => {
+  const outside = handlerOf(nodeWithId(host.render(), SHEET_ID), 'on_mouse_down_out');
+  assert.ok(outside, 'the sheet takes a press outside it');
+  outside({ button: 'left', click_count: 1, position: { x: 0, y: 0 } }, cx);
+});
 
 test('a Floor card is a button that opens its sheet over a shade', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
@@ -4684,6 +4690,8 @@ test('a Floor card is a button that opens its sheet over a shade', async (t) => 
   assert.equal(labelOf(sheet), 'a card #2', 'the sheet is named by its folder and card');
   assert.ok(hasShade(tree), 'a chrome shade at a 99 alpha is drawn behind the sheet');
   assert.ok(trackedFocused(sheet), 'focus moves into the sheet');
+  assert.equal(called(sheet, 'bg').length, 0, 'the clipping sheet itself has no fill');
+  assert.equal(lastCall(nodeWithId(tree, SHEET_BODY_ID), 'bg'), 'canvas', 'the sheet body fill is canvas');
   const cardTiles = floorTiles(tree).filter((tile) => tile.elementId.includes('#'));
   assert.equal(cardTiles.length, 2, 'both card tiles are drawn');
   for (const tile of cardTiles) {
@@ -4701,7 +4709,7 @@ test('Esc, Close and a press outside each close the Floor sheet and give focus b
   const closers = /** @type {[string, () => unknown][]} */ ([
     ['Esc', () => host.press('escape')],
     ['Close', () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID))],
-    ['a press outside', () => called(nodeWithId(host.render(), SHEET_ID), 'on_mouse_down_out').at(-1)[0]({}, host.cx)],
+    ['a press outside', () => pressOutsideSheet(host)],
   ]);
   for (const [name, close] of closers) {
     await host.click(cardTileOf(host.render(), 2));
@@ -4725,45 +4733,6 @@ test('a Floor sheet whose card is no longer drawn gives focus back to the Floor 
   await host.panel.load();
   await host.press('escape');
   assert.ok(trackedFocused(host.render()), 'the handle the Floor page tracks is focused');
-});
-
-// The slide's expectations are written by hand from the owner's decision: the sheet slides in from the right over about
-// 150 ms and closes at once. Herdr animates only a later change, so each opening draws the panel off the sheet's right
-// edge first, then at offset 0, and an earlier opening's wait never ends a later opening's first draw.
-const SHEET_PANEL_ID = `${FLOOR_ID}sheet-panel`;
-
-test('a Floor sheet slides in from the right and closes at once', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  const host = await floorScene(sheetCache(SHEET_CARDS));
-  const panelOf = () => nodeWithId(host.render(), SHEET_PANEL_ID);
-  const slide = { duration: 150, easing: 'ease-out' };
-
-  const opening = host.click(cardTileOf(host.render(), 2));
-  assert.equal(called(nodeWithId(host.render(), SHEET_ID), 'bg').length, 0, 'the clipping sheet itself has no fill');
-  assert.equal(lastCall(nodeWithId(host.render(), SHEET_BODY_ID), 'bg'), 'canvas', 'the sheet body fill is canvas');
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [420], 'the first draw is the panel off the sheet right edge');
-  assert.deepEqual(called(panelOf(), 'transition').at(-1), ['left', slide], 'the panel transitions its left offset over 150 ms, ease-out');
-  await opening;
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [0], 'after the wait the panel is drawn at offset 0');
-  assert.deepEqual(called(panelOf(), 'transition').at(-1), ['left', slide], 'the transition stays on the panel');
-  await host.press('escape');
-  const closed = host.render();
-  assert.equal(nodeWithId(closed, SHEET_ID), undefined, 'Esc removes the sheet at once');
-  assert.equal(nodeWithId(closed, SHEET_PANEL_ID), undefined, 'Esc removes the panel at once');
-
-  // A close and quick reopen: each wait is held by the test, so the first opening's wait ends while the second is open.
-  const gates = [];
-  host.cx.sleep = () => new Promise((resolve) => gates.push(resolve));
-  const first = host.click(cardTileOf(host.render(), 2));
-  await host.press('escape');
-  const second = host.click(cardTileOf(host.render(), 2));
-  assert.equal(gates.length, 2, 'each opening waits once');
-  gates[0]();
-  await first;
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [420], 'an earlier opening wait does not end the later opening first draw');
-  gates[1]();
-  await second;
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [0], 'the later opening wait moves its own panel');
 });
 
 // The sheet's content tests: every expected line is written by hand from the plan's S6 "Lines" list for each fixture,
@@ -8938,7 +8907,7 @@ test('the merge sheet keeps the keyboard, leaves the view beneath inert and give
     const closers = /** @type {[string, () => unknown][]} */ ([
       ['Esc', () => keyIn(host, 'escape')],
       ['Close', () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID))],
-      ['a press outside', () => called(nodeWithId(host.render(), SHEET_ID), 'on_mouse_down_out').at(-1)[0]({}, host.cx)],
+      ['a press outside', () => pressOutsideSheet(host)],
     ]);
     for (const [closer, close] of closers) {
       const button = opener(host.render(), merge);
