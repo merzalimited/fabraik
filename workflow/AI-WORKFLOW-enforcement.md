@@ -21,7 +21,7 @@ rules.
 flowchart LR
     accTitle: The six triggers and what each one reaches
     accDescr: Six separate triggers each reach their own control, and passing one control says nothing about another.
-    T[Agent tool call] --> G[Git guard, handoff hook and owner menu hook]
+    T[Agent tool call] --> G[Git guard, handoff hook, dispatch recorder and owner menu hook]
     E[Agent turn ends] --> V[Green check and product stop gate]
     C[Git commit or merge] --> P[Commit hook and product commit gate]
     U[Git push] --> Q[Push hook, and the main gate for a push to main]
@@ -34,12 +34,13 @@ of one pipeline, so passing one row says nothing about another. A runtime hook r
 and trusted it. A git hook runs only where git hooks are switched on. Everything outside these triggers rests on an
 instruction.
 
-| Control | When it runs | What it refuses or forces | What it cannot establish |
+| Control | When it runs | What it refuses, forces or records | What it cannot establish |
 |---|---|---|---|
 | Git guard | Before every shell command an agent submits | The plainly written forms of: skipping or repointing git hooks, a force push, `git filter-branch`, a forced or branch-resetting worktree change (`-B` or `--force`, even quoted or escaped), branch work in the root checkout, and a `gh pr merge --admin`, even quoted or escaped. In every session also a ready or merge naming another repository by `-R`, `--repo`, `GH_REPO`, `GH_HOST` or a pull request URL, except, from a home, the ready and pinned merge forms the Thirty-seventh entry of `.agents/GUARD-LOOSENINGS.md` admits for a home job worktree's origin. In a run session also a publish outside its own repository, checkout or `job/<n>` branch, a push deleting its branch with an empty-source refspec or using `--tags` or `--follow-tags`, and a ready, merge or direct push to `main` while its card carries `show-me-first`; for a Herdr job also a head other than the one its review named | A spelling it does not read, such as a wrapper, a substitution, a quoted or variable command word or a bundled flag like `-fq`; what a started program does; a server-side limit |
 | Cleanup approval | Before a shell command, in a Claude Code session at the trusted root | A direct cleanup call that lacks the trusted root's context | Protection from a hostile interpreter or a changed trusted root |
 | Handoff hook | Before a helper is dispatched, and on Codex before every tool call | A protected seat asking for a helper other than `explorer`, and a builder handoff without its working directory, a real focused verification command or a construction mode | Whether the plan is sound, or whether the builder follows it |
-| Owner menu hook | For Claude Code jobs, permission, question and plan menus and the question or plan readback. For a coordinated job or Coordinator on either runtime, the native question menu. See the [Herdr question procedure](../.agents/skills/resume/references/herdr-job.md#owner-questions). | Requires a relay answer to match the exact current ask in its session. Claude Code job permissions still require the panel to show the whole call before it can allow it. | Whether the owner read the menu or approved a merge |
+| Dispatch recorder | Claude Code Agent and SendMessage calls; Codex accepted spawn, follow-up and send calls | Child dispatches and links to child sessions when available. Capture is non-blocking. | Complete capture, or the body of an encrypted Codex send |
+| Owner menu hook | For Claude Code jobs, permission, question and plan menus and the question or plan readback. For a coordinated job or Coordinator on Claude Code or Codex, the native question menu; for an Antigravity Coordinator, `ask_question`. See the [Herdr question procedure](../.agents/skills/resume/references/herdr-job.md#owner-questions). | Requires a relay answer to match the exact current ask in its session. Claude Code job permissions still require the panel to show the whole call before it can allow it. | Whether the owner read the menu or approved a merge |
 | Green check | When an agent's turn ends | Ending a turn on a lint error in pending source changes, after any product stop gate | A check it could not run, which it states as unverified; changes in another checkout |
 | Product gates | At turn end, and on every commit | A turn end or commit whose gate exits non-zero or is not executable | Anything, where the repository supplies no gate |
 | Test output filter | Before every shell command on Claude Code | Condenses a green test run and passes a red one through in full | Nothing; it changes only what the session reads |
@@ -67,6 +68,15 @@ hook before every tool call and when a helper starts. It runs the green check at
 native Windows. Codex finds its hooks through the repository's shared git directory, so every worktree of the repository
 runs the same hooks. A Claude Code session started at the root checkout keeps that root's git guard after it enters a
 job worktree.
+
+The Claude Code recorder observes Agent and SendMessage before use, and links Agent results after use. The Codex
+recorder observes accepted spawn, follow-up and send calls after use. On Codex, the `SubagentStart` handoff hook
+binds the saved builder handoff and starts recording it. Capture is non-blocking, and encrypted Codex sends do not
+expose their message bodies to the recorder.
+
+Antigravity's `.agents/plugins/fabraik-guard/hooks.json` registers the git guard for `run_command` and the owner menu
+for `ask_question`. The guard can deny calls or require owner review. Otherwise it defers to native review. A coordinated
+Coordinator question relays to the queue. If no relay answer is available, the native menu is the fallback.
 
 A registered hook is configuration, not proof that the hook ran. A runtime must load the hook and its user must trust
 it before it runs at all. The Codex hooks read the command and its working directory from the event Codex sends, as
@@ -174,7 +184,8 @@ under "4. Plan".
 - [The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) under "4. Plan": the machinery rule, which says how
   machinery enters, grows and leaves, and the tooling size report given only when the owner asks.
 - The head of `scripts/lib/unsafe-git.mjs`: every command form the git guard refuses, and what it does not model.
-- `.claude/settings.json` and `.codex/hooks.json`: which hook runs on which event.
+- `.claude/settings.json`, `.codex/hooks.json` and `.agents/plugins/fabraik-guard/hooks.json`: which hook runs on
+  which event.
 - [The git hooks manual](../.githooks/README.md): what the commit, merge and push hooks enforce, and what the main gate
   may rely on.
 - [The `closeout` skill](../.agents/skills/closeout/SKILL.md): the cleanup command, its activation checks and the two
@@ -208,8 +219,9 @@ under "4. Plan".
 
 ## Key files
 
-- `.claude/hooks/` and `.codex/hooks/`: the runtime hooks.
-- `.claude/settings.json` and `.codex/hooks.json`: each runtime's hook registration.
+- `.claude/hooks/`, `.codex/hooks/`, `scripts/antigravity-guard.mjs` and `scripts/antigravity-owner-menu.mjs`: the
+  runtime hooks.
+- `.claude/settings.json`, `.codex/hooks.json` and `.agents/plugins/fabraik-guard/hooks.json`: runtime hook registrations.
 - `.githooks/`: the commit, merge and push hooks.
 - `scripts/gates/stop`, `scripts/gates/pre-commit` and `scripts/gates/pre-push-main`: the repository's own optional
   gates.

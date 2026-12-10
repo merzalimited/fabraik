@@ -32,9 +32,7 @@ every other edit to a builder seat, settles reviews and delivers.
 | `security-reviewer` | Reviews a change that widens a surface the `security review` row of the Surfaces table names | No | `security review delivered in full` |
 | `oracle` | Reasons through one named unresolved problem: a novel design, an independent derivation or a stalled diagnosis | No | `brief delivered in full` |
 
-The `explorer` and `builder-lite` seats run on cheaper models. By default only the seats
-[`AGENTS.md`](../AGENTS.md#runtime-notes) names under "Runtime notes" reach the costliest models; the owner's
-instruction or seat settings file overrides that. A builder's higher
+The seat defaults and owner overrides follow [`AGENTS.md`](../AGENTS.md#runtime-notes) under "Runtime notes". A builder's higher
 capability never widens its scope. [Why it is shaped this way](AI-WORKFLOW.md#why-it-is-shaped-this-way) explains how
 the agents choose a seat by the judgment a slice still holds.
 
@@ -94,9 +92,9 @@ evidence, the observer, the independent oracle, the focused verification command
 dispatch to the architect is a filled copy of [the planner template](../.agents/templates/planner-handoff.md). It
 carries the decision, the scope, the discovery, the judgment asked for, the deliverable and the stop condition.
 
-The handoff hook refuses a handoff with a missing labelled line or an unfilled slot. It checks builder handoffs on both
-runtimes, and architect handoffs on Claude Code. The hook checks shape only, never whether the plan is sound or
-followed. A builder checks the same lines itself before it edits, and stops on a decision the plan left open.
+On both runtimes the handoff hook requires one non-empty line each for the working directory, focused verification
+command and construction mode. It rejects recognised command placeholders and unknown construction modes. A builder
+checks every labelled line before editing and stops on a decision the plan left open.
 
 A builder proves only its own slice. The full suite, every commit and the convergence evidence stay with the
 coordinating session, as [the `resume` skill](../.agents/skills/resume/SKILL.md#5-build) says under "5. Build".
@@ -173,9 +171,9 @@ how a repository overrides a seat and what an override may not do.
   unplanned replies.
 - **A handoff leaves a decision open.** The plan settles judgment that would make a handoff unreliable, or the session
   splits the slice smaller. The session never absorbs it by editing, and a builder that meets it stops and asks.
-- **A handoff is incomplete.** The handoff hook refuses it. On Codex it also refuses a builder dispatch with no saved
+- **A builder handoff lacks a required checked line.** The handoff hook refuses it. On Codex it also refuses a builder dispatch with no saved
   handoff, and every tool call of a builder thread that started without one.
-- **A handoff is complete but wrong.** The hook passes it, because it checks shape only. The plan review, the builder's
+- **A handoff is complete but wrong.** The hook passes it, because it checks only three builder lines. The plan review, the builder's
   own stop rule and the final review catch a wrong handoff instead.
 - **The plan-review seat is unreachable.** Another seat reviews the plan and the pull request body says so.
   [The `resume` skill](../.agents/skills/resume/SKILL.md#4-plan) owns that route under "4. Plan".
