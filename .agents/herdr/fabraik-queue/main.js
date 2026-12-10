@@ -168,6 +168,12 @@ const REPORT_CHIPS = {
   waited: "Merged after it waited for you",
   disagrees: "Merged, but its record does not add up",
 };
+const REPORT_OUTCOMES = {
+  nothing: "Nothing needed you",
+  waited: "Waited for you",
+  disagrees: "Not known",
+  unread: "Not read",
+};
 const REPORT_WHEN_NEEDED = "This project merges finished work on its evidence unless something needs you.";
 const REPORT_ON_SCREEN = "This project merges finished work on its evidence unless it changes what you see.";
 const REPORT_NOTHING_NEEDED = [
@@ -176,7 +182,7 @@ const REPORT_NOTHING_NEEDED = [
   "It needed no sign-off and is easy to undo.",
   "Its card had no Show me first label when it merged.",
 ];
-const SHEET_WIDTH = 420;
+const SHEET_WIDTH = 460;
 const SHEET_MAX_WIDTH = "92%";
 // The sheet's slide in: its length, and the wait that lets the off-edge draw paint first, two frames at 60 Hz.
 const SLIDE_MS = 150;
@@ -504,6 +510,20 @@ function problemLine(t, text) {
 function mutedLine(t, text) {
   return div().text_color(t.muted).child(text);
 }
+
+// Both sheets read left to right across two equal columns, then on to the next row.
+function sheetFacts(t, facts) {
+  const fact = ([label, value]) => v_flex().flex_1().flex_basis(0).min_w(0)
+    .child(div().text_size(10.5).font_semibold().text_color(t.dim).child(label))
+    .child(value.text_size(12));
+  const row = (pairs) => h_flex().gap(8).children(pairs.map(fact));
+  return v_flex().gap(8).p(10).rounded(7).bg(t.surface).border_1().border_color(t.border)
+    .child(row(facts.slice(0, 2))).child(row(facts.slice(2)));
+}
+
+const sheetWell = (t, lines) => v_flex().gap(8).px(12).py(11).rounded(7).bg(t.background).border_1().border_color(t.border).children(lines);
+const sheetHeading = (t, text) => mutedLine(t, text).text_size(11).font_semibold();
+const sheetTitle = (text) => div().text_size(17).font_semibold().line_height(1.28).child(text);
 
 // A project's Coordinator line: its label muted and its state word in the foreground, on one line; a line with no state
 // word muted.
@@ -2315,20 +2335,22 @@ export default class Queue extends View {
     return { lines: [], buttons: [] };
   }
 
-  footer(item, t, fromSheet) {
+  responseContent(item, t, fromSheet) {
     const { lines, buttons } = this.responses(item, t, fromSheet);
     if (lines.length === 0 && buttons.length === 0) return [];
     const refused = this.failures.get(item.key);
-    return [v_flex().px(16).pt(12).pb(14).gap(8).border_t(1).border_color(t.border).bg(t.popover)
-      .children(lines)
-      .when(Boolean(refused), (el) => el.child(problemLine(t, refused)))
-      .when(buttons.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(buttons)))];
+    return [
+      ...lines,
+      ...(refused ? [problemLine(t, refused)] : []),
+      ...(buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons)] : []),
+    ];
   }
 
   // An item drawn whole as a Decisions card. A card that cannot be drawn is one problem line in its place, so it fails
   // neither the cards beside it nor the view.
-  fullCard(item, t, fromSheet = false) {
+  fullCard(item, t) {
     try {
+      const responses = this.responseContent(item, t, false);
       return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
         .child(div().flex_none().w(3).bg(t[KIND_ROLES[item.category]]))
         .child(v_flex().flex_1().min_w(0)
@@ -2338,7 +2360,8 @@ export default class Queue extends View {
               .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
               .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
           .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
-          .children(this.footer(item, t, fromSheet)));
+          .when(responses.length > 0, (el) => el.child(v_flex().px(16).pt(12).pb(14).gap(8)
+            .border_t(1).border_color(t.border).bg(t.popover).children(responses))));
     } catch (error) {
       return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
     }
@@ -2370,7 +2393,8 @@ export default class Queue extends View {
           .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
           .when(!undoable, (el) => el.child(mutedLine(t, why).text_color(t.dim).w_full().min_w(0).text_size(11.5))));
     }
-    return v_flex().w_full().gap(4).px(12).py(10).rounded(10).border_1().border_color(t.border)
+    return v_flex().w_full().gap(4)
+      .when(!fromSheet, (el) => el.px(12).py(10).rounded(10).border_1().border_color(t.border))
       .child(h_flex().w_full().items_center().gap(8)
         .child(kindChip(t, item, true))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${cardRef(item)}, ${titleOf(item)}`))
@@ -2434,12 +2458,6 @@ export default class Queue extends View {
     } catch (error) {
       return [problemLine(t, `Queue cache unreadable: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`)];
     }
-  }
-
-  // A waiting item as a Decisions card: its receipt where it is marked handled, else the whole card.
-  decisionCard(item, t) {
-    const mark = this.handledMark(item);
-    return mark ? this.receipt(item, mark, t, true) : this.fullCard(item, t, true);
   }
 
   openCoordinator(board, runtime, cx) {
@@ -3121,13 +3139,6 @@ export default class Queue extends View {
     return cache.items.filter((item) => WAITING.includes(item.category) && this.handledMark(item) === undefined).length;
   }
 
-  // The sheet's body, drawn from the latest read each time: the opening card's detail and the Decisions card of the
-  // item that waits on it, or why the read cannot show it. A card's wait is only denied where every source of the answer
-  // was read.
-  sheetBody(t, cache) {
-    return [...this.readLine(t, cache), ...this.sheetDetail(t, cache)];
-  }
-
   // The line above the earlier read where the loaded read is not one begun at or after the opening: reading, failed, a
   // read begun before the opening that finished last, or a read time the panel cannot trust.
   readLine(t, cache) {
@@ -3146,9 +3157,11 @@ export default class Queue extends View {
   sheetDetail(t, cache) {
     const { repository, card: number } = this.opener;
     const { board, card, cause } = this.openerCard();
-    if (cause !== undefined) return [problemLine(t, cause)];
+    const freshness = this.readLine(t, cache);
+    if (cause !== undefined) return { body: [...freshness, problemLine(t, cause)], actions: [] };
     if (card === undefined) {
-      return [div().child(`Not on the board now: this read lists no open card ${floorRef(number)} in ${folderName(repository)}, so it has closed or left the board`)];
+      const gone = `Not on the board now: this read lists no open card ${floorRef(number)} in ${folderName(repository)}, so it has closed or left the board`;
+      return { body: [...freshness, div().child(gone)], actions: [] };
     }
     const { ties, programs, terminalsUnread } = this.floorAgents(cache.boards.filter(isProject));
     const { stage, agent, program, light } = stagedCard(board, card, { ties, programs });
@@ -3171,33 +3184,56 @@ export default class Queue extends View {
       : outcome === null ? [mutedLine(t, "No What to build section in the card text")]
       : typeof outcome.unread === "string" ? [problemLine(t, `Outcome not read: ${outcome.unread}`)]
       : [div().child(outcome.text), ...(outcome.more ? [mutedLine(t, "The card text goes on past this paragraph.").text_size(12)] : [])];
-    const stageLine = this.view === "board" ? `Column: ${card.column ?? "none"}`
+    const onBoard = this.view === "board";
+    const stageLine = onBoard ? card.column ?? "None"
       : stage === null ? `Not on the Floor now: the card ${card.column === null ? "has no column" : `is in ${card.column}`}`
-      : `Stage: ${/** @type {{ label: string }} */ (STAGES.find(({ id }) => id === stage)).label}${stage === "building" && card.column === "In review" ? ", merging" : ""}`;
-    const stageRole = this.view === "board" ? undefined : STAGES.find(({ id }) => id === stage)?.role;
-    const agentLine = agent ? `${program.name}: ${AGENT_LINES.get(agent.report?.state ?? null)}`
-      : claim ? `Claimed on ${claim.machine}${claim.runtime ? ` in ${claim.runtime}` : ""}` : "Not claimed";
+      : `${/** @type {{ label: string }} */ (STAGES.find(({ id }) => id === stage)).label}${stage === "building" && card.column === "In review" ? ", merging" : ""}`;
+    const agentLine = detailsUnread ? "Not read" : agent ? `${program.name}: ${AGENT_LINES.get(agent.report?.state ?? null)}`
+      : claim ? `Claimed on ${claim.machine}${claim.runtime ? ` in ${claim.runtime}` : ""}` : unmatched === null ? "Not claimed" : "Not matched";
     const item = cache.items.find((found) => found.repository === repository && found.card === number && TIERS.includes(found.category));
-    return [
-      div().text_size(16).font_semibold().line_height(1.3).child(floorTitle(card.title)),
-      v_flex().gap(6).children(outcomeLines),
-      v_flex().gap(6)
-        .child(stageRole === undefined ? div().child(stageLine) : h_flex().child(roleChip(t, t[stageRole], stageLine)))
-        .children(this.view === "board" ? this.sheetShowFirst(t, board, card) : [])
-        .child(blocked ? div().text_color(t.muted).border_l(2).border_color(t.idle).pl(6).child(blocked) : mutedLine(t, "No open blockers"))
-        .child(coordinatorLine(t, coordinator))
-        .children(detailsUnread ? [] : [
-          mutedLine(t, agentLine),
-          ...(unmatched === null ? [] : [problemLine(t, unmatched)]),
-          ...(light ? [div().font_semibold().when(light.role === "blocked", (el) => el.text_color(ink(t, t.blocked))).border_l(2).border_color(t[light.role]).pl(6).child(light.label)] : []),
-          ...(waitsUnread.length === 0 ? [] : [problemLine(t, `What cards wait on not read: ${waitsUnread.join(", ")}`)]),
-          ...(light || waitsUnread.length > 0 || unmatched !== null ? [] : [mutedLine(t, "Nothing here waits on you")]),
-        ]),
-      ...(item === undefined ? [] : [this.decisionCard(item, t)]),
+    const title = floorTitle(card.title);
+    const well = [
+      ...(unmatched === null ? [] : [problemLine(t, unmatched)]),
+      ...(detailsUnread || waitsUnread.length === 0 ? [] : [problemLine(t, `What cards wait on not read: ${waitsUnread.join(", ")}`)]),
+      ...(detailsUnread || light || item || waitsUnread.length > 0 || unmatched !== null ? [] : [mutedLine(t, "Nothing here waits on you")]),
     ];
+    const actions = onBoard ? this.sheetShowFirst(t, board, card) : [];
+    const mark = item === undefined ? undefined : this.handledMark(item);
+    if (item !== undefined) {
+      if (mark !== undefined) actions.push(this.receipt(item, mark, t, true));
+      else {
+        try {
+          const itemTitle = titleOf(item);
+          const detail = this.itemDetail(item, t);
+          const responses = this.responseContent(item, t, true);
+          if (itemTitle !== title) well.push(sheetHeading(t, itemTitle));
+          well.push(...detail);
+          actions.push(...responses);
+        } catch (error) {
+          well.push(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
+        }
+      }
+    }
+    const chip = item !== undefined ? kindChip(t, item, mark !== undefined)
+      : !detailsUnread && light ? roleChip(t, t[light.role], light.label) : null;
+    const body = [
+      ...freshness,
+      ...(chip === null ? [] : [h_flex().child(chip)]),
+      sheetTitle(title),
+      sheetFacts(t, [
+        [onBoard ? "Column" : "Stage", div().child(stageLine)],
+        ["Agent", mutedLine(t, agentLine)],
+        ["Blockers", blocked ? div().border_l(2).border_color(t.idle).pl(6).child(blocked) : mutedLine(t, "No open blockers")],
+        ["Coordinator", coordinator.word === undefined ? mutedLine(t, coordinator.text)
+          : div().when(coordinator.blocked === true, (el) => el.text_color(ink(t, t.blocked))).child(coordinator.word)],
+      ]),
+      sheetWell(t, [sheetHeading(t, "Outcome"), ...outcomeLines]),
+      ...(well.length > 0 ? [sheetWell(t, [sheetHeading(t, "Evidence"), ...well])] : []),
+    ];
+    return { body, actions };
   }
 
-  // A Board card sheet's Show me first, under its stage line: the card's switch, or the line in its place, then the card's
+  // A Board card sheet's Show me first footer content: the card's switch, or the line in its place, then the card's
   // refused or written line. The switch is off while a Board write runs or its line shows, never for the open sheet.
   sheetShowFirst(t, board, card) {
     const key = `${board.repository}#${card.card}`;
@@ -3221,37 +3257,44 @@ export default class Queue extends View {
       : mutedLine(t, "Seen").h(24).flex().items_center().px(8);
   }
 
-  // A merge sheet's footer, a row below its scrolling body so its controls stay in view: Try again and the seen control
-  // where the report was not read, the seen control alone for a direct change, the seen control and the pull request's
-  // link for a report; null while the report is being looked for or read.
+  // A merge sheet's footer controls: Try again and the seen control where the report was not read, the seen control
+  // alone for a direct change, and the seen control and the pull request link for a report.
   reportFooter(t) {
     const { checking, reading, failure, report } = /** @type {ReportState} */ (this.report);
-    if (checking || reading) return null;
-    const row = h_flex().flex_none().flex_wrap().gap(6).px(16).py(12).bg(t.popover).border_t(1).border_color(t.border);
+    if (checking || reading) return [];
+    const row = h_flex().items_center().justify_between().flex_wrap().gap(8);
     if (failure !== undefined) {
-      return row
+      return [row
         .child(controlButton(t, SHEET_TRY_ID, "Try again", this.sheetAction((_event, cx) => { this.takeKeyboardInSheet(); this.readReport(cx); })))
-        .child(this.seenControl(t));
+        .child(this.seenControl(t))];
     }
-    if (report.direct) return row.child(this.seenControl(t));
+    if (report.direct) return [row.child(this.seenControl(t))];
     const { pull } = report;
-    return row.child(this.seenControl(t))
-      .child(controlButton(t, SHEET_PULL_ID, `Open pull request #${pull.number}`, this.sheetAction((_event, cx) => cx.open_url(pull.url))));
+    return [row.child(this.seenControl(t))
+      .child(solidButton(t, SHEET_PULL_ID, `Open pull request #${pull.number}`, this.sheetAction((_event, cx) => cx.open_url(pull.url)), false))];
   }
 
-  // A merge sheet's body: nothing while the kept report is looked for, the line saying its report is being read, or why
-  // it was not; or the report, a group at a time in the owner's order, a field the reader could not read named in its
-  // group's place.
+  // The merge body keeps its opener facts while the report is pending. Each unavailable report field names its state,
+  // with the reader's cause where the evidence would have appeared.
   reportBody(t) {
     const { checking, reading, failure, report } = /** @type {ReportState} */ (this.report);
-    if (checking) return [];
-    if (reading) return [mutedLine(t, "Reading this merge's report")];
-    if (failure !== undefined) return [problemLine(t, `Report not read: ${failure}`)];
-    if (report.direct) return [mutedLine(t, "No report: this change went to main without a pull request.")];
+    const { sha, at } = this.opener;
+    const pending = checking || reading;
+    const unavailable = pending ? "Reading report" : failure !== undefined ? "Not read" : null;
+    const facts = sheetFacts(t, [
+      ["Commit", monoSpan(sha.slice(0, 7))],
+      ["Merged at", monoSpan(clock(at))],
+      ["Pull request", unavailable !== null ? mutedLine(t, unavailable)
+        : report.direct ? mutedLine(t, "No pull request") : monoSpan(`#${report.pull.number}`)],
+      ["Outcome", div().child(unavailable ?? (report.direct ? "Direct change" : REPORT_OUTCOMES[report.outcome]))],
+    ]);
+    if (checking) return [facts];
+    if (reading) return [facts, mutedLine(t, "Reading this merge's report")];
+    if (failure !== undefined) return [facts, sheetWell(t, [problemLine(t, `Report not read: ${failure}`)])];
+    if (report.direct) return [facts, mutedLine(t, "No report: this change went to main without a pull request.")];
     const { pull, card, changed, checks, noScreen, outcome, screenshots } = report;
     const openLink = this.sheetAction((url, cx) => cx.open_url(url));
     const group = (...children) => v_flex().gap(6).children(children);
-    const heading = (text) => div().text_size(13).font_semibold().child(text);
     const notRead = (name, unread) => problemLine(t, `${name} not read: ${unread}`);
     const reasons = {
       nothing: () => [report.level === "on-screen" ? REPORT_ON_SCREEN : REPORT_WHEN_NEEDED,
@@ -3267,18 +3310,21 @@ export default class Queue extends View {
     };
     return [
       ...(outcome === "unread" ? [] : [h_flex().child(roleChip(t, t[outcome === "disagrees" ? "blocked" : "done"], REPORT_CHIPS[outcome]))]),
-      div().text_size(16).font_semibold().line_height(1.3).child(isUnreadField(card) ? pull.title : card.title),
-      isUnreadField(changed) ? notRead("What changed", changed.unread)
-        : isPlainField(changed) ? group(heading("What changed"), mutedLine(t, PLAIN_NOTE),
-          ...changed.plain.split("\n").map((line) => div().child(line)))
-        : group(heading("What changed"), TextView.markdown(`queue-report-changed-${report.sha}`, changed)
-          .when(openLink !== null, (el) => el.on_link_click(openLink))),
-      outcome === "unread" ? notRead("Why it did not wait", report.cause)
-        : group(heading(outcome === "waited" ? "Why it waited" : "Why it did not wait"), ...reasons[outcome]().map((line) => div().child(line))),
+      sheetTitle(isUnreadField(card) ? pull.title : card.title),
+      facts,
+      sheetWell(t, isUnreadField(changed) ? [notRead("What changed", changed.unread)]
+        : isPlainField(changed) ? [sheetHeading(t, "What changed"), mutedLine(t, PLAIN_NOTE),
+          ...changed.plain.split("\n").map((line) => div().child(line))]
+        : [sheetHeading(t, "What changed"), TextView.markdown(`queue-report-changed-${report.sha}`, changed)
+          .when(openLink !== null, (el) => el.on_link_click(openLink))]),
+      sheetWell(t, outcome === "unread" ? [notRead("Why it did not wait", report.cause)]
+        : [sheetHeading(t, outcome === "waited" ? "Why it waited" : "Why it did not wait"), ...reasons[outcome]().map((line) => div().child(line))]),
       ...(noScreen
-        ? [group(mutedLine(t, "No visual change"), ...(isUnreadField(checks) ? [notRead("Test results", checks.unread)]
-          : [heading("Test results"), ...checks.map((line) => div().child(line))]))]
-        : screenshots.length === 0 ? [notRead("Screenshots", "it shows no screenshot, and its Evidence section has no line saying no visual change")] : [v_flex().id(SHEET_SHOTS_ID).gap(8).on_size_change(({ width }, cx) => { if (width !== this.shotWidth) { this.shotWidth = width; cx.notify(); } }).children(screenshots.map(shot))]),
+        ? [sheetWell(t, [mutedLine(t, "No visual change"), ...(isUnreadField(checks) ? [notRead("Test results", checks.unread)]
+          : [sheetHeading(t, "Test results"), ...checks.map(monoSpan)])])]
+        : [sheetWell(t, screenshots.length === 0
+          ? [notRead("Screenshots", "it shows no screenshot, and its Evidence section has no line saying no visual change")]
+          : [v_flex().id(SHEET_SHOTS_ID).gap(8).on_size_change(({ width }, cx) => { if (width !== this.shotWidth) { this.shotWidth = width; cx.notify(); } }).children(screenshots.map(shot))])]),
     ];
   }
 
@@ -3287,8 +3333,10 @@ export default class Queue extends View {
   sheet(t, cache, readAge) {
     const { repository, card, sha, at } = this.opener;
     const merge = sha !== undefined;
-    const footer = merge ? this.reportFooter(t) : null;
-    const heading = merge ? `${folderName(repository)} merge ${sha.slice(0, 7)}` : `${folderName(repository)} card ${floorRef(card)}`;
+    const { body, actions } = merge ? { body: this.reportBody(t), actions: this.reportFooter(t) } : this.sheetDetail(t, cache);
+    const project = `${folderName(repository)}${merge ? " merge" : ""}`;
+    const anchor = merge ? sha.slice(0, 7) : floorRef(card);
+    const heading = `${folderName(repository)} ${merge ? "merge" : "card"} ${anchor}`;
     const close = this.sheetAction((_event, cx) => this.closeSheet(cx));
     const escape = this.sheetAction((event, cx) => {
       if (event.key !== "escape") return;
@@ -3306,15 +3354,17 @@ export default class Queue extends View {
         // Keep the same clipped native panel while the target changes, including a reversal during exit.
         .child(v_flex().id(SHEET_PANEL_ID).relative().size_full().bg(t.surface).border_l(1).border_color(t.border)
           .left(this.sheetEntering || this.sheetClosing ? SHEET_WIDTH : 0).transition("left", { duration: SLIDE_MS, easing: "ease-out" })
-          .child(h_flex().flex_none().px(16).py(12).gap(8).justify_between().items_start().border_b(1).border_color(t.border)
+          .child(h_flex().flex_none().px(16).py(12).gap(10).justify_between().items_center().border_b(1).border_color(t.border)
             .child(v_flex().min_w(0).gap(2)
-              .child(div().text_size(14).font_semibold().truncate().child(heading))
-              .when(merge, (el) => el.child(div().text_color(t.dim).text_size(12).child(`merged at ${clock(at)}`)))
-              .when(!merge && Boolean(cache), (el) => el.child(readAge().text_size(12))))
-            .child(controlButton(t, SHEET_CLOSE_ID, "Close", close).when(this.sheetOpen, (el) => el.track_focus(this.sheetClose))))
-          .child(v_flex().id(SHEET_BODY_ID).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12).text_size(13)
-            .bg(t.canvas).line_height(1.45).children(merge ? this.reportBody(t) : this.sheetBody(t, cache)))
-          .when(footer !== null, (el) => el.child(footer))
+              .child(h_flex().min_w(0).items_center().gap(6).text_size(14).font_semibold()
+                .child(div().min_w(0).truncate().child(project)).child(monoSpan(anchor).flex_none().text_color(t.muted)))
+              .when(merge, (el) => el.child(h_flex().text_color(t.dim).text_size(11).child("merged at ").child(monoSpan(clock(at)))))
+              .when(!merge && Boolean(cache), (el) => el.child(readAge().text_size(11))))
+            .child(ghostButton(t, SHEET_CLOSE_ID, "Close", close).flex_none().when(this.sheetOpen, (el) => el.track_focus(this.sheetClose))))
+          .child(v_flex().id(SHEET_BODY_ID).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(14).text_size(13)
+            .bg(t.canvas).line_height(1.45).children(body))
+          .when(actions.length > 0, (el) => el.child(v_flex().flex_none().px(16).py(12).gap(8).bg(t.popover)
+            .border_t(1).border_color(t.border).children(actions)))
           .when(this.sheetOpen, (el) => el.child(div().id(SHEET_END_ID).track_focus(this.sheetEnd).tab_stop(true)))),
     ];
   }

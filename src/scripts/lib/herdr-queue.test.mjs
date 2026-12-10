@@ -4806,16 +4806,16 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
   const host = await floorScene({ ...panelCache([queueItem('merge', 5)]), boards });
   const predates = "Outcome not read: this project's queue reader predates it";
   for (const { key, lines, absent = [] } of [
-    { key: sheetKey(2), lines: ['Build it', 'Show the sheet.', 'The card text goes on past this paragraph.', 'Stage: Ready to build', 'Blocked: waits for 1',
+    { key: sheetKey(2), lines: ['Build it', 'Show the sheet.', 'The card text goes on past this paragraph.', 'Ready to build', 'Blocked: waits for 1',
       'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'], absent: [predates] },
-    { key: sheetKey(3), lines: ['Review it', 'No What to build section in the card text', 'Stage: Building, merging', 'No open blockers',
+    { key: sheetKey(3), lines: ['Review it', 'No What to build section in the card text', 'Building, merging', 'No open blockers',
       'No Herdr space for this project', 'Claimed on omarchy in Codex', 'Nothing here waits on you'], absent: [predates, 'Not claimed'] },
-    { key: sheetKey(5), lines: ['Ship it', 'Outcome not read: a code fence is left open', 'Stage: Awaiting your yes', 'No open blockers',
+    { key: sheetKey(5), lines: ['Ship it', 'Outcome not read: a code fence is left open', 'Awaiting your yes', 'No open blockers',
       'No Herdr space for this project', 'Not claimed', 'Merge awaiting your yes'], absent: ['Nothing here waits on you'] },
-    { key: sheetKey(9), lines: ['Plain card', predates, 'Stage: Building', 'No open blockers', 'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'] },
-    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Stage: Ready to build', 'No open blockers', 'No Herdr space for this project'],
+    { key: sheetKey(9), lines: ['Plain card', predates, 'Building', 'No open blockers', 'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'] },
+    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Ready to build', 'No open blockers', 'No Herdr space for this project'],
       absent: [predates, 'Not claimed', 'Nothing here waits on you'] },
-    { key: sheetKey(7, 'b'), lines: ['Partly read', 'Stage: Building', 'What cards wait on not read: worktrees', 'Agent not matched: the worktree list was not read'],
+    { key: sheetKey(7, 'b'), lines: ['Partly read', 'Building', 'What cards wait on not read: worktrees', 'Agent not matched: the worktree list was not read'],
       absent: ['Nothing here waits on you'] },
   ]) {
     await host.click(sheetTileOf(host, key));
@@ -4828,7 +4828,7 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
   const working = await agentScene([floorBoard('a', { cards: [floorCard(6, 'Building card', 'In progress', { worktree })] })],
     [agentTerminal('t1', { live: worktree, state: 'working' })]);
   await working.click(sheetTileOf(working, sheetKey(6)));
-  assertLines(sheetLines(working), ['Building card', 'Stage: Building', 'Claude: Building now', 'Nothing here waits on you'], ['Not claimed'], 'card 6');
+  assertLines(sheetLines(working), ['Building card', 'Building', 'Claude: Building now', 'Nothing here waits on you'], ['Not claimed'], 'card 6');
 });
 
 test('a Floor sheet follows its card to the latest read and names a card that left the Floor or the board', async (t) => {
@@ -4836,13 +4836,13 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   const read = (cards, items = [], fields) => ({ ...panelCache(items), boards: [floorBoard('a', { cards, ...fields })] });
   const host = await floorScene(read([floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })], [queueItem('merge', 5)]));
   await host.click(sheetTileOf(host, sheetKey(5)));
-  assertLines(sheetLines(host), ['Stage: Awaiting your yes', 'Merge awaiting your yes'], ['Nothing here waits on you'], 'at the opening read');
+  assertLines(sheetLines(host), ['Awaiting your yes', 'Merge awaiting your yes'], ['Nothing here waits on you'], 'at the opening read');
   assert.equal(putAside(host, 5).length, 1, 'at the opening read the sheet draws Put aside');
 
-  const hasStage = () => sheetLines(host).some((line) => line.startsWith('Stage: '));
+  const hasStage = () => sheetLines(host).includes('Stage');
   host.setCache(read([floorCard(5, 'Ship it', 'In progress')]));
   await host.panel.load();
-  assertLines(sheetLines(host), ['Stage: Building', 'Nothing here waits on you'], ['Stage: Awaiting your yes', 'Merge awaiting your yes'], 'in progress with no item');
+  assertLines(sheetLines(host), ['Building', 'Nothing here waits on you'], ['Awaiting your yes', 'Merge awaiting your yes'], 'in progress with no item');
   assert.equal(putAside(host, 5).length, 0, 'a card with no item has no Put aside');
 
   const quiet = 'Nothing here waits on you';
@@ -4855,7 +4855,7 @@ test('a Floor sheet follows its card to the latest read and names a card that le
     host.setCache(cache);
     await host.panel.load();
     assertLines(sheetLines(host), waitsOnNothing ? [line, quiet] : [line], waitsOnNothing ? [] : [quiet], why);
-    assert.ok(!hasStage(), `${why}: no stage line is drawn`);
+    assert.equal(hasStage(), waitsOnNothing, `${why}: only a card still on the board names its unavailable stage`);
     assert.equal(putAside(host, 5).length, 0, `${why}: no Put aside is drawn`);
   }
 
@@ -4874,10 +4874,10 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   const gate = new Promise((resolve) => { release = resolve; });
   const changed = await floorScene(cacheA, async () => { await gate; changed.setCache(cacheB()); return OK; });
   const opening = openCard5(changed);
-  assertLines(sheetLines(changed), [reading, 'Stage: Awaiting your yes'], [], 'changed before opening, while it reads');
+  assertLines(sheetLines(changed), [reading, 'Awaiting your yes'], [], 'changed before opening, while it reads');
   release();
   await opening;
-  assertLines(sheetLines(changed), ['Stage: Building', quiet], [reading, 'Stage: Awaiting your yes'], 'changed before opening, once it landed');
+  assertLines(sheetLines(changed), ['Building', quiet], [reading, 'Awaiting your yes'], 'changed before opening, once it landed');
   assert.equal(putAside(changed, 5).length, 0, 'changed before opening: no Put aside is drawn');
   assert.deepEqual(ran(changed), [refreshCall], 'changed before opening: opening runs one refresh');
 
@@ -4893,12 +4893,12 @@ test('a Floor sheet follows its card to the latest read and names a card that le
     sheetTileOf(running, sheetKey(5)).click({}, cx);
   });
   assert.deepEqual(ran(running), [refreshCall, refreshCall], 'a refresh running at opening: a second refresh runs');
-  assertLines(sheetLines(running), ['Stage: Building', quiet], [reading], 'a refresh running at opening');
+  assertLines(sheetLines(running), ['Building', quiet], [reading], 'a refresh running at opening');
 
   // 3. A failed read says so, above the earlier read.
   const failed = await floorScene(cacheA, { code: 1, stdout: '', stderr: 'the tracker could not be reached\n' });
   await openCard5(failed);
-  assertLines(sheetLines(failed), ['Current state not read: the tracker could not be reached. This is the earlier read.', 'Stage: Awaiting your yes'], [reading], 'a failed read');
+  assertLines(sheetLines(failed), ['Current state not read: the tracker could not be reached. This is the earlier read.', 'Awaiting your yes'], [reading], 'a failed read');
 
   // 4. A read begun before the opening and written after this copy's is not current.
   const older = await floorScene(cacheA, async () => {
@@ -4909,7 +4909,7 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   await openCard5(older);
   assertLines(sheetLines(older), [
     'Current state not read: a read begun before this sheet opened finished last. Reopen the sheet to read again; this is the earlier read.',
-    'Stage: Awaiting your yes',
+    'Awaiting your yes',
   ], [reading], 'an older read lands last');
   assert.deepEqual(ran(older), [refreshCall], 'an older read lands last: one refresh runs');
 
@@ -4917,7 +4917,7 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   for (const [why, fields] of [['with no read start', { readStartedAt: undefined }], ['with a read start later than now', { readStartedAt: '2999-01-01T00:00:00.000Z' }]]) {
     const untrusted = await floorScene(cacheA, async () => { untrusted.setCache(cacheB(fields)); return OK; });
     await openCard5(untrusted);
-    assertLines(sheetLines(untrusted), ['Current state not confirmed: this read gives no start time the panel can trust.', 'Stage: Building'], [reading], `a read ${why}`);
+    assertLines(sheetLines(untrusted), ['Current state not confirmed: this read gives no start time the panel can trust.', 'Building'], [reading], `a read ${why}`);
   }
 });
 
@@ -5042,7 +5042,7 @@ test('the open Floor sheet keeps Tab and Shift-Tab inside itself, wrapping at it
   const read = (cards, fields) => ({ ...panelCache([]), boards: [floorBoard('a', { cards })], ...fields });
   host.setCache(read([floorCard(5, 'Ship it', 'In progress')]));
   await host.panel.load();
-  lineIs('Stage: Building', 'no decision card');
+  lineIs('Building', 'no decision card');
   assert.equal(putAside(host, 5).length, 0, 'no decision card: no Put aside is drawn');
   ends('no decision card');
 
@@ -7032,7 +7032,7 @@ test('a Board sheet opens from a card and gives focus back to it when it closes'
     const sheet = nodeWithId(tree, SHEET_ID);
     assert.equal(labelOf(sheet), 'a card #2', `${name}: the title opens its card's sheet`);
     assert.ok(trackedFocused(sheet), `${name}: focus moves into the sheet`);
-    assert.ok(strings(sheet).includes('Column: Ready'), `${name}: the sheet names the card's column: ${strings(sheet).join(' | ')}`);
+    assert.deepEqual(strings(pathTo(sheet, 'Column').at(-2)), ['Column', 'Ready'], `${name}: the sheet names the card's column`);
     for (const card of [2, 5]) {
       assert.equal(titleOf(tree, card).click, null, `${name}: card ${card} takes no press while the sheet is open`);
       assert.equal(called(titleOf(tree, card), 'tab_stop').at(-1)?.[0], false, `${name}: card ${card} is no tab stop while the sheet is open`);
@@ -7574,7 +7574,8 @@ test("a side sheet's body sits on canvas under a surface head, its times dim and
   const mergedHead = headIn(mergedTree);
   assert.equal(fillOf(mergedTree, mergedHead), mockup.surface, 'a merge sheet head sits on surface');
   assert.equal(fillOf(mergedTree, nodeWithId(mergedTree, SHEET_BODY_ID)), mockup.canvas, 'a merge sheet body sits on canvas');
-  assert.equal(colourOf(mergedHead, 'merged at 09:05'), mockup.dim, 'merged at is dim');
+  assert.equal(colourOf(mergedHead, 'merged at '), mockup.dim, 'the merged at words are dim');
+  assert.equal(colourOf(mergedHead, '09:05'), mockup.dim, 'the merged at time is dim');
   const footer = nodeWithId(mergedTree, SHEET_PULL_ID);
   assert.ok(footer, 'a merge sheet draws its seen control in its footer');
   const footerRow = [...walk(nodeWithId(mergedTree, SHEET_PANEL_ID))].map(([node]) => node)
@@ -8446,10 +8447,11 @@ test("the side sheet of a Board card in Ready or In progress offers Show me firs
     assert.equal(checkedOf(toggle), on, `card ${card}: the sheet's switch draws the read state`);
     assert.equal(switchText(toggle), 'Show me first', `card ${card}: the sheet's switch shows its words`);
     assert.ok(!isDisabled(toggle), `card ${card}: the sheet's switch is on while its sheet is open`);
-    const stage = pathTo(sheet, `Column: ${column}`).at(-1);
+    const columnFact = pathTo(sheet, 'Column').at(-2);
     const blockers = pathTo(sheet, 'No open blockers').at(-1);
-    assert.ok(drawOrder(sheet, stage) < drawOrder(sheet, toggle) && drawOrder(sheet, toggle) < drawOrder(sheet, blockers),
-      `card ${card}: the sheet's switch sits under its stage line`);
+    assert.deepEqual(strings(columnFact), ['Column', column], `card ${card}: the sheet names its column`);
+    assert.ok(drawOrder(sheet, columnFact) < drawOrder(sheet, blockers) && drawOrder(sheet, blockers) < drawOrder(sheet, toggle),
+      `card ${card}: the sheet's switch sits below its facts`);
     assert.equal(strings(sheet).includes(SHOW_FIRST_QUEUED), column === 'In review', `card ${card}: the queued-merge line shows only for In review`);
     for (const other of SWITCH_CARDS) assert.ok(isDisabled(switchOf(tree, other)), `card ${card}: card ${other}'s Board switch is off while the sheet is open`);
     await host.press('escape');
@@ -8595,6 +8597,7 @@ const keyIn = (host, keyName) => host.task((cx) => {
     node.keyDown?.({ key: keyName, keystroke: keyName, key_char: keyName, modifiers }, cx);
   }
 });
+const REPORT_READING = "Reading this merge's report";
 const sheetButtons = (host, name) => buttonsIn(nodeWithId(host.render(), SHEET_ID)).filter((button) => nameOf(button) === name);
 
 test('the shared sheet slides out inert and ignores stale motion callbacks', async (t) => {
@@ -8955,7 +8958,7 @@ test('the merge sheet says it is reading, names a failed read and reads again on
   const pending = () => new Promise((resolve) => replies.push(resolve));
   const failedRun = (cause) => ({ code: 1, stdout: '', stderr: `${cause}\n` });
   const host = await decisionsScene(mergeCache(), pending);
-  const reading = () => sheetLines(host).filter((line) => /^Reading\b/.test(line));
+  const reading = () => sheetLines(host).filter((line) => line === REPORT_READING);
   const failures = () => sheetLines(host).filter((line) => line.startsWith('Report not read'));
 
   const button = digestOpener(host.render(), merge);
@@ -8997,7 +9000,7 @@ test('the merge sheet says it is reading, names a failed read and reads again on
       replies[0](failedRun(stale));
       await first;
       assert.ok(!sheetLines(scene).includes(`Report not read: ${stale}`), `an earlier reply landing first is not drawn: ${sheetLines(scene).join(' | ')}`);
-      assert.ok(sheetLines(scene).some((line) => /^Reading\b/.test(line)), 'the later opening still says it is reading');
+      assert.ok(sheetLines(scene).includes(REPORT_READING), 'the later opening still says it is reading');
       replies[1](failedRun(fresh));
       await second;
     } else {
@@ -9032,7 +9035,7 @@ test('a merge whose report the queue kept opens at once in every view and a kept
     keptHost.files[keptPath] = JSON.stringify(kept);
     const opening = keptHost.click(openerOf(view, keptHost, merge));
     assert.ok(nodeWithId(keptHost.render(), SHEET_ID), `${view.name}: the press draws the sheet`);
-    assert.deepEqual(sheetLines(keptHost).filter((line) => /^Reading\b/.test(line)), [], `${view.name}: a kept report shows no reading line at the press: ${sheetLines(keptHost).join(' | ')}`);
+    assert.deepEqual(sheetLines(keptHost).filter((line) => line === REPORT_READING), [], `${view.name}: a kept report shows no reading line at the press: ${sheetLines(keptHost).join(' | ')}`);
     await opening;
     const shown = sheetLines(keptHost);
     assert.ok(shown.includes('Kept report') && shown.includes('Merged, nothing needed you'), `${view.name}: the kept report is drawn: ${shown.join(' | ')}`);
@@ -9094,7 +9097,7 @@ test('the Board reads the reports of its merges in the background one at a time 
   const opening = host.click(openerOf(board, host, newest));
   await turn();
   assert.deepEqual(ran(host), [queueCall('report', mergeKey(newest))], 'opening the merge being read joins its run');
-  assert.equal(sheetLines(host).filter((line) => /^Reading\b/.test(line)).length, 1, `the sheet says it is reading: ${sheetLines(host).join(' | ')}`);
+  assert.equal(sheetLines(host).filter((line) => line === REPORT_READING).length, 1, `the sheet says it is reading: ${sheetLines(host).join(' | ')}`);
   answer();
   await opening;
   assert.ok(reportShown(host), `the joined run's report is drawn: ${sheetLines(host).join(' | ')}`);
@@ -9426,7 +9429,7 @@ test('a malformed report from the queue is named, never drawn as an empty report
     assert.deepEqual(flow.filter((line) => line.startsWith('Report not read')), [CANNOT_READ], `${name}: the sheet names it: ${JSON.stringify(flow)}`);
     assert.equal(sheetButtons(host, 'Try again').length, 1, `${name}: it offers Try again`);
     assert.equal(sheetButtons(host, 'Mark as seen').length, 1, `${name}: it offers Mark as seen`);
-    const text = flow.join('\n');
+    const text = flow.filter((line) => line !== 'Merged at').join('\n');
     assert.ok(!text.includes('What changed') && !text.includes('Why it') && !text.includes('Merged'), `${name}: no report body is drawn`);
     assert.deepEqual(host.opened, [], `${name}: nothing is opened`);
   }
@@ -9683,7 +9686,9 @@ test('Card and Merge sheets show four live facts and keep evidence above their a
   const board = await boardScene('/repos/a', moveCache(SHOW_CARDS));
   await board.click(titleOf(board.render(), 6));
   const boardCardSheet = rendered(board, 'a card #6', 'Second work');
-  const mergeSheet = rendered(await openedReport(reportOf({ noScreen: true })), 'a merge 1a2b3c4', 'What changed');
+  const mergeReportHost = await openedReport(reportOf({ noScreen: true }));
+  mergeReportHost.settingsValue = { font_family: 'Fira Code' };
+  const mergeSheet = rendered(mergeReportHost, 'a merge 1a2b3c4', 'What changed');
   const malformedSheet = rendered(await openedReport('queue: the reader printed this instead\n'), 'a merge 1a2b3c4', CANNOT_READ);
 
   assertFacts(floorCardSheet, [['Stage', 'Awaiting your yes'], ['Agent', 'Not claimed'],
