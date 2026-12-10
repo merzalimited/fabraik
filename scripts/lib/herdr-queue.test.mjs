@@ -4084,7 +4084,7 @@ test("a Decisions chip and a Floor tile take the Inbox's role for their kind", a
   for (const [card, role] of [[5, 'ansi2'], [3, 'ansi5']]) {
     const tile = floorTiles(floor.render()).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
     assert.ok(tile, `the Floor draws the tile of card ${card}`);
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], [role, `${role}14`], `the Floor tile of card ${card} is lit in ${role}`);
+    assert.deepEqual([called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]], [role, `${role}14`], `the Floor tile of card ${card} is lit in ${role}`);
   }
 });
 
@@ -4526,6 +4526,7 @@ const floorHeads = (tree) => inColumnOrder(nodesOf(tree, 'table-header').flatMap
 const floorRows = (tree) => nodesOf(tree, 'table-body').flatMap((body) => nodesOf(body, 'table-row'))
   .map((row) => inColumnOrder(nodesOf(row, 'table-cell')));
 const floorGrid = (tree) => floorRows(tree).map((cells) => cells.map(strings));
+const floorTileFace = (tile) => tile.kids[0];
 // The tiles: the elements, outside the table's own parts, whose id names a project's card or merge.
 const floorTiles = (tree) => [...walk(tree)].map(([node]) => node)
   .filter((node) => !node.kind.startsWith('table') && TILE_ID.test(node.elementId ?? ''));
@@ -4585,14 +4586,14 @@ test('the Floor places every card of every project in the cell of its stage', as
   const tree = host.render();
   assert.deepEqual(floorGrid(tree), [
     [
-      ['a', '4 need you', 'Open board'],
+      ['a', '4 need you', 'Open board →'],
       ['Suggested card', '#1', 'Add a thing'],
       ['#2', 'Build it', 'Blocked: waits for 1', '#8', 'Ready two'],
       ['Stopped at a usage limit', '#3', 'Running', '#4', 'Merging one', 'Merging', 'Blocking question', '#9', 'Asked', 'Blocked: waits for 2, 3'],
       ['Merge awaiting your yes', '#5', 'Ship it'],
       ['New', '00:01', 'Merged one (#10)'],
     ],
-    [['b', 'Nothing for you', 'Open board'], [], ['ENG-4', 'Keyed', 'Blocked: waits for ENG-2'], [], [], []],
+    [['b', 'Nothing for you', 'Open board →'], [], ['ENG-4', 'Keyed', 'Blocked: waits for ENG-2'], [], [], []],
   ], "each card in its project's row and its stage's cell in board order; Backlog, a null column and yesterday's merge are not drawn");
 
   const tiles = floorTiles(tree);
@@ -4612,7 +4613,7 @@ test('the Floor places every card of every project in the cell of its stage', as
   const lit = { '/repos/a#1': 'accent', '/repos/a#3': 'working', '/repos/a#9': 'ansi5', '/repos/a#5': 'ansi2' };
   for (const tile of tiles) {
     const role = lit[tile.elementId.slice(FLOOR_ID.length)];
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], role ? [role, `${role}14`] : ['border', 'raised'],
+    assert.deepEqual([called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]], role ? [role, `${role}14`] : ['border', 'raised'],
       `${tile.elementId} is ${role ? `lit in ${role}` : 'plain'}`);
   }
 
@@ -4622,7 +4623,8 @@ test('the Floor places every card of every project in the cell of its stage', as
   const heads = floorHeads(tree);
   assert.deepEqual(heads.map((head) => head.index), [1, 2, 3, 4, 5, 6], 'six header columns');
   assert.equal(labelOf(heads[0]), 'Project', 'column 1 is labelled Project');
-  assert.deepEqual(heads.slice(1).map(strings), STAGE_NAMES.map((name) => [name]), 'columns 2 to 6 hold the five stage names');
+  assert.deepEqual(heads.slice(1).map((head) => strings(head)[0]), STAGE_NAMES.map((name) => name.toUpperCase()),
+    'columns 2 to 6 hold the five stage names');
   assert.deepEqual(buttonsIn(tree).map((button) => button.elementId).sort(),
     [...ids.map((id) => `${FLOOR_ID}${id}`), `${FLOOR_ID}open-0`, `${FLOOR_ID}open-1`, 'fabraik-queue-view-refresh',
       ...['decisions', 'floor', 'board'].map((view) => `fabraik-queue-view-tab-${view}`)].sort(),
@@ -5285,30 +5287,30 @@ test('the Floor draws an unreadable project as its own row with its cause, never
   const host = await floorScene({ ...panelCache([]), boards });
   const tree = host.render();
   assert.deepEqual(floorGrid(tree), [
-    [['c', 'Open board'], ['Board unreadable: the board read failed']],
-    [['d', 'Open board'], [UNREADABLE_ENTRY]],
-    [['e', 'Open board'], [UNREADABLE_ENTRY]],
+    [['c', 'Open board →'], ['Board unreadable: the board read failed']],
+    [['d', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['e', 'Open board →'], [UNREADABLE_ENTRY]],
     [
       ['f', 'At least 1 need you', 'Order not read: a card was recovered from the issue list', 'What cards wait on not read: approvals',
-        'Details not read: cards #2', 'Card #1 is in Triage, which has no stage here', 'Open board'],
+        'Details not read: cards #2', 'Card #1 is in Triage, which has no stage here', 'Open board →'],
       [],
       ['#2', 'Half'],
       ['Blocking question', '#3', 'Asked'],
       [],
       ['Merges not read'],
     ],
-    [['g', 'Nothing for you', 'Open board'], [], [], [], [], ['Merges not in this read']],
-    [['h', 'Nothing for you', 'Open board'], [], [], [], [], ['Merges unreadable: an entry is not one this view can read']],
-    [['i', 'Open board'], [UNREADABLE_ENTRY]],
-    [['j', 'Open board'], [UNREADABLE_ENTRY]],
-    [['k', 'Open board'], [UNREADABLE_ENTRY]],
+    [['g', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges not in this read']],
+    [['h', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges unreadable: an entry is not one this view can read']],
+    [['i', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['j', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['k', 'Open board →'], [UNREADABLE_ENTRY]],
   ], 'an unreadable project is its name and its cause, and a readable one names each part it could not read');
   const entryProblem = 'Problem: board entry 4 is not one this view can read';
   assert.ok(strings(tree).includes(entryProblem), `an entry with no project is a problem line: ${strings(tree).join(' | ')}`);
   assert.ok(!nodesOf(tree, 'table').some((table) => strings(table).includes(entryProblem)), 'the problem line is above the grid, not in it');
 
   const stale = await floorScene(staleFloorCache());
-  assert.deepEqual(floorGrid(stale.render()), [[['k', 'Nothing for you', 'Open board'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
+  assert.deepEqual(floorGrid(stale.render()), [[['k', 'Nothing for you', 'Open board →'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
   const none = await floorScene({ ...panelCache([]), boards: [] });
   assert.ok(strings(none.render()).includes('No projects in this read'), 'a read with no projects says so');
   for (const [why, shape] of [['absent', undefined], ['null', null], ['text', 'boards']]) {
@@ -5331,8 +5333,8 @@ test("the Floor names a project's Coordinator only where its state is not read",
   const tree = host.render();
   const unread = 'Coordinator state unread: two spaces open this folder';
   assert.deepEqual(floorGrid(tree).map(([project]) => project), [
-    ['p1', 'Nothing for you', 'Open board'],
-    ['p6', unread, 'Nothing for you', 'Open board'],
+    ['p1', 'Nothing for you', 'Open board →'],
+    ['p6', unread, 'Nothing for you', 'Open board →'],
   ], 'a project with no Herdr space has no line; a Coordinator not read has one, between the name and the count');
   const [project] = floorRows(tree)[1];
   assert.equal(colourOf(project, unread), 'muted', 'a Coordinator line not read is muted');
@@ -5342,7 +5344,7 @@ test("a board card's answered is ignored whatever its value, and nothing draws Y
   const answered = (value) => floorBoard('a', { cards: [floorCard(1, 'Answered merge', 'Awaiting push', { waitsOn: 'merge', answered: value })] });
   for (const value of [true, 'yes', false]) {
     const tree = (await floorScene({ ...panelCache([]), boards: [answered(value)] })).render();
-    assert.deepEqual(floorGrid(tree), [[['a', '1 need you', 'Open board'], [], [], [], ['Merge awaiting your yes', '#1', 'Answered merge'], []]],
+    assert.deepEqual(floorGrid(tree), [[['a', '1 need you', 'Open board →'], [], [], [], ['Merge awaiting your yes', '#1', 'Answered merge'], []]],
       `answered: ${JSON.stringify(value)} is ignored and the merge still awaits the owner's yes`);
     assert.ok(!strings(tree).includes('You answered this version'), `answered: ${JSON.stringify(value)} draws no answered line`);
   }
@@ -5399,7 +5401,7 @@ function tileView(tree, id) {
   assert.ok(tile, `${id} is drawn`);
   const marks = marksIn(tile);
   const spins = nodesOf(tile, 'svg').filter((node) => node.path === SPINNER).map((node) => called(node, 'spin').at(-1)?.[0]);
-  return { strings: strings(tile), marks, spins, lit: [called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]] };
+  return { strings: strings(tile), marks, spins, lit: [called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]] };
 }
 
 // The agent mark of a Decisions card: the runtime its card's newest claim names, joined through the cache's boards. The
@@ -5661,10 +5663,10 @@ test('the Floor names every agent fact it could not read instead of showing a ca
   const tree = (await agentScene(rows, [])).render();
   const building = (card) => [[], [], ['Blocking question', `#${card}`, 'Asks'], [], []];
   assert.deepEqual(floorGrid(tree), [
-    [['w1', 'At least 1 need you', 'What cards wait on not read: worktrees', 'Agents in job worktrees not matched to cards: the worktree list was not read', 'Open board'], ...building(51)],
-    [['w2', 'At least 1 need you', "Agents in job worktrees not matched to cards: its queue reader's release predates worktree reading", 'Open board'], ...building(52)],
-    [['x1', 'Open board'], [UNREADABLE_ENTRY]],
-    [['x2', 'Open board'], [UNREADABLE_ENTRY]],
+    [['w1', 'At least 1 need you', 'What cards wait on not read: worktrees', 'Agents in job worktrees not matched to cards: the worktree list was not read', 'Open board →'], ...building(51)],
+    [['w2', 'At least 1 need you', "Agents in job worktrees not matched to cards: its queue reader's release predates worktree reading", 'Open board →'], ...building(52)],
+    [['x1', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['x2', 'Open board →'], [UNREADABLE_ENTRY]],
   ], 'a worktree list not read is named and makes the count a floor; a worktree or claim the view cannot read makes the board unreadable');
 });
 
@@ -5696,7 +5698,7 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
 
   const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
   assert.deepEqual(tilesOf(tree), read, 'blocked outranks working; an agent waiting lights an unlit card in blocked and adds its line to a lit one, which keeps its kind');
-  assert.deepEqual(projectCell(tree), ['r', '3 need you', 'Open board'], 'three lit tiles, each counted once');
+  assert.deepEqual(projectCell(tree), ['r', '3 need you', 'Open board →'], 'three lit tiles, each counted once');
 
   const unread = (await agentScene([floorBoard('r', { cards })], new Error('herdr is starting'))).render();
   assert.deepEqual(tilesOf(unread), [
@@ -5705,11 +5707,11 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
     view(['#42', 'Builds'], [], PLAIN, []),
     view(['Stopped at a usage limit', '#43', 'Paused'], [], litIn('working'), []),
   ], 'with no terminal list each card shows only its own kind, and no claim names an agent');
-  assert.deepEqual(projectCell(unread), ['r', 'At least 2 need you', 'Open board'], 'a terminal list not read makes the count a floor');
+  assert.deepEqual(projectCell(unread), ['r', 'At least 2 need you', 'Open board →'], 'a terminal list not read makes the count a floor');
 
   const folderless = (await agentScene([floorBoard('r', { folder: null, cards })], terminals)).render();
   assert.deepEqual(tilesOf(folderless), read, 'the worktree ties hold without the folder');
-  assert.deepEqual(projectCell(folderless), ['r', '3 need you', 'Open board'],
+  assert.deepEqual(projectCell(folderless), ['r', '3 need you', 'Open board →'],
     'no tie rule reads the folder, so a folder not read leaves the count exact and adds no line');
 });
 
@@ -5723,7 +5725,7 @@ test('the Floor lights and counts a waiting merge whose answer was relayed', asy
   const terminals = [agentTerminal('t1', { live: worktreeIn('r', 60), state: 'working' })];
   const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
   assert.deepEqual(floorGrid(tree), [[
-    ['r', '2 need you', 'Open board'],
+    ['r', '2 need you', 'Open board →'],
     [],
     [],
     [],
@@ -7557,7 +7559,7 @@ test('a Floor tile lights merge in done and a question in ansi5 on a faint fill,
   for (const [card, role] of [[5, 'done'], [3, 'ansi5']]) {
     const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
     assert.ok(tile, `the Floor draws the tile of card ${card}`);
-    assert.deepEqual([lastCall(tile, 'border_color'), lastCall(tile, 'bg')], [mockup[role], `${mockup[role]}1f`], `card ${card}: the tile is outlined in ${role} on its faint fill`);
+    assert.deepEqual([lastCall(floorTileFace(tile), 'border_color'), lastCall(floorTileFace(tile), 'bg')], [mockup[role], `${mockup[role]}1f`], `card ${card}: the tile is outlined in ${role} on its faint fill`);
     assert.equal(colourOf(tile, `#${card}`), mockup.muted, `card ${card}: the ref reads in muted`);
   }
   const merged = floorTiles(tree).find((found) => found.elementId?.startsWith(`${FLOOR_ID}/repos/a@`));

@@ -183,7 +183,7 @@ const SLIDE_MS = 150;
 const SLIDE_WAIT_MS = 32;
 // a6 is 65 %, the shade over the Floor or the Board behind the sheet.
 const SHADE_ALPHA = "a6";
-// The Floor's columns after the project's, each named with a dot and an underline in its role.
+// The Floor's stages, each headed by a rule and its count in the stage's role.
 const STAGES = [
   { id: "suggested", label: "Suggested", role: "accent" },
   { id: "ready", label: "Ready to build", role: "ansi5" },
@@ -195,7 +195,7 @@ const COLUMN_STAGES = new Map([["Ready", "ready"], ["In progress", "building"], 
 const PROPOSED = "Proposed: ";
 // The kinds that light a Floor tile.
 const LIT_KINDS = [...TIER_1, "suggested", "failure"];
-const PROJECT_WIDTH = 144;
+const PROJECT_WIDTH = 184;
 const UNREADABLE_ENTRY = "Board unreadable: its board entry is not one this view can read";
 const ORDER_MALFORMED = "the cache's build order is malformed";
 // A card's version as queue.mjs writes it.
@@ -940,12 +940,20 @@ function countLine(t, lit, unsure) {
   return [lit > 0 ? div().child(`${lit} need you`) : div().text_color(t.dim).child("Nothing for you")];
 }
 
-// A tile, lit in `role` on a faint fill of it or plain on `raised`, outlined in `muted` on `hover`; its tooltip holds what
-// its capped title can hide. Every tile is a button: a card's opens the card's side sheet and a merged tile its merge's,
-// which Esc closes.
-function floorTile(t, element, tooltip, role) {
-  return element.tooltip(tooltip).flex_none().gap(4).px(9).py(7).rounded(8).border_1()
-    .border_color(role ?? t.border).bg(role ? faint(t, role) : t.raised).hover((s) => s.border_color(t.muted).bg(t.hover));
+// The focus ring and pointer target stay fixed while the face lifts.
+function floorTile(t, button, id, tooltip, tiles, face) {
+  return button.tooltip(tooltip).flex_none().flex().flex_col().min_h(24).rounded(8).border_1()
+    .border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
+    .when(!tiles.inert, (el) => el.on_hover(tiles.hover(id)))
+    .child(face.when(!tiles.inert && tiles.hovered === id, (el) => el.top(-1).border_color(t.muted).bg(t.hover)));
+}
+
+function floorTileFace(t, { role = null, unseen = false, seen = false } = {}) {
+  const rule = role ?? (unseen ? t.done : seen ? t.border : null);
+  return v_flex().relative().overflow_hidden().w_full().gap(4).px(9).py(7).rounded(seen ? 4 : 6).border_1()
+    .border_color(role ?? (seen ? t.border + GHOST_ALPHA : t.border))
+    .bg(role ? faint(t, role) : seen ? t.raised + GHOST_ALPHA : t.raised)
+    .when(rule !== null, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(seen ? 2 : 3).bg(rule)));
 }
 
 // Three 17 px lines at most: the kit has no line clamp, so the rest is cut with no ellipsis.
@@ -963,11 +971,11 @@ function cardTile(t, repository, { card, stage, agent, program, light }, tiles) 
   const state = agent?.report?.state ?? null;
   const tooltip = blocked ? `${ref} ${title}. ${blocked}` : `${ref} ${title}`;
   const returned = tiles.focus(repository, card.card);
-  return floorTile(t, Button.new(`${FLOOR_ID}${repository}#${card.card}`).flex().flex_col(), tooltip, role)
-    .accessibility_label(light ? `${light.label}, ${tooltip}` : tooltip).tab_stop(!tiles.inert)
+  const id = `${FLOOR_ID}${repository}#${card.card}`;
+  const button = Button.new(id).accessibility_label(light ? `${light.label}, ${tooltip}` : tooltip).tab_stop(!tiles.inert)
     .when(!tiles.inert, (el) => el.cursor_pointer().on_click(tiles.open(repository, card.card)))
-    .when(returned !== null, (el) => el.track_focus(returned))
-    .focus((s) => s.border_color(t.foreground))
+    .when(returned !== null, (el) => el.track_focus(returned));
+  const face = floorTileFace(t, { role })
     .when(Boolean(light), (el) => el.child(div().text_size(11).font_semibold().child(light.label)))
     .child(h_flex().items_center().gap(4).when(Boolean(program), (el) => el.child(agentMark(program, quiet, 13)))
       .child(div().text_size(11).text_color(t.muted).child(ref)))
@@ -977,6 +985,7 @@ function cardTile(t, repository, { card, stage, agent, program, light }, tiles) 
       .when(state === "working", (line) => line.text_color(ink(t, t.working)).child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)))
       .child(AGENT_LINES.get(state))))
     .when(Boolean(blocked), (el) => el.child(div().text_size(11).text_color(t.muted).border_l(2).border_color(t.blocked).pl(6).child(blocked)));
+  return floorTile(t, button, id, tooltip, tiles, face);
 }
 
 // Why a board's merge list cannot be drawn, or null where it can.
@@ -986,48 +995,60 @@ function mergesCause(merged) {
   return merged.every(isMerge) ? null : "Merges unreadable: an entry is not one this view can read";
 }
 
-// A project's Merged today cell: its merges dated today, each a tile that opens its merge's sheet, or why it cannot say.
-// A read from another day cannot.
-function mergedToday(t, repository, merged, readToday, tiles) {
-  const cause = mergesCause(merged) ?? (readToday ? null : "Not read today");
-  if (cause !== null) return [problemLine(t, cause)];
-  return merged.filter((merge) => isToday(merge.at)).map((merge) => {
-    const time = clock(merge.at);
-    const tooltip = `${time} ${merge.subject}`;
-    const opener = tiles.opener(`${FLOOR_ID}${repository}@${merge.sha}`, { repository, sha: merge.sha, at: merge.at });
-    const unseen = isUnseen(repository, merge.sha);
-    return floorTile(t, opener.flex().flex_col(), tooltip, null).accessibility_label(tooltip).relative().overflow_hidden()
-      .focus((s) => s.border_color(t.foreground))
-      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.done))
-      .child(mergeRow(t, unseen, div().text_size(11).text_color(unseen ? t.muted : t.dim).child(time)))
-      .child(tileTitle(merge.subject));
-  });
+function mergeTile(t, repository, merge, tiles) {
+  const time = clock(merge.at);
+  const tooltip = `${time} ${merge.subject}`;
+  const id = `${FLOOR_ID}${repository}@${merge.sha}`;
+  const button = tiles.opener(id, { repository, sha: merge.sha, at: merge.at }).accessibility_label(tooltip);
+  const unseen = isUnseen(repository, merge.sha);
+  const face = floorTileFace(t, { unseen, seen: !unseen })
+    .child(mergeRow(t, unseen, div().text_size(11).text_color(unseen ? t.muted : t.dim).child(time)))
+    .child(tileTitle(merge.subject));
+  return floorTile(t, button, id, tooltip, tiles, face);
 }
 
-// A project's row. Its first cell holds the name, the Coordinator line where the Coordinator waits on the owner or its
-// state was not read, the count line, then a line for each part of the board the read could not give; a board the view cannot read
-// is one cell naming why, never an empty row. `ties` is null where Herdr's terminal list was not read, and `programs`
-// where its program table was not; `tiles` is what a card's tile, a merged tile and the project's Open board control do
-// while the sheet is open or shut.
-function floorRow(t, board, index, readToday, { ties, programs, tiles }) {
+// These lists drive both the stage cells and the totals. An unread project can hide tiles in every stage.
+function floorProject(board, readToday, agents) {
+  const cause = boardCause(board);
+  if (cause !== null) return { board, cause };
+  const staged = board.cards.map((card) => stagedCard(board, card, agents));
+  const mergeCause = mergesCause(board.merged) ?? (readToday ? null : "Not read today");
+  const columns = STAGES.map(({ id }) => id === "merged"
+    ? { cause: mergeCause, entries: mergeCause === null ? board.merged.filter((merge) => isToday(merge.at)) : [] }
+    : { cause: null, entries: staged.filter(({ stage }) => stage === id) });
+  return { board, cause, staged, columns };
+}
+
+function floorStageCount(rows, position, missingProject) {
+  if (missingProject) return null;
+  let count = 0;
+  for (const { cause, columns } of rows) {
+    if (cause !== null || columns[position].cause !== null) return null;
+    count += columns[position].entries.length;
+  }
+  return count;
+}
+
+// The project cell names partial reads; a board that cannot be read has its own row with its cause.
+function floorRow(t, { board, cause, staged, columns }, index, { ties, tiles }) {
   const rowId = `${FLOOR_ID}row-${index}`;
   const cell = (column) => TableCell.new(`${rowId}-${column}`, column);
-  const stageCell = (column) => cell(column).flex_1().flex_basis(0).min_w(0).flex().flex_col().gap(6).px(6).py(10).text_size(12)
+  const stageCell = (column) => cell(column).flex_1().flex_basis(0).min_w(0).flex().flex_col().gap(6).p(8).text_size(12)
     .border_l(1).border_color(t.border);
   const name = folderName(board.repository);
   const coordinator = coordinatorStatus(board);
-  const project = (lines) => cell(1).flex_none().w(PROJECT_WIDTH).min_w(0).flex().flex_col().gap(6).px(6).py(10).text_size(12)
+  const project = (lines) => cell(1).flex_none().w(PROJECT_WIDTH).min_w(0).flex().flex_col().gap(6).p(12).text_size(12).relative()
+    .when(coordinator.blocked, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.blocked)))
     .child(div().min_w(0).truncate().text_size(14).font_semibold().tooltip(name).child(name))
     .when(Boolean(coordinator.unread || coordinator.blocked), (el) => el.child(coordinatorPill(t, coordinator)))
     .children(lines)
-    .child(h_flex().child(controlButton(t, `${FLOOR_ID}open-${index}`, "Open board", tiles.openBoard(board.repository), tiles.inert)
+    .child(h_flex().mt_auto().pt(6).child(ghostButton(t, `${FLOOR_ID}open-${index}`, "Open board →", tiles.openBoard(board.repository), tiles.inert)
       .accessibility_label(`Open the ${name} board`)));
-  const row = TableRow.new(rowId, index + 2).flex().flex_row().w_full().border_b(1).border_color(t.border);
-  const cause = boardCause(board);
-  if (cause) return row.child(project([])).child(stageCell(2).child(problemLine(t, cause)));
+  const row = TableRow.new(rowId, index + 2).flex().flex_row().w_full().flex_none().rounded(8).bg(t.surface)
+    .border_1().border_color(t.border).overflow_hidden();
+  if (cause !== null) return row.child(project([])).child(stageCell(2).child(problemLine(t, cause)));
   const { cards, orderUnread } = board;
   const waitsUnread = board.waitsOnUnread ?? [];
-  const staged = cards.map((card) => stagedCard(board, card, { ties, programs }));
   const lit = staged.filter(({ stage, light }) => stage !== null && light !== null).length;
   const details = cards.filter((card) => card.unread !== undefined).map((card) => floorRef(card.card));
   const worktreeUnread = cards.some((card) => card.worktree === undefined);
@@ -1043,30 +1064,36 @@ function floorRow(t, board, index, readToday, { ties, programs, tiles }) {
       ...staged.filter(({ card, stage }) => stage === null && card.column !== null && card.column !== "Backlog")
         .map(({ card }) => problemLine(t, `Card ${floorRef(card.card)} is in ${card.column}, which has no stage here`)),
     ]))
-    .children(STAGES.map(({ id }, position) => {
-      const drawn = id === "merged" ? mergedToday(t, board.repository, board.merged, readToday, tiles)
-        : staged.filter(({ stage }) => stage === id).map((entry) => cardTile(t, board.repository, entry, tiles));
-      return stageCell(position + 2).when(drawn.length === 0, (el) => el.bg(t.canvas)).children(drawn);
+    .children(columns.map(({ cause, entries }, position) => {
+      const stage = stageCell(position + 2);
+      if (cause !== null) return stage.child(problemLine(t, cause));
+      if (entries.length === 0) return stage.bg(t.canvas);
+      const draw = STAGES[position].id === "merged" ? mergeTile : cardTile;
+      return stage.children(entries.map((entry) => draw(t, board.repository, entry, tiles)));
     }));
 }
 
-// The grid: it fits the pane's width, since the kit has no sticky column, and only its body scrolls, under a fixed
-// header naming each stage.
-function floorTable(t, projects, readToday, agents) {
-  const heads = STAGES.map(({ label, role }, position) => TableHead.new(`${FLOOR_ID}head-${position + 2}`, position + 2)
-    .flex_1().flex_basis(0).min_w(0).flex().flex_row().items_center().gap(7).px(6).py(9).text_size(12.5).font_semibold()
-    .border_b(2).border_color(t[role])
-    .child(div().flex_none().size(7).rounded(4).bg(t[role]))
-    .child(div().min_w(0).child(label)));
-  return Table.new(`${FLOOR_ID}grid`).accessibility_label("Floor").row_count(projects.length + 1).column_count(STAGES.length + 1)
+// The fixed header and the scrolling bands share the table's column positions.
+function floorTable(t, projects, readToday, agents, missingProject) {
+  const rows = projects.map((board) => floorProject(board, readToday, agents));
+  const heads = STAGES.map(({ label, role }, position) => {
+    const count = floorStageCount(rows, position, missingProject);
+    return TableHead.new(`${FLOOR_ID}head-${position + 2}`, position + 2).flex_1().flex_basis(0).min_w(0)
+      .child(v_flex().mx(4).rounded(6).bg(t.surface).border_1().border_t(0).border_color(t.border).overflow_hidden()
+        .child(div().flex_none().h(2).bg(t[role]))
+        .child(h_flex().min_h(24).px(8).py(6).flex_wrap().items_center().gap(7)
+          .child(div().min_w(0).text_size(11).font_semibold().text_color(t.muted).accessibility_label(label).child(label.toUpperCase()))
+          .when(count !== null, (el) => el.child(countChip(t, t[role], String(count), true).ml_auto()))));
+  });
+  return Table.new(`${FLOOR_ID}grid`).accessibility_label("Floor").row_count(rows.length + 1).column_count(STAGES.length + 1)
     .flex().flex_col().flex_1().min_h(0).w_full()
     .child(TableHeader.new(`${FLOOR_ID}header`).flex_none()
-      .child(TableRow.new(`${FLOOR_ID}head`, 1).flex().flex_row().w_full()
-        .child(TableHead.new(`${FLOOR_ID}head-1`, 1).flex_none().w(PROJECT_WIDTH).border_b(1).border_color(t.border).accessibility_label("Project"))
+      .child(TableRow.new(`${FLOOR_ID}head`, 1).flex().flex_row().w_full().px(1)
+        .child(TableHead.new(`${FLOOR_ID}head-1`, 1).flex_none().w(PROJECT_WIDTH).accessibility_label("Project"))
         .children(heads)))
-    .child(v_flex().id(`${FLOOR_ID}list`).flex_1().min_h(0).overflow_y_scrollbar()
-      .child(TableBody.new(`${FLOOR_ID}body`).flex().flex_col().w_full()
-        .children(projects.map((board, index) => floorRow(t, board, index, readToday, agents)))));
+    .child(v_flex().id(`${FLOOR_ID}list`).flex_1().min_h(0).overflow_y_scrollbar().pt(8).pb(14)
+      .child(TableBody.new(`${FLOOR_ID}body`).flex().flex_col().gap(8).w_full()
+        .children(rows.map((row, index) => floorRow(t, row, index, agents)))));
 }
 
 // The Board column a card is drawn in, or null where it has none: a proposed card is in Backlog whatever its column, as
@@ -1260,6 +1287,8 @@ export default class Queue extends View {
     this.sheetClose = null;
     this.sheetEnd = null;
     this.sheetEntering = false;
+    /** @type {string | null} */
+    this.floorHovered = null;
     // The width a merge report's screenshots are drawn at, as their column's last layout measured it; null until then.
     this.shotWidth = null;
     // A merge sheet's report: the count of report runs, so a reply to any but the latest is dropped, and what the latest
@@ -1740,6 +1769,7 @@ export default class Queue extends View {
     this.boardReturn = null;
     this.opener = { ...opener, from };
     this.sheetOpen = true;
+    this.floorHovered = null;
     this.sheetEntering = true;
     this.sheetOpenedAt = Date.now();
     if (opener.sha !== undefined) this.readReport(cx);
@@ -2566,6 +2596,12 @@ export default class Queue extends View {
     const { ties, programs, terminalsUnread, programsUnread } = this.floorAgents(projects);
     const tiles = {
       inert: this.sheetOpen,
+      hovered: this.floorHovered,
+      hover: (id) => (hovered, cx) => {
+        if (this.sheetOpen || (hovered ? this.floorHovered === id : this.floorHovered !== id)) return;
+        this.floorHovered = hovered ? id : null;
+        cx.notify();
+      },
       open: (repository, card) => (_event, cx) => this.openSheet({ repository, card }, cx),
       opener: (id, merge) => this.sheetOpener(id, merge),
       openBoard: (repository) => () => openView("board", repository),
@@ -2577,7 +2613,7 @@ export default class Queue extends View {
       ...boards.flatMap((board, index) => (isProject(board) ? [] : [problemLine(t, `Problem: board entry ${index + 1} is not one this view can read`)])),
       ...(terminalsUnread === null ? [] : [problemLine(t, `Agent state not read: ${terminalsUnread}`)]),
       ...(programsUnread === undefined ? [] : [problemLine(t, `Agent icons not read: ${programsUnread}`)]),
-      ...(projects.length === 0 ? [] : [floorTable(t, projects, isToday(cache.refreshedAt), { ties, programs, tiles })]),
+      ...(projects.length === 0 ? [] : [floorTable(t, projects, isToday(cache.refreshedAt), { ties, programs, tiles }, projects.length !== boards.length)]),
     ];
   }
 
@@ -3430,7 +3466,7 @@ export default class Queue extends View {
     if (this.view === "floor") {
       return page
         .child(this.viewHeader(t, cache, div().min_w(0).text_size(13).text_color(t.muted).child("Coloured cards need you.")))
-        .child(v_flex().flex_1().min_h(0).px(20).pt(12).gap(8).text_size(13).line_height(1.35)
+        .child(v_flex().flex_1().min_h(0).px(12).pt(10).gap(8).bg(t.canvas).text_size(13).line_height(1.35)
           .children(failures).children(this.body(t)))
         .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
     }
