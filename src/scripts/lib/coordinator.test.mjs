@@ -11329,7 +11329,9 @@ function enrolledBoardPage(nodes) {
   return { data: { user: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
 }
 
-function enrollmentFixture(t, blocked = false) {
+/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean }} [overrides] */
+function enrollmentFixture(t, blocked = false, overrides = {}) {
+  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false } = overrides;
   const folder = 'candidate.name';
   const repository = `${ENROLLED_OWNER}/${folder}`;
   const board = { tracker: 'github', owner: ENROLLED_OWNER, project: 8 };
@@ -11341,11 +11343,16 @@ function enrollmentFixture(t, blocked = false) {
   });
   const clone = join(dirname(root), folder);
   const listPath = join(root, '.agents', 'home-projects.json');
-  const projects = [{ name: 'candidate', path: clone, repository, board, coordinated: false }];
+  const projects = [{ name: 'candidate', path: clone, repository, board: { ...board, project: listBoardProject }, coordinated: false }];
+  const otherOrigin = `https://github.com/${ENROLLED_OWNER}/other-repository.git`;
   if (blocked) {
     projects.push({ name: 'other', path: join(dirname(root), otherFolder), repository: `${ENROLLED_OWNER}/${otherFolder}`,
       board: { ...board, project: 9 }, coordinated: true });
-    git(clone, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/other-repository.git`);
+    git(clone, 'remote', 'set-url', 'origin', otherOrigin);
+  }
+  if (rewriteOrigin) {
+    const storedOrigin = git(clone, 'config', '--get', 'remote.origin.url');
+    git(clone, 'config', '--local', `url.${otherOrigin}.insteadOf`, storedOrigin);
   }
   mkdirSync(dirname(listPath), { recursive: true });
   const list = JSON.stringify({ projects });
@@ -11357,8 +11364,8 @@ function enrollmentFixture(t, blocked = false) {
     assert.ok(replaced, 'the board fixture has a Ready status to replace');
     replaced.name = 'Ready for enrollment';
   }
-  const boardReply = { data: { user: { login: board.owner, projectV2: { id, number: board.project, closed, fields } } } };
-  const settings = settingsText({ herdr: !blocked });
+  const boardReply = { data: { user: { login: board.owner, projectV2: { id, number: board.project, closed: boardClosed ?? closed, fields } } } };
+  const settings = settingsText({ herdr: !blocked, ...(mainRuntimes ? { runtimes: mainRuntimes } : {}) });
   fake('gh', `
 const argValue = (...flags) => args.find((arg, index) => flags.includes(args[index - 1]))
   ?? args.find((arg) => flags.some((flag) => arg.startsWith(flag + '=')))?.split(/=(.*)/s)[1];
@@ -11423,8 +11430,13 @@ else process.exitCode = 1;`);
     assert.deepEqual(gitState(), before);
     const history = calls();
     const reads = history.flatMap(({ read }) => read ? [read] : []);
-    assert.ok(reads.includes('settings') && reads.includes('board fields'), 'reads the listed repository at main and the listed board fields');
+    if (listBoardProject === 0) {
+      assert.deepEqual(history.filter(({ tool }) => ['gh', 'herdr-app', 'hc'].includes(tool)), [], 'an invalid list prevents GitHub and Herdr reads');
+    } else {
+      assert.ok(reads.includes('settings') && reads.includes('board fields'), 'reads the listed repository at main and the listed board fields');
+    }
     assert.equal(history.filter(({ tool }) => tool === 'gh').length, reads.length, 'GitHub receives only enrollment reads');
+    if (mainRuntimes) assert.deepEqual(reads.sort(), ['board fields', 'owner', 'settings']);
     assert.deepEqual(history.filter(({ tool }) => tool === 'claude').map(({ args }) => args), [['--version']]);
     for (const { tool, args } of history) {
       if (tool === 'git') {
@@ -11462,6 +11474,32 @@ test('Home enrollment names unmet prerequisites and exits nonzero', { skip: NO_E
   for (const result of [/^PASS Home list entry\b/m, /^FAIL Clone origin\b.*enrolled-owner\/other-repository\b/m,
     /^FAIL Claude Code\b.*(?:--version|version probe)/im, /^FAIL Main Herdr setting\b.*\bfalse\b/m,
     /^FAIL Board schema\b.*\bReady for enrollment\b/m, /^FAIL Folder key\b.*\bcandidate-name\b/m]) assert.match(said, result);
+});
+
+// new behaviour
+test('Home enrollment reports the invalid list entry cause', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, false, { listBoardProject: 0 })(1);
+  assert.match(said, /^WARN\b.*unavailable.*verified Home list entry\b/im);
+  assert.match(said, /^FAIL Home list entry\b.*\bcandidate\b.*\bboard\b.*\bproject number\b.*\b1 or more\b/im);
+});
+
+// new behaviour
+test('Home enrollment names the closed board', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, false, { boardClosed: true, mainRuntimes: ['claude', 'codex'] })(1);
+  assert.deepEqual(said.match(/^FAIL [^.]+(?=\.)/gm), ['FAIL Board schema'], said);
+  assert.match(said, /^FAIL Board schema\b.*\bproject 8 is closed\b/im);
+});
+
+// new behaviour
+test('Home enrollment refuses Codex-only main settings', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, false, { mainRuntimes: ['codex'] })(1);
+  assert.match(said, /^FAIL Main Herdr setting\b(?=.*\bcodex\b)(?=.*\bclaude\b)(?=.*\brequir(?:es?|ed)\b)/im);
+});
+
+// new behaviour
+test('Home enrollment checks the effective clone origin', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, false, { rewriteOrigin: true })(1);
+  assert.match(said, /^FAIL Clone origin\b.*\benrolled-owner\/other-repository\b/m);
 });
 
 // new behaviour
