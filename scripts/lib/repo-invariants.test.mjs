@@ -216,7 +216,7 @@ test('source files: the settings file here turns the Greptile add-on off and the
   assert.equal(lstatSync(source, { throwIfNoEntry: false }), undefined, `nothing of any kind may sit at ${source}`);
   const settings = JSON.parse(readFileSync(SETTINGS_PATH, 'utf8'));
   for (const key of ['planApproval', 'waitForOwner', 'supplementalReviewer', 'claudeReviewFallback']) delete settings[key];
-  assert.deepEqual(settings, { version: 1, seats: {}, greptile: false, herdr: true, deliveryLane: false, coordinator: { runtime: 'antigravity' }, crossFamilyReview: true, docsSite: 'online' });
+  assert.deepEqual(settings, { version: 1, seats: {}, greptile: false, herdr: true, deliveryLane: false, coordinator: { runtime: 'antigravity' }, crossFamilyReview: true, docsSite: 'online', jobHistory: true });
   assert.deepEqual([...seatDefaults.keys()], [], 'the manifest must record no seat defaults');
 });
 

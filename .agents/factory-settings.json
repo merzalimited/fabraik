@@ -8,6 +8,7 @@
   "crossFamilyReview": true,
   "waitForOwner": "when-needed",
   "docsSite": "online",
+  "jobHistory": true,
   "supplementalReviewer": {
     "runtime": "antigravity",
     "model": "gemini-4-neon-high"
