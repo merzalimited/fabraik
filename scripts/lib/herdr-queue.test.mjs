@@ -8628,6 +8628,148 @@ const keyIn = (host, keyName) => host.task((cx) => {
 });
 const sheetButtons = (host, name) => buttonsIn(nodeWithId(host.render(), SHEET_ID)).filter((button) => nameOf(button) === name);
 
+test('the shared sheet slides out inert and ignores stale motion callbacks', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [first, second] = MERGES;
+  const url = 'https://example.com/preview';
+  const firstReport = `The first report links to its [preview](${url}).`;
+  const secondReport = 'The second report has its own evidence.';
+  let reportFails = false;
+  const host = await loadPanel((_program, args) => {
+    if (reportFails) return { code: 1, stdout: '', stderr: 'The report reader is unavailable.\n' };
+    const merge = args[2] === mergeKey(first) ? first : second;
+    const report = reportDocument({ sha: merge.sha, changed: merge === first ? firstReport : secondReport });
+    return { code: 0, stdout: JSON.stringify(report), stderr: '' };
+  }, { ...DECISIONS, overlay: 'overlay-7' });
+  host.setCache(mergeCache());
+  await host.panel.load();
+
+  /** @type {{ ms: number, release: () => void }[]} */
+  const waits = [];
+  host.cx.sleep = (ms) => new Promise((resolve) => waits.push({ ms, release: () => resolve(undefined) }));
+  const waitFor = (ms, why) => {
+    assert.deepEqual(waits.map((wait) => wait.ms), [ms], `${why}: one scheduled motion callback`);
+    return waits.splice(0)[0].release;
+  };
+  const open = (merge) => host.click(digestOpener(host.render(), merge));
+  const closeButton = () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
+  const backdrop = () => {
+    const tree = host.render();
+    const shade = [...walk(tree)].find(([node]) => lastCall(node, 'bg') === 'chromea6')?.[0];
+    const outside = (shade && handlerOf(shade, 'on_mouse_down')) ?? handlerOf(nodeWithId(tree, SHEET_ID), 'on_mouse_down_out');
+    assert.ok(outside, 'the backdrop takes a press outside the sheet');
+    return host.task((cx) => outside({ button: 'left', click_count: 1, position: { x: 0, y: 0 } }, cx));
+  };
+  const escape = () => keyIn(host, 'escape');
+  const transition = ['left', { duration: 150, easing: 'ease-out' }];
+  const offEdge = (tree, panel, why) => {
+    const sheet = nodeWithId(tree, SHEET_ID);
+    assert.ok(sheet && panel, `${why}: the sheet and panel remain mounted`);
+    const width = lastCall(sheet, 'w');
+    assert.ok(width > 0 && lastCall(panel, 'left') >= width, `${why}: panel targets beyond the right edge of its clip`);
+    assert.deepEqual(called(panel, 'transition').at(-1), transition, `${why}: native 150 ms ease-out on the left offset`);
+  };
+  const cleaned = (why) => {
+    const tree = host.render();
+    assert.equal(nodeWithId(tree, SHEET_PANEL_ID), undefined, `${why}: the current cleanup unmounts the panel`);
+    assert.ok(!hasShade(tree), `${why}: the current cleanup removes the shade`);
+    assert.deepEqual(waits, [], `${why}: cleanup schedules no second callback`);
+  };
+
+  for (const [route, close] of /** @type {[string, () => Promise<unknown>][]} */ ([
+    ['Close', closeButton], ['backdrop', backdrop], ['Escape', escape],
+  ])) {
+    reportFails = route === 'backdrop';
+    const opening = open(first);
+    waitFor(32, route)();
+    await opening;
+    const opened = host.render();
+    const sheet = nodeWithId(opened, SHEET_ID);
+    assert.ok(trackedFocused(sheet), `${route}: the open sheet holds focus`);
+    assert.equal(lastCall(nodeWithId(opened, SHEET_PANEL_ID), 'left'), 0, `${route}: the entry callback moves its panel into view`);
+    const action = reportFails ? 'Try again' : 'Open pull request #12';
+    const openAction = named(sheet, action);
+    assert.ok(openAction.click && !isDisabled(openAction), `${route}: ${action} takes a press on the open sheet`);
+    if (!reportFails) assert.ok(nodesOf(sheet, 'markdown').some((node) => node.linkClick), `${route}: the open report has a live link`);
+
+    const commands = [...host.calls];
+    const closing = close();
+    const exiting = host.render();
+    const panel = nodeWithId(exiting, SHEET_PANEL_ID);
+    assert.ok(panel, `${route}: the open panel unmounted immediately instead of staying mounted for its exit`);
+    offEdge(exiting, panel, route);
+    assert.ok(hasShade(exiting), `${route}: the shade remains during exit`);
+    assert.ok(trackedFocused(digestOpener(exiting, first)), `${route}: focus returns to the opener immediately`);
+
+    const exitingSheet = nodeWithId(exiting, SHEET_ID);
+    const control = buttonsIn(exitingSheet).find((button) => nameOf(button) === action);
+    if (control?.click) await host.click(control);
+    for (const node of nodesOf(exitingSheet, 'markdown')) node.linkClick?.(url, host.cx);
+    assert.deepEqual(host.calls, commands, `${route}: dispatching a closing sheet control starts no queue command`);
+    assert.deepEqual(host.runs, [], `${route}: dispatching a closing sheet control starts no Herdr command`);
+    assert.deepEqual(host.opened, [], `${route}: dispatching a closing sheet link opens no URL`);
+    assert.deepEqual(called(exitingSheet, 'key_context'), [], `${route}: the sheet key context is removed immediately`);
+    assert.deepEqual(called(exitingSheet, 'on_action'), [], `${route}: the sheet has no keyboard actions during exit`);
+    for (const [node] of walk(exitingSheet)) {
+      const tabStop = lastCall(node, 'tab_stop');
+      assert.equal(tabStop === true || (node.kind === 'button' && tabStop !== false && !isDisabled(node)), false,
+        `${route}: no sheet control is in the Tab path during exit`);
+      assert.ok(!node.click || isDisabled(node), `${route}: no sheet control takes a press during exit`);
+    }
+    const repeatedEscape = route === 'Escape' ? escape() : undefined;
+    assert.deepEqual(host.closedOverlays, [], `${route}: closing the sheet leaves the overlay open, including repeated Escape`);
+    waitFor(182, route)();
+    await Promise.all([closing, repeatedEscape]);
+    cleaned(route);
+  }
+
+  const interrupted = open(first);
+  const staleEntry = waitFor(32, 'interrupted opening');
+  const exitBeforeEntry = closeButton();
+  waitFor(182, 'exit before entry')();
+  await exitBeforeEntry;
+  cleaned('exit before entry');
+
+  const fresh = open(second);
+  const currentEntry = waitFor(32, 'fresh opening');
+  const assertFreshOffEdge = (why) => {
+    const tree = host.render();
+    offEdge(tree, nodeWithId(tree, SHEET_PANEL_ID), why);
+  };
+  assertFreshOffEdge('fresh opening starts off-edge');
+  staleEntry();
+  await interrupted;
+  assertFreshOffEdge('stale entry must leave the newly mounted panel off-edge');
+  currentEntry();
+  await fresh;
+  assert.equal(lastCall(nodeWithId(host.render(), SHEET_PANEL_ID), 'left'), 0, 'the current entry callback moves its own panel into view');
+
+  const supersededExit = closeButton();
+  const staleExit = waitFor(182, 'superseded exit');
+  const reopened = open(first);
+  const assertReopened = (why) => {
+    const tree = host.render();
+    const panel = nodeWithId(tree, SHEET_PANEL_ID);
+    assert.ok(panel, `${why}: the reopened panel stays mounted`);
+    assert.equal(lastCall(panel, 'left'), 0, `${why}: the reopened panel targets zero`);
+    assert.ok(trackedFocused(nodeWithId(tree, SHEET_ID)), `${why}: the reopened sheet holds focus`);
+    assert.ok(!trackedFocused(digestOpener(tree, second)), `${why}: the previous opener does not take focus`);
+    return strings(panel);
+  };
+  assertReopened('reopening reverses the exit immediately');
+  assert.deepEqual(waits, [], 'reopening a mounted panel needs no first-paint wait');
+  await reopened;
+  assertLines(assertReopened('reopened report before stale cleanup'), [firstReport], [secondReport], 'reopened report before stale cleanup');
+  staleExit();
+  await supersededExit;
+  assertLines(assertReopened('stale exit cleanup'), [firstReport], [secondReport], 'stale exit cleanup preserves the reopened report');
+
+  const currentExit = closeButton();
+  waitFor(182, 'current exit after reopening')();
+  await currentExit;
+  cleaned('current exit after reopening');
+});
+
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
 // space; a view opens over the window and closes with Esc, leaving sessions as they were) and Herdr's overlay contract in
 // herdr.d.ts: a window overlay is dragged by any press its mod does not stop, takes no keyboard unless the mod focuses
