@@ -221,28 +221,30 @@ Each card's tile is a button that opens the card's side sheet, and each merged t
 
 | Role | Use |
 |---|---|
-| `surface` | Project bands; the side sheet's panel and its header |
-| `canvas` | An empty stage cell, and the side sheet's body |
+| `surface` | Project bands, stage header boxes and side sheet fact boxes; the side sheet's panel and its header |
+| `canvas` | The Floor ground, an empty stage cell, and the side sheet's body |
 | `foreground` | Text on a lit tile and the kind line; a count line of "<n> need you"; every problem line, which its label leads; the focus outlines of tiles, Close and Open board; in the side sheet, its heading and the card's title, outcome, stage, blockers and what it waits on |
-| `muted` | Secondary text: the header's sentence, a Coordinator line's label, and on a tile that is not lit its reference, an agent's name where it has no icon, "Merging", its state line and its blocked note, and an unseen merged tile's time; in the side sheet, "No visual change", the reading line, the note that the card text goes on, "No What to build section in the card text", the agent line, "No open blockers" and "Nothing here waits on you" |
-| `dim` | The read time, "Nothing for you" and a seen merged tile's time; in the side sheet, the read time and a merge's "merged at <hh:mm>" line |
-| `raised` | Background of a tile that is not lit and of a merged tile |
+| `muted` | Secondary text: the header's sentence, a Coordinator line's label, stage labels, and on a tile that is not lit its reference, an agent's name where it has no icon, "Merging", its state line and its blocked note, and an unseen merged tile's time; in the side sheet, "No visual change", the reading line, the note that the card text goes on, "No What to build section in the card text", the agent line, "No open blockers" and "Nothing here waits on you" |
+| `dim` | The read time, "Nothing for you" and a seen merged tile's time; in the side sheet, fact labels, the read time and a merge's "merged at <hh:mm>" line |
+| `raised` | Background of a tile that is not lit and of an unseen merged tile; transparent fill of a seen merged tile |
 | `hover` | A tile under the pointer, with a `muted` outline |
-| `border` | The header's lower edge; the lines between cells and rows; the outline of a tile that is not lit; the side sheet's left edge and its header's lower edge; an action footer's upper edge |
+| `border` | The header's lower edge; the lines between cells and rows; the outline of a tile that is not lit and the 2 px rule and outline of a seen merged tile; the side sheet's left edge, its header's lower edge and the fact box outline; an action footer's upper edge |
 | `chrome` | The shade over the Floor behind the side sheet, with the alpha `a6`, 65 percent, appended |
 | `idle` | The rule at the left of a blocked note in the side sheet; a Coordinator idle's pill |
 | `accent` | A lit tile's outline and, as its faint tint, its fill for a suggested card; the top rule and count chip of the Suggested stage |
 | `ansi5` | A lit tile's outline and faint fill for a blocking question; the top rule and count chip of the Ready to build stage |
 | `working` | A lit tile's outline and faint fill for a usage-limit stop; the top rule and count chip of the Building stage; the spinner; the text shade of "Building now" |
 | `blocked` | A lit tile's outline and faint fill for a failed run, a waiting menu or an agent waiting on the owner; the rule at the left of a tile's blocked note; the chip tint of a merge report's chip for a merge whose record does not add up; the text shade of a side sheet's "Agent waiting on you" label |
-| `done` | A lit tile's outline and faint fill for a merge awaiting a yes; the top rules and count chips of the Awaiting your yes and Merged today stages; a merged tile's 3 wide rule and the chip tint of the New chip on an unseen one; the chip tint of a merge report's chip for a merge that needed nothing or waited |
+| `done` | A lit tile's outline and faint fill for a merge awaiting a yes; the top rules and count chips of the Awaiting your yes and Merged today stages; an unseen merged tile's 3 px rule and the chip tint of its New chip; the chip tint of a merge report's chip for a merge that needed nothing or waited |
+| `solid` | The fill and outline of the merge sheet's Open pull request control |
+| `solid_foreground` | The text of the merge sheet's Open pull request control |
 
-A lit tile has a 1 px outline in its role and a fill of that role's faint tint, with its reference and blocked note in `muted`, a working agent's line in
-the `working` ink and its other text in `foreground`; the
-kind line and the outline carry the kind, so colour never carries it alone. A tile that is not lit rests on `raised`
-under a `border` outline. `muted` is held to 4.5:1 on `raised`, and `dim` marks only times and counts. A merged tile is
-never lit. A tinted agent icon takes the colour of the line it
-sits in.
+A lit tile has a 1 px outline in its role and a fill of that role's faint tint, with its reference and blocked note in
+`muted`, a working agent's line in the `working` ink and its other text in `foreground`; the kind line and the outline
+carry the kind, so colour never carries it alone. A tile that is not lit rests on `raised` under a `border` outline.
+`muted` is held to 4.5:1 on `raised`; `dim` marks times, counts and side sheet fact labels. A merged tile is never lit. An unseen
+merged tile has a 3 px `done` rule and `raised` fill; a seen tile has a 2 px `border` rule, a transparent `border`
+outline and a transparent `raised` fill. A tinted agent icon takes the colour of the line it sits in.
 
 In the side sheet, the panel is on `surface` under a `border` left edge, its body on `canvas` and an action footer on
 `popover`. A card's blockers appear in its facts; a card waiting on the owner keeps its response actions in the footer.
@@ -250,8 +252,11 @@ In the side sheet, the panel is on `surface` under a `border` left edge, its bod
 The project column is 184 native pixels wide; the five stage columns share the remaining width. The body has 12 px
 outer insets and 8 px between rounded project bands. Project cells have 12 px padding, stage cells 8 px. Stage headers
 use 11 px muted uppercase labels, 2 px semantic top rules and 10.5 px tinted monospace count chips. Lit tiles and
-unseen merges have a 3 px rule. A tile face lifts 1 px on hover inside its stationary pointer target. The spinner turns
-once in 900 milliseconds. A tile has an 8 px radius, a title capped at three lines of 17 px, a 13 px agent mark and a 12 px spinner. Its reference, agent name, state, kind and merge time use 11 px text; its title uses 12.5 px and a project name 14 px semibold.
+unseen merges have a 3 px rule. A card tile and an unseen merged tile have a 6 px face radius; a seen merged tile has
+a 4 px face radius. The outer tile focus wrapper has an 8 px radius. A tile face lifts 1 px on hover inside its
+stationary pointer target. The spinner turns once in 900 milliseconds. A tile has a title capped at three lines of
+17 px, a 13 px agent mark and a 12 px spinner. Its reference, agent name, state, kind and merge time use 11 px text;
+its title uses 12.5 px and a project name 14 px semibold.
 
 #### Shared side sheet
 
@@ -332,8 +337,9 @@ Reopening during exit reverses the transition; an earlier transition or report c
     "Agent idle", "Agent state unknown" or "Agent state not reported", and none where the kind line already says the
     agent waits.
   - An agent waiting on the owner lights its card in `blocked`, and the card counts once however many things light it.
-- A Merged today cell holds the merges the read lists that fall on today's local date, each as a tile with a 3 wide `done` rule at its left, its time in
-  `muted` while the merge is unseen and in `dim` once seen, and its subject. A merge the owner has not seen has the New chip before its time, 6 apart, as in the panel's digest.
+- A Merged today cell holds the merges the read lists that fall on today's local date. An unseen merge has a 3 px
+  `done` rule; a seen merge has a 2 px `border` rule. Its time is in `muted` while unseen and `dim` once seen, and
+  an unseen merge has the New chip before its time, 6 apart, as in the panel's digest.
 - A card's tile and a merged tile are buttons. A click, Enter or Space opens the side sheet of its card or merge, Tab
   reaches each tile in the order the grid draws them, and each is named by its kind line, where it is lit, and its
   tooltip. A focused tile's outline turns `foreground`, and under the pointer its face lifts with a `muted` outline.
@@ -640,8 +646,9 @@ percent on a dragged card while a column would take it, as on a disabled button.
   <reason>". A release anywhere else or Esc ends the drag with no move, and after a release outside the panel the next
   press ends it with no move. The move controls stay the keyboard route.
 - The Show me first switch, on a GitHub board only, sits at the right end of a Ready to build or In progress card's
-  control row, on a card that is not a proposal and whose read gives its marker, and in that card's side sheet under
-  the stage line. It is a 24 high pill of 12 radius with a clear `foreground` outline at rest, holding a track and its words. The
+  control row, on a card that is not a proposal and whose read gives its marker, and in the fixed footer of that
+  card's side sheet. The side sheet shows its Column fact as a bare label with the column value, or "None" where the
+  card has no column; see the [shared side sheet](#shared-side-sheet). The switch is a 24 high pill of 12 radius with a clear `foreground` outline at rest, holding a track and its words. The
   track is a 26 by 16 pill with a knob that slides over 120 ms: on, the track is `accent` outlined and filled in
   `accent` with an `accent_foreground` knob at the right; off, a `muted` outline on an `input` fill with a `muted` knob
   at the left. The words read "Show me first", in `foreground` while on, `muted` while off and `dim` while disabled; the
@@ -656,8 +663,8 @@ percent on a dragged card while a column would take it, as on a disabled button.
   or after the write ended lands or a refresh fails. A refusal shows "Show me first failed: <reason>" until that card's
   next press.  An In review card's sheet adds the line "If its merge is already queued, Show me first does not stop it: use
   Disable auto-merge on its pull request".
-- The side sheet is the Floor's, a card's with the stage line "Column: <column>", or "Column: none" where the card has
-  none, and a merge's as on the Floor. Esc, Close or a press outside gives focus back to the element that opened it
+- The side sheet is the Floor's, a card's with a Column fact whose value is the column or "None" where it has none,
+  and a merge's as on the Floor. Esc, Close or a press outside gives focus back to the element that opened it
   while that element, and for a card its card, are still drawn, and to the Board otherwise, as where a Needs you entry
   has become a receipt. While the sheet is open, every control that opens a sheet, and every Merged column control,
   takes no press and no Tab.
@@ -702,7 +709,7 @@ percent on a dragged card while a column would take it, as on a disabled button.
 | A Show me first write running | "Working" on the pressed switch, and every move control and switch off |
 | A Show me first write done | Its success line on the card, the switch drawing the written state, every move control and switch off, until a read that began at or after the write ended lands or a refresh fails |
 | A Show me first write refused | "Show me first failed: <reason>" on the card until that card's next press |
-| A side sheet | As on the Floor, with "Column: <column>", and every move control and Board switch off |
+| A side sheet | As on the Floor, with the Column fact's bare label and value, and every move control and Board switch off |
 
 
 ## Where to go next
