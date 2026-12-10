@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "32010ea2632ef619e6949778d28e6e4dad960f0193687f72f8a63a91fcc4c201"
+      "sha256": "74ec8154542531dee8c74939c00df6e4205359c33df21df5a35c4486dd49a521"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "80e6635d330e1bc39d5b44e2ac8220903330d734ceea83a43edf934f6c926e5b"
+      "sha256": "16c3e325692c83ad344362e22f53db68282344cfca8553597084e93286f8d667"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",

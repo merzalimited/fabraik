@@ -9,7 +9,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
-import { defaultRunner } from './merge-evidence.mjs';
+import { defaultRunner, readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 
 /** @typedef {import('./board.mjs').BoardIdentity} BoardIdentity */
@@ -246,7 +246,7 @@ function assertCloneOrigin(entry, { projects, git, startupOrigin, refuse, enroll
   } catch {
     folder = false;
   }
-  if (!folder) throw refuse(enrollment ? 'The listed clone path is not an existing folder.' : `project "${name}"'s path ${entry.path} is not an existing folder`);
+  if (!folder) throw refuse(`project "${name}"'s path ${entry.path} is not an existing folder`);
 
   let slug;
   if (startupOrigin) {
@@ -264,12 +264,13 @@ function assertCloneOrigin(entry, { projects, git, startupOrigin, refuse, enroll
         ownCheckout = false;
       }
       if (!ownCheckout) throw refuse('The listed folder is not its own Git checkout.');
-    }
-    try {
-      slug = deliveryOriginSlug(readGit(['-C', entry.path, 'config', '--get', 'remote.origin.url']).trim());
-    } catch (error) {
-      if (enrollment) throw refuse('The clone has no readable github.com origin.');
-      throw refuse(`project "${name}"'s clone has no github.com origin (${/** @type {Error} */ (error).message})`);
+      slug = deliveryOriginSlug(readOrigin({ git: (args) => readGit(['-C', entry.path, ...args]) }));
+    } else {
+      try {
+        slug = deliveryOriginSlug(readGit(['-C', entry.path, 'config', '--get', 'remote.origin.url']).trim());
+      } catch (error) {
+        throw refuse(`project "${name}"'s clone has no github.com origin (${/** @type {Error} */ (error).message})`);
+      }
     }
   }
   if (enrollment && !GITHUB_REPOSITORY.test(slug)) throw refuse('The clone origin does not name a valid github.com repository.');
@@ -292,10 +293,11 @@ function boardRepository(entry, refuse) {
 
 /** @param {HomeProjectEntry} entry @param {string} repository @param {(args: string[]) => string} gh
  * @param {(cause: string) => Error} refuse @returns {BoardIdentity} */
-function readBoardIdentity(entry, repository, gh, refuse) {
+function readBoardIdentity(entry, repository, gh, refuse, enrollment = false) {
   const answer = gh(['api', `users/${entry.board.owner}`, '--jq', '.type']).trim();
   const ownerType = OWNER_TYPES.get(answer);
   if (ownerType === undefined) {
+    if (enrollment) throw refuse(`GitHub did not confirm a User or Organization type for board owner ${entry.board.owner} (project ${entry.board.project}).`);
     throw refuse(`project "${entry.name}"'s board owner ${entry.board.owner} is a ${answer}, not a User or an Organization`);
   }
   return { owner: entry.board.owner, ownerType, project: entry.board.project, repository };
@@ -305,15 +307,17 @@ function readBoardIdentity(entry, repository, gh, refuse) {
 /** @param {{ home: string, name: string, git: (args: string[]) => string }} options */
 export function readEnrollmentProject({ home, name, git }) {
   const listPath = join(home, '.agents', 'home-projects.json');
-  const refuseList = () => new Error('Cannot read a valid .agents/home-projects.json with unique names and clone paths.');
+  const refuse = (cause) => new Error(cause);
   let projects;
   try {
-    projects = readList(home, listPath, refuseList, listedEntriesFromBytes);
-  } catch {
-    throw refuseList();
+    projects = readList(home, listPath, refuse, listedEntriesFromBytes);
+  } catch (error) {
+    const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+    if (code) throw refuse(`Cannot read ${listPath} (${code}).`);
+    throw error;
   }
   const entry = projects.find((candidate) => candidate.name === name);
-  if (!entry) throw new Error('No entry with that project name appears in .agents/home-projects.json.');
+  if (!entry) throw refuse(`No entry named "${name}" appears in .agents/home-projects.json.`);
   if ([...entry.repository.split('/'), entry.board.owner].some((part) => part === '.' || part === '..')) {
     throw new Error('The list entry does not name a valid GitHub repository and board owner.');
   }
@@ -322,13 +326,14 @@ export function readEnrollmentProject({ home, name, git }) {
     root: entry.path,
     repository: entry.repository,
     key,
+    board: entry.board,
     sharedKey: projects.some((other) => other !== entry && other.coordinated === true && projectKey(other.path) === key),
     checkClone() {
-      assertCloneOrigin(entry, { projects, git, refuse: (cause) => new Error(cause), enrollment: true });
+      assertCloneOrigin(entry, { projects, git, refuse, enrollment: true });
     },
     readBoard(gh) {
-      const repository = boardRepository(entry, () => new Error('The listed repository and board owners differ.'));
-      return readBoardIdentity(entry, repository, gh, () => new Error('The listed board owner is neither a GitHub User nor an Organization.'));
+      const repository = boardRepository(entry, refuse);
+      return readBoardIdentity(entry, repository, gh, refuse, true);
     },
   };
 }

@@ -484,35 +484,41 @@ function checkMainHerdrSetting(repository, gh) {
   if (!Object.hasOwn(settings, 'herdr')) throw new Error('The herdr setting is missing on GitHub main.');
   if (settings.herdr === false) throw new Error('The herdr setting is false on GitHub main.');
   if (settings.herdr !== true) throw new Error('The herdr setting on GitHub main is invalid. Expected a boolean.');
+  let runtimes;
   try {
-    readSettingsHeader(raw, '.agents/factory-settings.json');
+    ({ runtimes } = readSettingsHeader(raw, '.agents/factory-settings.json'));
   } catch {
     throw new Error('The settings file on GitHub main is invalid for this copy of the workflow.');
+  }
+  if (!runtimes.includes('claude')) {
+    throw new Error(`The runtimes setting on GitHub main lists ${runtimes.join(', ')}. Home requires Claude Code.`);
   }
 }
 
 function checkEnrollmentBoard(project, gh) {
+  const { owner, project: number } = project.board;
+  const listedBoard = `${owner} project ${number}`;
   const board = project.readBoard((args) => {
     try {
       return gh(args);
     } catch {
-      throw new Error('The GitHub board owner type is unavailable.');
+      throw new Error(`The GitHub board owner type is unavailable for ${listedBoard}.`);
     }
   });
+  const fieldsUnavailable = () => new Error(`The GitHub board fields are unavailable for ${listedBoard}.`);
   let reply;
   try {
     reply = JSON.parse(gh(['api', 'graphql', '--raw-field', `query=${boardFieldsQuery(board)}`]));
   } catch {
-    throw new Error('The GitHub board fields are unavailable.');
+    throw fieldsUnavailable();
   }
-  if (reply?.errors !== undefined) throw new Error('The GitHub board fields are unavailable.');
-  let fields;
+  if (reply?.errors !== undefined) throw fieldsUnavailable();
   try {
-    fields = assertProject(reply, board.owner, board.project, board.ownerType).project.fields;
-  } catch {
-    throw new Error('GitHub did not confirm the listed board is the requested open project.');
+    const { project: { fields } } = assertProject(reply, owner, number, board.ownerType);
+    assertFieldSchema(fields);
+  } catch (error) {
+    throw new Error(`${listedBoard}: ${reasonOf(error)}`);
   }
-  assertFieldSchema(fields);
 }
 
 /** @param {{ root: string, herdrApp: HerdrCommand, hc: HerdrCommand, print: (line: string) => void }} options */
