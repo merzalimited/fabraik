@@ -4653,9 +4653,16 @@ test('Floor stage chips count the displayed tiles and expose incomplete reads', 
     'the second project names its board read failure');
   assert.deepEqual(stageChips(unreadTree), [[], [], [], [], []], 'an unread project leaves all five stage totals unknown');
 
+  const malformed = await floorScene({ ...panelCache([]), boards: [...boards, null] });
+  const malformedTree = malformed.render();
+  assert.ok(strings(malformedTree).includes('Problem: board entry 3 is not one this view can read'),
+    'the unreadable entry is named');
+  assert.deepEqual(stageChips(malformedTree), [[], [], [], [], []], 'an unreadable entry leaves all five stage totals unknown');
+
   const stale = await floorScene(staleFloorCache());
   const staleTree = stale.render();
   assert.ok(floorGrid(staleTree)[0][5].includes('Not read today'), 'the merge cell names the stale read');
+  assert.deepEqual(stageChips(staleTree).slice(0, 4), [['0'], ['0'], ['0'], ['0']], 'the four known empty stages show zero');
   assert.deepEqual(stageChips(staleTree).at(-1), [], 'the Merged today heading omits the stale total');
 });
 
@@ -8744,7 +8751,7 @@ test('the shared sheet slides out inert and ignores stale motion callbacks', asy
 
 test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  const host = await floorScene(sheetCache(SHEET_CARDS));
+  const host = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
   /** @type {{ ms: number, release: () => void }[]} */
   const waits = [];
   host.cx.sleep = (ms) => new Promise((resolve) => waits.push({ ms, release: () => resolve(undefined) }));
@@ -8760,6 +8767,11 @@ test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
   const firstClose = host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
   const releaseFirst = takeWait(182);
   await host.click(cardTileOf(host.render(), 5));
+  const openSheet = nodeWithId(host.render(), SHEET_ID);
+  const draft = nodesOf(openSheet, 'input')[0];
+  host.type(draft, 'Not yet');
+  const openActions = [sendName(5), 'Put aside'].map((name) => named(nodeWithId(host.render(), SHEET_ID), name));
+  for (const action of openActions) assert.ok(action.click && !isDisabled(action), `${controlName(action)} is active while open`);
   const secondClose = host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
   const releaseSecond = takeWait(182);
   assert.deepEqual(waits, []);
@@ -8773,6 +8785,20 @@ test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
   assert.ok(lastCall(sheet, 'w') > 0 && lastCall(panel, 'left') >= lastCall(sheet, 'w'), 'the newer exit remains off-edge');
   assert.ok(hasShade(exiting), 'the shade remains during the newer exit');
   assert.ok(trackedFocused(cardTileOf(exiting, 5)), 'focus remains on the newer opener');
+  for (const name of [sendName(5), 'Put aside']) {
+    const action = named(sheet, name);
+    assert.equal(action.click, null, `${name} has no handler during exit`);
+    assert.equal(lastCall(action, 'tab_stop'), false, `${name} is no tab stop during exit`);
+  }
+  const exitingDraft = nodesOf(sheet, 'input')[0];
+  assert.ok(isDisabled(exitingDraft), 'the answer input is disabled during exit');
+  assert.equal(lastCall(exitingDraft, 'tab_stop'), false, 'the answer input is no tab stop during exit');
+  const callsBeforeStaleEvents = [...ran(host)];
+  await host.task((cx) => {
+    for (const action of openActions) action.click({}, cx);
+    host.emit(draft, 'submit');
+  });
+  assert.deepEqual(ran(host), callsBeforeStaleEvents, 'stale actions and draft submit run no queue command during exit');
 
   releaseSecond();
   await secondClose;
