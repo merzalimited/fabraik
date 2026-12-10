@@ -11329,16 +11329,16 @@ function enrolledBoardPage(nodes) {
   return { data: { user: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
 }
 
-/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean }} [overrides] */
+/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc' }} [overrides] */
 function enrollmentFixture(t, blocked = false, overrides = {}) {
-  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false } = overrides;
+  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false, unreadableInventory } = overrides;
   const folder = 'candidate.name';
   const repository = `${ENROLLED_OWNER}/${folder}`;
   const board = { tracker: 'github', owner: ENROLLED_OWNER, project: 8 };
   const otherFolder = 'CANDIDATE-NAME';
   const { root, calls, run, fake, git } = wireFixture(t, {
     projects: blocked ? [folder, otherFolder] : [folder], useRealGit: true, privateCommands: true,
-    listing: (_name, home) => ({ spaces: blocked ? [] : [withCoordinator(
+    listing: (_name, home) => ({ spaces: unreadableInventory === 'herdr-app' ? null : blocked ? [] : [withCoordinator(
       space('spcandidate', 'Candidate', [['tbjob5', 'job 5']], null, join(dirname(home), folder)), ['t10'])] }),
   });
   const clone = join(dirname(root), folder);
@@ -11404,6 +11404,7 @@ ${blocked ? "process.stderr.write('Claude version probe failed\\n'); process.exi
   });
   const terminals = [{ ...retained.entry, agent: 'codex', cwd: clone }];
   fake('hc', `
+if (${unreadableInventory === 'hc'} && args[0] === 'get') process.exit(1);
 if (args[0] === 'ls') process.stdout.write(args.includes('--all') ? ${JSON.stringify(JSON.stringify({
     ...JSON.parse(NO_TERMINALS), terminals: blocked ? [] : terminals,
   }))} : ${JSON.stringify(NO_TERMINALS)});
@@ -11466,6 +11467,15 @@ test('Home enrollment passes with both read-only Herdr warnings', { skip: NO_EXT
   assert.equal(warnings.length, 2, said);
   assert.ok(warnings.some((line) => /\bCoordinator\b/.test(line)), said);
   assert.ok(warnings.some((line) => /\bretained Codex job\b/i.test(line)), said);
+});
+
+// existing behaviour
+test('ANTI-REGRESSION: Home enrollment discloses unreadable Herdr inventory without failing', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  for (const unreadableInventory of /** @type {const} */ (['herdr-app', 'hc'])) {
+    const said = enrollmentFixture(t, false, { unreadableInventory })(0);
+    assert.match(said, /^WARN Herdr warnings unavailable\b/m);
+    assert.doesNotMatch(said, /^WARN\b.*\b(?:Coordinator|retained Codex job)\b/im);
+  }
 });
 
 // new behaviour
