@@ -13,9 +13,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import {
   antigravityArgs, buildAntigravityPrompt, buildPrompt, buildReviewDispatch, claudeArgs,
-  launcherSettings, launchArgs, parseReviewVerdict, seatSettings, validateAntigravityResult, validateClaudeResult, validateRelay,
+  launcherSettings, launchArgs, seatSettings,
 } from './review-pair.mjs';
 import * as nativeReview from './review-pair-native.mjs';
+import { parseReviewVerdict, validateAntigravityResult, validateClaudeResult, validateRelay } from './review-result.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { longRealpath } from './factory-sync.mjs';
 

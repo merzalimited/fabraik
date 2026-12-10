@@ -6,11 +6,10 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { longRealpath } from './factory-sync.mjs';
+import { isNativeThreadId, NATIVE_THREAD_ID_PATTERN } from './review-result.mjs';
 
-const UUID = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
-const THREAD_ID = new RegExp(`^${UUID}$`);
 const ROLLOUT = new RegExp(
-  `^rollout-(\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))T(?:[01]\\d|2[0-3])-[0-5]\\d-[0-5]\\d-(${UUID})\\.jsonl$`,
+  `^rollout-(\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))T(?:[01]\\d|2[0-3])-[0-5]\\d-[0-5]\\d-(${NATIVE_THREAD_ID_PATTERN})\\.jsonl$`,
 );
 // The same encrypted-token form as its twin in .codex/hooks/record-factory-dispatch.mjs.
 const ENCRYPTED = /^gAAAAA[A-Za-z0-9_-]{92,}={0,2}$/u;
@@ -508,10 +507,6 @@ function nativeFailure(error) {
 }
 
 const childSource = (row) => row?.payload?.source?.subagent?.thread_spawn;
-
-export function isNativeThreadId(value) {
-  return typeof value === 'string' && THREAD_ID.test(value);
-}
 
 export function isNativeAgentPath(value) {
   return typeof value === 'string' && /^\/root\/[\w-]+$/.test(value);

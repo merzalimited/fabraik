@@ -1433,11 +1433,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "4e669c9cfc3145b61fc9f91fbb857ae59e0eece3287b58f002be8a1354e8e4a9"
+      "sha256": "d1c447e3d25e60f8a373b15138c2e216d133c1b02a30753294f0df2b0734ecaf"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "3837f2f980d5c7895e3978678773599937f6c1d0635830f26cbce84e709b091b"
+      "sha256": "6418668995cc18e8561b39eb6cf92168b7b11505e9bd8af2e67da59356ff4a49"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1817,11 +1817,15 @@
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
-      "sha256": "f9e7d4e84b02ec9ec6f25d8afbcc499156e24b55f6d27db2694277f30bf0bc08"
+      "sha256": "74ec970db564c8ccd0956c2360b014618b2a0b25fc3da6b0efc99736d5fa7887"
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "e0084664648d1d18ad48cffb7b805a785a86128c6561261062d757ee0a83db4a"
+      "sha256": "3fd589c13c3c783a26080284eaa9837c8a68c2c503bf410b61250e325457967f"
+    },
+    {
+      "path": "scripts/lib/review-result.mjs",
+      "sha256": "b1abda029f276560199191ddc8869261e342a59124460d4abf1961e8e2083bf2"
     },
     {
       "path": "scripts/lib/run-folder.mjs",
