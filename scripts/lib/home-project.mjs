@@ -1,16 +1,15 @@
 // home-project.mjs — one listed project of a home, resolved from the home's own project list.
 //
-// The board tools reach a project through its unique entry in `.agents/home-projects.json`, whose clone's origin
-// is that entry's repository; the coordinator also needs the entry marked `"coordinated": true`. Every refusal
-// throws naming the list and its cause, before any board read, move or start acts on a project the home cannot
-// vouch for; registeredWorktree likewise refuses a job worktree git does not register for the entry's clone.
+// Board reads, board moves and coordinator actions resolve a project's unique entry in `.agents/home-projects.json`
+// and verify its clone's origin. Coordinator actions also require `"coordinated": true`. The enrollment report
+// checks those prerequisites independently. registeredWorktree refuses a job checkout Git does not register for the clone.
 
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
-import { githubRepositoryOf } from './factory-sync.mjs';
+import { githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
-import { parseWorktreeList } from './job-cards.mjs';
-import { defaultRunner } from './merge-evidence.mjs';
+import { parseWorktreeList, sameFolder } from './job-cards.mjs';
+import { defaultRunner, readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 
 /** @typedef {import('./board.mjs').BoardIdentity} BoardIdentity */
@@ -44,7 +43,7 @@ function realPath(path) {
 }
 
 // The list as the verify-green hook recognises a home: a regular file under a real `.agents` folder.
-function readList(home, listPath, refuse) {
+function readList(home, listPath, refuse, parse = projectsFromListBytes) {
   const agents = join(home, '.agents');
   for (const [path, regular] of [[agents, 'isDirectory'], [listPath, 'isFile']]) {
     let stat;
@@ -56,8 +55,10 @@ function readList(home, listPath, refuse) {
     if (stat.isSymbolicLink()) throw refuse(`${path} is a symbolic link, so ${home} is not a home`);
     if (!stat[regular]()) throw refuse(`${home} is not a home: ${path} is not a ${regular === 'isFile' ? 'file' : 'folder'}`);
   }
-  return projectsFromListBytes(readFileSync(listPath, 'utf8'), refuse);
+  return parse(readFileSync(listPath, 'utf8'), refuse);
 }
+
+/** @typedef {{ name: string, path: string, repository: string, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
 
 /**
  * The projects of a home list whose UTF-8 text is `bytes`, read from the file or from a commit. It must be an object whose
@@ -65,9 +66,26 @@ function readList(home, listPath, refuse) {
  * no two coordinated clones one project key; otherwise this throws `refuse(cause)`.
  * @param {string} bytes
  * @param {(cause: string) => Error} refuse
- * @returns {{ name: string, path: string, repository: string, board: { owner: string, project: number }, coordinated?: boolean }[]}
+ * @returns {HomeProjectEntry[]}
  */
 export function projectsFromListBytes(bytes, refuse) {
+  const projects = listedEntriesFromBytes(bytes, refuse);
+  // Job names and their wait timers share a project key, so no two coordinated clones may.
+  const keys = new Map();
+  for (const entry of projects.filter((candidate) => candidate.coordinated === true)) {
+    const key = projectKey(entry.path);
+    keys.set(key, [...(keys.get(key) ?? []), entry]);
+  }
+  const sharing = [...keys].find(([, entries]) => entries.length > 1);
+  if (sharing) {
+    const [key, entries] = sharing;
+    throw refuse(`coordinated projects ${entries.map((other) => `"${other.name}"`).join(' and ')} share the key "${key}"; rename a clone's folder`);
+  }
+  return projects;
+}
+
+/** @type {typeof projectsFromListBytes} */
+function listedEntriesFromBytes(bytes, refuse) {
   let list;
   try {
     list = JSON.parse(bytes);
@@ -80,17 +98,6 @@ export function projectsFromListBytes(bytes, refuse) {
   const { projects } = list;
   projects.forEach((entry, index) => checkEntry(entry, index, refuse));
   checkUnique(projects, refuse);
-  // Job names and their wait timers share a project key, so no two coordinated clones may.
-  const keys = new Map();
-  for (const entry of projects.filter((candidate) => candidate.coordinated === true)) {
-    const key = projectKey(entry.path);
-    keys.set(key, [...(keys.get(key) ?? []), entry]);
-  }
-  const sharing = [...keys].find(([, entries]) => entries.length > 1);
-  if (sharing) {
-    const [key, entries] = sharing;
-    throw refuse(`coordinated projects ${entries.map((other) => `"${other.name}"`).join(' and ')} share the key "${key}"; rename a clone's folder`);
-  }
   return projects;
 }
 
@@ -218,6 +225,21 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
   const entry = projects.find((candidate) => candidate.name === name);
   if (entry === undefined) throw refuse(`no project is named "${name}"`);
   if (enrolledOnly && entry.coordinated !== true) throw refuse(`project "${name}" is not marked "coordinated": true`);
+  assertCloneOrigin(entry, { projects, git, startupOrigin, refuse });
+  const repositoryName = boardRepository(entry, refuse);
+  return {
+    root: entry.path,
+    repository: entry.repository,
+    key: projectKey(entry.path),
+    readBoard: (gh) => readBoardIdentity(entry, repositoryName, gh, refuse),
+  };
+}
+
+/** @param {HomeProjectEntry} entry
+ * @param {{ projects: HomeProjectEntry[], git?: (args: string[]) => string, startupOrigin?: (folder: string, cloneRoots: string[]) => string,
+ *   refuse: (cause: string) => Error, enrollment?: boolean }} options */
+function assertCloneOrigin(entry, { projects, git, startupOrigin, refuse, enrollment = false }) {
+  const { name } = entry;
   let folder;
   try {
     folder = statSync(entry.path).isDirectory();
@@ -225,7 +247,6 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
     folder = false;
   }
   if (!folder) throw refuse(`project "${name}"'s path ${entry.path} is not an existing folder`);
-  const key = projectKey(entry.path);
 
   let slug;
   if (startupOrigin) {
@@ -234,33 +255,85 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
     if (!slug || !GITHUB_REPOSITORY.test(slug)) throw refuse(`project "${name}"'s clone has no GitHub HTTPS or SSH fetch origin`);
   } else {
     const readGit = git ?? defaultRunner(gitExecutable(), 'git.exe', {});
-    try {
-      slug = deliveryOriginSlug(readGit(['-C', entry.path, 'config', '--get', 'remote.origin.url']).trim());
-    } catch (error) {
-      throw refuse(`project "${name}"'s clone has no github.com origin (${/** @type {Error} */ (error).message})`);
+    if (enrollment) {
+      let ownCheckout;
+      try {
+        const top = readGit(['-C', entry.path, 'rev-parse', '--show-toplevel']).replace(/\r?\n$/, '');
+        ownCheckout = isAbsolute(top) && sameFolder(longRealpath(top), longRealpath(entry.path), process.platform);
+      } catch {
+        ownCheckout = false;
+      }
+      if (!ownCheckout) throw refuse('The listed folder is not its own Git checkout.');
+      slug = deliveryOriginSlug(readOrigin({ git: (args) => readGit(['-C', entry.path, ...args]) }));
+    } else {
+      try {
+        slug = deliveryOriginSlug(readGit(['-C', entry.path, 'config', '--get', 'remote.origin.url']).trim());
+      } catch (error) {
+        throw refuse(`project "${name}"'s clone has no github.com origin (${/** @type {Error} */ (error).message})`);
+      }
     }
   }
+  if (enrollment && !GITHUB_REPOSITORY.test(slug)) throw refuse('The clone origin does not name a valid github.com repository.');
   if (slug.toLowerCase() !== entry.repository.toLowerCase()) {
     if (startupOrigin) throw refuse(`project "${name}"'s clone fetch origin does not name ${entry.repository}`);
+    if (enrollment) throw refuse(`The clone origin is ${slug}. Expected ${entry.repository}.`);
     throw refuse(`project "${name}"'s clone origin is ${slug}, not ${entry.repository}`);
   }
+}
+
+/** @param {HomeProjectEntry} entry @param {(cause: string) => Error} refuse */
+function boardRepository(entry, refuse) {
   // The board tools read a listed board's cards in its owner's repository, so the two owners must agree.
   const [repositoryOwner, repositoryName] = entry.repository.split('/');
   if (repositoryOwner.toLowerCase() !== entry.board.owner.toLowerCase()) {
-    throw refuse(`project "${name}"'s repository owner ${repositoryOwner} is not its board owner ${entry.board.owner}`);
+    throw refuse(`project "${entry.name}"'s repository owner ${repositoryOwner} is not its board owner ${entry.board.owner}`);
   }
+  return repositoryName;
+}
 
+/** @param {HomeProjectEntry} entry @param {string} repository @param {(args: string[]) => string} gh
+ * @param {(cause: string) => Error} refuse @returns {BoardIdentity} */
+function readBoardIdentity(entry, repository, gh, refuse, enrollment = false) {
+  const answer = gh(['api', `users/${entry.board.owner}`, '--jq', '.type']).trim();
+  const ownerType = OWNER_TYPES.get(answer);
+  if (ownerType === undefined) {
+    if (enrollment) throw refuse(`GitHub did not confirm a User or Organization type for board owner ${entry.board.owner} (project ${entry.board.project}).`);
+    throw refuse(`project "${entry.name}"'s board owner ${entry.board.owner} is a ${answer}, not a User or an Organization`);
+  }
+  return { owner: entry.board.owner, ownerType, project: entry.board.project, repository };
+}
+
+// Read one candidate even before it is coordinated. Compare the key separately so a collision leaves the other checks usable.
+/** @param {{ home: string, name: string, git: (args: string[]) => string }} options */
+export function readEnrollmentProject({ home, name, git }) {
+  const listPath = join(home, '.agents', 'home-projects.json');
+  const refuse = (cause) => new Error(cause);
+  let projects;
+  try {
+    projects = readList(home, listPath, refuse, listedEntriesFromBytes);
+  } catch (error) {
+    const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+    if (code) throw refuse(`Cannot read ${listPath} (${code}).`);
+    throw error;
+  }
+  const entry = projects.find((candidate) => candidate.name === name);
+  if (!entry) throw refuse(`No entry named "${name}" appears in .agents/home-projects.json.`);
+  if ([...entry.repository.split('/'), entry.board.owner].some((part) => part === '.' || part === '..')) {
+    throw new Error('The list entry does not name a valid GitHub repository and board owner.');
+  }
+  const key = projectKey(entry.path);
   return {
     root: entry.path,
     repository: entry.repository,
     key,
+    board: entry.board,
+    sharedKey: projects.some((other) => other !== entry && other.coordinated === true && projectKey(other.path) === key),
+    checkClone() {
+      assertCloneOrigin(entry, { projects, git, refuse, enrollment: true });
+    },
     readBoard(gh) {
-      const answer = gh(['api', `users/${entry.board.owner}`, '--jq', '.type']).trim();
-      const ownerType = OWNER_TYPES.get(answer);
-      if (ownerType === undefined) {
-        throw refuse(`project "${name}"'s board owner ${entry.board.owner} is a ${answer}, not a User or an Organization`);
-      }
-      return { owner: entry.board.owner, ownerType, project: entry.board.project, repository: repositoryName };
+      const repository = boardRepository(entry, refuse);
+      return readBoardIdentity(entry, repository, gh, refuse, true);
     },
   };
 }

@@ -200,6 +200,13 @@ const STATUS_FIELD = 'Status';
 // repository's requests are the same bytes as before.
 export const BOARD_CARD_FIELDS = `content { __typename ... on Issue { number title state repository { nameWithOwner } subIssuesSummary { total completed } ${KIND_TYPES ? 'issueType { name } ' : ''}labels(first:20) { totalCount nodes { name } } assignees(first:20) { totalCount nodes { login } } blockedBy(first:20) { totalCount nodes { number state stateReason repository { nameWithOwner } } } closedByPullRequestsReferences(first:20) { totalCount nodes { number } } } } fieldValues(first:20) { totalCount nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } } ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } } }`;
 
+const PROJECT_FIELDS = 'id number closed fields(first:50) { totalCount nodes { ... on ProjectV2FieldCommon { name dataType } ... on ProjectV2SingleSelectField { options { name } } } }';
+
+/** @param {BoardIdentity} board */
+export function boardFieldsQuery(board) {
+  return `query { ${board.ownerType}(login:"${board.owner}") { login projectV2(number:${board.project}) { ${PROJECT_FIELDS} } } }`;
+}
+
 // The one fused board query: the project's identity and field schema, then its items
 // 100 per page, each carrying every fact the board rules judge a card on — Status and
 // the routing field off fieldValues, and state, labels, the issue type where chosen, assignees,
@@ -223,7 +230,7 @@ export const BOARD_CARD_FIELDS = `content { __typename ... on Issue { number tit
 // resolve on this read. Without it both arrive as `number: null` and a just-added card
 // reads as never added (#572).
 export function boardQuery(board = CONFIGURED_BOARD) {
-  return `query($endCursor: String) { ${board.ownerType}(login:"${board.owner}") { login projectV2(number:${board.project}) { id number closed fields(first:50) { totalCount nodes { ... on ProjectV2FieldCommon { name dataType } ... on ProjectV2SingleSelectField { options { name } } } } items(first:100, after:$endCursor, orderBy:{field:POSITION, direction:ASC}) { totalCount pageInfo { hasNextPage endCursor } nodes { id ${BOARD_CARD_FIELDS} } } } } }`;
+  return `query($endCursor: String) { ${board.ownerType}(login:"${board.owner}") { login projectV2(number:${board.project}) { ${PROJECT_FIELDS} items(first:100, after:$endCursor, orderBy:{field:POSITION, direction:ASC}) { totalCount pageInfo { hasNextPage endCursor } nodes { id ${BOARD_CARD_FIELDS} } } } } }`;
 }
 
 const RERUN = 'rerun the board read, and if it repeats inspect the GitHub Projects API response';

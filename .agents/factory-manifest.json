@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "7c345cb7c0d3721577b4786f4e916293955a6ca2483a15624e1c47dee7df48ad"
+      "sha256": "931cb3c53ed4a5e5da06a0a9927ad2c26d6fbd0101e7b45056d948401846db14"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "7c345cb7c0d3721577b4786f4e916293955a6ca2483a15624e1c47dee7df48ad"
+      "sha256": "931cb3c53ed4a5e5da06a0a9927ad2c26d6fbd0101e7b45056d948401846db14"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1412,7 +1412,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "6cba2c10d2a0409d9c7fcd74941caadf0348a0763329a7a025bc3faf965c6435",
+      "sha256": "3c9ef528d1df7f79abd38f2dd070773ece79c8869187f5234a9055d829c73a9c",
       "executable": true
     },
     {
@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "a0720b43fcb6f17417da2ed99833e4c62bd34217615b7c1f9452afe11fb6ce63"
+      "sha256": "50aa55cbf721b335cd21d758d2ac92200a72d7346e4b95398440a9cf0b73f145"
     },
     {
       "path": "scripts/lib/board.test.mjs",
@@ -1621,11 +1621,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "f03f230b45116ff9785cc9d7496667db55b2a4cce2bc3b8a0db4004fa274e5bd"
+      "sha256": "74ec8154542531dee8c74939c00df6e4205359c33df21df5a35c4486dd49a521"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "6321b6fea3b98241689ea0e4f122a9512170639b7337e2ce68d3e2430e6f1e21"
+      "sha256": "08701ecfba83840b730fed8af21297abd06ef95e8174fea6e9f465e198fea689"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "f25f219ee7f326b28db6f87a97a7edb2d13a8e7bb001c5edbdf2d594774853c0"
+      "sha256": "16c3e325692c83ad344362e22f53db68282344cfca8553597084e93286f8d667"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
