@@ -31,9 +31,9 @@ claim sends the slice to a builder seat through the usual handoff. Residual judg
 unreliable is resolved in the plan or the slice is split smaller. The session sends its own discovery wider than a
 couple of files to `explorer`. On both runtimes, `architect`, `oracle`, `security-reviewer`, `reviewer` and
 `reviewer-supplemental` send their own bounded discovery only to `explorer`, await its completed findings privately and
-exercise their own judgment. By default only `oracle` reaches the costliest Claude model, Fable, and only `architect`,
-`oracle` and `security-reviewer` the costliest Codex model, Astra, with the session and builders below them; the owner's
-instruction or settings file overrides it. `shared-files` owns that and any opinion the owner asks for. Every subagent
+exercise their own judgment. By default only `oracle` reaches the costliest Claude model, Fable. On Codex, only `oracle` defaults to Astra.
+`architect` and `security-reviewer` default to Sol. Configured seats and owner overrides govern the
+selection. `shared-files` owns that and any opinion the owner asks for. Every subagent
 is a named seat above, dispatched by its seat name, never a generic, default or unnamed role.
 
 ## Codex model routing

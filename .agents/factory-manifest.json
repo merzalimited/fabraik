@@ -663,7 +663,7 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "903500c1f6a549781cd95ba4b84353384182abecf16ee31cb2545aa975492134"
+      "sha256": "5daad679e93469bc1c23e325a068b267246779cfe28cc65273ef4fea3298d7a7"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
@@ -1155,7 +1155,7 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "ab36917f62ff44a561807222c7ce020b7dd39b18b6b053c302c21f3d7f0cd38b"
+      "sha256": "0d86df764083415a0e32cb913dd9420b981a86b0c694bfb9263497ffb590025e"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
@@ -1243,7 +1243,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "3d4cb7c83dd72a44012fccb627f4053b20fef47a45ea7aec4965d5e39c217d8a"
+      "sha256": "260ca75f85fb060b6fe069b79a2fafafb4a9428a596ac467633477cd7f92b263"
     },
     {
       "path": "CLAUDE.md",
