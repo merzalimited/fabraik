@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import * as boardConfig from './board-config.mjs';
 import { runCommand } from './closeout-cleanup.mjs';
+import { dockerSnapshot } from './closeout-docker.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
@@ -4073,6 +4074,76 @@ test('Docker cleanup pins its endpoint after selection', async (t) => {
     assert.equal(env.PATH, capturedPath);
   }
   assert.deepEqual(s.unexpected, []);
+});
+
+test('Docker adapter decodes inventory and action replies', (t) => { // existing behaviour
+  withoutDockerSelection(() => {
+    const absent = scenario(t);
+    absent.state.docker = null;
+    const missing = dockerSnapshot({ run: absent.run, platform: 'linux', home: absent.root });
+    assert.equal(missing.absent, true);
+    assert.equal(missing.verify(), null);
+
+    const s = scenario(t);
+    const docker = present(s.state.docker);
+    docker.ls = reply(1, '', 'daemon unavailable\n');
+    assert.deepEqual(dockerSnapshot({ run: s.run, platform: 'linux', home: s.root }), { failure: 'daemon unavailable' });
+    delete docker.ls;
+    const record = containerRecord(ID_A, { running: true, mounts: [bindMount(s.worktree)] });
+    docker.containers = [record];
+    docker.vanished = [ID_B];
+    const snapshot = dockerSnapshot({ run: s.run, platform: 'linux', home: s.root });
+    assert.deepEqual(snapshot.records, [record]);
+    docker.inspect = reply(0, 'not JSON\n');
+    assert.deepEqual(dockerSnapshot({ run: s.run, platform: 'linux', home: s.root }), {
+      failure: 'docker inspect printed a line that is not JSON',
+    });
+    delete docker.inspect;
+
+    const desktop = desktopScenario(t);
+    const device = '/host_mnt/fixture/site';
+    mountVolumes(desktop, { v: volumeInspect('v', bindOptions(device)) });
+    const translated = dockerSnapshot({ run: desktop.run, platform: 'darwin', home: desktop.root });
+    assert.deepEqual(translated.sources(translated.records[0]), [{ hostPath: '/fixture/site' }]);
+    assert.deepEqual(translated.volumeDevices(translated.records[0]), [device]);
+
+    assert.deepEqual(snapshot.containerStep('stop', ID_A), { outcome: 'done' });
+    assert.equal(snapshot.reinspectStopped([ID_A]), null);
+    record.State.Status = 'running';
+    assert.deepEqual(snapshot.reinspectStopped([ID_A]), { id: ID_A, liveness: 'live' });
+    record.State.Status = 'exited';
+    docker.refuse = { stop: 'permission denied\n' };
+    assert.deepEqual(snapshot.containerStep('stop', ID_A), { outcome: 'failed', description: 'permission denied' });
+    const override = (command, args, options) => {
+      if (command === 'docker' && args.includes('{{json .State}}')) return reply(0, 'not JSON\n');
+      if (command === 'docker' && args[2] === 'stop') return reply(1, '', `Error response from daemon: No such container: ${ID_A}\n`);
+      return s.run(command, args, options);
+    };
+    const overridden = dockerSnapshot({ run: override, platform: 'linux', home: s.root });
+    assert.deepEqual(overridden.containerStep('stop', ID_A), { outcome: 'vanished' });
+    assert.deepEqual(overridden.reinspectStopped([ID_A]), { unverifiable: 'docker printed a state that is not JSON' });
+    assert.deepEqual(s.unexpected, []);
+    assert.deepEqual(desktop.unexpected, []);
+  });
+});
+
+test('Docker adapter latches a changed filesystem identity', (t) => { // existing behaviour
+  const s = scenario(t);
+  withoutDockerSelection(() => {
+    const snapshot = dockerSnapshot({ run: s.run, platform: 'linux', home: s.root });
+    assert.deepEqual(snapshot.records, []);
+    assert.equal(snapshot.verify(), null);
+    s.state.native.ss = reply(0, PROOF_SS.replace('700 *', '701 *'));
+    s.state.native.stat = reply(0, PROOF_STAT.replace('10:700:', '10:701:'));
+    const reason = 'Docker filesystem relationship is unverifiable: native identity changed since initial observation';
+    assert.equal(snapshot.verify(), reason);
+    s.state.native.ss = PROOF_REPLIES.ss;
+    s.state.native.stat = PROOF_REPLIES.stat;
+    const observations = s.calls.filter(([name]) => name === 'ss' || name === 'stat').length;
+    assert.equal(snapshot.verify(), reason);
+    assert.equal(s.calls.filter(([name]) => name === 'ss' || name === 'stat').length, observations);
+    assert.deepEqual(s.unexpected, []);
+  });
 });
 
 test('Docker cleanup retains remaining targets when filesystem proof changes', async (t) => {

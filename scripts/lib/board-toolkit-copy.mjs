@@ -72,6 +72,7 @@ export const TOOLKIT_LIB = [
   'process-inspection.mjs',
   'closeout-target-use.mjs',
   'closeout-cleanup.mjs',
+  'closeout-docker.mjs',
   'job-cards.mjs',
   // The claim's history record, and the checkout reads it makes.
   'job-history.mjs',

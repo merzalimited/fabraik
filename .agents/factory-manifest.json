@@ -63,7 +63,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/docker.md",
-      "sha256": "556a397033db802ad24a19dc9e42160dde6c6cd16dc7d9d2b08f277b6e7d6392"
+      "sha256": "eec2642ed93c7ada815500d84361bc0c8563d07ec4044057dabe999ebbd6ce0e"
     },
     {
       "path": ".agents/skills/closeout/references/leftover-rule.md",
@@ -727,7 +727,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/docker.md",
-      "sha256": "556a397033db802ad24a19dc9e42160dde6c6cd16dc7d9d2b08f277b6e7d6392"
+      "sha256": "eec2642ed93c7ada815500d84361bc0c8563d07ec4044057dabe999ebbd6ce0e"
     },
     {
       "path": ".claude/skills/closeout/references/leftover-rule.md",
@@ -1549,7 +1549,7 @@
     },
     {
       "path": "scripts/lib/board-toolkit-copy.mjs",
-      "sha256": "106c021b0280158eddebcf6f8704bfcadea97dcf6f9be95114ce4cff049278ff"
+      "sha256": "b7c3a1275f4b78996191ae50cbb6a22bb6ecd219e9dfb3ef5c61cb4a2ef109d2"
     },
     {
       "path": "scripts/lib/board.mjs",
@@ -1585,11 +1585,15 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "4d752dda74bf4c6ce31640c8f4012bd78d0ca0f5abe329b7a4c065bbe6517c5d"
+      "sha256": "581e85752e680ea81fb902a8b74b79fcd85826a6c161ddc73817780637e92b35"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "d5a153c5a11e0026828d0f71f20f4a4c2602d7ba3af1da4320ee4302d3915351"
+      "sha256": "b9f97c7f3b75854c30b31ba6c2c699ab87bbc25363ec8d67895e5b178dd29a29"
+    },
+    {
+      "path": "scripts/lib/closeout-docker.mjs",
+      "sha256": "1525d49a828247ce971adea8c49556d65b3198bf3e262bf6b0f264f48eaa51c0"
     },
     {
       "path": "scripts/lib/closeout-target-use.mjs",

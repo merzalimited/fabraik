@@ -49,7 +49,7 @@ When the command's own process carries the Linux `no_new_privs` flag, which stop
 starts each of those two sudo commands, and nothing else, through the calling user's service manager with
 `/usr/bin/systemd-run --user`, whose units do not inherit the flag. A retention reason naming `no_new_privs`
 means the observation needed that route and the route did not complete it.
-[The installed proof implementation](../../../../scripts/lib/closeout-cleanup.mjs) owns the exact argument
+[The installed proof implementation](../../../../scripts/lib/closeout-docker.mjs) owns the exact argument
 construction. Caller observations stay unprivileged. The command neither prompts nor installs tools or
 privilege; unavailable passwordless observation retains the targets.
 Rechecks keep the initial successful observation mode, and a failed or changed proof retains all remaining
