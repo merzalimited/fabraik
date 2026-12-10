@@ -4521,6 +4521,7 @@ async function floorScene(cache, /** @type {Exec} */ execResult = OK) {
 }
 
 const inColumnOrder = (parts) => parts.sort((first, second) => first.index - second.index);
+const floorHeads = (tree) => inColumnOrder(nodesOf(tree, 'table-header').flatMap((header) => nodesOf(header, 'table-head')));
 // Each body row of the grid as its cells in column order, and as those cells' strings.
 const floorRows = (tree) => nodesOf(tree, 'table-body').flatMap((body) => nodesOf(body, 'table-row'))
   .map((row) => inColumnOrder(nodesOf(row, 'table-cell')));
@@ -4549,9 +4550,8 @@ function pathTo(node, text) {
 const colourOf = (node, text) => pathTo(node, text).flatMap((found) => called(found, 'text_color')).at(-1)?.[0];
 const sizeOf = (node, text) => pathTo(node, text).flatMap((found) => called(found, 'text_size')).at(-1)?.[0];
 
-test('the Floor places every card of every project in the cell of its stage', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  const boards = [
+function floorStageBoards() {
+  return [
     floorBoard('a', {
       cards: [
         floorCard(1, 'Proposed: Add a thing', 'Backlog', { waitsOn: 'suggested' }),
@@ -4571,7 +4571,17 @@ test('the Floor places every card of every project in the cell of its stage', as
     }),
     floorBoard('b', { cards: [floorCard('ENG-4', 'Keyed', 'Ready', { blockers: ['ENG-2'] })] }),
   ];
-  const host = await floorScene({ ...panelCache([]), boards });
+}
+
+const staleFloorCache = () => ({
+  ...panelCache([]),
+  refreshedAt: localTime(11, 12),
+  boards: [floorBoard('k', { merged: [{ sha: 'k1', at: localTime(11, 8), subject: 'Merged yesterday (#3)' }] })],
+});
+
+test('the Floor places every card of every project in the cell of its stage', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene({ ...panelCache([]), boards: floorStageBoards() });
   const tree = host.render();
   assert.deepEqual(floorGrid(tree), [
     [
@@ -4609,7 +4619,7 @@ test('the Floor places every card of every project in the cell of its stage', as
   const tables = nodesOf(tree, 'table');
   assert.equal(tables.length, 1, 'the Floor is one table');
   assert.equal(labelOf(tables[0]), 'Floor', 'the table root is named Floor');
-  const heads = inColumnOrder(nodesOf(tree, 'table-header').flatMap((header) => nodesOf(header, 'table-head')));
+  const heads = floorHeads(tree);
   assert.deepEqual(heads.map((head) => head.index), [1, 2, 3, 4, 5, 6], 'six header columns');
   assert.equal(labelOf(heads[0]), 'Project', 'column 1 is labelled Project');
   assert.deepEqual(heads.slice(1).map(strings), STAGE_NAMES.map((name) => [name]), 'columns 2 to 6 hold the five stage names');
@@ -4621,6 +4631,30 @@ test('the Floor places every card of every project in the cell of its stage', as
   assert.deepEqual([...walk(tree)].filter(([node]) => node.keyDown).map(([node]) => node), [tree], "the Floor's one key handler is its root's");
   assert.deepEqual(host.runs, [], 'the Floor runs no Herdr command');
   assert.deepEqual(host.calls, [], 'the Floor runs no queue command');
+});
+
+test('Floor stage chips count the displayed tiles and expose incomplete reads', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const boards = floorStageBoards();
+  const stageChips = (tree) => floorHeads(tree).slice(1).map((head) => strings(head).slice(1));
+
+  const complete = await floorScene({ ...panelCache([]), boards });
+  assert.deepEqual(stageChips(complete.render()), [1, 3, 3, 1, 1].map((count) => [String(count)]),
+    'the five stage headings show the hand-counted totals from both projects');
+
+  const unread = await floorScene({
+    ...panelCache([]),
+    boards: [boards[0], { repository: '/repos/b', folder: '/repos/b', unreadable: 'the board read failed' }],
+  });
+  const unreadTree = unread.render();
+  assert.ok(floorGrid(unreadTree)[1].flat().includes('Board unreadable: the board read failed'),
+    'the second project names its board read failure');
+  assert.deepEqual(stageChips(unreadTree), [[], [], [], [], []], 'an unread project leaves all five stage totals unknown');
+
+  const stale = await floorScene(staleFloorCache());
+  const staleTree = stale.render();
+  assert.ok(floorGrid(staleTree)[0][5].includes('Not read today'), 'the merge cell names the stale read');
+  assert.deepEqual(stageChips(staleTree).at(-1), [], 'the Merged today heading omits the stale total');
 });
 
 // The sheet tests' expectations are written by hand from the plan's S4 section and card #668's AC 2: a card tile opens
@@ -5273,11 +5307,7 @@ test('the Floor draws an unreadable project as its own row with its cause, never
   assert.ok(strings(tree).includes(entryProblem), `an entry with no project is a problem line: ${strings(tree).join(' | ')}`);
   assert.ok(!nodesOf(tree, 'table').some((table) => strings(table).includes(entryProblem)), 'the problem line is above the grid, not in it');
 
-  const stale = await floorScene({
-    ...panelCache([]),
-    refreshedAt: localTime(11, 12),
-    boards: [floorBoard('k', { merged: [{ sha: 'k1', at: localTime(11, 8), subject: 'Merged yesterday (#3)' }] })],
-  });
+  const stale = await floorScene(staleFloorCache());
   assert.deepEqual(floorGrid(stale.render()), [[['k', 'Nothing for you', 'Open board'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
   const none = await floorScene({ ...panelCache([]), boards: [] });
   assert.ok(strings(none.render()).includes('No projects in this read'), 'a read with no projects says so');
