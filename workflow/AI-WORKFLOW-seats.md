@@ -92,9 +92,9 @@ evidence, the observer, the independent oracle, the focused verification command
 dispatch to the architect is a filled copy of [the planner template](../.agents/templates/planner-handoff.md). It
 carries the decision, the scope, the discovery, the judgment asked for, the deliverable and the stop condition.
 
-On both runtimes the handoff hook checks that a builder handoff has a valid working directory, focused verification
-command and construction mode. It does not check architect prompt shape or whether the plan is sound or followed. A
-builder checks every labelled line itself before it edits, and stops on a decision the plan left open.
+On both runtimes the handoff hook requires one non-empty line each for the working directory, focused verification
+command and construction mode. It rejects recognised command placeholders and unknown construction modes. A builder
+checks every labelled line before editing and stops on a decision the plan left open.
 
 A builder proves only its own slice. The full suite, every commit and the convergence evidence stay with the
 coordinating session, as [the `resume` skill](../.agents/skills/resume/SKILL.md#5-build) says under "5. Build".
