@@ -141,7 +141,11 @@ Steps, each capture through `node scripts/run-log.mjs`:
 
 1. In each theme, capture the scene, then:
    - Floor: the header, the 901 tile lit green, the 902 tile purple and the merged tiles' green rule.
-   - Press a strip pill: B's sheet opens, its body on `canvas` and its footer on `popover`. Esc returns focus to the pill.
+   - Press a strip pill, a Board card title and a merged entry in turn. Each opens its corresponding
+     [shared sheet](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet) with real facts and evidence. Scroll each
+     sheet with actions and check that its footer stays visible. Dismiss each and check that focus returns to its opener.
+     Exercise Escape, Close and a press outside across the openings; dismissal slides out with inert controls. Reopen
+     during exit and check the transition reverses without losing the new content or focus.
    - Press the strip's "more": Decisions shows a `surface` rail, `raised` rows with rules, and the green digest rule and
      New chips.
 2. In Graphite only:

@@ -4084,7 +4084,7 @@ test("a Decisions chip and a Floor tile take the Inbox's role for their kind", a
   for (const [card, role] of [[5, 'ansi2'], [3, 'ansi5']]) {
     const tile = floorTiles(floor.render()).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
     assert.ok(tile, `the Floor draws the tile of card ${card}`);
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], [role, `${role}14`], `the Floor tile of card ${card} is lit in ${role}`);
+    assert.deepEqual([called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]], [role, `${role}14`], `the Floor tile of card ${card} is lit in ${role}`);
   }
 });
 
@@ -4521,10 +4521,12 @@ async function floorScene(cache, /** @type {Exec} */ execResult = OK) {
 }
 
 const inColumnOrder = (parts) => parts.sort((first, second) => first.index - second.index);
+const floorHeads = (tree) => inColumnOrder(nodesOf(tree, 'table-header').flatMap((header) => nodesOf(header, 'table-head')));
 // Each body row of the grid as its cells in column order, and as those cells' strings.
 const floorRows = (tree) => nodesOf(tree, 'table-body').flatMap((body) => nodesOf(body, 'table-row'))
   .map((row) => inColumnOrder(nodesOf(row, 'table-cell')));
 const floorGrid = (tree) => floorRows(tree).map((cells) => cells.map(strings));
+const floorTileFace = (tile) => tile.kids[0];
 // The tiles: the elements, outside the table's own parts, whose id names a project's card or merge.
 const floorTiles = (tree) => [...walk(tree)].map(([node]) => node)
   .filter((node) => !node.kind.startsWith('table') && TILE_ID.test(node.elementId ?? ''));
@@ -4549,9 +4551,8 @@ function pathTo(node, text) {
 const colourOf = (node, text) => pathTo(node, text).flatMap((found) => called(found, 'text_color')).at(-1)?.[0];
 const sizeOf = (node, text) => pathTo(node, text).flatMap((found) => called(found, 'text_size')).at(-1)?.[0];
 
-test('the Floor places every card of every project in the cell of its stage', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  const boards = [
+function floorStageBoards() {
+  return [
     floorBoard('a', {
       cards: [
         floorCard(1, 'Proposed: Add a thing', 'Backlog', { waitsOn: 'suggested' }),
@@ -4571,18 +4572,28 @@ test('the Floor places every card of every project in the cell of its stage', as
     }),
     floorBoard('b', { cards: [floorCard('ENG-4', 'Keyed', 'Ready', { blockers: ['ENG-2'] })] }),
   ];
-  const host = await floorScene({ ...panelCache([]), boards });
+}
+
+const staleFloorCache = () => ({
+  ...panelCache([]),
+  refreshedAt: localTime(11, 12),
+  boards: [floorBoard('k', { merged: [{ sha: 'k1', at: localTime(11, 8), subject: 'Merged yesterday (#3)' }] })],
+});
+
+test('the Floor places every card of every project in the cell of its stage', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene({ ...panelCache([]), boards: floorStageBoards() });
   const tree = host.render();
   assert.deepEqual(floorGrid(tree), [
     [
-      ['a', '4 need you', 'Open board'],
+      ['a', '4 need you', 'Open board →'],
       ['Suggested card', '#1', 'Add a thing'],
       ['#2', 'Build it', 'Blocked: waits for 1', '#8', 'Ready two'],
       ['Stopped at a usage limit', '#3', 'Running', '#4', 'Merging one', 'Merging', 'Blocking question', '#9', 'Asked', 'Blocked: waits for 2, 3'],
       ['Merge awaiting your yes', '#5', 'Ship it'],
       ['New', '00:01', 'Merged one (#10)'],
     ],
-    [['b', 'Nothing for you', 'Open board'], [], ['ENG-4', 'Keyed', 'Blocked: waits for ENG-2'], [], [], []],
+    [['b', 'Nothing for you', 'Open board →'], [], ['ENG-4', 'Keyed', 'Blocked: waits for ENG-2'], [], [], []],
   ], "each card in its project's row and its stage's cell in board order; Backlog, a null column and yesterday's merge are not drawn");
 
   const tiles = floorTiles(tree);
@@ -4602,17 +4613,18 @@ test('the Floor places every card of every project in the cell of its stage', as
   const lit = { '/repos/a#1': 'accent', '/repos/a#3': 'working', '/repos/a#9': 'ansi5', '/repos/a#5': 'ansi2' };
   for (const tile of tiles) {
     const role = lit[tile.elementId.slice(FLOOR_ID.length)];
-    assert.deepEqual([called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]], role ? [role, `${role}14`] : ['border', 'raised'],
+    assert.deepEqual([called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]], role ? [role, `${role}14`] : ['border', 'raised'],
       `${tile.elementId} is ${role ? `lit in ${role}` : 'plain'}`);
   }
 
   const tables = nodesOf(tree, 'table');
   assert.equal(tables.length, 1, 'the Floor is one table');
   assert.equal(labelOf(tables[0]), 'Floor', 'the table root is named Floor');
-  const heads = inColumnOrder(nodesOf(tree, 'table-header').flatMap((header) => nodesOf(header, 'table-head')));
+  const heads = floorHeads(tree);
   assert.deepEqual(heads.map((head) => head.index), [1, 2, 3, 4, 5, 6], 'six header columns');
   assert.equal(labelOf(heads[0]), 'Project', 'column 1 is labelled Project');
-  assert.deepEqual(heads.slice(1).map(strings), STAGE_NAMES.map((name) => [name]), 'columns 2 to 6 hold the five stage names');
+  assert.deepEqual(heads.slice(1).map((head) => strings(head)[0]), STAGE_NAMES.map((name) => name.toUpperCase()),
+    'columns 2 to 6 hold the five stage names');
   assert.deepEqual(buttonsIn(tree).map((button) => button.elementId).sort(),
     [...ids.map((id) => `${FLOOR_ID}${id}`), `${FLOOR_ID}open-0`, `${FLOOR_ID}open-1`, 'fabraik-queue-view-refresh',
       ...['decisions', 'floor', 'board'].map((view) => `fabraik-queue-view-tab-${view}`)].sort(),
@@ -4623,11 +4635,43 @@ test('the Floor places every card of every project in the cell of its stage', as
   assert.deepEqual(host.calls, [], 'the Floor runs no queue command');
 });
 
+test('Floor stage chips count the displayed tiles and expose incomplete reads', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const boards = floorStageBoards();
+  const stageChips = (tree) => floorHeads(tree).slice(1).map((head) => strings(head).slice(1));
+
+  const complete = await floorScene({ ...panelCache([]), boards });
+  assert.deepEqual(stageChips(complete.render()), [1, 3, 3, 1, 1].map((count) => [String(count)]),
+    'the five stage headings show the hand-counted totals from both projects');
+
+  const unread = await floorScene({
+    ...panelCache([]),
+    boards: [boards[0], { repository: '/repos/b', folder: '/repos/b', unreadable: 'the board read failed' }],
+  });
+  const unreadTree = unread.render();
+  assert.ok(floorGrid(unreadTree)[1].flat().includes('Board unreadable: the board read failed'),
+    'the second project names its board read failure');
+  assert.deepEqual(stageChips(unreadTree), [[], [], [], [], []], 'an unread project leaves all five stage totals unknown');
+
+  const malformed = await floorScene({ ...panelCache([]), boards: [...boards, null] });
+  const malformedTree = malformed.render();
+  assert.ok(strings(malformedTree).includes('Problem: board entry 3 is not one this view can read'),
+    'the unreadable entry is named');
+  assert.deepEqual(stageChips(malformedTree), [[], [], [], [], []], 'an unreadable entry leaves all five stage totals unknown');
+
+  const stale = await floorScene(staleFloorCache());
+  const staleTree = stale.render();
+  assert.ok(floorGrid(staleTree)[0][5].includes('Not read today'), 'the merge cell names the stale read');
+  assert.deepEqual(stageChips(staleTree).slice(0, 4), [['0'], ['0'], ['0'], ['0']], 'the four known empty stages show zero');
+  assert.deepEqual(stageChips(staleTree).at(-1), [], 'the Merged today heading omits the stale total');
+});
+
 // The sheet tests' expectations are written by hand from the plan's S4 section and card #668's AC 2: a card tile opens
 // a dialog named "<folder> card <ref>" over a chrome shade at a 99 alpha; Esc, Close and a press outside close it, and
 // focus goes back to the opening tile, or to the Floor where that tile is no longer drawn.
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
+const SHEET_PANEL_ID = `${FLOOR_ID}sheet-panel`;
 const SHEET_SHOTS_ID = `${FLOOR_ID}sheet-shots`;
 const SHEET_CARDS = [floorCard(2, 'Build it', 'Ready'), floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })];
 const sheetCache = (cards) => ({ ...panelCache([]), boards: [floorBoard('a', { cards, merged: [{ sha: 'm2', at: localTime(12, 0, 1), subject: 'Merged one (#10)' }] })] });
@@ -4636,6 +4680,11 @@ const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementI
 const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;
 const onlyRefreshes = (host) => ran(host).every(({ args }) => args[1] === 'refresh');
+const pressOutsideSheet = (host) => host.task((cx) => {
+  const outside = handlerOf(nodeWithId(host.render(), SHEET_ID), 'on_mouse_down_out');
+  assert.ok(outside, 'the sheet takes a press outside it');
+  outside({ button: 'left', click_count: 1, position: { x: 0, y: 0 } }, cx);
+});
 
 test('a Floor card is a button that opens its sheet over a shade', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
@@ -4648,6 +4697,8 @@ test('a Floor card is a button that opens its sheet over a shade', async (t) => 
   assert.equal(labelOf(sheet), 'a card #2', 'the sheet is named by its folder and card');
   assert.ok(hasShade(tree), 'a chrome shade at a 99 alpha is drawn behind the sheet');
   assert.ok(trackedFocused(sheet), 'focus moves into the sheet');
+  assert.equal(called(sheet, 'bg').length, 0, 'the clipping sheet itself has no fill');
+  assert.equal(lastCall(nodeWithId(tree, SHEET_BODY_ID), 'bg'), 'canvas', 'the sheet body fill is canvas');
   const cardTiles = floorTiles(tree).filter((tile) => tile.elementId.includes('#'));
   assert.equal(cardTiles.length, 2, 'both card tiles are drawn');
   for (const tile of cardTiles) {
@@ -4665,7 +4716,7 @@ test('Esc, Close and a press outside each close the Floor sheet and give focus b
   const closers = /** @type {[string, () => unknown][]} */ ([
     ['Esc', () => host.press('escape')],
     ['Close', () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID))],
-    ['a press outside', () => called(nodeWithId(host.render(), SHEET_ID), 'on_mouse_down_out').at(-1)[0]({}, host.cx)],
+    ['a press outside', () => pressOutsideSheet(host)],
   ]);
   for (const [name, close] of closers) {
     await host.click(cardTileOf(host.render(), 2));
@@ -4689,45 +4740,6 @@ test('a Floor sheet whose card is no longer drawn gives focus back to the Floor 
   await host.panel.load();
   await host.press('escape');
   assert.ok(trackedFocused(host.render()), 'the handle the Floor page tracks is focused');
-});
-
-// The slide's expectations are written by hand from the owner's decision: the sheet slides in from the right over about
-// 150 ms and closes at once. Herdr animates only a later change, so each opening draws the panel off the sheet's right
-// edge first, then at offset 0, and an earlier opening's wait never ends a later opening's first draw.
-const SHEET_PANEL_ID = `${FLOOR_ID}sheet-panel`;
-
-test('a Floor sheet slides in from the right and closes at once', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  const host = await floorScene(sheetCache(SHEET_CARDS));
-  const panelOf = () => nodeWithId(host.render(), SHEET_PANEL_ID);
-  const slide = { duration: 150, easing: 'ease-out' };
-
-  const opening = host.click(cardTileOf(host.render(), 2));
-  assert.equal(called(nodeWithId(host.render(), SHEET_ID), 'bg').length, 0, 'the clipping sheet itself has no fill');
-  assert.equal(lastCall(nodeWithId(host.render(), SHEET_BODY_ID), 'bg'), 'canvas', 'the sheet body fill is canvas');
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [420], 'the first draw is the panel off the sheet right edge');
-  assert.deepEqual(called(panelOf(), 'transition').at(-1), ['left', slide], 'the panel transitions its left offset over 150 ms, ease-out');
-  await opening;
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [0], 'after the wait the panel is drawn at offset 0');
-  assert.deepEqual(called(panelOf(), 'transition').at(-1), ['left', slide], 'the transition stays on the panel');
-  await host.press('escape');
-  const closed = host.render();
-  assert.equal(nodeWithId(closed, SHEET_ID), undefined, 'Esc removes the sheet at once');
-  assert.equal(nodeWithId(closed, SHEET_PANEL_ID), undefined, 'Esc removes the panel at once');
-
-  // A close and quick reopen: each wait is held by the test, so the first opening's wait ends while the second is open.
-  const gates = [];
-  host.cx.sleep = () => new Promise((resolve) => gates.push(resolve));
-  const first = host.click(cardTileOf(host.render(), 2));
-  await host.press('escape');
-  const second = host.click(cardTileOf(host.render(), 2));
-  assert.equal(gates.length, 2, 'each opening waits once');
-  gates[0]();
-  await first;
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [420], 'an earlier opening wait does not end the later opening first draw');
-  gates[1]();
-  await second;
-  assert.deepEqual(called(panelOf(), 'left').at(-1), [0], 'the later opening wait moves its own panel');
 });
 
 // The sheet's content tests: every expected line is written by hand from the plan's S6 "Lines" list for each fixture,
@@ -4801,16 +4813,16 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
   const host = await floorScene({ ...panelCache([queueItem('merge', 5)]), boards });
   const predates = "Outcome not read: this project's queue reader predates it";
   for (const { key, lines, absent = [] } of [
-    { key: sheetKey(2), lines: ['Build it', 'Show the sheet.', 'The card text goes on past this paragraph.', 'Stage: Ready to build', 'Blocked: waits for 1',
+    { key: sheetKey(2), lines: ['Build it', 'Show the sheet.', 'The card text goes on past this paragraph.', 'Ready to build', 'Blocked: waits for 1',
       'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'], absent: [predates] },
-    { key: sheetKey(3), lines: ['Review it', 'No What to build section in the card text', 'Stage: Building, merging', 'No open blockers',
+    { key: sheetKey(3), lines: ['Review it', 'No What to build section in the card text', 'Building, merging', 'No open blockers',
       'No Herdr space for this project', 'Claimed on omarchy in Codex', 'Nothing here waits on you'], absent: [predates, 'Not claimed'] },
-    { key: sheetKey(5), lines: ['Ship it', 'Outcome not read: a code fence is left open', 'Stage: Awaiting your yes', 'No open blockers',
+    { key: sheetKey(5), lines: ['Ship it', 'Outcome not read: a code fence is left open', 'Awaiting your yes', 'No open blockers',
       'No Herdr space for this project', 'Not claimed', 'Merge awaiting your yes'], absent: ['Nothing here waits on you'] },
-    { key: sheetKey(9), lines: ['Plain card', predates, 'Stage: Building', 'No open blockers', 'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'] },
-    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Stage: Ready to build', 'No open blockers', 'No Herdr space for this project'],
+    { key: sheetKey(9), lines: ['Plain card', predates, 'Building', 'No open blockers', 'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'] },
+    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Ready to build', 'No open blockers', 'No Herdr space for this project'],
       absent: [predates, 'Not claimed', 'Nothing here waits on you'] },
-    { key: sheetKey(7, 'b'), lines: ['Partly read', 'Stage: Building', 'What cards wait on not read: worktrees', 'Agent not matched: the worktree list was not read'],
+    { key: sheetKey(7, 'b'), lines: ['Partly read', 'Building', 'What cards wait on not read: worktrees', 'Agent not matched: the worktree list was not read'],
       absent: ['Nothing here waits on you'] },
   ]) {
     await host.click(sheetTileOf(host, key));
@@ -4823,7 +4835,7 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
   const working = await agentScene([floorBoard('a', { cards: [floorCard(6, 'Building card', 'In progress', { worktree })] })],
     [agentTerminal('t1', { live: worktree, state: 'working' })]);
   await working.click(sheetTileOf(working, sheetKey(6)));
-  assertLines(sheetLines(working), ['Building card', 'Stage: Building', 'Claude: Building now', 'Nothing here waits on you'], ['Not claimed'], 'card 6');
+  assertLines(sheetLines(working), ['Building card', 'Building', 'Claude: Building now', 'Nothing here waits on you'], ['Not claimed'], 'card 6');
 });
 
 test('a Floor sheet follows its card to the latest read and names a card that left the Floor or the board', async (t) => {
@@ -4831,13 +4843,13 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   const read = (cards, items = [], fields) => ({ ...panelCache(items), boards: [floorBoard('a', { cards, ...fields })] });
   const host = await floorScene(read([floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })], [queueItem('merge', 5)]));
   await host.click(sheetTileOf(host, sheetKey(5)));
-  assertLines(sheetLines(host), ['Stage: Awaiting your yes', 'Merge awaiting your yes'], ['Nothing here waits on you'], 'at the opening read');
+  assertLines(sheetLines(host), ['Awaiting your yes', 'Merge awaiting your yes'], ['Nothing here waits on you'], 'at the opening read');
   assert.equal(putAside(host, 5).length, 1, 'at the opening read the sheet draws Put aside');
 
-  const hasStage = () => sheetLines(host).some((line) => line.startsWith('Stage: '));
+  const hasStage = () => sheetLines(host).includes('Stage');
   host.setCache(read([floorCard(5, 'Ship it', 'In progress')]));
   await host.panel.load();
-  assertLines(sheetLines(host), ['Stage: Building', 'Nothing here waits on you'], ['Stage: Awaiting your yes', 'Merge awaiting your yes'], 'in progress with no item');
+  assertLines(sheetLines(host), ['Building', 'Nothing here waits on you'], ['Awaiting your yes', 'Merge awaiting your yes'], 'in progress with no item');
   assert.equal(putAside(host, 5).length, 0, 'a card with no item has no Put aside');
 
   const quiet = 'Nothing here waits on you';
@@ -4850,7 +4862,7 @@ test('a Floor sheet follows its card to the latest read and names a card that le
     host.setCache(cache);
     await host.panel.load();
     assertLines(sheetLines(host), waitsOnNothing ? [line, quiet] : [line], waitsOnNothing ? [] : [quiet], why);
-    assert.ok(!hasStage(), `${why}: no stage line is drawn`);
+    assert.equal(hasStage(), waitsOnNothing, `${why}: only a card still on the board names its unavailable stage`);
     assert.equal(putAside(host, 5).length, 0, `${why}: no Put aside is drawn`);
   }
 
@@ -4869,10 +4881,10 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   const gate = new Promise((resolve) => { release = resolve; });
   const changed = await floorScene(cacheA, async () => { await gate; changed.setCache(cacheB()); return OK; });
   const opening = openCard5(changed);
-  assertLines(sheetLines(changed), [reading, 'Stage: Awaiting your yes'], [], 'changed before opening, while it reads');
+  assertLines(sheetLines(changed), [reading, 'Awaiting your yes'], [], 'changed before opening, while it reads');
   release();
   await opening;
-  assertLines(sheetLines(changed), ['Stage: Building', quiet], [reading, 'Stage: Awaiting your yes'], 'changed before opening, once it landed');
+  assertLines(sheetLines(changed), ['Building', quiet], [reading, 'Awaiting your yes'], 'changed before opening, once it landed');
   assert.equal(putAside(changed, 5).length, 0, 'changed before opening: no Put aside is drawn');
   assert.deepEqual(ran(changed), [refreshCall], 'changed before opening: opening runs one refresh');
 
@@ -4888,12 +4900,12 @@ test('a Floor sheet follows its card to the latest read and names a card that le
     sheetTileOf(running, sheetKey(5)).click({}, cx);
   });
   assert.deepEqual(ran(running), [refreshCall, refreshCall], 'a refresh running at opening: a second refresh runs');
-  assertLines(sheetLines(running), ['Stage: Building', quiet], [reading], 'a refresh running at opening');
+  assertLines(sheetLines(running), ['Building', quiet], [reading], 'a refresh running at opening');
 
   // 3. A failed read says so, above the earlier read.
   const failed = await floorScene(cacheA, { code: 1, stdout: '', stderr: 'the tracker could not be reached\n' });
   await openCard5(failed);
-  assertLines(sheetLines(failed), ['Current state not read: the tracker could not be reached. This is the earlier read.', 'Stage: Awaiting your yes'], [reading], 'a failed read');
+  assertLines(sheetLines(failed), ['Current state not read: the tracker could not be reached. This is the earlier read.', 'Awaiting your yes'], [reading], 'a failed read');
 
   // 4. A read begun before the opening and written after this copy's is not current.
   const older = await floorScene(cacheA, async () => {
@@ -4904,7 +4916,7 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   await openCard5(older);
   assertLines(sheetLines(older), [
     'Current state not read: a read begun before this sheet opened finished last. Reopen the sheet to read again; this is the earlier read.',
-    'Stage: Awaiting your yes',
+    'Awaiting your yes',
   ], [reading], 'an older read lands last');
   assert.deepEqual(ran(older), [refreshCall], 'an older read lands last: one refresh runs');
 
@@ -4912,7 +4924,7 @@ test('a Floor sheet follows its card to the latest read and names a card that le
   for (const [why, fields] of [['with no read start', { readStartedAt: undefined }], ['with a read start later than now', { readStartedAt: '2999-01-01T00:00:00.000Z' }]]) {
     const untrusted = await floorScene(cacheA, async () => { untrusted.setCache(cacheB(fields)); return OK; });
     await openCard5(untrusted);
-    assertLines(sheetLines(untrusted), ['Current state not confirmed: this read gives no start time the panel can trust.', 'Stage: Building'], [reading], `a read ${why}`);
+    assertLines(sheetLines(untrusted), ['Current state not confirmed: this read gives no start time the panel can trust.', 'Building'], [reading], `a read ${why}`);
   }
 });
 
@@ -5037,7 +5049,7 @@ test('the open Floor sheet keeps Tab and Shift-Tab inside itself, wrapping at it
   const read = (cards, fields) => ({ ...panelCache([]), boards: [floorBoard('a', { cards })], ...fields });
   host.setCache(read([floorCard(5, 'Ship it', 'In progress')]));
   await host.panel.load();
-  lineIs('Stage: Building', 'no decision card');
+  lineIs('Building', 'no decision card');
   assert.equal(putAside(host, 5).length, 0, 'no decision card: no Put aside is drawn');
   ends('no decision card');
 
@@ -5251,34 +5263,30 @@ test('the Floor draws an unreadable project as its own row with its cause, never
   const host = await floorScene({ ...panelCache([]), boards });
   const tree = host.render();
   assert.deepEqual(floorGrid(tree), [
-    [['c', 'Open board'], ['Board unreadable: the board read failed']],
-    [['d', 'Open board'], [UNREADABLE_ENTRY]],
-    [['e', 'Open board'], [UNREADABLE_ENTRY]],
+    [['c', 'Open board →'], ['Board unreadable: the board read failed']],
+    [['d', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['e', 'Open board →'], [UNREADABLE_ENTRY]],
     [
       ['f', 'At least 1 need you', 'Order not read: a card was recovered from the issue list', 'What cards wait on not read: approvals',
-        'Details not read: cards #2', 'Card #1 is in Triage, which has no stage here', 'Open board'],
+        'Details not read: cards #2', 'Card #1 is in Triage, which has no stage here', 'Open board →'],
       [],
       ['#2', 'Half'],
       ['Blocking question', '#3', 'Asked'],
       [],
       ['Merges not read'],
     ],
-    [['g', 'Nothing for you', 'Open board'], [], [], [], [], ['Merges not in this read']],
-    [['h', 'Nothing for you', 'Open board'], [], [], [], [], ['Merges unreadable: an entry is not one this view can read']],
-    [['i', 'Open board'], [UNREADABLE_ENTRY]],
-    [['j', 'Open board'], [UNREADABLE_ENTRY]],
-    [['k', 'Open board'], [UNREADABLE_ENTRY]],
+    [['g', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges not in this read']],
+    [['h', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges unreadable: an entry is not one this view can read']],
+    [['i', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['j', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['k', 'Open board →'], [UNREADABLE_ENTRY]],
   ], 'an unreadable project is its name and its cause, and a readable one names each part it could not read');
   const entryProblem = 'Problem: board entry 4 is not one this view can read';
   assert.ok(strings(tree).includes(entryProblem), `an entry with no project is a problem line: ${strings(tree).join(' | ')}`);
   assert.ok(!nodesOf(tree, 'table').some((table) => strings(table).includes(entryProblem)), 'the problem line is above the grid, not in it');
 
-  const stale = await floorScene({
-    ...panelCache([]),
-    refreshedAt: localTime(11, 12),
-    boards: [floorBoard('k', { merged: [{ sha: 'k1', at: localTime(11, 8), subject: 'Merged yesterday (#3)' }] })],
-  });
-  assert.deepEqual(floorGrid(stale.render()), [[['k', 'Nothing for you', 'Open board'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
+  const stale = await floorScene(staleFloorCache());
+  assert.deepEqual(floorGrid(stale.render()), [[['k', 'Nothing for you', 'Open board →'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
   const none = await floorScene({ ...panelCache([]), boards: [] });
   assert.ok(strings(none.render()).includes('No projects in this read'), 'a read with no projects says so');
   for (const [why, shape] of [['absent', undefined], ['null', null], ['text', 'boards']]) {
@@ -5301,8 +5309,8 @@ test("the Floor names a project's Coordinator only where its state is not read",
   const tree = host.render();
   const unread = 'Coordinator state unread: two spaces open this folder';
   assert.deepEqual(floorGrid(tree).map(([project]) => project), [
-    ['p1', 'Nothing for you', 'Open board'],
-    ['p6', unread, 'Nothing for you', 'Open board'],
+    ['p1', 'Nothing for you', 'Open board →'],
+    ['p6', unread, 'Nothing for you', 'Open board →'],
   ], 'a project with no Herdr space has no line; a Coordinator not read has one, between the name and the count');
   const [project] = floorRows(tree)[1];
   assert.equal(colourOf(project, unread), 'muted', 'a Coordinator line not read is muted');
@@ -5312,7 +5320,7 @@ test("a board card's answered is ignored whatever its value, and nothing draws Y
   const answered = (value) => floorBoard('a', { cards: [floorCard(1, 'Answered merge', 'Awaiting push', { waitsOn: 'merge', answered: value })] });
   for (const value of [true, 'yes', false]) {
     const tree = (await floorScene({ ...panelCache([]), boards: [answered(value)] })).render();
-    assert.deepEqual(floorGrid(tree), [[['a', '1 need you', 'Open board'], [], [], [], ['Merge awaiting your yes', '#1', 'Answered merge'], []]],
+    assert.deepEqual(floorGrid(tree), [[['a', '1 need you', 'Open board →'], [], [], [], ['Merge awaiting your yes', '#1', 'Answered merge'], []]],
       `answered: ${JSON.stringify(value)} is ignored and the merge still awaits the owner's yes`);
     assert.ok(!strings(tree).includes('You answered this version'), `answered: ${JSON.stringify(value)} draws no answered line`);
   }
@@ -5369,7 +5377,7 @@ function tileView(tree, id) {
   assert.ok(tile, `${id} is drawn`);
   const marks = marksIn(tile);
   const spins = nodesOf(tile, 'svg').filter((node) => node.path === SPINNER).map((node) => called(node, 'spin').at(-1)?.[0]);
-  return { strings: strings(tile), marks, spins, lit: [called(tile, 'border_color').at(-1)?.[0], called(tile, 'bg').at(-1)?.[0]] };
+  return { strings: strings(tile), marks, spins, lit: [called(floorTileFace(tile), 'border_color').at(-1)?.[0], called(floorTileFace(tile), 'bg').at(-1)?.[0]] };
 }
 
 // The agent mark of a Decisions card: the runtime its card's newest claim names, joined through the cache's boards. The
@@ -5631,10 +5639,10 @@ test('the Floor names every agent fact it could not read instead of showing a ca
   const tree = (await agentScene(rows, [])).render();
   const building = (card) => [[], [], ['Blocking question', `#${card}`, 'Asks'], [], []];
   assert.deepEqual(floorGrid(tree), [
-    [['w1', 'At least 1 need you', 'What cards wait on not read: worktrees', 'Agents in job worktrees not matched to cards: the worktree list was not read', 'Open board'], ...building(51)],
-    [['w2', 'At least 1 need you', "Agents in job worktrees not matched to cards: its queue reader's release predates worktree reading", 'Open board'], ...building(52)],
-    [['x1', 'Open board'], [UNREADABLE_ENTRY]],
-    [['x2', 'Open board'], [UNREADABLE_ENTRY]],
+    [['w1', 'At least 1 need you', 'What cards wait on not read: worktrees', 'Agents in job worktrees not matched to cards: the worktree list was not read', 'Open board →'], ...building(51)],
+    [['w2', 'At least 1 need you', "Agents in job worktrees not matched to cards: its queue reader's release predates worktree reading", 'Open board →'], ...building(52)],
+    [['x1', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['x2', 'Open board →'], [UNREADABLE_ENTRY]],
   ], 'a worktree list not read is named and makes the count a floor; a worktree or claim the view cannot read makes the board unreadable');
 });
 
@@ -5666,7 +5674,7 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
 
   const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
   assert.deepEqual(tilesOf(tree), read, 'blocked outranks working; an agent waiting lights an unlit card in blocked and adds its line to a lit one, which keeps its kind');
-  assert.deepEqual(projectCell(tree), ['r', '3 need you', 'Open board'], 'three lit tiles, each counted once');
+  assert.deepEqual(projectCell(tree), ['r', '3 need you', 'Open board →'], 'three lit tiles, each counted once');
 
   const unread = (await agentScene([floorBoard('r', { cards })], new Error('herdr is starting'))).render();
   assert.deepEqual(tilesOf(unread), [
@@ -5675,11 +5683,11 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
     view(['#42', 'Builds'], [], PLAIN, []),
     view(['Stopped at a usage limit', '#43', 'Paused'], [], litIn('working'), []),
   ], 'with no terminal list each card shows only its own kind, and no claim names an agent');
-  assert.deepEqual(projectCell(unread), ['r', 'At least 2 need you', 'Open board'], 'a terminal list not read makes the count a floor');
+  assert.deepEqual(projectCell(unread), ['r', 'At least 2 need you', 'Open board →'], 'a terminal list not read makes the count a floor');
 
   const folderless = (await agentScene([floorBoard('r', { folder: null, cards })], terminals)).render();
   assert.deepEqual(tilesOf(folderless), read, 'the worktree ties hold without the folder');
-  assert.deepEqual(projectCell(folderless), ['r', '3 need you', 'Open board'],
+  assert.deepEqual(projectCell(folderless), ['r', '3 need you', 'Open board →'],
     'no tie rule reads the folder, so a folder not read leaves the count exact and adds no line');
 });
 
@@ -5693,7 +5701,7 @@ test('the Floor lights and counts a waiting merge whose answer was relayed', asy
   const terminals = [agentTerminal('t1', { live: worktreeIn('r', 60), state: 'working' })];
   const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
   assert.deepEqual(floorGrid(tree), [[
-    ['r', '2 need you', 'Open board'],
+    ['r', '2 need you', 'Open board →'],
     [],
     [],
     [],
@@ -7031,7 +7039,7 @@ test('a Board sheet opens from a card and gives focus back to it when it closes'
     const sheet = nodeWithId(tree, SHEET_ID);
     assert.equal(labelOf(sheet), 'a card #2', `${name}: the title opens its card's sheet`);
     assert.ok(trackedFocused(sheet), `${name}: focus moves into the sheet`);
-    assert.ok(strings(sheet).includes('Column: Ready'), `${name}: the sheet names the card's column: ${strings(sheet).join(' | ')}`);
+    assert.deepEqual(strings(pathTo(sheet, 'Column').at(-2)), ['Column', 'Ready'], `${name}: the sheet names the card's column`);
     for (const card of [2, 5]) {
       assert.equal(titleOf(tree, card).click, null, `${name}: card ${card} takes no press while the sheet is open`);
       assert.equal(called(titleOf(tree, card), 'tab_stop').at(-1)?.[0], false, `${name}: card ${card} is no tab stop while the sheet is open`);
@@ -7527,7 +7535,7 @@ test('a Floor tile lights merge in done and a question in ansi5 on a faint fill,
   for (const [card, role] of [[5, 'done'], [3, 'ansi5']]) {
     const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}/repos/a#${card}`);
     assert.ok(tile, `the Floor draws the tile of card ${card}`);
-    assert.deepEqual([lastCall(tile, 'border_color'), lastCall(tile, 'bg')], [mockup[role], `${mockup[role]}1f`], `card ${card}: the tile is outlined in ${role} on its faint fill`);
+    assert.deepEqual([lastCall(floorTileFace(tile), 'border_color'), lastCall(floorTileFace(tile), 'bg')], [mockup[role], `${mockup[role]}1f`], `card ${card}: the tile is outlined in ${role} on its faint fill`);
     assert.equal(colourOf(tile, `#${card}`), mockup.muted, `card ${card}: the ref reads in muted`);
   }
   const merged = floorTiles(tree).find((found) => found.elementId?.startsWith(`${FLOOR_ID}/repos/a@`));
@@ -7573,7 +7581,8 @@ test("a side sheet's body sits on canvas under a surface head, its times dim and
   const mergedHead = headIn(mergedTree);
   assert.equal(fillOf(mergedTree, mergedHead), mockup.surface, 'a merge sheet head sits on surface');
   assert.equal(fillOf(mergedTree, nodeWithId(mergedTree, SHEET_BODY_ID)), mockup.canvas, 'a merge sheet body sits on canvas');
-  assert.equal(colourOf(mergedHead, 'merged at 09:05'), mockup.dim, 'merged at is dim');
+  assert.equal(colourOf(mergedHead, 'merged at '), mockup.dim, 'the merged at words are dim');
+  assert.equal(colourOf(mergedHead, '09:05'), mockup.dim, 'the merged at time is dim');
   const footer = nodeWithId(mergedTree, SHEET_PULL_ID);
   assert.ok(footer, 'a merge sheet draws its seen control in its footer');
   const footerRow = [...walk(nodeWithId(mergedTree, SHEET_PANEL_ID))].map(([node]) => node)
@@ -8445,10 +8454,11 @@ test("the side sheet of a Board card in Ready or In progress offers Show me firs
     assert.equal(checkedOf(toggle), on, `card ${card}: the sheet's switch draws the read state`);
     assert.equal(switchText(toggle), 'Show me first', `card ${card}: the sheet's switch shows its words`);
     assert.ok(!isDisabled(toggle), `card ${card}: the sheet's switch is on while its sheet is open`);
-    const stage = pathTo(sheet, `Column: ${column}`).at(-1);
+    const columnFact = pathTo(sheet, 'Column').at(-2);
     const blockers = pathTo(sheet, 'No open blockers').at(-1);
-    assert.ok(drawOrder(sheet, stage) < drawOrder(sheet, toggle) && drawOrder(sheet, toggle) < drawOrder(sheet, blockers),
-      `card ${card}: the sheet's switch sits under its stage line`);
+    assert.deepEqual(strings(columnFact), ['Column', column], `card ${card}: the sheet names its column`);
+    assert.ok(drawOrder(sheet, columnFact) < drawOrder(sheet, blockers) && drawOrder(sheet, blockers) < drawOrder(sheet, toggle),
+      `card ${card}: the sheet's switch sits below its facts`);
     assert.equal(strings(sheet).includes(SHOW_FIRST_QUEUED), column === 'In review', `card ${card}: the queued-merge line shows only for In review`);
     for (const other of SWITCH_CARDS) assert.ok(isDisabled(switchOf(tree, other)), `card ${card}: card ${other}'s Board switch is off while the sheet is open`);
     await host.press('escape');
@@ -8594,7 +8604,208 @@ const keyIn = (host, keyName) => host.task((cx) => {
     node.keyDown?.({ key: keyName, keystroke: keyName, key_char: keyName, modifiers }, cx);
   }
 });
+const REPORT_READING = "Reading this merge's report";
 const sheetButtons = (host, name) => buttonsIn(nodeWithId(host.render(), SHEET_ID)).filter((button) => nameOf(button) === name);
+
+test('the shared sheet slides out inert and ignores stale motion callbacks', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [first, second] = MERGES;
+  const url = 'https://example.com/preview';
+  const firstReport = `The first report links to its [preview](${url}).`;
+  const secondReport = 'The second report has its own evidence.';
+  let reportFails = false;
+  const host = await loadPanel((_program, args) => {
+    if (reportFails) return { code: 1, stdout: '', stderr: 'The report reader is unavailable.\n' };
+    const merge = args[2] === mergeKey(first) ? first : second;
+    const report = reportDocument({ sha: merge.sha, changed: merge === first ? firstReport : secondReport });
+    return { code: 0, stdout: JSON.stringify(report), stderr: '' };
+  }, { ...DECISIONS, overlay: 'overlay-7' });
+  host.setCache(mergeCache());
+  await host.panel.load();
+
+  /** @type {{ ms: number, release: () => void }[]} */
+  const waits = [];
+  host.cx.sleep = (ms) => new Promise((resolve) => waits.push({ ms, release: () => resolve(undefined) }));
+  const waitFor = (ms, why) => {
+    assert.deepEqual(waits.map((wait) => wait.ms), [ms], `${why}: one scheduled motion callback`);
+    return waits.splice(0)[0].release;
+  };
+  const open = (merge) => host.click(digestOpener(host.render(), merge));
+  const closeButton = () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
+  const backdrop = () => {
+    const tree = host.render();
+    const shade = [...walk(tree)].find(([node]) => lastCall(node, 'bg') === 'chromea6')?.[0];
+    const outside = (shade && handlerOf(shade, 'on_mouse_down')) ?? handlerOf(nodeWithId(tree, SHEET_ID), 'on_mouse_down_out');
+    assert.ok(outside, 'the backdrop takes a press outside the sheet');
+    return host.task((cx) => outside({ button: 'left', click_count: 1, position: { x: 0, y: 0 } }, cx));
+  };
+  const escape = () => keyIn(host, 'escape');
+  const transition = ['left', { duration: 150, easing: 'ease-out' }];
+  const offEdge = (tree, panel, why) => {
+    const sheet = nodeWithId(tree, SHEET_ID);
+    assert.ok(sheet && panel, `${why}: the sheet and panel remain mounted`);
+    const width = lastCall(sheet, 'w');
+    assert.ok(width > 0 && lastCall(panel, 'left') >= width, `${why}: panel targets beyond the right edge of its clip`);
+    assert.deepEqual(called(panel, 'transition').at(-1), transition, `${why}: native 150 ms ease-out on the left offset`);
+  };
+  const cleaned = (why) => {
+    const tree = host.render();
+    assert.equal(nodeWithId(tree, SHEET_PANEL_ID), undefined, `${why}: the current cleanup unmounts the panel`);
+    assert.ok(!hasShade(tree), `${why}: the current cleanup removes the shade`);
+    assert.deepEqual(waits, [], `${why}: cleanup schedules no second callback`);
+  };
+
+  for (const [route, close] of /** @type {[string, () => Promise<unknown>][]} */ ([
+    ['Close', closeButton], ['backdrop', backdrop], ['Escape', escape],
+  ])) {
+    reportFails = route === 'backdrop';
+    const opening = open(first);
+    waitFor(32, route)();
+    await opening;
+    const opened = host.render();
+    const sheet = nodeWithId(opened, SHEET_ID);
+    assert.ok(trackedFocused(sheet), `${route}: the open sheet holds focus`);
+    assert.equal(lastCall(nodeWithId(opened, SHEET_PANEL_ID), 'left'), 0, `${route}: the entry callback moves its panel into view`);
+    const action = reportFails ? 'Try again' : 'Open pull request #12';
+    const openAction = named(sheet, action);
+    assert.ok(openAction.click && !isDisabled(openAction), `${route}: ${action} takes a press on the open sheet`);
+    if (!reportFails) assert.ok(nodesOf(sheet, 'markdown').some((node) => node.linkClick), `${route}: the open report has a live link`);
+
+    const commands = [...host.calls];
+    const closing = close();
+    const exiting = host.render();
+    const panel = nodeWithId(exiting, SHEET_PANEL_ID);
+    assert.ok(panel, `${route}: the open panel unmounted immediately instead of staying mounted for its exit`);
+    offEdge(exiting, panel, route);
+    assert.ok(hasShade(exiting), `${route}: the shade remains during exit`);
+    assert.ok(trackedFocused(digestOpener(exiting, first)), `${route}: focus returns to the opener immediately`);
+
+    const exitingSheet = nodeWithId(exiting, SHEET_ID);
+    const control = buttonsIn(exitingSheet).find((button) => nameOf(button) === action);
+    if (control?.click) await host.click(control);
+    for (const node of nodesOf(exitingSheet, 'markdown')) node.linkClick?.(url, host.cx);
+    assert.deepEqual(host.calls, commands, `${route}: dispatching a closing sheet control starts no queue command`);
+    assert.deepEqual(host.runs, [], `${route}: dispatching a closing sheet control starts no Herdr command`);
+    assert.deepEqual(host.opened, [], `${route}: dispatching a closing sheet link opens no URL`);
+    assert.deepEqual(called(exitingSheet, 'key_context'), [], `${route}: the sheet key context is removed immediately`);
+    assert.deepEqual(called(exitingSheet, 'on_action'), [], `${route}: the sheet has no keyboard actions during exit`);
+    for (const [node] of walk(exitingSheet)) {
+      const tabStop = lastCall(node, 'tab_stop');
+      assert.equal(tabStop === true || (node.kind === 'button' && tabStop !== false && !isDisabled(node)), false,
+        `${route}: no sheet control is in the Tab path during exit`);
+      assert.ok(!node.click || isDisabled(node), `${route}: no sheet control takes a press during exit`);
+    }
+    const repeatedEscape = route === 'Escape' ? escape() : undefined;
+    assert.deepEqual(host.closedOverlays, [], `${route}: closing the sheet leaves the overlay open, including repeated Escape`);
+    waitFor(182, route)();
+    await Promise.all([closing, repeatedEscape]);
+    cleaned(route);
+  }
+
+  const interrupted = open(first);
+  const staleEntry = waitFor(32, 'interrupted opening');
+  const exitBeforeEntry = closeButton();
+  waitFor(182, 'exit before entry')();
+  await exitBeforeEntry;
+  cleaned('exit before entry');
+
+  const fresh = open(second);
+  const currentEntry = waitFor(32, 'fresh opening');
+  const assertFreshOffEdge = (why) => {
+    const tree = host.render();
+    offEdge(tree, nodeWithId(tree, SHEET_PANEL_ID), why);
+  };
+  assertFreshOffEdge('fresh opening starts off-edge');
+  staleEntry();
+  await interrupted;
+  assertFreshOffEdge('stale entry must leave the newly mounted panel off-edge');
+  currentEntry();
+  await fresh;
+  assert.equal(lastCall(nodeWithId(host.render(), SHEET_PANEL_ID), 'left'), 0, 'the current entry callback moves its own panel into view');
+
+  const supersededExit = closeButton();
+  const staleExit = waitFor(182, 'superseded exit');
+  const reopened = open(first);
+  const assertReopened = (why) => {
+    const tree = host.render();
+    const panel = nodeWithId(tree, SHEET_PANEL_ID);
+    assert.ok(panel, `${why}: the reopened panel stays mounted`);
+    assert.equal(lastCall(panel, 'left'), 0, `${why}: the reopened panel targets zero`);
+    assert.ok(trackedFocused(nodeWithId(tree, SHEET_ID)), `${why}: the reopened sheet holds focus`);
+    assert.ok(!trackedFocused(digestOpener(tree, second)), `${why}: the previous opener does not take focus`);
+    return strings(panel);
+  };
+  assertReopened('reopening reverses the exit immediately');
+  assert.deepEqual(waits, [], 'reopening a mounted panel needs no first-paint wait');
+  await reopened;
+  assertLines(assertReopened('reopened report before stale cleanup'), [firstReport], [secondReport], 'reopened report before stale cleanup');
+  staleExit();
+  await supersededExit;
+  assertLines(assertReopened('stale exit cleanup'), [firstReport], [secondReport], 'stale exit cleanup preserves the reopened report');
+
+  const currentExit = closeButton();
+  waitFor(182, 'current exit after reopening')();
+  await currentExit;
+  cleaned('current exit after reopening');
+});
+
+test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+  /** @type {{ ms: number, release: () => void }[]} */
+  const waits = [];
+  host.cx.sleep = (ms) => new Promise((resolve) => waits.push({ ms, release: () => resolve(undefined) }));
+  const takeWait = (ms) => {
+    const wait = waits.shift();
+    assert.ok(wait, 'a motion callback is scheduled');
+    assert.equal(wait.ms, ms);
+    return wait.release;
+  };
+  const first = host.click(cardTileOf(host.render(), 2));
+  takeWait(32)();
+  await first;
+  const firstClose = host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
+  const releaseFirst = takeWait(182);
+  await host.click(cardTileOf(host.render(), 5));
+  const openSheet = nodeWithId(host.render(), SHEET_ID);
+  const draft = nodesOf(openSheet, 'input')[0];
+  host.type(draft, 'Not yet');
+  const openActions = [sendName(5), 'Put aside'].map((name) => named(nodeWithId(host.render(), SHEET_ID), name));
+  for (const action of openActions) assert.ok(action.click && !isDisabled(action), `${controlName(action)} is active while open`);
+  const secondClose = host.click(nodeWithId(host.render(), SHEET_CLOSE_ID));
+  const releaseSecond = takeWait(182);
+  assert.deepEqual(waits, []);
+
+  releaseFirst();
+  await firstClose;
+  const exiting = host.render();
+  const sheet = nodeWithId(exiting, SHEET_ID);
+  const panel = nodeWithId(exiting, SHEET_PANEL_ID);
+  assert.ok(sheet && panel, 'the newer exit remains mounted after the previous cleanup');
+  assert.ok(lastCall(sheet, 'w') > 0 && lastCall(panel, 'left') >= lastCall(sheet, 'w'), 'the newer exit remains off-edge');
+  assert.ok(hasShade(exiting), 'the shade remains during the newer exit');
+  assert.ok(trackedFocused(cardTileOf(exiting, 5)), 'focus remains on the newer opener');
+  for (const name of [sendName(5), 'Put aside']) {
+    const action = named(sheet, name);
+    assert.equal(action.click, null, `${name} has no handler during exit`);
+    assert.equal(lastCall(action, 'tab_stop'), false, `${name} is no tab stop during exit`);
+  }
+  const exitingDraft = nodesOf(sheet, 'input')[0];
+  assert.ok(isDisabled(exitingDraft), 'the answer input is disabled during exit');
+  assert.equal(lastCall(exitingDraft, 'tab_stop'), false, 'the answer input is no tab stop during exit');
+  const callsBeforeStaleEvents = [...ran(host)];
+  await host.task((cx) => {
+    for (const action of openActions) action.click({}, cx);
+    host.emit(draft, 'submit');
+  });
+  assert.deepEqual(ran(host), callsBeforeStaleEvents, 'stale actions and draft submit run no queue command during exit');
+
+  releaseSecond();
+  await secondClose;
+  const cleaned = host.render();
+  assert.equal(nodeWithId(cleaned, SHEET_ID), undefined, 'the newer cleanup removes the sheet');
+  assert.ok(!hasShade(cleaned), 'the newer cleanup removes the shade');
+});
 
 // Views over the window. The expectations are written by hand from card #858's criteria 1 and 5 (the workflow makes no
 // space; a view opens over the window and closes with Esc, leaving sessions as they were) and Herdr's overlay contract in
@@ -8764,7 +8975,7 @@ test('the merge sheet keeps the keyboard, leaves the view beneath inert and give
     const closers = /** @type {[string, () => unknown][]} */ ([
       ['Esc', () => keyIn(host, 'escape')],
       ['Close', () => host.click(nodeWithId(host.render(), SHEET_CLOSE_ID))],
-      ['a press outside', () => called(nodeWithId(host.render(), SHEET_ID), 'on_mouse_down_out').at(-1)[0]({}, host.cx)],
+      ['a press outside', () => pressOutsideSheet(host)],
     ]);
     for (const [closer, close] of closers) {
       const button = opener(host.render(), merge);
@@ -8812,7 +9023,7 @@ test('the merge sheet says it is reading, names a failed read and reads again on
   const pending = () => new Promise((resolve) => replies.push(resolve));
   const failedRun = (cause) => ({ code: 1, stdout: '', stderr: `${cause}\n` });
   const host = await decisionsScene(mergeCache(), pending);
-  const reading = () => sheetLines(host).filter((line) => /^Reading\b/.test(line));
+  const reading = () => sheetLines(host).filter((line) => line === REPORT_READING);
   const failures = () => sheetLines(host).filter((line) => line.startsWith('Report not read'));
 
   const button = digestOpener(host.render(), merge);
@@ -8854,7 +9065,7 @@ test('the merge sheet says it is reading, names a failed read and reads again on
       replies[0](failedRun(stale));
       await first;
       assert.ok(!sheetLines(scene).includes(`Report not read: ${stale}`), `an earlier reply landing first is not drawn: ${sheetLines(scene).join(' | ')}`);
-      assert.ok(sheetLines(scene).some((line) => /^Reading\b/.test(line)), 'the later opening still says it is reading');
+      assert.ok(sheetLines(scene).includes(REPORT_READING), 'the later opening still says it is reading');
       replies[1](failedRun(fresh));
       await second;
     } else {
@@ -8889,7 +9100,7 @@ test('a merge whose report the queue kept opens at once in every view and a kept
     keptHost.files[keptPath] = JSON.stringify(kept);
     const opening = keptHost.click(openerOf(view, keptHost, merge));
     assert.ok(nodeWithId(keptHost.render(), SHEET_ID), `${view.name}: the press draws the sheet`);
-    assert.deepEqual(sheetLines(keptHost).filter((line) => /^Reading\b/.test(line)), [], `${view.name}: a kept report shows no reading line at the press: ${sheetLines(keptHost).join(' | ')}`);
+    assert.deepEqual(sheetLines(keptHost).filter((line) => line === REPORT_READING), [], `${view.name}: a kept report shows no reading line at the press: ${sheetLines(keptHost).join(' | ')}`);
     await opening;
     const shown = sheetLines(keptHost);
     assert.ok(shown.includes('Kept report') && shown.includes('Merged, nothing needed you'), `${view.name}: the kept report is drawn: ${shown.join(' | ')}`);
@@ -8951,7 +9162,7 @@ test('the Board reads the reports of its merges in the background one at a time 
   const opening = host.click(openerOf(board, host, newest));
   await turn();
   assert.deepEqual(ran(host), [queueCall('report', mergeKey(newest))], 'opening the merge being read joins its run');
-  assert.equal(sheetLines(host).filter((line) => /^Reading\b/.test(line)).length, 1, `the sheet says it is reading: ${sheetLines(host).join(' | ')}`);
+  assert.equal(sheetLines(host).filter((line) => line === REPORT_READING).length, 1, `the sheet says it is reading: ${sheetLines(host).join(' | ')}`);
   answer();
   await opening;
   assert.ok(reportShown(host), `the joined run's report is drawn: ${sheetLines(host).join(' | ')}`);
@@ -9283,7 +9494,7 @@ test('a malformed report from the queue is named, never drawn as an empty report
     assert.deepEqual(flow.filter((line) => line.startsWith('Report not read')), [CANNOT_READ], `${name}: the sheet names it: ${JSON.stringify(flow)}`);
     assert.equal(sheetButtons(host, 'Try again').length, 1, `${name}: it offers Try again`);
     assert.equal(sheetButtons(host, 'Mark as seen').length, 1, `${name}: it offers Mark as seen`);
-    const text = flow.join('\n');
+    const text = flow.filter((line) => line !== 'Merged at').join('\n');
     assert.ok(!text.includes('What changed') && !text.includes('Why it') && !text.includes('Merged'), `${name}: no report body is drawn`);
     assert.deepEqual(host.opened, [], `${name}: nothing is opened`);
   }
@@ -9500,6 +9711,80 @@ test('every merged digest line in the Decisions view starts at the left of its b
 
 // Whether `inner` is `outer` or drawn beneath it.
 const drawnIn = (outer, inner) => [...walk(outer)].some(([node]) => node === inner);
+
+test('Card and Merge sheets show four live facts and keep evidence above their action footer', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const rendered = (host, label, content) => {
+    const tree = host.render();
+    const sheet = nodeWithId(tree, SHEET_ID);
+    const panel = nodeWithId(tree, SHEET_PANEL_ID);
+    const body = nodeWithId(tree, SHEET_BODY_ID);
+    assert.ok(sheet && panel && body, `${label}: the opener draws the shared sheet and body`);
+    assert.equal(labelOf(sheet), label);
+    assert.ok(called(body, 'overflow_y_scrollbar').length > 0, `${label}: the body scrolls`);
+    const flow = flowOf(body);
+    assert.ok(flow.includes(content), `${label}: the body draws ${content}`);
+    return { tree, sheet, panel, body, flow, label };
+  };
+  const assertFacts = ({ body, flow, label }, facts) => {
+    const labels = facts.map(([name]) => name);
+    assert.deepEqual(flow.filter((line) => labels.includes(line)), labels,
+      `${label}: the body is drawn but its ordered fact labels differ: ${JSON.stringify(flow)}`);
+    const pairs = labels.map((name) => {
+      const group = pathTo(body, name).findLast((node) => flowOf(node).length > 1);
+      return flowOf(group);
+    });
+    assert.deepEqual(pairs, facts, `${label}: each fact groups its label and fixture value`);
+  };
+  const actionFooter = ({ panel, body, label }) => {
+    const footers = panel.kids.filter((kid) => typeof kid !== 'string' && called(kid, 'border_t').length > 0);
+    assert.equal(footers.length, 1, `${label}: the panel draws one action footer`);
+    const [footer] = footers;
+    assert.ok(panel.kids.indexOf(body) >= 0 && panel.kids.indexOf(footer) > panel.kids.indexOf(body),
+      `${label}: the action footer is a separate panel row below the scrolling body`);
+    return footer;
+  };
+
+  const floor = await floorScene({ ...sheetCache(SHEET_CARDS), items: [queueItem('merge', 5)] });
+  await floor.click(cardTileOf(floor.render(), 5));
+  const floorCardSheet = rendered(floor, 'a card #5', 'Ship it');
+  const board = await boardScene('/repos/a', moveCache(SHOW_CARDS));
+  await board.click(titleOf(board.render(), 6));
+  const boardCardSheet = rendered(board, 'a card #6', 'Second work');
+  const mergeReportHost = await openedReport(reportOf({ noScreen: true }));
+  mergeReportHost.settingsValue = { font_family: 'Fira Code' };
+  const mergeSheet = rendered(mergeReportHost, 'a merge 1a2b3c4', 'What changed');
+  const malformedSheet = rendered(await openedReport('queue: the reader printed this instead\n'), 'a merge 1a2b3c4', CANNOT_READ);
+
+  assertFacts(floorCardSheet, [['Stage', 'Awaiting your yes'], ['Agent', 'Not claimed'],
+    ['Blockers', 'No open blockers'], ['Coordinator', 'No Herdr space for this project']]);
+  const floorFooter = actionFooter(floorCardSheet);
+  assert.deepEqual(nodesOf(floorCardSheet.sheet, 'input').map((box) => box.state.placeholder), [MERGE_PLACEHOLDER],
+    'the Floor Card draws one answer input');
+  assert.ok(drawnIn(floorFooter, nodesOf(floorCardSheet.sheet, 'input')[0]), 'the answer input is in the action footer');
+  for (const name of [sendName(5), 'Put aside']) {
+    assert.ok(drawnIn(floorFooter, named(floorCardSheet.sheet, name)), `${name} is in the Floor Card action footer`);
+  }
+
+  assertFacts(boardCardSheet, [['Column', 'Ready'], ['Agent', 'Not claimed'],
+    ['Blockers', 'No open blockers'], ['Coordinator', 'No Herdr space for this project']]);
+  const toggle = sheetSwitchOf(boardCardSheet.tree);
+  assert.deepEqual(switchesIn(boardCardSheet.sheet), [toggle], 'the Board Card draws one Show me first control');
+  assert.ok(drawnIn(actionFooter(boardCardSheet), toggle), 'Show me first is in the Board Card action footer');
+
+  assertFacts(mergeSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', '#12'], ['Outcome', 'Nothing needed you']]);
+  const checks = ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'];
+  assertInOrder(mergeSheet.flow, ['Test results', ...checks], 'the scrolling merge body draws the saved check lines');
+  for (const check of checks) {
+    const font = pathTo(mergeSheet.body, check).flatMap((node) => called(node, 'font_family')).at(-1)?.[0];
+    assert.equal(font, 'Fira Code', `${check} is in the monospace face`);
+  }
+  const mergeFooter = actionFooter(mergeSheet);
+  assert.ok(drawnIn(mergeFooter, named(mergeSheet.sheet, 'Open pull request #12')), 'the pull request is in the Merge action footer');
+  assert.ok(strings(mergeFooter).includes('Seen'), 'the read receipt is in the Merge action footer');
+
+  assertFacts(malformedSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', 'Not read'], ['Outcome', 'Not read']]);
+});
 
 test("the merge sheet's footer is a row of its panel below the scrolling body, for a loaded report and a failed read", async () => {
   const loaded = await openedReport(reportOf({}));

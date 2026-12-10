@@ -25,13 +25,14 @@ this page was proved.
   $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The overlay shows.
 - Open card `<n>`'s sheet: take a fresh `shot`, find the tile marked `#<n>` under "Building" in the `<folder>` row and
   press it the same way. The side sheet slides in over a shade, headed "<folder> card #<n>".
-- Close the sheet: `wtype -k Escape` on the private display. The sheet goes, the Floor shows again and the tile holds
-  the focus ring.
+- Check the [shared sheet design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet): its facts match the
+  card, evidence is readable, and any action footer remains visible when the body scrolls.
+- Close the sheet with Escape, Close and a press outside in separate openings. Each starts a slide out and returns focus
+  to the tile. Controls are inert during exit. Reopen during exit and check that the sheet reverses and retains the new
+  content and focus after the earlier exit would have finished.
+- Open a merged tile and check its real report facts, evidence and fixed action footer in the same way.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-floor -- herdr-app shot $R/floor/view.png`.
-- Frozen observation: the shared header, a 48 high row on `surface` holding the Decisions, Floor and Board tabs, the
-  "Read at" time, Refresh and Close, a row named `<folder>`, and card `<n>`'s tile under "Building", with Refresh drawn
-  at full strength and no `Problem:` line. Where the read lists a merge of today, its tile under "Merged today" shows a
-  green rule at its left; where a merge waits on the owner, its tile under "Awaiting your yes" is lit green. The stand-in
+- Observation: the shared header, project bands and stage headers match the [Floor design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#floor-view). The row named `<folder>` holds card `<n>` under "Building", with Refresh drawn at full strength and no `Problem:` line. Check stage counts against the visible tiles; a known empty stage shows 0, and an incomplete read omits any unsupported total. An unseen merge under "Merged today" has a 3 px `done` rule; a seen merge has a 2 px `border` rule. Where a merge waits on the owner, its tile under "Awaiting your yes" is lit green. The stand-in
   scene in [board.md](board.md) shows both.
 - Failed read: a fresh "Read at" with a `Problem:` line, or a `<folder>` row whose stage cell is a problem line such as
   "Board unreadable: ...". That fails the proof even with the grid drawn.

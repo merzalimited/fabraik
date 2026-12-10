@@ -168,6 +168,12 @@ const REPORT_CHIPS = {
   waited: "Merged after it waited for you",
   disagrees: "Merged, but its record does not add up",
 };
+const REPORT_OUTCOMES = {
+  nothing: "Nothing needed you",
+  waited: "Waited for you",
+  disagrees: "Not known",
+  unread: "Not read",
+};
 const REPORT_WHEN_NEEDED = "This project merges finished work on its evidence unless something needs you.";
 const REPORT_ON_SCREEN = "This project merges finished work on its evidence unless it changes what you see.";
 const REPORT_NOTHING_NEEDED = [
@@ -176,14 +182,14 @@ const REPORT_NOTHING_NEEDED = [
   "It needed no sign-off and is easy to undo.",
   "Its card had no Show me first label when it merged.",
 ];
-const SHEET_WIDTH = 420;
+const SHEET_WIDTH = 460;
 const SHEET_MAX_WIDTH = "92%";
 // The sheet's slide in: its length, and the wait that lets the off-edge draw paint first, two frames at 60 Hz.
 const SLIDE_MS = 150;
 const SLIDE_WAIT_MS = 32;
 // a6 is 65 %, the shade over the Floor or the Board behind the sheet.
 const SHADE_ALPHA = "a6";
-// The Floor's columns after the project's, each named with a dot and an underline in its role.
+// The Floor's stages, each headed by a rule and its count in the stage's role.
 const STAGES = [
   { id: "suggested", label: "Suggested", role: "accent" },
   { id: "ready", label: "Ready to build", role: "ansi5" },
@@ -195,7 +201,7 @@ const COLUMN_STAGES = new Map([["Ready", "ready"], ["In progress", "building"], 
 const PROPOSED = "Proposed: ";
 // The kinds that light a Floor tile.
 const LIT_KINDS = [...TIER_1, "suggested", "failure"];
-const PROJECT_WIDTH = 144;
+const PROJECT_WIDTH = 184;
 const UNREADABLE_ENTRY = "Board unreadable: its board entry is not one this view can read";
 const ORDER_MALFORMED = "the cache's build order is malformed";
 // A card's version as queue.mjs writes it.
@@ -504,6 +510,20 @@ function problemLine(t, text) {
 function mutedLine(t, text) {
   return div().text_color(t.muted).child(text);
 }
+
+// Both sheets read left to right across two equal columns, then on to the next row.
+function sheetFacts(t, facts) {
+  const fact = ([label, value]) => v_flex().flex_1().flex_basis(0).min_w(0)
+    .child(div().text_size(10.5).font_semibold().text_color(t.dim).child(label))
+    .child(value.text_size(12));
+  const row = (pairs) => h_flex().gap(8).children(pairs.map(fact));
+  return v_flex().gap(8).p(10).rounded(7).bg(t.surface).border_1().border_color(t.border)
+    .child(row(facts.slice(0, 2))).child(row(facts.slice(2)));
+}
+
+const sheetWell = (t, lines) => v_flex().gap(8).px(12).py(11).rounded(7).bg(t.background).border_1().border_color(t.border).children(lines);
+const sheetHeading = (t, text) => mutedLine(t, text).text_size(11).font_semibold();
+const sheetTitle = (text) => div().text_size(17).font_semibold().line_height(1.28).child(text);
 
 // A project's Coordinator line: its label muted and its state word in the foreground, on one line; a line with no state
 // word muted.
@@ -940,12 +960,20 @@ function countLine(t, lit, unsure) {
   return [lit > 0 ? div().child(`${lit} need you`) : div().text_color(t.dim).child("Nothing for you")];
 }
 
-// A tile, lit in `role` on a faint fill of it or plain on `raised`, outlined in `muted` on `hover`; its tooltip holds what
-// its capped title can hide. Every tile is a button: a card's opens the card's side sheet and a merged tile its merge's,
-// which Esc closes.
-function floorTile(t, element, tooltip, role) {
-  return element.tooltip(tooltip).flex_none().gap(4).px(9).py(7).rounded(8).border_1()
-    .border_color(role ?? t.border).bg(role ? faint(t, role) : t.raised).hover((s) => s.border_color(t.muted).bg(t.hover));
+// The focus ring and pointer target stay fixed while the face lifts.
+function floorTile(t, button, id, tooltip, tiles, face) {
+  return button.tooltip(tooltip).flex_none().flex().flex_col().min_h(24).rounded(8).border_1()
+    .border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
+    .when(!tiles.inert, (el) => el.on_hover(tiles.hover(id)))
+    .child(face.when(!tiles.inert && tiles.hovered === id, (el) => el.top(-1).border_color(t.muted).bg(t.hover)));
+}
+
+function floorTileFace(t, { role = null, unseen = false, seen = false } = {}) {
+  const rule = role ?? (unseen ? t.done : seen ? t.border : null);
+  return v_flex().relative().overflow_hidden().w_full().gap(4).px(9).py(7).rounded(seen ? 4 : 6).border_1()
+    .border_color(role ?? (seen ? t.border + GHOST_ALPHA : t.border))
+    .bg(role ? faint(t, role) : seen ? t.raised + GHOST_ALPHA : t.raised)
+    .when(rule !== null, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(seen ? 2 : 3).bg(rule)));
 }
 
 // Three 17 px lines at most: the kit has no line clamp, so the rest is cut with no ellipsis.
@@ -963,11 +991,11 @@ function cardTile(t, repository, { card, stage, agent, program, light }, tiles) 
   const state = agent?.report?.state ?? null;
   const tooltip = blocked ? `${ref} ${title}. ${blocked}` : `${ref} ${title}`;
   const returned = tiles.focus(repository, card.card);
-  return floorTile(t, Button.new(`${FLOOR_ID}${repository}#${card.card}`).flex().flex_col(), tooltip, role)
-    .accessibility_label(light ? `${light.label}, ${tooltip}` : tooltip).tab_stop(!tiles.inert)
+  const id = `${FLOOR_ID}${repository}#${card.card}`;
+  const button = Button.new(id).accessibility_label(light ? `${light.label}, ${tooltip}` : tooltip).tab_stop(!tiles.inert)
     .when(!tiles.inert, (el) => el.cursor_pointer().on_click(tiles.open(repository, card.card)))
-    .when(returned !== null, (el) => el.track_focus(returned))
-    .focus((s) => s.border_color(t.foreground))
+    .when(returned !== null, (el) => el.track_focus(returned));
+  const face = floorTileFace(t, { role })
     .when(Boolean(light), (el) => el.child(div().text_size(11).font_semibold().child(light.label)))
     .child(h_flex().items_center().gap(4).when(Boolean(program), (el) => el.child(agentMark(program, quiet, 13)))
       .child(div().text_size(11).text_color(t.muted).child(ref)))
@@ -977,6 +1005,7 @@ function cardTile(t, repository, { card, stage, agent, program, light }, tiles) 
       .when(state === "working", (line) => line.text_color(ink(t, t.working)).child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)))
       .child(AGENT_LINES.get(state))))
     .when(Boolean(blocked), (el) => el.child(div().text_size(11).text_color(t.muted).border_l(2).border_color(t.blocked).pl(6).child(blocked)));
+  return floorTile(t, button, id, tooltip, tiles, face);
 }
 
 // Why a board's merge list cannot be drawn, or null where it can.
@@ -986,48 +1015,60 @@ function mergesCause(merged) {
   return merged.every(isMerge) ? null : "Merges unreadable: an entry is not one this view can read";
 }
 
-// A project's Merged today cell: its merges dated today, each a tile that opens its merge's sheet, or why it cannot say.
-// A read from another day cannot.
-function mergedToday(t, repository, merged, readToday, tiles) {
-  const cause = mergesCause(merged) ?? (readToday ? null : "Not read today");
-  if (cause !== null) return [problemLine(t, cause)];
-  return merged.filter((merge) => isToday(merge.at)).map((merge) => {
-    const time = clock(merge.at);
-    const tooltip = `${time} ${merge.subject}`;
-    const opener = tiles.opener(`${FLOOR_ID}${repository}@${merge.sha}`, { repository, sha: merge.sha, at: merge.at });
-    const unseen = isUnseen(repository, merge.sha);
-    return floorTile(t, opener.flex().flex_col(), tooltip, null).accessibility_label(tooltip).relative().overflow_hidden()
-      .focus((s) => s.border_color(t.foreground))
-      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.done))
-      .child(mergeRow(t, unseen, div().text_size(11).text_color(unseen ? t.muted : t.dim).child(time)))
-      .child(tileTitle(merge.subject));
-  });
+function mergeTile(t, repository, merge, tiles) {
+  const time = clock(merge.at);
+  const tooltip = `${time} ${merge.subject}`;
+  const id = `${FLOOR_ID}${repository}@${merge.sha}`;
+  const button = tiles.opener(id, { repository, sha: merge.sha, at: merge.at }).accessibility_label(tooltip);
+  const unseen = isUnseen(repository, merge.sha);
+  const face = floorTileFace(t, { unseen, seen: !unseen })
+    .child(mergeRow(t, unseen, div().text_size(11).text_color(unseen ? t.muted : t.dim).child(time)))
+    .child(tileTitle(merge.subject));
+  return floorTile(t, button, id, tooltip, tiles, face);
 }
 
-// A project's row. Its first cell holds the name, the Coordinator line where the Coordinator waits on the owner or its
-// state was not read, the count line, then a line for each part of the board the read could not give; a board the view cannot read
-// is one cell naming why, never an empty row. `ties` is null where Herdr's terminal list was not read, and `programs`
-// where its program table was not; `tiles` is what a card's tile, a merged tile and the project's Open board control do
-// while the sheet is open or shut.
-function floorRow(t, board, index, readToday, { ties, programs, tiles }) {
+// These lists drive both the stage cells and the totals. An unread project can hide tiles in every stage.
+function floorProject(board, readToday, agents) {
+  const cause = boardCause(board);
+  if (cause !== null) return { board, cause };
+  const staged = board.cards.map((card) => stagedCard(board, card, agents));
+  const mergeCause = mergesCause(board.merged) ?? (readToday ? null : "Not read today");
+  const columns = STAGES.map(({ id }) => id === "merged"
+    ? { cause: mergeCause, entries: mergeCause === null ? board.merged.filter((merge) => isToday(merge.at)) : [] }
+    : { cause: null, entries: staged.filter(({ stage }) => stage === id) });
+  return { board, cause, staged, columns };
+}
+
+function floorStageCount(rows, position, missingProject) {
+  if (missingProject) return null;
+  let count = 0;
+  for (const { cause, columns } of rows) {
+    if (cause !== null || columns[position].cause !== null) return null;
+    count += columns[position].entries.length;
+  }
+  return count;
+}
+
+// The project cell names partial reads; a board that cannot be read has its own row with its cause.
+function floorRow(t, { board, cause, staged, columns }, index, { ties, tiles }) {
   const rowId = `${FLOOR_ID}row-${index}`;
   const cell = (column) => TableCell.new(`${rowId}-${column}`, column);
-  const stageCell = (column) => cell(column).flex_1().flex_basis(0).min_w(0).flex().flex_col().gap(6).px(6).py(10).text_size(12)
+  const stageCell = (column) => cell(column).flex_1().flex_basis(0).min_w(0).flex().flex_col().gap(6).p(8).text_size(12)
     .border_l(1).border_color(t.border);
   const name = folderName(board.repository);
   const coordinator = coordinatorStatus(board);
-  const project = (lines) => cell(1).flex_none().w(PROJECT_WIDTH).min_w(0).flex().flex_col().gap(6).px(6).py(10).text_size(12)
+  const project = (lines) => cell(1).flex_none().w(PROJECT_WIDTH).min_w(0).flex().flex_col().gap(6).p(12).text_size(12).relative()
+    .when(coordinator.blocked, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.blocked)))
     .child(div().min_w(0).truncate().text_size(14).font_semibold().tooltip(name).child(name))
     .when(Boolean(coordinator.unread || coordinator.blocked), (el) => el.child(coordinatorPill(t, coordinator)))
     .children(lines)
-    .child(h_flex().child(controlButton(t, `${FLOOR_ID}open-${index}`, "Open board", tiles.openBoard(board.repository), tiles.inert)
+    .child(h_flex().mt_auto().pt(6).child(ghostButton(t, `${FLOOR_ID}open-${index}`, "Open board →", tiles.openBoard(board.repository), tiles.inert)
       .accessibility_label(`Open the ${name} board`)));
-  const row = TableRow.new(rowId, index + 2).flex().flex_row().w_full().border_b(1).border_color(t.border);
-  const cause = boardCause(board);
-  if (cause) return row.child(project([])).child(stageCell(2).child(problemLine(t, cause)));
+  const row = TableRow.new(rowId, index + 2).flex().flex_row().w_full().flex_none().rounded(8).bg(t.surface)
+    .border_1().border_color(t.border).overflow_hidden();
+  if (cause !== null) return row.child(project([])).child(stageCell(2).child(problemLine(t, cause)));
   const { cards, orderUnread } = board;
   const waitsUnread = board.waitsOnUnread ?? [];
-  const staged = cards.map((card) => stagedCard(board, card, { ties, programs }));
   const lit = staged.filter(({ stage, light }) => stage !== null && light !== null).length;
   const details = cards.filter((card) => card.unread !== undefined).map((card) => floorRef(card.card));
   const worktreeUnread = cards.some((card) => card.worktree === undefined);
@@ -1043,30 +1084,36 @@ function floorRow(t, board, index, readToday, { ties, programs, tiles }) {
       ...staged.filter(({ card, stage }) => stage === null && card.column !== null && card.column !== "Backlog")
         .map(({ card }) => problemLine(t, `Card ${floorRef(card.card)} is in ${card.column}, which has no stage here`)),
     ]))
-    .children(STAGES.map(({ id }, position) => {
-      const drawn = id === "merged" ? mergedToday(t, board.repository, board.merged, readToday, tiles)
-        : staged.filter(({ stage }) => stage === id).map((entry) => cardTile(t, board.repository, entry, tiles));
-      return stageCell(position + 2).when(drawn.length === 0, (el) => el.bg(t.canvas)).children(drawn);
+    .children(columns.map(({ cause, entries }, position) => {
+      const stage = stageCell(position + 2);
+      if (cause !== null) return stage.child(problemLine(t, cause));
+      if (entries.length === 0) return stage.bg(t.canvas);
+      const draw = STAGES[position].id === "merged" ? mergeTile : cardTile;
+      return stage.children(entries.map((entry) => draw(t, board.repository, entry, tiles)));
     }));
 }
 
-// The grid: it fits the pane's width, since the kit has no sticky column, and only its body scrolls, under a fixed
-// header naming each stage.
-function floorTable(t, projects, readToday, agents) {
-  const heads = STAGES.map(({ label, role }, position) => TableHead.new(`${FLOOR_ID}head-${position + 2}`, position + 2)
-    .flex_1().flex_basis(0).min_w(0).flex().flex_row().items_center().gap(7).px(6).py(9).text_size(12.5).font_semibold()
-    .border_b(2).border_color(t[role])
-    .child(div().flex_none().size(7).rounded(4).bg(t[role]))
-    .child(div().min_w(0).child(label)));
-  return Table.new(`${FLOOR_ID}grid`).accessibility_label("Floor").row_count(projects.length + 1).column_count(STAGES.length + 1)
+// The fixed header and the scrolling bands share the table's column positions.
+function floorTable(t, projects, readToday, agents, missingProject) {
+  const rows = projects.map((board) => floorProject(board, readToday, agents));
+  const heads = STAGES.map(({ label, role }, position) => {
+    const count = floorStageCount(rows, position, missingProject);
+    return TableHead.new(`${FLOOR_ID}head-${position + 2}`, position + 2).flex_1().flex_basis(0).min_w(0)
+      .child(v_flex().mx(4).rounded(6).bg(t.surface).border_1().border_t(0).border_color(t.border).overflow_hidden()
+        .child(div().flex_none().h(2).bg(t[role]))
+        .child(h_flex().min_h(24).px(8).py(6).flex_wrap().items_center().gap(7)
+          .child(div().min_w(0).text_size(11).font_semibold().text_color(t.muted).accessibility_label(label).child(label.toUpperCase()))
+          .when(count !== null, (el) => el.child(countChip(t, t[role], String(count), true).ml_auto()))));
+  });
+  return Table.new(`${FLOOR_ID}grid`).accessibility_label("Floor").row_count(rows.length + 1).column_count(STAGES.length + 1)
     .flex().flex_col().flex_1().min_h(0).w_full()
     .child(TableHeader.new(`${FLOOR_ID}header`).flex_none()
-      .child(TableRow.new(`${FLOOR_ID}head`, 1).flex().flex_row().w_full()
-        .child(TableHead.new(`${FLOOR_ID}head-1`, 1).flex_none().w(PROJECT_WIDTH).border_b(1).border_color(t.border).accessibility_label("Project"))
+      .child(TableRow.new(`${FLOOR_ID}head`, 1).flex().flex_row().w_full().px(1)
+        .child(TableHead.new(`${FLOOR_ID}head-1`, 1).flex_none().w(PROJECT_WIDTH).accessibility_label("Project"))
         .children(heads)))
-    .child(v_flex().id(`${FLOOR_ID}list`).flex_1().min_h(0).overflow_y_scrollbar()
-      .child(TableBody.new(`${FLOOR_ID}body`).flex().flex_col().w_full()
-        .children(projects.map((board, index) => floorRow(t, board, index, readToday, agents)))));
+    .child(v_flex().id(`${FLOOR_ID}list`).flex_1().min_h(0).overflow_y_scrollbar().pt(8).pb(14)
+      .child(TableBody.new(`${FLOOR_ID}body`).flex().flex_col().gap(8).w_full()
+        .children(rows.map((row, index) => floorRow(t, row, index, agents)))));
 }
 
 // The Board column a card is drawn in, or null where it has none: a proposed card is in Backlog whatever its column, as
@@ -1247,10 +1294,9 @@ export default class Queue extends View {
       { keystroke: "tab", action: SHEET_NEXT, context: SHEET_CONTEXT },
       { keystroke: "shift-tab", action: SHEET_PREV, context: SHEET_CONTEXT },
     ]);
-    // The side sheet: whether it is open, the card or merge that opened it (kept after close), the handle focus moves to
-    // inside it, the handles its Close and its end stop track, and the handle the opening tile, line or Board control
-    // tracks, made by each opening, and when the opening was.
+    // Each opening's return handle is also its identity for delayed motion callbacks.
     this.sheetOpen = false;
+    this.sheetClosing = false;
     /** @type {number | null} */
     this.sheetOpenedAt = null;
     this.opener = null;
@@ -1260,6 +1306,8 @@ export default class Queue extends View {
     this.sheetClose = null;
     this.sheetEnd = null;
     this.sheetEntering = false;
+    /** @type {string | null} */
+    this.floorHovered = null;
     // The width a merge report's screenshots are drawn at, as their column's last layout measured it; null until then.
     this.shotWidth = null;
     // A merge sheet's report: the count of report runs, so a reply to any but the latest is dropped, and what the latest
@@ -1526,7 +1574,14 @@ export default class Queue extends View {
       if (menu && !menuForm(item)[index].multiSelect && state.value().trim() !== "") this.chosen.delete(key);
       cx.notify();
     });
-    state.on("submit", (_event, cx) => (menu ? this.sendMenu(item, this.menuEntries(item), isSimple(item) ? SEND_LABEL : MENU_SEND_ALL, cx) : this.send(item, cx)));
+    state.on("submit", (_event, cx) => {
+      // Floor and Board drafts accept input through their current card sheet.
+      if ((this.view === "floor" || this.view === "board")
+        && (!this.sheetOpen || this.opener.repository !== item.repository || this.opener.card !== item.card)) return;
+      if (this.beneathSheet()) return;
+      if (menu) this.sendMenu(item, this.menuEntries(item), isSimple(item) ? SEND_LABEL : MENU_SEND_ALL, cx);
+      else this.send(item, cx);
+    });
     state.on("focus", () => this.typing.add(key));
     state.on("blur", () => this.typing.delete(key));
     return state;
@@ -1739,18 +1794,21 @@ export default class Queue extends View {
     this.boardReturn?.handle.release();
     this.boardReturn = null;
     this.opener = { ...opener, from };
+    this.sheetEntering = !this.sheetOpen && !this.sheetClosing;
     this.sheetOpen = true;
-    this.sheetEntering = true;
+    this.sheetClosing = false;
+    this.floorHovered = null;
     this.sheetOpenedAt = Date.now();
     if (opener.sha !== undefined) this.readReport(cx);
     else if (this.refreshing) this.refreshAgain = true;
     else this.refresh(cx);
     this.sheetFocus.focus();
     cx.notify();
+    if (!this.sheetEntering) return;
     const opening = this.sheetReturn;
     cx.spawn(async (cx) => {
       await cx.sleep(SLIDE_WAIT_MS);
-      if (this.sheetReturn !== opening) return;
+      if (this.sheetReturn !== opening || !this.sheetEntering) return;
       this.sheetEntering = false;
       cx.notify();
     });
@@ -1772,11 +1830,12 @@ export default class Queue extends View {
     return { board, card: board.cards.find((found) => found.card === card) };
   }
 
-  // Closes the sheet at once and gives focus back to the control that opened it, or to the view where its card is no
-  // longer drawn, the last render drew no merge control that opened it, or the Board no longer draws the control, a Needs
-  // you entry that has become a receipt.
+  // Give focus back before the exit, including when the opener has become a receipt or left the view.
   closeSheet(cx) {
+    if (!this.sheetOpen) return;
     this.sheetOpen = false;
+    this.sheetEntering = false;
+    this.sheetClosing = true;
     this.reportRuns += 1;
     let drawn = this.returnDrawn;
     if (this.opener.sha === undefined) {
@@ -1785,6 +1844,23 @@ export default class Queue extends View {
     }
     (drawn ? this.sheetReturn : this.focusHandle).focus();
     cx.notify();
+    const opening = this.sheetReturn;
+    cx.spawn(async (cx) => {
+      // Herdr exposes no transition completion event. Allow time for the first draw of the exit target.
+      await cx.sleep(SLIDE_MS + SLIDE_WAIT_MS);
+      if (this.sheetReturn !== opening || !this.sheetClosing) return;
+      this.sheetClosing = false;
+      cx.notify();
+    });
+  }
+
+  // Native events from a previous draw can arrive after Close or after another sheet opens.
+  sheetAction(action) {
+    if (!this.sheetOpen) return null;
+    const opening = this.sheetReturn;
+    return (...args) => {
+      if (this.sheetOpen && this.sheetReturn === opening) action(...args);
+    };
   }
 
   // A control that opens the side sheet of `opener`, a card or a merge: inert while the sheet is open, and the one that
@@ -1970,7 +2046,7 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // Esc ends a drag, else closes the open sheet, else closes this copy's overlay. In the Decisions view c clears the digest,
+  // Esc ends a drag, closes the sheet, is consumed during its exit, or closes this copy's overlay. In Decisions c clears the digest,
   // and j selects the next waiting card and k the one before, stopping at each end, with no modifier held; none of them
   // acts while an input holds the keyboard, where it is typed text, or while the sheet is open, which keeps every key from
   // the view beneath.
@@ -1978,6 +2054,7 @@ export default class Queue extends View {
     if (key === "escape") {
       if (this.drag !== null) this.endDrag(cx);
       else if (this.sheetOpen) this.closeSheet(cx);
+      else if (this.sheetClosing) cx.stop_propagation();
       else if (this.overlay !== null) closeOverlay(this.overlay);
       return;
     }
@@ -2017,41 +2094,52 @@ export default class Queue extends View {
     return this.sheetOpen && this.view === "decisions";
   }
 
+  itemControlsInert(fromSheet) {
+    return fromSheet ? !this.sheetOpen : this.beneathSheet();
+  }
+
+  itemAction(fromSheet, action) {
+    if (fromSheet) return this.sheetAction(action);
+    return this.beneathSheet() ? null : action;
+  }
+
   // The item's response button, drawn by `build`: the pressed one reads "Working", and every one is off while a command of
   // the item runs.
   response(t, item, name, label, onClick, solid = false, off = false, build = solid ? solidButton : controlButton) {
     const running = this.running.get(item.key);
-    return build(t, `fabraik-queue-${name}-${item.key}`, running === label ? "Working" : label, this.beneathSheet() ? null : onClick,
+    return build(t, `fabraik-queue-${name}-${item.key}`, running === label ? "Working" : label, onClick,
       running !== undefined || off);
   }
 
   // The answer box with its send control at the box's height: off while the box is empty or a command of the item runs.
   // The Inbox's is a square arrow, a spinner while the answer is sent; a view's is a solid "Send", led by the spinner then.
   // A waiting menu's box is its draft `key`, and its send control sends the menu's answer.
-  answerBox(t, item, label, key = versioned(item)) {
+  answerBox(t, item, label, fromSheet, key = versioned(item)) {
     const sending = this.running.get(item.key) === SEND_LABEL;
     const off = this.running.has(item.key) || this.drafts.get(key).value().trim() === "";
-    const inert = this.beneathSheet();
-    const send = item.category === "menu" ? (cx) => this.sendMenu(item, this.menuEntries(item), SEND_LABEL, cx) : (cx) => this.send(item, cx);
+    const send = this.itemAction(fromSheet, (_event, cx) => {
+      if (item.category === "menu") this.sendMenu(item, this.menuEntries(item), SEND_LABEL, cx);
+      else this.send(item, cx);
+    });
     const id = `fabraik-queue-answer-${item.key}`;
     const name = `Send answer for ${menuRecipient(item)}`;
-    const box = h_flex().w_full().items_stretch().gap(6).child(this.answerInput(t, key, label));
+    const box = h_flex().w_full().items_stretch().gap(6).child(this.answerInput(t, key, label, fromSheet));
     if (this.view !== "panel") {
       const word = sending ? h_flex().items_center().gap(6).child(svg(SPINNER).size(14).flex_none().text_color(t.solid_foreground).spin(900)).child("Send") : "Send";
-      return box.child(solidButton(t, id, word, inert ? null : (_event, cx) => send(cx), off).flex_none().accessibility_label(name));
+      return box.child(solidButton(t, id, word, send, off).flex_none().accessibility_label(name));
     }
     const icon = svg(sending ? SPINNER : CHEVRON_RIGHT).size(14).flex_none().text_color(sending ? t.working : off ? t.dim : t.muted);
     return box
       .child(pressedBy(Button.new(id).accessibility_label(name).w(28).flex_none()
         .flex().items_center().justify_center().rounded(6).border_1().border_color(t.border)
-        .focus((s) => s.border_color(t.foreground)).disabled(off), inert ? null : (_event, cx) => send(cx))
-        .when(!off && !inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+        .focus((s) => s.border_color(t.foreground)).disabled(off), send)
+        .when(!off && send !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
         .child(sending ? icon.spin(900) : icon));
   }
 
-  answerInput(t, key, label) {
+  answerInput(t, key, label, fromSheet) {
     return Input.new(this.drafts.get(key)).accessibility_label(label).flex_1().min_w(0).min_h(28).px(8).rounded(6).border_1()
-      .border_color(t.muted).bg(t.background).when(this.beneathSheet(), (el) => el.tab_stop(false).disabled(true));
+      .border_color(t.muted).bg(t.background).when(this.itemControlsInert(fromSheet), (el) => el.tab_stop(false).disabled(true));
   }
 
   // A waiting menu's open card: a deliver question shows the decision card and screenshots of the merge item of its own
@@ -2106,7 +2194,7 @@ export default class Queue extends View {
   // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
   // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
   // could not be delivered, the line saying so.
-  menuResponses(item, t, local) {
+  menuResponses(item, t, local, fromSheet) {
     const session = menuSession(item);
     if (item.delivery === "undelivered") {
       const words = item.words === undefined ? "" : ` Your answer: ${item.words}.`;
@@ -2122,7 +2210,7 @@ export default class Queue extends View {
     const approving = (preferred ?? form[0].options[0]).label;
     const recipient = menuRecipient(item);
     const choice = ({ label }, index) => this.response(t, item, `choice-${index}`, label,
-      (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx), label === approving).accessibility_label(`${label} for ${recipient}`);
+      this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx)), label === approving).accessibility_label(`${label} for ${recipient}`);
     if (isDeliver(item)) {
       const merge = mergeOf(this.cachedItems(), item);
       if (!askedAbout(merge, item)) {
@@ -2138,16 +2226,17 @@ export default class Queue extends View {
     }
     if (!isSimple(item)) {
       const complete = this.menuEntries(item).every((entry) => Object.keys(entry).length > 0);
-      const send = this.response(t, item, "send", MENU_SEND_ALL, (_event, cx) => this.sendMenu(item, this.menuEntries(item), MENU_SEND_ALL, cx), true, !complete);
+      const send = this.response(t, item, "send", MENU_SEND_ALL,
+        this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, this.menuEntries(item), MENU_SEND_ALL, cx)), true, !complete);
       return {
-        lines: form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index))),
+        lines: form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet)),
         buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`))],
       };
     }
     const label = `Other answer for ${recipient}`;
-    if (this.view !== "panel") return { lines: [div().child(label), this.answerBox(t, item, label, menuDraftKey(item, 0))], buttons: form[0].options.map(choice) };
+    if (this.view !== "panel") return { lines: [div().child(label), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))], buttons: form[0].options.map(choice) };
     // The Inbox draws a single question's choices as tiles in the card's body, and its visible label muted.
-    const lines = [mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, menuDraftKey(item, 0))];
+    const lines = [mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))];
     if (item.kind !== "question" || isDeliver(item)) return { lines, buttons: form[0].options.map(choice) };
     return { lines, buttons: [], tiles: form[0].options.map((option, index) => this.optionTile(t, item, index, option, option.label === approving)) };
   }
@@ -2169,8 +2258,9 @@ export default class Queue extends View {
 
   // One question of a waiting menu that takes several or several picks: its text, its options' descriptions, a line saying
   // where it takes more than one pick, a toggle for each option and its own answer box under its visible name.
-  menuGroup(t, item, q, key) {
-    const off = this.beneathSheet() || this.running.has(item.key);
+  menuGroup(t, item, q, key, fromSheet) {
+    const change = this.itemAction(fromSheet, (checked, cx, label) => this.choose(item, q, key, label, checked, cx));
+    const off = change === null || this.running.has(item.key);
     const picked = this.chosen.get(key) ?? new Set();
     const toggle = ({ label }, index) => {
       const on = picked.has(label);
@@ -2180,7 +2270,7 @@ export default class Queue extends View {
         .when(on, (el) => el.bg(tint(t, t.accent)))
         .when(!off, (el) => el.cursor_pointer())
         .when(!off && !on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_change((checked, cx) => this.choose(item, q, key, label, checked, cx))
+        .when(change !== null, (el) => el.on_change((checked, cx) => change(checked, cx, label)))
         .child(label);
     };
     const label = `Other answer to ${q.header}`;
@@ -2188,25 +2278,27 @@ export default class Queue extends View {
       .when(q.multiSelect, (el) => el.child(mutedLine(t, MENU_SEVERAL)))
       .child(h_flex().flex_wrap().gap(6).children(q.options.map(toggle)))
       .child(div().child(label))
-      .child(this.answerInput(t, key, isCoordinatorMenu(item) || isHeldMenu(item) ? `${label} for ${menuRecipient(item)}` : label));
+      .child(this.answerInput(t, key, isCoordinatorMenu(item) || isHeldMenu(item) ? `${label} for ${menuRecipient(item)}` : label, fromSheet));
   }
 
   // The lines and buttons that answer an item; the solid button is its main answer and comes first.
-  responses(item, t) {
-    const local = (name, label, receipt, solid = false) => this.response(t, item, name, label, (_event, cx) => this.mark(item, receipt, true, cx), solid);
-    const written = (name, label, args, receipt, solid = false) => this.response(t, item, name, label, (_event, cx) => this.press(item, label, args, receipt, cx), solid);
+  responses(item, t, fromSheet = false) {
+    const local = (name, label, receipt, solid = false) => this.response(t, item, name, label,
+      this.itemAction(fromSheet, (_event, cx) => this.mark(item, receipt, true, cx)), solid);
+    const written = (name, label, args, receipt, solid = false) => this.response(t, item, name, label,
+      this.itemAction(fromSheet, (_event, cx) => this.press(item, label, args, receipt, cx)), solid);
     const act = (action) => ["act", item.key, action, item.version];
-    if (item.category === "menu") return this.menuResponses(item, t, local);
+    if (item.category === "menu") return this.menuResponses(item, t, local, fromSheet);
     if (item.category === "merge" && hasMenu(this.state.cache.items, item)) return { lines: [mutedLine(t, MERGE_AT_MENU)], buttons: [] };
     if (item.category === "merge") {
       const lines = item.missing === undefined
-        ? [this.answerBox(t, item, `Answer to card ${item.card}`), mutedLine(t, CARRY_LINE)]
+        ? [this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet), mutedLine(t, CARRY_LINE)]
         : [mutedLine(t, UNREAD_VERSION_LINE)];
       return { lines, buttons: [written("park", "Put aside", act("park"), RECEIPTS.park)] };
     }
     if (item.category === "question" && item.answerable) {
       return {
-        lines: [...(this.replaced.has(item.key) ? [mutedLine(t, REPLACED_LINE)] : []), this.answerBox(t, item, `Answer to card ${item.card}`)],
+        lines: [...(this.replaced.has(item.key) ? [mutedLine(t, REPLACED_LINE)] : []), this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet)],
         buttons: [],
       };
     }
@@ -2243,20 +2335,22 @@ export default class Queue extends View {
     return { lines: [], buttons: [] };
   }
 
-  footer(item, t) {
-    const { lines, buttons } = this.responses(item, t);
+  responseContent(item, t, fromSheet) {
+    const { lines, buttons } = this.responses(item, t, fromSheet);
     if (lines.length === 0 && buttons.length === 0) return [];
     const refused = this.failures.get(item.key);
-    return [v_flex().px(16).pt(12).pb(14).gap(8).border_t(1).border_color(t.border).bg(t.popover)
-      .children(lines)
-      .when(Boolean(refused), (el) => el.child(problemLine(t, refused)))
-      .when(buttons.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(buttons)))];
+    return [
+      ...lines,
+      ...(refused ? [problemLine(t, refused)] : []),
+      ...(buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons)] : []),
+    ];
   }
 
   // An item drawn whole as a Decisions card. A card that cannot be drawn is one problem line in its place, so it fails
   // neither the cards beside it nor the view.
   fullCard(item, t) {
     try {
+      const responses = this.responseContent(item, t, false);
       return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
         .child(div().flex_none().w(3).bg(t[KIND_ROLES[item.category]]))
         .child(v_flex().flex_1().min_w(0)
@@ -2266,7 +2360,8 @@ export default class Queue extends View {
               .child(agentNamedMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
               .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
           .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
-          .children(this.footer(item, t)));
+          .when(responses.length > 0, (el) => el.child(v_flex().px(16).pt(12).pb(14).gap(8)
+            .border_t(1).border_color(t.border).bg(t.popover).children(responses))));
     } catch (error) {
       return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
     }
@@ -2276,15 +2371,15 @@ export default class Queue extends View {
   // with a record), above what was done, which wraps inside the card; then the line saying why Undo failed, and where
   // the answer cannot be taken back the line saying why. The Inbox draws it as a flat Handled row: a check, the reference
   // and the title, with a ghost Undo, above those lines indented.
-  receipt(item, mark, t) {
+  receipt(item, mark, t, fromSheet = false) {
     const refused = this.failures.get(item.key);
     const undoable = mark.local || Boolean(mark.record);
     const why = item.category === "menu" ? `No Undo: the ${menuSession(item)} may already have acted, so correct it in its tab`
       : mark.action !== "answer" ? `No Undo: ${folderName(item.repository)}'s queue reader predates it`
       : NO_UNDO_COORDINATOR;
     const panel = this.view === "panel";
-    const undo = () => this.response(t, item, "undo", "Undo", (_event, cx) => (mark.local
-      ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx)),
+    const undo = () => this.response(t, item, "undo", "Undo", this.itemAction(fromSheet, (_event, cx) => (mark.local
+      ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx))),
     false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${menuRecipient(item)}`);
     if (panel) {
       return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
@@ -2298,7 +2393,8 @@ export default class Queue extends View {
           .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
           .when(!undoable, (el) => el.child(mutedLine(t, why).text_color(t.dim).w_full().min_w(0).text_size(11.5))));
     }
-    return v_flex().w_full().gap(4).px(12).py(10).rounded(10).border_1().border_color(t.border)
+    return v_flex().w_full().gap(4)
+      .when(!fromSheet, (el) => el.px(12).py(10).rounded(10).border_1().border_color(t.border))
       .child(h_flex().w_full().items_center().gap(8)
         .child(kindChip(t, item, true))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${cardRef(item)}, ${titleOf(item)}`))
@@ -2362,12 +2458,6 @@ export default class Queue extends View {
     } catch (error) {
       return [problemLine(t, `Queue cache unreadable: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`)];
     }
-  }
-
-  // A waiting item as a Decisions card: its receipt where it is marked handled, else the whole card.
-  decisionCard(item, t) {
-    const mark = this.handledMark(item);
-    return mark ? this.receipt(item, mark, t) : this.fullCard(item, t);
   }
 
   openCoordinator(board, runtime, cx) {
@@ -2566,6 +2656,12 @@ export default class Queue extends View {
     const { ties, programs, terminalsUnread, programsUnread } = this.floorAgents(projects);
     const tiles = {
       inert: this.sheetOpen,
+      hovered: this.floorHovered,
+      hover: (id) => (hovered, cx) => {
+        if (this.sheetOpen || (hovered ? this.floorHovered === id : this.floorHovered !== id)) return;
+        this.floorHovered = hovered ? id : null;
+        cx.notify();
+      },
       open: (repository, card) => (_event, cx) => this.openSheet({ repository, card }, cx),
       opener: (id, merge) => this.sheetOpener(id, merge),
       openBoard: (repository) => () => openView("board", repository),
@@ -2577,7 +2673,7 @@ export default class Queue extends View {
       ...boards.flatMap((board, index) => (isProject(board) ? [] : [problemLine(t, `Problem: board entry ${index + 1} is not one this view can read`)])),
       ...(terminalsUnread === null ? [] : [problemLine(t, `Agent state not read: ${terminalsUnread}`)]),
       ...(programsUnread === undefined ? [] : [problemLine(t, `Agent icons not read: ${programsUnread}`)]),
-      ...(projects.length === 0 ? [] : [floorTable(t, projects, isToday(cache.refreshedAt), { ties, programs, tiles })]),
+      ...(projects.length === 0 ? [] : [floorTable(t, projects, isToday(cache.refreshedAt), { ties, programs, tiles }, projects.length !== boards.length)]),
     ];
   }
 
@@ -2846,6 +2942,13 @@ export default class Queue extends View {
     const written = this.boardMoved?.key === key && typeof this.boardMoved.showFirst === "boolean";
     const on = written ? this.boardMoved?.showFirst : card.showFirst;
     const working = this.boardMove?.key === key && this.boardMove.label === SHOW_FIRST;
+    const write = (checked, cx) => this.writeCard(board, card, {
+      args: ["show-first", key, checked ? "on" : "off"],
+      label: SHOW_FIRST,
+      done: `${SHOW_FIRST} turned ${checked ? "on" : "off"}`,
+      showFirst: checked,
+    }, cx, fromSheet);
+    const change = fromSheet ? this.sheetAction(write) : write;
     return Toggle.new(id).pressed(on).disabled(off).accessibility_label(`${SHOW_FIRST} for card ${card.card}, ${on ? "on" : "off"}`)
       .h(24).px(6).gap(6).flex().items_center().rounded(12).border_1().border_color(t.foreground + GHOST_ALPHA)
       .focus((s) => s.border_color(t.foreground)).text_size(11.5).text_color(off ? t.dim : on ? t.foreground : t.muted)
@@ -2854,12 +2957,7 @@ export default class Queue extends View {
           .transition("left", 120)))
       .when(!off, (el) => el.cursor_pointer())
       .when(!off && !on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_change((checked, cx) => this.writeCard(board, card, {
-        args: ["show-first", key, checked ? "on" : "off"],
-        label: SHOW_FIRST,
-        done: `${SHOW_FIRST} turned ${checked ? "on" : "off"}`,
-        showFirst: checked,
-      }, cx, fromSheet))
+      .when(change !== null, (el) => el.on_change(change))
       .when(working, (el) => el.child("Working"))
       .when(!working, (el) => el.child(SHOW_FIRST));
   }
@@ -3041,13 +3139,6 @@ export default class Queue extends View {
     return cache.items.filter((item) => WAITING.includes(item.category) && this.handledMark(item) === undefined).length;
   }
 
-  // The sheet's body, drawn from the latest read each time: the opening card's detail and the Decisions card of the
-  // item that waits on it, or why the read cannot show it. A card's wait is only denied where every source of the answer
-  // was read.
-  sheetBody(t, cache) {
-    return [...this.readLine(t, cache), ...this.sheetDetail(t, cache)];
-  }
-
   // The line above the earlier read where the loaded read is not one begun at or after the opening: reading, failed, a
   // read begun before the opening that finished last, or a read time the panel cannot trust.
   readLine(t, cache) {
@@ -3066,9 +3157,11 @@ export default class Queue extends View {
   sheetDetail(t, cache) {
     const { repository, card: number } = this.opener;
     const { board, card, cause } = this.openerCard();
-    if (cause !== undefined) return [problemLine(t, cause)];
+    const freshness = this.readLine(t, cache);
+    if (cause !== undefined) return { body: [...freshness, problemLine(t, cause)], actions: [] };
     if (card === undefined) {
-      return [div().child(`Not on the board now: this read lists no open card ${floorRef(number)} in ${folderName(repository)}, so it has closed or left the board`)];
+      const gone = `Not on the board now: this read lists no open card ${floorRef(number)} in ${folderName(repository)}, so it has closed or left the board`;
+      return { body: [...freshness, div().child(gone)], actions: [] };
     }
     const { ties, programs, terminalsUnread } = this.floorAgents(cache.boards.filter(isProject));
     const { stage, agent, program, light } = stagedCard(board, card, { ties, programs });
@@ -3091,37 +3184,60 @@ export default class Queue extends View {
       : outcome === null ? [mutedLine(t, "No What to build section in the card text")]
       : typeof outcome.unread === "string" ? [problemLine(t, `Outcome not read: ${outcome.unread}`)]
       : [div().child(outcome.text), ...(outcome.more ? [mutedLine(t, "The card text goes on past this paragraph.").text_size(12)] : [])];
-    const stageLine = this.view === "board" ? `Column: ${card.column ?? "none"}`
+    const onBoard = this.view === "board";
+    const stageLine = onBoard ? card.column ?? "None"
       : stage === null ? `Not on the Floor now: the card ${card.column === null ? "has no column" : `is in ${card.column}`}`
-      : `Stage: ${/** @type {{ label: string }} */ (STAGES.find(({ id }) => id === stage)).label}${stage === "building" && card.column === "In review" ? ", merging" : ""}`;
-    const stageRole = this.view === "board" ? undefined : STAGES.find(({ id }) => id === stage)?.role;
-    const agentLine = agent ? `${program.name}: ${AGENT_LINES.get(agent.report?.state ?? null)}`
-      : claim ? `Claimed on ${claim.machine}${claim.runtime ? ` in ${claim.runtime}` : ""}` : "Not claimed";
+      : `${/** @type {{ label: string }} */ (STAGES.find(({ id }) => id === stage)).label}${stage === "building" && card.column === "In review" ? ", merging" : ""}`;
+    const agentLine = detailsUnread ? "Not read" : agent ? `${program.name}: ${AGENT_LINES.get(agent.report?.state ?? null)}`
+      : claim ? `Claimed on ${claim.machine}${claim.runtime ? ` in ${claim.runtime}` : ""}` : unmatched === null ? "Not claimed" : "Not matched";
     const item = cache.items.find((found) => found.repository === repository && found.card === number && TIERS.includes(found.category));
-    return [
-      div().text_size(16).font_semibold().line_height(1.3).child(floorTitle(card.title)),
-      v_flex().gap(6).children(outcomeLines),
-      v_flex().gap(6)
-        .child(stageRole === undefined ? div().child(stageLine) : h_flex().child(roleChip(t, t[stageRole], stageLine)))
-        .children(this.view === "board" ? this.sheetShowFirst(t, board, card) : [])
-        .child(blocked ? div().text_color(t.muted).border_l(2).border_color(t.idle).pl(6).child(blocked) : mutedLine(t, "No open blockers"))
-        .child(coordinatorLine(t, coordinator))
-        .children(detailsUnread ? [] : [
-          mutedLine(t, agentLine),
-          ...(unmatched === null ? [] : [problemLine(t, unmatched)]),
-          ...(light ? [div().font_semibold().when(light.role === "blocked", (el) => el.text_color(ink(t, t.blocked))).border_l(2).border_color(t[light.role]).pl(6).child(light.label)] : []),
-          ...(waitsUnread.length === 0 ? [] : [problemLine(t, `What cards wait on not read: ${waitsUnread.join(", ")}`)]),
-          ...(light || waitsUnread.length > 0 || unmatched !== null ? [] : [mutedLine(t, "Nothing here waits on you")]),
-        ]),
-      ...(item === undefined ? [] : [this.decisionCard(item, t)]),
+    const title = floorTitle(card.title);
+    const well = [
+      ...(unmatched === null ? [] : [problemLine(t, unmatched)]),
+      ...(detailsUnread || waitsUnread.length === 0 ? [] : [problemLine(t, `What cards wait on not read: ${waitsUnread.join(", ")}`)]),
+      ...(detailsUnread || light || item || waitsUnread.length > 0 || unmatched !== null ? [] : [mutedLine(t, "Nothing here waits on you")]),
     ];
+    const actions = onBoard ? this.sheetShowFirst(t, board, card) : [];
+    const mark = item === undefined ? undefined : this.handledMark(item);
+    if (item !== undefined) {
+      if (mark !== undefined) actions.push(this.receipt(item, mark, t, true));
+      else {
+        try {
+          const itemTitle = titleOf(item);
+          const detail = this.itemDetail(item, t);
+          const responses = this.responseContent(item, t, true);
+          if (itemTitle !== title) well.push(sheetHeading(t, itemTitle));
+          well.push(...detail);
+          actions.push(...responses);
+        } catch (error) {
+          well.push(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
+        }
+      }
+    }
+    const chip = item !== undefined ? kindChip(t, item, mark !== undefined)
+      : !detailsUnread && light ? roleChip(t, t[light.role], light.label) : null;
+    const body = [
+      ...freshness,
+      ...(chip === null ? [] : [h_flex().child(chip)]),
+      sheetTitle(title),
+      sheetFacts(t, [
+        [onBoard ? "Column" : "Stage", div().child(stageLine)],
+        ["Agent", mutedLine(t, agentLine)],
+        ["Blockers", blocked ? div().border_l(2).border_color(t.idle).pl(6).child(blocked) : mutedLine(t, "No open blockers")],
+        ["Coordinator", coordinator.word === undefined ? mutedLine(t, coordinator.text)
+          : div().when(coordinator.blocked === true, (el) => el.text_color(ink(t, t.blocked))).child(coordinator.word)],
+      ]),
+      sheetWell(t, [sheetHeading(t, "Outcome"), ...outcomeLines]),
+      ...(well.length > 0 ? [sheetWell(t, [sheetHeading(t, "Evidence"), ...well])] : []),
+    ];
+    return { body, actions };
   }
 
-  // A Board card sheet's Show me first, under its stage line: the card's switch, or the line in its place, then the card's
+  // A Board card sheet's Show me first footer content: the card's switch, or the line in its place, then the card's
   // refused or written line. The switch is off while a Board write runs or its line shows, never for the open sheet.
   sheetShowFirst(t, board, card) {
     const key = `${board.repository}#${card.card}`;
-    const { toggle, lines, queued } = this.showFirstSlot(t, SHEET_SHOW_FIRST_ID, board, card, this.boardMove !== null || this.boardMoved !== null, true);
+    const { toggle, lines, queued } = this.showFirstSlot(t, SHEET_SHOW_FIRST_ID, board, card, !this.sheetOpen || this.boardMove !== null || this.boardMoved !== null, true);
     const failure = this.boardFailures.get(key);
     return [
       ...(toggle === null ? [] : [h_flex().child(toggle)]),
@@ -3136,40 +3252,49 @@ export default class Queue extends View {
   seenControl(t) {
     const { repository, sha } = this.opener;
     return isUnseen(repository, sha)
-      ? controlButton(t, SHEET_SEEN_ID, "Mark as seen", (_event, cx) => { this.takeKeyboardInSheet(); markSeen(repository, [sha]); cx.notify(); })
+      ? controlButton(t, SHEET_SEEN_ID, "Mark as seen",
+        this.sheetAction((_event, cx) => { this.takeKeyboardInSheet(); markSeen(repository, [sha]); cx.notify(); }))
       : mutedLine(t, "Seen").h(24).flex().items_center().px(8);
   }
 
-  // A merge sheet's footer, a row below its scrolling body so its controls stay in view: Try again and the seen control
-  // where the report was not read, the seen control alone for a direct change, the seen control and the pull request's
-  // link for a report; null while the report is being looked for or read.
+  // A merge sheet's footer controls: Try again and the seen control where the report was not read, the seen control
+  // alone for a direct change, and the seen control and the pull request link for a report.
   reportFooter(t) {
     const { checking, reading, failure, report } = /** @type {ReportState} */ (this.report);
-    if (checking || reading) return null;
-    const row = h_flex().flex_none().flex_wrap().gap(6).px(16).py(12).bg(t.popover).border_t(1).border_color(t.border);
+    if (checking || reading) return [];
+    const row = h_flex().items_center().justify_between().flex_wrap().gap(8);
     if (failure !== undefined) {
-      return row
-        .child(controlButton(t, SHEET_TRY_ID, "Try again", (_event, cx) => { this.takeKeyboardInSheet(); this.readReport(cx); }))
-        .child(this.seenControl(t));
+      return [row
+        .child(controlButton(t, SHEET_TRY_ID, "Try again", this.sheetAction((_event, cx) => { this.takeKeyboardInSheet(); this.readReport(cx); })))
+        .child(this.seenControl(t))];
     }
-    if (report.direct) return row.child(this.seenControl(t));
+    if (report.direct) return [row.child(this.seenControl(t))];
     const { pull } = report;
-    return row.child(this.seenControl(t))
-      .child(controlButton(t, SHEET_PULL_ID, `Open pull request #${pull.number}`, (_event, cx) => cx.open_url(pull.url)));
+    return [row.child(this.seenControl(t))
+      .child(solidButton(t, SHEET_PULL_ID, `Open pull request #${pull.number}`, this.sheetAction((_event, cx) => cx.open_url(pull.url)), false))];
   }
 
-  // A merge sheet's body: nothing while the kept report is looked for, the line saying its report is being read, or why
-  // it was not; or the report, a group at a time in the owner's order, a field the reader could not read named in its
-  // group's place.
+  // The merge body keeps its opener facts while the report is pending. Each unavailable report field names its state,
+  // with the reader's cause where the evidence would have appeared.
   reportBody(t) {
     const { checking, reading, failure, report } = /** @type {ReportState} */ (this.report);
-    if (checking) return [];
-    if (reading) return [mutedLine(t, "Reading this merge's report")];
-    if (failure !== undefined) return [problemLine(t, `Report not read: ${failure}`)];
-    if (report.direct) return [mutedLine(t, "No report: this change went to main without a pull request.")];
+    const { sha, at } = this.opener;
+    const pending = checking || reading;
+    const unavailable = pending ? "Reading report" : failure !== undefined ? "Not read" : null;
+    const facts = sheetFacts(t, [
+      ["Commit", monoSpan(sha.slice(0, 7))],
+      ["Merged at", monoSpan(clock(at))],
+      ["Pull request", unavailable !== null ? mutedLine(t, unavailable)
+        : report.direct ? mutedLine(t, "No pull request") : monoSpan(`#${report.pull.number}`)],
+      ["Outcome", div().child(unavailable ?? (report.direct ? "Direct change" : REPORT_OUTCOMES[report.outcome]))],
+    ]);
+    if (checking) return [facts];
+    if (reading) return [facts, mutedLine(t, "Reading this merge's report")];
+    if (failure !== undefined) return [facts, sheetWell(t, [problemLine(t, `Report not read: ${failure}`)])];
+    if (report.direct) return [facts, mutedLine(t, "No report: this change went to main without a pull request.")];
     const { pull, card, changed, checks, noScreen, outcome, screenshots } = report;
+    const openLink = this.sheetAction((url, cx) => cx.open_url(url));
     const group = (...children) => v_flex().gap(6).children(children);
-    const heading = (text) => div().text_size(13).font_semibold().child(text);
     const notRead = (name, unread) => problemLine(t, `${name} not read: ${unread}`);
     const reasons = {
       nothing: () => [report.level === "on-screen" ? REPORT_ON_SCREEN : REPORT_WHEN_NEEDED,
@@ -3185,17 +3310,21 @@ export default class Queue extends View {
     };
     return [
       ...(outcome === "unread" ? [] : [h_flex().child(roleChip(t, t[outcome === "disagrees" ? "blocked" : "done"], REPORT_CHIPS[outcome]))]),
-      div().text_size(16).font_semibold().line_height(1.3).child(isUnreadField(card) ? pull.title : card.title),
-      isUnreadField(changed) ? notRead("What changed", changed.unread)
-        : isPlainField(changed) ? group(heading("What changed"), mutedLine(t, PLAIN_NOTE),
-          ...changed.plain.split("\n").map((line) => div().child(line)))
-        : group(heading("What changed"), TextView.markdown(`queue-report-changed-${report.sha}`, changed).on_link_click((url, cx) => cx.open_url(url))),
-      outcome === "unread" ? notRead("Why it did not wait", report.cause)
-        : group(heading(outcome === "waited" ? "Why it waited" : "Why it did not wait"), ...reasons[outcome]().map((line) => div().child(line))),
+      sheetTitle(isUnreadField(card) ? pull.title : card.title),
+      facts,
+      sheetWell(t, isUnreadField(changed) ? [notRead("What changed", changed.unread)]
+        : isPlainField(changed) ? [sheetHeading(t, "What changed"), mutedLine(t, PLAIN_NOTE),
+          ...changed.plain.split("\n").map((line) => div().child(line))]
+        : [sheetHeading(t, "What changed"), TextView.markdown(`queue-report-changed-${report.sha}`, changed)
+          .when(openLink !== null, (el) => el.on_link_click(openLink))]),
+      sheetWell(t, outcome === "unread" ? [notRead("Why it did not wait", report.cause)]
+        : [sheetHeading(t, outcome === "waited" ? "Why it waited" : "Why it did not wait"), ...reasons[outcome]().map((line) => div().child(line))]),
       ...(noScreen
-        ? [group(mutedLine(t, "No visual change"), ...(isUnreadField(checks) ? [notRead("Test results", checks.unread)]
-          : [heading("Test results"), ...checks.map((line) => div().child(line))]))]
-        : screenshots.length === 0 ? [notRead("Screenshots", "it shows no screenshot, and its Evidence section has no line saying no visual change")] : [v_flex().id(SHEET_SHOTS_ID).gap(8).on_size_change(({ width }, cx) => { if (width !== this.shotWidth) { this.shotWidth = width; cx.notify(); } }).children(screenshots.map(shot))]),
+        ? [sheetWell(t, [mutedLine(t, "No visual change"), ...(isUnreadField(checks) ? [notRead("Test results", checks.unread)]
+          : [sheetHeading(t, "Test results"), ...checks.map(monoSpan)])])]
+        : [sheetWell(t, screenshots.length === 0
+          ? [notRead("Screenshots", "it shows no screenshot, and its Evidence section has no line saying no visual change")]
+          : [v_flex().id(SHEET_SHOTS_ID).gap(8).on_size_change(({ width }, cx) => { if (width !== this.shotWidth) { this.shotWidth = width; cx.notify(); } }).children(screenshots.map(shot))])]),
     ];
   }
 
@@ -3204,37 +3333,39 @@ export default class Queue extends View {
   sheet(t, cache, readAge) {
     const { repository, card, sha, at } = this.opener;
     const merge = sha !== undefined;
-    const footer = merge ? this.reportFooter(t) : null;
-    const heading = merge ? `${folderName(repository)} merge ${sha.slice(0, 7)}` : `${folderName(repository)} card ${floorRef(card)}`;
+    const { body, actions } = merge ? { body: this.reportBody(t), actions: this.reportFooter(t) } : this.sheetDetail(t, cache);
+    const project = `${folderName(repository)}${merge ? " merge" : ""}`;
+    const anchor = merge ? sha.slice(0, 7) : floorRef(card);
+    const heading = `${folderName(repository)} ${merge ? "merge" : "card"} ${anchor}`;
+    const close = this.sheetAction((_event, cx) => this.closeSheet(cx));
+    const escape = this.sheetAction((event, cx) => {
+      if (event.key !== "escape") return;
+      this.closeSheet(cx);
+      cx.stop_propagation();
+    });
+    const tab = (backward) => this.sheetAction((_event, cx) => { this.moveInSheet(backward); cx.stop_propagation(); });
     return [
       div().absolute().inset_0().bg(t.chrome + SHADE_ALPHA),
       v_flex().id(SHEET_ID).absolute().top(0).right(0).bottom(0).w(SHEET_WIDTH).max_w(SHEET_MAX_WIDTH)
-        .overflow_hidden().role("dialog").accessibility_label(heading)
-        .track_focus(this.sheetFocus)
-        .key_context(SHEET_CONTEXT)
-        .on_action(SHEET_NEXT, (_event, cx) => { this.moveInSheet(false); cx.stop_propagation(); })
-        .on_action(SHEET_PREV, (_event, cx) => { this.moveInSheet(true); cx.stop_propagation(); })
-        // Esc here closes the sheet alone: it stops before the view's root, which would close the overlay beneath.
-        .on_key_down((event, cx) => {
-          if (event.key !== "escape") return;
-          this.closeSheet(cx);
-          cx.stop_propagation();
-        })
-        .on_mouse_down_out((_event, cx) => this.closeSheet(cx))
-        // A first appearance is not a transition's later change, so the sheet is drawn off the edge first and moved
-        // after the wait, and only the opening that started a wait may end it.
+        .overflow_hidden()
+        .when(this.sheetOpen, (el) => el.role("dialog").accessibility_label(heading).track_focus(this.sheetFocus)
+          .key_context(SHEET_CONTEXT).on_action(SHEET_NEXT, tab(false)).on_action(SHEET_PREV, tab(true))
+          .on_key_down(escape).on_mouse_down_out(close))
+        // Keep the same clipped native panel while the target changes, including a reversal during exit.
         .child(v_flex().id(SHEET_PANEL_ID).relative().size_full().bg(t.surface).border_l(1).border_color(t.border)
-          .left(this.sheetEntering ? SHEET_WIDTH : 0).transition("left", { duration: SLIDE_MS, easing: "ease-out" })
-          .child(h_flex().flex_none().px(16).py(12).gap(8).justify_between().items_start().border_b(1).border_color(t.border)
+          .left(this.sheetEntering || this.sheetClosing ? SHEET_WIDTH : 0).transition("left", { duration: SLIDE_MS, easing: "ease-out" })
+          .child(h_flex().flex_none().px(16).py(12).gap(10).justify_between().items_center().border_b(1).border_color(t.border)
             .child(v_flex().min_w(0).gap(2)
-              .child(div().text_size(14).font_semibold().truncate().child(heading))
-              .when(merge, (el) => el.child(div().text_color(t.dim).text_size(12).child(`merged at ${clock(at)}`)))
-              .when(!merge && Boolean(cache), (el) => el.child(readAge().text_size(12))))
-            .child(controlButton(t, SHEET_CLOSE_ID, "Close", (_event, cx) => this.closeSheet(cx)).track_focus(this.sheetClose)))
-          .child(v_flex().id(SHEET_BODY_ID).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12).text_size(13)
-            .bg(t.canvas).line_height(1.45).children(merge ? this.reportBody(t) : this.sheetBody(t, cache)))
-          .when(footer !== null, (el) => el.child(footer))
-          .child(div().id(SHEET_END_ID).track_focus(this.sheetEnd).tab_stop(true))),
+              .child(h_flex().min_w(0).items_center().gap(6).text_size(14).font_semibold()
+                .child(div().min_w(0).truncate().child(project)).child(monoSpan(anchor).flex_none().text_color(t.muted)))
+              .when(merge, (el) => el.child(h_flex().text_color(t.dim).text_size(11).child("merged at ").child(monoSpan(clock(at)))))
+              .when(!merge && Boolean(cache), (el) => el.child(readAge().text_size(11))))
+            .child(ghostButton(t, SHEET_CLOSE_ID, "Close", close).flex_none().when(this.sheetOpen, (el) => el.track_focus(this.sheetClose))))
+          .child(v_flex().id(SHEET_BODY_ID).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(14).text_size(13)
+            .bg(t.canvas).line_height(1.45).children(body))
+          .when(actions.length > 0, (el) => el.child(v_flex().flex_none().px(16).py(12).gap(8).bg(t.popover)
+            .border_t(1).border_color(t.border).children(actions)))
+          .when(this.sheetOpen, (el) => el.child(div().id(SHEET_END_ID).track_focus(this.sheetEnd).tab_stop(true)))),
     ];
   }
 
@@ -3430,9 +3561,9 @@ export default class Queue extends View {
     if (this.view === "floor") {
       return page
         .child(this.viewHeader(t, cache, div().min_w(0).text_size(13).text_color(t.muted).child("Coloured cards need you.")))
-        .child(v_flex().flex_1().min_h(0).px(20).pt(12).gap(8).text_size(13).line_height(1.35)
+        .child(v_flex().flex_1().min_h(0).px(12).pt(10).gap(8).bg(t.canvas).text_size(13).line_height(1.35)
           .children(failures).children(this.body(t)))
-        .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
+        .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge)));
     }
     // The Board's controls open the side sheet, as the Floor's tiles do, and its strip's last control opens Decisions;
     // it has the Floor's keys.
@@ -3450,7 +3581,7 @@ export default class Queue extends View {
         .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.35)
           .when(failures.length + lines.length > 0, (el) => el.child(boardNotes([...failures, ...lines])))
           .children(cache ? this.body(t) : []))
-        .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
+        .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge)));
     }
     // The Decisions view draws the sheet of a merge over its own controls, which it leaves inert. Before a read is drawn,
     // its state line stands where the detail pane will.
@@ -3463,7 +3594,7 @@ export default class Queue extends View {
         .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
           .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
           .children(cache ? lines : []))
-        .when(this.sheetOpen, (el) => el.children(this.sheet(t, cache, readAge)));
+        .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge)));
     }
     const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
     const inbox = this.inboxItems(cx);
