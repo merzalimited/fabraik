@@ -806,6 +806,33 @@ test('subprocess wire proof: exit codes 3/0/2, read-only index and object store,
   assert.equal(renderMissing.stdout, '');
   assert.match(renderMissing.stderr, /review/i);
 
+  const staleAttempt = writeValidReviewAttempt(dir, { base, head: base, attempt: 'r0' });
+  const inspectReview = (args) => {
+    /** @type {string[]} */ const out = [];
+    /** @type {string[]} */ const err = [];
+    const status = main([...checkArgs(FIXTURE_CHECKS), '--format', 'json', ...args], {
+      cwd: dir,
+      output: { log: (line) => out.push(line), error: (line) => err.push(line) },
+    });
+    return { status, stdout: out.join('\n'), stderr: err.join('\n') };
+  };
+  const selectStale = ['--review-attempt', 'r0'];
+  const staleReason = new RegExp(`attempt "r0" reviewed head ${base.slice(0, 9)}, not current head ${head.slice(0, 9)}$`);
+  for (const args of [[], selectStale]) {
+    const { status, stdout, stderr } = inspectReview(args);
+    assert.equal(status, EXIT_OWED, stderr);
+    const { review } = JSON.parse(stdout);
+    assert.match(review.reason, staleReason);
+    assert.deepEqual(review.seats, []);
+  }
+
+  const supplementalPrompt = join(staleAttempt, 'supplemental', 'prompt.md');
+  writeFileSync(supplementalPrompt, readFileSync(supplementalPrompt, 'utf8').replace(`and head ${base}`, `and head ${head}`));
+  const mixed = inspectReview(selectStale);
+  assert.equal(mixed.status, EXIT_INVALID);
+  assert.match(mixed.stderr, /seats disagree on reviewed head/);
+  rmSync(staleAttempt, { recursive: true });
+
   // 3. Add valid review-pair artifacts -> Codex relay-valid stays owed (exit 3) until --codex-native-verified!
   writeValidReviewAttempt(dir, { base, head });
   const codexPending = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--no-visual-change']);
