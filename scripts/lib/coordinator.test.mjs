@@ -11474,20 +11474,24 @@ function enrolledBoardPage(nodes) {
   return { data: { user: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
 }
 
+// The Home's own label for each kind, which a clone with no scripts/lib/board-config.mjs shares.
+const HOME_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' };
 // The repository ID GitHub gives the enrollment candidate's origin.
 const CANDIDATE_ID = 'R_kgDOCandidate';
 // A Home and product that both turn Herdr on, with the entry recording the candidate's repository ID.
 /** @type {EnrollmentHome} */
-const ENROLLED_HOME = { herdr: true, productHerdr: true, repositoryId: CANDIDATE_ID };
+const ENROLLED_HOME = { herdr: true, productHerdr: true, repositoryId: CANDIDATE_ID, cardKinds: { labels: HOME_KIND_LABELS } };
 
-/** @typedef {{ herdr: boolean, productHerdr: boolean, name?: string, folder?: string, slug?: string, repositoryId?: string }} EnrollmentHome */
+/** @typedef {{ herdr: boolean, productHerdr: boolean, name?: string, folder?: string, slug?: string, repositoryId?: string, cardKinds?: object }} EnrollmentHome */
 // With `home`, the Home's fetched main sets `herdr` and names `mainRuntimes`, Claude Code unless given, the product's GitHub main
 // sets `productHerdr`, and
-// the entry `name`, candidate unless given, records `repositoryId` where given, for the clone of `<owner>/<slug>` at the Home's
-// projects/<folder>, the name and slug unless given.
-/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc', home?: EnrollmentHome }} [overrides] */
+// the entry `name`, candidate unless given, records `repositoryId` and `cardKinds` where given, for the clone of `<owner>/<slug>` at the Home's
+// projects/<folder>, the name and slug unless given. `productConfig` is the source of the clone's scripts/lib/board-config.mjs,
+// none unless given, and `ownerType` is the account type GitHub gives the board's owner, User unless given.
+/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc', home?: EnrollmentHome, productConfig?: string, ownerType?: 'User' | 'Organization' }} [overrides] */
 function enrollmentFixture(t, blocked = false, overrides = {}) {
-  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false, unreadableInventory, home } = overrides;
+  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false, unreadableInventory, home, productConfig, ownerType = 'User' } = overrides;
+  const ownerKey = ownerType.toLowerCase();
   const name = home?.name ?? 'candidate';
   const folder = home ? home.folder ?? name : 'candidate.name';
   const slug = home?.slug ?? folder;
@@ -11509,10 +11513,15 @@ function enrollmentFixture(t, blocked = false, overrides = {}) {
     git(root, 'add', '.agents/factory-settings.json');
     git(root, 'commit', '-m', 'Home settings');
     git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    if (productConfig !== undefined) {
+      mkdirSync(join(clone, 'scripts', 'lib'), { recursive: true });
+      writeFileSync(join(clone, 'scripts', 'lib', 'board-config.mjs'), productConfig);
+    }
   }
   const listPath = join(root, '.agents', 'home-projects.json');
   const projects = [{ name, path: clone, repository, board: { ...board, project: listBoardProject }, coordinated: false,
-    ...(home?.repositoryId === undefined ? {} : { repositoryId: home.repositoryId }) }];
+    ...(home?.repositoryId === undefined ? {} : { repositoryId: home.repositoryId }),
+    ...(home?.cardKinds === undefined ? {} : { cardKinds: home.cardKinds }) }];
   const otherOrigin = `https://github.com/${ENROLLED_OWNER}/other-repository.git`;
   if (blocked) {
     projects.push({ name: 'other', path: join(dirname(root), otherFolder), repository: `${ENROLLED_OWNER}/${otherFolder}`,
@@ -11533,7 +11542,7 @@ function enrollmentFixture(t, blocked = false, overrides = {}) {
     assert.ok(replaced, 'the board fixture has a Ready status to replace');
     replaced.name = 'Ready for enrollment';
   }
-  const boardReply = { data: { user: { login: board.owner, projectV2: { id, number: board.project, closed: boardClosed ?? closed, fields } } } };
+  const boardReply = { data: { [ownerKey]: { login: board.owner, projectV2: { id, number: board.project, closed: boardClosed ?? closed, fields } } } };
   const settings = settingsText({ herdr: home ? home.productHerdr : !blocked, ...(mainRuntimes ? { runtimes: mainRuntimes } : {}) });
   fake('gh', `
 const argValue = (...flags) => args.find((arg, index) => flags.includes(args[index - 1]))
@@ -11555,10 +11564,10 @@ if (args[0] === 'api' && (!method || method === 'GET')
 } else if (args.slice(0, 6).join(' ') === ${JSON.stringify(`repo view --json id,nameWithOwner,defaultBranchRef -- https://github.com/${repository}.git`)}) {
   say('repository id', ${JSON.stringify(JSON.stringify({ id: CANDIDATE_ID, nameWithOwner: repository, defaultBranchRef: { name: 'main' } }))});
 } else if (args[0] === 'api' && args.includes('users/${board.owner}') && (!method || method === 'GET')) {
-  say('owner', argValue('-q', '--jq') === '.type' ? 'User' : JSON.stringify({ type: 'User' }));
+  say('owner', argValue('-q', '--jq') === '.type' ? '${ownerType}' : JSON.stringify({ type: '${ownerType}' }));
 } else if (args[0] === 'api' && args.includes('graphql') && (!method || method === 'POST')
     && !/\\b(?:mutation|items)\\b/.test(query) && /\\bfields\\s*\\(/.test(query)
-    && /\\buser\\s*\\(\\s*login\\s*:\\s*"${board.owner}"/.test(query)
+    && /\\b${ownerKey}\\s*\\(\\s*login\\s*:\\s*"${board.owner}"/.test(query)
     && /\\bprojectV2\\s*\\(\\s*number\\s*:\\s*${board.project}\\s*\\)/.test(query)) {
   say('board fields', ${JSON.stringify(JSON.stringify(boardReply))});
 } else {
@@ -11657,7 +11666,7 @@ test('Home enrollment passes with both read-only Herdr warnings', { skip: NO_EXT
 // portable name; and the entry must record the repository ID GitHub gives its origin, which enrollment prints to record.
 test("ANTI-REGRESSION: Home enrollment reads Herdr from the Home's main, refuses a clone outside projects/<name> or a non-portable name, and prints the origin's repositoryId for a legacy or mismatched entry", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   const failures = (said) => said.match(/^FAIL [^.]+(?=\.)/gm);
-  const recorded = { repositoryId: CANDIDATE_ID };
+  const recorded = { repositoryId: CANDIDATE_ID, cardKinds: { labels: HOME_KIND_LABELS } };
 
   const homeOn = enrollmentFixture(t, false, { home: { herdr: true, productHerdr: false, ...recorded } })(0);
   for (const result of [/^PASS Main Herdr setting\b/m, /^PASS Repository ID\b/m, /^PASS Folder key\b/m]) assert.match(homeOn, result);
@@ -11670,8 +11679,8 @@ test("ANTI-REGRESSION: Home enrollment reads Herdr from the Home's main, refuses
   assert.deepEqual(failures(spaced), ['FAIL Folder key'], spaced);
 
   for (const [row, home] of /** @type {[string, EnrollmentHome][]} */ ([
-    ['a legacy entry', { herdr: true, productHerdr: true }],
-    ['the right slug with the wrong ID', { herdr: true, productHerdr: true, repositoryId: 'R_kgDOOther' }],
+    ['a legacy entry', { herdr: true, productHerdr: true, cardKinds: { labels: HOME_KIND_LABELS } }],
+    ['the right slug with the wrong ID', { herdr: true, productHerdr: true, repositoryId: 'R_kgDOOther', cardKinds: { labels: HOME_KIND_LABELS } }],
   ])) {
     const said = enrollmentFixture(t, false, { home })(1);
     assert.deepEqual(failures(said), ['FAIL Repository ID'], `${row}: ${said}`);
@@ -11715,6 +11724,65 @@ test('Home enrollment names the closed board', { skip: NO_EXTENSIONLESS_FAKES },
 test('Home enrollment refuses Codex-only main settings', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   const said = enrollmentFixture(t, false, { mainRuntimes: ['codex'], home: ENROLLED_HOME })(1);
   assert.match(said, /^FAIL Main Herdr setting\b(?=.*\bcodex\b)(?=.*\bclaude\b)(?=.*\brequir(?:es?|ed)\b)/im);
+});
+
+// The card kinds docs/INSTALL-ISSUE-TYPES.md gives an organization board, written by hand.
+const ORG_KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
+const productKinds = (labels, types) => `export const TRACKER = 'github';
+export const KIND_LABELS = ${JSON.stringify(labels)};
+${types ? `export const KIND_TYPES = ${JSON.stringify(types)};` : ''}`;
+const cardKindsFailures = (said) => said.match(/^FAIL [^.]+(?=\.)/gm);
+
+// new behaviour: the entry records the card kinds the product declares, which enrollment prints to record
+test('Home enrollment checks the recorded card kinds against an organization product that declares types', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const productConfig = productKinds(HOME_KIND_LABELS, ORG_KIND_TYPES);
+  const expected = { labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES };
+  const matching = enrollmentFixture(t, false, { ownerType: 'Organization', productConfig, home: { ...ENROLLED_HOME, cardKinds: expected } })(0);
+  assert.match(matching, /^PASS Card kinds\b/m, matching);
+
+  for (const [row, cardKinds] of /** @type {[string, object | undefined][]} */ ([
+    ['no card kinds', undefined],
+    ['labels only', { labels: HOME_KIND_LABELS }],
+    ['another type', { labels: HOME_KIND_LABELS, types: { ...ORG_KIND_TYPES, task: 'Chore' } }],
+  ])) {
+    const said = enrollmentFixture(t, false, { ownerType: 'Organization', productConfig, home: { ...ENROLLED_HOME, cardKinds } })(1);
+    assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], `${row}: ${said}`);
+    assert.ok(said.includes(`"cardKinds": ${JSON.stringify(expected)}`), `${row}: the value to record is printed; ${said}`);
+  }
+});
+
+// new behaviour: a label product's own label for each kind is the value to record
+test('Home enrollment expects the label product\'s own card kinds', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const labels = { ...HOME_KIND_LABELS, task: 'chore' };
+  const productConfig = productKinds(labels);
+  const matching = enrollmentFixture(t, false, { productConfig, home: { ...ENROLLED_HOME, cardKinds: { labels } } })(0);
+  assert.match(matching, /^PASS Card kinds\b/m, matching);
+
+  const home = enrollmentFixture(t, false, { productConfig, home: { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } } })(1);
+  assert.deepEqual(cardKindsFailures(home), ['FAIL Card kinds'], home);
+  assert.ok(home.includes(`"cardKinds": ${JSON.stringify({ labels })}`), `the product's labels are printed; ${home}`);
+});
+
+// new behaviour: a clone with no scripts/lib/board-config.mjs takes the Home's own labels
+test('Home enrollment expects the Home\'s labels as card kinds for a script-free clone', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const matching = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } } })(0);
+  assert.match(matching, /^PASS Card kinds\b/m, matching);
+
+  const other = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: { ...HOME_KIND_LABELS, task: 'chore' } } } })(1);
+  assert.deepEqual(cardKindsFailures(other), ['FAIL Card kinds'], other);
+  assert.ok(other.includes(`"cardKinds": ${JSON.stringify({ labels: HOME_KIND_LABELS })}`), `the Home's labels are printed; ${other}`);
+});
+
+// new behaviour: a product configuration enrollment cannot trust fails the check with a one-line cause
+test('Home enrollment fails the card kinds check for a product configuration that throws or declares types on a user-owned board', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const recorded = { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } };
+  const throwing = enrollmentFixture(t, false, { productConfig: "throw new Error('card kinds fixture failure');", home: recorded })(1);
+  assert.deepEqual(cardKindsFailures(throwing), ['FAIL Card kinds'], throwing);
+  assert.match(throwing, /^FAIL Card kinds\b.*card kinds fixture failure.*$/m, throwing);
+
+  const typed = enrollmentFixture(t, false, { productConfig: productKinds(HOME_KIND_LABELS, ORG_KIND_TYPES),
+    home: { ...recorded, cardKinds: { labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES } } })(1);
+  assert.deepEqual(cardKindsFailures(typed), ['FAIL Card kinds'], typed);
 });
 
 // new behaviour

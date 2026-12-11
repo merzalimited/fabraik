@@ -279,3 +279,41 @@ test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, a
     repository: 'enrolled-owner/example-repo', repositoryId: 'R_kgDOExample' });
   assert.equal(launchable(spaced), false, 'a name a Claude Code startup refuses, under a home naming Claude Code');
 });
+
+// new behaviour: an entry may record its card kinds as `{ labels, types? }` mirroring KIND_LABELS and KIND_TYPES
+// (docs/INSTALL-ISSUE-TYPES.md); a missing value stays valid and a malformed one refuses the list naming the field.
+const CARD_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
+const CARD_KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
+const withCardKinds = (cardKinds) => JSON.stringify({ projects: [entry({ cardKinds })] });
+const refuseCause = (cause) => new Error(cause);
+
+test('home project: a list accepts an entry recording card kinds as labels, labels and types, or nothing', () => {
+  for (const cardKinds of [{ labels: CARD_KIND_LABELS }, { labels: CARD_KIND_LABELS, types: CARD_KIND_TYPES }]) {
+    const [listed] = projectsFromListBytes(withCardKinds(cardKinds), refuseCause);
+    assert.deepEqual(/** @type {{ cardKinds?: unknown }} */ (listed).cardKinds, cardKinds);
+  }
+  const [bare] = projectsFromListBytes(JSON.stringify({ projects: [entry()] }), refuseCause);
+  assert.equal(/** @type {{ cardKinds?: unknown }} */ (bare).cardKinds, undefined, 'an entry without card kinds stays valid');
+});
+
+test('home project: a list refuses malformed card kinds, naming cardKinds', () => {
+  const fourKinds = { feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
+  for (const [row, cardKinds] of /** @type {[string, unknown][]} */ ([
+    ['a string', 'epic'],
+    ['an array', []],
+    ['null', null],
+    ['no labels', {}],
+    ['labels missing a kind', { labels: fourKinds }],
+    ['labels with an extra kind', { labels: { ...CARD_KIND_LABELS, spike: 'spike' } }],
+    ['an empty label', { labels: { ...CARD_KIND_LABELS, bug: '' } }],
+    ['a non-string label', { labels: { ...CARD_KIND_LABELS, bug: 5 } }],
+    ['types that are not an object', { labels: CARD_KIND_LABELS, types: 'Epic' }],
+    ['types missing a kind', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, docs: undefined } }],
+    ['an empty type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: '' } }],
+    ['an untrimmed type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: ' Bug' } }],
+    ['two kinds sharing a type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: 'Task' } }],
+  ])) {
+    assert.throws(() => projectsFromListBytes(withCardKinds(cardKinds), refuseCause),
+      (error) => !(error instanceof TypeError) && /\bcardKinds\b/.test(/** @type {Error} */ (error).message), row);
+  }
+});
