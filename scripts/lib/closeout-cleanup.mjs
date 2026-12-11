@@ -1354,7 +1354,8 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
 // worktree registered in the temporary folder, the latter only while it is the folder read, then its jobs with every git
 // command run in the clone. A hold, failed read or throw prints its cause naming the clone and counts the project not swept.
 // Only the scoped project sweep, the one given `wake`, binds a clone whose entry records a repositoryId to its Home; the
-// unscoped sweep leaves that clone to repositoryCleanup's enrolled hold, so only `sweep --project` removes its jobs.
+// unscoped sweep counts such a project not swept, wherever its clone lives, before any read in the clone's job worktrees,
+// so only `sweep --project` removes its jobs.
 /** @param {SweepWake} [wake] */
 async function sweepProject(name, clone, home, seams, tally, folder, outer, wake) {
   const notSwept = (cause) => {
@@ -1366,6 +1367,7 @@ async function sweepProject(name, clone, home, seams, tally, folder, outer, wake
     const held = preflight(clone, seams);
     if (held) return notSwept(held);
     const { repository, repositoryId } = localHomeProject({ home, name, git: gitReader(seams) });
+    if (!wake && repositoryId !== undefined) return notSwept(HOME_SWEEP_ONLY);
     const project = { ...seams, root: clone };
     await repositoryCleanup(project, clone, async (operating, scope) => {
       if (scope && scope.origin !== repository.toLowerCase()) return notSwept('the selected clone origin changed while waiting for its cleanup lock');
@@ -1383,7 +1385,7 @@ async function sweepProject(name, clone, home, seams, tally, folder, outer, wake
       }
       await sweepCards(inventory, operating, tally, temporary, scope, outer);
       scope?.verifyRoot();
-    }, notSwept, wake, wake && repositoryId !== undefined ? { home, repositoryId } : undefined);
+    }, notSwept, wake, repositoryId !== undefined ? { home, repositoryId } : undefined);
   } catch (error) {
     notSwept(errorReason(error));
   }

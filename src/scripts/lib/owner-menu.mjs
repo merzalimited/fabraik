@@ -198,14 +198,15 @@ function currentVersion({ card, git }, cwd) {
 // The checkout a deliver menu's version is read from, with git run there: where a coordinated project `cwd`'s Home list
 // names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise the
 // session's own `cwd`, as for a Home's own job in a linked worktree of the Home. A Home naming no such worktree for that
-// project throws, and so does the Home's main checkout, whose git folder is its common git folder, where `repo` is set
-// and no coordinated project records it, so the version and the repository are unread rather than the Home's own.
+// project throws, and so does a main checkout, whose git folder is its common git folder, where `repo` is set and no
+// coordinated project records it, its project list readable or not, so the version and the repository are unread rather
+// than the Home's own.
 function deliverCheckout({ card, repo, git }, cwd) {
   const projects = listedProjects(cwd);
   const listed = projects?.find((entry) => entry.coordinated === true && entry.repositoryId !== undefined
     && entry.repositoryId === repo);
   if (!listed) {
-    if (projects && repo) {
+    if (repo) {
       const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).trim().split('\n');
       if (gitDir === commonDir) throw new Error(`the Home ${cwd} coordinates no project with repository ${repo}`);
     }
