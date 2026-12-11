@@ -272,6 +272,9 @@ test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, a
   const service = entry({ name: 'launched', path: clone('launched-service', 'enrolled-owner/launched-repo', launchHome),
     repository: 'enrolled-owner/launched-repo', repositoryId: launchedId });
   assert.equal(launchable(service), false, 'a clone at projects/<name>-service');
+  const elsewhere = entry({ name: 'launched', path: clone('launched', 'enrolled-owner/launched-repo', join(base, 'elsewhere-home')),
+    repository: 'enrolled-owner/launched-repo', repositoryId: launchedId });
+  assert.equal(launchable(elsewhere), false, 'a clone named launched under another folder\'s projects');
   const spaced = entry({ name: 'Example Project', path: clone('Example Project', 'enrolled-owner/example-repo', launchHome),
     repository: 'enrolled-owner/example-repo', repositoryId: 'R_kgDOExample' });
   assert.equal(launchable(spaced), false, 'a name a Claude Code startup refuses, under a home naming Claude Code');
