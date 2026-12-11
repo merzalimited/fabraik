@@ -75,10 +75,13 @@ has its authority's existing answers confirmed, with no edit. Markers stay. Appl
 confirmed, in one commit through step 3's rules; a partial floor is never committed, because a first product card could
 run against starter safety rows.
 
-**File the follow-ups with blockers.** After the floor commit, propose through to-tickets, each with the setup card as
-its open blocker in the tracker's native form (GitHub, Markdown `Blocked by:`, Jira, Azure DevOps and Linear each have
-one), filed in `Backlog`, never `Ready`: a `Ready` card whose blocker closes unmerged can be started automatically by
-a coordinator.
+**File the follow-ups with blockers.** Record item (e) in the setup job's worklog first, so a resumed session has it,
+and list the cards that already carry the setup blocker, filing only the missing ones. After the floor commit, propose
+through to-tickets, each with the setup card as its open blocker in the tracker's native form (GitHub, Markdown
+`Blocked by:`, Jira, Azure DevOps and Linear each have one). Every card that carries the blocker waits in `Backlog`,
+never `Ready`, until the closeout report: a newly filed card, a card the observer is folded into, and an existing
+product card the owner agrees to block, which moves from `Ready`. A `Ready` card whose blocker closes unmerged can be
+started automatically by a coordinator.
 
 - the first product card, carrying item (e) in its acceptance;
 - one card per document that still holds the marker;

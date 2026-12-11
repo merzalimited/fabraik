@@ -410,7 +410,7 @@ Start the card in a fresh session.
 ### Pick your first product card
 
 Once the setup report confirms the floor is on `main`, name your first product card for `Ready` or type `/resume` and
-pick its row. It carries the observer you confirmed: its entry point, the result you expect to see and the command that
+name that card. It carries the observer you confirmed: its entry point, the result you expect to see and the command that
 shows it. The follow-up cards for the deferred pages come after.
 
 Once those pages are complete, `blanks: healthy; no action needed` covers only the checked starter documents. For a

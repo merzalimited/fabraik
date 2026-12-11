@@ -11,8 +11,8 @@ the other starter documents afterwards.
 ## Propose a setup card
 
 Start after you commit and merge the installation. If a setup card already exists and its approved criteria fit
-[the floor](#propose-a-setup-card), reuse it. A broad card is first narrowed through the installed
-[to-tickets skill](../.agents/skills/to-tickets/SKILL.md) approval, with the follow-up cards recorded. Otherwise, use
+[the floor](#confirm-the-floor), reuse it. Narrow a broad card first through the installed
+[to-tickets skill](../.agents/skills/to-tickets/SKILL.md) approval, and record the follow-up cards. Otherwise, use
 that skill to propose one. The card covers confirming the floor, the blockers on the follow-up cards and the actual
 checker verification.
 
@@ -55,36 +55,37 @@ to find the rules while completing `docs/README.md`.
 Setup preserves shared workflow bytes, existing customer content and standards pointers with their authorities. A
 changed proposal needs confirmation again. Unanswered questions, a refusal or an interruption keep unfinished starter
 text and leave a named list of what remains. A rerun while the setup card is open resumes the floor run, or
-resumes at filing the follow-up cards once the floor commit exists.
+resumes at filing the follow-up cards once the floor commit exists, filing only the cards still missing.
 
 ### Block the follow-up cards
 
 After the floor commit, setup proposes these cards through to-tickets. Each carries the setup card as its open
-blocker, in your tracker's native form, and setup files each in `Backlog`, because a `Ready` card whose blocker closes
-unmerged can start automatically:
+blocker, in your tracker's native form. Every card with that blocker waits in `Backlog`, because a `Ready` card whose
+blocker closes unmerged can start automatically:
 
 - your first product card, with its observer in the acceptance criteria;
 - one card for each starter page that stays blank;
 - for a repository with a screen, one card for the verification skill and feature map.
 
-Setup also offers the same blocker for each product card you already have. Setup files no card without it.
+Setup also offers the same blocker for each product card you already have, and a card that takes it moves from `Ready`
+to `Backlog`. Setup files no card without it.
 
 A tracker frees a blocked card once its blocker closes as completed, whether or not anything merged; Linear also
 frees it on canceled or duplicate. So the setup job reports, at closeout, whether `AGENTS.md` on fetched `main` holds
 no `Starter:` clause in the starter line of "Hard constraints", the `security review` row and the `hard to undo` row.
-After that report, name your first product card for `Ready` or pick it. If the setup card closes without merging, the
+Once that report confirms the floor is on `main`, name your first product card for `Ready` or pick it. If the setup card closes without merging, the
 floor is absent and the blocked cards stay unpicked.
 
 ### Return later
 
 A later run starts from a follow-up card's own job worktree and completes that card's documents. It first shows the
 three gating rows and asks you to confirm them again. It proposes only the starter part of a section that is still
-open, and never proposes confirmed content again. Where the sweep is on, the three documentation format pages are
+open, and by default leaves confirmed content as it is. Where the sweep is on, the three documentation format pages are
 among those documents. For a repository with a screen, setup also proposes the verification skill and feature map,
 and drives every feature page once you confirm them. It also points out code checks your repository lacks, for you to
 decide on. The [setup skill's proposal
 step](../.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
-Pack pages are not starters: setup reads them and edits none.
+Pack pages are not starters: setup reads them and leaves them as they are unless you confirm an exact change.
 
 ## Confirm the result
 
@@ -137,7 +138,7 @@ through a pull request, keeping any exclusions of your own. The gate reads the h
 the direct route once that change merges. Init names a differing helper when it finishes; this step applies after a
 refused run too.
 
-Setup leaves the pack pages as init wrote them and applies no configuration. To use a pack's tool config block, apply it
+Setup leaves the pack pages as init wrote them, [unless you confirm an exact change](../.agents/skills/fabraik-setup/SKILL.md#1-explore-the-installed-documents-and-product), and applies no configuration. To use a pack's tool config block, apply it
 to the product's own config files through an ordinary card.
 
 ## Next steps
