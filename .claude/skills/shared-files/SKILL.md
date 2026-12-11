@@ -353,8 +353,9 @@ A home, the repository whose operating root's `.agents` folder holds `home-proje
 and Claude Code job worktrees under `worktrees/`. Its settings are: that file, which lists each project as
 `{ "projects": [ { "name": "<project>", "path": "<absolute path of the clone>", "repository": "<owner>/<name>", "board":
 { "tracker": "github", "owner": "<board owner>", "project": <project number> }, "repositoryId": "<GitHub node ID>",
+"cardKinds": { "labels": { "<kind>": "<label>" }, "types": { "<kind>": "<issue type>" } },
 "coordinated": true } ] }` for finding its clone and reading its cards. `repositoryId` is the ID `gh api
-repos/<owner>/<name> --jq .node_id` prints, and each is unique; `check-enrollment` prints the one to record. A job
+repos/<owner>/<name> --jq .node_id` prints, and each is unique; `check-enrollment` prints the one to record. `cardKinds` maps the five card kinds to their labels and, only for an organisation project using native issue types, to their issue types; the `Card kinds` check of `check-enrollment` prints the value to record. The queue panel and the local retro read an enrolled project through this entry and its Home, never a script in the clone. A job
 starts and publishes only for an entry that records it, while an entry without it still serves reads and keeps its
 ordinary cleanup. A job's entry has its clone at `<home>/projects/<name>`, and `<name>` holds only letters, digits, `.`, `_` and `-`, ends in no `.` and is
 no Windows device name. A project's clone carries no Fabraik file or git setting. `coordinated` is optional and a boolean; `true` makes the home's coordinator

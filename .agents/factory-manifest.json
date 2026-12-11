@@ -179,7 +179,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
-      "sha256": "18907ca14afb4f6764d44e722ca760f20d570088db834d8e89bc95cfda17006d"
+      "sha256": "3d0e5f511c22117708446970d31b645df669f109355643ef3c642432cc0e90a9"
     },
     {
       "path": ".agents/skills/herdr-setup/references/windows.md",
@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "432c069202397269cc2b80e49db7f2641e4ccbef7eebc77b937738d846090a5d"
+      "sha256": "75b50539df75acb3dcb543c7b183482db3cca68ee72f4e17c595deacd7444a84"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -411,7 +411,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "2fde4d1c1fe2567fc951e3c047708743c1325bf17c85fca5c912c4e30cc42951"
+      "sha256": "6d8f324b99cf804149a60b77655c882522c06df6816451e71875e24a5777fe97"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -843,7 +843,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
-      "sha256": "18907ca14afb4f6764d44e722ca760f20d570088db834d8e89bc95cfda17006d"
+      "sha256": "3d0e5f511c22117708446970d31b645df669f109355643ef3c642432cc0e90a9"
     },
     {
       "path": ".claude/skills/herdr-setup/references/windows.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "432c069202397269cc2b80e49db7f2641e4ccbef7eebc77b937738d846090a5d"
+      "sha256": "75b50539df75acb3dcb543c7b183482db3cca68ee72f4e17c595deacd7444a84"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1075,7 +1075,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "2fde4d1c1fe2567fc951e3c047708743c1325bf17c85fca5c912c4e30cc42951"
+      "sha256": "6d8f324b99cf804149a60b77655c882522c06df6816451e71875e24a5777fe97"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
