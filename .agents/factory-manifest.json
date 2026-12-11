@@ -1589,7 +1589,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "b9f97c7f3b75854c30b31ba6c2c699ab87bbc25363ec8d67895e5b178dd29a29"
+      "sha256": "e60d41b5a554f48f0cff816556cab42fc9024e774bb738060b166df9500a5fa3"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "b8561c8b80f41c0e6c4432aa3be8753c2e4f8017ab1b0bee5faedcbca5111504"
+      "sha256": "f16eb5d1db492854a2aa58c6e13a413cc6774e2ee8e8c56e075e5c983112ad20"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
@@ -1941,7 +1941,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "8b4c3136dd2fb9230aaa88a22f297affdb8fe3900755945ade98776ba38075c7"
+      "sha256": "e8926dcab1599b1be0b81bd6923089f8fd7423fdb66af34a35a66ef96577293d"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

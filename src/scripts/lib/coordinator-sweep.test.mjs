@@ -14,7 +14,7 @@ import { repairWorkflowSnapshot } from './workflow-pin.mjs';
 import { SCRIPTS, COMMAND, OFF_LINUX, settingsText, space, SESSION, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit,
   LANE_CONTRACT, pinnedRoot, pinMark, WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord,
   lockProbeCode, externalLockProbe, wireFixture, DELIVERY_REPO, READY, deliveryWorld, nodeProcessFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER,
-  homeListing, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
+  homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const WAKE_RECEIPT = '- 2026-12-03T10:13:43.514Z | job-cards | `["node","--test","scripts/lib/coordinator.test.mjs"]` | exit 0 | completed=2026-12-03T10:14:51.141Z | elapsedMs=67626.25972 | rerunReason=`null` | temp=empty | tests=unread | scope=root | head=b52a05635c722577f3b88e4786182737b665827f tree=dirty diff=6e4fc0cda26a1197';
@@ -39,13 +39,19 @@ function wakeIdentity(path) {
 // With `survivor`, the base commit holds the shared contracts and the settled-root-advance marker and its snapshot is the
 // pin of every live job: each card of `merges`, in order, is a live Claude job done at the root whose squash merge
 // `tips` records on top of the one before, not yet on main or the bare origin, and the survivor works in its worktree.
+// With `homeLaunch`, the Home's fetched main enables Herdr and its list coordinates `enrolled`, whose clone is at the Home's
+// projects/<enrolled>, records R_<enrolled> and keeps no settings or list of its own; each job terminal is launched at
+// the Home, carries that ID in its fabraik.repository label, and its witness names the Home as its launch folder.
 function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', foreground = 'claude', cascade = false,
-  enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]) } = {}) {
+  enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]),
+  homeLaunch = false } = {}) {
   const { root: launchRoot, realGit, git, fake, calls, run } = wireFixture(t, {
-    listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], privateCommands: true,
+    listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], enrolled: homeLaunch, privateCommands: true,
   });
   const scratch = dirname(launchRoot);
-  const root = enrolled ? join(scratch, enrolled) : launchRoot;
+  const root = enrolled ? projectFolder(launchRoot, enrolled, homeLaunch) : launchRoot;
+  // The folder each job terminal is launched in.
+  const launchFolder = homeLaunch ? launchRoot : root;
   const repository = enrolled ? `${ENROLLED_OWNER}/${enrolled}` : DELIVERY_REPO;
   const origin = `https://github.com/${repository}.git`;
   const spaceId = enrolled ? `sp-${enrolled}` : 'spproject1';
@@ -64,7 +70,7 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
     checkpoint: join(folder, `card-${card}.json`),
     witness: join(folder, `witness-${generation(card)}.json`),
   });
-  const generation = (card) => wakeHash(JSON.stringify([addressOf(card), 1795089982434 + card, WAKE_PARENT, root]));
+  const generation = (card) => wakeHash(JSON.stringify([addressOf(card), 1795089982434 + card, WAKE_PARENT, launchFolder]));
   const inRoot = (...args) => git(root, ...args);
   const selected = local[0];
   const isCodex = (card) => codexJob && card === selected;
@@ -79,8 +85,16 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
   const issueRead = (card) => ['issue', 'view', String(card), '--repo', provider, '--json', 'state,stateReason'];
   const pullRead = (card) => ['pr', 'list', '--repo', provider, '--head', branch(card), '--state', 'merged', '--json',
     'url,number,state,headRefName,headRefOid,mergeCommit,isCrossRepository,baseRefName,mergedAt,body'];
-  writeCoordinatedList(root, []);
-  writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText());
+  if (homeLaunch) {
+    writeCoordinatedList(launchRoot, [enrolled], true);
+    writeFileSync(join(launchRoot, '.agents', 'factory-settings.json'), settingsText());
+    git(launchRoot, 'add', '--', '.agents');
+    git(launchRoot, 'commit', '-qm', 'enroll the fixture project');
+    git(launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  } else {
+    writeCoordinatedList(root, []);
+    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText());
+  }
   if (survivor) {
     for (const [path, text] of [['.claude/settings.json', '{"hooks":{}}\n'], ['scripts/lib/workflow-pin.mjs', '// pin\n'], [LANE_CONTRACT, '// lane\n'],
       [WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES]]) {
@@ -90,8 +104,10 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
     // A project ignores its job worktrees, so the root checkout stays clean while they exist.
     writeFileSync(join(root, '.git', 'info', 'exclude'), '/.claude/worktrees/\n');
   }
-  inRoot('add', '--', ...(survivor ? ['.'] : ['.agents']));
-  inRoot('commit', '-qm', 'fixture main settings');
+  if (!homeLaunch) {
+    inRoot('add', '--', ...(survivor ? ['.'] : ['.agents']));
+    inRoot('commit', '-qm', 'fixture main settings');
+  }
   if (survivor) repairWorkflowSnapshot({ cwd: root, commit: inRoot('rev-parse', 'main') });
   const tips = new Map();
   let mergeTip = inRoot('rev-parse', 'main');
@@ -152,14 +168,14 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
     const address = addressOf(card);
     const labels = { ...keptLabels(card), 'fabraik.workflow': fetched, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high',
       'fabraik.space': spaceId, 'herdr.space': spaceId, 'herdr.tab': tabOf(card),
-      ...(card === 7 ? { 'fabraik.stopped': 'limit' } : {}) };
+      ...(card === 7 ? { 'fabraik.stopped': 'limit' } : {}), ...(homeLaunch && { 'fabraik.repository': `R_${enrolled}` }) };
     const live = survivor ? merges.includes(card) || card === survivor : card === 5;
     const { record } = keptTerminal(address, card, live && !finished ? 'live' : 'finished', labels);
     if (isCodex(card)) {
       const { 'fabraik.session': _session, ...nativeLabels } = labels;
       Object.assign(record, { argv: ['codex'], labels: { ...nativeLabels, 'fabraik.runtime': 'codex' } });
     }
-    Object.assign(record, { cwd: root, created_ms: 1795089982434 + card, parent: WAKE_PARENT,
+    Object.assign(record, { cwd: launchFolder, created_ms: 1795089982434 + card, parent: WAKE_PARENT,
       ...(enrolled && { name: `${enrolled}-job-${card}` }) });
     if (record.state === 'live' && survivor) {
       // Each live job has its own process and retains the launch mark of the base commit's snapshot.
@@ -172,7 +188,7 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
       status: { app: 'claude-code', state: card === survivor ? 'working' : 'done' } });
     } else if (record.state === 'live' && (foreground === 'claude' || foreground === 'active')) {
       const argv = ['claude', '--session-id', KEPT_SESSION];
-      Object.assign(record, { argv: ['/usr/bin/env', ...argv], foreground: { name: 'claude', pid: record.pid, cwd: checkout(card), argv },
+      Object.assign(record, { argv: ['/usr/bin/env', ...argv], foreground: { name: 'claude', pid: record.pid, cwd: homeLaunch ? launchRoot : checkout(card), argv },
         status: { app: 'claude-code', state: foreground === 'active' ? 'working' : 'done' } });
     } else if (record.state === 'live' && 'foreground' in record) {
       record.foreground.cwd = checkout(card);
@@ -188,7 +204,7 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
         const key = wakeHash(`${root}\0${address}`);
         writeFileSync(join(delivery, `bind-${key}.json`), `${JSON.stringify(binding)}\n`, { mode: 0o600 });
       }
-      const witness = { ...identity, origin: repository, launchFolder: root, runtime: isCodex(card) ? 'codex' : 'claude',
+      const witness = { ...identity, origin: repository, launchFolder, runtime: isCodex(card) ? 'codex' : 'claude',
         sessionId: isCodex(card) ? SESSION : KEPT_SESSION,
         worktree: wakeIdentity(checkout(card)), gitAdmin: wakeIdentity(admins.get(card)) };
       writeFileSync(bytes(card).witness, `${JSON.stringify(witness)}\n`, { mode: 0o600 });
@@ -1149,6 +1165,111 @@ test('ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a m
   });
   const start = f.readNative();
   held(wakeOutcome(f.effect(['sweep', '--project', 'selected'])), start, /the native parent chain of t99 is unreadable/);
+});
+
+// new behaviour: card #250's guard, witness and cleanup criterion for a Home-root launch. The Home's project sweep takes
+// the witness path under the Home's fetched main, finds the job terminal the Home launched through its repository label,
+// and keeps the job without its own product's witness of that generation. Oracle: the plan's S5 inputs and exact hold line.
+// Recurring cost: six disposable Home fixtures with real Git and native command doubles, seven sweeps, no network.
+test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through the project sweep on its own product's witness, and keeps it otherwise", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const name = 'selected';
+  const UNENABLED = "an enrolled project's job is removed only on its Herdr witness, which the Home's fetched main does not enable";
+  const sweep = (f) => wakeOutcome(f.effect(['sweep', '--project', name]));
+  // A Home whose finished, merged card 5 job of `selected` is otherwise removable, its live terminal launched at the Home.
+  const fixture = ({ herdr = true } = {}) => {
+    const f = wakeSweepFixture(t, { local: [card], enrolled: name, homeLaunch: true });
+    if (!herdr) {
+      writeFileSync(join(f.launchRoot, '.agents', 'factory-settings.json'), settingsText({ herdr: false }));
+      f.git(f.launchRoot, 'commit', '-qam', 'Herdr off');
+      f.git(f.launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    }
+    const address = f.addressOf(card);
+    assert.equal(f.records[address].cwd, f.launchRoot);
+    assert.equal(f.records[address].labels['fabraik.repository'], `R_${name}`);
+    return { f, address, pane: f.paneOf(card), proof: f.coordinates.bytes(card) };
+  };
+  const kept = (f, observed) => {
+    assert.equal(observed.result.status, 4, observed.said);
+    assert.deepEqual(observed.trace.filter(wakeGitEffect), [], observed.said);
+    assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
+    assert.deepEqual(observed.writes, [], observed.said);
+  };
+  const retired = (f, observed, { address, pane, proof }) => {
+    assert.equal(observed.result.status, 0, observed.said);
+    assert.deepEqual(f.targets(card), wakeAbsent, observed.said);
+    assert.deepEqual(observed.writes, [['hc', 'kill', address], wakeClose(pane), ['hc', 'rm', address]], observed.said);
+    assert.equal(observed.after.records[address], undefined);
+    assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
+  };
+  const inputs = {
+    'its witness: a first sweep stopped after its checkpoint keeps the job, and a second sweep retires it': () => {
+      const job = fixture();
+      const { f, address, proof } = job;
+      wakeChangeNative(f, (world) => { world.behavior.reopenOnGet = 'before-stop'; });
+      const first = sweep(f);
+      kept(f, first);
+      assert.ok(wakeBytes(proof.checkpoint), `the first sweep saved no checkpoint\n${first.said}`);
+      assert.equal(wakeBytes(proof.witness), f.original.get(card));
+      assert.deepEqual(first.after.records[address], f.records[address], 'the original terminal is still listed');
+      wakeChangeNative(f, (world) => { world.behavior = {}; });
+      f.providerReply(f.issueRead(card), JSON.stringify({ state: 'CLOSED', stateReason: 'COMPLETED' }));
+      retired(f, sweep(f), job);
+    },
+    'no witness': () => {
+      const { f, proof } = fixture();
+      unlinkSync(proof.witness);
+      kept(f, sweep(f));
+    },
+    "no witness, the Home's Herdr off": () => {
+      const { f, proof } = fixture({ herdr: false });
+      unlinkSync(proof.witness);
+      const observed = sweep(f);
+      kept(f, observed);
+      assert.ok(observed.said.includes(UNENABLED), observed.said);
+    },
+    'a witness of another generation': () => {
+      const { f, proof } = fixture();
+      const other = JSON.parse(f.original.get(card));
+      writeFileSync(proof.witness, `${JSON.stringify({ ...other, terminalCreatedMs: other.terminalCreatedMs + 1 })}\n`, { mode: 0o600 });
+      kept(f, sweep(f));
+    },
+    'the same product terminal at the Home with no placement and no checkpoint': () => {
+      const { f, address } = fixture();
+      wakeChangeNative(f, (world) => {
+        for (const { tabs } of world.listings.spaces) {
+          for (const tab of tabs) tab.terminals = tab.terminals?.filter(({ terminal }) => terminal !== address);
+        }
+      });
+      kept(f, sweep(f));
+    },
+    "another project's terminal at the Home with the same card number": () => {
+      const job = fixture();
+      const { f } = job;
+      const foreign = 't77';
+      wakeChangeNative(f, (world) => {
+        const own = world.records[job.address];
+        world.records[foreign] = { ...own, address: foreign, name: `other-job-${card}`, state: 'finished', created_ms: own.created_ms + 7,
+          labels: { ...own.labels, 'fabraik.space': 'sp-other', 'herdr.space': 'sp-other', 'herdr.tab': 'tb-other-5', 'fabraik.repository': 'R_other' } };
+        world.listings.spaces.push({ ...space('sp-other', 'other', [], null, join(f.launchRoot, 'projects', 'other')),
+          tabs: [{ id: 'tb-other-5', name: `job ${card}`, terminals: [{ terminal: foreign, pane: 'p-t77' }] }] });
+      });
+      const start = f.readNative();
+      const observed = sweep(f);
+      retired(f, observed, job);
+      assert.deepEqual(observed.after.records[foreign], start.records[foreign]);
+    },
+  };
+  const failed = [];
+  for (const [input, check] of Object.entries(inputs)) {
+    try {
+      check();
+    } catch (error) {
+      failed.push(`${input}: ${/** @type {Error} */ (error).message}`);
+    }
+  }
+  assert.deepEqual(failed, []);
 });
 
 // The app and core lists can arrive in either order. The exact get must follow that inspection's lists.

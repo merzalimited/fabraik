@@ -3059,13 +3059,13 @@ const PS_FAKE = '[ "$*" = "-A -o pid=,ppid=,lstart=,args=" ] && exit 0\n[ "$*" =
 // git calls must not read. Its origin names example/workflow on GitHub and fetched main is the baseline commit, so
 // job/23 has no commits of its own; the gh fake answers card 23 closed and the merged pull requests `pulls` writes,
 // none unless set.
-function cliFixture(t, docker, overrides = {}, worktreeParts = ['job-23'], isolated = false) {
+function cliFixture(t, docker, overrides = {}, worktreeParts = ['job-23'], isolated = false, repositoryParts = ['repository']) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'closeout-cleanup-cli-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // Every subprocess's temporary folder is an empty one of the fixture's own, so no sweep reads the machine's.
   const temporary = join(root, 'tmp');
   mkdirSync(temporary);
-  const repository = join(root, 'repository');
+  const repository = join(root, ...repositoryParts);
   const worktree = join(root, ...worktreeParts);
   /** @type {NodeJS.ProcessEnv} */
   const env = {
@@ -6407,9 +6407,12 @@ async function cleanupLockHolder(path, options) {
 }
 
 // Private native command stand-ins use real Git's checkout and reflog layout, including a separate Git admin directory.
-function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch = true, liveWatch = false } = {}) {
-  const f = cliFixture(t, DOCKER_EMPTY, {}, ['.codex', 'worktrees', 'job-23', 'repository'], true);
-  const root = dirname(f.repository);
+// With `enrolled`, the repository is the clone at projects/workflow of a Home at the fixture root, whose fetched main
+// enables Herdr and coordinates it with the repository ID R_workflow.
+function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch = true, liveWatch = false, enrolled = false } = {}) {
+  const f = cliFixture(t, DOCKER_EMPTY, {}, ['.codex', 'worktrees', 'job-23', 'repository'], true,
+    enrolled ? ['projects', 'workflow'] : undefined);
+  const root = enrolled ? dirname(dirname(f.repository)) : dirname(f.repository);
   const slug = 'example/workflow';
   const state = join(root, 'state');
   const folder = join(state, 'fabraik-lead', 'cleanup', cleanupHash(f.repository));
@@ -6432,6 +6435,18 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   if (temporary) git('worktree', 'add', '-q', '--detach', temporary, 'origin/main');
   assert.equal(git('remote', 'get-url', 'origin'), `https://github.com/${slug}.git`);
+  if (enrolled) {
+    const inHome = (...args) => assert.equal(f.git(['-C', root, ...args]).status, 0, `git ${args.join(' ')} in the Home`);
+    inHome('init', '-q', '-b', 'main');
+    mkdirSync(join(root, '.agents'));
+    writeFileSync(join(root, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, herdr: true }));
+    writeFileSync(join(root, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'workflow', path: f.repository,
+      repository: slug, repositoryId: 'R_workflow', board: { tracker: 'github', owner: 'example', project: 7 }, coordinated: true }] }));
+    inHome('add', '--', '.agents');
+    inHome('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Home settings');
+    inHome('remote', 'add', 'origin', 'https://github.com/example/home.git');
+    inHome('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
   const head = git('-C', f.worktree, 'rev-parse', 'HEAD');
   const tip = git('rev-parse', 'refs/heads/job/23');
   const temporaryHead = temporary && git('-C', temporary, 'rev-parse', 'HEAD');
@@ -6784,6 +6799,26 @@ test('ANTI-REGRESSION: cleanup saves live Herdr proof before removing a finished
       assert.equal(probe.stdout.trim(), 'free', 'cleanup.lock after command return');
       assert.ok(f.journal().some(({ command, args }) => command === 'hc' && args[0] === 'get' && args[1] === 't23'));
       assert.ok(f.journal().some(({ command, args }) => command === 'herdr-app' && args[0] === 'ls'));
+    });
+  }
+});
+
+// new behaviour: card #250's cleanup criterion. Only the Home's project sweep removes an enrolled project's job, so the
+// one-card command and the unscoped sweep in its clone keep it. Oracle: the plan's S5 hold line.
+// Recurring cost: two disposable Home fixtures with real Git and native command doubles, no network.
+test('ANTI-REGRESSION: in an enrolled clone, the one-card cleanup and the unscoped sweep keep a finished job and name the Home\'s project sweep', CLEANUP_GATE_LINUX, async (t) => {
+  for (const arg of ['23', '--sweep']) {
+    await t.test(arg, async (t) => {
+      const f = cleanupGateFixture(t, { enrolled: true });
+      rmSync(f.witnessPath);
+      const background = f.background();
+      const result = await f.start([arg]).result;
+      assert.deepEqual(f.effects().map(({ command, args }) => [command, args]), [], result.report);
+      assert.deepEqual(f.targets(), f.original, result.report);
+      assert.deepEqual(f.background(), background, result.report);
+      assert.deepEqual(f.writes(), []);
+      assert.ok(result.report.includes("an enrolled project's job is removed only by the Home's project sweep"), result.report);
+      assert.equal(result.status, 4, result.report);
     });
   }
 });

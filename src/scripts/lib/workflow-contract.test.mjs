@@ -914,8 +914,11 @@ function observedDirectory(path) {
     birthtimeNs: entry.birthtimeNs > 0n ? String(entry.birthtimeNs) : null };
 }
 
-/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string }} [options] */
-function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository } = {}) {
+// With `homeLaunch`, `repo` is a Home whose one coordinated entry, `fixture`, records `boundRepository` and has its clone at
+// projects/fixture: the Claude job is launched at the Home root, works in the clone's worktree at worktrees/fixture/job-7
+// and its tab is in the clone's space.
+/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean }} [options] */
+function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main');
   const root = realpathSync.native(join(dir, 'repo'));
   // Install the hook's optional dependency graph, including the witness module once it ships.
@@ -924,6 +927,11 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
   const settings = { version: 1, herdr: true, runtimes: [runtime] };
   mkdirSync(join(root, '.agents'));
   writeFileSync(join(root, '.agents/factory-settings.json'), JSON.stringify(settings));
+  const clone = join(root, 'projects/fixture');
+  if (homeLaunch) {
+    writeFileSync(join(root, '.agents/home-projects.json'), JSON.stringify({ projects: [{ name: 'fixture', path: clone,
+      repository: 'o/fixture', repositoryId: boundRepository, board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true }] }));
+  }
   if (runtime === 'claude') cpSync(join(ROOT, '.claude/settings.json'), join(root, '.claude/settings.json'));
   if (automatedStartup) {
     cpSync(join(ROOT, 'scripts/resume-start.mjs'), join(root, 'scripts/resume-start.mjs'));
@@ -936,10 +944,19 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     writeFileSync(join(root, '.githooks/.gitkeep'), '');
     git('config', 'core.hooksPath', '.githooks');
   }
-  git('remote', 'add', 'origin', 'https://github.com/O/Fixture.git');
+  git('remote', 'add', 'origin', homeLaunch ? 'https://github.com/O/Home.git' : 'https://github.com/O/Fixture.git');
   git('add', '.');
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture workflow');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  if (homeLaunch) {
+    mkdirSync(clone, { recursive: true });
+    git('-C', clone, 'init', '-q', '-b', 'main');
+    git('-C', clone, 'remote', 'add', 'origin', 'https://github.com/O/Fixture.git');
+    git('-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'product');
+    git('-C', clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
+  // The checkout whose Git registers the job worktree: the product clone under a Home launch.
+  const integration = homeLaunch ? clone : root;
 
   const home = join(dir, 'home');
   const state = join(home, 'state');
@@ -954,7 +971,7 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
     GIT_CONFIG_GLOBAL: join(home, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
   };
-  const worktree = automatedStartup ? join(dir, 'jobs', '7') : join(dir, 'linked-job');
+  const worktree = automatedStartup ? join(dir, 'jobs', '7') : homeLaunch ? join(root, 'worktrees/fixture/job-7') : join(dir, 'linked-job');
   const commit = git('rev-parse', 'refs/remotes/origin/main');
   if (automatedStartup) {
     const run = spawnSync(process.execPath, [join(root, 'scripts/resume-start.mjs'), '--repo-job', '7', runtime, commit], {
@@ -971,11 +988,11 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     assert.ok(git('worktree', 'list', '--porcelain', '-z').split('\0\0').includes(registration),
       'startup must register the original checkout on the job branch');
   } else {
-    git('worktree', 'add', '-q', '-b', 'job/7', worktree);
+    git('-C', integration, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
   }
   const [top, admin, common] = git('-C', worktree, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir').split('\n');
   assert.equal(top, worktree);
-  assert.equal(common, join(root, '.git'));
+  assert.equal(common, join(integration, '.git'));
   assert.notEqual(admin, common);
 
   const codex = runtime === 'codex';
@@ -1002,13 +1019,14 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
   const labels = { 'fabraik.role': 'job', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
     'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7' };
   Object.assign(labels, codex ? { 'fabraik.runtime': 'codex' }
-    : { 'fabraik.session': sessionId, 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' });
+    : { 'fabraik.session': sessionId, 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' },
+    homeLaunch ? { 'fabraik.repository': boundRepository } : {});
   const terminal = {
     address: 't14g', state: 'live', keep: true, cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 2147483647,
     argv: ['/usr/bin/env', ...Object.entries(runMarks).map(([key, value]) => `${key}=${value}`),
       ...(codex ? [] : ['ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high']), ...foregroundArgv],
     labels, status: { app: codex ? 'codex' : 'claude-code', state: 'working' },
-    foreground: { name: program, pid: 2147483647, argv: foregroundArgv, cwd: codex ? root : worktree },
+    foreground: { name: program, pid: 2147483647, argv: foregroundArgv, cwd: codex || homeLaunch ? root : worktree },
   };
   const coordinatorArgv = codex
     ? ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture Coordinator']
@@ -1016,16 +1034,18 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
   const coordinator = {
     address: terminal.parent, state: 'live', cwd: root, created_ms: 1795090100000, pid: 2147483646,
     argv: ['/usr/bin/env', 'FABRAIK_COORDINATED_COORDINATOR=1', ...coordinatorArgv],
-    status: { app: terminal.status.app, state: 'working' }, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbc' },
+    status: { app: terminal.status.app, state: 'working' }, labels: { 'herdr.space': homeLaunch ? 'sph' : 'sp1', 'herdr.tab': 'tbc' },
     foreground: { name: program, pid: 2147483646, cwd: root, argv: coordinatorArgv },
   };
-  const appCalls = standInHerdrRead(dir, bin, 'herdr-app', [[['ls'], { spaces: [{
-    id: 'sp1', name: 'repo', folder: root, machine: null, active: true, tabs: [
-      { id: 'tbc', name: 'Coordinator', terminals: [{ terminal: coordinator.address }] },
-      { id: 'tbjob7', name: 'job 7', terminals: [{ terminal: terminal.address }] },
-    ],
-  }] }]]);
-  const sessions = codex ? join(codexHome, 'sessions/2026/11/19') : join(home, '.claude/projects', worktree.replaceAll('/', '-'));
+  const coordinatorTab = { id: 'tbc', name: 'Coordinator', terminals: [{ terminal: coordinator.address }] };
+  const jobTab = { id: 'tbjob7', name: 'job 7', terminals: [{ terminal: terminal.address }] };
+  // Under a Home launch the Coordinator's tab is in the Home's space and the job's in the clone's.
+  const appCalls = standInHerdrRead(dir, bin, 'herdr-app', [[['ls'], { spaces: homeLaunch ? [
+    { id: 'sph', name: 'home', folder: root, machine: null, active: true, tabs: [coordinatorTab] },
+    { id: 'sp1', name: 'fixture', folder: clone, machine: null, active: false, tabs: [jobTab] },
+  ] : [{ id: 'sp1', name: 'repo', folder: root, machine: null, active: true, tabs: [coordinatorTab, jobTab] }] }]]);
+  // Claude Code keeps a session's transcript under its launch folder's name.
+  const sessions = codex ? join(codexHome, 'sessions/2026/11/19') : join(home, '.claude/projects', terminal.foreground.cwd.replaceAll('/', '-'));
   const transcript = (id) => join(sessions, codex ? `rollout-2026-11-19T12-00-00-${id}.jsonl` : `${id}.jsonl`);
   mkdirSync(sessions, { recursive: true });
   for (const id of [sessionId, foreignId]) writeFileSync(transcript(id), '', { mode: 0o600 });
@@ -1069,9 +1089,9 @@ fs.realpathSync.native = (path, ...args) => nativeRealpath(observedPath(path), .
 syncBuiltinESMExports();
 `);
 
-  const command = 'git rev-parse HEAD';
+  const command = homeLaunch ? `git -C ${worktree} rev-parse HEAD` : 'git rev-parse HEAD';
   const hook = ({
-    workdir = worktree, cwd = codex ? root : workdir, actualForeground = terminal.foreground.cwd,
+    workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
     thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms,
     toolInput = /** @type {{ command: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
   } = {}) => {
@@ -1091,7 +1111,7 @@ syncBuiltinESMExports();
       cwd, transcript_path: transcript(thread), tool_input: toolInput,
     };
     const run = spawnSync(process.execPath, ['--import', preload, join(codex ? root : pin, GUARDS[runtime].hook)], {
-      cwd: codex ? root : workdir, encoding: 'utf8', input: JSON.stringify(payload), timeout: 15_000,
+      cwd: codex || homeLaunch ? root : workdir, encoding: 'utf8', input: JSON.stringify(payload), timeout: 15_000,
       env: { ...env, HC_TERMINAL_ID: terminal.address, ...(codex ? {} : runMarks) },
     });
     assert.equal(run.error, undefined);
@@ -1105,12 +1125,12 @@ syncBuiltinESMExports();
     return { stderr: run.stderr, processReads: readFileSync(trace, 'utf8').split('\n') };
   };
   const record = {
-    version: 1, root, origin: 'o/fixture', card: 7, terminalAddress: terminal.address, terminalCreatedMs: terminal.created_ms,
+    version: 1, root: integration, origin: 'o/fixture', card: 7, terminalAddress: terminal.address, terminalCreatedMs: terminal.created_ms,
     parentAddress: terminal.parent, launchFolder: root, runStart: RUN_START, runtime, sessionId,
     worktree: observedDirectory(worktree), gitAdmin: observedDirectory(admin),
   };
   const generation = witnessHash(JSON.stringify([record.terminalAddress, record.terminalCreatedMs, record.parentAddress, record.launchFolder]));
-  const folder = join(state, 'fabraik-lead', 'cleanup', witnessHash(root));
+  const folder = join(state, 'fabraik-lead', 'cleanup', witnessHash(integration));
   const namedWitnesses = () => existsSync(folder) ? readdirSync(folder).filter((name) => name.startsWith('witness-')) : [];
   return { hook, record, folder, witness: join(folder, `witness-${generation}.json`), namedWitnesses, foreignId };
 }
@@ -1184,6 +1204,20 @@ test('ANTI-REGRESSION: guarded Bash witnesses the exact Herdr checkout generatio
         `claude accepted git rev-parse HEAD in a job bound to its repository but did not record the authenticated checkout witness: ${stderr}`);
     });
   }
+});
+
+// new behaviour: card #250's guard, witness and cleanup criterion for a Home-root launch. A Home-root session's standalone
+// `git -C <worktree> rev-parse HEAD` records the cleanup witness, its 13 keys kept, with root the product clone and
+// launchFolder the Home. Oracle: the plan's witness layout, the literal native generation and independent Git paths.
+// Recurring cost: one disposable Git fixture (a Home, its clone and a linked job worktree) and one installed hook start, no network.
+test("ANTI-REGRESSION: a Home-root session's git -C read records a witness with the Home as launch folder and the product clone as root", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
+}, (t) => {
+  const { hook, record, witness } = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_fixture' });
+  assert.notEqual(record.launchFolder, record.root, 'the fixture launches the job at the Home, not at its clone');
+  const { stderr } = hook();
+  assertPrivateWitness(witness, `${JSON.stringify(record)}\n`,
+    `claude accepted a Home-root git -C read of its job worktree but did not record the checkout witness: ${stderr}`);
 });
 
 // new behaviour. Oracle: the bound terminal generation, Git registration, and physical directory identities.
