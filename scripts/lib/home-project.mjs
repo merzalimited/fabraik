@@ -195,18 +195,49 @@ export function launchableEntryAt(home, root, runtimes) {
 /**
  * Whether `dir` is an enrolled project's clone by its position: <home>/projects/<name>, where the home at <home> lists
  * <name> as an entry launchableEntry admits under the runtimes `runtimesOf(home)` reads from the home's fetched main.
- * A list, settings or git read that fails reads as no such clone.
+ * False where the home keeps no list, lists no clone at `dir` or lists one that records no repositoryId. Otherwise a
+ * list or settings read that fails, or a launch check the entry fails, throws its cause.
  * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
  */
 export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: home, home }).runtimes) {
   if (basename(dirname(dir)) !== 'projects') return false;
   const home = dirname(dirname(dir));
+  const entry = listedProjects(home)?.find((candidate) => samePath(candidate.path, dir));
+  if (entry?.repositoryId === undefined) return false;
   try {
-    launchableEntryAt(home, dir, runtimesOf(home));
-    return true;
-  } catch {
-    return false;
+    launchableEntry(entry, home, runtimesOf(home));
+  } catch (error) {
+    throw new Error(`${join(home, '.agents', 'home-projects.json')}: ${/** @type {Error} */ (error).message}`);
   }
+  return true;
+}
+
+/** @typedef {{ home: string, entry: HomeProjectEntry & { repositoryId: string }, worktree: string, worklog: string }} HomeJob */
+
+// The home job at `path` as `{ job }`, `{ refusal }` naming the check a worktree at a home job's position fails under a
+// home that keeps a list, or null where `path` is at no such position; a list or settings file that cannot be read throws.
+/** @param {string} path @param {string} [home] @returns {{ job: HomeJob } | { refusal: string } | null} */
+function homeJobAt(path, home) {
+  const projectFolder = dirname(realPath(path));
+  const worktrees = dirname(projectFolder);
+  const owner = home ?? dirname(worktrees);
+  if (basename(worktrees) !== 'worktrees' || !samePath(dirname(worktrees), owner)) return null;
+  const name = basename(projectFolder);
+  const projects = listedProjects(owner);
+  if (projects === null) return null;
+  const refusal = (cause) => ({ refusal: `${join(owner, '.agents', 'home-projects.json')}: ${cause}` });
+  const listed = projects.find((candidate) => candidate.name === name && candidate.coordinated === true);
+  if (listed === undefined) return refusal(`no coordinated project is named "${name}"`);
+  const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner }) });
+  let entry;
+  let worktree;
+  try {
+    entry = launchableEntry(listed, owner, runtimes);
+    worktree = registeredWorktree(entry.path, path);
+  } catch (error) {
+    return refusal(/** @type {Error} */ (error).message);
+  }
+  return { job: { home: owner, entry, worktree, worklog: join(owner, '.claude', 'worklog', name) } };
 }
 
 /**
@@ -214,26 +245,24 @@ export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: h
  * entry `<name>` of the home at `home`, three folders above it unless given, which launchableEntry admits under the home's
  * fetched main. Null where `path` is no such worktree; a list or settings file that cannot be read throws.
  * @param {string} path @param {string} [home]
- * @returns {{ home: string, entry: HomeProjectEntry & { repositoryId: string }, worktree: string, worklog: string } | null}
+ * @returns {HomeJob | null}
  */
 export function homeJobOf(path, home) {
-  const projectFolder = dirname(realPath(path));
-  const worktrees = dirname(projectFolder);
-  const owner = home ?? dirname(worktrees);
-  if (basename(worktrees) !== 'worktrees' || !samePath(dirname(worktrees), owner)) return null;
-  const name = basename(projectFolder);
-  const listed = listedProjects(owner)?.find((candidate) => candidate.name === name && candidate.coordinated === true);
-  if (listed === undefined) return null;
-  const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner }) });
-  let entry;
-  let worktree;
-  try {
-    entry = launchableEntry(listed, owner, runtimes);
-    worktree = registeredWorktree(entry.path, path);
-  } catch {
-    return null;
-  }
-  return { home: owner, entry, worktree, worklog: join(owner, '.claude', 'worklog', name) };
+  const found = homeJobAt(path, home);
+  return found && 'job' in found ? found.job : null;
+}
+
+/**
+ * The home job at `path` as homeJobOf finds it, null where `path` is not at `<home>/worktrees/<name>/<job>` or that home
+ * keeps no project list. A worktree at that position which the home's list does not admit throws the failed check, so
+ * a caller never falls back to treating it as an ordinary checkout.
+ * @param {string} path
+ * @returns {HomeJob | null}
+ */
+export function admittedHomeJob(path) {
+  const found = homeJobAt(path);
+  if (found && 'refusal' in found) throw new Error(found.refusal);
+  return found?.job ?? null;
 }
 
 /**

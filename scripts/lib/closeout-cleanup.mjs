@@ -943,7 +943,8 @@ const HOME_HERDR_OFF = "an enrolled project's job is removed only on its Herdr w
 // The one boundary every cleanup command crosses. `launch`, which only the Home's project sweep passes for an entry that
 // records a repositoryId, makes the Home the policy source and launch folder: the entry must pass launchableEntry, and
 // removal takes the Herdr witness path or holds, never ordinary cleanup. Without it, a clone of a launchable entry holds,
-// so a Home-launched job leaves only through its Home's project sweep.
+// so a Home-launched job leaves only through its Home's project sweep; so does one whose Home cannot be read or whose
+// entry records a repositoryId but fails a launch check. Only a legacy entry with no repositoryId keeps ordinary cleanup.
 /** @param {SweepWake} [wake] @param {{ home: string, repositoryId: string }} [launch] */
 async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) {
   const homeRuntimes = (home) => {
@@ -951,7 +952,15 @@ async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) 
     if (read.reason) throw new Error(read.reason);
     return read.runtimes;
   };
-  if (!launch && enrolledClone(expectedRoot, homeRuntimes)) return held(HOME_SWEEP_ONLY);
+  if (!launch) {
+    let enrolled;
+    try {
+      enrolled = enrolledClone(expectedRoot, homeRuntimes);
+    } catch (error) {
+      return held(`${HOME_SWEEP_ONLY}: ${errorReason(error)}`);
+    }
+    if (enrolled) return held(HOME_SWEEP_ONLY);
+  }
   const settings = cleanupSettings(seams, launch?.home);
   if (launch) {
     if (settings.reason) return held(`${HOME_HERDR_OFF}: ${settings.reason}`);

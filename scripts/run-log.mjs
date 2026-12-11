@@ -14,7 +14,8 @@
 // outcomes is named on one stderr line, and a command that exited 0 exits 1 instead, which the receipt then reads.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
-// homeJobOf finds, at its home's .claude/worklog/<project>/<branch>.md. Each line records
+// admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
+// its home does not admit is refused with exit 2, its log written nowhere. Each line records
 // the time, the label, the exact argument vector, the exit code the command actually returned, and
 // the git state it ran against, so the evidence section of a pull request can quote lines a script
 // wrote rather than lines a model asserted. A command that could not be started at all is
@@ -74,7 +75,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
-import { homeJobOf } from './lib/home-project.mjs';
+import { admittedHomeJob } from './lib/home-project.mjs';
 import { processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
 import { OUTCOME_COUNTS, outcomeSummaryProblem, parseReceipt } from './lib/run-receipt.mjs';
 
@@ -143,11 +144,11 @@ function renderState(before, after) {
 export const worklogFileName = (branch) => `${branch.replace(/[^A-Za-z0-9._-]+/g, '_')}.md`;
 
 // The log file of the checkout at `cwd`, its top level `root`, and `homeJob`, the home job it is, else null; a home whose
-// project list or settings cannot be read throws.
+// project list or settings cannot be read, or that does not admit a worktree at its job position, throws.
 function worklogLocation(run, cwd) {
   const branch = git(run, ['branch', '--show-current'])?.trim() || 'detached';
   const root = git(run, ['rev-parse', '--show-toplevel'])?.trim();
-  const homeJob = root ? homeJobOf(root) : null;
+  const homeJob = root ? admittedHomeJob(root) : null;
   return { logFile: join(homeJob?.worklog ?? join(root || cwd, '.claude', 'worklog'), worklogFileName(branch)), root, homeJob };
 }
 
