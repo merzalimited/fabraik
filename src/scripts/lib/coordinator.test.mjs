@@ -10905,13 +10905,14 @@ test('the launch-job command starts claude with the job marks in its environment
 
 // The home coordinator runs each enrolled project from the home: the owner of every enrolled project below, its board number
 // 7, and an enrolled clone whose origin reads as that owner's GitHub repository of the clone's name while fetches stay local.
-// Its workflow version carries the capability marker `marker`, BOUND_CAPABILITIES unless given, or none where null.
-/** @param {import('node:test').TestContext} t @param {string} name @param {string | null} [marker] */
-function enrolledRepository(t, name, marker = BOUND_CAPABILITIES) {
-  const clone = fabraikRepository(t, name, marker);
+// Its workflow version carries the capability marker `marker`, BOUND_CAPABILITIES unless given, or none where null. The clone is
+// at `folder`, relative to the repository it is cloned from, the name unless given.
+/** @param {import('node:test').TestContext} t @param {string} name @param {string | null} [marker] @param {string} [folder] */
+function enrolledRepository(t, name, marker = BOUND_CAPABILITIES, folder = name) {
+  const clone = fabraikRepository(t, folder, marker);
   const origin = `https://github.com/${ENROLLED_OWNER}/${name}.git`;
   pinGit(clone, 'remote', 'set-url', 'origin', origin);
-  pinGit(clone, 'config', `url.${dirname(clone)}.insteadOf`, origin);
+  pinGit(clone, 'config', `url.${clone.slice(0, -(folder.length + 1))}.insteadOf`, origin);
   return clone;
 }
 // A home beside the clone `clone`: a repository of one empty commit named home.
@@ -11329,21 +11330,41 @@ function enrolledBoardPage(nodes) {
   return { data: { user: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
 }
 
-/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc' }} [overrides] */
+// The repository ID GitHub gives the enrollment candidate's origin.
+const CANDIDATE_ID = 'R_kgDOCandidate';
+
+/** @typedef {{ herdr: boolean, productHerdr: boolean, name?: string, folder?: string, slug?: string, repositoryId?: string }} EnrollmentHome */
+// With `home`, the Home's fetched main sets `herdr` and names Claude Code, the product's GitHub main sets `productHerdr`, and
+// the entry `name`, candidate unless given, records `repositoryId` where given, for the clone of `<owner>/<slug>` at the Home's
+// projects/<folder>, the name and slug unless given.
+/** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc', home?: EnrollmentHome }} [overrides] */
 function enrollmentFixture(t, blocked = false, overrides = {}) {
-  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false, unreadableInventory } = overrides;
-  const folder = 'candidate.name';
-  const repository = `${ENROLLED_OWNER}/${folder}`;
+  const { listBoardProject = 8, boardClosed, mainRuntimes, rewriteOrigin = false, unreadableInventory, home } = overrides;
+  const name = home?.name ?? 'candidate';
+  const folder = home ? home.folder ?? name : 'candidate.name';
+  const slug = home?.slug ?? folder;
+  const repository = `${ENROLLED_OWNER}/${slug}`;
   const board = { tracker: 'github', owner: ENROLLED_OWNER, project: 8 };
   const otherFolder = 'CANDIDATE-NAME';
+  const cloneOf = (homeRoot) => (home ? join(homeRoot, 'projects', folder) : join(dirname(homeRoot), folder));
   const { root, calls, run, fake, git } = wireFixture(t, {
-    projects: blocked ? [folder, otherFolder] : [folder], useRealGit: true, privateCommands: true,
-    listing: (_name, home) => ({ spaces: unreadableInventory === 'herdr-app' ? null : blocked ? [] : [withCoordinator(
-      space('spcandidate', 'Candidate', [['tbjob5', 'job 5']], null, join(dirname(home), folder)), ['t10'])] }),
+    projects: home ? [] : blocked ? [folder, otherFolder] : [folder], useRealGit: true, privateCommands: true, recordGitCwd: Boolean(home),
+    listing: (_name, homeRoot) => ({ spaces: unreadableInventory === 'herdr-app' ? null : blocked ? [] : [withCoordinator(
+      space('spcandidate', 'Candidate', [['tbjob5', 'job 5']], null, cloneOf(homeRoot)), ['t10'])] }),
   });
-  const clone = join(dirname(root), folder);
+  const clone = cloneOf(root);
+  if (home) {
+    committedRoot(clone, git);
+    git(clone, 'remote', 'add', 'origin', `https://github.com/${repository}.git`);
+    mkdirSync(join(root, '.agents'), { recursive: true });
+    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText({ herdr: home.herdr, runtimes: ['claude'] }));
+    git(root, 'add', '.agents/factory-settings.json');
+    git(root, 'commit', '-m', 'Home settings');
+    git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
   const listPath = join(root, '.agents', 'home-projects.json');
-  const projects = [{ name: 'candidate', path: clone, repository, board: { ...board, project: listBoardProject }, coordinated: false }];
+  const projects = [{ name, path: clone, repository, board: { ...board, project: listBoardProject }, coordinated: false,
+    ...(home?.repositoryId === undefined ? {} : { repositoryId: home.repositoryId }) }];
   const otherOrigin = `https://github.com/${ENROLLED_OWNER}/other-repository.git`;
   if (blocked) {
     projects.push({ name: 'other', path: join(dirname(root), otherFolder), repository: `${ENROLLED_OWNER}/${otherFolder}`,
@@ -11365,7 +11386,7 @@ function enrollmentFixture(t, blocked = false, overrides = {}) {
     replaced.name = 'Ready for enrollment';
   }
   const boardReply = { data: { user: { login: board.owner, projectV2: { id, number: board.project, closed: boardClosed ?? closed, fields } } } };
-  const settings = settingsText({ herdr: !blocked, ...(mainRuntimes ? { runtimes: mainRuntimes } : {}) });
+  const settings = settingsText({ herdr: home ? home.productHerdr : !blocked, ...(mainRuntimes ? { runtimes: mainRuntimes } : {}) });
   fake('gh', `
 const argValue = (...flags) => args.find((arg, index) => flags.includes(args[index - 1]))
   ?? args.find((arg) => flags.some((flag) => arg.startsWith(flag + '=')))?.split(/=(.*)/s)[1];
@@ -11383,6 +11404,8 @@ if (args[0] === 'api' && (!method || method === 'GET')
   const content = Buffer.from(settings).toString('base64');
   say('settings', accept?.includes('raw') || select?.includes('@base64d') ? settings
     : select === '.content' ? content : JSON.stringify({ encoding: 'base64', content }));
+} else if (args.slice(0, 6).join(' ') === ${JSON.stringify(`repo view --json id,nameWithOwner,defaultBranchRef -- https://github.com/${repository}.git`)}) {
+  say('repository id', ${JSON.stringify(JSON.stringify({ id: CANDIDATE_ID, nameWithOwner: repository, defaultBranchRef: { name: 'main' } }))});
 } else if (args[0] === 'api' && args.includes('users/${board.owner}') && (!method || method === 'GET')) {
   say('owner', argValue('-q', '--jq') === '.type' ? 'User' : JSON.stringify({ type: 'User' }));
 } else if (args[0] === 'api' && args.includes('graphql') && (!method || method === 'POST')
@@ -11423,7 +11446,7 @@ else process.exitCode = 1;`);
   const before = gitState();
   return (status) => {
     const fixtureSecret = 'enrollment-fixture-secret';
-    const result = run(['check-enrollment', '--project', 'candidate'], { GH_TOKEN: fixtureSecret, CLAUDE_CODE_OAUTH_TOKEN: fixtureSecret });
+    const result = run(['check-enrollment', '--project', name], { GH_TOKEN: fixtureSecret, CLAUDE_CODE_OAUTH_TOKEN: fixtureSecret });
     const said = result.stdout + result.stderr;
     assert.equal(said.includes(fixtureSecret), false, 'enrollment output does not expose credentials');
     assert.equal(result.status, status, said);
@@ -11433,6 +11456,19 @@ else process.exitCode = 1;`);
     const reads = history.flatMap(({ read }) => read ? [read] : []);
     if (listBoardProject === 0) {
       assert.deepEqual(history.filter(({ tool }) => ['gh', 'herdr-app', 'hc'].includes(tool)), [], 'an invalid list prevents GitHub and Herdr reads');
+    } else if (home) {
+      assert.ok(!reads.includes('settings') && reads.includes('board fields'), 'reads no settings from GitHub and the listed board fields');
+      // Where each Git call runs, after its leading -C, -c and --no-optional-locks options, and its verb.
+      const homeReads = history.filter(({ tool }) => tool === 'git').filter(({ args, cwd }) => {
+        let at = cwd;
+        let gitArgs = args;
+        while (['-C', '-c', '--no-optional-locks'].includes(gitArgs[0])) {
+          if (gitArgs[0] === '-C') at = gitArgs[1];
+          gitArgs = gitArgs.slice(gitArgs[0] === '--no-optional-locks' ? 1 : 2);
+        }
+        return at === root && ['show', 'cat-file'].includes(gitArgs[0]);
+      });
+      assert.notEqual(homeReads.length, 0, 'the Home\'s main is read by a local show or cat-file');
     } else {
       assert.ok(reads.includes('settings') && reads.includes('board fields'), 'reads the listed repository at main and the listed board fields');
     }
@@ -11467,6 +11503,32 @@ test('Home enrollment passes with both read-only Herdr warnings', { skip: NO_EXT
   assert.equal(warnings.length, 2, said);
   assert.ok(warnings.some((line) => /\bCoordinator\b/.test(line)), said);
   assert.ok(warnings.some((line) => /\bretained Codex job\b/i.test(line)), said);
+});
+
+// new behaviour: the Home, not the product, decides Herdr; a launch needs the clone at the Home's projects/<name> under a
+// portable name; and the entry must record the repository ID GitHub gives its origin, which enrollment prints to record.
+test("ANTI-REGRESSION: Home enrollment reads Herdr from the Home's main, refuses a clone outside projects/<name> or a non-portable name, and prints the origin's repositoryId for a legacy or mismatched entry", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const failures = (said) => said.match(/^FAIL [^.]+(?=\.)/gm);
+  const recorded = { repositoryId: CANDIDATE_ID };
+
+  const homeOn = enrollmentFixture(t, false, { home: { herdr: true, productHerdr: false, ...recorded } })(0);
+  for (const result of [/^PASS Main Herdr setting\b/m, /^PASS Repository ID\b/m, /^PASS Folder key\b/m]) assert.match(homeOn, result);
+  const homeOff = enrollmentFixture(t, false, { home: { herdr: false, productHerdr: true, ...recorded } })(1);
+  assert.deepEqual(failures(homeOff), ['FAIL Main Herdr setting'], homeOff);
+
+  const service = enrollmentFixture(t, false, { home: { herdr: true, productHerdr: true, folder: 'candidate-service', ...recorded } })(1);
+  assert.deepEqual(failures(service), ['FAIL Folder key'], service);
+  const spaced = enrollmentFixture(t, false, { home: { herdr: true, productHerdr: true, name: 'Example Project', slug: 'example-project', ...recorded } })(1);
+  assert.deepEqual(failures(spaced), ['FAIL Folder key'], spaced);
+
+  for (const [row, home] of /** @type {[string, EnrollmentHome][]} */ ([
+    ['a legacy entry', { herdr: true, productHerdr: true }],
+    ['the right slug with the wrong ID', { herdr: true, productHerdr: true, repositoryId: 'R_kgDOOther' }],
+  ])) {
+    const said = enrollmentFixture(t, false, { home })(1);
+    assert.deepEqual(failures(said), ['FAIL Repository ID'], `${row}: ${said}`);
+    assert.ok(said.includes(CANDIDATE_ID), `${row}: the origin's ID is printed; ${said}`);
+  }
 });
 
 // existing behaviour
@@ -12262,6 +12324,48 @@ test('coordinator home: a home Coordinator runtime the project does not install 
     assert.equal(runs.length, 1, label);
     assert.equal(nativeArgv(runs[0]).slice(1).find((word) => !/^\w+=/.test(word)), 'claude', `${label}: ${runs[0].join(' ')}`);
   }
+});
+
+// new behaviour: an enrolled job runs under the Home's policy, so its runtimes and Coordinator model come from the Home's fetched
+// main, and it launches only for an entry the Home's list binds to the repository ID GitHub gives the clone's origin.
+test("ANTI-REGRESSION: coordinator home: an enrolled start takes runtimes and coordinator settings from the Home's fetched main and refuses a legacy entry or an origin whose ID is not the entry's", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  // The clone at <home>/projects/enrolled, whose origin GitHub names R_enrolled, under a Home naming only Claude Code with Sonnet at
+  // medium on its fetched main, listing the clone with `recorded`; the clone's own fetched main names only Codex, with Opus at high.
+  const homeStart = (recorded) => {
+    const enrolled = enrolledRepository(t, 'enrolled', BOUND_CAPABILITIES, join('home', 'projects', 'enrolled'));
+    const home = committedRoot(dirname(dirname(enrolled)), pinGit,
+      { '.agents/factory-settings.json': settingsText({ runtimes: ['claude'], coordinator: { model: 'sonnet', effort: 'medium' } }) });
+    writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: enrolled, repository,
+      board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true, ...recorded }] }));
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+    const git = gitFor(settingsText({ runtimes: ['codex'], coordinator: { model: 'opus', effort: 'high' } }), [],
+      { root: enrolled, branches: [], origin: `https://github.com/${repository}.git` });
+    return { job, start: () => job.start(5, { coordinatorRoot: home, repository, git }) };
+  };
+
+  const bound = homeStart({ repositoryId: 'R_enrolled' });
+  assert.equal(await bound.start(), 0, bound.job.lines.join('\n'));
+  const [run, ...more] = bound.job.runs();
+  assert.deepEqual(more, [], bound.job.lines.join('\n'));
+  assert.equal(nativeArgv(run).slice(1).find((word) => !/^\w+=/.test(word)), 'claude', run.join(' '));
+  assert.ok(run.includes('ANTHROPIC_MODEL=sonnet') && run.includes('CLAUDE_CODE_EFFORT_LEVEL=medium'), run.join(' '));
+  const labels = runLabels(run);
+  assert.ok(labels.includes('fabraik.model=sonnet') && labels.includes('fabraik.effort=medium'), labels.join(' '));
+  assert.ok(labels.includes('fabraik.repository=R_enrolled'), labels.join(' '));
+
+  // The right slug and checkout, with an ID GitHub does not give the origin: refused after the one origin lookup.
+  const mismatched = homeStart({ repositoryId: 'R_other' });
+  assert.equal(await mismatched.start(), 1, mismatched.job.lines.join('\n'));
+  assert.equal(repoLookups(mismatched.job), 1, `repo view calls; ${mismatched.job.lines.join('\n')}`);
+  assert.ok(mismatched.job.lines.at(-1)?.startsWith('Card 5 not started: '), mismatched.job.lines.join('\n'));
+  assert.deepEqual(changingCalls(mismatched.job), [], 'no label, send or run');
+
+  const legacy = homeStart({});
+  assert.equal(await legacy.start(), 1, legacy.job.lines.join('\n'));
+  assert.ok(legacy.job.lines.at(-1)?.startsWith('Card 5 not started: '), legacy.job.lines.join('\n'));
+  assert.deepEqual([...legacy.job.app, ...legacy.job.calls], [], 'no Herdr call');
 });
 
 // Copied, not imported: every open job pins the lane contract file, so editing it would drain root updates.

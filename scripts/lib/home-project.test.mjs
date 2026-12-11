@@ -13,7 +13,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { homeProject, localHomeProject } from './home-project.mjs';
+import { coordinatedHomeProjects, homeProject, localHomeProject, projectsFromListBytes } from './home-project.mjs';
+// The launch rule's exports are read through the module, so a build without them fails inside its test, not at load.
+import * as homeProjectModule from './home-project.mjs';
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'home-project-')));
 after(() => rmSync(base, { recursive: true, force: true }));
@@ -23,11 +25,11 @@ function git(args) {
   assert.equal(result.status, 0, result.stderr);
 }
 
-// A real clone of an empty repository, its origin then pointed at the GitHub address the entry names.
+// A real clone of an empty repository at `<under>/projects/<folder>`, its origin then pointed at the GitHub address the entry names.
 const source = join(base, 'source');
 git(['init', '-q', source]);
-function clone(folder, repository) {
-  const path = join(base, 'projects', folder);
+function clone(folder, repository, under = base) {
+  const path = join(under, 'projects', folder);
   git(['clone', '-q', source, path]);
   git(['-C', path, 'remote', 'set-url', 'origin', `https://github.com/${repository}.git`]);
   return path;
@@ -72,10 +74,9 @@ const entry = (overrides = {}) => ({
 const idleEntry = { name: 'idle', path: idleFolder, repository: 'enrolled-owner/idle-repo', board: { tracker: 'github', owner: 'enrolled-owner', project: 3 } };
 
 let homes = 0;
-// A home folder whose `.agents/home-projects.json` holds `list`, written as JSON unless it is already text.
-function home(list, { agents = 'folder', listFile = 'file' } = {}) {
-  const root = join(base, `home-${(homes += 1)}`);
-  mkdirSync(root);
+// A home folder, `root` where given, whose `.agents/home-projects.json` holds `list`, written as JSON unless it is already text.
+function home(list, { agents = 'folder', listFile = 'file', root = join(base, `home-${(homes += 1)}`) } = {}) {
+  mkdirSync(root, { recursive: true });
   if (agents === 'absent') return root;
   const text = typeof list === 'string' ? list : JSON.stringify(list);
   const agentsFolder = agents === 'link' ? join(base, `agents-target-${homes}`) : join(root, '.agents');
@@ -235,4 +236,44 @@ test('home project: a listed entry not marked coordinated resolves for the board
     assert.ok(message.includes(`${join(root, '.agents', 'home-projects.json')}: project "listed" is not marked "coordinated": true`), message);
     return true;
   });
+});
+
+// new behaviour: a list written before entries recorded a repository ID stays readable, while a launch needs the entry bound to
+// one repository ID, its clone in the home's own projects folder under its name, and a name a Claude Code startup accepts.
+test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, and only an entry with a unique repositoryId, its clone at projects/<name> and a portable name is launchable', () => {
+  const launchHome = join(base, 'launch-home');
+  const launchedId = 'R_kgDOLaunched';
+  const launched = entry({ name: 'launched', path: clone('launched', 'enrolled-owner/launched-repo', launchHome),
+    repository: 'enrolled-owner/launched-repo', repositoryId: launchedId });
+  const legacy = entry({ name: 'legacy', path: clone('legacy', 'enrolled-owner/legacy-repo', launchHome), repository: 'enrolled-owner/legacy-repo' });
+  const root = home({ projects: [launched, legacy] }, { root: launchHome });
+
+  assert.deepEqual(coordinatedHomeProjects(root), [{ name: 'launched', root: launched.path }, { name: 'legacy', root: legacy.path }]);
+  assert.equal(localHomeProject({ home: root, name: 'legacy' }).root, legacy.path);
+
+  // The same two entries read with distinct IDs, so only the shared ID can refuse the second list.
+  const refuse = (cause) => new Error(cause);
+  const recorded = { ...legacy, repositoryId: 'R_kgDOLegacy' };
+  assert.equal(projectsFromListBytes(JSON.stringify({ projects: [launched, recorded] }), refuse).length, 2);
+  assert.throws(() => projectsFromListBytes(JSON.stringify({ projects: [launched, { ...recorded, repositoryId: launchedId }] }), refuse),
+    (error) => !(error instanceof TypeError), 'two entries sharing one repositoryId');
+
+  // A refusal may be thrown or returned; a TypeError is a defect, never a refusal.
+  const launchable = (candidate) => {
+    try {
+      // @ts-expect-error -- launchableEntry is the export S1's implementation adds.
+      return Boolean(homeProjectModule.launchableEntry(candidate, launchHome, ['claude']));
+    } catch (error) {
+      if (error instanceof TypeError) throw error;
+      return false;
+    }
+  };
+  assert.equal(launchable(launched), true, 'an entry with its ID, at projects/<name>, under a portable name');
+  assert.equal(launchable(legacy), false, 'a legacy entry without a repositoryId');
+  const service = entry({ name: 'launched', path: clone('launched-service', 'enrolled-owner/launched-repo', launchHome),
+    repository: 'enrolled-owner/launched-repo', repositoryId: launchedId });
+  assert.equal(launchable(service), false, 'a clone at projects/<name>-service');
+  const spaced = entry({ name: 'Example Project', path: clone('Example Project', 'enrolled-owner/example-repo', launchHome),
+    repository: 'enrolled-owner/example-repo', repositoryId: 'R_kgDOExample' });
+  assert.equal(launchable(spaced), false, 'a name a Claude Code startup refuses, under a home naming Claude Code');
 });
