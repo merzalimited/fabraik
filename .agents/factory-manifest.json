@@ -1505,7 +1505,7 @@
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
-      "sha256": "fae0338b6043f9338fb0eaf32a260fffdb5b4117eac5c0dd0a021100145cb1a7"
+      "sha256": "bc77a63324672d76c8309dbeca166aef7204721bada4274f6b1b75365dd90703"
     },
     {
       "path": "scripts/lib/board-linear.mjs",
@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
-      "sha256": "090e68746e6dfb03b53f30cb61e06cb62161264e10b4583ef5995583663e65cb"
+      "sha256": "cea7d94751d7f9e1582880816de30f3b9fd8e66bebc00bea51a3feacf960a6ff"
     },
     {
       "path": "scripts/lib/board-read.mjs",

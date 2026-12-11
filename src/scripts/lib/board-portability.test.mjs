@@ -1499,9 +1499,10 @@ test('native types: a malformed issue type stops the board read', async (t) => {
   /** @param {unknown} issueType */
   const pageWith = (issueType) => {
     /** @type {ReturnType<typeof issue> & { labels: string[], issueType?: unknown }} */
-    const content = { ...issue(11), labels: ['task'] };
-    if (issueType !== undefined) content.issueType = issueType;
-    return leanBoardPage([leanNode({ id: 'PVTI_11', content, status: 'Ready' })]);
+    const content = { ...issue(11), labels: ['task'], issueType };
+    const node = leanNode({ id: 'PVTI_11', content, status: 'Ready' });
+    if (issueType === undefined) delete (/** @type {{ issueType?: unknown }} */ (node.content)).issueType;
+    return leanBoardPage([node]);
   };
 
   assert.equal('issueType' in pageWith(undefined).data.organization.projectV2.items.nodes[0].content, false);
@@ -1509,6 +1510,26 @@ test('native types: a malformed issue type stops the board read', async (t) => {
     assert.throws(() => parseBoardPage(pageWith(issueType)), /carried no usable issue type/);
   }
   assert.doesNotThrow(() => parseBoardPage(pageWith(null)));
+});
+
+test('native types: the lean fixture spells an untyped card with a null issue type, as GitHub returns it', async (t) => {
+  const root = adoptToolkit(t, GITHUB_KIND_TYPES_TEST_CONFIG);
+  const { fetchBoard } = await load(root, 'lib/board.mjs');
+  const { leanBoardPage, leanNode } = await load(root, 'lib/board-fixtures.mjs');
+  const untyped = leanNode({ id: 'PVTI_11', content: { ...issue(11) }, status: 'Ready' });
+  const epic = leanNode({ id: 'PVTI_12', content: { ...issue(12), issueType: { name: 'Epic' } }, status: 'Ready' });
+  const explicitNull = leanNode({ id: 'PVTI_13', content: { ...issue(13), issueType: null }, status: 'Ready' });
+
+  assert.equal('issueType' in untyped.content, true);
+  assert.equal(untyped.content.issueType, null);
+  assert.deepEqual(epic.content.issueType, { name: 'Epic' });
+  assert.equal(explicitNull.content.issueType, null);
+  const items = fetchBoard(recordingGh('organization', leanBoardPage([untyped, epic, explicitNull])).exec);
+  assert.deepEqual(items.map((i) => i.issueType), [null, 'Epic', null]);
+
+  const labelRoot = adoptToolkit(t, ORGANISATION_CONFIG);
+  const { leanNode: labelNode } = await load(labelRoot, 'lib/board-fixtures.mjs');
+  assert.equal('issueType' in labelNode({ content: { ...issue(11) } }).content, false);
 });
 
 // A board card of the types configuration, spelling its issue type as the query returns it.

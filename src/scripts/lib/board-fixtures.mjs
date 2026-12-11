@@ -4,8 +4,8 @@
 // through the real parser rather than spelling a second response shape.
 //
 // Issue content defaults to the WHOLE shape boardQuery asks for — an OPEN issue in
-// the configured repository, an empty sub-issue summary and four empty connections —
-// so a test spells out only the field it is about. An explicit `null` is preserved,
+// the configured repository, an empty sub-issue summary, a null issue type where kind types are
+// configured and four empty connections — so a test spells out only the field it is about. An explicit `null` is preserved,
 // because the malformed shapes the parser's guards exist for are exactly those.
 
 import {
@@ -18,6 +18,9 @@ import {
   ROUTING_OPTIONS,
   STATUS_OPTIONS,
 } from './board-config.mjs';
+// A namespace import, as board.mjs reads it: a named import of KIND_TYPES would stop at link time where it is absent.
+import * as boardConfig from './board-config.mjs';
+import { kindTypesOf } from './tracker.mjs';
 
 function connection(nodes) {
   return { totalCount: nodes.length, nodes };
@@ -60,6 +63,7 @@ export function leanNode({
       state: withDefault(rest.state, 'OPEN'),
       repository: withDefault(rest.repository, { nameWithOwner: `${BOARD_OWNER}/${BOARD_REPOSITORY}` }),
       subIssuesSummary: withDefault(rest.subIssuesSummary, { total: 0, completed: 0 }),
+      ...(kindTypesOf(boardConfig) ? { issueType: withDefault(rest.issueType, null) } : {}),
       labels: issueConnection(labels, (name) => ({ name })),
       assignees: issueConnection(assignees, (login) => ({ login })),
       blockedBy: issueConnection(blockers, asBlocker),
