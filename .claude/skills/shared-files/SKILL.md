@@ -352,8 +352,12 @@ incomplete update. An intentional adopter exception needs owner agreement and li
 A home, the repository whose operating root's `.agents` folder holds `home-projects.json`, keeps project clones under `projects/`
 and Claude Code job worktrees under `worktrees/`. Its settings are: that file, which lists each project as
 `{ "projects": [ { "name": "<project>", "path": "<absolute path of the clone>", "repository": "<owner>/<name>", "board":
-{ "tracker": "github", "owner": "<board owner>", "project": <project number> }, "coordinated": true } ] }` for finding
-its clone and reading its cards. `coordinated` is optional and a boolean; `true` makes the home's coordinator
+{ "tracker": "github", "owner": "<board owner>", "project": <project number> }, "repositoryId": "<GitHub node ID>",
+"coordinated": true } ] }` for finding its clone and reading its cards. `repositoryId` is the ID `gh api
+repos/<owner>/<name> --jq .node_id` prints, and each is unique; `check-enrollment` prints the one to record. A job
+starts and publishes only for an entry that records it, while an entry without it still serves reads and keeps its
+ordinary cleanup. A job's entry has its clone at `<home>/projects/<name>`, and `<name>` holds only letters, digits, `.`, `_` and `-`, ends in no `.` and is
+no Windows device name. A project's clone carries no Fabraik file or git setting. `coordinated` is optional and a boolean; `true` makes the home's coordinator
 start and follow that project's jobs, as [the Herdr coordinator reference](../resume/references/herdr-home.md)
 says. Names are unique, clone paths are unique, and each coordinated entry's key, its clone's folder name lowercased with
 each character other than a letter, digit, `_` or `-` as `-`, cut to 16 characters, is unique among coordinated entries; in the home's Claude Code `settings.local.json`, `permissions.additionalDirectories` naming `projects/`,

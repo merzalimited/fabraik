@@ -81,8 +81,8 @@ function witnessSnapshot(path) {
 const nativeId = (value) => typeof value === 'string' && value.length > 0 && value.trim() === value;
 
 // A hidden finished generation could own a target that otherwise appears safe to remove.
-export async function readCleanupTerminals(hc) {
-  const { terminals, hiddenFinished } = await jobTerminalListing(hc, [], true);
+export async function readCleanupTerminals(hc, labels = []) {
+  const { terminals, hiddenFinished } = await jobTerminalListing(hc, labels, true);
   if (hiddenFinished !== 0) throw new Error('the native terminal inventory is incomplete: hc ls did not confirm zero hidden finished records');
   return terminals;
 }
@@ -103,11 +103,12 @@ const placementOf = ({ space, tab, pane }) => ({ space: space.id, tab: tab.id, p
 const validRunStart = (value) => typeof value === 'string' && RUN_START.test(value) && Number.isFinite(Date.parse(value))
   && new Date(value).toISOString() === value.replace('Z', '.000Z');
 
-async function readNativeGeneration(hc, root, card, address, listed, placement, { stopping = false } = {}) {
+// `launchRoot` is the folder the job was launched in: the Home for an enrolled project's sweep, `root` otherwise.
+async function readNativeGeneration(hc, root, launchRoot, card, address, listed, placement, { stopping = false } = {}) {
   const native = await readRecord(hc, address, 'verify the cleanup generation', (value) => value);
   const { labels, parent, created_ms: created, cwd, state } = native ?? {};
   const finishing = stopping && listed.state === 'live' && state === 'finished';
-  if (native?.address !== address || native.keep !== true || cwd !== root || listed.cwd !== cwd || listed.parent !== parent
+  if (native?.address !== address || native.keep !== true || cwd !== launchRoot || listed.cwd !== cwd || listed.parent !== parent
       || !['live', 'finished'].includes(state) || (listed.state !== state && !finishing) || !positiveInteger(created)
       || !LOCAL_HERDR_TERMINAL.test(parent) || parent === address
       || (listed.created_ms !== undefined && listed.created_ms !== created)
@@ -134,7 +135,7 @@ async function readNativeGeneration(hc, root, card, address, listed, placement, 
   } };
 }
 
-async function readNativeInventory(root, herdrApp, hc, wake) {
+async function readNativeInventory(root, launch, herdrApp, hc, wake) {
   const [spaces, terminals] = wake ? await readWakeInventories(herdrApp, hc)
     : [await listSpaces(herdrApp), await readCleanupTerminals(hc)];
   const local = spaces.filter(({ machine }) => machine === null);
@@ -152,11 +153,16 @@ async function readNativeInventory(root, herdrApp, hc, wake) {
       || !unique(terminals.map(({ address }) => address)))) {
     throw new Error('the native inventories do not have globally unique identities');
   }
+  // A terminal launched in the job's launch folder; at a Home, only one hc's label filter lists with the enrolled project's
+  // repository ID, so another project's job of the same card number is never a candidate.
+  const labelled = launch.repositoryId === undefined ? undefined
+    : new Set((await readCleanupTerminals(hc, [`fabraik.repository=${launch.repositoryId}`])).map(({ address }) => address));
+  const launchedHere = (row) => row.cwd === launch.root && (labelled === undefined || labelled.has(row.address));
   const addressesForCard = (card, path) => new Set([
-    ...terminals.filter((row) => (row.cwd === root || row.cwd === path) && cardOfTerminal(row) === card),
+    ...terminals.filter((row) => (launchedHere(row) || row.cwd === path) && cardOfTerminal(row) === card),
     ...scope.filter((entry) => cardOfTab(entry) === card),
   ].map(({ address }) => address));
-  return { spaces, terminals, project: project[0], placements, scope, tabs, addressesForCard };
+  return { spaces, terminals, project: project[0], placements, scope, tabs, launchedHere, addressesForCard };
 }
 
 async function readWakeInventories(herdrApp, hc) {
@@ -167,12 +173,13 @@ async function readWakeInventories(herdrApp, hc) {
   return /** @type {const} */ ([app.value, core.value]);
 }
 
-async function localNativeInventory(root, wake) {
+/** @param {{ root: string, repositoryId?: string }} launch */
+async function localNativeInventory(root, launch, wake) {
   const hc = herdrCommand('hc', 5000);
   const herdrApp = herdrCommand('herdr-app', 5000);
-  const inventory = () => readNativeInventory(root, herdrApp, hc, wake);
-  const { spaces, terminals, project, placements, scope, addressesForCard } = await inventory();
-  const here = terminals.filter(({ cwd }) => cwd === root);
+  const inventory = () => readNativeInventory(root, launch, herdrApp, hc, wake);
+  const { spaces, terminals, project, placements, scope, launchedHere, addressesForCard } = await inventory();
+  const here = terminals.filter(launchedHere);
   return {
     cards: new Set([...scope.map(cardOfTab), ...here.map(cardOfTerminal)].filter(positiveInteger)),
     addressForCard(card, path) {
@@ -192,9 +199,9 @@ async function localNativeInventory(root, wake) {
           || spaces.flatMap(({ tabs }) => tabs).filter(({ id }) => id === place.tab.id).length !== 1) {
         throw new Error('the associated native generation and pane do not have a unique placement');
       }
-      return readNativeGeneration(hc, root, card, address, listed[0], placementOf(place));
+      return readNativeGeneration(hc, root, launch.root, card, address, listed[0], placementOf(place));
     },
-    inspect: (checkpoint, witness, options) => inspectWakeGeneration(inventory, hc, checkpoint, witness, options),
+    inspect: (checkpoint, witness, options) => inspectWakeGeneration(inventory, hc, launch.root, checkpoint, witness, options),
     hc,
     herdrApp,
   };
@@ -202,7 +209,7 @@ async function localNativeInventory(root, wake) {
 
 const agreesWithWitness = (match, witness) => Object.entries(match.fields).every(([key, value]) => witness[key] === value);
 
-async function inspectWakeGeneration(inventory, hc, checkpoint, witness, { stopping = false } = {}) {
+async function inspectWakeGeneration(inventory, hc, launchRoot, checkpoint, witness, { stopping = false } = {}) {
   const address = witness.terminalAddress;
   const { placement, card, generation } = checkpoint;
   const { terminals, placements, tabs, project, addressesForCard } = await inventory();
@@ -224,7 +231,7 @@ async function inspectWakeGeneration(inventory, hc, checkpoint, witness, { stopp
   }
   // The pane can disappear before the just-stopped record settles.
   if (!place && listed.state !== 'finished' && !stopping) throw refuse();
-  const match = await readNativeGeneration(hc, witness.root, card, address, listed, placement, { stopping });
+  const match = await readNativeGeneration(hc, witness.root, launchRoot, card, address, listed, placement, { stopping });
   if (match.generation !== generation || !agreesWithWitness(match, witness)) throw refuse();
   return { place, raw: match.raw, finished: match.finished, terminals, placements, project, savedTab };
 }
@@ -305,11 +312,12 @@ function branchIdentity(git, card, tip) {
 }
 
 /** @typedef {{ liveStopAllowed: (raw: unknown, runtime: 'claude' | 'codex') => boolean, print: (line: string) => void }} CleanupWake */
-/** @typedef {{ folder: string, root: ReturnType<typeof directoryIdentity>, origin: string, native: Awaited<ReturnType<typeof localNativeInventory>>, verifyRoot: () => string, wake?: CleanupWake, pendingCards?: number[] }} LocalCleanupScope */
+/** @typedef {{ folder: string, root: ReturnType<typeof directoryIdentity>, launchRoot: string, origin: string, native: Awaited<ReturnType<typeof localNativeInventory>>, verifyRoot: () => string, wake?: CleanupWake, pendingCards?: number[] }} LocalCleanupScope */
 
-// The same lock protects the first durable record and the existing local effect checks.
-/** @param {CleanupWake} [wake] */
-export async function withLocalCleanup(root, git, work, held, wake) {
+// The same lock protects the first durable record and the existing local effect checks. `launch`, given only for an
+// enrolled project's Home sweep, names the Home its jobs were launched in and the repository ID their terminals carry.
+/** @param {CleanupWake} [wake] @param {{ root: string, repositoryId: string }} [launch] */
+export async function withLocalCleanup(root, git, work, held, wake, launch) {
   try {
     const first = directoryIdentity(root);
     const folder = witnessFolder(root);
@@ -324,9 +332,10 @@ export async function withLocalCleanup(root, git, work, held, wake) {
         return deliveryOriginSlug(readOrigin({ git })).toLowerCase();
       };
       const origin = verifyRoot();
-      const native = await localNativeInventory(root, wake);
+      const launchRoot = launch?.root ?? root;
+      const native = await localNativeInventory(root, launch ?? { root }, wake);
       const pendingCards = wake && readdirSync(folder).map((name) => Number(/^card-([1-9]\d*)\.json$/.exec(name)?.[1])).filter(positiveInteger);
-      return await work({ folder, root: first, origin, native, verifyRoot, ...(wake && { wake, pendingCards }) });
+      return await work({ folder, root: first, launchRoot, origin, native, verifyRoot, ...(wake && { wake, pendingCards }) });
     } finally {
       lock.release();
     }
@@ -364,7 +373,7 @@ function validateCheckpoint(pending, scope, card, match, witness) {
 
 function validWakeWitness(witness, scope, card, generation) {
   const { terminalAddress: address, terminalCreatedMs: created, parentAddress: parent, launchFolder: folder } = witness;
-  return witness.version === 1 && witness.root === scope.root.path && witness.card === card && folder === witness.root
+  return witness.version === 1 && witness.root === scope.root.path && witness.card === card && folder === scope.launchRoot
     && typeof address === 'string' && LOCAL_HERDR_TERMINAL.test(address) && positiveInteger(created)
     && typeof parent === 'string' && LOCAL_HERDR_TERMINAL.test(parent) && parent !== address
     && validRunStart(witness.runStart) && (witness.runtime === 'claude' ? CLAUDE_SESSION.test(witness.sessionId)
@@ -703,23 +712,25 @@ export async function recordCodexCheckoutWitness(binding, observation) {
     runStart, runtime: 'codex', sessionId: threadId }, { ...observation, worktree });
 }
 
-function claudeProcess(pid, worktree, argv) {
+function claudeProcess(pid, folder, argv) {
   const start = deliveryProcessStart(pid);
   const proc = `/proc/${pid}`;
   const binary = readlinkSync(join(proc, 'exe'));
   const cwd = join(proc, 'cwd');
   const actualArgv = readFileSync(join(proc, 'cmdline'), 'utf8').replace(/\0$/, '').split('\0');
   const actual = statSync(cwd, { bigint: true });
-  const expected = statSync(worktree, { bigint: true });
+  const expected = statSync(folder, { bigint: true });
   if (statSync(proc).uid !== process.getuid?.() || basename(binary) !== 'claude' || realpathSync.native(binary) !== binary
       || basename(actualArgv[0]) !== 'claude' || !isDeepStrictEqual(actualArgv.slice(1), argv.slice(1))
-      || readlinkSync(cwd) !== worktree || actual.dev !== expected.dev || actual.ino !== expected.ino) {
-    throw new Error('the Claude foreground process does not match its native launch and checkout');
+      || readlinkSync(cwd) !== folder || actual.dev !== expected.dev || actual.ino !== expected.ino) {
+    throw new Error('the Claude foreground process does not match its native launch and working folder');
   }
   return start;
 }
 
-export async function recordClaudeCheckoutWitness({ root, code, payload, marks }) {
+// `root` is the integration clone, `launchRoot` the folder the job was launched in (a Home for an enrolled project's job,
+// otherwise `root`) and `worktree` the job checkout the read named; the Claude process works in `payload.cwd`.
+export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, code, payload, marks }) {
   const address = process.env.HC_TERMINAL_ID;
   const hc = herdrCommand('hc', 5000);
   const terminal = await readRecord(hc, address, 'verify the witness job', (value) => value);
@@ -729,7 +740,7 @@ export async function recordClaudeCheckoutWitness({ root, code, payload, marks }
   const sessionId = labels?.['fabraik.session'];
   const spaceId = labels?.['fabraik.space'];
   const tabId = labels?.['herdr.tab'];
-  if (terminal?.address !== address || terminal.state !== 'live' || terminal.keep !== true || launchFolder !== root
+  if (terminal?.address !== address || terminal.state !== 'live' || terminal.keep !== true || launchFolder !== launchRoot
       || !positiveInteger(pid) || !positiveInteger(created) || !positiveInteger(card) || marks.boundCard !== String(card)
       || !RUN_START.test(runStart) || !Number.isFinite(Date.parse(runStart)) || labels?.['fabraik.role'] !== 'job'
       || labels['fabraik.runtime'] !== undefined || labels['fabraik.runstart'] !== runStart || labels['fabraik.card'] !== String(card)
@@ -753,10 +764,9 @@ export async function recordClaudeCheckoutWitness({ root, code, payload, marks }
       || !Array.isArray(current) || typeof current[0] !== 'string' || basename(current[0]) !== 'claude'
       || !isDeepStrictEqual(current.slice(1), launch.slice(1))) throw new Error('the Claude launch does not match its session and marks');
 
-  const worktree = payload.cwd;
-  const start = claudeProcess(pid, worktree, current);
+  const start = claudeProcess(pid, payload.cwd, current);
   const verify = () => {
-    if (claudeProcess(pid, worktree, current) !== start) throw new Error('the Claude foreground process generation changed');
+    if (claudeProcess(pid, payload.cwd, current) !== start) throw new Error('the Claude foreground process generation changed');
   };
 
   const pin = verifyJobPin({ env: process.env, cwd: worktree, drift: false });

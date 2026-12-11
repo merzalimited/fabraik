@@ -91,7 +91,7 @@ function menuFixture(t, env = {}, longForm = (path) => path) {
       return `${state.commonDir}\n`;
     }
     if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD') return `${state.head}\n`;
-    if (args[0] === 'hash-object') return `${args.slice(args.indexOf('--') + 1).map((file) => blobId(readFileSync(join(worktree, file)))).join('\n')}\n`;
+    if (args[0] === 'hash-object') return `${args.slice(args.indexOf('--') + 1).map((file) => blobId(readFileSync(resolve(worktree, file)))).join('\n')}\n`;
     throw new Error(`unexpected git ${args.join(' ')}`);
   };
   const hc = async (args) => {
@@ -393,6 +393,170 @@ test('a deliver answer taken by a hook killed before it printed leaves no end si
   assert.ok(asked.result, 'the hook took the answer');
   assert.ok(existsSync(fx.file(asked.id, 'taken.json')));
   assert.ok(!existsSync(fx.file(asked.id, 'end.json')), 'no end signal claims delivery');
+});
+
+// A Home with an enrolled clone and the job worktree for card 857 under it, the saved card in the Home worklog at the worktree's
+// HEAD and a stale copy in the worktree's own worklog, with real git and the identity the Home card's files give.
+function homeJobFixture(t) {
+  const base = mkdtempSync(join(realpathSync(tmpdir()), 'owner-menu-home-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const realGit = (cwd, ...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  // A repository whose fetched main holds the factory settings.
+  const repository = (path) => {
+    realGit(base, 'init', '-q', '-b', 'main', path);
+    mkdirSync(join(path, '.agents'));
+    writeFileSync(join(path, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {} }));
+    realGit(path, 'add', '.agents/factory-settings.json');
+    realGit(path, 'commit', '-q', '-m', 'settings');
+    realGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  const home = join(base, 'home');
+  repository(home);
+  const clone = join(home, 'projects', 'enrolled');
+  repository(clone);
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'enrolled', `job-${CARD}`);
+  mkdirSync(dirname(worktree), { recursive: true });
+  realGit(clone, 'worktree', 'add', '-q', '-b', `job/${CARD}`, worktree);
+  const head = realGit(worktree, 'rev-parse', 'HEAD');
+  // The saved card is in the Home worklog; the copy in the product worktree's own worklog holds other bytes.
+  const saved = (folder, bodyText) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'body.md'), bodyText);
+    writeFileSync(join(folder, 'screenshot-1.png'), `${bodyText} shot`);
+    return ['body.md', 'screenshot-1.png'].map((name) => join(folder, name));
+  };
+  const homeFiles = saved(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`), 'the Home card\n');
+  saved(join(worktree, '.claude', 'worklog', `job_${CARD}-review-${head}`), 'a stale product copy\n');
+  const expected = realGit(worktree, 'hash-object', '--no-filters', '--', ...homeFiles).split('\n').join(',');
+
+  return { home, clone, worktree, head, expected, realGit };
+}
+
+test("ANTI-REGRESSION: a Home job's deliver menu captures its saved card from the Home worklog", async (t) => {
+  const fx = menuFixture(t);
+  const { worktree, head, expected, realGit } = homeJobFixture(t);
+  const git = (args) => realGit(worktree, ...args);
+  const asked = await waitOn(fx, permissionRequest(worktree, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(record.versionUnread, undefined, 'the Home card is read');
+  assert.deepEqual(record.version, { head, identity: expected }, "the version is the Home card's, not the product copy's");
+});
+
+test("ANTI-REGRESSION: a Home-root job's deliver menu records its product worktree, head and Home saved card, not the Home's", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_enrolled' });
+  const { home, clone, worktree, head, expected, realGit } = homeJobFixture(t);
+  // The Home has a commit of its own, so its HEAD differs from the product worktree's.
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  assert.notEqual(realGit(home, 'rev-parse', 'HEAD'), head);
+
+  // The session stays at the Home root, so the hook's input names the Home and its git runs there.
+  const git = (args) => realGit(home, ...args);
+  const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(realpathSync.native(record.worktree), realpathSync.native(worktree), 'the ask names the product worktree, not the Home');
+  assert.equal(record.versionUnread, undefined, 'the Home card is read');
+  assert.deepEqual(record.version, { head, identity: expected }, "the version is the product worktree's head and the Home card's");
+  assert.equal(realpathSync.native(record.repository), realpathSync.native(clone), 'the repository is the product clone, not the Home');
+});
+
+// new behaviour: card #250's review repair R12. A session at the Home root's main checkout is no job of the Home's own, so
+// a deliver menu there whose run names a repository no coordinated entry records reads no version rather than the Home's
+// own HEAD, saved card and repository. Oracle: the Home job reference, and the unread form the deliver menu records.
+test("ANTI-REGRESSION: a Home-root deliver menu for a repository its list does not coordinate records no version and not the Home's", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_unlisted' });
+  const { home, realGit } = homeJobFixture(t);
+  // The Home has a commit of its own and a saved card of card 857 at that HEAD, which only a Home-checkout read would find.
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  const homeHead = realGit(home, 'rev-parse', 'HEAD');
+  const folder = join(home, '.claude', 'worklog', `job_${CARD}-review-${homeHead}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), 'the Home root card\n');
+  writeFileSync(join(folder, 'screenshot-1.png'), 'the Home root shot');
+
+  const git = (args) => realGit(home, ...args);
+  const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(Object.hasOwn(record, 'version'), false, `no version is recorded: ${JSON.stringify(record)}`);
+  assert.equal(typeof record.versionUnread, 'string', 'the version is recorded as unread');
+  assert.notEqual(record.repository, home, "the repository is not the Home's own");
+  // existing behaviour: card #250's review repair R18. The repository is recorded as unread, for the version's reason.
+  assert.equal(record.repository, undefined, 'no repository is recorded');
+  assert.equal(typeof record.repositoryUnread, 'string', 'the repository is recorded as unread');
+  assert.equal(record.repositoryUnread, record.versionUnread, 'the repository is unread for the version\'s reason');
+});
+
+// new behaviour: card #250's review repair R17. A Home root whose project list is gone coordinates no repository, so a
+// deliver menu at its main checkout still reads no version and no repository rather than the Home's own HEAD, saved card
+// and checkout. Oracle: the Home job reference (a Home job never records the Home's own version), and the unread form.
+test("ANTI-REGRESSION: a Home-root deliver menu with the Home's project list gone records no version and not the Home's", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_unlisted' });
+  const { home, realGit } = homeJobFixture(t);
+  // The Home has a commit of its own and a saved card of card 857 at that HEAD, which only a Home-checkout read would find.
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  const homeHead = realGit(home, 'rev-parse', 'HEAD');
+  const folder = join(home, '.claude', 'worklog', `job_${CARD}-review-${homeHead}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), 'the Home root card\n');
+  writeFileSync(join(folder, 'screenshot-1.png'), 'the Home root shot');
+  rmSync(join(home, '.agents', 'home-projects.json'));
+
+  const git = (args) => realGit(home, ...args);
+  const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(Object.hasOwn(record, 'version'), false, `no version is recorded: ${JSON.stringify(record)}`);
+  assert.equal(typeof record.versionUnread, 'string', 'the version is recorded as unread');
+  assert.equal(Object.hasOwn(record, 'repository'), false, `no repository is recorded: ${JSON.stringify(record)}`);
+  assert.equal(record.repositoryUnread, record.versionUnread, 'the repository is unread for the version\'s reason');
+});
+
+// new behaviour: card #250's review repair R6. A job of the Home repository itself runs in a linked worktree of the Home,
+// whose tree holds the Home's project list, so its deliver menu takes the ordinary route: its own worktree, version and
+// repository. Oracle: owner-menu's ordinary deliver record, as its non-Home deliver tests assert.
+test("a Home's own job's deliver menu records its own worktree and repository even though the worktree holds the Home's project list", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_home' });
+  const { home, realGit } = homeJobFixture(t);
+  realGit(home, 'add', '.agents/home-projects.json');
+  realGit(home, 'commit', '-q', '-m', 'project list');
+  const worktree = join(home, '.claude', 'worktrees', `job-${CARD}`);
+  realGit(home, 'worktree', 'add', '-q', '-b', `job/${CARD}`, worktree);
+  assert.ok(existsSync(join(worktree, '.agents', 'home-projects.json')), "the Home's own worktree holds its project list");
+  const head = realGit(worktree, 'rev-parse', 'HEAD');
+  const folder = join(worktree, '.claude', 'worklog', `job_${CARD}-review-${head}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), "the Home job's card\n");
+  writeFileSync(join(folder, 'screenshot-1.png'), "the Home job's shot");
+  const expected = realGit(worktree, 'hash-object', '--no-filters', '--', join(folder, 'body.md'), join(folder, 'screenshot-1.png')).split('\n').join(',');
+
+  const git = (args) => realGit(worktree, ...args);
+  const asked = await waitOn(fx, permissionRequest(worktree, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(realpathSync.native(record.worktree), realpathSync.native(worktree), "the ask names the Home's own worktree");
+  assert.equal(record.versionUnread, undefined, "the Home job's version is read");
+  assert.deepEqual(record.version, { head, identity: expected }, "the version is the Home job's own head and card");
+  assert.equal(realpathSync.native(record.repository), realpathSync.native(home), "the repository is the Home's own");
 });
 
 // The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's.

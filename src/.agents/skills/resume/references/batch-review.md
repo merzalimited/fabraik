@@ -18,7 +18,8 @@ approves anything.
    `git worktree list --porcelain`, and read that worktree with `git -C <worktree> rev-parse HEAD` and
    `git -C <worktree> status --porcelain --untracked-files=normal`. A job is shown only where the card is not held, its
    newest claim names this machine, as `hostname` prints it, and not `Claude Code cloud`, its worktree is here and
-   clean, `.claude/worklog/job_<card>-review-<head>/body.md` exists there for that head, a body whose Evidence does not
+   clean, `.claude/worklog/job_<card>-review-<head>/body.md` exists there for that head (for a Home job, under
+   `<home>/.claude/worklog/<name>/`), a body whose Evidence does not
    say "no visual change" has a screenshot beside it, and, where the card body's last line is a `Waiting version:` line,
    that line names this head and the content identity Saved write-up gives for the folder. For a card that fails a check,
    name the failed check and what the owner does next. Refer a coordinated Herdr job to its own tab: the owner removes its marker there or on

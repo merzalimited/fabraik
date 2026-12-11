@@ -3,13 +3,14 @@
 // Board reads, board moves and coordinator actions resolve a project's unique entry in `.agents/home-projects.json`
 // and verify its clone's origin. Coordinator actions also require `"coordinated": true`. The enrollment report
 // checks those prerequisites independently. registeredWorktree refuses a job checkout Git does not register for the clone.
+// A launch also requires launchableEntry; inventory and lookup still read an entry that records no repositoryId.
 
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
-import { defaultRunner, readOrigin } from './merge-evidence.mjs';
+import { defaultRunner, originRepository, readFetchedSettings, readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 
 /** @typedef {import('./board.mjs').BoardIdentity} BoardIdentity */
@@ -31,6 +32,10 @@ export function deliveryOriginSlug(origin) {
 
 // Job names and their wait timers share this project key.
 export const projectKey = (path) => basename(path).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 16);
+
+// A name a full Claude Code startup puts in a job folder path, so it stays a valid folder name on every platform.
+export const portableProjectName = (name) => /^[A-Za-z0-9._-]+$/.test(name) && !name.endsWith('.')
+  && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
 
 // A path that does not exist yet is compared as written, so one entry not yet cloned leaves the others usable.
 // The native lookup expands a Windows 8.3 short name such as RUNNER~1 to the long form git prints; plain realpath does not.
@@ -58,7 +63,7 @@ function readList(home, listPath, refuse, parse = projectsFromListBytes) {
   return parse(readFileSync(listPath, 'utf8'), refuse);
 }
 
-/** @typedef {{ name: string, path: string, repository: string, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
+/** @typedef {{ name: string, path: string, repository: string, repositoryId?: string, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
 
 /**
  * The projects of a home list whose UTF-8 text is `bytes`, read from the file or from a commit. It must be an object whose
@@ -117,25 +122,191 @@ function checkEntry(entry, index, refuse) {
     throw refuse(`${named} has no board { tracker: "github", owner, project } with a whole project number of 1 or more`);
   }
   if ('coordinated' in entry && typeof entry.coordinated !== 'boolean') throw refuse(`${named} has a coordinated that is not a boolean`);
+  if ('repositoryId' in entry && (typeof entry.repositoryId !== 'string' || entry.repositoryId === '')) {
+    throw refuse(`${named} has a repositoryId that is not a non-empty string`);
+  }
 }
 
-// A list names each project and each real path once.
+// A list names each project, each real path and each recorded repository ID once.
 function checkUnique(projects, refuse) {
-  /** @type {[string, (entry: { name: string, path: string }) => string][]} */
-  const uniqueValues = [['name', (entry) => entry.name], ['real path', (entry) => realPath(entry.path)]];
+  /** @type {[string, (entry: HomeProjectEntry) => string | undefined][]} */
+  const uniqueValues = [['name', (entry) => entry.name], ['real path', (entry) => realPath(entry.path)],
+    ['repositoryId', (entry) => entry.repositoryId]];
   for (const [what, valueOf] of uniqueValues) {
     const seen = new Set();
     for (const entry of projects) {
       const value = valueOf(entry);
+      if (value === undefined) continue;
       if (seen.has(value)) throw refuse(`the ${what} ${value} is listed more than once`);
       seen.add(value);
     }
   }
 }
 
-// Every project the home at `home` lists, null where it keeps no list. A list that exists must be valid, so one that
-// cannot be read throws rather than reading as no projects.
-function listedProjects(home) {
+// Whether two paths name one folder, each resolved where it exists.
+const samePath = (path, other) => sameFolder(realPath(path), realPath(other), process.platform);
+
+// Why `entry` cannot launch from the home at `home`, whose fetched main installs `runtimes`, or undefined: its clone must be
+// the home's projects/<name>, and where the home runs Claude Code its name must be portable, since a job folder path carries it.
+/** @param {HomeProjectEntry} entry @param {string} home @param {readonly string[]} runtimes */
+function placementRefusal(entry, home, runtimes) {
+  const folder = join(home, 'projects', entry.name);
+  if (!samePath(entry.path, folder)) return `project "${entry.name}"'s clone ${entry.path} is not the home's ${folder}`;
+  if (runtimes.includes('claude') && !portableProjectName(entry.name)) {
+    return `project "${entry.name}" has a name a Claude Code job folder cannot carry; use only letters, digits, ".", "_" and "-", ending in no "."`;
+  }
+  return undefined;
+}
+
+/**
+ * `entry` where the home at `home`, whose fetched main installs `runtimes`, may launch its jobs: coordinated, bound to the
+ * repository ID it records, with its clone at the home's projects/<name> and, where the home runs Claude Code, a portable
+ * name. Otherwise this throws the cause.
+ * @param {HomeProjectEntry} entry @param {string} home @param {readonly string[]} runtimes
+ * @returns {HomeProjectEntry & { repositoryId: string }}
+ */
+export function launchableEntry(entry, home, runtimes) {
+  if (entry.coordinated !== true) throw new Error(`project "${entry.name}" is not marked "coordinated": true`);
+  const { repositoryId } = entry;
+  if (repositoryId === undefined) {
+    throw new Error(`project "${entry.name}" records no repositoryId; record the one check-enrollment --project ${entry.name} prints`);
+  }
+  const refusal = placementRefusal(entry, home, runtimes);
+  if (refusal) throw new Error(refusal);
+  return { ...entry, repositoryId };
+}
+
+/**
+ * The entry of the home at `home` whose clone is `root`, where launchableEntry admits it under `runtimes`; otherwise this throws.
+ * @param {string} home @param {string} root @param {readonly string[]} runtimes
+ */
+export function launchableEntryAt(home, root, runtimes) {
+  const listPath = join(home, '.agents', 'home-projects.json');
+  const refuse = (cause) => new Error(`${listPath}: ${cause}`);
+  const entry = readList(home, listPath, refuse).find((candidate) => samePath(candidate.path, root));
+  if (entry === undefined) throw refuse(`no project's clone is ${root}`);
+  try {
+    return launchableEntry(entry, home, runtimes);
+  } catch (error) {
+    throw refuse(/** @type {Error} */ (error).message);
+  }
+}
+
+/**
+ * Whether `dir` is an enrolled project's clone by its position: <home>/projects/<name>, where the home at <home> lists
+ * <name> as an entry launchableEntry admits under the runtimes `runtimesOf(home)` reads from the home's fetched main.
+ * Every entry whose clone is `dir` or whose name is `dir`'s folder name counts, so an entry named after the folder that
+ * records another path fails the launch check, and a legacy entry listed first hides none that records a repositoryId.
+ * False where the home keeps no list or lists no such entry that records a repositoryId. Otherwise a list or settings
+ * read that fails throws its cause, and where no such entry passes the launch check, the first one's failure throws.
+ * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
+ */
+export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: home, home }).runtimes) {
+  if (basename(dirname(dir)) !== 'projects') return false;
+  const home = dirname(dirname(dir));
+  const entries = (listedProjects(home) ?? []).filter((candidate) => (samePath(candidate.path, dir) || candidate.name === basename(dir))
+    && candidate.repositoryId !== undefined);
+  if (!entries.length) return false;
+  const refuse = (error) => new Error(`${join(home, '.agents', 'home-projects.json')}: ${/** @type {Error} */ (error).message}`);
+  let runtimes;
+  try {
+    runtimes = runtimesOf(home);
+  } catch (error) {
+    throw refuse(error);
+  }
+  let first;
+  for (const entry of entries) {
+    try {
+      launchableEntry(entry, home, runtimes);
+      return true;
+    } catch (error) {
+      first ??= refuse(error);
+    }
+  }
+  throw first;
+}
+
+/** @typedef {{ home: string, entry: HomeProjectEntry & { repositoryId: string }, worktree: string, worklog: string }} HomeJob */
+
+// The home job at `path` as `{ job }`, `{ refusal }` naming the check a worktree at the position of a project the home
+// lists as coordinated or with a repositoryId fails, so an entry that keeps its repositoryId but is no longer coordinated
+// is refused, or null where `path` is at no such position, the home keeping no list or listing no project of that name
+// that is coordinated or records a repositoryId; a list or settings file that cannot be read throws.
+/** @param {string} path @param {string} [home] @returns {{ job: HomeJob } | { refusal: string } | null} */
+function homeJobAt(path, home) {
+  const projectFolder = dirname(realPath(path));
+  const worktrees = dirname(projectFolder);
+  const owner = home ?? dirname(worktrees);
+  if (basename(worktrees) !== 'worktrees' || !samePath(dirname(worktrees), owner)) return null;
+  const name = basename(projectFolder);
+  const projects = listedProjects(owner);
+  if (projects === null) return null;
+  const refusal = (cause) => ({ refusal: `${join(owner, '.agents', 'home-projects.json')}: ${cause}` });
+  const named = projects.filter((candidate) => candidate.name === name);
+  const listed = named.find((candidate) => candidate.coordinated === true) ?? named.find((candidate) => candidate.repositoryId !== undefined);
+  if (listed === undefined) return null;
+  const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner }) });
+  let entry;
+  let worktree;
+  try {
+    entry = launchableEntry(listed, owner, runtimes);
+    worktree = registeredWorktree(entry.path, path);
+  } catch (error) {
+    return refusal(/** @type {Error} */ (error).message);
+  }
+  return { job: { home: owner, entry, worktree, worklog: join(owner, '.claude', 'worklog', name) } };
+}
+
+/**
+ * The home job at `path`: a worktree at `<home>/worktrees/<name>/<job>` that git registers for the clone of the coordinated
+ * entry `<name>` of the home at `home`, three folders above it unless given, which launchableEntry admits under the home's
+ * fetched main. Null where `path` is no such worktree; a list or settings file that cannot be read throws.
+ * @param {string} path @param {string} [home]
+ * @returns {HomeJob | null}
+ */
+export function homeJobOf(path, home) {
+  const found = homeJobAt(path, home);
+  return found && 'job' in found ? found.job : null;
+}
+
+/**
+ * The home job at `path` as homeJobOf finds it, null where `path` is not at `<home>/worktrees/<name>/<job>`, that home
+ * keeps no project list or it lists no project `<name>` that is coordinated or records a repositoryId. A worktree at
+ * such a project's position which the home does not admit, an uncoordinated entry with a repositoryId included, throws
+ * the failed check, so a caller never falls back to treating it as an ordinary checkout.
+ * @param {string} path
+ * @returns {HomeJob | null}
+ */
+export function admittedHomeJob(path) {
+  const found = homeJobAt(path);
+  if (found && 'refusal' in found) throw new Error(found.refusal);
+  return found?.job ?? null;
+}
+
+/**
+ * The worklog folder of the job checkout `worktree`: its home's `.claude/worklog/<name>` for a home job, as
+ * admittedHomeJob finds it, and the checkout's own `.claude/worklog` otherwise. A home job the home refuses throws.
+ * @param {string} worktree
+ */
+export const jobWorklogDir = (worktree) => admittedHomeJob(worktree)?.worklog ?? join(worktree, '.claude', 'worklog');
+
+/**
+ * The settings header of fetched main that governs work at `cwd`: the home's where `home` is given or `cwd` is a home job,
+ * as admittedHomeJob finds it, and `cwd`'s own otherwise; a home job the home refuses throws. With `herdr`, a header
+ * whose Herdr add-on is off throws, as readFetchedSettings says.
+ * @param {{ cwd: string, home?: string, herdr?: boolean }} options
+ */
+export function readJobPolicy({ cwd, home = admittedHomeJob(cwd)?.home, herdr = false }) {
+  return readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? cwd }), herdr });
+}
+
+/**
+ * Every project the home at `home` lists, null where it keeps no list. A list that exists must be valid, so one that
+ * cannot be read throws rather than reading as no projects.
+ * @param {string} home
+ * @returns {HomeProjectEntry[] | null}
+ */
+export function listedProjects(home) {
   const listPath = join(home, '.agents', 'home-projects.json');
   if (lstatSync(listPath, { throwIfNoEntry: false }) === undefined) return null;
   return readList(home, listPath, (cause) => new Error(`${listPath}: ${cause}`));
@@ -215,7 +386,7 @@ export function homeProject({ home, name, git, gh = ghExec }) {
  * identity needs, the board owner's type, and refuses an owner that is neither a User nor an Organization.
  * @param {{ home: string, name: string, git?: (args: string[]) => string, enrolledOnly?: boolean,
  *   startupOrigin?: (folder: string, cloneRoots: string[]) => string }} options
- * @returns {{ root: string, repository: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity }}
+ * @returns {{ root: string, repository: string, repositoryId?: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity }}
  */
 export function localHomeProject({ home, name, git, enrolledOnly = true, startupOrigin }) {
   const listPath = join(home, '.agents', 'home-projects.json');
@@ -230,11 +401,13 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
   return {
     root: entry.path,
     repository: entry.repository,
+    ...(entry.repositoryId !== undefined && { repositoryId: entry.repositoryId }),
     key: projectKey(entry.path),
     readBoard: (gh) => readBoardIdentity(entry, repositoryName, gh, refuse),
   };
 }
 
+// In enrollment, the effective origin it verified.
 /** @param {HomeProjectEntry} entry
  * @param {{ projects: HomeProjectEntry[], git?: (args: string[]) => string, startupOrigin?: (folder: string, cloneRoots: string[]) => string,
  *   refuse: (cause: string) => Error, enrollment?: boolean }} options */
@@ -249,6 +422,7 @@ function assertCloneOrigin(entry, { projects, git, startupOrigin, refuse, enroll
   if (!folder) throw refuse(`project "${name}"'s path ${entry.path} is not an existing folder`);
 
   let slug;
+  let origin;
   if (startupOrigin) {
     const cloneRoots = projects.flatMap(({ path }) => [path, realPath(path)]);
     slug = githubRepositoryOf(startupOrigin(entry.path, cloneRoots));
@@ -264,7 +438,8 @@ function assertCloneOrigin(entry, { projects, git, startupOrigin, refuse, enroll
         ownCheckout = false;
       }
       if (!ownCheckout) throw refuse('The listed folder is not its own Git checkout.');
-      slug = deliveryOriginSlug(readOrigin({ git: (args) => readGit(['-C', entry.path, ...args]) }));
+      origin = readOrigin({ git: (args) => readGit(['-C', entry.path, ...args]) });
+      slug = deliveryOriginSlug(origin);
     } else {
       try {
         slug = deliveryOriginSlug(readGit(['-C', entry.path, 'config', '--get', 'remote.origin.url']).trim());
@@ -279,6 +454,7 @@ function assertCloneOrigin(entry, { projects, git, startupOrigin, refuse, enroll
     if (enrollment) throw refuse(`The clone origin is ${slug}. Expected ${entry.repository}.`);
     throw refuse(`project "${name}"'s clone origin is ${slug}, not ${entry.repository}`);
   }
+  return origin;
 }
 
 /** @param {HomeProjectEntry} entry @param {(cause: string) => Error} refuse */
@@ -328,9 +504,24 @@ export function readEnrollmentProject({ home, name, git }) {
     key,
     board: entry.board,
     sharedKey: projects.some((other) => other !== entry && other.coordinated === true && projectKey(other.path) === key),
+    // The verified effective origin, which checkRepositoryId looks up.
     checkClone() {
-      assertCloneOrigin(entry, { projects, git, refuse, enrollment: true });
+      return assertCloneOrigin(entry, { projects, git, refuse, enrollment: true });
     },
+    // The entry must record the repository ID GitHub gives the clone's origin `origin`, which a refusal names to record.
+    checkRepositoryId(gh, origin) {
+      const { id, nameWithOwner } = originRepository({ git: (args) => git(['-C', entry.path, ...args]), exec: gh, origin });
+      if (nameWithOwner.toLowerCase() !== entry.repository.toLowerCase()) {
+        throw refuse(`GitHub names the clone origin ${nameWithOwner}. Expected ${entry.repository}.`);
+      }
+      if (entry.repositoryId === undefined) throw refuse(`The entry records no repositoryId. Record "repositoryId": "${id}".`);
+      if (entry.repositoryId !== id) {
+        throw refuse(`The entry records repositoryId ${entry.repositoryId}, not the origin's ${id}. Record "repositoryId": "${id}".`);
+      }
+    },
+    readPolicy: () => readJobPolicy({ cwd: entry.path, home }),
+    // A Home requires Claude Code, so the name must always be portable.
+    placement: placementRefusal(entry, home, ['claude']),
     readBoard(gh) {
       const repository = boardRepository(entry, refuse);
       return readBoardIdentity(entry, repository, gh, refuse, true);

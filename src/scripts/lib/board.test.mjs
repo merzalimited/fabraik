@@ -3033,6 +3033,32 @@ test('board: --project --waits accepts a registered worktree or clone named by i
   }
 });
 
+// A Home job's policy is its Home's fetched main: the Home waits only when needed, its coordinated clone at
+// projects/enrolled for every card, so a run that reads the clone's own fetched main prints a wait.
+test("ANTI-REGRESSION: board: --project --waits for a Home job reads the Home's wait level, not its clone's", () => {
+  const home = copyToolkit(GITHUB_TEST_CONFIG);
+  after(() => home.cleanup());
+  git(['init', '-q', '-b', 'main', home.root]);
+  commitSettings(home.root, 'when-needed');
+  const clone = join(home.root, 'projects', 'enrolled');
+  git(['init', '-q', '-b', 'main', clone]);
+  git(['-C', clone, 'remote', 'add', 'origin', 'https://github.com/enrolled-owner/enrolled-repo.git']);
+  commitSettings(clone, 'always');
+  writeFileSync(join(home.root, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled-repo', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  // Card 5's job worktree at the Home's worktrees/enrolled/job-5, its clear write-up saved in the Home worklog.
+  const worktree = join(home.root, 'worktrees', 'enrolled', 'job-5');
+  git(['-C', clone, 'worktree', 'add', '-q', '-b', 'job/5', worktree]);
+  const review = join(home.root, '.claude', 'worklog', 'enrolled', `job_5-review-${git(['-C', worktree, 'rev-parse', 'HEAD'])}`);
+  mkdirSync(review, { recursive: true });
+  writeFileSync(join(review, 'body.md'), LISTED_CLEAR_WRITE_UP);
+
+  const run = runFromHome(home, ['--project', 'enrolled', '--waits', '5', '--worktree', worktree]);
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, 'merges 5\n', 'the Home waits only when needed, so a clear write-up merges');
+});
+
 test("board: --waits --worktree is refused unless the path is a registered worktree of the listed project's clone", () => {
   const notAWorktree = mkdtempSync(join(listed.jobs, 'plain-'));
   // A worktree of the clone whose folder was deleted without a prune, so the clone still registers it, and which a

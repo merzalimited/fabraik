@@ -13,7 +13,9 @@
 // a matched test that was skipped or todo, an executed test no title names and that ran inside no named test, or unread
 // outcomes is named on one stderr line, and a command that exited 0 exits 1 instead, which the receipt then reads.
 //
-// The log lives at .claude/worklog/<branch>.md (gitignored, machine-local). Each line records
+// The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
+// admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
+// its home does not admit is refused with exit 2, its log written nowhere. Each line records
 // the time, the label, the exact argument vector, the exit code the command actually returned, and
 // the git state it ran against, so the evidence section of a pull request can quote lines a script
 // wrote rather than lines a model asserted. A command that could not be started at all is
@@ -63,13 +65,17 @@
 // fails a read or consistency check, or that ended without an exit code, reads `unread` with one stderr line; its exit
 // result is unchanged, except under `--exact-test`, whose rule is above. Each failure's code and first message line go
 // only to an indented `  reasons:` line after the receipt, written only into a single-link regular log inside the
-// checkout's own real worklog folder; otherwise the receipt is written alone.
+// checkout's own real worklog folder, or a home job's, where its home's Git ignores the log; otherwise the receipt is
+// written alone. A home job writes nothing unless its home's .claude, .claude/worklog and .claude/worklog/<project> are
+// each the real folder of that name in its real home, each missing one made only once its parent passed; it then exits
+// non-zero naming the folder refused. The checked command and the state field stay the job checkout's.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve, sep, win32 } from 'node:path';
+import { admittedHomeJob } from './lib/home-project.mjs';
 import { processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
 import { OUTCOME_COUNTS, outcomeSummaryProblem, parseReceipt } from './lib/run-receipt.mjs';
 
@@ -137,10 +143,30 @@ function renderState(before, after) {
 
 export const worklogFileName = (branch) => `${branch.replace(/[^A-Za-z0-9._-]+/g, '_')}.md`;
 
+// The log file of the checkout at `cwd`, its top level `root`, and `homeJob`, the home job it is, else null; a home whose
+// project list or settings cannot be read, or that does not admit a worktree at its job position, throws.
 function worklogLocation(run, cwd) {
   const branch = git(run, ['branch', '--show-current'])?.trim() || 'detached';
   const root = git(run, ['rev-parse', '--show-toplevel'])?.trim();
-  return { logFile: join(root || cwd, '.claude', 'worklog', worklogFileName(branch)), root };
+  const homeJob = root ? admittedHomeJob(root) : null;
+  return { logFile: join(homeJob?.worklog ?? join(root || cwd, '.claude', 'worklog'), worklogFileName(branch)), root, homeJob };
+}
+
+// Makes the worklog folder of `homeJob`, walking .claude, .claude/worklog and .claude/worklog/<project> below its home in
+// order: each must be the real directory of that name in the real home, and a missing one is made, not recursively, only
+// once its parent passed. Returns the folder's identity; throws naming the first folder refused.
+function containedHomeWorklog(homeJob) {
+  const home = realpathSync.native(homeJob.home);
+  let identity;
+  for (const parts of [['.claude'], ['.claude', 'worklog'], ['.claude', 'worklog', basename(homeJob.worklog)]]) {
+    const folder = join(homeJob.home, ...parts);
+    if (!lstatSync(folder, { throwIfNoEntry: false })) mkdirSync(folder);
+    identity = statSync(folder);
+    if (!identity.isDirectory() || realpathSync.native(folder) !== join(home, ...parts)) {
+      throw new Error(`${folder} is not the home's own folder`);
+    }
+  }
+  return /** @type {import('node:fs').Stats} */ (identity);
 }
 
 const MAX_REPORT_BYTES = 1048576;
@@ -474,7 +500,14 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
     return { finished: { exitCode: 2 } };
   }
 
-  const { logFile, root } = worklogLocation(prepRun, cwd);
+  let location;
+  try {
+    location = worklogLocation(prepRun, cwd);
+  } catch (error) {
+    output.error(`run-log: ${/** @type {Error} */ (error).message}`);
+    return { finished: { exitCode: 2 } };
+  }
+  const { logFile, root, homeJob } = location;
   let scope = 'unknown';
   try {
     if (root && realpathSync.native(cwd) === realpathSync.native(root)) scope = 'root';
@@ -511,7 +544,7 @@ function prepare(args = process.argv.slice(2), dependencies = {}) {
       `--test-reporter=${import.meta.url}?report=${encodeURIComponent(join(folder, REPORT_NAME))}${exactTitles.length ? '&exact=1' : ''}`,
       '--test-reporter-destination=stdout');
   }
-  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
+  return { run, env, cwd, root, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv };
 }
 
 // Removes the run folder `prepare` made, if any; writes nothing.
@@ -618,8 +651,9 @@ function exactSelectionProblems(titles, executed) {
 }
 
 // Appends `text` to the log, writing every byte, only into a single-link regular log inside the checkout's own real worklog
-// folder, each checked before and after the open; throws otherwise, an error after any byte was written marked `partial`.
-function appendContained(logFile, text) {
+// folder, or, given `recorded`, the identity containedHomeWorklog returned, inside the home worklog folder that still has it,
+// each checked before and after the open; throws otherwise, an error after any byte was written marked `partial`.
+function appendContained(logFile, text, recorded) {
   const worklog = dirname(logFile);
   const claude = dirname(worklog);
   const realDirectory = (path) => {
@@ -627,10 +661,14 @@ function appendContained(logFile, text) {
     if (!stats.isDirectory()) throw new Error(`${path} is not a real directory`);
     return stats;
   };
-  realDirectory(claude);
   const folder = realDirectory(worklog);
-  // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, worklog redirection check, both sides plain from one path
-  if (realpathSync(worklog) !== join(realpathSync(dirname(claude)), '.claude', 'worklog')) throw new Error(`${worklog} is outside the checkout`);
+  if (recorded) {
+    if (folder.dev !== recorded.dev || folder.ino !== recorded.ino) throw new Error(`${worklog} was replaced`);
+  } else {
+    realDirectory(claude);
+    // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, worklog redirection check, both sides plain from one path
+    if (realpathSync(worklog) !== join(realpathSync(dirname(claude)), '.claude', 'worklog')) throw new Error(`${worklog} is outside the checkout`);
+  }
   const named = lstatSync(logFile, { throwIfNoEntry: false });
   if (named && (!named.isFile() || named.nlink !== 1)) throw new Error(`${logFile} is not a single-link regular file`);
   const { O_WRONLY, O_APPEND, O_CREAT, O_EXCL, O_NOFOLLOW } = fsConstants;
@@ -639,7 +677,7 @@ function appendContained(logFile, text) {
   try {
     const opened = fstatSync(fd);
     if (!sameFile(opened, named ?? opened) || !sameFile(lstatSync(logFile), opened)) throw new Error(`${logFile} changed as it was opened`);
-    realDirectory(claude);
+    if (!recorded) realDirectory(claude);
     const after = realDirectory(worklog);
     if (after.dev !== folder.dev || after.ino !== folder.ino) throw new Error(`${worklog} was replaced`);
     const bytes = Buffer.from(text);
@@ -664,7 +702,7 @@ function appendContained(logFile, text) {
 // Runs the command, clears its run folder and appends the receipt; returns `{ exitCode, signal, check, completed }`, the
 // content-free summary the job history records and the instant the receipt gives for its end.
 function launch(prepared) {
-  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv } = prepared;
+  const { run, env, cwd, platform, now, hrtime, output, label, command, exactTitles, rerunReason, tempMode, logFile, homeJob, scope, file, fileArgs, before, folder, reportFolder, unavailable, commandEnv } = prepared;
   const started = now().toISOString();
   const startedTick = hrtime();
   const result = run(file, fileArgs, { stdio: 'inherit', shell: false, env: commandEnv });
@@ -718,18 +756,21 @@ function launch(prepared) {
   const line = `- ${started} | ${label} | \`${recordedCommand}\` | ${outcome} | completed=${completed} | elapsedMs=${elapsedMs} | rerunReason=\`${recordedReason}\` | temp=${cleared.state} | tests=${outcomes.field ?? 'unread'} | scope=${scope} | ${state}`;
   let receiptWritten = false;
   try {
-    mkdirSync(dirname(logFile), { recursive: true });
+    // A home job's folder is contained before the log opens, and each write checks it is still the folder contained.
+    const recorded = homeJob ? containedHomeWorklog(homeJob) : undefined;
+    if (!recorded) mkdirSync(dirname(logFile), { recursive: true });
+    const appendReceipt = (text) => (recorded ? appendContained(logFile, text, recorded) : appendFileSync(logFile, text));
     if (outcomes.reasons) {
       try {
         const gitEnv = Object.fromEntries(Object.entries(commandEnv).filter(([key]) => key.toUpperCase() !== 'GIT_INDEX_FILE'));
-        if (run('git', ['check-ignore', '--', logFile], { encoding: 'utf8', env: gitEnv })?.status !== 0) throw new Error('the log is not a Git-ignored file');
-        appendContained(logFile, `${line}\n  reasons: \`${escapeReceiptField(outcomes.reasons)}\`\n`);
+        if (run('git', ['check-ignore', '--', logFile], { encoding: 'utf8', env: gitEnv, ...(homeJob && { cwd: homeJob.home }) })?.status !== 0) throw new Error('the log is not a Git-ignored file');
+        appendContained(logFile, `${line}\n  reasons: \`${escapeReceiptField(outcomes.reasons)}\`\n`, recorded);
       } catch (refusal) {
         if (/** @type {{ partial?: boolean }} */ (refusal)?.partial) throw refusal;
         output.error(`run-log: reasons line not written (${/** @type {NodeJS.ErrnoException} */ (refusal)?.code ?? /** @type {Error} */ (refusal)?.message})`);
-        appendFileSync(logFile, `${line}\n`);
+        appendReceipt(`${line}\n`);
       }
-    } else appendFileSync(logFile, `${line}\n`);
+    } else appendReceipt(`${line}\n`);
     receiptWritten = true;
     output.log(line);
   } catch (error) {

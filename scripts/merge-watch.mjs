@@ -30,6 +30,7 @@ import { recordJobEvent } from './lib/job-history.mjs';
 import { treeSettings } from './lib/runtimes.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runGh, startGh } from './lib/gh-exec.mjs';
+import { homeJobOf, readJobPolicy } from './lib/home-project.mjs';
 import { CHECKS_LIMIT_MS, clearRetainedWatch, openEventRoute, queueNodeId, spawnTree, watchChecks, watchDraft, watchMerge } from './lib/merge-watch.mjs';
 import { LINEAR_IDENTIFIER } from './lib/tracker.mjs';
 import { verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
@@ -216,8 +217,11 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     // The route form prints only its verdict line, so its unavailability is a hold with a fixed sentence.
     const routeUnavailable = () => routeHold(output, 'Herdr delivery is unavailable in this checkout.');
     try {
-      // The job's settings may add a key this pinned copy does not know; the pull request's own required check judges it.
-      if (!treeSettings(dependencies.cwd ?? process.cwd(), { admitUnknownKeys: true }).herdr) {
+      const cwd = dependencies.cwd ?? process.cwd();
+      const home = homeJobOf(cwd)?.home;
+      // A home job's policy is its home's fetched main. Otherwise the job's settings may add a key this pinned copy does not
+      // know; the pull request's own required check judges it.
+      if (!(home ? readJobPolicy({ cwd, home }) : treeSettings(cwd, { admitUnknownKeys: true })).herdr) {
         if (delivery.mode === 'route') return routeUnavailable();
         output.log('Herdr delivery is unavailable: the Herdr add-on is off.');
         return 3;

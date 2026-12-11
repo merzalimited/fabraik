@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortAlias } from './board-toolkit-copy.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
 import { blockReason, cleanupPermission, CODEX_HERDR_UNAVAILABLE } from './unsafe-git.mjs';
 
 const REASON_ADMIN = 'gh pr merge --admin merges past the required checks: drop --admin so the checks gate the merge';
@@ -225,6 +226,85 @@ test('ANTI-REGRESSION: a stored hooks-path repoint or unset is refused, and the 
     String.raw`git config --get core.hooksPath >/tmp/guard\ log`,
     String.raw`git config --get core.hooksPath >/tmp/guard\ #log`,
   ]) assert.equal(blockReason(command), '', command);
+});
+
+// A disposable Home whose enrolled clone is projects/widgets with a job worktree at worktrees/widgets/job-7, and one
+// repository outside it.
+function enrolledHome(t) {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'enrolled-hooks-path-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (cwd, ...args) => childProcess.execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: gitEnvironment() });
+  const repository = (path) => {
+    mkdirSync(path, { recursive: true });
+    git(path, 'init', '-q', '-b', 'main');
+    git(path, 'commit', '-q', '--allow-empty', '-m', 'root');
+    return path;
+  };
+  const home = repository(join(dir, 'home'));
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, '.agents', 'factory-settings.json'), '{"version":1,"runtimes":["claude"]}');
+  git(home, 'add', '.agents/factory-settings.json');
+  git(home, 'commit', '-q', '-m', 'home settings');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const clone = repository(join(home, 'projects', 'widgets'));
+  git(clone, 'remote', 'add', 'origin', ORIGIN_URL);
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'widgets', path: clone,
+    repository: 'acme/widgets', repositoryId: ORIGIN_ID, board: { tracker: 'github', owner: 'acme', project: 1 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'widgets', 'job-7');
+  git(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const other = repository(join(dir, 'other'));
+  return { home, clone, worktree, other };
+}
+// The enrolled refusal names the guarantee it serves and the card's criterion; its other words are the implementation's.
+const enrolledReason = (reason) => ({ guarantee: reason.includes('guarantee 1'), criterion: reason.includes('zero Fabraik git settings') });
+
+// new behaviour: card #250 keeps zero Fabraik git settings in an enrolled project, so the arming step the test above
+// passes is refused where the checkout is a Home's enrolled clone at projects/<name> or a job worktree Git registers for
+// it under worktrees/<name>/, whether the session is in that checkout or names it with -C from the Home root, and
+// still passes at the Home root and in any other repository.
+// Recurring cost: one disposable home with a clone and a linked worktree, one other repository, no network.
+test('ANTI-REGRESSION: the stock hooks-path arming is refused in an enrolled clone and its job worktree and still passes elsewhere', (t) => {
+  const { home, clone, worktree, other } = enrolledHome(t);
+  const arming = (cwd) => blockReason('git config core.hooksPath .githooks', { cwd, isRootCheckout: (path) => path === cwd, platform: process.platform });
+  // A Home job's session runs from the Home root and names the checkout with -C.
+  const armingFromHome = (target) => blockReason(`git -C ${target} config core.hooksPath .githooks`,
+    { cwd: home, isRootCheckout: (path) => path === home, platform: process.platform });
+
+  assert.deepEqual({
+    clone: enrolledReason(arming(clone)),
+    worktree: enrolledReason(arming(worktree)),
+    cloneFromHome: enrolledReason(armingFromHome(clone)),
+    worktreeFromHome: enrolledReason(armingFromHome(worktree)),
+    home: arming(home),
+    other: arming(other),
+    otherFromHome: armingFromHome(other),
+  }, {
+    clone: { guarantee: true, criterion: true },
+    worktree: { guarantee: true, criterion: true },
+    cloneFromHome: { guarantee: true, criterion: true },
+    worktreeFromHome: { guarantee: true, criterion: true },
+    home: '',
+    other: '',
+    otherFromHome: '',
+  });
+});
+
+// new behaviour: the enrolled refusal serves only the arming step. `--get` and `--get-all` with a value pattern after
+// the key read the setting and write nothing, as git's own manual says, so they pass in an enrolled checkout; the
+// arming step there stays refused.
+// Recurring cost: the enrolled home fixture above, no network.
+test('a read of the hooks path with a value filter in an enrolled project checkout is allowed, and the arming step there stays refused', (t) => {
+  const { clone, worktree } = enrolledHome(t);
+  const judged = (command) => Object.fromEntries([['clone', clone], ['worktree', worktree]].map(([name, cwd]) =>
+    [name, blockReason(command, { cwd, isRootCheckout: (path) => path === cwd, platform: process.platform })]));
+  assert.deepEqual({
+    get: judged('git config --get core.hooksPath .githooks'),
+    getAll: judged('git config --get-all core.hooksPath .githooks'),
+  }, { get: { clone: '', worktree: '' }, getAll: { clone: '', worktree: '' } });
+  const arming = judged('git config core.hooksPath .githooks');
+  assert.deepEqual({ clone: enrolledReason(arming.clone), worktree: enrolledReason(arming.worktree) },
+    { clone: { guarantee: true, criterion: true }, worktree: { guarantee: true, criterion: true } });
 });
 
 // Git takes the first word that is neither an option nor an option's value as the key, so the
@@ -1786,6 +1866,51 @@ test('ANTI-REGRESSION: a pre-approved home merge still meets publishCheck in its
   actual['plain, --admin'] = homeJudged(`${merge} --admin`, [entry]).reason;
   expected['plain, --admin'] = REASON_ADMIN;
   assert.deepEqual(actual, expected);
+});
+
+// new behaviour: a Home job keeps its saved write-up in the Home worklog, outside the product worktree, so its coordinated
+// merge reads it there, and a write-up left in the product worktree does not count.
+test("ANTI-REGRESSION: a Home job's merge reads its saved write-up from the Home worklog, and one left in the product worktree does not count", (t) => {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'home-write-up-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const git = (cwd, ...args) => {
+    const result = childProcess.spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  // A Home whose fetched main lists the coordinated clone of acme/widgets at projects/widgets, and card 7's job worktree of
+  // the clone at the Home's worktrees/widgets/job-7.
+  const home = join(base, 'home');
+  git(base, 'init', '-q', '-b', 'main', home);
+  git(home, 'commit', '-q', '--allow-empty', '-m', 'home');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const clone = join(home, 'projects', 'widgets');
+  git(base, 'init', '-q', '-b', 'main', clone);
+  git(clone, 'commit', '-q', '--allow-empty', '-m', 'clone');
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'widgets', path: clone,
+    repository: 'acme/widgets', repositoryId: ORIGIN_ID, board: { tracker: 'github', owner: 'acme', project: 7 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'widgets', 'job-7');
+  mkdirSync(dirname(worktree), { recursive: true });
+  git(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const entry = { path: worktree, head: HEAD_COMMIT, branch: 'refs/heads/job/7', repository: 'acme/widgets' };
+  const merge = `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} --repo github.com/acme/widgets 12`;
+  const delivered = () => pinnedDelivery(merge, { cwd: worktree, pinnedPull: PINNED_PULL, issue: { labels: labelsOf('enhancement') } },
+    { verified: false, coordinated: true }, { from: home, options: { homeJobs: () => [entry], env: {} } }).reason;
+  // The clear write-up saved at `folder`, the Home worklog's or the product worktree's own.
+  const saved = (folder) => {
+    rmSync(join(home, '.claude'), { recursive: true, force: true });
+    rmSync(join(worktree, '.claude'), { recursive: true, force: true });
+    mkdirSync(join(folder, `job_7-review-${HEAD_COMMIT}`), { recursive: true });
+    writeFileSync(join(folder, `job_7-review-${HEAD_COMMIT}`, 'body.md'), CLEAR);
+  };
+  const unread = 'holds no readable saved write-up';
+  const actual = {};
+  saved(join(home, '.claude', 'worklog', 'widgets'));
+  actual['in the Home worklog'] = delivered();
+  saved(join(worktree, '.claude', 'worklog'));
+  actual['in the product worktree only'] = naming(delivered(), unread);
+  assert.deepEqual(actual, { 'in the Home worklog': '', 'in the product worktree only': unread });
 });
 
 // new behaviour: the environment-name refusal reads the command as the shell runs it, so a quoted title, a commit

@@ -389,14 +389,17 @@ The pre-push hook reads the gate from the remote's `main`. So the route works on
 
 ## Install a home repository
 
-A home is the one private repository you run Fabraik from. Its sessions work in your projects, and each project keeps
-its own copied install until it moves. Install the home exactly as sections 1 to 3 and [After it runs](#after-it-runs)
+A home is the one private repository you run Fabraik from. Its sessions work in your projects. A project a home
+coordinates needs no install of its own: the job runs on the home's workflow and the project's clone carries no Fabraik
+file or git setting. Install the home exactly as sections 1 to 3 and [After it runs](#after-it-runs)
 describe, with these differences and additions.
 
 1. In the answers file, set `"directDocs": false`, so every home change goes through a pull request. Where the board's
    owner is an organisation, create the board first, since init creates boards only for personal accounts.
 2. After the install merges, add the file `home-projects.json` to the home's `.agents` folder. It holds one entry per project: its clone path, its
-   GitHub repository and its board. [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md) gives the
+   GitHub repository, its board and its `repositoryId`. Clone each project to `projects/<name>` under the home, with
+   `<name>` made only of letters, digits, `.`, `_` and `-`. Run `node scripts/coordinator.mjs check-enrollment --project
+   <name>`, which prints the `repositoryId` to record. [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md) gives the
    format in its paragraph beginning "A home, the repository whose operating root". An entry marked
    `"coordinated": true` has its jobs started and followed by the one coordinator that runs from the home. The project
    needs no coordinator of its own. Mark one project at a time, once the conditions in

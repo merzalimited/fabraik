@@ -3,11 +3,11 @@
 // the coordinator and the cleanup read the same identification.
 
 import { basename, isAbsolute, posix as posixPath, win32 } from 'node:path';
-import { COMMIT_TEXT } from './merge-evidence.mjs';
 
 export const JOB_BRANCH_REF = /^refs\/heads\/job\/([1-9]\d*)$/;
 export const JOB_BRANCH = /^job\/([1-9]\d*)$/;
-export const FULL_COMMIT = new RegExp('^' + COMMIT_TEXT + '$');
+// A literal, not merge-evidence's COMMIT_TEXT: merge-evidence loads this module through home-project before it defines that.
+export const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const oneLine = (text) => text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
 const WORKTREE_ATTRIBUTES = new Set(['HEAD', 'branch', 'detached', 'bare', 'locked', 'prunable']);
 

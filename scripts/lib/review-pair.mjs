@@ -2,7 +2,7 @@
 // (Codex, Claude via --writer codex, and optional Antigravity), and validates each output.
 //
 // Exit 0: every selected seat is valid. Exit 1: a seat is invalid or a read or launch failed. Exit 2: bad
-// usage, a dirty tree, owed or invalid pre-review evidence, an unsafe or existing attempt path or a malformed
+// usage, a Home job worktree, a dirty tree, owed or invalid pre-review evidence, an unsafe or existing attempt path or a malformed
 // seat/settings file, with nothing launched.
 //
 // Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none> --pending <text>`'s report
@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReceipt, worklogFileName } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { homeJobOf } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
@@ -1059,6 +1060,10 @@ export async function main(args = process.argv.slice(2), {
   let directRoot;
   try {
     const options = parseArguments(args);
+    // A reviewer launched in a Home job's project checkout would load the project's configuration, not the Home's.
+    if (homeJobOf(cwd)) {
+      throw new UsageError("a Home job's reviewers run from the Home root as home-job.md's Cross-family reviewers says; nothing was launched from the project checkout");
+    }
     const selected = SEATS.filter(({ dir }) => options.seats === 'both' || options.seats === dir);
     const peerFamily = options.writer === 'codex' ? 'claude' : 'codex';
     let settings;

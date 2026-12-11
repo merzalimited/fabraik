@@ -48,9 +48,10 @@ have checked them.
    The command repeats preflight, fetches the project's main commit, verifies the new worktree before checkout,
    and installs dependencies with lifecycle scripts disabled. Startup trusts the clone's configured checkout
    filters, which can run during restore. On Claude Code the worktree is at the home's
-   `worktrees/<project>/<job>`. Work by path and keep the session at the home root. On Codex the worktree is
-   at `.claude/worktrees/<job>` inside the listed clone, normally `projects/<project>/.claude/worktrees/<job>`
-   from the home. In both paths, `<job>` is `job-<N>`.
+   `worktrees/<project>/<job>`. Work by path and keep the session at the home root. In the main session, before any
+   edit, run exactly `git -C <worktree> rev-parse HEAD` as its own command; the guard records the cleanup witness from
+   it. On Codex the worktree is at `.claude/worktrees/<job>` inside the listed clone, normally
+   `projects/<project>/.claude/worktrees/<job>` from the home. In both paths, `<job>` is `job-<N>`.
 
    - Exit 0 means the worktree is ready and the skipped-build report is complete.
    - Exit 6 means installation succeeded and the worktree is ready, with a partial skipped-build report.
@@ -94,6 +95,7 @@ have checked them.
    | Commits and reads | home root | `git -C <worktree> ...`. First push: `git -C <worktree> push -u origin job/<N>`. A draft rewritten by a rebase onto a moved `main`: `git -C <worktree> fetch origin`, `git -C <worktree> rebase origin/main`, then `git -C <worktree> push --force-with-lease origin job/<N>`, with the ordinary review and revalidation steps unchanged. Never a `cd` in a Claude Code session command: it moves the session into the project, where the relative `scripts` folder is the project's code |
    | Create the draft | home root | `gh pr create --repo github.com/<repository> --head job/<N> --base main --draft --title "<title>" --body-file <file>`, then `gh pr view <pr> --repo github.com/<repository> --json number,headRefName,isDraft,url`, confirming `headRefName` is `job/<N>`; that `<pr>` and `url` are the only ones later steps use. Every `gh pr` and `gh issue` command from the home carries `--repo github.com/<repository>` |
    | Ready, undo and merge | home root | Exactly `gh pr ready --repo github.com/<repository> <pr>` and `gh pr ready --undo --repo github.com/<repository> <pr>`. After Ready, record its UTC time in the worklog and wait for the required checks with the home's `scripts/merge-watch.mjs --checks <pr> <full commit> <ready> <deadline>`, run as the merge watch row below says, and act on its result as [the Herdr merge route](herdr-job.md#deliver-a-pull-request) says in its steps 2 and 3, the Ready and undo commands being this row's; merge only after it exits 0 for that commit, in the order of that route. For a declared check, require the merge verdict from the declared-check row before submitting. Then confirm `gh pr view <pr> --repo github.com/<repository> --json headRefOid` matches `git -C <worktree> rev-parse HEAD` and run `gh pr merge --squash --delete-branch --match-head-commit <full commit> --repo github.com/<repository> <pr>` with that commit written out in full, never `--auto`. The git guard admits these forms only where a linked worktree of the home's clone at `projects/<project>`, on `job/<N>`, has `github.com/<repository>` as its origin, and the merge only when `<full commit>` is that worktree's HEAD; GitHub merges nothing but that commit. A failed check takes the pull request back to draft before the repair |
+   | Herdr delivery of a coordinated Claude Code job | home root | Each pinned form [the Herdr job reference](herdr-job.md) and [Deliver](deliver-reserve.md) name, `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs"` with `--delivery-route`, `--hold-delivery`, `--delivery-ready`, `--delivery-pr <pr> <head> --arm`, `<pr> --held-delivery` and the confirming `--delivery-pr <pr> <head>`, runs through the scratch-script form below: a script outside the worktree that enters `<home>/worktrees/<name>/job-<N>` and runs only that command, with `GH_HOST=github.com` and `GH_REPO=github.com/<repository>` set for that process alone. The reservation holder and the held watch run that script as background tasks |
    | Packages, `run-log`, tests, the merge watch and any project script that needs the worktree or clone as its folder | home root | A scratch script outside the worktree, given absolute paths, that enters that folder and runs only that command, with no `git` or `gh` command written in it, since a command inside a script is hidden from the git guard. The merge watch and the required-check wait are the home's `scripts/merge-watch.mjs <pr>` and `scripts/merge-watch.mjs --checks <pr> <full commit> <ready> <deadline>`, each run this way from the worktree, with `GH_HOST=github.com` and `GH_REPO=github.com/<repository>` set for the watch process and its children only, the binding the coordinated watch uses, so a clone's GitHub CLI default cannot point it at another repository |
 
    A Codex session starts with no inherited `GIT_DIR` or `GIT_COMMON_DIR`, because the Codex hook launcher picks its
@@ -117,11 +119,13 @@ have checked them.
    2. Board, from the home root: `node scripts/board-move.mjs --project <name> <issue> Done` once per closed issue
       (`--batch` does not take `--project`), then `node scripts/board.mjs --project <name> --closeout`, reconciling
       only with `--project` commands.
-   3. Cleanup: the home's `scripts/closeout-cleanup.mjs <issue>`, with `--scratch <absolute path>` for each
-      verified scratch target, run from the clone root through the scratch-script form. It derives proof for
-      the exact card and checkout. The wrapper has no cleanup-specific grant and completes under ordinary runtime review:
-      unattended in auto permission mode, one approval prompt otherwise. The live proof records the
-      permission mode and whether any manual command or permission response was needed.
+   3. Cleanup: a coordinated project's job is removed by the Coordinator's `sweep --project <name>`; the session runs
+      no cleanup command. For any other project, the home's `scripts/closeout-cleanup.mjs <issue>`, with
+      `--scratch <absolute path>` for each verified scratch target, run from the clone root through the
+      scratch-script form. It derives proof for the exact card and checkout. The wrapper has no cleanup-specific
+      grant and completes under ordinary runtime review: unattended in auto permission mode, one approval prompt
+      otherwise. The live proof records the permission mode and whether any manual command or permission response was
+      needed.
 
    The claim script prompts for approval, since the permission list does not allow it.
 5. **Coordination.** A project job under a home is an ordinary job, not one the Herdr coordinator starts, unless the
@@ -141,3 +145,23 @@ home's rule wins.
    at Ready and at repair. In the canonical repository, run `node scripts/factory-sync.mjs --write` before a commit
    that changes a shared file, and stage the manifest it writes with the file.
 7. **Delivery.** Deliver by pull request only, and run no `scripts/gates/pre-push-main` from the project.
+8. **An enrolled project's job.** Where the entry is coordinated and records a `repositoryId`, the clone lives at
+   `projects/<name>` and the job runs on the Home's workflow, never the project's.
+   - **Files.** The worklog, each receipt of the Home's `scripts/run-log.mjs` and the saved review folder are under
+     `<home>/.claude/worklog/<name>/`, never in the project's worktree. Run `run-log.mjs` from the job worktree through
+     the scratch-script form.
+   - **No Fabraik file or git setting.** The project carries no `.agents`, hook, script, skill, seat or settings file
+     of Fabraik's and no Fabraik git setting. The guard refuses `git config core.hooksPath .githooks` in its clone and
+     job worktrees, so the Home's hooks are never armed there.
+   - **Name.** The entry's `path` is `<home>/projects/<name>`, and `<name>` holds only letters, digits, `.`, `_` and
+     `-`, ends in no `.` and is no Windows device name, because the job folder path carries it. A name or path outside
+     that rule, or an entry with no `repositoryId`, starts no job.
+   - **Startup without `package.json`.** A project without one skips `npm ci`, finds no npm and reports `npm ci
+     skipped: no package.json`. Its check is the one the handoff declares in place of `npm run lint`.
+   - **Review.** A Home whose settings name Claude Code alone has no other family: the single-family review in
+     [review-routes.md](review-routes.md) runs as native seats at the Home root, declared in the pull request body.
+     `review-pair.mjs` stops for a Home job's worktree before any preflight or launch, so no reviewer starts in the
+     project.
+   - **Cleanup.** Only the Coordinator's `sweep --project <name>` removes the job. In the clone, `closeout-cleanup.mjs`
+     holds and names that sweep.
+   - **Home update.** A live enrolled job holds the Home's root update, so finish enrolled jobs before updating the Home.

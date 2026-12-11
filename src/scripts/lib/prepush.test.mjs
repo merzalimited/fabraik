@@ -123,8 +123,8 @@ function realRepository(repo, isolation, options, scratch) {
   const receiptFiles = options.receipts ? [
     { path: '.gitignore', content: '.claude/worklog/\nnode_modules/\n' },
     { path: 'scripts/run-log.mjs', content: readFileSync(resolve(dirname(HOOK), '../scripts/run-log.mjs'), 'utf8') },
-    { path: 'scripts/lib/run-folder.mjs', content: readFileSync(resolve(dirname(HOOK), '../scripts/lib/run-folder.mjs'), 'utf8') },
-    { path: 'scripts/lib/run-receipt.mjs', content: readFileSync(resolve(dirname(HOOK), '../scripts/lib/run-receipt.mjs'), 'utf8') },
+    ...['run-folder', 'run-receipt', 'posix-shell', 'home-project', 'merge-evidence', 'runtimes', 'factory-sync', 'seat-settings', 'check-agents', 'job-cards', 'gh-exec']
+      .map((name) => ({ path: `scripts/lib/${name}.mjs`, content: readFileSync(resolve(dirname(HOOK), `../scripts/lib/${name}.mjs`), 'utf8') })),
     { path: 'package.json', content: JSON.stringify({ scripts: { 'test:scripts': 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"' } }) },
   ] : [];
   const mainSha = commit('main', GATES[options.main], [...receiptFiles, ...(options.mainFiles ?? [])]);

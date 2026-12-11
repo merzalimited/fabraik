@@ -9,13 +9,14 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GITHUB_TEST_CONFIG, LINEAR_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
 
 // The collector entry, its run/body helpers and the coordinator relay it sends a merge answer through are outside the
 // shipped board toolkit.
@@ -1445,6 +1446,114 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
     'on-screen, no visual change quoted in a fence': outsideHerdr('on-screen'),
     'when-needed, a card labelled " Show-Me-First "': 'show-me-first',
   });
+});
+
+// A Home that waits only when needed and its coordinated clone at projects/enrolled, whose queue this is, that waits for
+// every card, with card 7's job worktree at the Home's worktrees/enrolled/job-7 and its clear write-up in the Home worklog.
+// `read` collects the clone's queue from a board holding card 7, Awaiting push, and the cards and details it is given.
+function homeJobQueue(t) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-home-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // A repository whose fetched main sets `waitForOwner` to `level`.
+  const repository = (path, level) => {
+    realGit(base, 'init', '-q', '-b', 'main', path);
+    mkdirSync(join(path, '.agents'));
+    writeFileSync(join(path, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, waitForOwner: level }));
+    realGit(path, 'add', '.agents/factory-settings.json');
+    realGit(path, 'commit', '-q', '-m', 'settings');
+    realGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  const home = join(base, 'home');
+  repository(home, 'when-needed');
+  const clone = join(home, 'projects', 'enrolled');
+  repository(clone, 'always');
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  // Card 7's job worktree at the Home's worktrees/enrolled/job-7, its clear write-up saved in the Home worklog.
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-7');
+  realGit(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const head = realGit(worktree, 'rev-parse', 'HEAD');
+  const review = join(home, '.claude', 'worklog', 'enrolled', `job_7-review-${head}`);
+  mkdirSync(review, { recursive: true });
+  writeFileSync(join(review, 'body.md'), writeUp('Card 7 ships from the Home.', 'No visual change.'));
+
+  const read = (cards = [], details = {}) => {
+    const { exec } = boardReadExec({
+      board: [leanBoardPage([card(7, 'A Home merge', 'Awaiting push'), ...cards])],
+      other: { data: { repository: { i7: detail(7, 'Scope of card 7.', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']), ...details } } },
+    });
+    return collect({
+      root: clone, tracker: 'github', executor: exec, run: (args) => realGit(clone, ...args), hostname: HOST, login: 'owner',
+      fileTime: notFound, readFile: (path) => readFileSync(path), listFolder: (path) => readdirSync(path),
+    });
+  };
+  return { home, head, read };
+}
+
+// A Home job's policy is its Home's fetched main, so an item judged on the clone's own fetched main would wait.
+test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not its clone's", (t) => {
+  const { head, read } = homeJobQueue(t);
+  const document = read();
+
+  assert.deepEqual(failedSources(document), []);
+  const merge = shown(document.items).find((item) => item.card === 7);
+  assert.equal(merge?.category, 'merge', JSON.stringify(document.items));
+  assert.equal(merge.missing, undefined, JSON.stringify(merge));
+  assert.equal(merge.reason, undefined, 'the Home waits only when needed, so a clear write-up holds nothing');
+  assert.equal(merge.head, head);
+});
+
+// new behaviour: card #250's review repair R11. A Home job whose coordinated entry keeps its repositoryId but records a
+// clone outside the Home's projects/<name> fails the Home's placement check, so its worklog and policy reads refuse with
+// that cause rather than falling back to the product worktree's worklog and the product's settings. Oracle: the Home job
+// reference's rule that a Home job's worklog and policy are the Home's and a refused entry refuses.
+test("ANTI-REGRESSION: a Home job whose entry records a clone outside the Home's projects folder reads neither the product's worklog nor its policy", (t) => {
+  const { home } = homeJobQueue(t);
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-7');
+  const list = join(home, '.agents', 'home-projects.json');
+  const [entry] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [{ ...entry, path: join(home, 'archive', 'enrolled') }] }));
+  const refused = (error) => error instanceof Error && error.message.includes(list) && /is not the home's/.test(error.message);
+  assert.throws(() => jobWorklogDir(worktree), refused, "the worklog read is refused, not the product worktree's");
+  assert.throws(() => readJobPolicy({ cwd: worktree }), refused, "the policy read is refused, not the product's settings");
+});
+
+// new behaviour: a Home whose fetched main or project list cannot be read is one failed source, so the queue keeps every
+// other item and fails only the Home job's.
+test("ANTI-REGRESSION: an unreadable Home fails only its own job's queue item and keeps the healthy siblings", (t) => {
+  const question = 'Needs owner: Which tracker should this use?';
+  for (const [row, unreadable, cause] of /** @type {[string, (home: string) => void, RegExp][]} */ ([
+    ['no fetched main', (home) => realGit(home, 'update-ref', '-d', 'refs/remotes/origin/main'), /fetched main/],
+    ['an unparseable project list', (home) => writeFileSync(join(home, '.agents', 'home-projects.json'), '{'), /home-projects\.json/],
+  ])) {
+    const { home, read } = homeJobQueue(t);
+    // A second merge item of the same Home, card 8 at the Home's worktrees/enrolled/job-8.
+    realGit(join(home, 'projects', 'enrolled'), 'worktree', 'add', '-q', '-b', 'job/8', join(home, 'worktrees', 'enrolled', 'job-8'));
+    unreadable(home);
+    let document;
+    assert.doesNotThrow(() => {
+      document = read([card(8, 'A second Home merge', 'Awaiting push'), card(22, 'A backlog card', 'Backlog')], {
+        i8: detail(8, 'Scope of card 8.', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']),
+        i22: detail(22, '', [question]),
+      });
+    }, row);
+    const items = shown(document.items);
+    assert.deepEqual(items.find((item) => item.card === 22), { card: 22, title: 'A backlog card', category: 'question', question }, `${row}: ${JSON.stringify(items)}`);
+    assert.ok(failedSources(document).some((source) => cause.test(source.error)), `${row}: ${JSON.stringify(document.sources)}`);
+    const merge = items.find((item) => item.card === 7);
+    assert.equal(merge?.category, 'merge', `${row}: ${JSON.stringify(items)}`);
+    assert.notEqual(merge.missing, undefined, `${row}: the Home job's item is not a healthy waiting merge: ${JSON.stringify(merge)}`);
+    // The cause is reported once, as one failed `wait level` source, however many merge items the Home governs.
+    const waitLevel = document.sources.filter((source) => source.name === 'wait level');
+    assert.equal(waitLevel.length, 1, `${row}: ${JSON.stringify(document.sources)}`);
+    assert.equal(waitLevel[0].ok, false, row);
+    assert.match(waitLevel[0].error, cause, row);
+    for (const number of [7, 8]) {
+      const item = items.find((entry) => entry.card === number);
+      assert.equal(item?.category, 'merge', `${row}: ${JSON.stringify(items)}`);
+      assert.match(item.missing?.fact ?? '', cause, `${row}: card ${number}: ${JSON.stringify(item)}`);
+    }
+  }
 });
 
 test('ANTI-REGRESSION: a merge card whose labels are not text is reported unreadable on its own, and its sibling still reads', () => {

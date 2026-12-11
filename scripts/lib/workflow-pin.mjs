@@ -9,6 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gitEnvironment } from './factory-sync.mjs';
+import { homeJobOf } from './home-project.mjs';
 
 /** @type {NodeJS.ProcessEnv | undefined} */
 let gitEnv;
@@ -512,14 +513,16 @@ export function workflowRoots(moduleUrl) {
 /**
  * Checks the job's pinned workflow root, `env.FABRAIK_WORKFLOW_ROOT`: it must be the canonical store path of the
  * commit it names and hold that commit's tree intact. With `drift`, it also refuses when a shared contract in the
- * checkout owning the common directory differs from the pinned commit's. Throws an Error naming the root and the
+ * checkout owning the common directory differs from the pinned commit's. The workflow owner is `cwd`'s repository,
+ * or the home where `cwd` is a home job's worktree, as homeJobOf finds it. Throws an Error naming the root and the
  * cause, or the recovery message when no root is recorded.
  * @param {{ env: NodeJS.ProcessEnv, cwd: string, drift: boolean }} options
  * @returns {{ commit: string, root: string }}
  */
-export function verifyJobPin({ env, cwd, drift }) {
+export function verifyJobPin({ env, cwd: at, drift }) {
   const root = env.FABRAIK_WORKFLOW_ROOT;
   if (root === undefined || root === '') throw new Error('this job has no recorded workflow version; resume it through the coordinator');
+  const cwd = homeJobOf(at)?.home ?? at;
   const common = commonDir(cwd);
   const commit = basename(root);
   const canonical = join(common, STORE, commit);

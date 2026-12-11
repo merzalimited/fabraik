@@ -13,8 +13,10 @@ refuse an unknown name, an entry without `"coordinated": true` or a clone whose 
 `repository`. They report the cause before any Herdr call.
 
 Run `node scripts/coordinator.mjs check-enrollment --project <name>` from the home root for the listed project.
-Resolve each failed prerequisite before marking that one project `"coordinated": true` in the reviewed
-project-list change. Resolve any Coordinator or retained Codex job warnings before launching the project's jobs
+Its "Repository ID" check compares the entry's `repositoryId` with the ID GitHub gives the clone's origin, and a failed
+one prints the ID to record. Record it as `repositoryId`, with the clone at `<home>/projects/<name>`, in the reviewed
+project-list change. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the
+same change. Resolve any Coordinator or retained Codex job warnings before launching the project's jobs
 from Home.
 
 After marking a project, rerun the Herdr add-on's setup at the home root, which disables that project's own
@@ -67,6 +69,8 @@ own tracker is not GitHub. The board scripts serve any listed project, as [home-
 - **A stale claim** on an enrolled project's card reads and writes only `<repository>`, through the routes above and
   with every verified-target and read-back check of [herdr-stale-claim.md](herdr-stale-claim.md); the home's own issue
   of the same number is never read or edited.
+- **Finish enrolled jobs before updating the Home.** A live enrolled job holds the Home's root update, so the Home
+  waits for every enrolled job to finish.
 - **Root update.** When a project's `main` has advanced, the home runs for that project, in this order, the verified
   home code's `sweep --project <name>`, then [Update local main](../../closeout/references/update-local-main.md)
   step 2's holds and step 3's activation check for the project's incoming commits, then `follow-main --project

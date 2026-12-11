@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { installFakeGh } from './fake-gh.mjs';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { parseJobHistory } from './job-history.mjs';
+import * as homeProject from './home-project.mjs';
 
 // The command runs from a toolkit copy wired to the literal test configuration, so no case
 // depends on the board this install's own board-config.mjs names.
@@ -906,13 +907,14 @@ test('board-claim: --project with a malformed home list or an unlisted name is r
 // its own integration checkout folder; `hc` answers as Herdr does (a listing with no labels, filtered by the labels
 // asked for, and each record by `hc get`), the git runner answers as spawnSync does with `git worktree list
 // --porcelain -z`, and the file readers are node:fs's own (`lstatSync` for the stat), each call recorded, unless a test
-// passes its own `readDir` or `stat`.
+// passes its own `readDir` or `stat`. The job worktree the listing registers is the checkout's job-829 and its worklog
+// folder the worktree's own, unless a test passes its own `tree` and `worklog`.
 const OBSERVED_CARD = 829;
 const HERE = 'here';
 const CLAIMED = '2026-11-25T08:00Z';
 const CLAIMED_AT = '2026-11-25T08:00:00.000Z';
 const NOW = new Date('2026-11-25T13:00:00.000Z');
-const observeScratch = mkdtempSync(join(tmpdir(), 'observe-claims-'));
+const observeScratch = mkdtempSync(join(realpathSync.native(tmpdir()), 'observe-claims-'));
 after(() => rmSync(observeScratch, { recursive: true, force: true }));
 
 // A live job terminal of the card as `hc ls --json` lists it, launched from `cwd`.
@@ -934,11 +936,13 @@ const receiptLine = (started, label, outcome, completed) =>
 /**
  * @param {{ claim?: string, worktree?: boolean, secondTree?: boolean, detail?: ObservedDetail,
  *   hcReply?: (args: string[]) => Promise<{ code: number, stdout: string, stderr: string }>,
- *   readDir?: (path: string) => string[], stat?: (path: string) => { isFile(): boolean, mtime: Date } }} [options]
+ *   readDir?: (path: string) => string[], stat?: (path: string) => { isFile(): boolean, mtime: Date },
+ *   tree?: string, worklog?: string }} [options]
  */
-function observing({ claim = `Claim: ${HERE}, Codex, ${CLAIMED}`, worktree = false, secondTree = false, detail, hcReply, readDir = readdirSync, stat = lstatSync } = {}) {
+function observing({ claim = `Claim: ${HERE}, Codex, ${CLAIMED}`, worktree = false, secondTree = false, detail, hcReply, readDir = readdirSync, stat = lstatSync,
+  tree: jobTree, worklog } = {}) {
   const root = mkdtempSync(join(observeScratch, 'checkout-'));
-  const tree = join(root, 'job-829');
+  const tree = jobTree ?? join(root, 'job-829');
   const calls = { hc: /** @type {string[][]} */ ([]), files: /** @type {string[][]} */ ([]) };
   const terminals = /** @type {object[]} */ ([]);
   const records = /** @type {Record<string, object>} */ ({});
@@ -968,7 +972,7 @@ function observing({ claim = `Claim: ${HERE}, Codex, ${CLAIMED}`, worktree = fal
     hostname: HERE, now: NOW, rungit, hc,
     readDir: reader('readDir', readDir), stat: reader('stat', stat), readFile: reader('readFile', readFileSync),
   });
-  return { root, worklog: join(tree, '.claude', 'worklog'), calls, terminals, records, run };
+  return { root, worklog: worklog ?? join(tree, '.claude', 'worklog'), calls, terminals, records, run };
 }
 
 // The observation of a checkable claim whose last activity is `activeAt`.
@@ -1126,6 +1130,41 @@ test('new behaviour: observeClaims takes the newest of the claim time and the wo
   worklogFile(world, 'job-829-plan.md', '# Plan\n', '2026-11-25T10:40:00.000Z');
   worklogFile(world, 'job_829.md', `${receiptLine('2026-11-25T10:14:00.000Z', 's3 green', 'exit 0', '2026-11-25T10:14:30.000Z')}\n`, '2026-11-25T10:15:00.000Z');
   assert.deepEqual(await world.run(), checked({ running: null }, '2026-11-25T10:40:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
+});
+
+// new behaviour: a Home keeps every job's worklog of one project in one folder, so a card's activity counts only its own
+// files there.
+test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leaves a card's quiet time unchanged", async () => {
+  // A Home whose fetched main lists the coordinated clone at projects/enrolled, and card 829's job worktree of the clone at
+  // the Home's worktrees/enrolled/job-829.
+  const home = join(mkdtempSync(join(observeScratch, 'home-')), 'home');
+  const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
+  git(['init', '-q', '-b', 'main', home]);
+  git([...identity, '-C', home, 'commit', '-q', '--allow-empty', '-m', 'home']);
+  git(['-C', home, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  const clone = join(home, 'projects', 'enrolled');
+  git(['init', '-q', '-b', 'main', clone]);
+  git([...identity, '-C', clone, 'commit', '-q', '--allow-empty', '-m', 'clone']);
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const tree = join(home, 'worktrees', 'enrolled', `job-${OBSERVED_CARD}`);
+  mkdirSync(join(home, 'worktrees', 'enrolled'), { recursive: true });
+  git(['-C', clone, 'worktree', 'add', '-q', '-b', `job/${OBSERVED_CARD}`, tree]);
+  const worklog = join(home, '.claude', 'worklog', 'enrolled');
+  assert.equal(homeProject.homeJobOf(tree)?.worklog, worklog, 'the worktree is a Home job whose worklog is the Home folder');
+
+  const world = observing({ worktree: true, tree, worklog });
+  worklogFile(world, 'job_829.md', `${receiptLine('2026-11-25T10:14:00.000Z', 's3 green', 'exit 0', '2026-11-25T10:14:30.000Z')}\n`, '2026-11-25T10:15:00.000Z');
+  worklogFile(world, 'job_830.md', `${receiptLine('2026-11-25T11:58:00.000Z', 'other card', 'exit 0', '2026-11-25T11:59:00.000Z')}\n`, '2026-11-25T12:00:00.000Z');
+  assert.deepEqual(await world.run(), checked({ running: null }, '2026-11-25T10:15:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
+
+  // The card's own plan, newer than its receipt, sets its last activity; another card's plan, newer still, does not.
+  rmSync(join(worklog, 'job_830.md'));
+  const planned = observing({ worktree: true, tree, worklog });
+  worklogFile(planned, 'job-829-plan.md', '# Plan\n', '2026-11-25T10:40:00.000Z');
+  worklogFile(planned, 'job-830-plan.md', '# Plan\n', '2026-11-25T12:30:00.000Z');
+  assert.deepEqual(await planned.run(), checked({ running: null }, '2026-11-25T10:40:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
 });
 
 test('new behaviour: observeClaims skips a worklog entry that vanishes between listing and stat and still counts the newer file after it', async () => {

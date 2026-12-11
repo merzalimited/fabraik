@@ -32,8 +32,10 @@ Workflow:
 3. Regenerate any artifact the Conventions table's `generated artifacts` row names and stage it together with its
    source; never hand-merge a conflict in a generated artifact. Do not commit, push, alter hooks, or run broad
    convergence; the orchestrator owns those steps.
-4. Run logged `npm run lint` (0 errors, clean warning baseline) and the exact focused verification command the handoff
-   supplies. A completed test-only stage requires the expected red its handoff names and GREEN lint; completed
+4. Run logged `npm run lint` (0 errors, clean warning baseline), or for a product without `package.json` the check
+   the handoff declares in its place, and the exact focused verification command the handoff supplies; in a Home job
+   log each through the Home's `scripts/run-log.mjs`, run from the job worktree. A completed test-only stage requires
+   the expected red its handoff names and GREEN lint or declared check; completed
    implementation requires both GREEN. Zero matches is failure. NEVER run the full suite: the orchestrator owns
    convergence evidence, and cross-file integrated regressions are outside builder scope.
 5. Before reporting, search comments and documents across the repository for each name or phrase your change

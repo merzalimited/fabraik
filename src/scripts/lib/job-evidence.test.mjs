@@ -1903,6 +1903,39 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
   assert.match(heldByFail.stderr, /failing probe/);
 });
 
+// A Home job's policy is its Home's fetched main: the Home waits only when needed and has the Greptile add-on on, its
+// coordinated clone at projects/enrolled waits for every card with the add-on off, so Greptile counts that the Home
+// admits are refused where the clone's own fetched main is read.
+test("ANTI-REGRESSION: a Home job's fetched main policy comes from the Home, not its clone", (t) => {
+  const base = realpathSync(mkdtempSync(join(scratch, 'home-policy-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8', env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))) }).trim();
+  // A repository whose fetched main holds `settings`.
+  const repository = (path, settings) => {
+    git(base, 'init', '-q', '-b', 'main', path);
+    mkdirSync(join(path, '.agents'));
+    writeFileSync(join(path, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, herdr: false, ...settings }));
+    git(path, 'add', '.agents/factory-settings.json');
+    git(path, 'commit', '-q', '-m', 'settings');
+    git(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  const home = join(base, 'home');
+  repository(home, { waitForOwner: 'when-needed', greptile: true });
+  const clone = join(home, 'projects', 'enrolled');
+  repository(clone, { waitForOwner: 'always', greptile: false });
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-7');
+  git(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+
+  const run = runCli(worktree, ['--no-checks', '--tier', 'document', '--format', 'json', '--fixed', '0', '--dismissed', '0', '--deferred', '0',
+    '--greptile-rounds', '0', '--greptile-raised', '0', '--greptile-true', '0']);
+
+  assert.doesNotMatch(run.stderr, /greptile is off/, 'the Home has the Greptile add-on on');
+  assert.match(JSON.parse(run.stdout).review.reviewLine, / greptile_rounds=0 greptile_raised=0 greptile_true=0$/, run.stderr);
+});
+
 // Fixtures for `--pre-review`: a worklog of one mutation triplet (pass, red, restored on lines 1 to 3) and a declaration file.
 const PRE_TITLE = 'foo works when set';
 const PRE_COMMAND = ['node', '--test', '--test-name-pattern=foo works', 'scripts/lib/x.test.mjs'];

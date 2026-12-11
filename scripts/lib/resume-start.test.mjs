@@ -766,6 +766,11 @@ function observeHomeStartup(spec) {
     }
     return true;
   }
+  // npm inherits no user settings: each offline npm child names an empty regular file as its user config.
+  function emptyUserConfig(env) {
+    const entry = typeof env.npm_config_userconfig === 'string' && lstatSync(env.npm_config_userconfig, { throwIfNoEntry: false });
+    return Boolean(entry && entry.isFile() && entry.size === 0);
+  }
   function observe(method, file, args, options) {
     const env = options?.env ?? {};
     const cwd = options?.cwd;
@@ -831,7 +836,7 @@ function observeHomeStartup(spec) {
       if (!spec.allowInstall) return blocked();
       if (spec.projectReply !== undefined) return reply(spec.projectReply);
       if (!spec.offline) return reply(spec.target + '\n');
-      if (Object.keys(env).some((key) => spec.nodeOverrides.includes(key.toUpperCase()))) return blocked();
+      if (Object.keys(env).some((key) => spec.nodeOverrides.includes(key.toUpperCase())) || !emptyUserConfig(env)) return blocked();
       return native(file, ['--permission', '--allow-fs-read=*', ...args],
         { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     }
@@ -842,7 +847,7 @@ function observeHomeStartup(spec) {
     if (spec.offline) {
       if (env.npm_config_offline !== 'true'
           || Object.keys(env).some((key) => spec.nodeOverrides.includes(key.toUpperCase()))
-          || env.npm_config_userconfig !== spec.npmEnv.npm_config_userconfig
+          || !emptyUserConfig(env)
           || env.npm_config_globalconfig !== spec.npmEnv.npm_config_globalconfig) return blocked();
       const sentinel = join(cwd, 'node_modules', 'ci-effect.txt');
       mkdirSync(dirname(sentinel), { recursive: true });
@@ -1262,7 +1267,7 @@ test('standard startup reports and retains a worktree after npm failure', (t) =>
   assert.equal(existsSync(join(missing.target, 'lifecycle-ran.txt')), false, missing.said);
 });
 
-function fullHomeFixture(t, files = {}, { gitlink = false, sparse = false, projectName = 'example' } = {}) {
+function fullHomeFixture(t, files = {}, { gitlink = false, sparse = false, projectName = 'example', npmLookup = true } = {}) {
   const f = fixture(t);
   const readClone = (...args) => f.git(f.checkout, ...args).trim();
   const homeScripts = join(f.home, 'scripts');
@@ -1309,8 +1314,9 @@ function fullHomeFixture(t, files = {}, { gitlink = false, sparse = false, proje
   const platform = process.platform;
   const cliCandidates = platform === 'win32' ? [join(bin, 'node_modules', 'npm', 'bin', 'npm-cli.js')]
     : [join(bin, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), join(bin, 'npm')];
-  const cli = cliCandidates.filter(existsSync).map((path) => realpathSync.native(path)).find((path) => basename(path) === 'npm-cli.js');
-  assert.ok(cli, 'fixture requires npm from the running Node distribution');
+  // A package-free start needs no npm, so its fixture skips the lookup.
+  const cli = npmLookup ? cliCandidates.filter(existsSync).map((path) => realpathSync.native(path)).find((path) => basename(path) === 'npm-cli.js') : undefined;
+  assert.ok(cli || !npmLookup, 'fixture requires npm from the running Node distribution');
   const shell = platform === 'win32' ? (process.env.ComSpec ?? process.env.COMSPEC ?? '') : '/bin/sh';
   assert.ok(isAbsolute(shell), 'fixture requires an absolute platform shell');
   const npm = ['ci', '--ignore-scripts', '--script-shell=' + shell, '--node-options=', '--git=git'];
@@ -1318,6 +1324,7 @@ function fullHomeFixture(t, files = {}, { gitlink = false, sparse = false, proje
   const toolDirs = [bin, ...(f.env.PATH ?? '').split(delimiter).filter(isAbsolute)];
   const git = isAbsolute(f.executable) ? f.executable : toolDirs.map((dir) => join(dir, 'git')).find(existsSync);
   assert.ok(git, 'fixture requires an absolute Git executable');
+  const gitPath = realpathSync.native(git);
   const path = [...new Set([bin, dirname(git), ...toolDirs])].join(delimiter);
   const npmEnv = {
     npm_config_offline: 'true', npm_config_userconfig: join(f.root, 'npm-user-config'),
@@ -1335,9 +1342,9 @@ function fullHomeFixture(t, files = {}, { gitlink = false, sparse = false, proje
   const start = (runtime, { allowAdd = true, allowRestore = true, allowInstall = true, preflightOnly = false, inputEnv = {}, ...scenario } = {}) => {
     const target = targetFor(runtime);
     const spec = {
-      trace, platform, node, cli, home: f.home, clone: f.checkout, git: realpathSync.native(git), target, commit, npm, npmEnv,
+      trace, platform, node, cli, home: f.home, clone: f.checkout, git: gitPath, target, commit, npm, npmEnv,
       nodeOverrides: NODE_OVERRIDES, gitEnv: cleanEnv, installed: [], tracking: TRACKING,
-      prefixScript: join(dirname(cli), 'npm-prefix.js'), rewrite: 'url.' + pathToFileURL(f.origin).href + '.insteadOf=' + HOME_ORIGIN,
+      prefixScript: cli && join(dirname(cli), 'npm-prefix.js'), rewrite: 'url.' + pathToFileURL(f.origin).href + '.insteadOf=' + HOME_ORIGIN,
       fetch: FETCH_HOME, allowAdd, allowRestore, allowInstall,
       add: ['-c', 'core.hooksPath=' + join(target, '.git', 'hooks'), '-c', 'hook.reference-transaction.enabled=false',
         'worktree', 'add', '--no-checkout', '--no-track', '-b', 'job/' + HOME_CARD, '--', target, commit],
@@ -1364,7 +1371,7 @@ Object.assign(process.env, ${JSON.stringify(inputEnv)});
     const said = 'launcher exit ' + result.status + ', stdout ' + JSON.stringify(result.stdout) + '\n' + result.stderr;
     return { ...result, calls, target, said };
   };
-  return { ...f, start, targetFor, readClone, bare, cloneHead, oldTracking, commit, node, cli, npm, shell, cleanEnv };
+  return { ...f, start, targetFor, readClone, bare, cloneHead, oldTracking, commit, node, cli, npm, shell, cleanEnv, npmEnv, gitPath };
 }
 
 function assertReady(result, commit, status = 0) {
@@ -1394,6 +1401,8 @@ test('home startup checks out the fetched commit and skips lifecycle scripts', (
     const config = readFileSync(join(f.checkout, '.git', 'config'));
     assert.equal(new Set([f.cloneHead, f.oldTracking, f.commit]).size, 3);
     const mappedBefore = f.readClone('rev-parse', MAPPED);
+    // The offline observer admits npm only with an empty user config, so this inherited one must be replaced.
+    writeFileSync(f.npmEnv.npm_config_userconfig, 'registry=https://fixture.invalid/inherited\n');
     const result = f.start(runtime, { offline: runtime === 'claude', moveTracking: f.oldTracking });
     assert.equal(f.readClone('rev-parse', MAPPED), mappedBefore, result.said);
     assertReady(result, f.commit);
@@ -1687,17 +1696,6 @@ test('home startup reports skipped scripts and retains failed installs', (t) => 
     assertSkippedRows(incomplete);
   }
 
-  const absent = fullHomeFixture(t);
-  writeFileSync(join(absent.checkout, 'package.json'), manifest('ancestor-sentinel'));
-  const sentinel = join(absent.checkout, 'node_modules', 'sentinel.txt');
-  mkdirSync(dirname(sentinel));
-  writeFileSync(sentinel, 'preserved ancestor bytes\n');
-  const missing = absent.start('codex', { allowInstall: false });
-  assertHomeStop(missing, /^resume-start: stopped at npm project location: expected a regular package\.json at the restored worktree root$/m);
-  assert.ok(missing.stderr.includes(missing.target), missing.said);
-  assert.ok(!missing.calls.some(({ kind }) => ['probe', 'install', 'blocked'].includes(kind)), missing.said);
-  assert.equal(readFileSync(sentinel, 'utf8'), 'preserved ancestor bytes\n');
-
   for (const projectReply of [(f) => f.checkout + '\n', (f) => f.targetFor('codex')]) {
     const fixture = reportFixture(t);
     const stopped = fixture.start('codex', { projectReply: projectReply(fixture) });
@@ -1727,6 +1725,30 @@ test('home startup reports skipped scripts and retains failed installs', (t) => 
     assertHomeStop(again, /stopped at [^\n]+(?:destination|worktree)[^\n]*(?:exists|existing)/i);
     assert.ok(!again.calls.some(({ kind }) => ['install', 'blocked'].includes(kind)), again.said);
   }
+});
+
+test('ANTI-REGRESSION: home startup without package.json is ready, needs no npm, and leaves the ancestor sentinel untouched', (t) => { // new behaviour
+  const f = fullHomeFixture(t, {}, { npmLookup: false });
+  // npm run in the worktree would take this ancestor's package.json as its project root.
+  writeFileSync(join(f.home, 'package.json'), manifest('ancestor-sentinel'));
+  const sentinel = join(f.home, 'node_modules', 'sentinel.txt');
+  mkdirSync(dirname(sentinel));
+  writeFileSync(sentinel, 'preserved ancestor bytes\n');
+  const gitOnly = join(f.root, 'git-only');
+  mkdirSync(gitOnly);
+  try {
+    symlinkSync(f.gitPath, join(gitOnly, basename(f.gitPath)), 'file');
+  } catch (error) {
+    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (process.platform !== 'win32' || code !== 'EPERM') throw error;
+    t.skip(`this account cannot create a file symlink (${code})`);
+    return;
+  }
+  const result = f.start('claude', { allowInstall: false, inputEnv: { PATH: gitOnly } });
+  assertReady(result, f.commit);
+  assert.match(result.stdout, /^npm ci skipped: no package\.json$/m, result.said);
+  assert.ok(!result.calls.some(({ kind }) => ['probe', 'install', 'resolver'].includes(kind)), result.said);
+  assert.equal(readFileSync(sentinel, 'utf8'), 'preserved ancestor bytes\n');
 });
 
 test('resume-start as a process: a clean main checkout at the fetched commit exits 0 and saves the document', (t) => {

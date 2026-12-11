@@ -102,7 +102,9 @@ throughout this skill, including complete native-comment review before claiming.
    linked verifier, use `node "<absolute-verifier-path>/scripts/closeout-cleanup.mjs"` with those same arguments
    through ordinary runtime review. Give `--scratch` once per verified target. The command finds the exact
    registered job worktree and branch and derives proof from the repository's closed issue, merged pull requests
-   and fetched main. A scratch path names that target alone. Name an enclosing directory only when it is wholly
+   and fetched main. In the clone of an enrolled project, whose entry in the Home's project list records a
+   `repositoryId`, the command holds and names the Home's project sweep, the only route that removes a Home job. A
+   scratch path names that target alone. Name an enclosing directory only when it is wholly
    verified scratch.
    If Docker is unavailable because it is absent, the command skips containers and checks the local targets.
    It stops and removes verified-local containers whose recorded bind source lies in the worktree, and leaves

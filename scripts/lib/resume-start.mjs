@@ -18,7 +18,7 @@ import { INTAKE_EXIT } from './board.mjs';
 import { homeConfigPreflight, homeGitLine, homeGitPath, jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { ghStart } from './gh-exec.mjs';
-import { localHomeProject } from './home-project.mjs';
+import { localHomeProject, portableProjectName } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { trackerOf } from './tracker.mjs';
@@ -98,10 +98,7 @@ function parseArgs(args) {
     if (args.length === 5 && flag !== '--preflight-only') return { refusal: 'expected the --preflight-only flag' };
     const preflightOnly = flag === '--preflight-only';
     // Only a full Claude startup puts the project name in a job folder path.
-    if (runtime === 'claude' && !preflightOnly && (
-      !/^[A-Za-z0-9._-]+$/.test(project) || project.endsWith('.') ||
-      /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(project)
-    )) {
+    if (runtime === 'claude' && !preflightOnly && !portableProjectName(project)) {
       return { refusal: 'expected a portable project name' };
     }
     if (!isDecimalIssue(card)) return { refusal: 'expected a positive card number in decimal' };
@@ -380,42 +377,54 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     requireGitSuccess(jobGit('restore', `--source=${commit}`, '--staged', '--worktree', '--ignore-skip-worktree-bits',
       '--no-recurse-submodules', '--', '.'));
 
-    step = 'npm startup tools';
-    const npm = await homeNpmTools({ home, clone, target, platform, env: gitEnv, run });
     step = 'npm project location';
-    if (!lstatSync(join(target, 'package.json'), { throwIfNoEntry: false })?.isFile()) {
+    // Without a package.json there is nothing to install, and npm would otherwise adopt an ancestor's as its project.
+    const packageEntry = lstatSync(join(target, 'package.json'), { throwIfNoEntry: false });
+    if (packageEntry && !packageEntry.isFile()) {
       throw new Error('expected a regular package.json at the restored worktree root');
     }
-    step = 'npm private state';
-    const scratch = mkdtempSync(join(home, '.resume-start-npm-'));
-    try {
-      Object.assign(npm.env, { npm_config_cache: join(scratch, 'cache'), npm_config_logs_dir: join(scratch, 'logs') });
-      const childOptions = /** @type {const} */ ({ cwd: target, env: npm.env, encoding: 'utf8' });
-      step = 'npm project location';
-      const probe = run(npm.node, ['--eval', PROJECT_PREFIX_PROBE, npm.cli, ...npm.args], {
-        ...childOptions, stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      if (probe.error || probe.signal || probe.status !== 0 || probe.stderr !== '' || probe.stdout !== `${target}\n`) {
-        throw new Error('npm did not confirm the restored worktree as its project root');
-      }
-      step = 'npm ci';
-      const install = run(npm.node, [npm.cli, ...npm.args], {
-        ...childOptions, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: INTAKE_MAX_OUTPUT_BYTES,
-      });
-      if (install.error || install.signal || install.status !== 0) throw new Error(childFailure(install));
-    } finally {
+    let rows = [];
+    let gaps = [];
+    if (packageEntry) {
+      step = 'npm startup tools';
+      const npm = await homeNpmTools({ home, clone, target, platform, env: gitEnv, run });
+      step = 'npm private state';
+      const scratch = mkdtempSync(join(home, '.resume-start-npm-'));
       try {
-        rmSync(scratch, { recursive: true, force: true });
-      } catch {
-        output.error(`resume-start: retained npm scratch: ${scratch}`);
+        const userConfig = join(scratch, 'user-config');
+        writeFileSync(userConfig, '', { flag: 'wx' });
+        Object.assign(npm.env, {
+          npm_config_cache: join(scratch, 'cache'), npm_config_logs_dir: join(scratch, 'logs'),
+          npm_config_userconfig: userConfig,
+        });
+        const childOptions = /** @type {const} */ ({ cwd: target, env: npm.env, encoding: 'utf8' });
+        step = 'npm project location';
+        const probe = run(npm.node, ['--eval', PROJECT_PREFIX_PROBE, npm.cli, ...npm.args], {
+          ...childOptions, stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        if (probe.error || probe.signal || probe.status !== 0 || probe.stderr !== '' || probe.stdout !== `${target}\n`) {
+          throw new Error('npm did not confirm the restored worktree as its project root');
+        }
+        step = 'npm ci';
+        const install = run(npm.node, [npm.cli, ...npm.args], {
+          ...childOptions, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: INTAKE_MAX_OUTPUT_BYTES,
+        });
+        if (install.error || install.signal || install.status !== 0) throw new Error(childFailure(install));
+      } finally {
+        try {
+          rmSync(scratch, { recursive: true, force: true });
+        } catch {
+          output.error(`resume-start: retained npm scratch: ${scratch}`);
+        }
       }
+      ({ rows, gaps } = await readSkippedBuilds(npm.cli, target, platform));
     }
 
-    const { rows, gaps } = await readSkippedBuilds(npm.cli, target, platform);
     output.log(`home startup ready: ${target}`);
     recordJobEvent('start', { root: target, issue }, { env, output: (line) => output.error(line) });
     output.log(`commit: ${commit}`);
-    if (rows.length || !gaps.length) output.log(`Skipped build steps: ${rows.length}`);
+    if (!packageEntry) output.log('npm ci skipped: no package.json');
+    else if (rows.length || !gaps.length) output.log(`Skipped build steps: ${rows.length}`);
     for (const row of rows) output.log(row);
     if (gaps.length) {
       for (const gap of gaps) output.error(`Skipped build metadata incomplete: ${gap}`);
@@ -550,7 +559,7 @@ async function homeNpmTools({ home, clone, target, platform, env, run }) {
     npm_config_git: 'git', npm_config_global: 'false', npm_config_location: 'project',
     npm_config_dry_run: 'false', npm_config_package_lock_only: 'false', npm_config_logs_max: '0', npm_config_timing: 'false',
   };
-  const replaced = new Set([...Object.keys(settings), 'npm_config_cache', 'npm_config_logs_dir'].map((key) => key.toUpperCase()));
+  const replaced = new Set([...Object.keys(settings), 'npm_config_cache', 'npm_config_logs_dir', 'npm_config_userconfig'].map((key) => key.toUpperCase()));
   const childEnv = Object.fromEntries(Object.entries(env).filter(([key, value]) => {
     const name = key.toUpperCase();
     return name !== 'PATH' && (!windows || name !== 'NODEFAULTCURRENTDIRECTORYINEXEPATH') &&

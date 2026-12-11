@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as coordinator from './coordinator.mjs';
@@ -14,7 +14,7 @@ import { repairWorkflowSnapshot } from './workflow-pin.mjs';
 import { SCRIPTS, COMMAND, OFF_LINUX, settingsText, space, SESSION, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit,
   LANE_CONTRACT, pinnedRoot, pinMark, WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord,
   lockProbeCode, externalLockProbe, wireFixture, DELIVERY_REPO, READY, deliveryWorld, nodeProcessFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER,
-  homeListing, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
+  homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const WAKE_RECEIPT = '- 2026-12-03T10:13:43.514Z | job-cards | `["node","--test","scripts/lib/coordinator.test.mjs"]` | exit 0 | completed=2026-12-03T10:14:51.141Z | elapsedMs=67626.25972 | rerunReason=`null` | temp=empty | tests=unread | scope=root | head=b52a05635c722577f3b88e4786182737b665827f tree=dirty diff=6e4fc0cda26a1197';
@@ -39,13 +39,26 @@ function wakeIdentity(path) {
 // With `survivor`, the base commit holds the shared contracts and the settled-root-advance marker and its snapshot is the
 // pin of every live job: each card of `merges`, in order, is a live Claude job done at the root whose squash merge
 // `tips` records on top of the one before, not yet on main or the bare origin, and the survivor works in its worktree.
+// With `homeLaunch`, the Home's fetched main enables Herdr and its list coordinates `enrolled`, whose clone is at the Home's
+// projects/<enrolled>, records R_<enrolled> and keeps no settings or list of its own; each job terminal is launched at
+// the Home, carries that ID in its fabraik.repository label, and its witness names the Home as its launch folder.
+// `cloneFolder`, a path relative to the Home, moves that clone there before any job worktree is added, and the Home's list
+// entry names it there with its repositoryId and `coordinated: true` unchanged.
 function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', foreground = 'claude', cascade = false,
-  enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]) } = {}) {
+  enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]),
+  homeLaunch = false, cloneFolder = '' } = {}) {
   const { root: launchRoot, realGit, git, fake, calls, run } = wireFixture(t, {
-    listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], privateCommands: true,
+    listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], enrolled: homeLaunch, privateCommands: true,
   });
   const scratch = dirname(launchRoot);
-  const root = enrolled ? join(scratch, enrolled) : launchRoot;
+  const placed = enrolled ? projectFolder(launchRoot, enrolled, homeLaunch) : launchRoot;
+  const root = cloneFolder ? join(launchRoot, cloneFolder) : placed;
+  if (cloneFolder) {
+    mkdirSync(dirname(root), { recursive: true });
+    renameSync(placed, root);
+  }
+  // The folder each job terminal is launched in.
+  const launchFolder = homeLaunch ? launchRoot : root;
   const repository = enrolled ? `${ENROLLED_OWNER}/${enrolled}` : DELIVERY_REPO;
   const origin = `https://github.com/${repository}.git`;
   const spaceId = enrolled ? `sp-${enrolled}` : 'spproject1';
@@ -64,7 +77,7 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
     checkpoint: join(folder, `card-${card}.json`),
     witness: join(folder, `witness-${generation(card)}.json`),
   });
-  const generation = (card) => wakeHash(JSON.stringify([addressOf(card), 1795089982434 + card, WAKE_PARENT, root]));
+  const generation = (card) => wakeHash(JSON.stringify([addressOf(card), 1795089982434 + card, WAKE_PARENT, launchFolder]));
   const inRoot = (...args) => git(root, ...args);
   const selected = local[0];
   const isCodex = (card) => codexJob && card === selected;
@@ -79,8 +92,21 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
   const issueRead = (card) => ['issue', 'view', String(card), '--repo', provider, '--json', 'state,stateReason'];
   const pullRead = (card) => ['pr', 'list', '--repo', provider, '--head', branch(card), '--state', 'merged', '--json',
     'url,number,state,headRefName,headRefOid,mergeCommit,isCrossRepository,baseRefName,mergedAt,body'];
-  writeCoordinatedList(root, []);
-  writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText());
+  if (homeLaunch) {
+    writeCoordinatedList(launchRoot, [enrolled], true);
+    if (cloneFolder) {
+      const list = join(launchRoot, '.agents', 'home-projects.json');
+      const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+      writeFileSync(list, JSON.stringify({ projects: projects.map((entry) => ({ ...entry, path: root })) }));
+    }
+    writeFileSync(join(launchRoot, '.agents', 'factory-settings.json'), settingsText());
+    git(launchRoot, 'add', '--', '.agents');
+    git(launchRoot, 'commit', '-qm', 'enroll the fixture project');
+    git(launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  } else {
+    writeCoordinatedList(root, []);
+    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText());
+  }
   if (survivor) {
     for (const [path, text] of [['.claude/settings.json', '{"hooks":{}}\n'], ['scripts/lib/workflow-pin.mjs', '// pin\n'], [LANE_CONTRACT, '// lane\n'],
       [WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES]]) {
@@ -90,8 +116,10 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
     // A project ignores its job worktrees, so the root checkout stays clean while they exist.
     writeFileSync(join(root, '.git', 'info', 'exclude'), '/.claude/worktrees/\n');
   }
-  inRoot('add', '--', ...(survivor ? ['.'] : ['.agents']));
-  inRoot('commit', '-qm', 'fixture main settings');
+  if (!homeLaunch) {
+    inRoot('add', '--', ...(survivor ? ['.'] : ['.agents']));
+    inRoot('commit', '-qm', 'fixture main settings');
+  }
   if (survivor) repairWorkflowSnapshot({ cwd: root, commit: inRoot('rev-parse', 'main') });
   const tips = new Map();
   let mergeTip = inRoot('rev-parse', 'main');
@@ -152,14 +180,14 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
     const address = addressOf(card);
     const labels = { ...keptLabels(card), 'fabraik.workflow': fetched, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high',
       'fabraik.space': spaceId, 'herdr.space': spaceId, 'herdr.tab': tabOf(card),
-      ...(card === 7 ? { 'fabraik.stopped': 'limit' } : {}) };
+      ...(card === 7 ? { 'fabraik.stopped': 'limit' } : {}), ...(homeLaunch && { 'fabraik.repository': `R_${enrolled}` }) };
     const live = survivor ? merges.includes(card) || card === survivor : card === 5;
     const { record } = keptTerminal(address, card, live && !finished ? 'live' : 'finished', labels);
     if (isCodex(card)) {
       const { 'fabraik.session': _session, ...nativeLabels } = labels;
       Object.assign(record, { argv: ['codex'], labels: { ...nativeLabels, 'fabraik.runtime': 'codex' } });
     }
-    Object.assign(record, { cwd: root, created_ms: 1795089982434 + card, parent: WAKE_PARENT,
+    Object.assign(record, { cwd: launchFolder, created_ms: 1795089982434 + card, parent: WAKE_PARENT,
       ...(enrolled && { name: `${enrolled}-job-${card}` }) });
     if (record.state === 'live' && survivor) {
       // Each live job has its own process and retains the launch mark of the base commit's snapshot.
@@ -172,7 +200,7 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
       status: { app: 'claude-code', state: card === survivor ? 'working' : 'done' } });
     } else if (record.state === 'live' && (foreground === 'claude' || foreground === 'active')) {
       const argv = ['claude', '--session-id', KEPT_SESSION];
-      Object.assign(record, { argv: ['/usr/bin/env', ...argv], foreground: { name: 'claude', pid: record.pid, cwd: checkout(card), argv },
+      Object.assign(record, { argv: ['/usr/bin/env', ...argv], foreground: { name: 'claude', pid: record.pid, cwd: homeLaunch ? launchRoot : checkout(card), argv },
         status: { app: 'claude-code', state: foreground === 'active' ? 'working' : 'done' } });
     } else if (record.state === 'live' && 'foreground' in record) {
       record.foreground.cwd = checkout(card);
@@ -188,7 +216,7 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
         const key = wakeHash(`${root}\0${address}`);
         writeFileSync(join(delivery, `bind-${key}.json`), `${JSON.stringify(binding)}\n`, { mode: 0o600 });
       }
-      const witness = { ...identity, origin: repository, launchFolder: root, runtime: isCodex(card) ? 'codex' : 'claude',
+      const witness = { ...identity, origin: repository, launchFolder, runtime: isCodex(card) ? 'codex' : 'claude',
         sessionId: isCodex(card) ? SESSION : KEPT_SESSION,
         worktree: wakeIdentity(checkout(card)), gitAdmin: wakeIdentity(admins.get(card)) };
       writeFileSync(bytes(card).witness, `${JSON.stringify(witness)}\n`, { mode: 0o600 });
@@ -1149,6 +1177,225 @@ test('ANTI-REGRESSION: coordinator home: sweep holds when the job parent has a m
   });
   const start = f.readNative();
   held(wakeOutcome(f.effect(['sweep', '--project', 'selected'])), start, /the native parent chain of t99 is unreadable/);
+});
+
+// new behaviour: card #250's guard, witness and cleanup criterion for a Home-root launch. The Home's project sweep takes
+// the witness path under the Home's fetched main, finds the job terminal the Home launched through its repository label,
+// and keeps the job without its own product's witness of that generation. Oracle: the plan's S5 inputs and exact hold line.
+// Recurring cost: six disposable Home fixtures with real Git and native command doubles, seven sweeps, no network.
+test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through the project sweep on its own product's witness, and keeps it otherwise", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const name = 'selected';
+  const UNENABLED = "an enrolled project's job is removed only on its Herdr witness, which the Home's fetched main does not enable";
+  const sweep = (f) => wakeOutcome(f.effect(['sweep', '--project', name]));
+  // A Home whose finished, merged card 5 job of `selected` is otherwise removable, its live terminal launched at the Home.
+  const fixture = ({ herdr = true } = {}) => {
+    const f = wakeSweepFixture(t, { local: [card], enrolled: name, homeLaunch: true });
+    if (!herdr) {
+      writeFileSync(join(f.launchRoot, '.agents', 'factory-settings.json'), settingsText({ herdr: false }));
+      f.git(f.launchRoot, 'commit', '-qam', 'Herdr off');
+      f.git(f.launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    }
+    const address = f.addressOf(card);
+    assert.equal(f.records[address].cwd, f.launchRoot);
+    assert.equal(f.records[address].labels['fabraik.repository'], `R_${name}`);
+    return { f, address, pane: f.paneOf(card), proof: f.coordinates.bytes(card) };
+  };
+  const kept = (f, observed) => {
+    assert.equal(observed.result.status, 4, observed.said);
+    assert.deepEqual(observed.trace.filter(wakeGitEffect), [], observed.said);
+    assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
+    assert.deepEqual(observed.writes, [], observed.said);
+  };
+  const retired = (f, observed, { address, pane, proof }) => {
+    assert.equal(observed.result.status, 0, observed.said);
+    assert.deepEqual(f.targets(card), wakeAbsent, observed.said);
+    assert.deepEqual(observed.writes, [['hc', 'kill', address], wakeClose(pane), ['hc', 'rm', address]], observed.said);
+    assert.equal(observed.after.records[address], undefined);
+    assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
+  };
+  const inputs = {
+    'its witness: a first sweep stopped after its checkpoint keeps the job, and a second sweep retires it': () => {
+      const job = fixture();
+      const { f, address, proof } = job;
+      wakeChangeNative(f, (world) => { world.behavior.reopenOnGet = 'before-stop'; });
+      const first = sweep(f);
+      kept(f, first);
+      assert.ok(wakeBytes(proof.checkpoint), `the first sweep saved no checkpoint\n${first.said}`);
+      assert.equal(wakeBytes(proof.witness), f.original.get(card));
+      assert.deepEqual(first.after.records[address], f.records[address], 'the original terminal is still listed');
+      wakeChangeNative(f, (world) => { world.behavior = {}; });
+      f.providerReply(f.issueRead(card), JSON.stringify({ state: 'CLOSED', stateReason: 'COMPLETED' }));
+      retired(f, sweep(f), job);
+    },
+    'no witness': () => {
+      const { f, proof } = fixture();
+      unlinkSync(proof.witness);
+      kept(f, sweep(f));
+    },
+    "no witness, the Home's Herdr off": () => {
+      const { f, proof } = fixture({ herdr: false });
+      unlinkSync(proof.witness);
+      const observed = sweep(f);
+      kept(f, observed);
+      assert.ok(observed.said.includes(UNENABLED), observed.said);
+    },
+    'a witness of another generation': () => {
+      const { f, proof } = fixture();
+      const other = JSON.parse(f.original.get(card));
+      writeFileSync(proof.witness, `${JSON.stringify({ ...other, terminalCreatedMs: other.terminalCreatedMs + 1 })}\n`, { mode: 0o600 });
+      kept(f, sweep(f));
+    },
+    'the same product terminal at the Home with no placement and no checkpoint': () => {
+      const { f, address } = fixture();
+      wakeChangeNative(f, (world) => {
+        for (const { tabs } of world.listings.spaces) {
+          for (const tab of tabs) tab.terminals = tab.terminals?.filter(({ terminal }) => terminal !== address);
+        }
+      });
+      kept(f, sweep(f));
+    },
+    "another project's terminal at the Home with the same card number": () => {
+      const job = fixture();
+      const { f } = job;
+      const foreign = 't77';
+      wakeChangeNative(f, (world) => {
+        const own = world.records[job.address];
+        world.records[foreign] = { ...own, address: foreign, name: `other-job-${card}`, state: 'finished', created_ms: own.created_ms + 7,
+          labels: { ...own.labels, 'fabraik.space': 'sp-other', 'herdr.space': 'sp-other', 'herdr.tab': 'tb-other-5', 'fabraik.repository': 'R_other' } };
+        world.listings.spaces.push({ ...space('sp-other', 'other', [], null, join(f.launchRoot, 'projects', 'other')),
+          tabs: [{ id: 'tb-other-5', name: `job ${card}`, terminals: [{ terminal: foreign, pane: 'p-t77' }] }] });
+      });
+      const start = f.readNative();
+      const observed = sweep(f);
+      retired(f, observed, job);
+      assert.deepEqual(observed.after.records[foreign], start.records[foreign]);
+    },
+  };
+  const failed = [];
+  for (const [input, check] of Object.entries(inputs)) {
+    try {
+      check();
+    } catch (error) {
+      failed.push(`${input}: ${/** @type {Error} */ (error).message}`);
+    }
+  }
+  assert.deepEqual(failed, []);
+});
+
+// new behaviour: card #250's review repair R13. A project sweep removes an enrolled job only on proof of its own terminal
+// generation, so readable native lists that hold no record of the job, with no witness and no checkpoint, keep it.
+// Oracle: .agents/skills/resume/references/home-job.md (removal only through the scoped project sweep on the job's own
+// witness). Recurring cost: one disposable Home fixture with real Git and native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: a project sweep keeps a merged enrolled job whose native lists hold no record of it and which has no witness or checkpoint', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true });
+  const address = f.addressOf(card);
+  const proof = f.coordinates.bytes(card);
+  unlinkSync(proof.witness);
+  // The job's kept terminal and its pane were removed, so neither native list names the job.
+  wakeChangeNative(f, (world) => {
+    delete world.records[address];
+    for (const space of world.listings.spaces) {
+      space.tabs = space.tabs.filter(({ terminals }) => !terminals.some(({ terminal }) => terminal === address));
+    }
+  });
+  assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
+  const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected']));
+  assert.equal(observed.result.status, 4, observed.said);
+  assert.deepEqual(observed.trace.filter(wakeGitEffect), [], observed.said);
+  assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
+  assert.deepEqual(observed.writes, [], observed.said);
+});
+
+// new behaviour: card #250's review repair R14. Only the Coordinator's scoped project sweep removes an enrolled project's
+// job, so the unscoped closeout sweep run at the Home keeps a finished job of an entry that records a repositoryId, even
+// with its valid witness, and names that hold; a legacy entry with no repositoryId keeps ordinary cleanup.
+// Oracle: .agents/skills/resume/references/home-job.md and the cleanup hold sentence HOME_SWEEP_ONLY in
+// closeout-cleanup.mjs. Recurring cost: two disposable Home fixtures with real Git and native command doubles, two sweeps,
+// no network.
+test('ANTI-REGRESSION: the unscoped closeout sweep at the Home keeps an enrolled project\'s finished job and names the project sweep', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const HOME_SWEEP_ONLY = "an enrolled project's job is removed only by the Home's project sweep";
+  const fixture = () => {
+    const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true, finished: true });
+    assert.equal(wakeBytes(f.coordinates.bytes(card).witness), f.original.get(card));
+    // The unscoped sweep starts at the Home's own checkout, which reads its origin before it reaches the listed projects.
+    f.git(f.launchRoot, 'remote', 'add', 'origin', `https://github.com/${ENROLLED_OWNER}/home.git`);
+    return f;
+  };
+  const closeoutSweep = (f) => wakeOutcome(f.effect(['--sweep'], join(SCRIPTS, 'closeout-cleanup.mjs')));
+
+  const legacy = fixture();
+  const list = join(legacy.launchRoot, '.agents', 'home-projects.json');
+  const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+  writeFileSync(list, JSON.stringify({ projects: projects.map(({ repositoryId: _recorded, ...entry }) => entry) }));
+  legacy.git(legacy.launchRoot, 'commit', '-qam', 'list the project as a legacy entry');
+  legacy.git(legacy.launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const ordinary = closeoutSweep(legacy);
+  // A legacy entry's clone keeps no settings of its own, so ordinary cleanup removes the merged job without Herdr.
+  assert.equal(ordinary.result.status, 0, ordinary.said);
+  assert.equal(ordinary.said.includes(HOME_SWEEP_ONLY), false, ordinary.said);
+  assert.deepEqual(legacy.targets(card), wakeAbsent, ordinary.said);
+  assert.deepEqual(ordinary.writes, [], ordinary.said);
+
+  const enrolled = fixture();
+  const kept = closeoutSweep(enrolled);
+  assert.equal(kept.result.status, 4, kept.said);
+  assert.ok(kept.said.includes(HOME_SWEEP_ONLY), kept.said);
+  assert.deepEqual(kept.trace.filter(wakeGitEffect), [], kept.said);
+  assert.deepEqual(enrolled.targets(card), enrolled.before.get(card), kept.said);
+  assert.deepEqual(kept.writes, [], kept.said);
+  assert.equal(wakeBytes(enrolled.coordinates.bytes(card).witness), enrolled.original.get(card));
+});
+
+// new behaviour: card #250's review repair R16. An enrolled project's clone may live anywhere the Home's list names, so the
+// unscoped closeout sweep at the Home keeps a finished job of a coordinated entry that records a repositoryId whose clone
+// is outside the Home's projects folder, even with its valid witness. Oracle: .agents/skills/resume/references/home-job.md
+// (only the scoped project sweep removes an enrolled job). Recurring cost: one disposable Home fixture with real Git and
+// native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: the unscoped closeout sweep at the Home keeps an enrolled project\'s finished job whose clone is outside the Home\'s projects folder', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true, finished: true, cloneFolder: join('elsewhere', 'selected') });
+  assert.equal(f.root, join(f.launchRoot, 'elsewhere', 'selected'));
+  const [entry] = JSON.parse(readFileSync(join(f.launchRoot, '.agents', 'home-projects.json'), 'utf8')).projects;
+  assert.deepEqual([entry.path, entry.repositoryId, entry.coordinated], [f.root, 'R_selected', true]);
+  assert.equal(f.before.get(card).registered, true, 'the job worktree is registered at the moved clone');
+  assert.equal(wakeBytes(f.coordinates.bytes(card).witness), f.original.get(card));
+  // The unscoped sweep starts at the Home's own checkout, which reads its origin before it reaches the listed projects.
+  f.git(f.launchRoot, 'remote', 'add', 'origin', `https://github.com/${ENROLLED_OWNER}/home.git`);
+  const kept = wakeOutcome(f.effect(['--sweep'], join(SCRIPTS, 'closeout-cleanup.mjs')));
+  assert.equal(kept.result.status, 4, kept.said);
+  assert.deepEqual(kept.trace.filter(wakeGitEffect), [], kept.said);
+  assert.deepEqual(f.targets(card), f.before.get(card), kept.said);
+  assert.deepEqual(kept.writes, [], kept.said);
+});
+
+// new behaviour: card #250's refinement. An entry that records a repositoryId takes the Home launch path only when it passes
+// the Home launch checks; one that fails them removes nothing and names the failed check, never falling back to the
+// clone's own cleanup. Oracle: the coordinator's revised S5 contract. Recurring cost: one disposable Home fixture with
+// real Git and native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: a project sweep keeps a finished job of an entry that records a repositoryId but fails the Home launch checks', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true });
+  // The Home now lists the clone at projects/selected under the name `renamed`, so it is not at projects/renamed.
+  const list = join(f.launchRoot, '.agents', 'home-projects.json');
+  const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+  writeFileSync(list, JSON.stringify({ projects: projects.map((entry) => ({ ...entry, name: 'renamed' })) }));
+  f.git(f.launchRoot, 'commit', '-qam', 'rename the entry');
+  f.git(f.launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.equal(JSON.parse(readFileSync(list, 'utf8')).projects[0].repositoryId, 'R_selected');
+  const observed = wakeOutcome(f.effect(['sweep', '--project', 'renamed']));
+  assert.equal(observed.result.status, 4, observed.said);
+  assert.ok(observed.said.includes(`is not the home's ${join(f.launchRoot, 'projects', 'renamed')}`), observed.said);
+  assert.deepEqual(observed.trace.filter(wakeGitEffect), [], observed.said);
+  assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
+  assert.deepEqual(observed.writes, [], observed.said);
 });
 
 // The app and core lists can arrive in either order. The exact get must follow that inspection's lists.

@@ -5,14 +5,17 @@
 // checkout and origin, pushes only its own branch, and readies or merges nothing while its card carries show-me-first;
 // an unreadable call is refused, not passed. PRE_APPROVED_RUN_CARD, which the coordinator sets on each job session it
 // starts, binds that session to the one card it names, and PRE_APPROVED_RUN_REPO, which the Home sets on a job it starts
-// for an enrolled project, binds it to that repository's id and its registered job checkout. FABRAIK_COORDINATED_JOB=1, which a Herdr coordinator sets on the
+// for an enrolled project, binds it to that repository's id and the job checkout registered for the one enrolled clone
+// recording that id. FABRAIK_COORDINATED_JOB=1, which a Herdr coordinator sets on the
 // job it starts, makes the guard take the Herdr path, which also needs the head its review named.
 // A session the desktop app started in its sidebar has no such environment, so with no mark in the
 // environment the first is read as a whole line of the first message of the transcript the payload
 // names. In the desktop app a first message that cannot be read refuses every publish.
+import { join } from "node:path";
 import { blockReason, cleanupPermission } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, cleanupTrust, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
 import { gitRunner } from "../../scripts/lib/factory-sync.mjs";
+import { coordinatedHomeProjects, homeJobOf, homeRepositories, launchableEntryAt, readJobPolicy } from "../../scripts/lib/home-project.mjs";
 import { fileRunMarks } from "../../scripts/lib/run-marks.mjs";
 import { LOCAL_HERDR_TERMINAL, treeSettings } from "../../scripts/lib/runtimes.mjs";
 import { workflowRoots } from "../../scripts/lib/workflow-pin.mjs";
@@ -28,8 +31,26 @@ const environmentMarks = {
 const environmentMarked = environmentMarks.preApprovedStart !== undefined;
 const inDesktopApp = process.env.CLAUDE_CODE_ENTRYPOINT === "claude-desktop";
 
+// The clone a bound job publishes from. In a Home, the clone at <home>/projects/<name> of the one coordinated entry
+// recording `repositoryId` that launchableEntry admits; zero or several such entries throw, so a slug or a registered
+// checkout alone binds nothing (AGENTS.md guarantee 1). Outside a Home, the installed root.
+function boundClone(repositoryId) {
+  if (homeRepositories(installedRoot) === null) return installedRoot;
+  const { runtimes } = readJobPolicy({ cwd: installedRoot, home: installedRoot });
+  const clones = coordinatedHomeProjects(installedRoot).flatMap(({ root }) => {
+    try {
+      const entry = launchableEntryAt(installedRoot, root, runtimes);
+      return entry.repositoryId === repositoryId ? [join(installedRoot, "projects", entry.name)] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (clones.length !== 1) throw new Error(`${clones.length} enrolled projects of ${installedRoot} record the repository ID ${repositoryId}`);
+  return clones[0];
+}
+
 // A bound job's registered checkout, read only on the bound path so every other path loads without coordinator.mjs.
-// A failed load refuses the bound publish instead of crashing the hook, whose crash would let the call through.
+// A failed load or selection refuses the bound publish instead of crashing the hook, whose crash would let the call through.
 async function boundBinding(repositoryId, card) {
   let checkedJobCheckout;
   try {
@@ -39,7 +60,31 @@ async function boundBinding(repositoryId, card) {
       throw error;
     };
   }
-  return { repositoryId, worktree: () => checkedJobCheckout(installedRoot, card, gitRunner(installedRoot)).worktree };
+  return {
+    repositoryId,
+    worktree: () => {
+      const clone = boundClone(repositoryId);
+      return checkedJobCheckout(clone, card, gitRunner(clone)).worktree;
+    },
+  };
+}
+
+// The checkout a coordinated job's read witnesses: its own folder for `git rev-parse HEAD`, and for a Home-root session's
+// `git -C <worktree> rev-parse HEAD` the job worktree homeJobOf finds in the clone bound to its repository ID, as a
+// bound publish selects it. Any other worktree throws, so it records nothing. The worktree is written unquoted with no
+// blank or quote, or wholly in single or double quotes with no quote, backslash, `$` or backtick inside; any other
+// spelling is not this read.
+const HOME_READ = /^git -C (?:([^\s'"]+)|'([^'"\\$`]+)'|"([^'"\\$`]+)") rev-parse HEAD$/;
+function witnessedCheckout(cmd, payload, marks) {
+  const read = HOME_READ.exec(cmd);
+  const path = read?.[1] ?? read?.[2] ?? read?.[3];
+  if (path === undefined) return { root: installedRoot, worktree: payload.cwd };
+  const job = homeJobOf(path, installedRoot);
+  const clone = boundClone(marks.boundRepository);
+  if (!job || job.entry.repositoryId !== marks.boundRepository || join(installedRoot, "projects", job.entry.name) !== clone) {
+    throw new Error(`${path} is not a job worktree of the clone bound to this session`);
+  }
+  return { root: clone, worktree: job.worktree };
 }
 
 /** @returns {never} */
@@ -122,13 +167,13 @@ process.stdin.on("end", async () => {
         },
       }));
     }
-  } else if (cmd === "git rev-parse HEAD" && process.platform === "linux" && code !== installedRoot && code === process.env.FABRAIK_WORKFLOW_ROOT
+  } else if ((cmd === "git rev-parse HEAD" || (HOME_READ.test(cmd) && payload.cwd === installedRoot)) && process.platform === "linux" && code !== installedRoot && code === process.env.FABRAIK_WORKFLOW_ROOT
       && environmentMarked && marks.coordinated && hasCwd && LOCAL_HERDR_TERMINAL.test(process.env.HC_TERMINAL_ID ?? "")
       && payload.hook_event_name === "PreToolUse" && payload.tool_name === "Bash") {
     try {
       if (treeSettings(code).herdr) {
         const { recordClaudeCheckoutWitness } = await import("../../scripts/lib/herdr-cleanup.mjs");
-        await recordClaudeCheckoutWitness({ root: installedRoot, code, payload, marks });
+        await recordClaudeCheckoutWitness({ ...witnessedCheckout(cmd, payload, marks), launchRoot: installedRoot, code, payload, marks });
       }
     } catch (error) {
       console.error(`block-unsafe-git: checkout witness unavailable: ${/** @type {Error} */ (error).message.slice(0, 400)}`);

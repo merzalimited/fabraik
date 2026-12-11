@@ -966,14 +966,17 @@ test('review pair: a primary verdict whose finding lacks a charter field is inva
   }
 });
 
+// A run that exits 2 with `pattern` in its stderr, having launched no seat of `fixture` and read no card.
+function refusedBeforeLaunch(fixture, result, pattern) {
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, pattern);
+  assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
+  assert.ok(!marked(fixture, 'gh.txt'), 'the card was read');
+}
+
 test('review pair command: refuses unknown arguments, a dirty tree and an existing attempt folder before any launch', () => {
   const fixture = historyFixture('refusals');
-  const refused = (result, pattern) => {
-    assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, pattern);
-    assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
-    assert.ok(!marked(fixture, 'gh.txt'), 'the card was read');
-  };
+  const refused = (result, pattern) => refusedBeforeLaunch(fixture, result, pattern);
   refused(runCommand(fixture, [...pairArgs(fixture), '--bogus', 'x']), /usage: node scripts\/review-pair\.mjs/);
   refused(runCommand(fixture, ['--issue', '1190']), /usage: node scripts\/review-pair\.mjs/);
   refused(runCommand(fixture, pairArgs(fixture, '--seats', 'neither')), /usage: node scripts\/review-pair\.mjs/);
@@ -995,6 +998,33 @@ test('review pair command: refuses unknown arguments, a dirty tree and an existi
   assert.match(result.stderr, /reviewer-supplemental\.toml/);
   assert.ok(!existsSync(join(broken.marks, 'log.txt')));
   assert.deepEqual(readdirSync(fixture.state), [], 'a refused run recorded no history');
+});
+
+// new behaviour: card #250's paired-review stop: in a job worktree of a Home's enrolled clone, a reviewer launched there
+// would load the project's configuration, so the command names the Home route and launches nothing. The worktree is
+// a linked worktree of the Home's coordinated entry, its clone at projects/<name> recording a repositoryId, under the
+// Home's worktrees/<name>/.
+test('ANTI-REGRESSION: review pair command: a Home job worktree is refused with the Home route before any seat lookup or launch', () => {
+  const fixture = makeFixture('home-job');
+  const home = join(longRealpath(scratch), 'home-job', 'home');
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
+    '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: cleanEnv() }).trim();
+  mkdirSync(join(home, '.agents'), { recursive: true });
+  git(home, 'init', '-q', '-b', 'main');
+  writeFileSync(join(home, '.agents', 'factory-settings.json'), '{"version":1,"runtimes":["claude"]}\n');
+  git(home, 'add', '.agents/factory-settings.json');
+  git(home, 'commit', '-q', '-m', 'home settings');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const clone = join(home, 'projects', 'proj');
+  git(home, 'clone', '-q', fixture.repo, clone);
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'proj', path: clone,
+    repository: 'example-owner/example-repo', repositoryId: 'R_proj', board: { tracker: 'github', owner: 'example-owner', project: 1 },
+    coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'proj', 'job-77');
+  git(clone, 'worktree', 'add', '-q', '-b', 'job/77', worktree, 'origin/job-77');
+
+  refusedBeforeLaunch(fixture, runCommand({ ...fixture, repo: worktree }, pairArgs(fixture)),
+    /^review-pair: a Home job's reviewers run from the Home root as home-job\.md's Cross-family reviewers says; nothing was launched from the project checkout$/m);
 });
 
 test('review pair records review once at its first seat launch', () => {

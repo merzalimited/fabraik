@@ -16,8 +16,8 @@ screen line alone supplies no authority to retire a terminal.
   (Herdr also wakes the coordinator on `error`), is eligibility for inspection, never a start; a `running` job whose
   status is `working` or `blocked` is left alone. Before any send or start, read `hc get <address> --json` for
   its state, foreground, `status.state` and `status.msg`, then `hc read <address> --lines 40` and the job's
-  worklog under its worktree's `.claude/worklog/job_<N>*`
-  for the slice in hand. A job with no terminal is read from its worklog only and sorted as no session. A failed `hc`
+  worklog under its worktree's `.claude/worklog/job_<N>*`, or for a Home job under
+  `<home>/.claude/worklog/<name>/job_<N>*`, for the slice in hand. A job with no terminal is read from its worklog only and sorted as no session. A failed `hc`
   read is unknown: nothing is killed, removed, labelled or started on it. It sorts by what the status message, screen
   and worklog show, and writes the kind on a live terminal with `hc label <address> fabraik.stopped=<kind>`, so the
   job frees its running place:

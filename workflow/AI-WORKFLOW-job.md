@@ -221,7 +221,8 @@ The same session confirms the issue closed, advances local `main` by a verified 
 A dirty, active or uncertain checkout stays in place.
 After verifying lasting links and published receipts, the session runs `node scripts/closeout-cleanup.mjs <issue>`.
 The command stops job-owned run processes and removes eligible containers, run folders, named scratch, worktree and branch.
-It reports every hold with its reason.
+It reports every hold with its reason. In the clone of an enrolled project of a Home it holds and names the Home's
+project sweep, which removes that job.
 
 The session judges what is its own scratch, and stops a server only once it shows the server is its own. It reports a
 hold that cleanup can wait out, such as an open terminal, in one line and leaves it for a later session. The session

@@ -35,6 +35,9 @@ const without = (runtime) => !PRESENT.includes(runtime) && `the settings file na
 // The located POSIX shell: `sh` off Windows, Git for Windows' sh.exe on it, null when there is none.
 const SHELL = posixShell();
 const NO_SHELL = 'a POSIX shell is required: install Git for Windows';
+// run-log.mjs and the modules it loads, which every copy of a hook's checkout or pin carries.
+const RUN_LOG_FILES = ['scripts/run-log.mjs', ...['run-folder', 'run-receipt', 'posix-shell', 'home-project', 'merge-evidence', 'runtimes',
+  'factory-sync', 'seat-settings', 'check-agents', 'job-cards', 'gh-exec'].map((name) => `scripts/lib/${name}.mjs`)];
 // Each hook with the program that launches it: Codex on native Windows runs hook commands in
 // PowerShell, so its Stop hook is the Node launcher, which must reproduce the `.sh` outcome exactly.
 // The hooks run from a scratch hook checkout holding no home marker, so a home's marker never redirects them.
@@ -44,7 +47,7 @@ const hookIn = (launcher, path) => ({ launcher, path, script: join(HOOK_CHECKOUT
 const CLAUDE_HOOK = hookIn(SHELL, '.claude/hooks/verify-green.sh');
 const CODEX_HOOK = hookIn(SHELL, '.codex/hooks/verify-green.sh');
 const CODEX_LAUNCHER = hookIn(process.execPath, '.codex/hooks/verify-green.mjs');
-for (const file of [CLAUDE_HOOK.path, CODEX_HOOK.path, CODEX_LAUNCHER.path, 'scripts/run-log.mjs', 'scripts/lib/run-folder.mjs', 'scripts/lib/run-receipt.mjs', 'scripts/lib/posix-shell.mjs']) {
+for (const file of [CLAUDE_HOOK.path, CODEX_HOOK.path, CODEX_LAUNCHER.path, ...RUN_LOG_FILES]) {
   if (!existsSync(join(ROOT, file))) continue;
   mkdirSync(dirname(join(HOOK_CHECKOUT, file)), { recursive: true });
   copyFileSync(join(ROOT, file), join(HOOK_CHECKOUT, file));
@@ -76,9 +79,7 @@ function initRootRepo(scratch) {
     writeFileSync(`${eslint}.cmd`, '@echo off\r\nif defined LINT_CALLS echo x>>"%LINT_CALLS%"\r\necho eslint-status-%FAKE_ESLINT_STATUS%-sentinel 1>&2\r\nexit /b %FAKE_ESLINT_STATUS%\r\n');
   }
   mkdirSync(join(repo, 'scripts', 'lib'), { recursive: true });
-  copyFileSync(join(ROOT, 'scripts/run-log.mjs'), join(repo, 'scripts/run-log.mjs'));
-  copyFileSync(join(ROOT, 'scripts/lib/run-folder.mjs'), join(repo, 'scripts/lib/run-folder.mjs'));
-  copyFileSync(join(ROOT, 'scripts/lib/run-receipt.mjs'), join(repo, 'scripts/lib/run-receipt.mjs'));
+  for (const file of RUN_LOG_FILES) copyFileSync(join(ROOT, file), join(repo, file));
   writeFileSync(join(repo, '.gitignore'), '.claude/worklog/\n');
   git(repo, ['init', '-q', '-b', 'main']);
   git(repo, ['add', '-A']);
@@ -137,9 +138,7 @@ test('Stop gate: every installed runtime uses ancestor-installed ESLint for a li
       mkdirSync(join(pin, '.claude', 'hooks'), { recursive: true });
       mkdirSync(join(pin, 'scripts', 'lib'), { recursive: true });
       copyFileSync(CLAUDE_HOOK.script, join(pin, '.claude', 'hooks', 'verify-green.sh'));
-      copyFileSync(join(ROOT, 'scripts/run-log.mjs'), join(pin, 'scripts/run-log.mjs'));
-      copyFileSync(join(ROOT, 'scripts/lib/run-folder.mjs'), join(pin, 'scripts/lib/run-folder.mjs'));
-      copyFileSync(join(ROOT, 'scripts/lib/run-receipt.mjs'), join(pin, 'scripts/lib/run-receipt.mjs'));
+      for (const file of RUN_LOG_FILES) copyFileSync(join(ROOT, file), join(pin, file));
       writeFileSync(join(worktree, 'scripts/run-log.mjs'), `export const reusableLocalChecks = () => ({ head: '${'0'.repeat(40)}', lint: true, scripts: true });\n`);
       assert.ok(SHELL, NO_SHELL);
       const result = spawnSync(SHELL, ['-c', stop], {
@@ -477,7 +476,7 @@ function makeHookCheckout(scratch, hook) {
   mkdirSync(dirname(script), { recursive: true });
   copyFileSync(hook.script, script);
   mkdirSync(join(checkout, 'scripts', 'lib'), { recursive: true });
-  for (const file of ['scripts/run-log.mjs', 'scripts/lib/run-folder.mjs', 'scripts/lib/run-receipt.mjs', 'scripts/lib/posix-shell.mjs']) {
+  for (const file of RUN_LOG_FILES) {
     copyFileSync(join(ROOT, file), join(checkout, file));
   }
   writeStopGate(checkout, WORD_GATE('hook-checkout-gate-word'));
@@ -543,6 +542,25 @@ test("Stop gate: in a home, a shell standing in a project's clone runs only the 
   });
 });
 
+// existing behaviour; label s7-stop
+test("Stop gate: in a home, a shell in an enrolled product's job worktree runs only the home's gate", () => {
+  withScratchRoot((scratch) => {
+    const project = initRootRepo(scratch);
+    const worktree = join(scratch, 'project-job-worktree');
+    git(project, ['worktree', 'add', '-q', worktree, '-b', 'job']);
+    writeStopGate(project, WORD_GATE('project-gate-word'));
+    writeStopGate(worktree, WORD_GATE('project-gate-word'));
+    for (const source of SH_HOOKS) {
+      const { checkout, hook } = makeHome(scratch, source);
+      const r = runHook(hook, worktree, checkout);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, /hook-checkout-gate-word/);
+      assert.doesNotMatch(r.stderr, /project-gate-word/);
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+});
+
 test("Stop gate: in a home, a shell in a linked worktree of the home runs that worktree's gate", () => {
   withScratchRoot((scratch) => {
     for (const source of SH_HOOKS) {
@@ -585,7 +603,7 @@ test('Stop gate: a hook pinned at a sixty-four-character commit anchors the home
     mkdirSync(join(pin, '.claude', 'hooks'), { recursive: true });
     mkdirSync(join(pin, 'scripts', 'lib'), { recursive: true });
     copyFileSync(CLAUDE_HOOK.script, join(pin, '.claude', 'hooks', 'verify-green.sh'));
-    for (const file of ['scripts/run-log.mjs', 'scripts/lib/run-folder.mjs', 'scripts/lib/run-receipt.mjs']) copyFileSync(join(ROOT, file), join(pin, file));
+    for (const file of RUN_LOG_FILES) copyFileSync(join(ROOT, file), join(pin, file));
     assert.ok(SHELL, NO_SHELL);
     const result = spawnSync(SHELL, ['-c', stop], {
       cwd: project,
