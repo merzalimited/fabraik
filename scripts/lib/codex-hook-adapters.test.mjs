@@ -7,8 +7,9 @@
 // `git worktree list` runs and one Node start standing in for git; at most 13 scratch repositories with one empty
 // commit each, five of them with a second worktree; one directory fixture for the delivery cwd check;
 // one copy of the node binary on Windows only. The Linux Herdr binding test adds one scratch repository,
-// three settings snapshots and bounded read stand-ins. The enrolled Home binding test adds one Home and one product
-// scratch repository with the same stand-ins. Codex installs only.
+// three settings snapshots and bounded read stand-ins. The enrolled Home bind tests add eleven binds, each with its
+// own Home and product scratch repository and the same stand-ins, one with a third unadmitted clone; the version 2
+// record test adds one scratch repository and five record reads. Codex installs only.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +21,7 @@ import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindCodexHerdrJob, checkedDeliveryCwd, codexCommandForGuard, codexCwdForGuard, codexHandoffHook } from './codex-hook-adapters.mjs';
 import * as adapters from './codex-hook-adapters.mjs';
-import { codexBindingPath } from './coordinator.mjs';
+import { codexBindingPath, readCodexBinding } from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { SETTINGS_PATH, treeSettings } from './runtimes.mjs';
@@ -381,11 +382,12 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
   }
 });
 
-// new behaviour
 // The stand-ins repeat 1127's rather than share a helper, because 1127 and 1211 are protected unchanged by this card.
-test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab, repository and pin', {
-  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
-}, async (t) => {
+/** @typedef {{ home: string, clone: string, terminal: { parent: string, argv: string[], labels: Record<string, string> }, parent: { foreground: object }, inventory: { spaces: { id: string, folder: string, tabs: { id: string, name: string, terminals: { terminal: string }[] }[] }[] }, entry: { repositoryId: string }, reads: Record<string, [string[], unknown][]> }} EnrolledFixture */
+
+// The valid enrolled launch 89's bind tests share: `change` edits one piece of it before the bind runs.
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] */
+async function enrolledCodexBind(t, change = () => {}) {
   const { root: dir, repo: home } = freshRepo(t);
   git(home, ['remote', 'add', 'origin', 'https://github.com/o/home.git']);
   mkdirSync(join(home, '.agents'));
@@ -401,10 +403,10 @@ test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab
   git(home, ['init', '-q', clone]);
   git(clone, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'product base']);
   git(clone, ['remote', 'add', 'origin', origin]);
-  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{
+  const entry = {
     name: 'product', path: clone, repository: 'o/product', repositoryId: 'R_product',
     board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true,
-  }] }));
+  };
 
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -436,14 +438,22 @@ test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab
     ] },
   ] };
   const repository = { id: 'R_product', nameWithOwner: 'o/product', defaultBranchRef: { name: 'main' } };
-  for (const [program, args, reply] of /** @type {const} */ ([
-    ['hc', ['get', 't9y', '--json'], parent],
-    ['herdr-app', ['ls'], inventory],
-    ['gh', ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin], repository],
-  ])) {
+  // Each stand-in answers only the exact reads it lists.
+  /** @type {EnrolledFixture['reads']} */
+  const reads = {
+    hc: [[['get', 't9y', '--json'], parent]],
+    'herdr-app': [[['ls'], inventory]],
+    gh: [[['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin], repository]],
+  };
+  change({ home, clone, terminal, parent, inventory, entry, reads });
+
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry] }));
+  for (const [program, replies] of Object.entries(reads)) {
+    const answers = JSON.stringify(replies.map(([args, reply]) => [JSON.stringify(args), JSON.stringify(reply)]));
     writeFileSync(join(bin, program), `#!/usr/bin/env node
-if (JSON.stringify(process.argv.slice(2)) !== ${JSON.stringify(JSON.stringify(args))}) process.exit(1);
-console.log(${JSON.stringify(JSON.stringify(reply))});
+const reply = new Map(${answers}).get(JSON.stringify(process.argv.slice(2)));
+if (reply === undefined) process.exit(1);
+console.log(reply);
 `, { mode: 0o755 });
   }
 
@@ -486,16 +496,105 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
     }
     syncBuiltinESMExports();
     const result = await bindCodexHerdrJob({ herdr: { terminal }, payload, operatingRoot: home, sessionCwd: home, env });
-    assert.equal(result, '', result);
+    return { result, home, clone, workflow, thread, env };
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
   }
+}
+
+// new behaviour
+test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab, repository and pin', {
+  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
+}, async (t) => {
+  const { result, home, clone, workflow, thread, env } = await enrolledCodexBind(t);
+  assert.equal(result, '', result);
   assert.deepEqual(JSON.parse(readFileSync(codexBindingPath(home, 't14g', env), 'utf8')), {
     version: 2, root: home, projectRoot: clone, repositoryId: 'R_product', card: 7, runStart: '2026-11-04T12:00:00Z',
     terminalAddress: 't14g', terminalCreatedMs: 1795090122648, parentAddress: 't9y', threadId: thread,
     spaceId: 'spP', tabId: 'tbjob7', workflow,
   });
+});
+
+// new behaviour
+test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, repository, launch scope or second Coordinator, writing no record', {
+  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
+}, async (t) => {
+  const productSpace = (inventory) => inventory.spaces.find(({ id }) => id === 'spP');
+  const withoutMark = (terminal, mark) => {
+    terminal.argv = terminal.argv.filter((word) => !word.startsWith(`${mark}=`));
+  };
+  for (const [row, change] of /** @type {[string, (fixture: EnrolledFixture) => void][]} */ ([
+    ['parent is not the Home Coordinator', ({ terminal }) => {
+      terminal.parent = 't8z';
+    }],
+    ['the job tab is not a job N tab', ({ inventory }) => {
+      productSpace(inventory).tabs[0].name = 'job 8';
+    }],
+    ['the job appears twice in its tab', ({ inventory }) => {
+      productSpace(inventory).tabs[0].terminals.push({ terminal: 't14g' });
+    }],
+    ['the space folder is a clone the Home does not admit', ({ home, inventory }) => {
+      const stray = join(home, 'projects', 'stray');
+      git(home, ['init', '-q', stray]);
+      productSpace(inventory).folder = stray;
+    }],
+    ["the origin repository ID differs from the entry's", ({ entry }) => {
+      entry.repositoryId = 'R_elsewhere';
+    }],
+    ['the fabraik.repository label differs', ({ terminal }) => {
+      terminal.labels['fabraik.repository'] = 'R_elsewhere';
+    }],
+    ['the repository mark differs', ({ terminal }) => {
+      terminal.argv = terminal.argv.map((word) => (word === 'PRE_APPROVED_RUN_REPO=R_product' ? 'PRE_APPROVED_RUN_REPO=R_elsewhere' : word));
+    }],
+    ['only one of the two Home marks is present', ({ terminal }) => {
+      withoutMark(terminal, 'FABRAIK_WORKFLOW_ROOT');
+    }],
+    ['a plain launch with no marks runs in the enrolled product space', ({ terminal }) => {
+      withoutMark(terminal, 'FABRAIK_WORKFLOW_ROOT');
+      withoutMark(terminal, 'PRE_APPROVED_RUN_REPO');
+    }],
+    ['a Coordinator runs in the product space', ({ clone, parent, inventory, reads }) => {
+      productSpace(inventory).tabs.push({ id: 'tbpc', name: 'Coordinator', terminals: [{ terminal: 't7c' }] });
+      reads.hc.push([['get', 't7c', '--json'], {
+        ...parent, address: 't7c', cwd: clone, pid: 1300, labels: { 'herdr.space': 'spP', 'herdr.tab': 'tbpc' },
+        foreground: { ...parent.foreground, pid: 1300, cwd: clone },
+      }]);
+    }],
+  ])) {
+    const { result, home, env } = await enrolledCodexBind(t, change);
+    assert.ok(result.startsWith('a Codex Herdr job binding is unavailable: '), `${row}: ${result}`);
+    assert.equal(existsSync(codexBindingPath(home, 't14g', env)), false, `${row}: no record`);
+  }
+});
+
+// new behaviour
+test('89 refuses a version 2 record whose projectRoot is relative, not canonical or the Home', {
+  skip: process.platform !== 'linux',
+}, (t) => {
+  const { root: dir, repo: home } = freshRepo(t);
+  const clone = join(home, 'projects', 'product');
+  mkdirSync(clone, { recursive: true });
+  const link = join(dir, 'product-link');
+  symlinkSync(clone, link);
+  const env = { XDG_STATE_HOME: join(dir, 'state') };
+  const path = codexBindingPath(home, 't14g', env);
+  mkdirSync(dirname(path), { recursive: true });
+  for (const folder of [dirname(dirname(path)), dirname(path)]) chmodSync(folder, 0o700);
+  const valid = {
+    version: 2, root: home, projectRoot: clone, repositoryId: 'R_product', card: 7, runStart: '2026-11-04T12:00:00Z',
+    terminalAddress: 't14g', terminalCreatedMs: 1795090122648, parentAddress: 't9y',
+    threadId: '123e4567-e89b-42d3-a456-426614174000', spaceId: 'spP', tabId: 'tbjob7', workflow: 'a'.repeat(40),
+  };
+  const read = (projectRoot) => {
+    writeFileSync(path, JSON.stringify({ ...valid, projectRoot }), { mode: 0o600 });
+    return readCodexBinding({ root: home, address: 't14g', env });
+  };
+  assert.deepEqual(read(clone), valid);
+  for (const projectRoot of ['projects/product', `${home}/projects/../projects/product`, link, home]) {
+    assert.throws(() => read(projectRoot), /^Error: Codex bind record has an invalid project root$/, projectRoot);
+  }
 });
 
 test('929 recognizes only the checked Bash delivery working directory', (t) => {
