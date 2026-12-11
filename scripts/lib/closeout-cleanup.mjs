@@ -994,15 +994,18 @@ async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) 
     const fresh = cleanupSettings(operating, launch?.home);
     if (!fresh.enabled) throw new Error(fresh.reason ?? 'Herdr enablement changed while waiting for the repository lock');
     await wake?.authorize();
-    return work(operating, { ...scope, proof: implementation.localCleanupProof });
+    return work(operating, { ...scope, proof: implementation.localCleanupProof, enrolled: Boolean(launch) });
   }, held, nativeWake, launch && { root: launch.home, repositoryId: launch.repositoryId });
 }
 
-/** @typedef {import('./herdr-cleanup.mjs').LocalCleanupScope & { proof: typeof import('./herdr-cleanup.mjs').localCleanupProof }} CleanupScope */
+// `enrolled` marks a scope bound to its Home by the project sweep of an entry that records a repositoryId.
+/** @typedef {import('./herdr-cleanup.mjs').LocalCleanupScope & { proof: typeof import('./herdr-cleanup.mjs').localCleanupProof, enrolled: boolean }} CleanupScope */
 
 /** @returns {{ paths: Map<string, string>, unknown?: string }} */
 const outerProtection = () => ({ paths: new Map() });
 
+// Admit a job's local removal on its Herdr cleanup proof. A job with no proof keeps ordinary cleanup, except an enrolled
+// project's, which holds because its original terminal generation could not be proven.
 async function admitLocalJob(scope, job, seams, outer, wake) {
   let identified = false;
   const reserve = (path) => {
@@ -1013,6 +1016,7 @@ async function admitLocalJob(scope, job, seams, outer, wake) {
   try {
     const proof = await scope.proof(scope, job.local, gitReader(seams), reserve);
     if (!proof) {
+      if (scope.enrolled) throw new Error("the enrolled job's original terminal generation could not be proven");
       if (wake?.pending) throw new Error('the pending cleanup record has no verified original generation');
       return job;
     }
@@ -1349,6 +1353,8 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
 // home's job folder for it, its targets in the temporary `folder`, the preflight again in each job worktree and each
 // worktree registered in the temporary folder, the latter only while it is the folder read, then its jobs with every git
 // command run in the clone. A hold, failed read or throw prints its cause naming the clone and counts the project not swept.
+// Only the scoped project sweep, the one given `wake`, binds a clone whose entry records a repositoryId to its Home; the
+// unscoped sweep leaves that clone to repositoryCleanup's enrolled hold, so only `sweep --project` removes its jobs.
 /** @param {SweepWake} [wake] */
 async function sweepProject(name, clone, home, seams, tally, folder, outer, wake) {
   const notSwept = (cause) => {
@@ -1377,7 +1383,7 @@ async function sweepProject(name, clone, home, seams, tally, folder, outer, wake
       }
       await sweepCards(inventory, operating, tally, temporary, scope, outer);
       scope?.verifyRoot();
-    }, notSwept, wake, repositoryId === undefined ? undefined : { home, repositoryId });
+    }, notSwept, wake, wake && repositoryId !== undefined ? { home, repositoryId } : undefined);
   } catch (error) {
     notSwept(errorReason(error));
   }

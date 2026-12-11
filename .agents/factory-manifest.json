@@ -1585,7 +1585,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "deb5bc543c3e743aae5a59ff8f4a503c4e7786d24ea6e93ea220280910edd1cf"
+      "sha256": "ce13e95840001f53a52eb509c09d6ec58033cacd7bd107de4109ac12c8dc82ac"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "278c415e0640bff64c45c56d5fc3df096bf883a473ef88d0beeb23fdc6c32648"
+      "sha256": "8bfcc9f7941a4bbe90895eaf543177b29109e3f42d0a1583f9daf4663bb4d3e1"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",

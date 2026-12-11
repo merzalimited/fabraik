@@ -195,23 +195,35 @@ export function launchableEntryAt(home, root, runtimes) {
 /**
  * Whether `dir` is an enrolled project's clone by its position: <home>/projects/<name>, where the home at <home> lists
  * <name> as an entry launchableEntry admits under the runtimes `runtimesOf(home)` reads from the home's fetched main.
- * The entry is the one whose clone is `dir` or whose name is `dir`'s folder name, so an entry named after the folder
- * that records another path fails the launch check. False where the home keeps no list, lists no such entry or lists
- * one that records no repositoryId. Otherwise a list or settings read that fails, or a launch check the entry fails,
- * throws its cause.
+ * Every entry whose clone is `dir` or whose name is `dir`'s folder name counts, so an entry named after the folder that
+ * records another path fails the launch check, and a legacy entry listed first hides none that records a repositoryId.
+ * False where the home keeps no list or lists no such entry that records a repositoryId. Otherwise a list or settings
+ * read that fails throws its cause, and where no such entry passes the launch check, the first one's failure throws.
  * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
  */
 export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: home, home }).runtimes) {
   if (basename(dirname(dir)) !== 'projects') return false;
   const home = dirname(dirname(dir));
-  const entry = listedProjects(home)?.find((candidate) => samePath(candidate.path, dir) || candidate.name === basename(dir));
-  if (entry?.repositoryId === undefined) return false;
+  const entries = (listedProjects(home) ?? []).filter((candidate) => (samePath(candidate.path, dir) || candidate.name === basename(dir))
+    && candidate.repositoryId !== undefined);
+  if (!entries.length) return false;
+  const refuse = (error) => new Error(`${join(home, '.agents', 'home-projects.json')}: ${/** @type {Error} */ (error).message}`);
+  let runtimes;
   try {
-    launchableEntry(entry, home, runtimesOf(home));
+    runtimes = runtimesOf(home);
   } catch (error) {
-    throw new Error(`${join(home, '.agents', 'home-projects.json')}: ${/** @type {Error} */ (error).message}`);
+    throw refuse(error);
   }
-  return true;
+  let first;
+  for (const entry of entries) {
+    try {
+      launchableEntry(entry, home, runtimes);
+      return true;
+    } catch (error) {
+      first ??= refuse(error);
+    }
+  }
+  throw first;
 }
 
 /** @typedef {{ home: string, entry: HomeProjectEntry & { repositoryId: string }, worktree: string, worklog: string }} HomeJob */
