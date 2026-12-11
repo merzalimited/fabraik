@@ -228,12 +228,9 @@ test('ANTI-REGRESSION: a stored hooks-path repoint or unset is refused, and the 
   ]) assert.equal(blockReason(command), '', command);
 });
 
-// new behaviour: card #250 keeps zero Fabraik git settings in an enrolled project, so the arming step the test above
-// passes is refused where the checkout is a Home's enrolled clone at projects/<name> or a job worktree Git registers for
-// it under worktrees/<name>/, whether the session is in that checkout or names it with -C from the Home root, and
-// still passes at the Home root and in any other repository.
-// Recurring cost: one disposable home with a clone and a linked worktree, one other repository, no network.
-test('ANTI-REGRESSION: the stock hooks-path arming is refused in an enrolled clone and its job worktree and still passes elsewhere', (t) => {
+// A disposable Home whose enrolled clone is projects/widgets with a job worktree at worktrees/widgets/job-7, and one
+// repository outside it.
+function enrolledHome(t) {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'enrolled-hooks-path-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (cwd, ...args) => childProcess.execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
@@ -257,18 +254,28 @@ test('ANTI-REGRESSION: the stock hooks-path arming is refused in an enrolled clo
   const worktree = join(home, 'worktrees', 'widgets', 'job-7');
   git(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
   const other = repository(join(dir, 'other'));
+  return { home, clone, worktree, other };
+}
+// The enrolled refusal names the guarantee it serves and the card's criterion; its other words are the implementation's.
+const enrolledReason = (reason) => ({ guarantee: reason.includes('guarantee 1'), criterion: reason.includes('zero Fabraik git settings') });
+
+// new behaviour: card #250 keeps zero Fabraik git settings in an enrolled project, so the arming step the test above
+// passes is refused where the checkout is a Home's enrolled clone at projects/<name> or a job worktree Git registers for
+// it under worktrees/<name>/, whether the session is in that checkout or names it with -C from the Home root, and
+// still passes at the Home root and in any other repository.
+// Recurring cost: one disposable home with a clone and a linked worktree, one other repository, no network.
+test('ANTI-REGRESSION: the stock hooks-path arming is refused in an enrolled clone and its job worktree and still passes elsewhere', (t) => {
+  const { home, clone, worktree, other } = enrolledHome(t);
   const arming = (cwd) => blockReason('git config core.hooksPath .githooks', { cwd, isRootCheckout: (path) => path === cwd, platform: process.platform });
   // A Home job's session runs from the Home root and names the checkout with -C.
   const armingFromHome = (target) => blockReason(`git -C ${target} config core.hooksPath .githooks`,
     { cwd: home, isRootCheckout: (path) => path === home, platform: process.platform });
-  // The refusal names the guarantee it serves and the card's criterion; its other words are the implementation's.
-  const named = (reason) => ({ guarantee: reason.includes('guarantee 1'), criterion: reason.includes('zero Fabraik git settings') });
 
   assert.deepEqual({
-    clone: named(arming(clone)),
-    worktree: named(arming(worktree)),
-    cloneFromHome: named(armingFromHome(clone)),
-    worktreeFromHome: named(armingFromHome(worktree)),
+    clone: enrolledReason(arming(clone)),
+    worktree: enrolledReason(arming(worktree)),
+    cloneFromHome: enrolledReason(armingFromHome(clone)),
+    worktreeFromHome: enrolledReason(armingFromHome(worktree)),
     home: arming(home),
     other: arming(other),
     otherFromHome: armingFromHome(other),
@@ -281,6 +288,23 @@ test('ANTI-REGRESSION: the stock hooks-path arming is refused in an enrolled clo
     other: '',
     otherFromHome: '',
   });
+});
+
+// new behaviour: the enrolled refusal serves only the arming step. `--get` and `--get-all` with a value pattern after
+// the key read the setting and write nothing, as git's own manual says, so they pass in an enrolled checkout; the
+// arming step there stays refused.
+// Recurring cost: the enrolled home fixture above, no network.
+test('a read of the hooks path with a value filter in an enrolled project checkout is allowed, and the arming step there stays refused', (t) => {
+  const { clone, worktree } = enrolledHome(t);
+  const judged = (command) => Object.fromEntries([['clone', clone], ['worktree', worktree]].map(([name, cwd]) =>
+    [name, blockReason(command, { cwd, isRootCheckout: (path) => path === cwd, platform: process.platform })]));
+  assert.deepEqual({
+    get: judged('git config --get core.hooksPath .githooks'),
+    getAll: judged('git config --get-all core.hooksPath .githooks'),
+  }, { get: { clone: '', worktree: '' }, getAll: { clone: '', worktree: '' } });
+  const arming = judged('git config core.hooksPath .githooks');
+  assert.deepEqual({ clone: enrolledReason(arming.clone), worktree: enrolledReason(arming.worktree) },
+    { clone: { guarantee: true, criterion: true }, worktree: { guarantee: true, criterion: true } });
 });
 
 // Git takes the first word that is neither an option nor an option's value as the key, so the

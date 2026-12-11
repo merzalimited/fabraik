@@ -1447,9 +1447,10 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
   });
 });
 
-// A Home job's policy is its Home's fetched main: the Home waits only when needed, its coordinated clone at
-// projects/enrolled, whose queue this is, for every card, so an item judged on the clone's own fetched main waits.
-test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not its clone's", (t) => {
+// A Home that waits only when needed and its coordinated clone at projects/enrolled, whose queue this is, that waits for
+// every card, with card 7's job worktree at the Home's worktrees/enrolled/job-7 and its clear write-up in the Home worklog.
+// `read` collects the clone's queue from a board holding card 7, Awaiting push, and the cards and details it is given.
+function homeJobQueue(t) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-home-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   // A repository whose fetched main sets `waitForOwner` to `level`.
@@ -1475,14 +1476,23 @@ test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not 
   mkdirSync(review, { recursive: true });
   writeFileSync(join(review, 'body.md'), writeUp('Card 7 ships from the Home.', 'No visual change.'));
 
-  const { exec } = boardReadExec({
-    board: [leanBoardPage([card(7, 'A Home merge', 'Awaiting push')])],
-    other: { data: { repository: { i7: detail(7, 'Scope of card 7.', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']) } } },
-  });
-  const document = collect({
-    root: clone, tracker: 'github', executor: exec, run: (args) => realGit(clone, ...args), hostname: HOST, login: 'owner',
-    fileTime: notFound, readFile: (path) => readFileSync(path), listFolder: (path) => readdirSync(path),
-  });
+  const read = (cards = [], details = {}) => {
+    const { exec } = boardReadExec({
+      board: [leanBoardPage([card(7, 'A Home merge', 'Awaiting push'), ...cards])],
+      other: { data: { repository: { i7: detail(7, 'Scope of card 7.', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']), ...details } } },
+    });
+    return collect({
+      root: clone, tracker: 'github', executor: exec, run: (args) => realGit(clone, ...args), hostname: HOST, login: 'owner',
+      fileTime: notFound, readFile: (path) => readFileSync(path), listFolder: (path) => readdirSync(path),
+    });
+  };
+  return { home, head, read };
+}
+
+// A Home job's policy is its Home's fetched main, so an item judged on the clone's own fetched main would wait.
+test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not its clone's", (t) => {
+  const { head, read } = homeJobQueue(t);
+  const document = read();
 
   assert.deepEqual(failedSources(document), []);
   const merge = shown(document.items).find((item) => item.card === 7);
@@ -1490,6 +1500,27 @@ test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not 
   assert.equal(merge.missing, undefined, JSON.stringify(merge));
   assert.equal(merge.reason, undefined, 'the Home waits only when needed, so a clear write-up holds nothing');
   assert.equal(merge.head, head);
+});
+
+// new behaviour: a Home whose fetched main or project list cannot be read is one failed source, so the queue keeps every
+// other item and fails only the Home job's.
+test("ANTI-REGRESSION: an unreadable Home fails only its own job's queue item and keeps the healthy siblings", (t) => {
+  const question = 'Needs owner: Which tracker should this use?';
+  for (const [row, unreadable, cause] of /** @type {[string, (home: string) => void, RegExp][]} */ ([
+    ['no fetched main', (home) => realGit(home, 'update-ref', '-d', 'refs/remotes/origin/main'), /fetched main/],
+    ['an unparseable project list', (home) => writeFileSync(join(home, '.agents', 'home-projects.json'), '{'), /home-projects\.json/],
+  ])) {
+    const { home, read } = homeJobQueue(t);
+    unreadable(home);
+    let document;
+    assert.doesNotThrow(() => { document = read([card(22, 'A backlog card', 'Backlog')], { i22: detail(22, '', [question]) }); }, row);
+    const items = shown(document.items);
+    assert.deepEqual(items.find((item) => item.card === 22), { card: 22, title: 'A backlog card', category: 'question', question }, `${row}: ${JSON.stringify(items)}`);
+    assert.ok(failedSources(document).some((source) => cause.test(source.error)), `${row}: ${JSON.stringify(document.sources)}`);
+    const merge = items.find((item) => item.card === 7);
+    assert.equal(merge?.category, 'merge', `${row}: ${JSON.stringify(items)}`);
+    assert.notEqual(merge.missing, undefined, `${row}: the Home job's item is not a healthy waiting merge: ${JSON.stringify(merge)}`);
+  }
 });
 
 test('ANTI-REGRESSION: a merge card whose labels are not text is reported unreadable on its own, and its sibling still reads', () => {

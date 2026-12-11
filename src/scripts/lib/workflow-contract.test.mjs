@@ -501,13 +501,13 @@ const unlock = (path) => {
   if (stat.isDirectory()) for (const name of readdirSync(path)) unlock(join(path, name));
 };
 
-function guardFixture(t, runtime, branch) {
+function guardFixture(t, runtime, branch, folder = 'repo') {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-guard-marks-')));
   t.after(() => {
     unlock(dir);
     rmSync(dir, { recursive: true, force: true });
   });
-  const root = join(dir, 'repo');
+  const root = join(dir, folder);
   const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(dir, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' };
   const git = (...args) => {
     const run = spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
@@ -914,13 +914,13 @@ function observedDirectory(path) {
     birthtimeNs: entry.birthtimeNs > 0n ? String(entry.birthtimeNs) : null };
 }
 
-// With `homeLaunch`, `repo` is a Home whose one coordinated entry, `fixture`, records `boundRepository` and has its clone at
-// projects/fixture: the Claude job is launched at the Home root, works in the clone's worktree at worktrees/fixture/job-7
-// and its tab is in the clone's space.
-/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean }} [options] */
-function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false } = {}) {
-  const { dir, git } = guardFixture(t, runtime, 'main');
-  const root = realpathSync.native(join(dir, 'repo'));
+// `rootFolder` names the launch checkout. With `homeLaunch`, it is a Home whose one coordinated entry, `fixture`, records
+// `boundRepository` and has its clone at projects/fixture: the Claude job is launched at the Home root, works in the
+// clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space.
+/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, rootFolder?: string }} [options] */
+function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, rootFolder = 'repo' } = {}) {
+  const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
+  const root = realpathSync.native(join(dir, rootFolder));
   // Install the hook's optional dependency graph, including the witness module once it ships.
   cpSync(join(ROOT, 'scripts/lib'), join(root, 'scripts/lib'), { recursive: true,
     filter: (path) => !path.endsWith('.test.mjs') || path.endsWith('/delivery-lane-contract.test.mjs') });
@@ -1218,6 +1218,24 @@ test("ANTI-REGRESSION: a Home-root session's git -C read records a witness with 
   const { stderr } = hook();
   assertPrivateWitness(witness, `${JSON.stringify(record)}\n`,
     `claude accepted a Home-root git -C read of its job worktree but did not record the checkout witness: ${stderr}`);
+});
+
+// new behaviour: the shell strips the quotes around the worktree a Home-root session names, so a double- or single-quoted
+// read records the witness the unquoted read above records, and a Home whose path holds a space, which only a quoted
+// read can name, does too. Oracle: the unquoted test above, whose record and private-witness assertions these reuse.
+// Recurring cost: two disposable Git fixtures as above and three installed hook starts, no network.
+test("ANTI-REGRESSION: a Home-root session's quoted job worktree read records the cleanup witness, a Home path with a space included", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
+}, (t) => {
+  const plain = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_fixture' });
+  const spaced = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_fixture', rootFolder: 'my home' });
+  for (const [fixture, quote] of /** @type {const} */ ([[plain, '"'], [plain, "'"], [spaced, '"']])) {
+    const { hook, record, witness } = fixture;
+    const command = `git -C ${quote}${record.worktree.path}${quote} rev-parse HEAD`;
+    const { stderr } = hook({ toolInput: { command } });
+    assertPrivateWitness(witness, `${JSON.stringify(record)}\n`, `claude accepted ${command} but did not record the checkout witness: ${stderr}`);
+    rmSync(witness);
+  }
 });
 
 // new behaviour. Oracle: the bound terminal generation, Git registration, and physical directory identities.

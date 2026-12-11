@@ -3159,12 +3159,12 @@ test('ANTI-REGRESSION: delivery stops on a changed or drifted workflow version',
   }, [watched.output, refused.output, intactDraft.output, drifted.output, driftedBare.output].join('\n---\n'));
 });
 
-// new behaviour: a Home job's Claude stays at the Home root and its workflow is the Home's, so its pinned delivery forms,
-// run in its product worktree as home-job.md's scratch script runs them, verify the Home's pin and read the Home's policy.
-// The in-process delivery world is a Herdr add-on file, so an install with the add-on off skips this case.
+// The in-process delivery world is a Herdr add-on file, so an install with the add-on off skips the Home delivery cases.
 const withoutHerdr = !existsSync(join(CODE_ROOT, 'scripts/lib/coordinator-fixtures.mjs')) && 'the Herdr add-on is not installed';
-test("ANTI-REGRESSION: a Home job's pinned delivery forms, run from its product worktree under the Home pin, route and reserve on Home policy with no product settings, and hold on a drifted Home pin",
-  { skip: (process.platform !== 'linux' && 'requires Linux /proc process identity') || withoutHerdr }, async (t) => {
+const homeDeliverySkip = { skip: (process.platform !== 'linux' && 'requires Linux /proc process identity') || withoutHerdr };
+// A Home that enrols `enrolled` with card 5's worktree at worktrees/enrolled/job-5, an unlisted clone's worktree for
+// card 6, the Home's pin of its main, and the delivery world its Claude jobs run in.
+async function homeDelivery(t) {
   const { deliveryWorld, settingsText } = await import('./coordinator-fixtures.mjs');
   const repository = 'enrolled-owner/enrolled';
   const origin = `https://github.com/${repository}.git`;
@@ -3232,8 +3232,15 @@ test("ANTI-REGRESSION: a Home job's pinned delivery forms, run from its product 
       FABRAIK_WORKFLOW_ROOT: homePin, GH_HOST: 'github.com', GH_REPO: `github.com/${repository}`, PRE_APPROVED_RUN_REPO: repositoryId } };
     return { job, run: (args) => job.run(args, overrides), go: (args) => job.go(args, overrides) };
   };
-  const said = (job) => job.output.join('\n');
+  return { home, repositoryId, worktree, foreignWorktree, world, lane, homeJob };
+}
+const said = (job) => job.output.join('\n');
 
+// new behaviour: a Home job's Claude stays at the Home root and its workflow is the Home's, so its pinned delivery forms,
+// run in its product worktree as home-job.md's scratch script runs them, verify the Home's pin and read the Home's policy.
+test("ANTI-REGRESSION: a Home job's pinned delivery forms, run from its product worktree under the Home pin, route and reserve on Home policy with no product settings, and hold on a drifted Home pin",
+  homeDeliverySkip, async (t) => {
+  const { home, worktree, foreignWorktree, world, lane, homeJob } = await homeDelivery(t);
   const delivering = homeJob(5, worktree);
   assert.equal(await delivering.run(['--delivery-route']), 0, said(delivering.job));
   assert.equal(delivering.job.output.at(-1), 'reserved', said(delivering.job));
@@ -3260,6 +3267,24 @@ test("ANTI-REGRESSION: a Home job's pinned delivery forms, run from its product 
   const foreign = homeJob(6, foreignWorktree);
   assert.equal(await foreign.run(['--delivery-route']), 1, said(foreign.job));
   assert.equal(foreign.job.output.at(-1), 'hold', said(foreign.job));
+});
+
+// new behaviour: the Home launch always records an enrolled job's repository on its Herdr record, so a record with no
+// such label binds no Home entry, whatever its delivery environment names.
+test("ANTI-REGRESSION: a Home job's delivery with no fabraik.repository label is refused even when PRE_APPROVED_RUN_REPO names the entry",
+  homeDeliverySkip, async (t) => {
+  const { repositoryId, worktree, lane, homeJob } = await homeDelivery(t);
+  const unlabelled = homeJob(5, worktree);
+  delete unlabelled.job.terminal.labels['fabraik.repository'];
+  const status = await unlabelled.run(['--delivery-route']);
+  assert.deepEqual({ status, route: unlabelled.job.output.at(-1), lane: existsSync(lane), delivery: unlabelled.job.history() },
+    { status: 1, route: 'hold', lane: false, delivery: [] }, `PRE_APPROVED_RUN_REPO=${repositoryId}\n${said(unlabelled.job)}`);
+  assert.ok(unlabelled.job.output.some((line) => line.includes('the native job does not match its registered physical worktree')), said(unlabelled.job));
+
+  // Control: the same job carrying its label routes and reserves.
+  const labelled = homeJob(5, worktree, 't25');
+  assert.equal(await labelled.run(['--delivery-route']), 0, said(labelled.job));
+  assert.equal(labelled.job.output.at(-1), 'reserved', said(labelled.job));
 });
 
 // new behaviour: the delivery route's standard output is always exactly one line, so a failure before its route branch
