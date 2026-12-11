@@ -71,10 +71,13 @@ async function boundBinding(repositoryId, card) {
 
 // The checkout a coordinated job's read witnesses: its own folder for `git rev-parse HEAD`, and for a Home-root session's
 // `git -C <worktree> rev-parse HEAD` the job worktree homeJobOf finds in the clone bound to its repository ID, as a
-// bound publish selects it. Any other worktree throws, so it records nothing.
-const HOME_READ = /^git -C (\S+) rev-parse HEAD$/;
+// bound publish selects it. Any other worktree throws, so it records nothing. The worktree is written unquoted with no
+// blank or quote, or wholly in single or double quotes with no quote, backslash, `$` or backtick inside; any other
+// spelling is not this read.
+const HOME_READ = /^git -C (?:([^\s'"]+)|'([^'"\\$`]+)'|"([^'"\\$`]+)") rev-parse HEAD$/;
 function witnessedCheckout(cmd, payload, marks) {
-  const path = HOME_READ.exec(cmd)?.[1];
+  const read = HOME_READ.exec(cmd);
+  const path = read?.[1] ?? read?.[2] ?? read?.[3];
   if (path === undefined) return { root: installedRoot, worktree: payload.cwd };
   const job = homeJobOf(path, installedRoot);
   const clone = boundClone(marks.boundRepository);

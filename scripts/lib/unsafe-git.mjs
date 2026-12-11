@@ -471,6 +471,7 @@ export function blockReason(cmd, checkout, {
   const GIT_HOOKS_PATH_OPTION = new RegExp(String.raw`${GIT_INVOCATION_PREFIX}(?:-c\s+|--config-env(?:=|\s+))${HOOKS_PATH_KEY}=`);
   const GIT_CONFIG = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)config(?=\s)(.*)$`);
   const HOOKS_PATH_WORD = new RegExp(String.raw`^${HOOKS_PATH_KEY}$`);
+  const CONFIG_READ_MODE = /^(?:--get|--get-all|--get-regexp|get)$/;
   const REDIRECTION = /\s(?:\d*[<>]{1,2}|&>>?)(?:&\d+|\s*\S+)/g;
   // An operator ends the word before it with or without a blank, and takes its target with it. A
   // file-descriptor digit run is the operator's only after a blank; glued digits are the word's.
@@ -497,7 +498,9 @@ export function blockReason(cmd, checkout, {
     // Git takes a unique prefix of a long option; anything shorter than `--unset` is ambiguous.
     const unset = words.some((word) => word === 'unset' || (word.startsWith('--unset') && '--unset-all'.startsWith(word)));
     if (unset || (at + 1 < words.length && words[at + 1] !== '.githooks')) return 'rewrite';
-    return at + 1 < words.length ? 'arm' : '';
+    // After a read mode git takes `.githooks` as a value-pattern and writes nothing.
+    const read = words.slice(0, at).some((word) => CONFIG_READ_MODE.test(word));
+    return at + 1 < words.length && !read ? 'arm' : '';
   };
   // Whether the arming step, with git's own `options`, runs in an enrolled project checkout from any directory the walk
   // holds; a target the walk cannot resolve, and an invocation with --git-dir or --work-tree, are not judged.
