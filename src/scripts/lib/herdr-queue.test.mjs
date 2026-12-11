@@ -1896,6 +1896,25 @@ test('a clone registered directly and enrolled is read once, through home', asyn
   assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE));
 });
 
+// new behaviour: listed ahead of its Home, the clone is met before the Home's clones are, so only the clone match keeps
+// it from a direct read.
+test('a clone registered before its home is read once, through home', async (t) => {
+  const route = homeRoute(t);
+  const { home, cache } = releasedHome(t, [route.clone, route.homeRepository]);
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return structuredClone(route.roster);
+  };
+  const options = { home, runCollector: route.runCollector, runRoster };
+  await refresh(options);
+
+  assert.deepEqual(route.rosters, [route.homeRepository], "the Home's roster is read once");
+  assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone),
+    [{ repository: route.clone, via: { home: route.homeRepository, name: ENROLLED } }], 'the clone is read once, through the Home');
+  assert.deepEqual(cache().items.filter((item) => item.key === `${route.clone}#${ENROLLED_CARD}`).map((item) => item.title), [ENROLLED_TITLE]);
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE));
+});
+
 // new behaviour: a roster that cannot be read is said on the Home's own problem line, and every registered folder under
 // its `projects/` is withheld with that cause rather than read through the product; a folder outside it is still read.
 test("a roster that cannot be read through home names its cause and withholds the folders under the home's projects", async (t) => {
