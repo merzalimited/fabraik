@@ -79,13 +79,13 @@ floor is absent and the blocked cards stay unpicked.
 ### Return later
 
 A later run starts from a follow-up card's own job worktree and completes that card's documents. It first shows the
-three gating rows and asks you to confirm them again. It proposes only the starter part of a section that is still
-open, and by default leaves confirmed content as it is. Where the sweep is on, the three documentation format pages are
+three gating rows and asks you to confirm them again. By default it proposes only the starter part of a section that
+is still open. Where the sweep is on, the three documentation format pages are
 among those documents. For a repository with a screen, setup also proposes the verification skill and feature map,
 and drives every feature page once you confirm them. It also points out code checks your repository lacks, for you to
 decide on. The [setup skill's proposal
 step](../.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
-Pack pages are not starters: setup reads them and leaves them as they are unless you confirm an exact change.
+Pack pages are not starters: by default setup reads them and leaves them as they are.
 
 ## Confirm the result
 
@@ -138,7 +138,9 @@ through a pull request, keeping any exclusions of your own. The gate reads the h
 the direct route once that change merges. Init names a differing helper when it finishes; this step applies after a
 refused run too.
 
-Setup leaves the pack pages as init wrote them, [unless you confirm an exact change](../.agents/skills/fabraik-setup/SKILL.md#1-explore-the-installed-documents-and-product), and applies no configuration. To use a pack's tool config block, apply it
+By default setup leaves the pack pages as init wrote them, and it applies no configuration; the
+[setup skill](../.agents/skills/fabraik-setup/SKILL.md#1-explore-the-installed-documents-and-product) says when it
+changes one. To use a pack's tool config block, apply it
 to the product's own config files through an ordinary card.
 
 ## Next steps
