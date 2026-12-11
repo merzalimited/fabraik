@@ -149,7 +149,7 @@ The fingerprint is what makes a mutation receipt checkable. A mutation's failing
 differs from the passing run's, on the same commit. A matching fingerprint shows nobody changed the code, and the
 reviewer refuses that receipt. A session gives a reason for each rerun it starts, and the receipt records it word for
 word. The logger never guesses that a run was a rerun. With no reason it records none, and it refuses a blank reason
-before the command starts. The handoff hooks also read it at dispatch to confirm a strict implementation handoff's receipts. The head of `scripts/run-log.mjs` owns the exact format.
+before the command starts. The head of `scripts/run-log.mjs` owns the exact format.
 
 ### Receipts after a later commit
 

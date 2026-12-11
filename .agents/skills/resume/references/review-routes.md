@@ -222,16 +222,17 @@ A Claude session uses the [named read-only seat launcher](codex.md#named-read-on
 
 ```sh
 claude -p --agent security-reviewer --permission-mode plan --output-format json \
-  "Review frozen base <base> and head <head> for issue #<issue>. Use the frozen card/comments snapshot at <out>/card.md instead of live issue reads. Take no output path and return the review envelope as your final message." > <out>/security-result.json
+  "Review frozen base <base> and head <head> for issue #<issue>. Use the frozen card/comments snapshot at .claude/worklog/<branch>-review-card.md instead of live issue reads. Take no output path and return the review envelope as your final message." > .claude/worklog/<branch>-security-result.json
 ```
 
-with the frozen base, head and card snapshot of `cross-review` section 1. For these routes and the fallbacks below,
+with the frozen base, head and card snapshot below. For these routes and the fallbacks below,
 save the validated envelope at `.claude/worklog/<branch>-security-review.md`. A cloud build keeps its route in
 [cloud-build.md](cloud-build.md).
 
 Start an owed `security-reviewer` alongside the review pass the tier runs, on the same frozen inputs. Write the card
 snapshot with the command of `cross-review` section 1 once, to `.claude/worklog/<branch>-review-card.md`, outside any
-attempt folder, and pass that file to the review runner with `--card` and to `security-reviewer`. Once
+attempt folder, and pass that file to the review runner with `--card`, to a manual or single-seat route as its `<out>/card.md`, and
+to `security-reviewer`. Once
 `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and `--pending` text the runner will get,
 `--pending` naming `security-reviewer`, start `security-reviewer` on base `git merge-base origin/main HEAD` and head
 `git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh attempt name, with no fetch or commit

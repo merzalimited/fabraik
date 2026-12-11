@@ -30,7 +30,7 @@ evidence does not change the strict test-first learning cycle below.
 - **Green.** In the implementation stage, write only enough code to pass the validated case set.
 - **Green slice.** Between slices the routine checks are these, and no wider suite runs: before the slice's commit,
   its focused tests, every test file it edits or that imports or names a file it changes, such as a fixture's copy
-  list, and the repository's lint; after the commit, which records what they read, and before the next slice starts,
+  list, other than the contract tests below, and the repository's lint; after the commit, which records what they read, and before the next slice starts,
   the contract tests the local testing strategy names for a change to a manifest-listed or skill file. The last slice
   runs only its focused tests and lint before its commit, because the full suite then runs once, on the clean
   committed review head before review. Evidence a subject owes at its own point, such as a `tester` run, keeps that
