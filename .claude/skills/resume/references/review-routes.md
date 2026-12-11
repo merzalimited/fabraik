@@ -236,7 +236,8 @@ to `security-reviewer`. Once
 `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and `--pending` text the runner will get,
 `--pending` naming `security-reviewer`, start `security-reviewer` on base `git merge-base origin/main HEAD` and head
 `git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh attempt name, with no fetch or commit
-in between, so both freeze the same base and head. The pair's barrier does not wait for it. Its envelope is
+in between, so both freeze the same base and head. The pair's barrier does not wait for it, but no repair, edit or
+commit starts in the job worktree before its envelope returns, so its findings are settled with the pair's. Its envelope is
 validated, saved and settled on its own as this section says, and delivery still waits for its validated verdict.
 
 Where a Codex-built job's Claude Code dispatch hit a quota, login or service failure, try the [Antigravity Claude
