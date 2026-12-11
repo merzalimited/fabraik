@@ -543,6 +543,25 @@ test("Stop gate: in a home, a shell standing in a project's clone runs only the 
   });
 });
 
+// existing behaviour; label s7-stop
+test("Stop gate: in a home, a shell in an enrolled product's job worktree runs only the home's gate", () => {
+  withScratchRoot((scratch) => {
+    const project = initRootRepo(scratch);
+    const worktree = join(scratch, 'project-job-worktree');
+    git(project, ['worktree', 'add', '-q', worktree, '-b', 'job']);
+    writeStopGate(project, WORD_GATE('project-gate-word'));
+    writeStopGate(worktree, WORD_GATE('project-gate-word'));
+    for (const source of SH_HOOKS) {
+      const { checkout, hook } = makeHome(scratch, source);
+      const r = runHook(hook, worktree, checkout);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, /hook-checkout-gate-word/);
+      assert.doesNotMatch(r.stderr, /project-gate-word/);
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+});
+
 test("Stop gate: in a home, a shell in a linked worktree of the home runs that worktree's gate", () => {
   withScratchRoot((scratch) => {
     for (const source of SH_HOOKS) {

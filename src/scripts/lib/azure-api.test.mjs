@@ -208,7 +208,8 @@ test('Azure transport confines credentials and destinations', async (t) => {
   // Only the child receives HOME, and it obtains the literal sentinel from its private file.
   const lib = join(repositoryRoot, 'scripts', 'lib');
   mkdirSync(lib, { recursive: true });
-  for (const name of ['azure-api.mjs', 'azure-config.mjs', 'workflow-pin.mjs', 'factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs', 'check-agents.mjs']) {
+  for (const name of ['azure-api.mjs', 'azure-config.mjs', 'workflow-pin.mjs', 'home-project.mjs', 'gh-exec.mjs', 'job-cards.mjs', 'merge-evidence.mjs',
+    'run-receipt.mjs', 'factory-sync.mjs', 'posix-shell.mjs', 'runtimes.mjs', 'seat-settings.mjs', 'check-agents.mjs']) {
     copyFileSync(fileURLToPath(new URL('./' + name, import.meta.url)), join(lib, name));
   }
   writeFileSync(join(lib, 'board-config.mjs'), AZURE_TEST_CONFIG);

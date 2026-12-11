@@ -11,6 +11,8 @@
 This file is part of the `resume` skill: a section number or quoted heading in it names a section of
 [its SKILL.md](../SKILL.md).
 
+A session given `Start a product manager run.` starts nothing and says the run is retired and that a pre-approved run builds from `Ready`.
+
 Steps 6 and 7 are in [card-session.md](card-session.md); read that file whole too.
 
 ## Native notification capability

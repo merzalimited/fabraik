@@ -221,11 +221,12 @@ export function homeJobOf(path, home) {
 
 /**
  * The settings header of fetched main that governs work at `cwd`: the home's where `home` is given or `cwd` is a home job,
- * as homeJobOf finds it, and `cwd`'s own otherwise.
- * @param {{ cwd: string, home?: string }} options
+ * as homeJobOf finds it, and `cwd`'s own otherwise. With `herdr`, a header whose Herdr add-on is off throws, as
+ * readFetchedSettings says.
+ * @param {{ cwd: string, home?: string, herdr?: boolean }} options
  */
-export function readJobPolicy({ cwd, home = homeJobOf(cwd)?.home }) {
-  return readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? cwd }) });
+export function readJobPolicy({ cwd, home = homeJobOf(cwd)?.home, herdr = false }) {
+  return readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? cwd }), herdr });
 }
 
 // Every project the home at `home` lists, null where it keeps no list. A list that exists must be valid, so one that

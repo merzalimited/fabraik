@@ -17,7 +17,7 @@ throughout this skill, including complete native-comment review before claiming.
 
 ## Before intake
 
-**Run triggers.** A session reads [references/runs.md](references/runs.md) and [references/pre-approved-run.md](references/pre-approved-run.md) whole, as **Reference files** says, before it acts on either of these messages, and, where the message is its first, once the target is recorded and before the intake reads: the owner's instruction `Start a pre-approved run.`; or a first message that begins `End the pre-approved run: `. A session given `Start a product manager run.` starts nothing and says the run is retired and that a pre-approved run builds from `Ready`.
+**Run triggers.** A session reads [references/runs.md](references/runs.md) and [references/pre-approved-run.md](references/pre-approved-run.md) whole, as **Reference files** says, before it acts on any of these messages, and, where the message is its first, once the target is recorded and before the intake reads: the owner's instruction `Start a pre-approved run.` or `Start a product manager run.`; or a first message that begins `End the pre-approved run: `.
 
 A session whose first message is one of these fixed phase prompts, which are run triggers too, each followed by a newline and its JSON context, reads at that same point, in place of those files, [references/pre-approved-phase.md](references/pre-approved-phase.md) whole and the files it names for that prompt:
 
@@ -27,7 +27,7 @@ A session whose first message is one of these fixed phase prompts, which are run
 - Deliver this exact built job. Do not select or build another job.
 - Continue this exact pre-approved sidebar job.
 
-A session whose first message is the job prompt `Run the resume skill for card #<N> as a Herdr job.`, with `<N>` the card number, reads [references/herdr-job.md](references/herdr-job.md) whole before any other action and follows it with the rest of this skill.
+A session whose first message is the job prompt `Run the resume skill for card #<N> as a Herdr job.` or the Home job prompt `Run the resume skill for card #<N> of the Home project <name> as a Herdr job, from the Home root.` reads [references/herdr-job.md](references/herdr-job.md) whole before any other action and follows it with the rest of this skill.
 
 A session whose first message asks it to build a card in the cloud reads
 [references/cloud-build.md](references/cloud-build.md) whole before any other action, as "Cloud

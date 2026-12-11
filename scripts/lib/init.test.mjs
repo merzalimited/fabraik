@@ -3370,7 +3370,8 @@ test('installer and installed contract agree on the same repository shape exampl
   const sharedPaths = [
     'scripts/lib/workflow-contract.test.mjs', 'scripts/lib/factory-sync.mjs', 'scripts/lib/runtimes.mjs',
     'scripts/lib/unsafe-git.mjs', 'scripts/lib/checkout-context.mjs', 'scripts/lib/merge-evidence.mjs', 'scripts/lib/run-receipt.mjs', 'scripts/lib/posix-shell.mjs',
-    'scripts/lib/seat-settings.mjs', 'scripts/lib/check-agents.mjs', 'scripts/lib/workflow-pin.mjs', 'scripts/lib/owner-menu.mjs',
+    'scripts/lib/seat-settings.mjs', 'scripts/lib/check-agents.mjs', 'scripts/lib/workflow-pin.mjs', 'scripts/lib/home-project.mjs',
+    'scripts/lib/gh-exec.mjs', 'scripts/lib/job-cards.mjs', 'scripts/lib/owner-menu.mjs',
     '.agents/skills/resume/SKILL.md', '.agents/skills/resume/references/runs.md', 'scripts/lib/repository-shape.mjs',
   ];
   const shared = Object.fromEntries(sharedPaths.map((path) => [path, readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')]));
