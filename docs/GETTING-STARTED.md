@@ -1,11 +1,11 @@
 ---
-description: Install Fabraik into a new GitHub repository, then ship its first card, the one that completes your project documents. You finish with a working install and one merged card.
+description: Install Fabraik into a new GitHub repository, then ship its setup card, which confirms the safety floor, and pick your first product card. You finish with a working install and one merged card.
 ---
 
 # Ship your first Fabraik card
 
-Install Fabraik into a new GitHub repository, then ship its first card, the one that completes your project
-documents. You finish with a working install and one merged card.
+Install Fabraik into a new GitHub repository, then ship its setup card, which confirms the safety floor your first
+product change needs, and pick your first product card. You finish with a working install and one merged card.
 
 In this tutorial you:
 
@@ -14,6 +14,7 @@ In this tutorial you:
 - Finish the install steps and merge the install.
 - Start an agent session in the repository.
 - File, build and merge the setup card, then check the install again.
+- Pick your first product card once the setup report confirms the floor is on `main`.
 
 Before you begin, you need:
 
@@ -187,8 +188,8 @@ For a private release, you can also use the matching [private documentation addr
    ```
 
    Init's eighth step names these same pages. With a user interface, a seventh line names `docs/DESIGN-SYSTEM.md`.
-   Expect these findings at this point: Phase 5 clears them. Because of them, check exits 1 when it observes every
-   category. A line that says `unavailable` is a different result, which [Read the
+   Expect these findings at this point: the setup card in Phase 5 clears the safety floor, and the follow-up cards it
+   files clear the rest. Because of them, check exits 1 when it observes every category. A line that says `unavailable` is a different result, which [Read the
    report](INSTALL-CHECK.md#read-the-report) explains.
 
 ## Phase 3: Finish the install
@@ -348,18 +349,22 @@ When the rerun finishes and `test` passes, continue with the branch rulesets in 
 
 ## Phase 5: Ship the setup card
 
-Your first card completes the starter documents, so shipping it also finishes the install. In Codex, start each
-skill name with `$` in place of `/`, such as `$to-tickets`.
+The setup card confirms the safety floor: the test command, the product hard constraints, the three gating rows of
+`AGENTS.md` (`sign-off`, `security review` and `hard to undo`), one evidence rule and the observer for your first
+product change. The other starter documents wait for follow-up cards, so nothing but the floor stands between you and
+your first product change. In Codex, start each skill name with `$` in place of `/`, such as `$to-tickets`.
 
-Allow about an hour. In one recorded run the setup card took about 55 minutes, in one session that came close to its
-context limit. Start the card in a fresh session.
+Until follow-up card [#291](https://github.com/merzalimited/fabraik/issues/291) lands, the guarantee that auto-merge
+never silently runs against blank safety rows holds on this guided path only.
 
-### File and pick the card
+Start the card in a fresh session.
 
-1. Type `/to-tickets`, followed by what the card is for: completing the starter documents and verifying them with
-   `check`. The session proposes one card with its title, blockers, required capabilities and outcome. It creates
-   nothing until you approve. Your tracker page's Workstream convention is still a starter line, so the session
-   asks you to settle it.
+### File and pick the setup card
+
+1. Type `/to-tickets`, followed by what the card is for: confirming the safety floor and verifying it with `check`.
+   The session proposes one card with its title, blockers, required capabilities and outcome. It creates nothing
+   until you approve. Your tracker page's Workstream convention is still a starter line, so the session asks you to
+   settle it.
 
 2. Approve the proposal, or ask for changes first. The session files the issue, places it on the board in
    `Backlog` and verifies both.
@@ -367,35 +372,53 @@ context limit. Start the card in a fresh session.
 3. Type `/resume` and pick the setup card's row. The session states its model, then shows a table of cards with one
    recommended row. Your pick starts the job in its own worktree, with no second confirmation.
 
-### Complete the documents and merge
+### Confirm the floor and merge
 
 1. Answer the session's setup questions. Once the job starts, the session normally begins setup by itself and asks
    them. If it has not started setup, type `/fabraik-setup`. If it asks where the Fabraik release is, give it your
-   `fabraik-{{TAG}}` folder. The session explores your repository and shows a draft or an exact diff for each starter
-   document.
+   `fabraik-{{TAG}}` folder. The session lists the pages that stay blank, asks you to name your first product change
+   and shows the floor as one proposal.
 
-2. Confirm each draft, or ask for changes. A changed draft comes back for confirmation again. A builder applies only
-   what you confirmed. With every document confirmed, setup runs `check` on the job worktree and reports
-   `blanks: healthy; no action needed`.
+2. Confirm the floor, or ask for changes. The session shows the three gating rows together and asks you to confirm
+   `sign-off` as it stands, because that row has no starter line to show it was ever confirmed. A changed proposal
+   comes back for confirmation again. A builder applies the floor in one commit, only once you have confirmed every
+   item. The session then proposes your follow-up cards, each blocked by the setup card: your first product card,
+   one card for each starter page that stays blank, and for a screen, one card for the verification skill and feature
+   map. It also offers the same blocker for each product card you already have. Setup runs `check` on the job
+   worktree.
 
 3. Answer yes to the decision card. The review may first ask you to confirm corrected wordings again, once or more.
    After its review, the session shows the card: what changes, the checks, the risk and one question. That yes covers the push through the merge. The session then delivers the change, waits
    for the merge and runs closeout without asking again.
 
-4. Check the merged install from a second terminal in `my-project`.
+4. Read the setup report before you pick anything. A tracker frees a blocked card once its blocker closes as
+   completed, whether or not the change merged. So at closeout the session fetches `main`, reads `AGENTS.md` there and
+   reports whether the three rows still hold a `Starter:` clause. If the setup card closed without merging, the
+   floor is absent and the blocked cards must stay unpicked.
+
+5. Check the merged install from a second terminal in `my-project`.
 
    ```sh title="Terminal"
    git pull --ff-only
    node "../fabraik-{{TAG}}/scripts/fabraik.mjs" check --target "."
    ```
 
-   The report starts with `blanks: healthy; no action needed`, so the findings from Phase 2 are gone. Your first
-   card has shipped and the install is complete. Check exits 0 only when all four categories are healthy;
-   [Read the report](INSTALL-CHECK.md#read-the-report) explains any other line.
+   The report lists the deferred starter pages under `blanks`, and check exits 1 when every category is available or
+   4 when one is unavailable. Check exits 0 only when all four categories are healthy;
+   [Read the report](INSTALL-CHECK.md#read-the-report) explains each line.
+
+### Pick your first product card
+
+Pick your first product card only once the setup report confirms the floor is on `main`. Type `/resume` and pick its
+row. It carries the observer you confirmed: its entry point, the result you expect to see and the command that
+shows it. The follow-up cards for the deferred pages come after.
+
+Once those pages are complete, `blanks: healthy; no action needed` covers only the checked starter documents. For a
+screen, the board tracks the verification card that completes the feature pages.
 
 ## Result
 
-You have a GitHub repository with Fabraik installed, project documents written for your project and one merged card.
+You have a GitHub repository with Fabraik installed, the safety floor confirmed on `main` and one merged card, with your first product card ready to pick.
 Later cards follow the same path: file a card with `/to-tickets`, pick it with `/resume` and answer its decision card.
 
 Go on to these pages:

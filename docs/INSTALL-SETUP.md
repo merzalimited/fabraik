@@ -1,19 +1,27 @@
 ---
-description: Complete the starter documents that init wrote, so your sessions work from your project's own rules. Guided setup drafts each document and writes nothing until you confirm it.
+description: Confirm the safety floor that init's starter documents leave open, so your first product change starts from your project's own rules. Guided setup drafts each change and writes nothing until you confirm it.
 ---
 
 # Complete the project documents
 
-Complete the starter documents that init wrote, so your sessions work from your project's own rules. Guided setup
-drafts each document and writes nothing until you confirm it.
+Confirm the safety floor that init's starter documents leave open, so your first product change starts from your
+project's own rules. Guided setup drafts each change and writes nothing until you confirm it. The other starter
+documents are completed afterwards, through follow-up cards.
 
 ## Propose a setup card
 
-Start after you commit and merge the installation. If a setup card already exists, reuse it. Otherwise, use the
-installed [to-tickets skill](../.agents/skills/to-tickets/SKILL.md) to propose one. The card covers completing the
-starter documents and the actual checker verification. For a repository with a screen, it also covers generating
-and driving its verification skill and feature map. There are seven starter documents, and with the documentation
-sweep on, also the three documentation format pages.
+Start after you commit and merge the installation. If a setup card already exists and its approved criteria fit the
+floor below, reuse it. A broad card is first narrowed through the installed
+[to-tickets skill](../.agents/skills/to-tickets/SKILL.md) approval, with the follow-up cards recorded. Otherwise, use
+that skill to propose one. The card covers confirming the floor, the blockers on the follow-up cards and the actual
+checker verification.
+
+The floor is the small set of content a first product change needs: the test command, the product hard constraints,
+the three gating rows of `AGENTS.md` (`sign-off`, `security review` and `hard to undo`), one evidence rule and the
+observer for your first product change. The remaining starter documents are deferred to follow-up cards.
+
+Until follow-up card [#291](https://github.com/merzalimited/fabraik/issues/291) lands, the guarantee that auto-merge
+never silently runs against blank safety rows holds on this guided path only.
 
 Confirm the proposal using the installed tracker convention and board configuration. Where the
 configuration sets routing, confirm the routing too. If the convention is unsettled, the agent asks you to settle it. The skill then publishes and verifies
@@ -31,31 +39,53 @@ its questions. If it has not started setup, invoke the setup skill from that wor
 If the install is unfinished or the job has not started, finish [the install](INSTALL-WORKFLOW.md) and the start-job
 steps before editing.
 
-## Confirm each document
+## Confirm the floor
 
-The installed [setup skill](../.agents/skills/fabraik-setup/SKILL.md) carries out init's printed fill-documents step. It
-explores your product and existing authorities. It proposes actual drafts or exact diffs for the seven project
-documents, and for the three format pages with the documentation sweep on. It also points out code checks your
-repository lacks, for you to decide on. The [setup skill's proposal
-step](../.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
-It waits for your explicit confirmation before a builder writes each proposal. The normal job workflow commits confirmed
-edits on the setup job branch. Setup grants no new publication authority. For a repository with a screen, setup also
-proposes its verification skill and feature map, and drives every feature page once you confirm them.
+The installed [setup skill](../.agents/skills/fabraik-setup/SKILL.md) carries out init's printed fill-documents step.
+It first shows the `sign-off`, `security review` and `hard to undo` rows together, because `sign-off` carries no
+starter line to show it was ever confirmed, so setup asks again on every run. A confirmation with no changes edits
+nothing. It then lists the pages that stay blank, asks you to name your first product change and reads only what the
+floor needs. It shows one proposal with the actual drafts or exact diffs, their sources and its open questions. It
+waits for your explicit confirmation of every item before a builder applies the floor in one commit; a partial floor
+is never committed. The normal job workflow commits the edits on the setup job branch. Setup grants no new
+publication authority.
 
 If you installed without the workflow explanation guides, use [the shared instruction index](../AGENTS.md#sources-of-truth)
 to find the rules while completing `docs/README.md`.
 
-Setup preserves shared workflow bytes, existing customer content and standards pointers with their authorities. It
-keeps the no-interface design page where that is true. An interface's design rules come from its actual styles and
-components, with proposed policy choices shown for confirmation.
+Setup preserves shared workflow bytes, existing customer content and standards pointers with their authorities. A
+changed proposal needs confirmation again. Unanswered questions, a refusal or an interruption keep unfinished starter
+text and leave a named list of what remains. A rerun after an interruption restarts at the floor.
 
-A changed proposal needs confirmation again. Partial confirmation completes only the approved content. Unanswered
-questions, a refusal or an interruption keep unfinished markers and leave a named list of remaining sections. To
-continue, invoke setup again.
+### Block the follow-up cards
+
+After the floor commit, setup proposes these cards through to-tickets. Each carries the setup card as its open
+blocker, in your tracker's native form:
+
+- your first product card, with its observer in the acceptance criteria;
+- one card for each starter page that stays blank;
+- for a repository with a screen, one card for the verification skill and feature map.
+
+Setup also offers the same blocker for each product card you already have. A card is never filed without it.
+
+A tracker frees a blocked card once its blocker closes as completed, whether or not anything merged; Linear also
+frees it on canceled or duplicate. So pick the first product card only after the setup job reports, at closeout, that
+`AGENTS.md` on fetched `main` holds no `Starter:` clause in the three rows. If the setup card closes without
+merging, the floor is absent and the blocked cards stay unpicked.
+
+### Return later
+
+A later run completes one follow-up card's documents. It proposes only the starter part of a section that is still
+open, and never proposes confirmed content again. Where the sweep is on, the three documentation format pages are
+among those documents. For a repository with a screen, setup also proposes the verification skill and feature map,
+and drives every feature page once you confirm them. It also points out code checks your repository lacks, for you to
+decide on. The [setup skill's proposal
+step](../.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
+Pack pages are not starters: setup reads them and edits none.
 
 ## Confirm the result
 
-After completion, setup runs the actual checker from your Fabraik distribution, which need not be inside the
+After the floor, setup runs the actual checker from your Fabraik distribution, which need not be inside the
 customer repository. If the agent cannot find it, supply its location. The target is the active setup worktree root
 that holds the edits. Replace `{{FABRAIK_DISTRIBUTION}}` with your distribution's path and
 `{{SETUP_WORKTREE_ROOT}}` with that root. Keep the quotes, so a path that contains spaces works:
@@ -64,10 +94,14 @@ that holds the edits. Replace `{{FABRAIK_DISTRIBUTION}}` with your distribution'
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" check --target "{{SETUP_WORKTREE_ROOT}}"
 ```
 
-Setup reports `blanks: healthy; no action needed` for the setup branch and worktree, separately from the command's
-overall status. That completion does not describe the integration checkout or `main` until the setup changes merge.
+After the floor, `blanks` names each deferred starter page that still holds the marker. Check exits 1 when every
+category is available and 4 when one is unavailable, and the floor alone does not make it 0. Once the follow-up
+documents are complete, setup reports `blanks: healthy; no action needed` for the setup branch and worktree,
+separately from the command's overall status. That line covers only the checked starter documents, never the feature
+pages, whose completion the board tracks through the verification card. It does not describe the integration checkout
+or `main` until the changes merge.
 
-Without a known release baseline, check exits 4 even after all starters are complete.
+Without a known release baseline, check exits 4 even when every starter is complete.
 [The installed release baseline](INSTALL-CHECK.md#the-installed-release-baseline) says how to supply it. Locate that
 baseline before claiming full health.
 
@@ -100,7 +134,8 @@ through a pull request, keeping any exclusions of your own. The gate reads the h
 the direct route once that change merges. Init names a differing helper when it finishes; this step applies after a
 refused run too.
 
-Each pack's tool config blocks are applied during setup to the product's own config files.
+Setup leaves the pack pages as init wrote them and applies no configuration. To use a pack's tool config block, apply it
+to the product's own config files through an ordinary card.
 
 ## Next steps
 
