@@ -145,3 +145,23 @@ home's rule wins.
    at Ready and at repair. In the canonical repository, run `node scripts/factory-sync.mjs --write` before a commit
    that changes a shared file, and stage the manifest it writes with the file.
 7. **Delivery.** Deliver by pull request only, and run no `scripts/gates/pre-push-main` from the project.
+8. **An enrolled project's job.** Where the entry is coordinated and records a `repositoryId`, the clone lives at
+   `projects/<name>` and the job runs on the Home's workflow, never the project's.
+   - **Files.** The worklog, each receipt of the Home's `scripts/run-log.mjs` and the saved review folder are under
+     `<home>/.claude/worklog/<name>/`, never in the project's worktree. Run `run-log.mjs` from the job worktree through
+     the scratch-script form.
+   - **No Fabraik file or git setting.** The project carries no `.agents`, hook, script, skill, seat or settings file
+     of Fabraik's and no Fabraik git setting. The guard refuses `git config core.hooksPath .githooks` in its clone and
+     job worktrees, so the Home's hooks are never armed there.
+   - **Name.** The entry's `path` is `<home>/projects/<name>`, and `<name>` holds only letters, digits, `.`, `_` and
+     `-`, ends in no `.` and is no Windows device name, because the job folder path carries it. A name or path outside
+     that rule, or an entry with no `repositoryId`, starts no job.
+   - **Startup without `package.json`.** A project without one skips `npm ci`, finds no npm and reports `npm ci
+     skipped: no package.json`. Its check is the one the handoff declares in place of `npm run lint`.
+   - **Review.** A Home whose settings name Claude Code alone has no other family: the single-family review in
+     [review-routes.md](review-routes.md) runs as native seats at the Home root, declared in the pull request body.
+     `review-pair.mjs` stops for a Home job's worktree before any preflight or launch, so no reviewer starts in the
+     project.
+   - **Cleanup.** Only the Coordinator's `sweep --project <name>` removes the job. In the clone, `closeout-cleanup.mjs`
+     holds and names that sweep.
+   - **Home update.** A live enrolled job holds the Home's root update, so finish enrolled jobs before updating the Home.

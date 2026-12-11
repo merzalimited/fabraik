@@ -29,7 +29,9 @@ that could not be reverified. Keep private logs, credentials and transcript cont
 
 Startup runs the local sweep. From the current verifier, `node scripts/closeout-cleanup.mjs --sweep` checks
 the full inventory and `node scripts/closeout-cleanup.mjs <issue>` checks one card. Use step 5's verified
-absolute-path form when the current verifier is detached or linked. GitHub supplies the issue state and
+absolute-path form when the current verifier is detached or linked. Run in the clone of an enrolled project, whose
+entry in the Home's project list records a `repositoryId`, either command holds and names the Home's project sweep; an
+entry without a `repositoryId` keeps this cleanup. GitHub supplies the issue state and
 published pull request and receipt evidence. The sweep checks that evidence against fetched main and the
 exact local targets. It finds job branches, registered worktrees, attributable temporary entries and eligible
 Codex outer folders. Tracker-specific cleanup outside GitHub follows the applicable card guide.
@@ -74,7 +76,7 @@ targets. The incomplete summary counts unattributed temporary holds as well as u
 
 An unmerged line names each held branch or worktree with its commit and gives exact keep or drop commands.
 Take the owner's answer only after a fresh `node scripts/closeout-cleanup.mjs <issue>` prints the same line
-with the same commits. A changed line needs fresh settlement under the [Leftover rule](leftover-rule.md).
+with the same commits; in an enrolled clone that command holds, and the Home's project sweep prints the line. A changed line needs fresh settlement under the [Leftover rule](leftover-rule.md).
 A branch kept under `kept/` leaves the sweep inventory.
 
 A slice checkout left in `.claude/worklog/slice-<name>` by an interrupted session holds its finished job.

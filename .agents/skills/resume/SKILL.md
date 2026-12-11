@@ -268,9 +268,9 @@ startable cards build meanwhile.
   A slice checkout left there by an interrupted session holds the finished job in every cleanup sweep, which names it;
   run those two commands for it by hand. A runtime's own subagent worktree branches from `main`, not the job branch,
   so it is not used for builders.
-- After manual or per-chat managed entry, verify HEAD and confirm any hand claim before `npm ci` in the worktree.
-  Require `git config --get core.hooksPath` to print `.githooks`. Otherwise run
-  `git config core.hooksPath .githooks` and report it.
+- After manual or per-chat managed entry, verify HEAD, confirm any hand claim before `npm ci`.
+  Require `git config --get core.hooksPath` to print `.githooks`, else run
+  `git config core.hooksPath .githooks` and report, not in a [Home job](references/home-job.md).
 
 ## 4. Plan
 
