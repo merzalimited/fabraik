@@ -864,8 +864,6 @@ function publishedBody(number, exec) {
   return { body, bytes };
 }
 
-// The review folder of card `card` at `head`, relative to the session's working directory, where the saved card is.
-const reviewFolder = (card, head) => `.claude/worklog/job_${card}-review-${head}`;
 // The review folder of card `card` at `head` in the worklog of the job checkout `worktree`, a home job's in its home.
 const jobReviewFolder = (card, worktree, head) => join(jobWorklogDir(worktree), `job_${card}-review-${head}`);
 
@@ -902,13 +900,14 @@ function savedCard(card, cwd, head, assessment, strictText, deferral) {
   return { folder, screenshots, ...review, deferralApproval };
 }
 
-// The identity of the saved card of card `card` at `head` in `cwd`: the `git hash-object --no-filters` values of its
-// body.md and then each screenshot in numeric order, comma-joined as the Waiting version line writes them. `git` runs
-// in `cwd`. It throws for a folder it cannot read.
+// The identity of the saved card of card `card` at `head` in the job checkout `cwd`, read from its worklog, a home job's
+// from its home: the `git hash-object --no-filters` values of its body.md and then each screenshot in numeric order,
+// comma-joined as the Waiting version line writes them, by absolute path as the owner queue hashes them. `git` runs in
+// `cwd`. It throws for a folder it cannot read.
 export function savedIdentity(card, cwd, head, git) {
-  const folder = reviewFolder(card, head);
-  const files = ['body.md', ...screenshotNames(readdirSync(join(cwd, folder)))];
-  return git(['hash-object', '--no-filters', '--', ...files.map((name) => `${folder}/${name}`)]).trim().split(/\r?\n/).join(',');
+  const folder = jobReviewFolder(card, cwd, head);
+  const files = ['body.md', ...screenshotNames(readdirSync(folder))];
+  return git(['hash-object', '--no-filters', '--', ...files.map((name) => join(folder, name))]).trim().split(/\r?\n/).join(',');
 }
 
 // The holds in the saved write-up of card `card` at HEAD in the job checkout `cwd`, read with the `screenshot-<n>` files from

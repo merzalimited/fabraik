@@ -91,7 +91,7 @@ function menuFixture(t, env = {}, longForm = (path) => path) {
       return `${state.commonDir}\n`;
     }
     if (args[0] === 'rev-parse' && args.at(-1) === 'HEAD') return `${state.head}\n`;
-    if (args[0] === 'hash-object') return `${args.slice(args.indexOf('--') + 1).map((file) => blobId(readFileSync(join(worktree, file)))).join('\n')}\n`;
+    if (args[0] === 'hash-object') return `${args.slice(args.indexOf('--') + 1).map((file) => blobId(readFileSync(resolve(worktree, file)))).join('\n')}\n`;
     throw new Error(`unexpected git ${args.join(' ')}`);
   };
   const hc = async (args) => {
@@ -393,6 +393,55 @@ test('a deliver answer taken by a hook killed before it printed leaves no end si
   assert.ok(asked.result, 'the hook took the answer');
   assert.ok(existsSync(fx.file(asked.id, 'taken.json')));
   assert.ok(!existsSync(fx.file(asked.id, 'end.json')), 'no end signal claims delivery');
+});
+
+test("ANTI-REGRESSION: a Home job's deliver menu captures its saved card from the Home worklog", async (t) => {
+  const fx = menuFixture(t);
+  const base = mkdtempSync(join(realpathSync(tmpdir()), 'owner-menu-home-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const realGit = (cwd, ...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  // A repository whose fetched main holds the factory settings.
+  const repository = (path) => {
+    realGit(base, 'init', '-q', '-b', 'main', path);
+    mkdirSync(join(path, '.agents'));
+    writeFileSync(join(path, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {} }));
+    realGit(path, 'add', '.agents/factory-settings.json');
+    realGit(path, 'commit', '-q', '-m', 'settings');
+    realGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  const home = join(base, 'home');
+  repository(home);
+  const clone = join(home, 'projects', 'enrolled');
+  repository(clone);
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'enrolled', `job-${CARD}`);
+  mkdirSync(dirname(worktree), { recursive: true });
+  realGit(clone, 'worktree', 'add', '-q', '-b', `job/${CARD}`, worktree);
+  const head = realGit(worktree, 'rev-parse', 'HEAD');
+  // The saved card is in the Home worklog; the copy in the product worktree's own worklog holds other bytes.
+  const saved = (folder, bodyText) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'body.md'), bodyText);
+    writeFileSync(join(folder, 'screenshot-1.png'), `${bodyText} shot`);
+    return ['body.md', 'screenshot-1.png'].map((name) => join(folder, name));
+  };
+  const homeFiles = saved(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`), 'the Home card\n');
+  saved(join(worktree, '.claude', 'worklog', `job_${CARD}-review-${head}`), 'a stale product copy\n');
+  const expected = realGit(worktree, 'hash-object', '--no-filters', '--', ...homeFiles).split('\n').join(',');
+
+  const git = (args) => realGit(worktree, ...args);
+  const asked = await waitOn(fx, permissionRequest(worktree, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(record.versionUnread, undefined, 'the Home card is read');
+  assert.deepEqual(record.version, { head, identity: expected }, "the version is the Home card's, not the product copy's");
 });
 
 // The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's.
