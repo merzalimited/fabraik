@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "8a669f58b2376e06b6ffb077cafe34812d3baacca46e61ea20b3e3a4c5a4bd95"
+      "sha256": "be874cb4195d2d68a284f33ebfc5ccbf2c981e07d0ceaa5802ddf42e3aa01270"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "d9a8b6b4a3dd021281d46c38a183cf2733db67af9b0e514700db3f25a798f86d"
+      "sha256": "4d8246b35f128163801636000f4de10d12fa64967add8fa0f9376a5cfa2dd4aa"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as coordinator from './coordinator.mjs';
@@ -42,14 +42,21 @@ function wakeIdentity(path) {
 // With `homeLaunch`, the Home's fetched main enables Herdr and its list coordinates `enrolled`, whose clone is at the Home's
 // projects/<enrolled>, records R_<enrolled> and keeps no settings or list of its own; each job terminal is launched at
 // the Home, carries that ID in its fabraik.repository label, and its witness names the Home as its launch folder.
+// `cloneFolder`, a path relative to the Home, moves that clone there before any job worktree is added, and the Home's list
+// entry names it there with its repositoryId and `coordinated: true` unchanged.
 function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', foreground = 'claude', cascade = false,
   enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]),
-  homeLaunch = false } = {}) {
+  homeLaunch = false, cloneFolder = '' } = {}) {
   const { root: launchRoot, realGit, git, fake, calls, run } = wireFixture(t, {
     listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], enrolled: homeLaunch, privateCommands: true,
   });
   const scratch = dirname(launchRoot);
-  const root = enrolled ? projectFolder(launchRoot, enrolled, homeLaunch) : launchRoot;
+  const placed = enrolled ? projectFolder(launchRoot, enrolled, homeLaunch) : launchRoot;
+  const root = cloneFolder ? join(launchRoot, cloneFolder) : placed;
+  if (cloneFolder) {
+    mkdirSync(dirname(root), { recursive: true });
+    renameSync(placed, root);
+  }
   // The folder each job terminal is launched in.
   const launchFolder = homeLaunch ? launchRoot : root;
   const repository = enrolled ? `${ENROLLED_OWNER}/${enrolled}` : DELIVERY_REPO;
@@ -87,6 +94,11 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
     'url,number,state,headRefName,headRefOid,mergeCommit,isCrossRepository,baseRefName,mergedAt,body'];
   if (homeLaunch) {
     writeCoordinatedList(launchRoot, [enrolled], true);
+    if (cloneFolder) {
+      const list = join(launchRoot, '.agents', 'home-projects.json');
+      const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+      writeFileSync(list, JSON.stringify({ projects: projects.map((entry) => ({ ...entry, path: root })) }));
+    }
     writeFileSync(join(launchRoot, '.agents', 'factory-settings.json'), settingsText());
     git(launchRoot, 'add', '--', '.agents');
     git(launchRoot, 'commit', '-qm', 'enroll the fixture project');
@@ -1338,6 +1350,29 @@ test('ANTI-REGRESSION: the unscoped closeout sweep at the Home keeps an enrolled
   assert.deepEqual(enrolled.targets(card), enrolled.before.get(card), kept.said);
   assert.deepEqual(kept.writes, [], kept.said);
   assert.equal(wakeBytes(enrolled.coordinates.bytes(card).witness), enrolled.original.get(card));
+});
+
+// new behaviour: card #250's review repair R16. An enrolled project's clone may live anywhere the Home's list names, so the
+// unscoped closeout sweep at the Home keeps a finished job of a coordinated entry that records a repositoryId whose clone
+// is outside the Home's projects folder, even with its valid witness. Oracle: .agents/skills/resume/references/home-job.md
+// (only the scoped project sweep removes an enrolled job). Recurring cost: one disposable Home fixture with real Git and
+// native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: the unscoped closeout sweep at the Home keeps an enrolled project\'s finished job whose clone is outside the Home\'s projects folder', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true, finished: true, cloneFolder: join('elsewhere', 'selected') });
+  assert.equal(f.root, join(f.launchRoot, 'elsewhere', 'selected'));
+  const [entry] = JSON.parse(readFileSync(join(f.launchRoot, '.agents', 'home-projects.json'), 'utf8')).projects;
+  assert.deepEqual([entry.path, entry.repositoryId, entry.coordinated], [f.root, 'R_selected', true]);
+  assert.equal(f.before.get(card).registered, true, 'the job worktree is registered at the moved clone');
+  assert.equal(wakeBytes(f.coordinates.bytes(card).witness), f.original.get(card));
+  // The unscoped sweep starts at the Home's own checkout, which reads its origin before it reaches the listed projects.
+  f.git(f.launchRoot, 'remote', 'add', 'origin', `https://github.com/${ENROLLED_OWNER}/home.git`);
+  const kept = wakeOutcome(f.effect(['--sweep'], join(SCRIPTS, 'closeout-cleanup.mjs')));
+  assert.equal(kept.result.status, 4, kept.said);
+  assert.deepEqual(kept.trace.filter(wakeGitEffect), [], kept.said);
+  assert.deepEqual(f.targets(card), f.before.get(card), kept.said);
+  assert.deepEqual(kept.writes, [], kept.said);
 });
 
 // new behaviour: card #250's refinement. An entry that records a repositoryId takes the Home launch path only when it passes

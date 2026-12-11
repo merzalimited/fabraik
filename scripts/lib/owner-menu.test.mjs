@@ -496,6 +496,38 @@ test("ANTI-REGRESSION: a Home-root deliver menu for a repository its list does n
   assert.equal(Object.hasOwn(record, 'version'), false, `no version is recorded: ${JSON.stringify(record)}`);
   assert.equal(typeof record.versionUnread, 'string', 'the version is recorded as unread');
   assert.notEqual(record.repository, home, "the repository is not the Home's own");
+  // existing behaviour: card #250's review repair R18. The repository is recorded as unread, for the version's reason.
+  assert.equal(record.repository, undefined, 'no repository is recorded');
+  assert.equal(typeof record.repositoryUnread, 'string', 'the repository is recorded as unread');
+  assert.equal(record.repositoryUnread, record.versionUnread, 'the repository is unread for the version\'s reason');
+});
+
+// new behaviour: card #250's review repair R17. A Home root whose project list is gone coordinates no repository, so a
+// deliver menu at its main checkout still reads no version and no repository rather than the Home's own HEAD, saved card
+// and checkout. Oracle: the Home job reference (a Home job never records the Home's own version), and the unread form.
+test("ANTI-REGRESSION: a Home-root deliver menu with the Home's project list gone records no version and not the Home's", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_unlisted' });
+  const { home, realGit } = homeJobFixture(t);
+  // The Home has a commit of its own and a saved card of card 857 at that HEAD, which only a Home-checkout read would find.
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  const homeHead = realGit(home, 'rev-parse', 'HEAD');
+  const folder = join(home, '.claude', 'worklog', `job_${CARD}-review-${homeHead}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), 'the Home root card\n');
+  writeFileSync(join(folder, 'screenshot-1.png'), 'the Home root shot');
+  rmSync(join(home, '.agents', 'home-projects.json'));
+
+  const git = (args) => realGit(home, ...args);
+  const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(Object.hasOwn(record, 'version'), false, `no version is recorded: ${JSON.stringify(record)}`);
+  assert.equal(typeof record.versionUnread, 'string', 'the version is recorded as unread');
+  assert.equal(Object.hasOwn(record, 'repository'), false, `no repository is recorded: ${JSON.stringify(record)}`);
+  assert.equal(record.repositoryUnread, record.versionUnread, 'the repository is unread for the version\'s reason');
 });
 
 // new behaviour: card #250's review repair R6. A job of the Home repository itself runs in a linked worktree of the Home,
