@@ -147,8 +147,8 @@
 // passes. A backslash-escaped blank does not end a word. An abbreviated `--unset-all` (`--unset-a`)
 // is an unset, because git takes a unique prefix of a long option. An edit of the configuration
 // file itself and a `git config` that removes or renames the whole `core` section are not judged.
-import { basename, dirname, posix, win32 } from 'node:path';
-import { homeJobOf, launchableEntryAt, readJobPolicy } from './home-project.mjs';
+import { posix, win32 } from 'node:path';
+import { enrolledClone, homeJobOf } from './home-project.mjs';
 import { COMMIT_TEXT, DEFERRAL_CONTEXT, publishCheck, SHOW_FIRST } from './merge-evidence.mjs';
 
 export const CODEX_HERDR_UNAVAILABLE = 'a Codex Herdr job binding is unavailable';
@@ -175,10 +175,7 @@ const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
 function enrolledCheckout(dir) {
   try {
     if (homeJobOf(dir)) return true;
-    if (basename(dirname(dir)) !== 'projects') return false;
-    const home = dirname(dirname(dir));
-    launchableEntryAt(home, dir, readJobPolicy({ cwd: home, home }).runtimes);
-    return true;
+    return enrolledClone(dir);
   } catch {
     return false;
   }
