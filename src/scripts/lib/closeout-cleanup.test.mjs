@@ -6823,6 +6823,46 @@ test('ANTI-REGRESSION: in an enrolled clone, the one-card cleanup and the unscop
   }
 });
 
+// new behaviour: card #250's review repair. A Home whose list or fetched main cannot be read, or whose entry records a
+// repositoryId but fails a launch check, still holds its clone's job for the Home's project sweep, even where the
+// product's own settings leave Herdr off; only a legacy entry with no repositoryId keeps ordinary cleanup. Oracle: the
+// security review's failure scenarios and the approved rule that a recorded repositoryId failing a Home check holds.
+// Recurring cost: eight disposable Home fixtures with real Git and native command doubles, no network.
+test('ANTI-REGRESSION: in an enrolled clone whose Home cannot be read or whose recorded repositoryId fails a launch check, the one-card cleanup and the unscoped sweep keep a finished job', CLEANUP_GATE_LINUX, async (t) => {
+  const list = (f) => join(f.root, '.agents', 'home-projects.json');
+  const rewriteEntry = (f, change) => {
+    const [entry] = JSON.parse(readFileSync(list(f), 'utf8')).projects;
+    writeFileSync(list(f), JSON.stringify({ projects: [change(entry)] }));
+  };
+  const held = /** @type {const} */ ([
+    ['fetched main unreadable', (f) => assert.equal(f.git(['-C', f.root, 'update-ref', '-d', 'refs/remotes/origin/main']).status, 0)],
+    ['list unparseable', (f) => writeFileSync(list(f), '{"projects":')],
+    ['recorded repositoryId on a renamed entry', (f) => rewriteEntry(f, (entry) => ({ ...entry, name: 'renamed' }))],
+  ]);
+  for (const arg of ['23', '--sweep']) {
+    for (const [name, breakHome] of held) {
+      await t.test(`${arg}: ${name}`, async (t) => {
+        const f = cleanupGateFixture(t, { enabled: false, enrolled: true });
+        breakHome(f);
+        const background = f.background();
+        const result = await f.start([arg]).result;
+        assert.deepEqual(f.effects().map(({ command, args }) => [command, args]), [], result.report);
+        assert.deepEqual(f.targets(), f.original, result.report);
+        assert.deepEqual(f.background(), background, result.report);
+        assert.ok(result.report.includes("an enrolled project's job is removed only by the Home's project sweep"), result.report);
+        assert.equal(result.status, 4, result.report);
+      });
+    }
+    await t.test(`${arg}: legacy entry with no repositoryId keeps ordinary cleanup`, async (t) => {
+      const f = cleanupGateFixture(t, { enabled: false, enrolled: true });
+      rewriteEntry(f, ({ repositoryId: _recorded, ...entry }) => entry);
+      const result = await f.start([arg]).result;
+      assert.equal(result.status, 0, result.report);
+      assert.deepEqual(f.targets(), { checkout: null, admin: null, contents: null, registrations: [], tip: '', reflog: null, temporary: null });
+    });
+  }
+});
+
 test('ANTI-REGRESSION: explicit scratch must still match the saved Herdr proof at removal', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
   for (const existed of [true, false]) {
     const change = existed ? 'replaced after proof publication' : 'appears after proof recorded absence';

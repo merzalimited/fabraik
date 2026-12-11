@@ -395,8 +395,9 @@ test('a deliver answer taken by a hook killed before it printed leaves no end si
   assert.ok(!existsSync(fx.file(asked.id, 'end.json')), 'no end signal claims delivery');
 });
 
-test("ANTI-REGRESSION: a Home job's deliver menu captures its saved card from the Home worklog", async (t) => {
-  const fx = menuFixture(t);
+// A Home with an enrolled clone and the job worktree for card 857 under it, the saved card in the Home worklog at the worktree's
+// HEAD and a stale copy in the worktree's own worklog, with real git and the identity the Home card's files give.
+function homeJobFixture(t) {
   const base = mkdtempSync(join(realpathSync(tmpdir()), 'owner-menu-home-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
@@ -435,6 +436,12 @@ test("ANTI-REGRESSION: a Home job's deliver menu captures its saved card from th
   saved(join(worktree, '.claude', 'worklog', `job_${CARD}-review-${head}`), 'a stale product copy\n');
   const expected = realGit(worktree, 'hash-object', '--no-filters', '--', ...homeFiles).split('\n').join(',');
 
+  return { home, clone, worktree, head, expected, realGit };
+}
+
+test("ANTI-REGRESSION: a Home job's deliver menu captures its saved card from the Home worklog", async (t) => {
+  const fx = menuFixture(t);
+  const { worktree, head, expected, realGit } = homeJobFixture(t);
   const git = (args) => realGit(worktree, ...args);
   const asked = await waitOn(fx, permissionRequest(worktree, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
@@ -442,6 +449,27 @@ test("ANTI-REGRESSION: a Home job's deliver menu captures its saved card from th
   const record = fx.json(asked.id, 'ask.json');
   assert.equal(record.versionUnread, undefined, 'the Home card is read');
   assert.deepEqual(record.version, { head, identity: expected }, "the version is the Home card's, not the product copy's");
+});
+
+test("ANTI-REGRESSION: a Home-root job's deliver menu records its product worktree, head and Home saved card, not the Home's", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_enrolled' });
+  const { home, clone, worktree, head, expected, realGit } = homeJobFixture(t);
+  // The Home has a commit of its own, so its HEAD differs from the product worktree's.
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  assert.notEqual(realGit(home, 'rev-parse', 'HEAD'), head);
+
+  // The session stays at the Home root, so the hook's input names the Home and its git runs there.
+  const git = (args) => realGit(home, ...args);
+  const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(record.worktree, worktree, 'the ask names the product worktree, not the Home');
+  assert.equal(record.versionUnread, undefined, 'the Home card is read');
+  assert.deepEqual(record.version, { head, identity: expected }, "the version is the product worktree's head and the Home card's");
+  assert.equal(record.repository, clone, 'the repository is the product clone, not the Home');
 });
 
 // The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's.

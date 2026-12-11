@@ -2352,6 +2352,32 @@ test('a failure message reaches only the local reasons line', (t) => {
   });
 });
 
+// A Home under `dir` whose fetched main ignores .claude/ and lists the coordinated clone at projects/enrolled, which
+// ignores nothing, and card 5's job worktree of the clone at the Home's worktrees/enrolled/job-5; `index` names its folders.
+function homeJobFixture(dir, index) {
+  const home = join(dir, `home-${index}`);
+  const outside = join(dir, `outside-${index}`);
+  git(dir, 'init', '-q', '-b', 'main', home);
+  writeFileSync(join(home, '.gitignore'), '.claude/\n');
+  git(home, 'add', '.gitignore');
+  git(home, 'commit', '-q', '-m', 'home');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const clone = join(home, 'projects', 'enrolled');
+  git(dir, 'init', '-q', '-b', 'main', clone);
+  writeFileSync(join(clone, 'tracked.txt'), 'committed\n');
+  git(clone, 'add', 'tracked.txt');
+  git(clone, 'commit', '-q', '-m', 'clone');
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-5');
+  mkdirSync(dirname(worktree), { recursive: true });
+  git(clone, 'worktree', 'add', '-q', '-b', 'job/5', worktree);
+  mkdirSync(outside);
+  const log = join(home, '.claude', 'worklog', 'enrolled', 'job_5.md');
+  return { home, worktree, outside, log };
+}
+
 // new behaviour: a Home job's worklog is the Home's, outside the product worktree, so its receipt and failure reasons are
 // written only into the verified Home folder, the reasons only where the Home's Git ignores the log.
 test("ANTI-REGRESSION: a Home job's receipt and failure reasons reach only an ignored log in the verified Home worklog", (t) => {
@@ -2360,31 +2386,7 @@ test("ANTI-REGRESSION: a Home job's receipt and failure reasons reach only an ig
     const message = `token ${token} {{STOP_CONDITION}}`;
     const title = 'Re-prove your own test {{STOP_CONDITION}} \ud800';
     let count = 0;
-    // A Home whose fetched main ignores .claude/ and lists the coordinated clone at projects/enrolled, which ignores
-    // nothing, and card 5's job worktree of the clone at the Home's worktrees/enrolled/job-5.
-    const homeJob = () => {
-      const home = join(dir, `home-${count}`);
-      const outside = join(dir, `outside-${count++}`);
-      git(dir, 'init', '-q', '-b', 'main', home);
-      writeFileSync(join(home, '.gitignore'), '.claude/\n');
-      git(home, 'add', '.gitignore');
-      git(home, 'commit', '-q', '-m', 'home');
-      git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-      const clone = join(home, 'projects', 'enrolled');
-      git(dir, 'init', '-q', '-b', 'main', clone);
-      writeFileSync(join(clone, 'tracked.txt'), 'committed\n');
-      git(clone, 'add', 'tracked.txt');
-      git(clone, 'commit', '-q', '-m', 'clone');
-      mkdirSync(join(home, '.agents'));
-      writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
-        repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
-      const worktree = join(home, 'worktrees', 'enrolled', 'job-5');
-      mkdirSync(dirname(worktree), { recursive: true });
-      git(clone, 'worktree', 'add', '-q', '-b', 'job/5', worktree);
-      mkdirSync(outside);
-      const log = join(home, '.claude', 'worklog', 'enrolled', 'job_5.md');
-      return { home, worktree, outside, log };
-    };
+    const homeJob = () => homeJobFixture(dir, count++);
     const failing = (root) => ({ ...PASSING_REPORT, pass: 0, fail: 1, notPassed: [[join(root, 'x.test.mjs'), title, 0, 'fail', token, message]] });
     // Real Git answers every call; a case may answer the ignore probe itself.
     /** @param {{ worktree: string }} job @param {{ ignore?: SpawnStub, result?: { status: number } }} [options] */
@@ -2448,6 +2450,32 @@ test("ANTI-REGRESSION: a Home job's receipt and failure reasons reach only an ig
     assert.equal(d.stdout, '', 'no receipt is printed');
     assert.deepEqual(readdirSync(join(redirected.outside, 'enrolled')), [], 'no receipt is written outside the Home');
     assert.equal(existsSync(join(redirected.worktree, '.claude')), false, 'nothing is written in the product worktree');
+  });
+});
+
+// new behaviour: card #250's review repair. A worktree at a Home job's position whose entry records no repositoryId fails
+// the Home's launch check, so run-log refuses it rather than falling back to a log in the product worktree. Oracle: the
+// security review's failure scenario and the approved rule that a failed Home check holds and never falls back.
+test("ANTI-REGRESSION: run-log refuses a worktree at a Home job's position that the Home no longer admits and writes no receipt in it", () => {
+  withDir((dir) => {
+    const job = homeJobFixture(dir, 0);
+    const list = join(job.home, '.agents', 'home-projects.json');
+    const [entry] = JSON.parse(readFileSync(list, 'utf8')).projects;
+    delete entry.repositoryId;
+    writeFileSync(list, JSON.stringify({ projects: [entry] }));
+    const fake = fakeSpawn({
+      git: spawnSync,
+      child: (file, args, options) => {
+        const report = reportDestination(args, options);
+        if (report) writeReport(report, PASSING_REPORT);
+        return { status: 0 };
+      },
+    });
+    const r = runMain(job.worktree, ['outcomes', '--', ...INSTRUMENTED], { spawnSync: fake.spawnSync });
+    assert.equal(r.exitCode, 2, `the run is refused: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /records no repositoryId/, 'the refusal names the failed Home check');
+    assert.equal(r.stdout, '', 'no receipt is printed');
+    assert.equal(existsSync(join(job.worktree, '.claude', 'worklog')), false, 'no receipt is written in the product worktree');
   });
 });
 
