@@ -216,9 +216,10 @@ export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: h
 
 /** @typedef {{ home: string, entry: HomeProjectEntry & { repositoryId: string }, worktree: string, worklog: string }} HomeJob */
 
-// The home job at `path` as `{ job }`, `{ refusal }` naming the check a worktree at the position of a coordinated project
-// the home lists fails, or null where `path` is at no such position, the home keeping no list or listing no coordinated
-// project of that name; a list or settings file that cannot be read throws.
+// The home job at `path` as `{ job }`, `{ refusal }` naming the check a worktree at the position of a project the home
+// lists as coordinated or with a repositoryId fails, so an entry that keeps its repositoryId but is no longer coordinated
+// is refused, or null where `path` is at no such position, the home keeping no list or listing no project of that name
+// that is coordinated or records a repositoryId; a list or settings file that cannot be read throws.
 /** @param {string} path @param {string} [home] @returns {{ job: HomeJob } | { refusal: string } | null} */
 function homeJobAt(path, home) {
   const projectFolder = dirname(realPath(path));
@@ -229,7 +230,8 @@ function homeJobAt(path, home) {
   const projects = listedProjects(owner);
   if (projects === null) return null;
   const refusal = (cause) => ({ refusal: `${join(owner, '.agents', 'home-projects.json')}: ${cause}` });
-  const listed = projects.find((candidate) => candidate.name === name && candidate.coordinated === true);
+  const named = projects.filter((candidate) => candidate.name === name);
+  const listed = named.find((candidate) => candidate.coordinated === true) ?? named.find((candidate) => candidate.repositoryId !== undefined);
   if (listed === undefined) return null;
   const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner }) });
   let entry;
@@ -257,9 +259,9 @@ export function homeJobOf(path, home) {
 
 /**
  * The home job at `path` as homeJobOf finds it, null where `path` is not at `<home>/worktrees/<name>/<job>`, that home
- * keeps no project list or it lists no coordinated project `<name>`. A worktree at a coordinated project's position
- * which the home does not admit throws the failed check, so a caller never falls back to treating it as an ordinary
- * checkout.
+ * keeps no project list or it lists no project `<name>` that is coordinated or records a repositoryId. A worktree at
+ * such a project's position which the home does not admit, an uncoordinated entry with a repositoryId included, throws
+ * the failed check, so a caller never falls back to treating it as an ordinary checkout.
  * @param {string} path
  * @returns {HomeJob | null}
  */
@@ -270,19 +272,19 @@ export function admittedHomeJob(path) {
 }
 
 /**
- * The worklog folder of the job checkout `worktree`: its home's `.claude/worklog/<name>` for a home job, as homeJobOf finds
- * it, and the checkout's own `.claude/worklog` otherwise.
+ * The worklog folder of the job checkout `worktree`: its home's `.claude/worklog/<name>` for a home job, as
+ * admittedHomeJob finds it, and the checkout's own `.claude/worklog` otherwise. A home job the home refuses throws.
  * @param {string} worktree
  */
-export const jobWorklogDir = (worktree) => homeJobOf(worktree)?.worklog ?? join(worktree, '.claude', 'worklog');
+export const jobWorklogDir = (worktree) => admittedHomeJob(worktree)?.worklog ?? join(worktree, '.claude', 'worklog');
 
 /**
  * The settings header of fetched main that governs work at `cwd`: the home's where `home` is given or `cwd` is a home job,
- * as homeJobOf finds it, and `cwd`'s own otherwise. With `herdr`, a header whose Herdr add-on is off throws, as
- * readFetchedSettings says.
+ * as admittedHomeJob finds it, and `cwd`'s own otherwise; a home job the home refuses throws. With `herdr`, a header
+ * whose Herdr add-on is off throws, as readFetchedSettings says.
  * @param {{ cwd: string, home?: string, herdr?: boolean }} options
  */
-export function readJobPolicy({ cwd, home = homeJobOf(cwd)?.home, herdr = false }) {
+export function readJobPolicy({ cwd, home = admittedHomeJob(cwd)?.home, herdr = false }) {
   return readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? cwd }), herdr });
 }
 

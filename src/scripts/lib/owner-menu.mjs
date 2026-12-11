@@ -7,8 +7,9 @@
 // PermissionRequest records the ask as `ask.json` in its own folder `<Herdr home>/data/fabraik-asks/<terminal>/<askId>/` and
 // waits for `answer.json`, which the queue panel or the coordinator writes there. A job ask records its main checkout
 // as `repository`, or why it could not be read as `repositoryUnread`. A job session at a Home root records a deliver menu's
-// `worktree`, `version` and `repository` from its card's worktree of the listed project PRE_APPROVED_RUN_REPO names, and its
-// version as unread where the Home names no such worktree. A Coordinator ask records that checkout and the terminal's
+// `worktree`, `version` and `repository` from its card's worktree of the listed project PRE_APPROVED_RUN_REPO names. Where
+// the Home names no such worktree, or its main checkout coordinates no project PRE_APPROVED_RUN_REPO names, it records the
+// version and the repository as unread with that cause, never the Home's own. A Coordinator ask records that checkout and the terminal's
 // generation, which must still match when taking an answer and when ending the ask. A permission ask records `whole`, true only where its
 // `input` is the uncut command of a Bash call or url of a WebFetch call and its one-line display is that text exactly, with
 // no newline, tab or doubled space, and records a call whose uncut text holds a
@@ -196,12 +197,20 @@ function currentVersion({ card, git }, cwd) {
 
 // The checkout a deliver menu's version is read from, with git run there: where a coordinated project `cwd`'s Home list
 // names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise the
-// session's own `cwd`, as for a Home's own job. A Home naming no such worktree for that project throws, so the version
-// is unread rather than the Home's own.
+// session's own `cwd`, as for a Home's own job in a linked worktree of the Home. A Home naming no such worktree for that
+// project throws, and so does the Home's main checkout, whose git folder is its common git folder, where `repo` is set
+// and no coordinated project records it, so the version and the repository are unread rather than the Home's own.
 function deliverCheckout({ card, repo, git }, cwd) {
-  const listed = listedProjects(cwd)?.find((entry) => entry.coordinated === true && entry.repositoryId !== undefined
+  const projects = listedProjects(cwd);
+  const listed = projects?.find((entry) => entry.coordinated === true && entry.repositoryId !== undefined
     && entry.repositoryId === repo);
-  if (!listed) return { worktree: cwd, git };
+  if (!listed) {
+    if (projects && repo) {
+      const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).trim().split('\n');
+      if (gitDir === commonDir) throw new Error(`the Home ${cwd} coordinates no project with repository ${repo}`);
+    }
+    return { worktree: cwd, git };
+  }
   const job = homeJobOf(join(cwd, 'worktrees', listed.name, `job-${card}`), cwd);
   if (!job) throw new Error(`the Home ${cwd} names no worktree of card ${card} for repository ${repo}`);
   return { worktree: job.worktree, git: (args) => git(['-C', job.worktree, ...args]) };
@@ -234,15 +243,25 @@ async function awaitAnswer(input, context) {
   if (kind === 'question' && !wellFormed(toolInput.questions)) return undefined;
   if (kind === 'plan' && typeof toolInput.plan !== 'string') return undefined;
   let version;
+  let repository;
   let checkout = { worktree: input.cwd, git: context.git };
   const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
   if (deliver?.cause) version = { versionUnread: deliver.cause };
   else if (deliver) {
+    // Where deliverCheckout throws, the product checkout the ask belongs to is unknown, so its repository is unread too.
     try {
       checkout = deliverCheckout(context, input.cwd);
-      version = { version: currentVersion({ card: context.card, git: checkout.git }, checkout.worktree) };
     } catch (error) {
-      version = { versionUnread: /** @type {Error} */ (error).message.slice(0, REPLY_MAX) };
+      const cause = /** @type {Error} */ (error).message.slice(0, REPLY_MAX);
+      version = { versionUnread: cause };
+      repository = { repositoryUnread: cause };
+    }
+    if (!version) {
+      try {
+        version = { version: currentVersion({ card: context.card, git: checkout.git }, checkout.worktree) };
+      } catch (error) {
+        version = { versionUnread: /** @type {Error} */ (error).message.slice(0, REPLY_MAX) };
+      }
     }
   }
   const id = randomBytes(16).toString('hex');
@@ -250,7 +269,7 @@ async function awaitAnswer(input, context) {
   mkdirSync(folder, { recursive: true });
   const askedAt = now();
   const content = coordinator ? { worktree: coordinator.repository, questions: context.questions, ...coordinator }
-    : { worktree: checkout.worktree, card: context.card, ...askContent(kind, input.tool_name, toolInput), ...version, ...repositoryOf(checkout.git) };
+    : { worktree: checkout.worktree, card: context.card, ...askContent(kind, input.tool_name, toolInput), ...version, ...(repository ?? repositoryOf(checkout.git)) };
   const ask = { format: 1, id, terminal, pid: process.pid, kind, toolName: input.tool_name, ...content, askedAt };
   writeAtomic(join(folder, 'ask.json'), `${JSON.stringify(ask)}\n`);
 
