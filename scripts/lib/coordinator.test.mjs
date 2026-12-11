@@ -45,7 +45,7 @@ import { SCRIPTS, COMMAND, OFF_LINUX, OID, settingsText, gitFor, ROOT, space, wi
   committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit, LANE_CONTRACT, writable, pinnedRoot, pinMark,
   WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, BOUND_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
   DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS, READY, OPEN_PR, deliveryWorld, nodeProcessFixture,
-  WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
+  WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const NO_EXTENSIONLESS_FAKES = process.platform === 'win32' && 'the fixture\'s fake git and hc are extensionless #! scripts on a colon-separated PATH, which Windows cannot run';
@@ -10906,17 +10906,27 @@ test('the launch-job command starts claude with the job marks in its environment
 // The home coordinator runs each enrolled project from the home: the owner of every enrolled project below, its board number
 // 7, and an enrolled clone whose origin reads as that owner's GitHub repository of the clone's name while fetches stay local.
 // Its workflow version carries the capability marker `marker`, BOUND_CAPABILITIES unless given, or none where null. The clone is
-// at `folder`, relative to the repository it is cloned from, the name unless given.
+// at `folder`, relative to the repository it is cloned from, home/projects/<name> unless given, where enrolledHome lists it.
 /** @param {import('node:test').TestContext} t @param {string} name @param {string | null} [marker] @param {string} [folder] */
-function enrolledRepository(t, name, marker = BOUND_CAPABILITIES, folder = name) {
+function enrolledRepository(t, name, marker = BOUND_CAPABILITIES, folder = join('home', 'projects', name)) {
   const clone = fabraikRepository(t, folder, marker);
   const origin = `https://github.com/${ENROLLED_OWNER}/${name}.git`;
   pinGit(clone, 'remote', 'set-url', 'origin', origin);
   pinGit(clone, 'config', `url.${clone.slice(0, -(folder.length + 1))}.insteadOf`, origin);
   return clone;
 }
-// A home beside the clone `clone`: a repository of one empty commit named home.
-const homeBeside = (clone) => committedRoot(join(dirname(clone), 'home'));
+// The home whose projects folder holds the enrolled clones `clones`, the folder above the first's: a repository whose fetched
+// main holds `settings`, listing each clone as a coordinated project of its folder's name on board 7, bound to the repository ID
+// R_<folder> that homeJobFixture's GitHub gives its origin. The settings default to those jobFixture's git answers, a copy kept
+// here because an enrolled start reads its coordinator model from the home.
+/** @param {string[]} clones @param {string} [settings] */
+function enrolledHome(clones, settings = settingsText({ coordinator: { model: 'sonnet', effort: 'high' } })) {
+  const home = committedRoot(dirname(dirname(clones[0])), pinGit, { '.agents/factory-settings.json': settings });
+  const projects = clones.map((clone) => ({ name: basename(clone), path: clone, repository: `${ENROLLED_OWNER}/${basename(clone)}`,
+    repositoryId: `R_${basename(clone)}`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects }));
+  return home;
+}
 // A start of the clone `root` from `home`: the home space holds the Coordinator t0, running from the home, and an empty tab
 // job 5 tbhomejob5; `project` is the clone's own space and `others` the further spaces listed between them. The clone's origin
 // reads as `origin`, its enrolled GitHub repository unless given, and GitHub names that origin's repository R_<folder> as
@@ -10954,7 +10964,7 @@ test('coordinator home: an enrolled start looks up its origin once and refuses a
   const repository = `${ENROLLED_OWNER}/enrolled`;
   const fixture = (origin) => {
     const enrolled = enrolledRepository(t, 'enrolled');
-    const home = homeBeside(enrolled);
+    const home = enrolledHome([enrolled]);
     const local = oweContractDrain(enrolled);
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
     const fake = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root: enrolled, origin: origin ?? `https://github.com/${ENROLLED_OWNER}/enrolled.git` });
@@ -11045,8 +11055,10 @@ test('coordinator home: an enrolled start looks up its origin once and refuses a
 test("coordinator home: two enrolled projects each start card 5 under the home's coordinator", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const enrolled = enrolledRepository(t, 'enrolled');
-  const second = enrolledRepository(t, 'second');
-  const home = homeBeside(enrolled);
+  // The second clone moves beside the first, into the one home's projects folder; its fetches still reach its own source.
+  const second = join(dirname(enrolled), 'second');
+  renameSync(enrolledRepository(t, 'second'), second);
+  const home = enrolledHome([enrolled, second]);
   const first = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
   // The second start also lists the first project's live job 5, in the first project's own space.
   const next = homeJobFixture({ root: second, home, project: space('spsecond', 'second', [['tbprojjob5', 'job 5']], null, second),
@@ -11098,7 +11110,7 @@ test('coordinator home: an enrolled start refuses an origin that is not the enro
       refusal: (root) => `Card 5 not started: its workflow version ${pinGit(root, 'rev-parse', 'refs/heads/main')} predates project-bound publication.` },
   ]) {
     const enrolled = enrolledRepository(t, 'enrolled', marker);
-    const home = homeBeside(enrolled);
+    const home = enrolledHome([enrolled]);
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
       origin, nameWithOwner });
     const status = await job.start(5, { coordinatorRoot: home, repository });
@@ -11109,7 +11121,7 @@ test('coordinator home: an enrolled start refuses an origin that is not the enro
   }
   // The enrolled effective origin is looked up exactly once and starts the card.
   const enrolled = enrolledRepository(t, 'enrolled');
-  const home = homeBeside(enrolled);
+  const home = enrolledHome([enrolled]);
   const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
   assert.equal(await job.start(5, { coordinatorRoot: home, repository }), 0, job.lines.join('\n'));
   assert.equal(repoLookups(job), 1, 'the enrolled origin makes one repo view call');
@@ -11119,7 +11131,7 @@ test('coordinator home: an enrolled start refuses an origin that is not the enro
 test('coordinator home: an enrolled recorded session resumes only under its recorded repository binding', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const enrolled = enrolledRepository(t, 'enrolled');
-  const home = homeBeside(enrolled);
+  const home = enrolledHome([enrolled]);
   const repository = `${ENROLLED_OWNER}/enrolled`;
   const main = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
   const refusal = (bound) => `Card 5's session ${KEPT_SESSION} could not be resumed: its record is bound to ${bound}, not ${repository} (R_enrolled); `
@@ -11192,7 +11204,7 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
 test("coordinator home: start refuses while the project's own space still runs a Coordinator", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const enrolled = enrolledRepository(t, 'enrolled');
-  const home = homeBeside(enrolled);
+  const home = enrolledHome([enrolled]);
   const project = withCoordinator(space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), ['t7']);
   project.tabs = project.tabs.map((tab) => (tab.name === 'Coordinator' ? { ...tab, id: 'tbownc' } : tab));
   const job = homeJobFixture({ root: enrolled, home, project });
@@ -11264,7 +11276,7 @@ test("coordinator home: an enrolled project's notes forwarder runs the home's co
 test('coordinator home: a Codex job for an enrolled project is refused before any label, send or run', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const enrolled = enrolledRepository(t, 'enrolled');
-  const home = homeBeside(enrolled);
+  const home = enrolledHome([enrolled]);
   const refusal = 'Card 5 not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.';
   const project = () => space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled);
   const settings = settingsText({ runtimes: ['claude', 'codex'] });
@@ -11307,7 +11319,7 @@ test('coordinator home: a Codex job for an enrolled project is refused before an
 test("coordinator home: follow-main for an enrolled project advances that project's main under the home's coordinator", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const enrolled = enrolledRepository(t, 'enrolled');
-  const home = homeBeside(enrolled);
+  const home = enrolledHome([enrolled]);
   const localOid = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
   const fetchedOid = advanceMain(enrolled, 'M2');
   pinGit(enrolled, 'reset', '--hard', localOid);
@@ -11332,9 +11344,13 @@ function enrolledBoardPage(nodes) {
 
 // The repository ID GitHub gives the enrollment candidate's origin.
 const CANDIDATE_ID = 'R_kgDOCandidate';
+// A Home and product that both turn Herdr on, with the entry recording the candidate's repository ID.
+/** @type {EnrollmentHome} */
+const ENROLLED_HOME = { herdr: true, productHerdr: true, repositoryId: CANDIDATE_ID };
 
 /** @typedef {{ herdr: boolean, productHerdr: boolean, name?: string, folder?: string, slug?: string, repositoryId?: string }} EnrollmentHome */
-// With `home`, the Home's fetched main sets `herdr` and names Claude Code, the product's GitHub main sets `productHerdr`, and
+// With `home`, the Home's fetched main sets `herdr` and names `mainRuntimes`, Claude Code unless given, the product's GitHub main
+// sets `productHerdr`, and
 // the entry `name`, candidate unless given, records `repositoryId` where given, for the clone of `<owner>/<slug>` at the Home's
 // projects/<folder>, the name and slug unless given.
 /** @param {{ listBoardProject?: number, boardClosed?: boolean, mainRuntimes?: string[], rewriteOrigin?: boolean, unreadableInventory?: 'herdr-app' | 'hc', home?: EnrollmentHome }} [overrides] */
@@ -11348,7 +11364,7 @@ function enrollmentFixture(t, blocked = false, overrides = {}) {
   const otherFolder = 'CANDIDATE-NAME';
   const cloneOf = (homeRoot) => (home ? join(homeRoot, 'projects', folder) : join(dirname(homeRoot), folder));
   const { root, calls, run, fake, git } = wireFixture(t, {
-    projects: home ? [] : blocked ? [folder, otherFolder] : [folder], useRealGit: true, privateCommands: true, recordGitCwd: Boolean(home),
+    projects: blocked ? [...(home ? [] : [folder]), otherFolder] : home ? [] : [folder], useRealGit: true, privateCommands: true, recordGitCwd: Boolean(home),
     listing: (_name, homeRoot) => ({ spaces: unreadableInventory === 'herdr-app' ? null : blocked ? [] : [withCoordinator(
       space('spcandidate', 'Candidate', [['tbjob5', 'job 5']], null, cloneOf(homeRoot)), ['t10'])] }),
   });
@@ -11357,7 +11373,7 @@ function enrollmentFixture(t, blocked = false, overrides = {}) {
     committedRoot(clone, git);
     git(clone, 'remote', 'add', 'origin', `https://github.com/${repository}.git`);
     mkdirSync(join(root, '.agents'), { recursive: true });
-    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText({ herdr: home.herdr, runtimes: ['claude'] }));
+    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText({ herdr: home.herdr, runtimes: mainRuntimes ?? ['claude'] }));
     git(root, 'add', '.agents/factory-settings.json');
     git(root, 'commit', '-m', 'Home settings');
     git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -11473,7 +11489,7 @@ else process.exitCode = 1;`);
       assert.ok(reads.includes('settings') && reads.includes('board fields'), 'reads the listed repository at main and the listed board fields');
     }
     assert.equal(history.filter(({ tool }) => tool === 'gh').length, reads.length, 'GitHub receives only enrollment reads');
-    if (mainRuntimes) assert.deepEqual(reads.sort(), ['board fields', 'owner', 'settings']);
+    if (mainRuntimes) assert.deepEqual(reads.sort(), ['board fields', 'owner', home ? 'repository id' : 'settings']);
     assert.deepEqual(history.filter(({ tool }) => tool === 'claude').map(({ args }) => args), [['--version']]);
     for (const { tool, args } of history) {
       if (tool === 'git') {
@@ -11496,7 +11512,7 @@ else process.exitCode = 1;`);
 
 // new behaviour
 test('Home enrollment passes with both read-only Herdr warnings', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t)(0);
+  const said = enrollmentFixture(t, false, { home: ENROLLED_HOME })(0);
   for (const result of [/^PASS Home list entry\b/m, /^PASS Clone origin\b/m, /^PASS Claude Code\b/m,
     /^PASS Main Herdr setting\b/m, /^PASS Board schema\b/m, /^PASS Folder key\b/m]) assert.match(said, result);
   const warnings = said.match(/^WARN\b.*$/gm) ?? [];
@@ -11534,7 +11550,7 @@ test("ANTI-REGRESSION: Home enrollment reads Herdr from the Home's main, refuses
 // existing behaviour
 test('ANTI-REGRESSION: Home enrollment discloses unreadable Herdr inventory without failing', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   for (const unreadableInventory of /** @type {const} */ (['herdr-app', 'hc'])) {
-    const said = enrollmentFixture(t, false, { unreadableInventory })(0);
+    const said = enrollmentFixture(t, false, { unreadableInventory, home: ENROLLED_HOME })(0);
     assert.match(said, /^WARN Herdr warnings unavailable\b/m);
     assert.doesNotMatch(said, /^WARN\b.*\b(?:Coordinator|retained Codex job)\b/im);
   }
@@ -11542,7 +11558,8 @@ test('ANTI-REGRESSION: Home enrollment discloses unreadable Herdr inventory with
 
 // new behaviour
 test('Home enrollment names unmet prerequisites and exits nonzero', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t, true)(1);
+  // The name's folder shares its project key, candidate-name, with the other coordinated entry's.
+  const said = enrollmentFixture(t, true, { home: { ...ENROLLED_HOME, herdr: false, name: 'candidate.name' } })(1);
   for (const result of [/^PASS Home list entry\b/m, /^FAIL Clone origin\b.*enrolled-owner\/other-repository\b/m,
     /^FAIL Claude Code\b.*(?:--version|version probe)/im, /^FAIL Main Herdr setting\b.*\bfalse\b/m,
     /^FAIL Board schema\b.*\bReady for enrollment\b/m, /^FAIL Folder key\b.*\bcandidate-name\b/m]) assert.match(said, result);
@@ -11557,20 +11574,20 @@ test('Home enrollment reports the invalid list entry cause', { skip: NO_EXTENSIO
 
 // new behaviour
 test('Home enrollment names the closed board', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t, false, { boardClosed: true, mainRuntimes: ['claude', 'codex'] })(1);
+  const said = enrollmentFixture(t, false, { boardClosed: true, mainRuntimes: ['claude', 'codex'], home: ENROLLED_HOME })(1);
   assert.deepEqual(said.match(/^FAIL [^.]+(?=\.)/gm), ['FAIL Board schema'], said);
   assert.match(said, /^FAIL Board schema\b.*\bproject 8 is closed\b/im);
 });
 
 // new behaviour
 test('Home enrollment refuses Codex-only main settings', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t, false, { mainRuntimes: ['codex'] })(1);
+  const said = enrollmentFixture(t, false, { mainRuntimes: ['codex'], home: ENROLLED_HOME })(1);
   assert.match(said, /^FAIL Main Herdr setting\b(?=.*\bcodex\b)(?=.*\bclaude\b)(?=.*\brequir(?:es?|ed)\b)/im);
 });
 
 // new behaviour
 test('Home enrollment checks the effective clone origin', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const said = enrollmentFixture(t, false, { rewriteOrigin: true })(1);
+  const said = enrollmentFixture(t, false, { rewriteOrigin: true, home: ENROLLED_HOME })(1);
   assert.match(said, /^FAIL Clone origin\b.*\benrolled-owner\/other-repository\b/m);
 });
 
@@ -11594,10 +11611,10 @@ test("coordinator home: start --project starts only on the project's own Ready s
     { label: "the project's card 5 is Ready and the home's is absent", enrolled: [enrolledIssue(5)], configured: [], started: true },
     { label: "the home's card 5 is Ready and the project's is in Backlog", enrolled: [enrolledIssue(5, 'Backlog')], configured: [issue(5)], started: false },
   ]) {
-    const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'],
+    const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], enrolled: true,
       hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, run: JSON.stringify({ address: 't10' }) },
       tracker: { nodes: configured, comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage(enrolled) } } });
-    writeHomeList(root);
+    writeHomeList(root, true);
     const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0' });
     const said = `${label}: ${ran.stdout}${ran.stderr}`;
     const launches = calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run');
@@ -11672,7 +11689,7 @@ test("ANTI-REGRESSION: coordinator home unfinished displays the enrolled project
 test('coordinator home: a Codex default runtime for an enrolled project is refused before any label, send or run', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const enrolled = enrolledRepository(t, 'enrolled');
-  const home = homeBeside(enrolled);
+  const home = enrolledHome([enrolled]);
   const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
   // The home's Coordinator runs Codex, so a fresh job with no override, choice or record defaults to Codex.
   job.details.t0 = { ...codex, status: { app: 'codex', state: 'working' }, address: 't0', cwd: home };
@@ -11926,17 +11943,17 @@ test("ANTI-REGRESSION: a pending contract drain pauses fresh starts in its scope
   // Home scope: the home's origin/main changes only its coordinator contract while project other keeps a retained job t5,
   // so the home's follow-main would hold; a fresh start of the enrolled project's card 5 pauses.
   const projectStart = () => {
-    const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
-      space('spenrolled', 'enrolled', [['tbjob5', 'job 5']], null, join(dirname(home), 'enrolled')),
-      space('spother', 'other', [['tbotherjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+    const listing = (name, home, enrolled) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+      space('spenrolled', 'enrolled', [['tbjob5', 'job 5']], null, projectFolder(home, 'enrolled', enrolled)),
+      space('spother', 'other', [['tbotherjob5', 'job 5']], null, projectFolder(home, 'other', enrolled))] });
     const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'finished', cwd: '/other' }] });
     const record = JSON.stringify({ ...liveRecord({ state: 'finished' }), address: 't5', cwd: '/other',
       labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
-    const { root, calls, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], useRealGit: true,
+    const { root, calls, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], enrolled: true, useRealGit: true,
       hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, run: JSON.stringify({ address: 't10' }),
         'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed, 'get:t5:--json': record },
       tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
-    writeCoordinatedList(root, ['enrolled', 'other']);
+    writeCoordinatedList(root, ['enrolled', 'other'], true);
     homeRootBehind(root, () => commitHomeCleanup(root));
     const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0' });
     const said = `${ran.stdout}${ran.stderr}`;
@@ -12294,10 +12311,10 @@ test('coordinator home: a GitHub quota refusal while resolving the project ends 
   const line = `GitHub refused a coordinator tracker read for quota; repeat it after ${new Date(RESET_SECONDS * 1000).toISOString()}.`;
   for (const args of [['cards', '--project', 'enrolled', '--login', 'owner'], ['unfinished', '--project', 'enrolled', '--login', 'owner'],
     ['start', '--project', 'enrolled', '5', '--login', 'owner']]) {
-    const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], ownerQuota: true,
+    const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], enrolled: true, ownerQuota: true,
       hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, run: JSON.stringify({ address: 't10' }) },
       tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
-    writeHomeList(root);
+    writeHomeList(root, true);
     const held = run(args, { HC_TERMINAL_ID: 't0' });
     const said = `${args[0]}: ${held.stdout}${held.stderr}`;
     assert.equal(held.status, 6, said);
@@ -12306,11 +12323,13 @@ test('coordinator home: a GitHub quota refusal while resolving the project ends 
   }
 });
 
-// new behaviour: the home's Coordinator runs under the home's own settings, so the project's installed runtimes judge only the job.
+// new behaviour: the home's Coordinator runs under the home's own settings, and the home's installed runtimes judge only the job.
 test('coordinator home: a home Coordinator runtime the project does not install still starts a job of a runtime it does', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const enrolled = enrolledRepository(t, 'enrolled');
-  const home = homeBeside(enrolled);
+  const enrolled = enrolledRepository(t, 'enrolled', BOUND_CAPABILITIES, join('home', 'projects', 'enrolled'));
+  const home = committedRoot(dirname(dirname(enrolled)), pinGit, { '.agents/factory-settings.json': settingsText({ runtimes: ['claude'] }) });
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: enrolled,
+    repository: `${ENROLLED_OWNER}/enrolled`, repositoryId: 'R_enrolled', board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
   for (const { label, record, runtimeOverride } of [
     { label: 'an Antigravity Coordinator', record: agyRecord('idle'), runtimeOverride: undefined },
     { label: 'a Codex Coordinator asked for a Claude Code job', record: { ...codex, status: { app: 'codex', state: 'working' } }, runtimeOverride: /** @type {const} */ ('claude') },

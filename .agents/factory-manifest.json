@@ -1412,7 +1412,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "3c9ef528d1df7f79abd38f2dd070773ece79c8869187f5234a9055d829c73a9c",
+      "sha256": "058fcb118c78ac2541095ec9b11ade9c34c30540223842f8791e50a6c0a48433",
       "executable": true
     },
     {
@@ -1617,7 +1617,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "be8700c3ff653689136bf7c0f27fdf6392eeb2f1af6fe7675360020cf33275d0"
+      "sha256": "a9c7d3447464bec4bdbcf1a891906fdc28eda64660db189ec09dd4b074644067"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
@@ -1625,11 +1625,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "74ec8154542531dee8c74939c00df6e4205359c33df21df5a35c4486dd49a521"
+      "sha256": "c0e46605c3d66a18333be573d99c2a8eb2efa7226008efe50b4c124030fcfd23"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "211c57988df30e67558201f7ea433db64cee9aabddeb16760c46cad802acdf7b"
+      "sha256": "dddf4c51cd7fd6ba834833372aae7c750f237f076d7f04d5a92110ab80f2f984"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1693,11 +1693,11 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "16c3e325692c83ad344362e22f53db68282344cfca8553597084e93286f8d667"
+      "sha256": "1e8662aa3b89bd04bfdcc62d40b48dc59bdca5a8c5c775c76d8bfff51be39e4d"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "ffbdaa7e76460117fd64f7e31d7b6574c9bc1a132edddcbe288f6efe4f93c056"
+      "sha256": "dd449aa65bd65f00e184d744929492ded01e2ede855753791f7e4b0d8d333f1e"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "e48e524463022ac5e217f115c67ee34dfe94e3d9fe04ef3d8be8288baf16eeb2"
+      "sha256": "ddf8730f19abb42054d21d514f16b02b1aa7072e32eab69cc4321f63a27411dd"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",

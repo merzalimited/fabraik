@@ -261,7 +261,6 @@ test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, a
   // A refusal may be thrown or returned; a TypeError is a defect, never a refusal.
   const launchable = (candidate) => {
     try {
-      // @ts-expect-error -- launchableEntry is the export S1's implementation adds.
       return Boolean(homeProjectModule.launchableEntry(candidate, launchHome, ['claude']));
     } catch (error) {
       if (error instanceof TypeError) throw error;

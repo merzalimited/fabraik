@@ -390,7 +390,8 @@ async function main(args) {
   const print = (line) => console.log(line);
   if (options.command === 'check-enrollment') {
     return checkEnrollment({ readProject: () => enrollmentProject(options.project), print,
-      gh: (args) => runGh([...args, '--hostname', 'github.com'], { ...process.env, GH_PROMPT_DISABLED: '1' }),
+      // Only `gh api` takes --hostname; the origin lookup names github.com in the origin it is given.
+      gh: (args) => runGh(args[0] === 'api' ? [...args, '--hostname', 'github.com'] : args, { ...process.env, GH_PROMPT_DISABLED: '1' }),
       herdrApp: herdrCommand('herdr-app', 5_000), hc: herdrCommand('hc', 5_000) });
   }
   let jobChoice;

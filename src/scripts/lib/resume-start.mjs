@@ -18,7 +18,7 @@ import { INTAKE_EXIT } from './board.mjs';
 import { homeConfigPreflight, homeGitLine, homeGitPath, jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { ghStart } from './gh-exec.mjs';
-import { localHomeProject } from './home-project.mjs';
+import { localHomeProject, portableProjectName } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { trackerOf } from './tracker.mjs';
@@ -98,10 +98,7 @@ function parseArgs(args) {
     if (args.length === 5 && flag !== '--preflight-only') return { refusal: 'expected the --preflight-only flag' };
     const preflightOnly = flag === '--preflight-only';
     // Only a full Claude startup puts the project name in a job folder path.
-    if (runtime === 'claude' && !preflightOnly && (
-      !/^[A-Za-z0-9._-]+$/.test(project) || project.endsWith('.') ||
-      /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(project)
-    )) {
+    if (runtime === 'claude' && !preflightOnly && !portableProjectName(project)) {
       return { refusal: 'expected a portable project name' };
     }
     if (!isDecimalIssue(card)) return { refusal: 'expected a positive card number in decimal' };

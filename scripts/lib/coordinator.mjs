@@ -20,7 +20,7 @@ import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { deliveryOriginSlug, projectsFromListBytes } from './home-project.mjs';
+import { deliveryOriginSlug, launchableEntryAt, projectsFromListBytes } from './home-project.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
@@ -466,32 +466,13 @@ async function coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform 
   return { tab, terminals };
 }
 
-function checkMainHerdrSetting(repository, gh) {
-  let raw;
-  try {
-    raw = gh(['api', `repos/${repository}/contents/.agents/factory-settings.json?ref=main`, '--method', 'GET',
-      '--header', 'Accept: application/vnd.github.raw+json']);
-  } catch {
-    throw new Error('The settings file on GitHub main is unavailable.');
-  }
-  let settings;
-  try {
-    settings = JSON.parse(raw);
-  } catch {
-    throw new Error('The settings file on GitHub main is invalid JSON.');
-  }
-  if (!isRecord(settings)) throw new Error('The settings file on GitHub main is invalid. Expected a JSON object.');
-  if (!Object.hasOwn(settings, 'herdr')) throw new Error('The herdr setting is missing on GitHub main.');
-  if (settings.herdr === false) throw new Error('The herdr setting is false on GitHub main.');
-  if (settings.herdr !== true) throw new Error('The herdr setting on GitHub main is invalid. Expected a boolean.');
-  let runtimes;
-  try {
-    ({ runtimes } = readSettingsHeader(raw, '.agents/factory-settings.json'));
-  } catch {
-    throw new Error('The settings file on GitHub main is invalid for this copy of the workflow.');
-  }
+// The Home's own fetched main decides Herdr and the runtimes for every project it coordinates.
+/** @param {ReturnType<typeof import('./home-project.mjs').readEnrollmentProject>} project */
+function checkMainHerdrSetting(project) {
+  const { herdr, runtimes } = project.readPolicy();
+  if (!herdr) throw new Error("The herdr setting is false or absent on the Home's fetched main.");
   if (!runtimes.includes('claude')) {
-    throw new Error(`The runtimes setting on GitHub main lists ${runtimes.join(', ')}. Home requires Claude Code.`);
+    throw new Error(`The runtimes setting on the Home's fetched main lists ${runtimes.join(', ')}. Home requires Claude Code.`);
   }
 }
 
@@ -587,16 +568,21 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
     if (!project) throw new Error('Unavailable without a verified Home list entry.');
     return project;
   };
-  check('Clone origin', () => listed().checkClone());
+  const origin = check('Clone origin', () => listed().checkClone());
+  check('Repository ID', () => {
+    if (origin === undefined) throw new Error('Unavailable without a verified clone origin.');
+    listed().checkRepositoryId(gh, origin);
+  });
   check('Claude Code', () => {
     const probe = spawnSync('claude', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 });
     if (probe.status !== 0 || !/\b\d+\.\d+\.\d+\b/.test(probe.stdout)) throw new Error('Could not read a version from claude --version.');
   });
-  check('Main Herdr setting', () => checkMainHerdrSetting(listed().repository, gh));
+  check('Main Herdr setting', () => checkMainHerdrSetting(listed()));
   check('Board schema', () => checkEnrollmentBoard(listed(), gh));
   check('Folder key', () => {
-    const { key, sharedKey } = listed();
+    const { key, sharedKey, placement } = listed();
+    if (placement) throw new Error(placement);
     if (!key) throw new Error('The listed clone folder does not produce a project key.');
     if (sharedKey) throw new Error(`The key "${key}" belongs to another coordinated project. Rename a clone folder.`);
   });
@@ -3762,13 +3748,14 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // Codex resumes the bound native thread, observes its replacement's own binding outside the cap lock, and reacquires it to
 // recheck eligibility and both records before removing the predecessor. Failed Codex proof leaves both records available.
 // A home coordinating the project at `root` from `coordinatorRoot` reads and moves the board `readBoard` names, verifies `parent`
-// in its own space and opens tabs in the project's. Its Coordinator runs under the home's own settings, so only the job's
-// runtime is checked against the project's installed runtimes. Before any label, send or run it refuses, exit 1, while the
+// in its own space and opens tabs in the project's. The job takes its coordinator setting and installed runtimes from the
+// home's fetched main, through `homeGit`, and before any Herdr call it refuses, exit 1, unless the home's list holds an entry
+// for the clone at `root` that launchableEntry admits. Before any label, send or run it refuses, exit 1, while the
 // project's own space runs a Coordinator, and refuses any Codex job, fresh, recorded or stopped, whose binding needs a
 // Coordinator in the project's space. A fresh start pauses, exit 1, while its root's follow-main owes a drain, and a
 // project's also while the home's does, read through `homeGit` bound to `coordinatorRoot`. A home's job is bound to the
 // GitHub id of the project's origin: it refuses, exit 1, an origin that is not the github.com repository `repository`
-// names, a recorded session whose fabraik.repository label is not that id and a workflow version without project-bound
+// names or whose id is not the entry's repositoryId, a recorded session whose fabraik.repository label is not that id and a workflow version without project-bound
 // publication, and launches the Claude job with PRE_APPROVED_RUN_REPO=<id> and the label fabraik.repository=<id>.
 /** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
 export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
@@ -3779,8 +3766,10 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
     return 1;
   }
   let settings;
+  let entry;
   try {
-    settings = coordinatorSetting(git);
+    settings = coordinatorSetting(coordinatorRoot === root ? git : homeGit);
+    if (coordinatorRoot !== root) entry = launchableEntryAt(coordinatorRoot, root, settings.installed);
   } catch (error) {
     print(`Card ${card} not started: ${/** @type {Error} */ (error).message}`);
     return 1;
@@ -3923,6 +3912,10 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
         if (verified.nameWithOwner.toLowerCase() !== enrolled) {
           print(`Card ${card} not started: the origin of ${root} is ${slug} on GitHub as ${verified.nameWithOwner}, not the enrolled ${repository}.`);
+          return 1;
+        }
+        if (verified.id !== entry?.repositoryId) {
+          print(`Card ${card} not started: GitHub gives the origin of ${root} the repository ID ${verified.id}, not the enrolled entry's ${entry?.repositoryId}.`);
           return 1;
         }
       }
