@@ -524,6 +524,18 @@ test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, re
   const withoutMark = (terminal, mark) => {
     terminal.argv = terminal.argv.filter((word) => !word.startsWith(`${mark}=`));
   };
+  const withMark = (terminal, mark, value) => {
+    terminal.argv = terminal.argv.map((word) => (word.startsWith(`${mark}=`) ? `${mark}=${value}` : word));
+  };
+  // A plain version 1 placement: the job's tab in the Home's own space, whose origin the Home repository answers.
+  const inHomeSpace = ({ terminal, inventory, reads }) => {
+    const [homeSpace, product] = inventory.spaces;
+    homeSpace.tabs.push(...product.tabs.splice(0));
+    terminal.labels['fabraik.space'] = homeSpace.id;
+    terminal.labels['herdr.space'] = homeSpace.id;
+    reads.gh.push([['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', 'https://github.com/o/home.git'],
+      { id: 'R_home', nameWithOwner: 'o/home', defaultBranchRef: { name: 'main' } }]);
+  };
   for (const [row, change] of /** @type {[string, (fixture: EnrolledFixture) => void][]} */ ([
     ['parent is not the Home Coordinator', ({ terminal }) => {
       terminal.parent = 't8z';
@@ -554,6 +566,16 @@ test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, re
     ['a plain launch with no marks runs in the enrolled product space', ({ terminal }) => {
       withoutMark(terminal, 'FABRAIK_WORKFLOW_ROOT');
       withoutMark(terminal, 'PRE_APPROVED_RUN_REPO');
+    }],
+    ["the launch card mark differs from the job's card label", ({ terminal }) => {
+      withMark(terminal, 'PRE_APPROVED_RUN_CARD', '8');
+    }],
+    ["the launch run start differs from the job's run start label", ({ terminal }) => {
+      withMark(terminal, 'PRE_APPROVED_RUN_SESSION', '2026-11-04T13:00:00Z');
+    }],
+    ['an unreadable Home mark rides a launch placed as a plain job', (fixture) => {
+      inHomeSpace(fixture);
+      withoutMark(fixture.terminal, 'FABRAIK_WORKFLOW_ROOT');
     }],
     ['a Coordinator runs in the product space', ({ clone, parent, inventory, reads }) => {
       productSpace(inventory).tabs.push({ id: 'tbpc', name: 'Coordinator', terminals: [{ terminal: 't7c' }] });
