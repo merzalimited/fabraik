@@ -1844,6 +1844,51 @@ test('ANTI-REGRESSION: a pre-approved home merge still meets publishCheck in its
   assert.deepEqual(actual, expected);
 });
 
+// new behaviour: a Home job keeps its saved write-up in the Home worklog, outside the product worktree, so its coordinated
+// merge reads it there, and a write-up left in the product worktree does not count.
+test("ANTI-REGRESSION: a Home job's merge reads its saved write-up from the Home worklog, and one left in the product worktree does not count", (t) => {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'home-write-up-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const git = (cwd, ...args) => {
+    const result = childProcess.spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  // A Home whose fetched main lists the coordinated clone of acme/widgets at projects/widgets, and card 7's job worktree of
+  // the clone at the Home's worktrees/widgets/job-7.
+  const home = join(base, 'home');
+  git(base, 'init', '-q', '-b', 'main', home);
+  git(home, 'commit', '-q', '--allow-empty', '-m', 'home');
+  git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const clone = join(home, 'projects', 'widgets');
+  git(base, 'init', '-q', '-b', 'main', clone);
+  git(clone, 'commit', '-q', '--allow-empty', '-m', 'clone');
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'widgets', path: clone,
+    repository: 'acme/widgets', repositoryId: ORIGIN_ID, board: { tracker: 'github', owner: 'acme', project: 7 }, coordinated: true }] }));
+  const worktree = join(home, 'worktrees', 'widgets', 'job-7');
+  mkdirSync(dirname(worktree), { recursive: true });
+  git(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const entry = { path: worktree, head: HEAD_COMMIT, branch: 'refs/heads/job/7', repository: 'acme/widgets' };
+  const merge = `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} --repo github.com/acme/widgets 12`;
+  const delivered = () => pinnedDelivery(merge, { cwd: worktree, pinnedPull: PINNED_PULL, issue: { labels: labelsOf('enhancement') } },
+    { verified: false, coordinated: true }, { from: home, options: { homeJobs: () => [entry], env: {} } }).reason;
+  // The clear write-up saved at `folder`, the Home worklog's or the product worktree's own.
+  const saved = (folder) => {
+    rmSync(join(home, '.claude'), { recursive: true, force: true });
+    rmSync(join(worktree, '.claude'), { recursive: true, force: true });
+    mkdirSync(join(folder, `job_7-review-${HEAD_COMMIT}`), { recursive: true });
+    writeFileSync(join(folder, `job_7-review-${HEAD_COMMIT}`, 'body.md'), CLEAR);
+  };
+  const unread = 'holds no readable saved write-up';
+  const actual = {};
+  saved(join(home, '.claude', 'worklog', 'widgets'));
+  actual['in the Home worklog'] = delivered();
+  saved(join(worktree, '.claude', 'worklog'));
+  actual['in the product worktree only'] = naming(delivered(), unread);
+  assert.deepEqual(actual, { 'in the Home worklog': '', 'in the product worktree only': unread });
+});
+
 // new behaviour: the environment-name refusal reads the command as the shell runs it, so a quoted title, a commit
 // message or a heredoc body that names GH_REPO, GH_HOST, GIT_DIR or GIT_WORK_TREE is prose and passes, while an
 // unquoted assignment still points gh away from origin and is refused.

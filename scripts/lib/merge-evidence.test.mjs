@@ -7,8 +7,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
 import { EVERY_CARD_WAITS, WAIT_REASONS, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, readWaitLevel, reviewFingerprint } from './merge-evidence.mjs';
+import * as homeProject from './home-project.mjs';
 
 /** @param {number} card @param {string} cwd @param {{ git, exec? }} runners @param {object | undefined} pull @param {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: import('./merge-evidence.mjs').ClaudeReviewFallback, level: string, marked: boolean, herdr?: boolean }} options */
 function heldReasons(card, cwd, runners, pull, options) {
@@ -257,6 +259,51 @@ test('ANTI-REGRESSION: post-ready evidence permits Ready and holds merge until b
 
   assert.deepEqual(held(passed, merge, {}, () => snapshot(passed)), [], 'only matching passes on HEAD clear merge');
   assert.deepEqual(calls, ['origin', 'pull request'], 'one verified pull request snapshot');
+});
+
+// new behaviour: a Home job's saved write-up lives in the Home worklog and its policy on the Home's fetched main, so its wait
+// reasons are judged from there, composed as board.mjs --waits composes them.
+test("ANTI-REGRESSION: a Home job's wait reasons read its saved review and policy from the Home", (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'wait-reasons-home-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const realGit = (cwd, ...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  // A repository whose fetched main holds the settings `settings`.
+  const repository = (path, settings) => {
+    realGit(base, 'init', '-q', '-b', 'main', path);
+    mkdirSync(join(path, '.agents'));
+    writeFileSync(join(path, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, ...settings }));
+    realGit(path, 'add', '.agents/factory-settings.json');
+    realGit(path, 'commit', '-q', '-m', 'settings');
+    realGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  // The Home waits only when needed; its coordinated clone at projects/enrolled waits for every card.
+  const home = join(base, 'home');
+  repository(home, { waitForOwner: 'when-needed' });
+  const clone = join(home, 'projects', 'enrolled');
+  repository(clone, { waitForOwner: 'always' });
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  // Card 7's job worktree of the clone at the Home's worktrees/enrolled/job-7, and its clear saved write-up in the Home worklog.
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-7');
+  mkdirSync(dirname(worktree), { recursive: true });
+  realGit(clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const head = realGit(worktree, 'rev-parse', 'HEAD');
+  const folder = join(home, '.claude', 'worklog', 'enrolled', `job_7-review-${head}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), CLEAR);
+
+  const { waitForOwner: level, greptile } = homeProject.readJobPolicy({ cwd: worktree });
+  assert.equal(level, 'when-needed', "the Home's fetched main sets the job's wait level");
+  const git = (args) => realGit(worktree, ...args);
+  let reasons;
+  assert.doesNotThrow(() => { reasons = heldReasons(7, worktree, { git }, undefined, { level, greptile, marked: false }); },
+    'the write-up saved in the Home worklog is read');
+  assert.deepEqual(reasons, [], 'the clear write-up saved in the Home worklog holds nothing');
 });
 
 // ── owner-deferred findings ──────────────────────────────────────────────────

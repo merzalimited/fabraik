@@ -3648,6 +3648,47 @@ test('ANTI-REGRESSION: a resumed Herdr job keeps its recorded workflow version',
   });
 });
 
+// new behaviour: a Home job's waits are judged in its Home job worktree through its project, so its resumed prompt names
+// both; a job of a repository's own coordinator keeps the plain --waits line.
+test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its waits through --project and its Home job worktree, and a non-Home job keeps today\'s prompt', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // A non-Home job: card 5's kept session resumes under its recorded workflow version.
+  const root = workflowRepository(t);
+  const recorded = pinGit(root, 'rev-parse', 'refs/heads/main');
+  repairWorkflowSnapshot({ cwd: root, commit: recorded });
+  const plain = pinnedFixture(root);
+  addKept(plain, 't11', 5, 'live', workflowLabels(recorded));
+  launchesReplacement(plain, 't20', workflowLabels(recorded));
+  assert.equal(await plain.start(5, resumeOptions('file')), 0, plain.lines.join('\n'));
+  const [plainRun, ...plainMore] = plain.runs();
+  assert.deepEqual(plainMore, [], plain.lines.join('\n'));
+  assert.ok(plainRun.includes('--resume') && plainRun.includes(KEPT_SESSION), plainRun.join(' '));
+  assert.equal(plainRun.at(-1), 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
+    + '--waits 5 --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. '
+    + 'Otherwise carry on with card #5.');
+
+  // A Home job: card 5's finished session of the enrolled project, bound to its repository, resumes from the Home.
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled]);
+  const main = pinGit(home, 'rev-parse', 'refs/heads/main');
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches: [5] });
+  const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' };
+  addKept(job, 't11', 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': 'R_enrolled' });
+  Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
+  Object.assign(job.details.t11, { cwd: enrolled, name: 'enrolled-job-5' });
+  launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
+  assert.equal(await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, ...resumeOptions('file') }), 0, job.lines.join('\n'));
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], job.lines.join('\n'));
+  assert.ok(run.includes('--resume') && run.includes(KEPT_SESSION), run.join(' '));
+  // The clone's own workflow contracts differ from the Home's version the job keeps, so the start appends its drift notice
+  // after the prompt; the prompt is the text before it.
+  const [prompt] = run.at(-1).split(' Workflow drift: ');
+  assert.equal(prompt, 'Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
+    + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+    + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.');
+});
+
 test('ANTI-REGRESSION: a job whose session cannot be resumed is reported with its cause and no session starts', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // Each failed check refuses before any kill or launch, naming the session, its cause and the record to remove.

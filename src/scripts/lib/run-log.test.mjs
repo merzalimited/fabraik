@@ -2352,6 +2352,105 @@ test('a failure message reaches only the local reasons line', (t) => {
   });
 });
 
+// new behaviour: a Home job's worklog is the Home's, outside the product worktree, so its receipt and failure reasons are
+// written only into the verified Home folder, the reasons only where the Home's Git ignores the log.
+test("ANTI-REGRESSION: a Home job's receipt and failure reasons reach only an ignored log in the verified Home worklog", (t) => {
+  withDir((dir) => {
+    const token = 'lin_api_SYNTHETIC0000';
+    const message = `token ${token} {{STOP_CONDITION}}`;
+    const title = 'Re-prove your own test {{STOP_CONDITION}} \ud800';
+    let count = 0;
+    // A Home whose fetched main ignores .claude/ and lists the coordinated clone at projects/enrolled, which ignores
+    // nothing, and card 5's job worktree of the clone at the Home's worktrees/enrolled/job-5.
+    const homeJob = () => {
+      const home = join(dir, `home-${count}`);
+      const outside = join(dir, `outside-${count++}`);
+      git(dir, 'init', '-q', '-b', 'main', home);
+      writeFileSync(join(home, '.gitignore'), '.claude/\n');
+      git(home, 'add', '.gitignore');
+      git(home, 'commit', '-q', '-m', 'home');
+      git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      const clone = join(home, 'projects', 'enrolled');
+      git(dir, 'init', '-q', '-b', 'main', clone);
+      writeFileSync(join(clone, 'tracked.txt'), 'committed\n');
+      git(clone, 'add', 'tracked.txt');
+      git(clone, 'commit', '-q', '-m', 'clone');
+      mkdirSync(join(home, '.agents'));
+      writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+        repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+      const worktree = join(home, 'worktrees', 'enrolled', 'job-5');
+      mkdirSync(dirname(worktree), { recursive: true });
+      git(clone, 'worktree', 'add', '-q', '-b', 'job/5', worktree);
+      mkdirSync(outside);
+      const log = join(home, '.claude', 'worklog', 'enrolled', 'job_5.md');
+      return { home, worktree, outside, log };
+    };
+    const failing = (root) => ({ ...PASSING_REPORT, pass: 0, fail: 1, notPassed: [[join(root, 'x.test.mjs'), title, 0, 'fail', token, message]] });
+    // Real Git answers every call; a case may answer the ignore probe itself.
+    /** @param {{ worktree: string }} job @param {{ ignore?: SpawnStub, result?: { status: number } }} [options] */
+    const homeRun = (job, { ignore, result = { status: 1 } } = {}) => {
+      const fake = fakeSpawn({
+        git: (file, args, options) => (ignore && args[0] === 'check-ignore' ? ignore(file, args, options) : spawnSync(file, args, options)),
+        child: (file, args, options) => {
+          const report = reportDestination(args, options);
+          if (report) writeReport(report, failing(job.worktree));
+          return result;
+        },
+      });
+      return runMain(job.worktree, ['outcomes', '--', ...INSTRUMENTED], { spawnSync: fake.spawnSync });
+    };
+    const logLines = (log) => (existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []);
+    const status = (worktree) => spawnSync('git', ['status', '--porcelain'], { cwd: worktree, encoding: 'utf8' }).stdout;
+
+    // Eligible: the Home worklog folder does not exist yet, and the Home's Git ignores the log.
+    const eligible = homeJob();
+    const r = homeRun(eligible);
+    assert.equal(r.exitCode, 1, 'the command fails as the child did');
+    for (const [where, text] of [['output.log', r.stdout], ['output.error', r.stderr]]) {
+      assert.equal(text.includes(token), false, `${where} must not hold the failure message`);
+      assert.equal(text.includes('{{'), false, `${where} must not hold a template slot`);
+    }
+    const lines = logLines(eligible.log);
+    assert.equal(lines.length, 2, `the Home worklog holds the receipt and its reasons line: ${r.stderr}`);
+    const [receipt, reasonsLine] = lines;
+    assert.equal(receipt.includes(token) || receipt.includes('{{'), false, 'the receipt holds neither the failure message nor a template slot');
+    assert.ok(receipt.endsWith(` head=${head(eligible.worktree)} tree=clean diff=none`), `the subject is the product's commit and clean tree: ${receipt}`);
+    assert.deepEqual(testsField(receipt).value.notPassed, [['x.test.mjs', title, 0, 'fail']]);
+    assert.deepEqual(JSON.parse(REASONS.exec(reasonsLine)?.[1] ?? 'null'), [[token, message]]);
+    assert.equal(r.stdout, `${receipt}\n`, 'output.log prints the receipt only');
+    assert.equal(status(eligible.worktree), '', 'the product worktree stays clean');
+    assert.equal(existsSync(join(eligible.worktree, '.claude')), false, 'nothing is written in the product worktree');
+
+    // Unignored: the folder is real but the ignore probe answers no, so the receipt is written alone.
+    const unignored = homeJob();
+    mkdirSync(dirname(unignored.log), { recursive: true });
+    const u = homeRun(unignored, { ignore: () => ({ status: 1, stdout: '' }) });
+    const unignoredLines = logLines(unignored.log);
+    assert.equal(unignoredLines.length, 1, `the Home worklog holds the receipt alone: ${u.stderr}`);
+    assert.equal(u.stderr, 'run-log: reasons line not written (the log is not a Git-ignored file)\n');
+    assert.equal(u.stdout, `${unignoredLines[0]}\n`);
+    assert.equal(existsSync(join(unignored.worktree, '.claude')), false, 'nothing is written in the product worktree');
+
+    // Redirected ancestor: the Home's .claude/worklog is a link to an outside folder holding a real enrolled folder, and
+    // the ignore probe answers yes; the write is refused and nothing reaches the outside folder.
+    const refused = linkRefused(dir, 'junction');
+    if (refused) {
+      t.skip(`the redirected ancestor: ${refused}`);
+      return;
+    }
+    const redirected = homeJob();
+    mkdirSync(join(redirected.outside, 'enrolled'));
+    mkdirSync(join(redirected.home, '.claude'));
+    symlinkSync(redirected.outside, join(redirected.home, '.claude', 'worklog'), 'junction');
+    const d = homeRun(redirected, { ignore: (file, args) => ({ status: 0, stdout: `${args.at(-1)}\n` }), result: { status: 0 } });
+    assert.notEqual(d.exitCode, 0, 'a refused write fails the run');
+    assert.ok(d.stderr.includes(join(redirected.home, '.claude', 'worklog')), `the refusal names the redirected folder: ${d.stderr}`);
+    assert.equal(d.stdout, '', 'no receipt is printed');
+    assert.deepEqual(readdirSync(join(redirected.outside, 'enrolled')), [], 'no receipt is written outside the Home');
+    assert.equal(existsSync(join(redirected.worktree, '.claude')), false, 'nothing is written in the product worktree');
+  });
+});
+
 test('parseReceipt reads receipts with and without a tests field and refuses a malformed one', () => {
   const head = 'a'.repeat(40);
   const line = (tests) => `- 2026-11-22T10:00:00.000Z | focused | \`["node","--test","a.test.mjs"]\` | exit 1 | completed=2026-11-22T10:00:01.000Z | elapsedMs=12 | rerunReason=\`null\` | temp=empty | ${tests === undefined ? '' : `tests=${tests} | `}scope=root | head=${head} tree=clean diff=none`;
