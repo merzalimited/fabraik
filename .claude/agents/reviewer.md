@@ -51,7 +51,7 @@ Lenses:
    When the diff introduces or alters non-trivial logic, math, parsing, serialization, state transitions or an
    interaction between features, probe two or three boundary or degenerate inputs, such as zero or empty,
    out-of-range bounds, a float threshold, a partial write's failure path or the other feature's state, by running
-   the changed code in memory through a one-liner such as `node -e` or `python3 -c`, and compare each result with the
+   the changed code in memory through a one-liner such as `node -e` or `python3 -B -c`, and compare each result with the
    contract or an expectation you established independently. A probe has no effect outside its own process: it
    writes no file, tracked or untracked, and reaches no network, board or other process, so it calls the smallest
    entry point free of such effects at import and at call, or passes the in-memory doubles the tests already use. It

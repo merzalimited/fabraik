@@ -663,7 +663,7 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "a95708e41d884c278c7250db974b639ea5c344df38313271d1d4a02d06944fc0"
+      "sha256": "e8a13e0920a84064aa1b2633baa05eae2eea65bc59fad6a193a934becd240c01"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
@@ -1155,7 +1155,7 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "93abfa2da545280592d5b3a2389597507ff199abc7daedb782996da3f183a857"
+      "sha256": "4786d9cc6b7260f2cd6c58c51325e49a01674796a431573727241439aa898a56"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
