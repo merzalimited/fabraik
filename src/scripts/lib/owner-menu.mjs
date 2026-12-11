@@ -34,7 +34,7 @@ import { dirname, isAbsolute, join, normalize, parse, resolve, sep, win32 } from
 import { isDeepStrictEqual } from 'node:util';
 import { containedEntry } from './checkout-context.mjs';
 import { longRealpath } from './factory-sync.mjs';
-import { coordinatedHomeProjects, homeJobOf } from './home-project.mjs';
+import { homeJobOf, listedProjects } from './home-project.mjs';
 import { REPLY_MAX, redact, savedIdentity } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
 
@@ -194,14 +194,16 @@ function currentVersion({ card, git }, cwd) {
   return { head, identity: savedIdentity(card, cwd, head, git) };
 }
 
-// The checkout a deliver menu's version is read from, with git run there: the session's own `cwd`, or, where `cwd` is a
-// Home root, the worktree of card `card` that homeJobOf confirms for the listed project whose repositoryId is `repo`. A Home
-// naming no such worktree throws, so the version is unread rather than the Home's own.
+// The checkout a deliver menu's version is read from, with git run there: where a coordinated project `cwd`'s Home list
+// names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise the
+// session's own `cwd`, as for a Home's own job. A Home naming no such worktree for that project throws, so the version
+// is unread rather than the Home's own.
 function deliverCheckout({ card, repo, git }, cwd) {
-  if (!existsSync(join(cwd, '.agents', 'home-projects.json'))) return { worktree: cwd, git };
-  const job = coordinatedHomeProjects(cwd).map(({ name }) => homeJobOf(join(cwd, 'worktrees', name, `job-${card}`), cwd))
-    .find((found) => found?.entry.repositoryId === repo);
-  if (!job) throw new Error(`the Home ${cwd} names no worktree of card ${card} for repository ${repo ?? '(PRE_APPROVED_RUN_REPO unset)'}`);
+  const listed = listedProjects(cwd)?.find((entry) => entry.coordinated === true && entry.repositoryId !== undefined
+    && entry.repositoryId === repo);
+  if (!listed) return { worktree: cwd, git };
+  const job = homeJobOf(join(cwd, 'worktrees', listed.name, `job-${card}`), cwd);
+  if (!job) throw new Error(`the Home ${cwd} names no worktree of card ${card} for repository ${repo}`);
   return { worktree: job.worktree, git: (args) => git(['-C', job.worktree, ...args]) };
 }
 

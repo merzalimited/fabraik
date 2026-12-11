@@ -195,14 +195,16 @@ export function launchableEntryAt(home, root, runtimes) {
 /**
  * Whether `dir` is an enrolled project's clone by its position: <home>/projects/<name>, where the home at <home> lists
  * <name> as an entry launchableEntry admits under the runtimes `runtimesOf(home)` reads from the home's fetched main.
- * False where the home keeps no list, lists no clone at `dir` or lists one that records no repositoryId. Otherwise a
- * list or settings read that fails, or a launch check the entry fails, throws its cause.
+ * The entry is the one whose clone is `dir` or whose name is `dir`'s folder name, so an entry named after the folder
+ * that records another path fails the launch check. False where the home keeps no list, lists no such entry or lists
+ * one that records no repositoryId. Otherwise a list or settings read that fails, or a launch check the entry fails,
+ * throws its cause.
  * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
  */
 export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: home, home }).runtimes) {
   if (basename(dirname(dir)) !== 'projects') return false;
   const home = dirname(dirname(dir));
-  const entry = listedProjects(home)?.find((candidate) => samePath(candidate.path, dir));
+  const entry = listedProjects(home)?.find((candidate) => samePath(candidate.path, dir) || candidate.name === basename(dir));
   if (entry?.repositoryId === undefined) return false;
   try {
     launchableEntry(entry, home, runtimesOf(home));
@@ -214,8 +216,9 @@ export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: h
 
 /** @typedef {{ home: string, entry: HomeProjectEntry & { repositoryId: string }, worktree: string, worklog: string }} HomeJob */
 
-// The home job at `path` as `{ job }`, `{ refusal }` naming the check a worktree at a home job's position fails under a
-// home that keeps a list, or null where `path` is at no such position; a list or settings file that cannot be read throws.
+// The home job at `path` as `{ job }`, `{ refusal }` naming the check a worktree at the position of a coordinated project
+// the home lists fails, or null where `path` is at no such position, the home keeping no list or listing no coordinated
+// project of that name; a list or settings file that cannot be read throws.
 /** @param {string} path @param {string} [home] @returns {{ job: HomeJob } | { refusal: string } | null} */
 function homeJobAt(path, home) {
   const projectFolder = dirname(realPath(path));
@@ -227,7 +230,7 @@ function homeJobAt(path, home) {
   if (projects === null) return null;
   const refusal = (cause) => ({ refusal: `${join(owner, '.agents', 'home-projects.json')}: ${cause}` });
   const listed = projects.find((candidate) => candidate.name === name && candidate.coordinated === true);
-  if (listed === undefined) return refusal(`no coordinated project is named "${name}"`);
+  if (listed === undefined) return null;
   const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner }) });
   let entry;
   let worktree;
@@ -253,9 +256,10 @@ export function homeJobOf(path, home) {
 }
 
 /**
- * The home job at `path` as homeJobOf finds it, null where `path` is not at `<home>/worktrees/<name>/<job>` or that home
- * keeps no project list. A worktree at that position which the home's list does not admit throws the failed check, so
- * a caller never falls back to treating it as an ordinary checkout.
+ * The home job at `path` as homeJobOf finds it, null where `path` is not at `<home>/worktrees/<name>/<job>`, that home
+ * keeps no project list or it lists no coordinated project `<name>`. A worktree at a coordinated project's position
+ * which the home does not admit throws the failed check, so a caller never falls back to treating it as an ordinary
+ * checkout.
  * @param {string} path
  * @returns {HomeJob | null}
  */
@@ -282,9 +286,13 @@ export function readJobPolicy({ cwd, home = homeJobOf(cwd)?.home, herdr = false 
   return readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? cwd }), herdr });
 }
 
-// Every project the home at `home` lists, null where it keeps no list. A list that exists must be valid, so one that
-// cannot be read throws rather than reading as no projects.
-function listedProjects(home) {
+/**
+ * Every project the home at `home` lists, null where it keeps no list. A list that exists must be valid, so one that
+ * cannot be read throws rather than reading as no projects.
+ * @param {string} home
+ * @returns {HomeProjectEntry[] | null}
+ */
+export function listedProjects(home) {
   const listPath = join(home, '.agents', 'home-projects.json');
   if (lstatSync(listPath, { throwIfNoEntry: false }) === undefined) return null;
   return readList(home, listPath, (cause) => new Error(`${listPath}: ${cause}`));
