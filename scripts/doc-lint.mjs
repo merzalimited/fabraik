@@ -43,7 +43,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { docLintVerdict } from './lib/doc-lint-verdict.mjs';
 import { treeSettings } from './lib/runtimes.mjs';
 
@@ -115,7 +115,7 @@ async function main() {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (import.meta.main) {
   try {
     process.exitCode = await main();
   } catch (err) {
