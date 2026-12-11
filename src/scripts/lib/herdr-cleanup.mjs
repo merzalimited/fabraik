@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { herdrCommand, jobTerminalListing, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
-import { checkedJobCheckout, coordinatorTerminals, deliveryProcessStart, integrationGitDir, jobLaunchMarks, listSpaces, readCodexBinding } from './coordinator.mjs';
+import { checkedJobCheckout, coordinatorTerminals, deliveryProcessStart, herdrLaunchArgv, integrationGitDir, jobLaunchMarks, listSpaces, readCodexBinding } from './coordinator.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { deliveryOriginSlug } from './home-project.mjs';
 import { readOrigin } from './merge-evidence.mjs';
@@ -775,9 +775,12 @@ export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, 
   }
 
   const lead = await readRecord(hc, parent, 'verify the witness parent', (value) => value);
+  const leadLaunch = Array.isArray(lead?.argv) ? herdrLaunchArgv(lead.argv) : [];
+  const leadEnd = leadLaunch.findIndex((word, index) => index > 0 && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+  const leadEnv = leadLaunch.slice(1, leadEnd < 0 ? undefined : leadEnd);
   if (lead?.address !== parent || !positiveInteger(lead.created_ms) || lead.created_ms > created
       || !managedPath(lead.cwd) || (lead.state !== 'live' && lead.state !== 'finished')
-      || !Array.isArray(lead.argv) || lead.argv[0] !== LAUNCH_PROGRAM || !lead.argv.includes('FABRAIK_COORDINATED_COORDINATOR=1')) {
+      || leadLaunch[0] !== LAUNCH_PROGRAM || !leadEnv.includes('FABRAIK_COORDINATED_COORDINATOR=1')) {
     throw new Error('the native Claude job parent could not be verified');
   }
   const { space, terminals } = await coordinatorTerminals({ root, coordinatorRoot: lead.cwd, herdrApp: herdrCommand('herdr-app', 5000), hc });
