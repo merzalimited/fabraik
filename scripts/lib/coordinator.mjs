@@ -2079,8 +2079,10 @@ async function removeReplacement(hc, address) {
 export const jobPrompt = (card) => `Run the resume skill for card #${card} as a Herdr job.`;
 // The prompt of a job the home launches at its root for its enrolled project `name`.
 export const homeJobPrompt = (card, name) => `Run the resume skill for card #${card} of the Home project ${name} as a Herdr job, from the Home root.`;
+// A path the shell would split or expand is one single-quoted word, each embedded quote written '\''.
+const shellWord = (text) => (/^[A-Za-z0-9_./:@%+,=-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 // A home job, given its `home` and project `name`, reads its waits through its project and its home job worktree.
-const resumePrompt = (card, homeJob) => `Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs ${homeJob ? `--project ${homeJob.name} --waits ${card} --worktree ${join(homeJob.home, 'worktrees', homeJob.name, `job-${card}`)}` : `--waits ${card}`} --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #${card}.`;
+const resumePrompt = (card, homeJob) => `Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs ${homeJob ? `--project ${homeJob.name} --waits ${card} --worktree ${shellWord(join(homeJob.home, 'worktrees', homeJob.name, `job-${card}`))}` : `--waits ${card}`} --herdr; if it still names show-me-first, ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #${card}.`;
 const bindFirst = 'First run exactly node scripts/coordinator.mjs bind-job from the integration root. Stop if it fails. ';
 
 // The coordinator setting of fetched main, or a throw naming the specific fault: readCoordinator redacts the validator's refusal for the guard, and the coordinator's own output may name it (doc-lint and the fabraik check print the same refusals).
