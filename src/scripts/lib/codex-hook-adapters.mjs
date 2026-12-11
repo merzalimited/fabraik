@@ -36,17 +36,36 @@ function nativeTerminal(address, root, env, killSignal) {
   return terminal;
 }
 
-// The guard reads the private launcher prefix from Herdr, independently of the hook's inherited marks.
+// The guard reads the private launcher prefix from Herdr, independently of the hook's inherited marks. The marks follow
+// jobLaunchMarks: a job a home launches for an enrolled project carries both the repository and the workflow root mark,
+// any other job neither; `repositoryId` and `workflowRoot` are undefined for the latter.
 function nativeCodexLaunch(argv) {
   if (!Array.isArray(argv)) return undefined;
-  const [launcher, run, cardMark, coordinated, program, daemon, enable, mode] = argv;
+  const [launcher, run, cardMark, ...rest] = argv;
+  const repositoryId = typeof rest[0] === 'string' ? /^PRE_APPROVED_RUN_REPO=([A-Za-z0-9_+/=-]+)$/.exec(rest[0])?.[1] : undefined;
+  if (repositoryId !== undefined) rest.shift();
+  const [coordinated] = rest.splice(0, 1);
+  const workflowRoot = typeof rest[0] === 'string' ? /^FABRAIK_WORKFLOW_ROOT=(.+)$/.exec(rest[0])?.[1] : undefined;
+  if (workflowRoot !== undefined) rest.shift();
+  const [program, daemon, enable, mode] = rest;
   const runStart = typeof run === 'string' ? /^PRE_APPROVED_RUN_SESSION=(.+)$/.exec(run)?.[1] : undefined;
   const card = typeof cardMark === 'string' ? Number(/^PRE_APPROVED_RUN_CARD=([1-9]\d*)$/.exec(cardMark)?.[1]) : NaN;
   if (launcher === '/usr/bin/env' && runStart && UTC_SECOND.test(runStart) && Number.isSafeInteger(card)
       && coordinated === 'FABRAIK_COORDINATED_JOB=1'
+      && (repositoryId === undefined) === (workflowRoot === undefined) && (workflowRoot === undefined || isAbsolute(workflowRoot))
       && (program === 'codex' || (typeof program === 'string' && isAbsolute(program) && basename(program) === 'codex'))
-      && daemon === '--no-daemon' && enable === '--enable' && mode === 'default_mode_request_user_input') return { card, runStart, program };
+      && daemon === '--no-daemon' && enable === '--enable' && mode === 'default_mode_request_user_input') {
+    return { card, runStart, program, repositoryId, workflowRoot };
+  }
   return undefined;
+}
+
+// Whether the launcher's environment words carry a home mark, so a launch nativeCodexLaunch cannot read is no plain job.
+function carriesHomeMark(argv) {
+  if (!Array.isArray(argv)) return false;
+  const words = argv.slice(1);
+  const end = words.findIndex((word) => typeof word !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+  return words.slice(0, end < 0 ? words.length : end).some((word) => /^(?:PRE_APPROVED_RUN_REPO|FABRAIK_WORKFLOW_ROOT)=/.test(word));
 }
 
 function checkedNativeBindingCard({ address, parent, created_ms: created, cwd }, root, env) {
@@ -138,7 +157,8 @@ function nativeBindIdentity(terminal, root) {
       || !Number.isFinite(instant) || new Date(instant).toISOString() !== runStart.replace('Z', '.000Z')
       || typeof space !== 'string' || !space || labels['herdr.space'] !== space
       || typeof tab !== 'string' || !tab) throw new Error('unverified Herdr job identity');
-  return { address, parent, created, pid, card, runStart, space, tab };
+  return { address, parent, created, pid, card, runStart, space, tab,
+    repository: labels['fabraik.repository'], workflow: labels['fabraik.workflow'] };
 }
 
 function nativeBindRollout(payload, root, sessionCwd, env) {
@@ -423,12 +443,27 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     verifyForeground();
 
     check = 'the native project space, job tab and Coordinator parent could not be verified';
-    const { coordinatorTerminals, codexBindingPath, integrationGitDir, readCodexBinding, COORDINATOR_PROGRAMS } = await import('./coordinator.mjs');
+    // The launch scope must agree with placement: a plain job's space is the root's, a home-launched job's the clone's.
+    const launch = nativeCodexLaunch(terminal.argv);
+    const home = launch?.workflowRoot !== undefined;
+    if (home ? launch.card !== job.card || launch.runStart !== job.runStart : carriesHomeMark(terminal.argv)) {
+      throw new Error('unverified launch scope');
+    }
+    const { coordinatorTerminals, codexBindingPath, integrationGitDir, listSpaces, readCodexBinding, COORDINATOR_PROGRAMS, FULL_COMMIT } = await import('./coordinator.mjs');
     const herdrRead = (program) => async (args) => {
       const result = hostRead(program, args, root, env);
       return { code: result.status ?? 1, stdout: result.stdout ?? '', stderr: '' };
     };
-    const { space, terminals } = await coordinatorTerminals({ root, herdrApp: herdrRead('herdr-app'), hc: herdrRead('hc') });
+    const herdrApp = herdrRead('herdr-app');
+    const hc = herdrRead('hc');
+    let folder = root;
+    if (home) {
+      const spaces = (await listSpaces(herdrApp)).filter(({ id, machine }) => id === job.space && machine === null);
+      if (spaces.length !== 1) throw new Error('unverified project space');
+      [{ folder }] = spaces;
+      if (folder === root || realpathSync.native(folder) !== folder) throw new Error('unverified project folder');
+    }
+    const { space, terminals } = await coordinatorTerminals({ root: folder, coordinatorRoot: root, herdrApp, hc });
     const running = terminals.filter(({ running }) => running);
     const [parent] = running;
     const runtime = COORDINATOR_PROGRAMS.get(parent?.foregroundName);
@@ -437,6 +472,10 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
         || !runtime || tabs?.length !== 1 || tabs[0].id !== job.tab
         || !Array.isArray(tabs[0].terminals) || tabs[0].terminals.filter(({ terminal }) => terminal === job.address).length !== 1) {
       throw new Error('unverified project or Coordinator identity');
+    }
+    // A Coordinator running in the project's own space would also claim this project's jobs.
+    if (home && (await coordinatorTerminals({ root: folder, herdrApp, hc })).terminals.some(({ running }) => running)) {
+      throw new Error('a project-space Coordinator is running');
     }
 
     check = 'the Git integration root or installed Coordinator runtime could not be verified';
@@ -449,12 +488,25 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     }
     if (!installed.includes('codex')) return `${CODEX_HERDR_UNAVAILABLE}: Codex is not installed on fetched main`;
 
+    let entry;
+    if (home) {
+      check = 'the enrolled project or the home workflow pin could not be verified';
+      const { launchableEntryAt } = await import('./home-project.mjs');
+      const { workflowStore } = await import('./workflow-pin.mjs');
+      entry = launchableEntryAt(root, folder, installed);
+      if (typeof job.workflow !== 'string' || !FULL_COMMIT.test(job.workflow)
+          || launch.workflowRoot !== join(workflowStore(root), job.workflow)) throw new Error('unverified workflow pin');
+    }
+
     check = 'the canonical origin repository could not be verified';
     const { checkedOriginRepository, isCanonicalLeadFolder } = await import('./pre-approved-run.mjs');
     verifyForeground();
-    const { repository } = checkedOriginRepository({ git, exec,
+    const { repository } = checkedOriginRepository({ ...(home ? hostRepositoryReads(folder, env) : { git, exec }),
       changedMessage: 'origin changed during Codex binding' });
     if (!/^[A-Za-z0-9_+/=-]+$/.test(repository.id)) throw new Error('unverified repository ID');
+    if (home && (repository.id !== entry.repositoryId || repository.id !== job.repository || repository.id !== launch.repositoryId)) {
+      throw new Error('unverified project repository');
+    }
 
     check = 'the private acknowledgment could not be recorded without replacing conflicting state';
     const { capLock } = await import('./cap-lock.mjs');
@@ -462,10 +514,13 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     const path = codexBindingPath(root, job.address, env);
     const delivery = dirname(path);
     prepareBindingFolders(dirname(delivery), delivery, isCanonicalLeadFolder);
-    const record = {
-      version: 1, root, repositoryId: repository.id, card: job.card, runStart: job.runStart,
+    const identity = {
+      root, repositoryId: repository.id, card: job.card, runStart: job.runStart,
       terminalAddress: job.address, terminalCreatedMs: job.created, parentAddress: job.parent, threadId: thread,
     };
+    const record = home
+      ? { version: 2, ...identity, projectRoot: folder, spaceId: job.space, tabId: job.tab, workflow: job.workflow }
+      : { version: 1, ...identity };
     await capLock(delivery, async () => writeCodexBinding(path, record, {
       readBinding: () => readCodexBinding({ root, address: job.address, env }), isCanonicalLeadFolder, verifyForeground,
     }));

@@ -1658,7 +1658,11 @@ export function checkedJobCheckout(root, card, git) {
   return { worktree, admin };
 }
 
-const BIND_FIELDS = 'card,parentAddress,repositoryId,root,runStart,terminalAddress,terminalCreatedMs,threadId,version';
+// Version 2 binds an enrolled project's job launched at its home: `root` is the home, `projectRoot` the project's clone.
+const BIND_FIELDS = new Map([
+  [1, 'card,parentAddress,repositoryId,root,runStart,terminalAddress,terminalCreatedMs,threadId,version'],
+  [2, 'card,parentAddress,projectRoot,repositoryId,root,runStart,spaceId,tabId,terminalAddress,terminalCreatedMs,threadId,version,workflow'],
+]);
 
 // Both the host writer and the reader locate the acknowledgment from the canonical root and native address.
 export function codexBindingPath(root, address, env = process.env) {
@@ -1695,14 +1699,28 @@ export function readCodexBinding({ root, address, env = process.env }) {
   return validateCodexBinding(binding, root, address);
 }
 
-/** @typedef {{ version: 1, root: string, repositoryId: string, card: number, runStart: string, terminalAddress: string, terminalCreatedMs: number, parentAddress: string, threadId: string }} CodexBinding */
+/** @typedef {{ version: 1 | 2, root: string, repositoryId: string, card: number, runStart: string, terminalAddress: string, terminalCreatedMs: number, parentAddress: string, threadId: string, projectRoot?: string, spaceId?: string, tabId?: string, workflow?: string }} CodexBinding */
 
 /** @returns {CodexBinding} */
 function validateCodexBinding(binding, root, address) {
-  if (!binding || typeof binding !== 'object' || Object.keys(binding).sort().join(',') !== BIND_FIELDS || binding.version !== 1) {
+  if (!binding || typeof binding !== 'object' || Object.keys(binding).sort().join(',') !== BIND_FIELDS.get(binding.version)) {
     throw new Error('Codex bind record has an invalid schema or version');
   }
   if (binding.root !== root) throw new Error('Codex bind record has a different root');
+  if (binding.version === 2) {
+    const { projectRoot, spaceId, tabId, workflow } = binding;
+    let canonical = false;
+    try {
+      canonical = managedPath(projectRoot) && realpathSync.native(projectRoot) === projectRoot;
+    } catch {
+      // A project root that cannot be resolved is not canonical.
+    }
+    if (!canonical || projectRoot === root) throw new Error('Codex bind record has an invalid project root');
+    if (typeof spaceId !== 'string' || !spaceId || typeof tabId !== 'string' || !tabId) {
+      throw new Error('Codex bind record has an invalid project space or job tab');
+    }
+    if (typeof workflow !== 'string' || !FULL_COMMIT.test(workflow)) throw new Error('Codex bind record has an invalid workflow commit');
+  }
   if (binding.terminalAddress !== address) throw new Error('Codex bind record has a different terminal address');
   if (typeof binding.repositoryId !== 'string' || !/^[A-Za-z0-9_+/=-]+$/.test(binding.repositoryId)) {
     throw new Error('Codex bind record has an invalid repository ID');

@@ -1605,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "6ce5aef65939949f8c3670ad26d26537c2582017eb8f2eebb58a7a2c3af46b6c"
+      "sha256": "f802e9930af7d1e462a91da1db5cacb254013b025d612eec6471348354f71e64"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "425e06090ca3331d132f81401125cb585ccaac22f23a7657fae8dfd071e1d202"
+      "sha256": "f1428b725fc713082d6a0a4922a2af157b4a815e2132d62a21fd75070cf5edf9"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
