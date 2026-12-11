@@ -1263,7 +1263,7 @@ test("ANTI-REGRESSION: a Claude job under Herdr's shell-wrapped Coordinator reco
     assert.deepEqual(namedWitnesses(), [], `a wrapped parent was witnessed: ${JSON.stringify(leadArgv)}`);
     assert.match(stderr, /the native Claude job parent could not be verified/);
   }
-  const { stderr } = hook({ leadArgv: [B, '-ic', W, B, '/usr/bin/env', marker, ...tail] });
+  const { stderr } = hook({ leadArgv: [B, '-ic', W, B, '/usr/bin/env', 'ANTHROPIC_MODEL=claude-opus-5-5', 'CLAUDE_CODE_EFFORT_LEVEL=xhigh', marker, ...tail] });
   assertPrivateWitness(witness, `${JSON.stringify(record)}\n`,
     `claude under the wrapped Coordinator did not record the checkout witness: ${stderr}`);
 });
