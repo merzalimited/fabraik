@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "ddf8730f19abb42054d21d514f16b02b1aa7072e32eab69cc4321f63a27411dd"
+      "sha256": "3fd7bd4219c90012b91fab860fda5f1530b27c51fc9200acb8bc505f11477d26"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
