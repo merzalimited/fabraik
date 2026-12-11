@@ -1272,6 +1272,74 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
   assert.deepEqual(failed, []);
 });
 
+// new behaviour: card #250's review repair R13. A project sweep removes an enrolled job only on proof of its own terminal
+// generation, so readable native lists that hold no record of the job, with no witness and no checkpoint, keep it.
+// Oracle: .agents/skills/resume/references/home-job.md (removal only through the scoped project sweep on the job's own
+// witness). Recurring cost: one disposable Home fixture with real Git and native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: a project sweep keeps a merged enrolled job whose native lists hold no record of it and which has no witness or checkpoint', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true });
+  const address = f.addressOf(card);
+  const proof = f.coordinates.bytes(card);
+  unlinkSync(proof.witness);
+  // The job's kept terminal and its pane were removed, so neither native list names the job.
+  wakeChangeNative(f, (world) => {
+    delete world.records[address];
+    for (const space of world.listings.spaces) {
+      space.tabs = space.tabs.filter(({ terminals }) => !terminals.some(({ terminal }) => terminal === address));
+    }
+  });
+  assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
+  const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected']));
+  assert.equal(observed.result.status, 4, observed.said);
+  assert.deepEqual(observed.trace.filter(wakeGitEffect), [], observed.said);
+  assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
+  assert.deepEqual(observed.writes, [], observed.said);
+});
+
+// new behaviour: card #250's review repair R14. Only the Coordinator's scoped project sweep removes an enrolled project's
+// job, so the unscoped closeout sweep run at the Home keeps a finished job of an entry that records a repositoryId, even
+// with its valid witness, and names that hold; a legacy entry with no repositoryId keeps ordinary cleanup.
+// Oracle: .agents/skills/resume/references/home-job.md and the cleanup hold sentence HOME_SWEEP_ONLY in
+// closeout-cleanup.mjs. Recurring cost: two disposable Home fixtures with real Git and native command doubles, two sweeps,
+// no network.
+test('ANTI-REGRESSION: the unscoped closeout sweep at the Home keeps an enrolled project\'s finished job and names the project sweep', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const HOME_SWEEP_ONLY = "an enrolled project's job is removed only by the Home's project sweep";
+  const fixture = () => {
+    const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true, finished: true });
+    assert.equal(wakeBytes(f.coordinates.bytes(card).witness), f.original.get(card));
+    // The unscoped sweep starts at the Home's own checkout, which reads its origin before it reaches the listed projects.
+    f.git(f.launchRoot, 'remote', 'add', 'origin', `https://github.com/${ENROLLED_OWNER}/home.git`);
+    return f;
+  };
+  const closeoutSweep = (f) => wakeOutcome(f.effect(['--sweep'], join(SCRIPTS, 'closeout-cleanup.mjs')));
+
+  const legacy = fixture();
+  const list = join(legacy.launchRoot, '.agents', 'home-projects.json');
+  const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+  writeFileSync(list, JSON.stringify({ projects: projects.map(({ repositoryId: _recorded, ...entry }) => entry) }));
+  legacy.git(legacy.launchRoot, 'commit', '-qam', 'list the project as a legacy entry');
+  legacy.git(legacy.launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const ordinary = closeoutSweep(legacy);
+  // A legacy entry's clone keeps no settings of its own, so ordinary cleanup removes the merged job without Herdr.
+  assert.equal(ordinary.result.status, 0, ordinary.said);
+  assert.equal(ordinary.said.includes(HOME_SWEEP_ONLY), false, ordinary.said);
+  assert.deepEqual(legacy.targets(card), wakeAbsent, ordinary.said);
+  assert.deepEqual(ordinary.writes, [], ordinary.said);
+
+  const enrolled = fixture();
+  const kept = closeoutSweep(enrolled);
+  assert.equal(kept.result.status, 4, kept.said);
+  assert.ok(kept.said.includes(HOME_SWEEP_ONLY), kept.said);
+  assert.deepEqual(kept.trace.filter(wakeGitEffect), [], kept.said);
+  assert.deepEqual(enrolled.targets(card), enrolled.before.get(card), kept.said);
+  assert.deepEqual(kept.writes, [], kept.said);
+  assert.equal(wakeBytes(enrolled.coordinates.bytes(card).witness), enrolled.original.get(card));
+});
+
 // new behaviour: card #250's refinement. An entry that records a repositoryId takes the Home launch path only when it passes
 // the Home launch checks; one that fails them removes nothing and names the failed check, never falling back to the
 // clone's own cleanup. Oracle: the coordinator's revised S5 contract. Recurring cost: one disposable Home fixture with
