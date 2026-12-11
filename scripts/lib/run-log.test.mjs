@@ -2823,7 +2823,7 @@ test('a run-log copy without the history module prints a module-unavailable line
     // The copy a hook pins: run-log and its static imports, with no job-history.mjs beside them.
     mkdirSync(join(checkout, 'scripts', 'lib'), { recursive: true });
     copyFileSync(SCRIPT, join(checkout, 'scripts', 'run-log.mjs'));
-    for (const file of ['run-folder.mjs', 'run-receipt.mjs', 'posix-shell.mjs', 'home-project.mjs', 'merge-evidence.mjs', 'runtimes.mjs', 'factory-sync.mjs',
+    for (const file of ['run-folder.mjs', 'run-receipt.mjs', 'posix-shell.mjs', 'home-project.mjs', 'tracker.mjs', 'merge-evidence.mjs', 'runtimes.mjs', 'factory-sync.mjs',
       'seat-settings.mjs', 'check-agents.mjs', 'job-cards.mjs', 'gh-exec.mjs']) {
       copyFileSync(join(dirname(SCRIPT), 'lib', file), join(checkout, 'scripts', 'lib', file));
     }

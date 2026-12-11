@@ -36,7 +36,7 @@ const without = (runtime) => !PRESENT.includes(runtime) && `the settings file na
 const SHELL = posixShell();
 const NO_SHELL = 'a POSIX shell is required: install Git for Windows';
 // run-log.mjs and the modules it loads, which every copy of a hook's checkout or pin carries.
-const RUN_LOG_FILES = ['scripts/run-log.mjs', ...['run-folder', 'run-receipt', 'posix-shell', 'home-project', 'merge-evidence', 'runtimes',
+const RUN_LOG_FILES = ['scripts/run-log.mjs', ...['run-folder', 'run-receipt', 'posix-shell', 'home-project', 'tracker', 'merge-evidence', 'runtimes',
   'factory-sync', 'seat-settings', 'check-agents', 'job-cards', 'gh-exec'].map((name) => `scripts/lib/${name}.mjs`)];
 // Each hook with the program that launches it: Codex on native Windows runs hook commands in
 // PowerShell, so its Stop hook is the Node launcher, which must reproduce the `.sh` outcome exactly.

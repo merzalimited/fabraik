@@ -281,7 +281,7 @@ test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, a
 });
 
 // new behaviour: an entry may record its card kinds as `{ labels, types? }` mirroring KIND_LABELS and KIND_TYPES
-// (docs/INSTALL-ISSUE-TYPES.md); a missing value stays valid and a malformed one refuses the list naming the field.
+// (the issue-types install guide); a missing value stays valid and a malformed one refuses the list naming the field.
 const CARD_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
 const CARD_KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
 const withCardKinds = (cardKinds) => JSON.stringify({ projects: [entry({ cardKinds })] });

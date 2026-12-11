@@ -1453,7 +1453,7 @@
     },
     {
       "path": "scripts/lib/azure-api.test.mjs",
-      "sha256": "44f10682a1f0d37cb078642c226eea770949d1145d13b9caa1be9cf6c2905a06"
+      "sha256": "6a84b321911499c6ae7581850cd04a2af4d924351b3fd94e3f55eaaae5770214"
     },
     {
       "path": "scripts/lib/azure-card.mjs",
@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
-      "sha256": "f38e071e274963fa31fa99d6955de5d898eeee42ffa57635fde773ceee1b3678"
+      "sha256": "2a2cc724b2866103a9fb5cb5a643291e3362c5b5630fa768edb5bb01a09d191d"
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
@@ -1629,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "79c687c4d5d332bcdceb623950ac9fe219b7d9aa3a897ba55102a20ad0bca66d"
+      "sha256": "4f3bb0afc2f2e09dbd91144fc03430ada866e6fc38648e571fe46faec6b52703"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1697,7 +1697,7 @@
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "46a684fed53658851c1cff3fa4056a7a56db1bb733a70bc444551b0d9b7d9a7d"
+      "sha256": "db5dc6f8ffffe170f2d6aac1b631f301bbb69b691cb1a9fff7984596c8a7705a"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "a6a296c3ad04fff7e2871a7175d4b1a3d4d069dd6b5659febd06a1c038852aa8"
+      "sha256": "8cb752555cd3d26d6e79715740a98c5e295be793dfc3390c8275be66d2f2d68d"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1793,7 +1793,7 @@
     },
     {
       "path": "scripts/lib/prepush.test.mjs",
-      "sha256": "fa685f612c82608f2e5c6972abcacfed65eaa200b70cc2bbb0fa557fa7c0d9b9"
+      "sha256": "42e7055eeffa7f7840d7f48582457850dabe4fe0ace127c354bfcc8a6464314b"
     },
     {
       "path": "scripts/lib/pre-approved-run.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "0cdfca276f4667611aafc1093b0c2dc0d7c62850c87e418ac3c8d4661ccb28bc"
+      "sha256": "4da80faf0c89c9d8311973b2f96a400f231f19dc3ccdcbd50dbc88eb8e7f4884"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
-      "sha256": "f1cc6c8ad286c5d6ce0fe6cdf55027890ee6a19b8d6c60135eecb19409124f3d"
+      "sha256": "5b74b0777a5197c78daf062dbeadf7394f6a3665225a6b9a87d3115915a36419"
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",
@@ -1941,7 +1941,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "df96b896a6938bac4d87c0ed19bdf3b144fc96576becb7b83541887c8ab9f92a"
+      "sha256": "6fa8d1d5177efa67fd492dfd036d22fb79943cbda398dd2e64bed579cfefc545"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

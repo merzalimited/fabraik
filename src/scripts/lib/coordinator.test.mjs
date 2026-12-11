@@ -11726,7 +11726,7 @@ test('Home enrollment refuses Codex-only main settings', { skip: NO_EXTENSIONLES
   assert.match(said, /^FAIL Main Herdr setting\b(?=.*\bcodex\b)(?=.*\bclaude\b)(?=.*\brequir(?:es?|ed)\b)/im);
 });
 
-// The card kinds docs/INSTALL-ISSUE-TYPES.md gives an organization board, written by hand.
+// The card kinds the issue-types install guide gives an organization board, written by hand.
 const ORG_KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
 const productKinds = (labels, types) => `export const TRACKER = 'github';
 export const KIND_LABELS = ${JSON.stringify(labels)};
