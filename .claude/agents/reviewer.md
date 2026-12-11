@@ -48,6 +48,18 @@ Lenses:
    Attack any read of persisted or external data with corrupt and hostile input: prototype-polluting keys under
    plain-object lookup, duplicate ids, malformed records sharing error handling with a valid sibling. Check input-space completeness: line-boundary and anchor behaviour of new patterns,
    falsy-without-throwing parse results, assertions passing on a superstring.
+   When the diff introduces or alters non-trivial logic, math, parsing, serialization, state transitions or an
+   interaction between features, probe two or three boundary or degenerate inputs, such as zero or empty,
+   out-of-range bounds, a float threshold, a partial write's failure path or the other feature's state, by running
+   the changed code in memory through a one-liner such as `node -e` or `python3 -c`, and compare each result with the
+   contract or an expectation you established independently. A probe has no effect outside its own process: it
+   writes no file, tracked or untracked, and reaches no network, board or other process, so it calls the smallest
+   entry point free of such effects at import and at call, or passes the in-memory doubles the tests already use. It
+   uses synthetic values in place of any credential or private data. Quote each probe's input, output and the
+   expectation it was checked against in the finding it supports, leaving out any secret-bearing value. Where a probe
+   of a candidate's own trigger input shows it working, cite that probe in its `dismissed` reason. Where no such probe
+   can run, for lack of an interpreter, a dependency, a permitted command or an effect-free entry point, say so in
+   `failure_trace` instead of guessing its outcome.
    When a change affects how executable code handles untrusted input, permissions, secrets, sensitive data, or
    file or network access, check the changed behavior and the paths it newly enables for concrete security
    failures and report them under correctness.
