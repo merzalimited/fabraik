@@ -1241,7 +1241,7 @@ test("ANTI-REGRESSION: a Home-root session's quoted job worktree read records th
 // new behaviour: card #250's witness under Herdr's own Coordinator launch, a shell that runs `"$@"; exec "$0" -i` around the
 // launch. Oracle: the live `hc get` Coordinator argv and the herdr-app wrapper literal. The wrapper's launch tail is judged as
 // an unwrapped parent is: a missing marker or a different script is refused, and only the exact wrapper records the witness.
-// Recurring cost: one disposable Home fixture and three installed hook starts, no network.
+// Recurring cost: one disposable Home fixture and eight installed hook starts, no network.
 test("ANTI-REGRESSION: a Claude job under Herdr's shell-wrapped Coordinator records its witness, and a wrapped non-Coordinator parent does not", {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
 }, (t) => {
@@ -1257,6 +1257,7 @@ test("ANTI-REGRESSION: a Claude job under Herdr's shell-wrapped Coordinator reco
     ['bash', '-ic', W, 'bash', '/usr/bin/env', marker, ...tail],
     ['/usr/bin/python3', '-ic', W, '/usr/bin/python3', '/usr/bin/env', marker, ...tail],
     [B, '-ilc', W, B, '/usr/bin/env', marker, ...tail],
+    [B, '-ic', W, B, '/usr/bin/env', 'claude', marker, '--permission-mode', 'auto', '--', 'fixture Coordinator'],
   ]) {
     const { stderr } = hook({ leadArgv });
     assert.deepEqual(namedWitnesses(), [], `a wrapped parent was witnessed: ${JSON.stringify(leadArgv)}`);
