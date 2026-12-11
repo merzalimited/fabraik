@@ -29,6 +29,7 @@ import { KIND_TYPES } from './board.mjs';
 import { boardReadExec, boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership, onePageAtATime } from './board-fixtures.mjs';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
 import { checkedJobCheckout, coordinatorTerminals, deliveryProcessStart, followMain, forwardNotes, jobPrompt, launchCoordinator, listCards, listUnfinished, openCoordinator, relayToCoordinator, runDelivery, sameLaunchFolder, startForwarder, startJob, wakeCoordinator, windowsSettlementPath } from './coordinator.mjs';
+import * as coordinatorModule from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
@@ -2387,8 +2388,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * `terminalCwdErrorAfter` has the terminal's process 4100 read its folder once and then fail with that code. The job's
  * processes, terminal 4100, tool 4101, child and grandchild, are in pid order. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
- * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's.
- * `homeWorktree` then registers the home's own job worktree for card 3, where nothing works.
+ * the home, whose origin/main is one empty commit ahead of its committed project list; the tip is then the home's. The home
+ * is then the workflow owner: its committed main holds the marker file and is the pinned commit, and the mark names the
+ * home's store. `homeWorktree` then registers the home's own job worktree for card 3, where nothing works, and `launchAt`
+ * 'home' lists t5, its foreground and every Linux process of the job at the home root, where a Home job's Claude stays.
  *
  * On `platform` 'win32' t5 is a Windows tab instead: its terminal process is the job's `launch-job` launcher, which the
  * configured Node runs from the pin's script with the record's argv at the project root, and its sole child claude.exe,
@@ -2399,55 +2402,68 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, windows?: WindowsSettledJob }} [options]
  */
 async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, child, terminalCwdErrorAfter, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, windows = {} } = {}) {
   const root = workflowRepository(t);
-  if (marker !== null) {
-    mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
-    if (marker === 'symlink') {
-      writeFileSync(join(root, 'scripts', 'lib', 'capabilities-copy.json'), SETTLED_CAPABILITIES);
-      symlinkSync('capabilities-copy.json', join(root, WORKFLOW_CAPABILITIES));
-    } else {
-      writeFileSync(join(root, WORKFLOW_CAPABILITIES), marker);
-    }
-    pinGit(root, 'add', '.');
-    pinGit(root, 'commit', '-m', 'Workflow capabilities');
-    pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-  }
-  const pin = pinGit(root, 'rev-parse', 'refs/heads/main');
-  repairWorkflowSnapshot({ cwd: root, commit: pin });
-  const localOid = pin;
-  const fetchedOid = advanceMain(root, 'M2');
-  pinGit(root, 'reset', '--hard', localOid);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
     writable(scratch);
     rmSync(scratch, { recursive: true, force: true });
   });
+  const homeRoot = home ? committedRoot(join(scratch, 'home')) : undefined;
+  // The workflow owner, which holds the capability marker and the pinned copy: the home for an enrolled project's job.
+  const owner = homeRoot ?? root;
+  if (marker !== null) {
+    mkdirSync(join(owner, 'scripts', 'lib'), { recursive: true });
+    if (marker === 'symlink') {
+      writeFileSync(join(owner, 'scripts', 'lib', 'capabilities-copy.json'), SETTLED_CAPABILITIES);
+      symlinkSync('capabilities-copy.json', join(owner, WORKFLOW_CAPABILITIES));
+    } else {
+      writeFileSync(join(owner, WORKFLOW_CAPABILITIES), marker);
+    }
+    pinGit(owner, 'add', '.');
+    pinGit(owner, 'commit', '-m', 'Workflow capabilities');
+    pinGit(owner, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
+  let behind;
+  if (homeRoot) {
+    mkdirSync(join(homeRoot, '.agents'), { recursive: true });
+    writeFileSync(join(homeRoot, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: root,
+      repository: `${ENROLLED_OWNER}/enrolled`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
+    behind = homeRootBehind(homeRoot, () => pinGit(homeRoot, 'commit', '--allow-empty', '-m', 'Fetched main'));
+    if (homeWorktree) pinGit(homeRoot, 'worktree', 'add', '-b', 'job/3', join(scratch, 'home-job-3'));
+  }
+  const pin = pinGit(owner, 'rev-parse', 'refs/heads/main');
+  repairWorkflowSnapshot({ cwd: owner, commit: pin });
+  const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  const fetchedOid = advanceMain(root, 'M2');
+  pinGit(root, 'reset', '--hard', localOid);
   const checkout = join(scratch, 'job-5');
   if (worktree !== 'none') pinGit(root, 'worktree', 'add', '-b', worktree === 'other-card' ? 'job/9' : 'job/5', checkout, localOid);
   const otherCheckout = join(scratch, 'job-9');
   if (worktree === 'both') pinGit(root, 'worktree', 'add', '-b', 'job/9', otherCheckout, localOid);
-  const processDir = processesAt === 'root' || worktree === 'none' ? root : worktree === 'both' ? otherCheckout : checkout;
+  const processDir = launchAt === 'home' && homeRoot ? homeRoot
+    : processesAt === 'root' || worktree === 'none' ? root : worktree === 'both' ? otherCheckout : checkout;
   const win = platform === 'win32';
   // Git acts on the host paths; only what Windows reports or Herdr records is projected, as in the uncached Windows
   // worktree command test.
   const facing = (path) => (!win || process.platform === 'win32' ? path : win32.normalize('C:' + path));
   const projectRoot = facing(root);
+  // Where Herdr lists the job's terminal: the project root, or with `launchAt` 'home' the home root.
+  const launchFolder = launchAt === 'home' && homeRoot ? facing(homeRoot) : projectRoot;
   // The store a Windows job's mark must name: the projected common dir's store, joined in Windows form.
-  const commonDir = win ? facing(pinGit(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')) : '';
-  let markRoot = win ? win32.join(commonDir, STORE, pin) : pinnedRoot(root, pin);
+  const commonDir = win ? facing(pinGit(owner, 'rev-parse', '--path-format=absolute', '--git-common-dir')) : '';
+  let markRoot = win ? win32.join(commonDir, STORE, pin) : pinnedRoot(owner, pin);
   if (mark === 'outside') {
     const copy = join(scratch, 'copy', pin);
-    cpSync(pinnedRoot(root, pin), copy, { recursive: true });
+    cpSync(pinnedRoot(owner, pin), copy, { recursive: true });
     markRoot = facing(copy);
   }
   if (mark === 'no-commit') markRoot = '/not/a/commit';
   if (mark === 'case') markRoot = win32.join(commonDir, STORE.toUpperCase(), pin);
   const environRoot = environ === 'other-root' ? facing(pinnedRoot(join(scratch, 'other'), pin)) : markRoot;
-  const homeRoot = home ? committedRoot(join(scratch, 'home')) : undefined;
   const coordinatorFolder = facing(homeRoot ?? root);
 
   const job = jobFixture({ root: projectRoot, coordinatorFolder, pages: [],
@@ -2502,8 +2518,8 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
     return foreground === 'child' ? { name: 'bash', pid: toolPid, cwd: processDir, argv: ['bash'] }
       : { name: program[0], pid: jobPid, cwd: facing(processDir), argv: program };
   };
-  job.terminals.push({ address: 't5', cwd: projectRoot, state: 'live' });
-  job.details.t5 = { address: 't5', name: `${folder.slice(0, 32 - '-job-5'.length)}-job-5`, state: 'live', keep: true, cwd: projectRoot,
+  job.terminals.push({ address: 't5', cwd: launchFolder, state: 'live' });
+  job.details.t5 = { address: 't5', name: `${folder.slice(0, 32 - '-job-5'.length)}-job-5`, state: 'live', keep: true, cwd: launchFolder,
     created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: terminalForeground(),
     status: { app: claude ? 'claude-code' : 'codex', state: 'working' },
     labels: claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) } :{ ...codexLabels, 'fabraik.runtime': 'codex' } };
@@ -2584,11 +2600,6 @@ async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = '
   const follow = { root: projectRoot, git, localOid, fetchedOid };
   let tipRoot = root;
   if (homeRoot) {
-    mkdirSync(join(homeRoot, '.agents'), { recursive: true });
-    writeFileSync(join(homeRoot, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: root,
-      repository: `${ENROLLED_OWNER}/enrolled`, board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
-    const behind = homeRootBehind(homeRoot, () => pinGit(homeRoot, 'commit', '--allow-empty', '-m', 'Fetched main'));
-    if (homeWorktree) pinGit(homeRoot, 'worktree', 'add', '-b', 'job/3', join(scratch, 'home-job-3'));
     Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
       enrolledProjects: () => [{ name: 'enrolled', root: projectRoot, git }] });
     tipRoot = homeRoot;
@@ -7508,6 +7519,32 @@ test('a Claude job that start launches fresh passes the delivery worktree match'
   await stopDelivery(job, await heldDelivery(world, job));
 });
 
+// new behaviour: an enrolled project's Claude job runs from the Home, which owns its workflow: the job is launched at the Home
+// root, pinned to the Home's reviewed main in the Home's store, and told it is a Home job.
+test("ANTI-REGRESSION: coordinator home: an enrolled Claude job launches at the Home root pinned to the Home's reviewed commit with the Home job prompt", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = committedRoot(dirname(dirname(enrolled)), pinGit, { '.agents/factory-settings.json': settingsText({ runtimes: ['claude'] }),
+    [WORKFLOW_CAPABILITIES]: BOUND_CAPABILITIES });
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: enrolled, repository,
+    repositoryId: 'R_enrolled', board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
+  const homeMain = pinGit(home, 'rev-parse', 'refs/heads/main');
+  assert.notEqual(homeMain, pinGit(enrolled, 'rev-parse', 'refs/heads/main'), 'the Home and the clone pin different commits');
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+  const git = gitFor(settingsText({ runtimes: ['claude'] }), [], { root: enrolled, branches: [], origin: `https://github.com/${repository}.git` });
+  assert.equal(await job.start(5, { coordinatorRoot: home, repository, git }), 0, job.lines.join('\n'));
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], job.lines.join('\n'));
+  assert.equal(runFlag(run, '--cwd'), home, run.join(' '));
+  const homeCommonDir = pinGit(home, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  assert.ok(run.includes(`FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`), run.join(' '));
+  assert.ok(runLabels(run).includes(`fabraik.workflow=${homeMain}`), runLabels(run).join(' '));
+  assert.equal(run.at(-1), 'Run the resume skill for card #5 of the Home project enrolled as a Herdr job, from the Home root.');
+  // @ts-expect-error -- homeJobPrompt is the export S2's implementation adds.
+  assert.equal(run.at(-1), coordinatorModule.homeJobPrompt(5, 'enrolled'));
+});
+
 // new behaviour: a Claude job that start resumes runs from the root, its Claude session in the worktree
 test('a Claude job that start resumes passes the delivery worktree match', async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
@@ -9057,6 +9094,29 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
     liveMarkNamesNoCommit: { code: 1,
       line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' },
   }, reports.join('\n'));
+
+  // An enrolled project's retained job is pinned to a commit of its Home, which the clone's object store lacks. The
+  // project-scoped update compares that pin in the Home, from the pin to the Home's fetched main, whose shared contracts
+  // are unchanged, so the clone advances past its own routine change.
+  const home = workflowRepository(t);
+  const homePin = advanceMain(home, 'Home');
+  advanceMain(home, 'Home fetched');
+  const clone = workflowRepository(t);
+  const cloneLocal = pinGit(clone, 'rev-parse', 'refs/heads/main');
+  const cloneFetched = advanceMain(clone, 'M2');
+  pinGit(clone, 'reset', '--hard', cloneLocal);
+  assert.notEqual(spawnSync('git', ['cat-file', '-e', `${homePin}^{commit}`], { cwd: clone, env: gitEnvironment() }).status, 0,
+    "the Home's pin is absent from the clone's object store");
+  const enrolled = jobFixture({ root: clone, coordinatorFolder: home, pages: [],
+    spaces: [space('sphome', 'home', [], null, home), space('spproject1', basename(clone), [], null, clone)] });
+  enrolled.details.t0.cwd = home;
+  addKept(enrolled, 't5', 5, 'finished', workflowLabels(homePin));
+  const enrolledLines = [];
+  const enrolledCode = await followMain({ root: clone, coordinatorRoot: home, herdrApp: enrolled.herdrApp, hc: enrolled.hc, parent: 't0',
+    capLock: (work) => work(), git: (args) => execFileSync('git', args, { cwd: clone, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
+    print: (line) => enrolledLines.push(line), platform: 'linux', localOid: cloneLocal, fetchedOid: cloneFetched });
+  assert.equal(enrolledCode, 0, enrolledLines.join('\n'));
+  assert.equal(pinGit(clone, 'rev-parse', 'refs/heads/main'), cloneFetched, enrolledLines.join('\n'));
 });
 
 // new behaviour: a fast-forward that fails reports the root's staged and changed files and main's tip, and never resets or
@@ -10861,6 +10921,9 @@ test('coordinator command resumes a session whose transcript is a regular file a
 test('the resume skill names the job prompt the coordinator sends', () => {
   const skill = readFileSync(join(SCRIPTS, '..', '.agents', 'skills', 'resume', 'SKILL.md'), 'utf8');
   assert.ok(skill.includes(`\`${jobPrompt('<N>')}\``), `SKILL.md names the job prompt ${jobPrompt('<N>')} in backticks`);
+  // @ts-expect-error -- homeJobPrompt is the export S2's implementation adds.
+  const homePrompt = coordinatorModule.homeJobPrompt('<N>', '<name>');
+  assert.ok(skill.includes(`\`${homePrompt}\``), `SKILL.md names the Home job prompt ${homePrompt} in backticks`);
 });
 
 // new behaviour: Windows has no /usr/bin/env, so the job tab runs the coordinator command's launch-job with the same marks and claude arguments
@@ -11978,6 +12041,15 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
   const damaged = await settledJobFollow(t, { home: true, mark: 'no-commit' });
   assert.deepStrictEqual({ code: damaged.code, line: damaged.line, tip: damaged.tip }, { code: 1, tip: 'local',
     line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' }, damaged.line);
+});
+
+// new behaviour: a live enrolled job's Claude stays at the Home root, so once its Home-owned store and capabilities pass, the
+// Linux process observer holds the Home's root update on that terminal, as it holds any live job not yet settled in its worktree.
+test("ANTI-REGRESSION: the Home's root update holds a live enrolled job at the Home root on its process, after its Home store and capabilities pass", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home' });
+  assert.deepStrictEqual({ code, tip, line }, { code: 7, tip: 'local',
+    line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' });
 });
 
 // new behaviour: a per-process observation failure names its terminal, PID, stage and errno, and never a path.

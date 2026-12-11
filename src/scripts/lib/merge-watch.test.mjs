@@ -24,6 +24,8 @@
 // commit's snapshot, and starts the command twice from that snapshot. The held-read case starts Node about five times,
 // once for the stand-in `hc` and once for each faked gh call, in one to two seconds.
 // The delivery route's early-failure case starts the command four times, twice from a temporary settings folder.
+// The Home job's delivery case initializes a Home and two clones with worktrees, writes the Home commit's snapshot, and
+// runs `main` in process over the Herdr add-on's delivery world five times, holding the lane once.
 // Removal condition: retire with scripts/merge-watch.mjs, and the draft-wait tests with its `--draft` mode.
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -3155,6 +3157,109 @@ test('ANTI-REGRESSION: delivery stops on a changed or drifted workflow version',
     'drift, a retained record and an open draft': { ended: true, forwards: 0, recordLeft: false },
     'drift and no retained record': { ended: true, forwards: 0, recordLeft: false },
   }, [watched.output, refused.output, intactDraft.output, drifted.output, driftedBare.output].join('\n---\n'));
+});
+
+// new behaviour: a Home job's Claude stays at the Home root and its workflow is the Home's, so its pinned delivery forms,
+// run in its product worktree as home-job.md's scratch script runs them, verify the Home's pin and read the Home's policy.
+// The in-process delivery world is a Herdr add-on file, so an install with the add-on off skips this case.
+const withoutHerdr = !existsSync(join(CODE_ROOT, 'scripts/lib/coordinator-fixtures.mjs')) && 'the Herdr add-on is not installed';
+test("ANTI-REGRESSION: a Home job's pinned delivery forms, run from its product worktree under the Home pin, route and reserve on Home policy with no product settings, and hold on a drifted Home pin",
+  { skip: (process.platform !== 'linux' && 'requires Linux /proc process identity') || withoutHerdr }, async (t) => {
+  const { deliveryWorld, settingsText } = await import('./coordinator-fixtures.mjs');
+  const repository = 'enrolled-owner/enrolled';
+  const origin = `https://github.com/${repository}.git`;
+  const repositoryId = 'R_enrolled';
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'home-delivery-')));
+  t.after(() => {
+    unlock(scratch);
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  const commitAll = (cwd, message) => {
+    gitIn(cwd, ['add', '-A']);
+    gitIn(cwd, ['-c', 'user.email=test@test.dev', '-c', 'user.name=Test', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message]);
+    gitIn(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    return gitIn(cwd, ['rev-parse', 'HEAD']);
+  };
+  const write = (root, path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  // The Home: its fetched main turns the Herdr add-on on and holds the shared contracts, and its list binds the enrolled clone.
+  const home = join(scratch, 'home');
+  gitIn(scratch, ['init', '-q', '-b', 'main', home]);
+  write(home, '.agents/factory-settings.json', settingsText());
+  write(home, '.claude/settings.json', '{"hooks":{}}\n');
+  write(home, SHARED_PIN, '// pin\n');
+  write(home, SHARED_LANE, '// lane\n');
+  const homeMain = commitAll(home, 'Home workflow');
+  write(home, '.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'enrolled', path: join(home, 'projects', 'enrolled'), repository,
+    repositoryId, board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  // A clone whose fetched main holds no settings file, with card `card`'s worktree at the Home's worktrees/enrolled/job-<card>.
+  const clone = (folder, card) => {
+    gitIn(scratch, ['init', '-q', '-b', 'main', folder]);
+    write(folder, 'notes.txt', `${folder}\n`);
+    commitAll(folder, 'Product');
+    gitIn(folder, ['remote', 'add', 'origin', origin]);
+    const worktree = join(home, 'worktrees', 'enrolled', `job-${card}`);
+    mkdirSync(dirname(worktree), { recursive: true });
+    gitIn(folder, ['worktree', 'add', '-q', '-b', `job/${card}`, worktree]);
+    return worktree;
+  };
+  const worktree = clone(join(home, 'projects', 'enrolled'), 5);
+  const foreignWorktree = clone(join(scratch, 'other'), 6);
+  const log = t.mock.method(console, 'log', () => {});
+  repairWorkflowSnapshot({ cwd: home, commit: homeMain });
+  log.mock.restore();
+  const homePin = join(workflowStore(home), homeMain);
+
+  const world = deliveryWorld(t);
+  const lane = join(world.lockRoot, createHash('sha256').update(repositoryId).digest('hex'));
+  const ghExec = (args) => {
+    if (args[0] === 'repo') {
+      assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin]);
+      return JSON.stringify({ id: repositoryId, nameWithOwner: repository, defaultBranchRef: { name: 'main' } });
+    }
+    assert.deepEqual(args, ['api', '--paginate', '--slurp', 'repos/{owner}/{repo}/rules/branches/main']);
+    return JSON.stringify([[]]);
+  };
+  // Card `card`'s live Claude job launched at the Home root, labelled with the Home's pinned commit and the enrolled
+  // repository ID, whose delivery runs in `folder` with the scratch script's environment and Git and gh of its own.
+  const homeJob = (card, folder, address = `t${card}`) => {
+    const job = world.job(card, { address });
+    Object.assign(job.terminal, { cwd: home, foreground: { name: 'claude', cwd: home } });
+    Object.assign(job.terminal.labels, { 'fabraik.workflow': homeMain, 'fabraik.repository': repositoryId });
+    const overrides = { cwd: folder, root: undefined, gitExec: undefined, ghExec, env: { HC_TERMINAL_ID: address, FABRAIK_COORDINATED_JOB: '1',
+      FABRAIK_WORKFLOW_ROOT: homePin, GH_HOST: 'github.com', GH_REPO: `github.com/${repository}`, PRE_APPROVED_RUN_REPO: repositoryId } };
+    return { job, run: (args) => job.run(args, overrides), go: (args) => job.go(args, overrides) };
+  };
+  const said = (job) => job.output.join('\n');
+
+  const delivering = homeJob(5, worktree);
+  assert.equal(await delivering.run(['--delivery-route']), 0, said(delivering.job));
+  assert.equal(delivering.job.output.at(-1), 'reserved', said(delivering.job));
+
+  // The Home checkout's copy of a shared contract moves on from the pinned commit: the reservation stops before the lane.
+  const contract = readFileSync(join(home, SHARED_PIN));
+  writeFileSync(join(home, SHARED_PIN), Buffer.concat([contract, Buffer.from('// moved on\n')]));
+  assert.equal(await delivering.run(['--hold-delivery']), 1, said(delivering.job));
+  assert.ok(delivering.job.output.at(-1)?.startsWith('Delivery stopped: ') && delivering.job.output.at(-1)?.includes(SHARED_PIN), said(delivering.job));
+  assert.equal(existsSync(lane), false, said(delivering.job));
+  writeFileSync(join(home, SHARED_PIN), contract);
+
+  const hold = delivering.go(['--hold-delivery']);
+  await world.observed(() => hold.done || world.sleeping(delivering.job));
+  const reserved = { done: hold.done, lane: existsSync(lane), lock: existsSync(join(lane, 'delivery.lock')) };
+  delivering.job.stop();
+  assert.deepEqual({ ...reserved, status: await hold.result }, { done: false, lane: true, lock: true, status: 0 }, said(delivering.job));
+
+  // Refused: the job's Claude in the clone's worktree rather than at the Home root, and a worktree of a clone the Home does not list.
+  const inClone = homeJob(5, worktree, 't15');
+  inClone.job.terminal.foreground = { name: 'claude', cwd: worktree };
+  assert.equal(await inClone.run(['--delivery-route']), 1, said(inClone.job));
+  assert.equal(inClone.job.output.at(-1), 'hold', said(inClone.job));
+  const foreign = homeJob(6, foreignWorktree);
+  assert.equal(await foreign.run(['--delivery-route']), 1, said(foreign.job));
+  assert.equal(foreign.job.output.at(-1), 'hold', said(foreign.job));
 });
 
 // new behaviour: the delivery route's standard output is always exactly one line, so a failure before its route branch

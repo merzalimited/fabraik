@@ -1629,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "dddf4c51cd7fd6ba834833372aae7c750f237f076d7f04d5a92110ab80f2f984"
+      "sha256": "b3b3fc6b0dd386e36c6da816d2c2cf6c2ab9ea2b6d7e0c0a4c5ea167a2f4a3a6"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "9b89599c75977a0ae45839df1f4a41ebb73cf3dd77e6238bf1be571c5d405348"
+      "sha256": "08f7b599c8a11958b0ae83e3c14aa5bd3990dc2c6ff662126081ea908d7c92dc"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1949,7 +1949,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "b12e527b29e6a52b26a47d986375be0f38c8bc2c5ef0016d78b13f10b681bfd1"
+      "sha256": "b71c558fc834c25d99d69d38a3eb88cb0be39b581336e03b4b17d90290a7ea28"
     },
     {
       "path": "scripts/linear-card.mjs",
