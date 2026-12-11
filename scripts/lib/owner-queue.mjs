@@ -13,8 +13,8 @@
 // A merge item is an `Awaiting push` card the owner can be shown now, under the facts of the `resume` skill's batch
 // review (section 7, "Batch review", step 1): its newest claim names this machine and not `Claude Code cloud`, on a
 // Markdown board the intake's claim reads `branch job/<card> (local)` instead, its
-// `job/<card>` worktree is here and clean, `.claude/worklog/job_<card>-review-<head>/body.md` exists there for that
-// head, a body whose Evidence has no line reading "no visual change" has a screenshot beside it, and, where the card
+// `job/<card>` worktree is here and clean, `job_<card>-review-<head>/body.md` exists in its worklog for that head, a home
+// job's in its home, a body whose Evidence has no line reading "no visual change" has a screenshot beside it, and, where the card
 // body's last line is a `Waiting version:` line, that line names that head and the saved files' identities. A card
 // failing a fact is still a merge item, naming the first fact that failed and the owner's next step. A complete merge item
 // carries `head` and `identity`, the version it was judged on as a waiting line names it, so a deliver menu offers its yes
@@ -72,6 +72,7 @@ import { isContentUnresolved, newestClaim, normalizeItem, whatToBuildSection } f
 import { isFailedEmptyRead, readBoard, readDetails } from './board-read.mjs';
 import { detailUnread } from './board-rules.mjs';
 import { failureReport, isGitHubLogin } from './gh-exec.mjs';
+import { homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { bodyRevisions, configuredRepository, lastStateLine, readWholeCard, withLine, writeStateLine } from './pre-approved-run.mjs';
 import { readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
 import { cardRef, kindTypesOf } from './tracker.mjs';
@@ -200,8 +201,7 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody, claim 
   const head = run(['-C', worktree, 'rev-parse', 'HEAD']).trim();
   proof.head = head;
   if (run(['-C', worktree, 'status', '--porcelain', '--untracked-files=normal']) !== '') return missing('its job worktree has uncommitted changes', REOPEN);
-  const review = `.claude/worklog/job_${number}-review-${head}`;
-  const folder = join(worktree, ...review.split('/'));
+  const folder = join(jobWorklogDir(worktree), `job_${number}-review-${head}`);
   const saved = readIfPresent(readFile, join(folder, 'body.md'));
   if (saved === null) return missing('no saved write-up for its worktree\'s head', REOPEN);
   const writeUp = saved.toString();
@@ -216,7 +216,7 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody, claim 
   if (noVisualChange) complete = { ...item, decisionCard: card, visual: 'none' };
   else if (screenshots.length === 0) return missing('its write-up has no screenshot and does not say no visual change', REOPEN);
   else complete = { ...item, decisionCard: card, screenshots: screenshots.map((name) => join(folder, name)) };
-  const settings = fetchedSettings();
+  const settings = fetchedSettings(worktree);
   const signOffFallback = settings.value && { greptile: settings.value.greptile, head };
   let reviewBody;
   try {
@@ -238,7 +238,7 @@ function mergeItem({ number, title, labels }, { comments, body: cardBody, claim 
     const { free, dependent } = splitByRoute(held);
     complete.reason = [...free, ...dependent.length > 0 ? [`outside a Herdr job also: ${dependent.join(', ')}`] : []].join('; ');
   }
-  const identity = run(['-C', worktree, 'hash-object', '--no-filters', '--', ...['body.md', ...screenshots].map((name) => `${review}/${name}`)])
+  const identity = run(['-C', worktree, 'hash-object', '--no-filters', '--', ...['body.md', ...screenshots].map((name) => join(folder, name))])
     .replace(/\n$/, '').split('\n').join(',');
   proof.identity = identity;
   // The head is compared as text: the line the run wrote names the head git printed.
@@ -464,16 +464,20 @@ function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, r
   }
   const readableCards = problem === null && details !== undefined ? cards.filter((card) => !unread.includes(card)) : [];
   const worktrees = attempt(sources, 'worktrees', () => jobWorktrees(run(['worktree', 'list', '--porcelain'])));
-  // Fetched main settings are shared by waiting merges; a failed read is listed once in `sources`.
-  let settings;
-  const fetchedSettings = () => {
+  // Fetched main settings are shared by waiting merges of one policy, a home job's its home's and any other this
+  // repository's; a failed read is listed once in `sources`.
+  const settingsBy = new Map();
+  const fetchedSettings = (worktree) => {
+    const home = homeJobOf(worktree)?.home;
+    let settings = settingsBy.get(home);
     if (settings === undefined) {
       try {
-        settings = { value: readFetchedSettings({ git: run }) };
+        settings = { value: home === undefined ? readFetchedSettings({ git: run }) : readJobPolicy({ cwd: worktree, home }) };
       } catch (error) {
         settings = { error: cause(error) };
         sources.push({ name: 'wait level', ok: false, error: settings.error });
       }
+      settingsBy.set(home, settings);
     }
     return settings;
   };

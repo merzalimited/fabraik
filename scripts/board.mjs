@@ -79,7 +79,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { authorizedClaudeReviewFallback, defaultRunner, readFetchedSettings, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
+import { authorizedClaudeReviewFallback, defaultRunner, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { failureReport, ghArgvPrefix, ghExec, ghStart, retryBudget, settledRead } from './lib/gh-exec.mjs';
 import { linearExec } from './lib/linear-api.mjs';
@@ -88,7 +88,7 @@ import { azureExec } from './lib/azure-api.mjs';
 import * as boardConfig from './lib/board-config.mjs';
 import { BOARD_OWNER, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, PICKABLE_STATUSES } from './lib/board-config.mjs';
 import { CARDS_DIR, configuredTracker } from './lib/board-markdown.mjs';
-import { localHomeProject, registeredWorktree, workingHome } from './lib/home-project.mjs';
+import { localHomeProject, readJobPolicy, registeredWorktree, workingHome } from './lib/home-project.mjs';
 import {
   BOARD_HELP,
   INTAKE_EXIT,
@@ -170,7 +170,7 @@ function listedProject(name, tracker) {
 // Read the evidence once before consulting the card's marker, so a marker adds a hold without a second snapshot.
 async function waitsLine(card, { herdr, beforeReady, beforeMerge }, tracker, boardReads, checkout) {
   const git = defaultRunner(gitExecutable(), 'git.exe', { cwd: checkout });
-  const settings = readFetchedSettings({ git });
+  const settings = readJobPolicy({ cwd: checkout });
   const { waitForOwner: level, greptile } = settings;
   const claudeReviewFallback = authorizedClaudeReviewFallback(settings);
   const exec = (args) => {

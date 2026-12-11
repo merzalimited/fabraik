@@ -220,6 +220,13 @@ export function homeJobOf(path, home) {
 }
 
 /**
+ * The worklog folder of the job checkout `worktree`: its home's `.claude/worklog/<name>` for a home job, as homeJobOf finds
+ * it, and the checkout's own `.claude/worklog` otherwise.
+ * @param {string} worktree
+ */
+export const jobWorklogDir = (worktree) => homeJobOf(worktree)?.worklog ?? join(worktree, '.claude', 'worklog');
+
+/**
  * The settings header of fetched main that governs work at `cwd`: the home's where `home` is given or `cwd` is a home job,
  * as homeJobOf finds it, and `cwd`'s own otherwise. With `herdr`, a header whose Herdr add-on is off throws, as
  * readFetchedSettings says.

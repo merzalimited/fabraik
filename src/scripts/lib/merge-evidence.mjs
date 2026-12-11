@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRealpath } from './factory-sync.mjs';
+import { jobWorklogDir } from './home-project.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
 import { parseReceipt } from './run-receipt.mjs';
 import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, RUNTIMES } from './runtimes.mjs';
@@ -865,6 +866,8 @@ function publishedBody(number, exec) {
 
 // The review folder of card `card` at `head`, relative to the session's working directory, where the saved card is.
 const reviewFolder = (card, head) => `.claude/worklog/job_${card}-review-${head}`;
+// The review folder of card `card` at `head` in the worklog of the job checkout `worktree`, a home job's in its home.
+const jobReviewFolder = (card, worktree, head) => join(jobWorklogDir(worktree), `job_${card}-review-${head}`);
 
 /** @param {Buffer | string} value */
 export function decodeReviewText(value, source) {
@@ -881,13 +884,13 @@ export function decodeReviewText(value, source) {
 // write-up that defers a finding is assessed with the approval it reads, which the result carries as deferralApproval.
 /** @param {ReviewAssessment} assessment @param {() => ReviewAssessment['deferralApproval']} [deferral] */
 function savedCard(card, cwd, head, assessment, strictText, deferral) {
-  const folder = reviewFolder(card, head);
-  const bodyFile = join(cwd, folder, 'body.md');
+  const folder = jobReviewFolder(card, cwd, head);
+  const bodyFile = join(folder, 'body.md');
   let bytes;
   let names;
   try {
     bytes = readFileSync(bodyFile);
-    names = readdirSync(join(cwd, folder));
+    names = readdirSync(folder);
   } catch (error) {
     throw new Error(`${folder} holds no readable saved write-up (${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message})`);
   }
@@ -908,8 +911,8 @@ export function savedIdentity(card, cwd, head, git) {
   return git(['hash-object', '--no-filters', '--', ...files.map((name) => `${folder}/${name}`)]).trim().split(/\r?\n/).join(',');
 }
 
-// The holds in the saved write-up of card `card` at HEAD in `cwd`, read with the `screenshot-<n>` files from
-// `.claude/worklog/job_<card>-review-<head>/`.
+// The holds in the saved write-up of card `card` at HEAD in the job checkout `cwd`, read with the `screenshot-<n>` files from
+// `job_<card>-review-<head>/` in its worklog, a home job's in its home.
 // The sign-off fallback follows fetched main's Greptile setting and its reviewed commit must match HEAD.
 // An Antigravity fallback counts only for the model authorized by fetched main's settings.
 // A declared post-Ready check holds the bare path, permits Ready on a current pending or passing record, and
@@ -1020,11 +1023,11 @@ function boundedBytes(file) {
   }
 }
 
-// The saved write-up of card `card` at `head`, in the review folder below `cwd`, as text; a throw names the folder where
-// it holds no readable write-up.
+// The saved write-up of card `card` at `head`, in the review folder of the job checkout `cwd`'s worklog, as text; a throw
+// names the folder where it holds no readable write-up.
 function savedWriteUp(card, cwd, head) {
-  const folder = reviewFolder(card, head);
-  const bodyFile = join(cwd, folder, 'body.md');
+  const folder = jobReviewFolder(card, cwd, head);
+  const bodyFile = join(folder, 'body.md');
   let bytes;
   try {
     bytes = boundedBytes(bodyFile);
@@ -1266,7 +1269,7 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
     // Taking a pull request back to draft reads no card or write-up, so work can always be withdrawn, whatever holds it.
     const undo = kind === 'ready' && /(?:^|\s)--undo(?:\s|$)/.test(segment);
     if (kind === 'create' || (kind === 'push' && !direct) || undo) return '';
-    // The saved write-up sits at the worktree top, wherever in the worktree the publish runs.
+    // The saved write-up sits in the worklog of the worktree top, wherever in the worktree the publish runs.
     const reviewBase = () => (codexHerdr ? codexHerdr.worktree : runners.git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''));
     let heldAction = `${kind === 'ready' ? 'marks ready' : 'merges'} nothing while a wait reason holds for HEAD`;
     if (direct) {

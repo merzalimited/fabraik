@@ -24,7 +24,7 @@ import { CONFIGURED_BOARD, foldCardTextLine, isClaim, newestClaim } from './boar
 import * as boardConfig from './board-config.mjs';
 import { moveCards } from './board-move.mjs';
 import { ghExec } from './gh-exec.mjs';
-import { workingHomeProject } from './home-project.mjs';
+import { homeJobOf, workingHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
 import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
@@ -525,8 +525,10 @@ async function jobLiveness(hc, card, checkout) {
 const errorCode = (error) => /** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message;
 
 // The newest of `claimedAt` and the modified times of the regular files directly in the worklog folder of `worktree`, judged
-// without following links, and the last step its worklog records; or why the folder cannot be read. An entry that vanishes
-// between the listing and its stat is skipped.
+// without following links, and the last step its worklog records; or why the folder cannot be read. A home job's folder in
+// its home holds every job of its project, so there only card `card`'s own files count, its log and its plan; its review
+// and cross-review entries are folders, which never count. An entry that vanishes between the listing and its stat is
+// skipped.
 /**
  * @param {Date} claimedAt
  * @param {WorklogReads} reads
@@ -536,12 +538,20 @@ function worklogActivity(card, worktree, claimedAt, reads, runLog) {
   const { readDir, stat, readFile } = reads;
   const { parseReceipt, worklogFileName } = runLog;
   if (worktree === undefined) return { activeAt: claimedAt, lastStep: 'no job worktree here' };
-  const folder = join(worktree, '.claude', 'worklog');
+  let homeJob;
+  try {
+    homeJob = homeJobOf(worktree);
+  } catch (error) {
+    return { cause: `worklog unreadable: ${errorCode(error)}` };
+  }
+  const folder = homeJob?.worklog ?? join(worktree, '.claude', 'worklog');
   const receiptName = worklogFileName(`job/${card}`);
+  const cardOwns = (name) => name === receiptName || name === `job-${card}-plan.md`;
   let activeAt = claimedAt;
   let receipt;
   try {
     for (const name of readDir(folder)) {
+      if (homeJob && !cardOwns(name)) continue;
       let file;
       try {
         file = stat(join(folder, name));

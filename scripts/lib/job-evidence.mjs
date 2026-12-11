@@ -21,6 +21,7 @@ import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
 import { parseReceiptAnyScope } from './run-receipt.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { readFetchedSettings } from './merge-evidence.mjs';
 import { isNativeAgentPath, timestamp } from './review-pair-native.mjs';
 import {
@@ -1105,7 +1106,7 @@ function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair
     return { status: 'reusable', reason: 'document tier (self-review)', seats: [], attempts: [], evidencedSupplementalOutage: null };
   }
   const expectedCwd = longRealpath(root);
-  const crossReviewRoot = join(expectedCwd, '.claude', 'worklog', `${branch}-cross-review`);
+  const crossReviewRoot = join(jobWorklogDir(expectedCwd), `${branch}-cross-review`);
 
   /** @type {string[]} */
   let candidateNames = [];
@@ -1295,7 +1296,7 @@ function inspectReviews({ root, branch, head, tier, requestedAttempts, needsPair
  * @param {string} root @param {string} branch @param {string | null} named @param {string} cwd
  */
 function loadWorklog(root, branch, named, cwd) {
-  const worklogPath = named ? resolve(cwd, named) : join(root, '.claude', 'worklog', worklogFileName(branch));
+  const worklogPath = named ? resolve(cwd, named) : join(jobWorklogDir(root), worklogFileName(branch));
   let worklogText = '';
   let worklogAbsent = false;
   try {
@@ -1757,9 +1758,11 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
     let greptile = false;
     let needsPair = false;
     if (inspectReview) {
-      // Read review authorization and add-on settings from fetched origin/main so a job cannot relax its own bar.
+      // Read review authorization and add-on settings from fetched origin/main, a home job's from its home's, so a job
+      // cannot relax its own bar.
       try {
-        const fetched = readFetchedSettings({
+        const home = homeJobOf(root)?.home;
+        const fetched = home !== undefined ? readJobPolicy({ cwd: root, home }) : readFetchedSettings({
           git: (gitArgs) => {
             const out = gitRun(cwd, env, gitArgs);
             if (out === null) throw new Error(`git ${gitArgs[0] ?? ''} failed`);

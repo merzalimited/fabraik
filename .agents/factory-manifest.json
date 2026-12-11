@@ -1395,7 +1395,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "e38cffe71ebc51d1cf661b70f017fd208e204c58a026d6ce8aacabd9c66f64f2",
+      "sha256": "de5cf2ccb736bed8787183e2507a1b2950e515a7344df1db00119a6413460e0e",
       "executable": true
     },
     {
@@ -1433,7 +1433,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "d1c447e3d25e60f8a373b15138c2e216d133c1b02a30753294f0df2b0734ecaf"
+      "sha256": "77e91fd9cf61abd8a85f6033f2f494e10d26569e3b0ae776dcfcdec639b2c836"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
@@ -1441,7 +1441,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "ff1b25704db61bfa35e9cac917c762fa27a3a4d216ef9cb29a8d18b164f63844"
+      "sha256": "d1e045a79188fbd0095c35d7d0f6783648cdda0a66d8d17fb13e82aeeb316633"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1493,7 +1493,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "61b531f5b63af73f4d161b338b059e75328a792c41ab6f0c35577b04adb33cd6"
+      "sha256": "db371d144f6434dac854b11ddee341a9f16c9ebdd48786443b9acbb07bbca301"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
-      "sha256": "6fb38d72ea0fbb8dfe121698d40d875824af99b421436a6a9f795ef4c308c3ad"
+      "sha256": "f38e071e274963fa31fa99d6955de5d898eeee42ffa57635fde773ceee1b3678"
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "17a88688f6bab4a5229baf501c41e2bcfdb9d63e382de3f9d64cd8e3d6288501"
+      "sha256": "6463c697e428353b683daf8906e2b0fb155b03e35fa56fcb8a66e8d13f52b2ed"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "eda315c6d17b852cc75582e4778ef77d2ba5fce6bc3d5e4b678491ea06384e8f"
+      "sha256": "969e3cf809a8ee71f6410b926d2f0ca00e53334844df43c235aeafb34a386c12"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1709,7 +1709,7 @@
     },
     {
       "path": "scripts/lib/job-cards.mjs",
-      "sha256": "55d883e2a721b1bb8743eabfc2a260741de0111b07e2f19658ccd159c6230582"
+      "sha256": "415b51ee940fbd7668a471f272ae60fc10619a090fbf98ee7e4c7282e7bdc847"
     },
     {
       "path": "scripts/lib/job-history.golden.jsonl",
@@ -1769,7 +1769,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "e3aef7e1032dcbac5bf8b912f0b5a23b425f7172df75cc25cfb2290a171e7bce"
+      "sha256": "abe06554b18f55b80fd8359201655130999501e206179d9b4245f5e2a35e1aef"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
@@ -1793,7 +1793,7 @@
     },
     {
       "path": "scripts/lib/prepush.test.mjs",
-      "sha256": "afc1e26be3d21c6eb3d155a894e7d6a01950c7b0077407dc6ab3ec6cb5c22f4a"
+      "sha256": "fa685f612c82608f2e5c6972abcacfed65eaa200b70cc2bbb0fa557fa7c0d9b9"
     },
     {
       "path": "scripts/lib/pre-approved-run.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "cd29d010465ffce9448e9bc0f8e8620ae8fdeb3d4a708d51d8be4afd1184dcac"
+      "sha256": "9a84135bbf4b4273342dbce687d0d57ac1be98efffca1355c776efc7c11e6431"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
-      "sha256": "23ec694e91f5dfb31a5d649abfa68d1d097a4e58e8c3a6e8c696264633611bd4"
+      "sha256": "f1cc6c8ad286c5d6ce0fe6cdf55027890ee6a19b8d6c60135eecb19409124f3d"
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",
@@ -1983,7 +1983,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "b78d41f4f5a120821c3a2a2f4eada35e5fc25bd50e34efbe3962342b34b47c4f"
+      "sha256": "ea88a525e4db59b6bf06994a6e79954e57ccb5c9cbbedc1db8d2da771449f4b0"
     },
     {
       "path": "scripts/settings.mjs",
