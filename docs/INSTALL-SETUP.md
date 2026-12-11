@@ -5,20 +5,20 @@ description: Confirm the safety floor that init's starter documents leave open, 
 # Complete the project documents
 
 Confirm the safety floor that init's starter documents leave open, so your first product change starts from your
-project's own rules. Guided setup drafts each change and writes nothing until you confirm it. The other starter
-documents are completed afterwards, through follow-up cards.
+project's own rules. Guided setup drafts each change and writes nothing until you confirm it. Follow-up cards complete
+the other starter documents afterwards.
 
 ## Propose a setup card
 
-Start after you commit and merge the installation. If a setup card already exists and its approved criteria fit the
-floor below, reuse it. A broad card is first narrowed through the installed
+Start after you commit and merge the installation. If a setup card already exists and its approved criteria fit
+[the floor](#propose-a-setup-card), reuse it. A broad card is first narrowed through the installed
 [to-tickets skill](../.agents/skills/to-tickets/SKILL.md) approval, with the follow-up cards recorded. Otherwise, use
 that skill to propose one. The card covers confirming the floor, the blockers on the follow-up cards and the actual
 checker verification.
 
 The floor is the small set of content a first product change needs: the test command, the product hard constraints,
 the three gating rows of `AGENTS.md` (`sign-off`, `security review` and `hard to undo`), one evidence rule and the
-observer for your first product change. The remaining starter documents are deferred to follow-up cards.
+observer for your first product change. Follow-up cards complete the remaining starter documents.
 
 Until follow-up card [#291](https://github.com/merzalimited/fabraik/issues/291) lands, the guarantee that auto-merge
 never silently runs against blank safety rows holds on this guided path only.
@@ -42,40 +42,43 @@ steps before editing.
 ## Confirm the floor
 
 The installed [setup skill](../.agents/skills/fabraik-setup/SKILL.md) carries out init's printed fill-documents step.
-It first shows the `sign-off`, `security review` and `hard to undo` rows together, because `sign-off` carries no
-starter line to show it was ever confirmed, so setup asks again on every run. A confirmation with no changes edits
-nothing. It then lists the pages that stay blank, asks you to name your first product change and reads only what the
-floor needs. It shows one proposal with the actual drafts or exact diffs, their sources and its open questions. It
-waits for your explicit confirmation of every item before a builder applies the floor in one commit; a partial floor
-is never committed. The normal job workflow commits the edits on the setup job branch. Setup grants no new
-publication authority.
+It lists the pages that stay blank, asks you to name your first product change and reads only what the floor needs.
+It shows one proposal with the actual drafts or exact diffs, their sources and its open questions, including the
+`sign-off`, `security review` and `hard to undo` rows together, and you confirm everything once. A confirmation with
+no changes edits nothing. A builder applies the floor in one commit only after you confirm every item, so your first
+product card never runs against starter safety rows. The normal job workflow commits the edits on the setup job
+branch. Setup grants no new publication authority.
 
 If you installed without the workflow explanation guides, use [the shared instruction index](../AGENTS.md#sources-of-truth)
 to find the rules while completing `docs/README.md`.
 
 Setup preserves shared workflow bytes, existing customer content and standards pointers with their authorities. A
 changed proposal needs confirmation again. Unanswered questions, a refusal or an interruption keep unfinished starter
-text and leave a named list of what remains. A rerun after an interruption restarts at the floor.
+text and leave a named list of what remains. A rerun while the setup card is open resumes the floor run, or
+resumes at filing the follow-up cards once the floor commit exists.
 
 ### Block the follow-up cards
 
 After the floor commit, setup proposes these cards through to-tickets. Each carries the setup card as its open
-blocker, in your tracker's native form:
+blocker, in your tracker's native form, and setup files each in `Backlog`, because a `Ready` card whose blocker closes
+unmerged can start automatically:
 
 - your first product card, with its observer in the acceptance criteria;
 - one card for each starter page that stays blank;
 - for a repository with a screen, one card for the verification skill and feature map.
 
-Setup also offers the same blocker for each product card you already have. A card is never filed without it.
+Setup also offers the same blocker for each product card you already have. Setup files no card without it.
 
 A tracker frees a blocked card once its blocker closes as completed, whether or not anything merged; Linear also
-frees it on canceled or duplicate. So pick the first product card only after the setup job reports, at closeout, that
-`AGENTS.md` on fetched `main` holds no `Starter:` clause in the three rows. If the setup card closes without
-merging, the floor is absent and the blocked cards stay unpicked.
+frees it on canceled or duplicate. So the setup job reports, at closeout, whether `AGENTS.md` on fetched `main` holds
+no `Starter:` clause in the starter line of "Hard constraints", the `security review` row and the `hard to undo` row.
+After that report, name your first product card for `Ready` or pick it. If the setup card closes without merging, the
+floor is absent and the blocked cards stay unpicked.
 
 ### Return later
 
-A later run completes one follow-up card's documents. It proposes only the starter part of a section that is still
+A later run starts from a follow-up card's own job worktree and completes that card's documents. It first shows the
+three gating rows and asks you to confirm them again. It proposes only the starter part of a section that is still
 open, and never proposes confirmed content again. Where the sweep is on, the three documentation format pages are
 among those documents. For a repository with a screen, setup also proposes the verification skill and feature map,
 and drives every feature page once you confirm them. It also points out code checks your repository lacks, for you to
@@ -85,8 +88,8 @@ Pack pages are not starters: setup reads them and edits none.
 
 ## Confirm the result
 
-After the floor, setup runs the actual checker from your Fabraik distribution, which need not be inside the
-customer repository. If the agent cannot find it, supply its location. The target is the active setup worktree root
+After filing the follow-up cards and before delivery, setup runs the actual checker from your Fabraik distribution,
+which need not be inside the customer repository. If the agent cannot find it, supply its location. The target is the active setup worktree root
 that holds the edits. Replace `{{FABRAIK_DISTRIBUTION}}` with your distribution's path and
 `{{SETUP_WORKTREE_ROOT}}` with that root. Keep the quotes, so a path that contains spaces works:
 

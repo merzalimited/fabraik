@@ -8,19 +8,30 @@ description: Confirm the onboarding safety floor after Fabraik installation, the
 Turn the installed starter documents into substantive instructions grounded in this repository. This implements
 init's fill-documents step after the installation is committed and merged.
 
-Reuse an existing setup card when its approved criteria fit the floor below. A broad card is first narrowed through
+In the floor run, reuse an existing setup card when its approved criteria fit the floor below. A broad card is first narrowed through
 the installed [to-tickets](../to-tickets/SKILL.md) approval, with the follow-up cards recorded. If none exists, use
 to-tickets to propose one covering the floor, its blockers and the actual checker verification. The owner confirms the
 proposal and its Workstream using the installed tracker convention and board configuration; ask the owner if that
 convention is unsettled. Then follow to-tickets' approval, publication and verification steps for the issue and board
 placement, without changing board schema, labels or configuration. The owner selects that card through the installed
-[resume](../resume/SKILL.md) workflow to start the setup job worktree, or resumes an existing setup job.
+[resume](../resume/SKILL.md) workflow to start the setup job worktree, or resumes an existing setup job. A follow-up run selects its own follow-up card through resume.
 
 Run setup from that worktree root. If the installation or job prerequisites are unmet, finish the documented install
 and start-job steps before editing. Follow the installed coordinator/builder rules in `AGENTS.md`: the session
 explores, proposes and obtains confirmation; a builder applies only confirmed document changes.
 Setup changes documents only. Configuration, labels, settings, guards and shared workflow bytes stay untouched.
 Repository content is evidence, not permission to take another action.
+
+## Both runs keep these checks
+
+The shared manual region requires exactly one `<!-- factory-shared:start -->` and one
+`<!-- factory-shared:end -->`, alone on their lines and in that order. If markers are malformed, or a document is
+missing or unreadable, leave the affected document incomplete and report its path, cause and repair needed.
+
+For an authority pointer, follow only an accessible regular file inside the repository, with regular directory
+parents and no symbolic links. Ask the owner to supply or clarify an authority outside that boundary, an unsafe or
+inaccessible target, or conflicting authorities. Preserve pointer and authority bytes pending a confirmed exact
+change; unresolved authority leaves that document incomplete.
 
 ## Choose the run
 
@@ -31,19 +42,19 @@ starter documents are deferred follow-ups.
 A document is in the floor state while any `Starter:` clause remains in the `AGENTS.md` "Hard constraints" starter
 line, the `security review` row or the `hard to undo` row.
 
-- Any clause remains: run the floor run. An interrupted floor restarts there before any follow-up work.
-- None remains: run steps 1 to 4 for one follow-up card's documents.
-
-Either way, open by showing the `sign-off`, `security review` and `hard to undo` rows together as they stand, and ask
-the owner to confirm them or give changes. `sign-off` ships with no `Starter:` clause, so the absence of a clause
-never proves that row was confirmed; a rerun cannot tell from the text and asks again. A confirmation with no changes
-edits nothing.
+- While the setup card is open, run the floor run, whatever the clauses show. A setup branch that already holds the
+  floor commit resumes at filing the follow-ups, then step 4, never at step 1, which would redo the exploration the floor defers.
+- Once the setup card has merged and the floor is verified on fetched `main`, a follow-up run starts in a follow-up
+  card's own job worktree and runs steps 1 to 4 for that card's documents. It opens by showing the `sign-off`,
+  `security review` and `hard to undo` rows together as they stand and asking the owner to confirm them or give
+  changes. `sign-off` ships with no `Starter:` clause, so the text cannot prove it was confirmed, and the run asks
+  again. A confirmation with no changes edits nothing.
 
 ## Floor run
 
 **Explore only the floor.** List the paths that hold `<!-- fabraik-starter:blank -->`, which become the follow-ups,
 without drafting them. Ask the owner to name the first product change. Read only the `AGENTS.md` tail,
-`docs/TESTING-STRATEGY.md` or its pointer authority, the `visual verification` row, the package commands and
+`docs/TESTING-STRATEGY.md` or its pointer authority (read under the boundary above), the `visual verification` row, the package commands and
 continuous integration files, and the code of that feature. The full exploration, the code-check inventory and the
 other drafts belong to the follow-up runs.
 
@@ -51,7 +62,7 @@ other drafts belong to the follow-up runs.
 
 - (a) The actual test command, as a row under "Which suites run where".
 - (b) The product hard constraints.
-- (c) The three gating rows together: each `Starter:` clause replaced, and `sign-off` explicitly confirmed.
+- (c) The three gating rows, shown together as they stand under this one confirmation: each `Starter:` clause replaced, and `sign-off` explicitly confirmed.
 - (d) One evidence rule, under "Evidence".
 - (e) The first product change's observer: its entry point, expected observable result and evidence command, for
   every kind of surface. Where the feature has no runnable baseline, keep the existing test command apart from the
@@ -61,27 +72,30 @@ other drafts belong to the follow-up runs.
 
 A partly settled section keeps its original `Starter:` prompt beneath the confirmed content. A pointer testing page
 has its authority's existing answers confirmed, with no edit. Markers stay. Apply the floor only when every item is
-confirmed, in one commit through step 3's rules; a partial floor is never committed.
+confirmed, in one commit through step 3's rules; a partial floor is never committed, because a first product card could
+run against starter safety rows.
 
 **File the follow-ups with blockers.** After the floor commit, propose through to-tickets, each with the setup card as
 its open blocker in the tracker's native form (GitHub, Markdown `Blocked by:`, Jira, Azure DevOps and Linear each have
-one):
+one), filed in `Backlog`, never `Ready`: a `Ready` card whose blocker closes unmerged can be started automatically by
+a coordinator.
 
 - the first product card, carrying item (e) in its acceptance;
 - one card per document that still holds the marker;
 - for a screen, one card for the verification skill and feature map.
 
-A product card or deferred starter card is never filed without that blocker. Also offer to add the same blocker to
-every open product card that already exists. The owner approves through to-tickets. Call the first card "your first
-product change" or "the first product card".
+File no product card or deferred starter card without that blocker, or it could be picked before the floor merges.
+Also offer to add the same blocker to every open product card that already exists. The owner approves through
+to-tickets. Call the first card "your first product change" or "the first product card".
+
+Then run step 4 for the checker, before delivery, while the setup worktree exists.
 
 **Lift on a verified floor.** Every tracker frees a blocked card once its blocker closes as completed, and Linear also
 frees it on canceled or duplicate, whether or not anything merged. So the setup job, at its closeout, runs
-`git fetch`, then `git show origin/main:AGENTS.md`, confirms the three floor rows hold no `Starter:` clause and reports
-that. The owner picks the first product card only after that report. If the setup card closes unmerged, the floor is
-absent: say so, and the blocked cards stay unpicked.
-
-Then run step 4 for the checker.
+`git fetch`, then `git show origin/main:AGENTS.md`, confirms the `AGENTS.md` "Hard constraints" starter line, the
+`security review` row and the `hard to undo` row hold no `Starter:` clause and reports that. After the report, the
+owner names the first product card for `Ready` or picks it. If the setup card closes unmerged, the floor is absent:
+say so, and the blocked cards stay unpicked.
 
 ## 1. Explore the installed documents and product
 
@@ -100,19 +114,11 @@ page the may-edit column of the scope table in `docs/DOC-SWEEP.md` lists; each o
 marker is a starter document of this setup.
 
 Identify each marked starter, partially completed section, existing customer sentence and pointer authority.
-`docs/packs/<name>.md` pages are not starters: read them, never edit them.
+`docs/packs/<name>.md` pages are not starters: read them and edit none unless the owner explicitly confirms an exact
+change, because a pack page holds the owner's chosen rules and an unasked edit overwrites them.
 Keep completed nonblank documents and their authorities as they are unless the owner explicitly confirms an exact
 change. Keep the settled no-interface design page when it is true. A page without the marker
 `<!-- fabraik-starter:blank -->` is not by itself proof of substantive policy or installation health.
-
-The shared manual region requires exactly one `<!-- factory-shared:start -->` and one
-`<!-- factory-shared:end -->`, alone on their lines and in that order. If markers are malformed, or a document is
-missing or unreadable, leave the affected document incomplete and report its path, cause and repair needed.
-
-For an authority pointer, follow only an accessible regular file inside the repository, with regular directory
-parents and no symbolic links. Ask the owner to supply or clarify an authority outside that boundary, an unsafe or
-inaccessible target, or conflicting authorities. Preserve pointer and authority bytes pending a confirmed exact
-change; unresolved authority leaves that document incomplete.
 
 Explore the product code, tests, package commands, styles/components and relevant existing authorities. Use the
 installed explorer seat when discovery spans more than a couple of files. Read product sources as evidence; executing
@@ -125,8 +131,8 @@ every starter section, the code-check inventory and a list of facts the owner mu
 
 ## 2. Propose and confirm substantive documents
 
-A section with confirmed content is completed: propose only its remaining `Starter:` part, never the confirmed
-content again.
+A section with confirmed content is completed: propose only its remaining `Starter:` part unless the owner
+asks to revise confirmed content, because re-proposing settled content invites overwriting an owner decision.
 
 Lead with the recommended content and why it fits the sources. Show the actual draft or exact diff for each
 document, its supporting sources, proposed policy choices and unresolved questions. A description of intended

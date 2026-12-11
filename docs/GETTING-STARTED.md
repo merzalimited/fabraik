@@ -379,13 +379,12 @@ Start the card in a fresh session.
    `fabraik-{{TAG}}` folder. The session lists the pages that stay blank, asks you to name your first product change
    and shows the floor as one proposal.
 
-2. Confirm the floor, or ask for changes. The session shows the three gating rows together and asks you to confirm
-   `sign-off` as it stands, because that row has no starter line to show it was ever confirmed. A changed proposal
-   comes back for confirmation again. A builder applies the floor in one commit, only once you have confirmed every
-   item. The session then proposes your follow-up cards, each blocked by the setup card: your first product card,
-   one card for each starter page that stays blank, and for a screen, one card for the verification skill and feature
-   map. It also offers the same blocker for each product card you already have. Setup runs `check` on the job
-   worktree.
+2. Confirm the floor, or ask for changes. The proposal includes the three gating rows together, with `sign-off` as it
+   stands, and you confirm everything once. A changed proposal comes back for confirmation again. A builder applies
+   the floor in one commit, only once you have confirmed every item. The session then proposes your follow-up cards in
+   `Backlog`, each blocked by the setup card: your first product card, one card for each starter page that stays
+   blank, and for a screen, one card for the verification skill and feature map. It also offers the same blocker for
+   each product card you already have. Setup runs `check` on the job worktree before delivery.
 
 3. Answer yes to the decision card. The review may first ask you to confirm corrected wordings again, once or more.
    After its review, the session shows the card: what changes, the checks, the risk and one question. That yes covers the push through the merge. The session then delivers the change, waits
@@ -393,7 +392,8 @@ Start the card in a fresh session.
 
 4. Read the setup report before you pick anything. A tracker frees a blocked card once its blocker closes as
    completed, whether or not the change merged. So at closeout the session fetches `main`, reads `AGENTS.md` there and
-   reports whether the three rows still hold a `Starter:` clause. If the setup card closed without merging, the
+   reports whether the starter line of "Hard constraints", the `security review` row and the `hard to undo` row still
+   hold a `Starter:` clause. If the setup card closed without merging, the
    floor is absent and the blocked cards must stay unpicked.
 
 5. Check the merged install from a second terminal in `my-project`.
@@ -409,8 +409,8 @@ Start the card in a fresh session.
 
 ### Pick your first product card
 
-Pick your first product card only once the setup report confirms the floor is on `main`. Type `/resume` and pick its
-row. It carries the observer you confirmed: its entry point, the result you expect to see and the command that
+Once the setup report confirms the floor is on `main`, name your first product card for `Ready` or type `/resume` and
+pick its row. It carries the observer you confirmed: its entry point, the result you expect to see and the command that
 shows it. The follow-up cards for the deferred pages come after.
 
 Once those pages are complete, `blanks: healthy; no action needed` covers only the checked starter documents. For a
@@ -418,7 +418,7 @@ screen, the board tracks the verification card that completes the feature pages.
 
 ## Result
 
-You have a GitHub repository with Fabraik installed, the safety floor confirmed on `main` and one merged card, with your first product card ready to pick.
+You have a GitHub repository with Fabraik installed, the safety floor confirmed on `main` and one merged card, and your first product card chosen for work.
 Later cards follow the same path: file a card with `/to-tickets`, pick it with `/resume` and answer its decision card.
 
 Go on to these pages:
