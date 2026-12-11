@@ -8,19 +8,21 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { herdrCommand, jobTerminalListing, jobTerminals, interpretTerminal, isLive, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
+import * as homeBoardConfig from './board-config.mjs';
 import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
+import { cardKindsProblem, deliveryOriginSlug, homeJobOf, launchableEntryAt, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { RESUMED_LABELS } from './herdr-cleanup.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
@@ -31,7 +33,7 @@ import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNod
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeRecords, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, CODEX_ROOT_THREAD, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
-import { cardRef } from './tracker.mjs';
+import { cardRef, trackerOf } from './tracker.mjs';
 import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
@@ -505,6 +507,31 @@ function checkEnrollmentBoard(project, gh) {
   }
 }
 
+// The card kinds the entry must record: the product's own KIND_LABELS and KIND_TYPES, or the Home's labels for a clone without
+// scripts/lib/board-config.mjs. `config` is that file's namespace, or undefined where the clone has none.
+function expectedCardKinds(project, gh, config) {
+  if (config === undefined) return { labels: homeBoardConfig.KIND_LABELS };
+  if (trackerOf(config) !== 'github') throw new Error('The product configuration does not use the GitHub tracker.');
+  const { KIND_LABELS: labels, KIND_TYPES: types } = config;
+  if (types !== undefined && project.readBoard(gh).ownerType !== 'organization') {
+    throw new Error("The product configuration declares KIND_TYPES, which only an organization's board has.");
+  }
+  const expected = types === undefined ? { labels } : { labels, types };
+  const problem = cardKindsProblem(expected);
+  if (problem) throw new Error(`The product's card kinds ${problem}.`);
+  return expected;
+}
+
+function checkEnrollmentCardKinds(project, gh, config) {
+  const expected = expectedCardKinds(project, gh, config);
+  const record = `Record "cardKinds": ${JSON.stringify(expected)}.`;
+  // The value to record leads, because the check line is cut at 300 characters.
+  if (project.cardKinds === undefined) throw new Error(`${record} The entry records no cardKinds.`);
+  if (!isDeepStrictEqual(project.cardKinds, expected)) {
+    throw new Error(`${record} The entry records cardKinds ${JSON.stringify(project.cardKinds)}, not the product's.`);
+  }
+}
+
 /** @param {{ root: string, herdrApp: HerdrCommand, hc: HerdrCommand, print: (line: string) => void }} options */
 async function enrollmentWarnings({ root, herdrApp, hc, print }) {
   const unavailable = 'WARN Herdr warnings unavailable. The local project inventory could not be verified.';
@@ -583,6 +610,20 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
   });
   check('Main Herdr setting', () => checkMainHerdrSetting(listed()));
   check('Board schema', () => checkEnrollmentBoard(listed(), gh));
+  // The product's configuration is imported before the checks because an import is asynchronous and `check` is not.
+  /** @type {{ config?: object, error?: unknown }} */
+  const product = {};
+  if (project && existsSync(join(project.root, 'scripts', 'lib', 'board-config.mjs'))) {
+    try {
+      product.config = await import(pathToFileURL(join(project.root, 'scripts', 'lib', 'board-config.mjs')).href);
+    } catch (error) {
+      product.error = error;
+    }
+  }
+  check('Card kinds', () => {
+    if (product.error !== undefined) throw new Error(`The product's scripts/lib/board-config.mjs cannot be imported: ${reasonOf(product.error)}`);
+    checkEnrollmentCardKinds(listed(), gh, product.config);
+  });
   check('Folder key', () => {
     const { key, sharedKey, placement } = listed();
     if (placement) throw new Error(placement);

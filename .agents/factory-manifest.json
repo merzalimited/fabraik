@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "96c75cb08e113d61568115a99632e42448ac1b200946d09b7442584718471749"
+      "sha256": "9dea69ff99f4a9b35cee58dbcae9d76210d340e89733b8a915a6c02bc600bf00"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "8bfcc9f7941a4bbe90895eaf543177b29109e3f42d0a1583f9daf4663bb4d3e1"
+      "sha256": "d2aa705f30595a6ae08a87e2536837c34faf49e451bbcc6039fdb357e0be1e40"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1917,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/tracker.mjs",
-      "sha256": "f6a219c323b83edb62a9ff0a93b68e031a0705bd0fbda6fdf13826cbfc4b631c"
+      "sha256": "cc1e725dc27ceeee7d427444e50f179ed210394ad33cf37548fc8652d83e278b"
     },
     {
       "path": "scripts/lib/tracker.test.mjs",

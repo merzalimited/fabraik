@@ -12,6 +12,7 @@ import { ghExec } from './gh-exec.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRepository, readFetchedSettings, readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
+import { KINDS } from './tracker.mjs';
 
 /** @typedef {import('./board.mjs').BoardIdentity} BoardIdentity */
 
@@ -63,7 +64,8 @@ function readList(home, listPath, refuse, parse = projectsFromListBytes) {
   return parse(readFileSync(listPath, 'utf8'), refuse);
 }
 
-/** @typedef {{ name: string, path: string, repository: string, repositoryId?: string, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
+/** @typedef {{ labels: Record<string, string>, types?: Record<string, string> }} CardKinds */
+/** @typedef {{ name: string, path: string, repository: string, repositoryId?: string, cardKinds?: CardKinds, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
 
 /**
  * The projects of a home list whose UTF-8 text is `bytes`, read from the file or from a commit. It must be an object whose
@@ -106,6 +108,26 @@ function listedEntriesFromBytes(bytes, refuse) {
   return projects;
 }
 
+// Why `value` is not a `cardKinds` record, or undefined when it is one: `labels` maps the five kinds to non-empty strings and
+// `types`, where present, maps them to unique non-empty trimmed names, as board-config.mjs's KIND_LABELS and KIND_TYPES do.
+/** @param {unknown} value @returns {string | undefined} */
+export function cardKindsProblem(value) {
+  const record = /** @type {{ labels?: unknown, types: Record<string, string> }} */ (value);
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return 'is not an object';
+  /** @param {any} map any because the value is unvalidated JSON being checked here */
+  const mapsKinds = (map) => map !== null && typeof map === 'object' && !Array.isArray(map)
+    && Object.keys(map).length === KINDS.length && KINDS.every((kind) => typeof map[kind] === 'string' && map[kind] !== '');
+  if (!mapsKinds(record.labels)) return `needs labels mapping exactly the kinds ${KINDS.join(', ')} to non-empty strings`;
+  if ('types' in record) {
+    const { types } = record;
+    if (!mapsKinds(types) || KINDS.some((kind) => types[kind] !== types[kind].trim()) || new Set(Object.values(types)).size !== KINDS.length) {
+      return `has types that do not map exactly the kinds ${KINDS.join(', ')} to unique, trimmed, non-empty names`;
+    }
+  }
+  if (Object.keys(record).some((key) => key !== 'labels' && key !== 'types')) return 'has a key other than labels and types';
+  return undefined;
+}
+
 // The home-job contract every entry keeps, whichever entry is asked for.
 function checkEntry(entry, index, refuse) {
   const where = `entry ${index + 1}`;
@@ -124,6 +146,10 @@ function checkEntry(entry, index, refuse) {
   if ('coordinated' in entry && typeof entry.coordinated !== 'boolean') throw refuse(`${named} has a coordinated that is not a boolean`);
   if ('repositoryId' in entry && (typeof entry.repositoryId !== 'string' || entry.repositoryId === '')) {
     throw refuse(`${named} has a repositoryId that is not a non-empty string`);
+  }
+  if ('cardKinds' in entry) {
+    const problem = cardKindsProblem(entry.cardKinds);
+    if (problem) throw refuse(`${named} has a cardKinds that ${problem}`);
   }
 }
 
@@ -503,6 +529,7 @@ export function readEnrollmentProject({ home, name, git }) {
     repository: entry.repository,
     key,
     board: entry.board,
+    cardKinds: entry.cardKinds,
     sharedKey: projects.some((other) => other !== entry && other.coordinated === true && projectKey(other.path) === key),
     // The verified effective origin, which checkRepositoryId looks up.
     checkClone() {
