@@ -68,7 +68,7 @@ blocker closes unmerged can start automatically:
 - for a repository with a screen, one card for the verification skill and feature map.
 
 Setup also offers the same blocker for each product card you already have, and a card that takes it moves from `Ready`
-to `Backlog`. Setup files no card without it.
+to `Backlog` first. Setup files no card without it.
 
 A tracker frees a blocked card once its blocker closes as completed, whether or not anything merged; Linear also
 frees it on canceled or duplicate. So the setup job reports, at closeout, whether `AGENTS.md` on fetched `main` holds

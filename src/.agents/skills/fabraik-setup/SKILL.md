@@ -73,14 +73,15 @@ other drafts belong to the follow-up runs.
 A partly settled section keeps its original `Starter:` prompt beneath the confirmed content. A pointer testing page
 has its authority's existing answers confirmed, with no edit. Markers stay. Apply the floor only when every item is
 confirmed, in one commit through step 3's rules; a partial floor is never committed, because a first product card could
-run against starter safety rows.
+run against starter safety rows. Record item (e) in the setup job's worklog before that commit, so a resumed session
+has it.
 
-**File the follow-ups with blockers.** Record item (e) in the setup job's worklog first, so a resumed session has it,
-and list the cards that already carry the setup blocker, filing only the missing ones. After the floor commit, propose
+**File the follow-ups with blockers.** List the cards that already carry the setup blocker, filing only the missing
+ones. After the floor commit, propose
 through to-tickets, each with the setup card as its open blocker in the tracker's native form (GitHub, Markdown
 `Blocked by:`, Jira, Azure DevOps and Linear each have one). Every card that carries the blocker waits in `Backlog`,
 never `Ready`, until the closeout report: a newly filed card, a card the observer is folded into, and an existing
-product card the owner agrees to block, which moves from `Ready`. A `Ready` card whose blocker closes unmerged can be
+product card the owner agrees to block, which moves from `Ready` to `Backlog` before it takes the blocker. A `Ready` card whose blocker closes unmerged can be
 started automatically by a coordinator.
 
 - the first product card, carrying item (e) in its acceptance;
