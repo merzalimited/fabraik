@@ -1499,8 +1499,7 @@ test('native types: a malformed issue type stops the board read', async (t) => {
   /** @param {unknown} issueType */
   const pageWith = (issueType) => {
     /** @type {ReturnType<typeof issue> & { labels: string[], issueType?: unknown }} */
-    const content = { ...issue(11), labels: ['task'] };
-    if (issueType !== undefined) content.issueType = issueType;
+    const content = { ...issue(11), labels: ['task'], issueType };
     const node = leanNode({ id: 'PVTI_11', content, status: 'Ready' });
     if (issueType === undefined) delete (/** @type {{ issueType?: unknown }} */ (node.content)).issueType;
     return leanBoardPage([node]);
