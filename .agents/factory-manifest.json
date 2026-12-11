@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "d2aa705f30595a6ae08a87e2536837c34faf49e451bbcc6039fdb357e0be1e40"
+      "sha256": "e31499b444b4119bdbc57f79a9629d3d5a4f10e7228148814f630d4e52cf387a"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1745,7 +1745,7 @@
     },
     {
       "path": "scripts/lib/local-retro.mjs",
-      "sha256": "57d5360196acd5a1da5380d0f796ffbf2040a56a5a0861c5d9a515e55606a3d3"
+      "sha256": "5ee8ad127bc1caec28d5d134aee1778c6d0dea2213283d378f5411e3b4631da2"
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
@@ -1957,7 +1957,7 @@
     },
     {
       "path": "scripts/local-retro.mjs",
-      "sha256": "1ffaab09873ff17ddf67da61b8091ce9f0577b4e09ac3705d64d35285f331c34",
+      "sha256": "43b925a31b77fc9757d66163d282059a21e891bc02f33bea855a3067475739d7",
       "executable": true
     },
     {

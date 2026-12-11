@@ -6,7 +6,7 @@
 // A launch also requires launchableEntry; inventory and lookup still read an entry that records no repositoryId.
 
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
@@ -554,4 +554,36 @@ export function readEnrollmentProject({ home, name, git }) {
       return readBoardIdentity(entry, repository, gh, refuse, true);
     },
   };
+}
+
+// Whether `folder` sits under the home's projects/, where every launchable entry's clone is, as written or resolved.
+function underProjects(folder, home) {
+  const folders = [folder, realPath(folder)];
+  return [join(home, 'projects'), join(realPath(home), 'projects')].some((projects) => folders.some((path) => path.startsWith(projects + sep)));
+}
+
+/**
+ * The one of the `homes` whose project list marks `folder` as an enrolled (coordinated) project, with that entry, or null
+ * where none does. Two homes listing the clone throw, and so does a home whose list cannot be read where `folder` is under
+ * that home's projects/; any other folder ignores that home. The messages name no path, so a caller may report them.
+ * @param {string} folder
+ * @param {readonly string[]} homes
+ * @returns {{ home: string, entry: HomeProjectEntry } | null}
+ */
+export function enrollingHome(folder, homes) {
+  const claims = [];
+  const distinct = homes.filter((home, index) => homes.findIndex((other) => samePath(home, other)) === index);
+  for (const home of distinct) {
+    let projects;
+    try {
+      projects = listedProjects(home);
+    } catch {
+      if (underProjects(folder, home)) throw new Error('the project list of the Home that holds that project cannot be read');
+      continue;
+    }
+    const entry = projects?.find((candidate) => candidate.coordinated === true && samePath(candidate.path, folder));
+    if (entry) claims.push({ home, entry });
+  }
+  if (claims.length > 1) throw new Error('two Homes list that project as enrolled');
+  return claims[0] ?? null;
 }
