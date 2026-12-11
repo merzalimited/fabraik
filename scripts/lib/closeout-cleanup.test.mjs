@@ -17,7 +17,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
-import { delimiter, dirname, join, parse, relative } from 'node:path';
+import { basename, delimiter, dirname, join, parse, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
@@ -6828,16 +6828,18 @@ test('ANTI-REGRESSION: in an enrolled clone, the one-card cleanup and the unscop
 // product's own settings leave Herdr off; only a legacy entry with no repositoryId keeps ordinary cleanup. Oracle: the
 // security review's failure scenarios and the approved rule that a recorded repositoryId failing a Home check holds.
 // Recurring cost: eight disposable Home fixtures with real Git and native command doubles, no network.
+// Rewrites the one entry of an enrolled cleanup fixture's Home list through `change`.
+function rewriteHomeEntry(f, change) {
+  const list = join(f.root, '.agents', 'home-projects.json');
+  const [entry] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [change(entry)] }));
+}
+
 test('ANTI-REGRESSION: in an enrolled clone whose Home cannot be read or whose recorded repositoryId fails a launch check, the one-card cleanup and the unscoped sweep keep a finished job', CLEANUP_GATE_LINUX, async (t) => {
-  const list = (f) => join(f.root, '.agents', 'home-projects.json');
-  const rewriteEntry = (f, change) => {
-    const [entry] = JSON.parse(readFileSync(list(f), 'utf8')).projects;
-    writeFileSync(list(f), JSON.stringify({ projects: [change(entry)] }));
-  };
   const held = /** @type {const} */ ([
     ['fetched main unreadable', (f) => assert.equal(f.git(['-C', f.root, 'update-ref', '-d', 'refs/remotes/origin/main']).status, 0)],
-    ['list unparseable', (f) => writeFileSync(list(f), '{"projects":')],
-    ['recorded repositoryId on a renamed entry', (f) => rewriteEntry(f, (entry) => ({ ...entry, name: 'renamed' }))],
+    ['list unparseable', (f) => writeFileSync(join(f.root, '.agents', 'home-projects.json'), '{"projects":')],
+    ['recorded repositoryId on a renamed entry', (f) => rewriteHomeEntry(f, (entry) => ({ ...entry, name: 'renamed' }))],
   ]);
   for (const arg of ['23', '--sweep']) {
     for (const [name, breakHome] of held) {
@@ -6855,10 +6857,33 @@ test('ANTI-REGRESSION: in an enrolled clone whose Home cannot be read or whose r
     }
     await t.test(`${arg}: legacy entry with no repositoryId keeps ordinary cleanup`, async (t) => {
       const f = cleanupGateFixture(t, { enabled: false, enrolled: true });
-      rewriteEntry(f, ({ repositoryId: _recorded, ...entry }) => entry);
+      rewriteHomeEntry(f, ({ repositoryId: _recorded, ...entry }) => entry);
       const result = await f.start([arg]).result;
       assert.equal(result.status, 0, result.report);
       assert.deepEqual(f.targets(), { checkout: null, admin: null, contents: null, registrations: [], tip: '', reflog: null, temporary: null });
+    });
+  }
+});
+
+// new behaviour: card #250's review repair R5. An entry that names the clone's folder and records a repositoryId but
+// whose path names another folder still enrols the clone, so its job leaves only through the Home's project sweep.
+// Oracle: the cleanup hold sentence HOME_SWEEP_ONLY in closeout-cleanup.mjs.
+// Recurring cost: two disposable Home fixtures with real Git and native command doubles, no network.
+test('ANTI-REGRESSION: an enrolled clone whose list entry names its folder but records another path keeps a finished job under the one-card cleanup and the unscoped sweep', CLEANUP_GATE_LINUX, async (t) => {
+  for (const arg of ['23', '--sweep']) {
+    await t.test(arg, async (t) => {
+      const f = cleanupGateFixture(t, { enabled: false, enrolled: true });
+      rewriteHomeEntry(f, (entry) => {
+        assert.equal(entry.name, basename(f.repository));
+        return { ...entry, path: join(dirname(f.repository), 'elsewhere') };
+      });
+      const background = f.background();
+      const result = await f.start([arg]).result;
+      assert.deepEqual(f.effects().map(({ command, args }) => [command, args]), [], result.report);
+      assert.deepEqual(f.targets(), f.original, result.report);
+      assert.deepEqual(f.background(), background, result.report);
+      assert.ok(result.report.includes("an enrolled project's job is removed only by the Home's project sweep"), result.report);
+      assert.equal(result.status, 4, result.report);
     });
   }
 });

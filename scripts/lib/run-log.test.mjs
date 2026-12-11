@@ -2479,6 +2479,33 @@ test("ANTI-REGRESSION: run-log refuses a worktree at a Home job's position that 
   });
 });
 
+// new behaviour: card #250's review repair R5. A Home that lists its project uncoordinated launches no Home job, so a
+// worktree Home startup placed at <home>/worktrees/<name>/job-<N> is an ordinary checkout and keeps the ordinary log.
+// Oracle: run-log's ordinary worklog path, as the existing run-log tests assert, and Home startup's worktree layout.
+test('run-log writes an ordinary Home job\'s receipt in its own worktree when the Home lists its project uncoordinated', () => {
+  withDir((dir) => {
+    const job = homeJobFixture(dir, 0);
+    const list = join(job.home, '.agents', 'home-projects.json');
+    const [{ repositoryId: _recorded, coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
+    writeFileSync(list, JSON.stringify({ projects: [entry] }));
+    const fake = fakeSpawn({
+      git: spawnSync,
+      child: (file, args, options) => {
+        const report = reportDestination(args, options);
+        if (report) writeReport(report, PASSING_REPORT);
+        return { status: 0 };
+      },
+    });
+    const r = runMain(job.worktree, ['outcomes', '--', ...INSTRUMENTED], { spawnSync: fake.spawnSync });
+    assert.equal(r.exitCode, 0, `the run keeps the command's own status: ${r.stdout}${r.stderr}`);
+    const log = join(job.worktree, '.claude', 'worklog', 'job_5.md');
+    const lines = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+    assert.equal(lines.length, 1, `the worktree's own worklog holds the receipt: ${r.stderr}`);
+    assert.equal(r.stdout, `${lines[0]}\n`, 'output.log prints the receipt written');
+    assert.equal(existsSync(job.log), false, 'nothing is written in the Home worklog');
+  });
+});
+
 test('parseReceipt reads receipts with and without a tests field and refuses a malformed one', () => {
   const head = 'a'.repeat(40);
   const line = (tests) => `- 2026-11-22T10:00:00.000Z | focused | \`["node","--test","a.test.mjs"]\` | exit 1 | completed=2026-11-22T10:00:01.000Z | elapsedMs=12 | rerunReason=\`null\` | temp=empty | ${tests === undefined ? '' : `tests=${tests} | `}scope=root | head=${head} tree=clean diff=none`;

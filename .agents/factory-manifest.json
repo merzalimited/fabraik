@@ -1589,7 +1589,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "ac6ad620f4beaf1e3ed23f9bf286c65deac687939a3e16b162af073054417a3b"
+      "sha256": "ec66f7f005ae4ea675a905a6cd1c4bd75f4d075b454fe064071294833d52e4f6"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "5011c136470d76db809dc3c28d99a075e3273fc780c458d2a5e52bfc78296f0e"
+      "sha256": "b6a98809e6029d7f8bd0ba6c57fd9eab1ec160528e235b182ced084d03e185e1"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "d1c73ab0ab712974a1d0fa2caea5fdd191a8d51bc2ccef478304744e37b12578"
+      "sha256": "405b71206bf68b8fd4c9cc1934dcb36e254d5f4cf8b457e58e2432b5b0ffc198"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
