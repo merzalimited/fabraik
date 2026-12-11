@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
-      "sha256": "090e68746e6dfb03b53f30cb61e06cb62161264e10b4583ef5995583663e65cb"
+      "sha256": "65ec0b072de483289814c73ae826588a97008a40115cb7f35892185c6d034937"
     },
     {
       "path": "scripts/lib/board-read.mjs",
