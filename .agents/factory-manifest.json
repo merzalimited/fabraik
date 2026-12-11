@@ -1589,7 +1589,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "ec66f7f005ae4ea675a905a6cd1c4bd75f4d075b454fe064071294833d52e4f6"
+      "sha256": "6e352ff2922d506c38f7fef4e13ede003303aba0ce3bfb074a8a52037d582ecb"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "69778e03aff7bd55144d12736f4a7992bc3ad101ea28e88ab5952d88c0e73a86"
+      "sha256": "8a669f58b2376e06b6ffb077cafe34812d3baacca46e61ea20b3e3a4c5a4bd95"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
