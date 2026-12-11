@@ -33,7 +33,12 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   editing. An incorrect oracle stops for coordinator revalidation and an explicit revised contract before work
   resumes; a builder never quietly edits the frozen assertions to obtain green. The testing strategy owns
   qualifying evidence and alternative admissions; these stages change no mode or owner gate. The session makes no
-  part of a `strict-tdd` claim itself, as "5. Build" says.
+  part of a `strict-tdd` claim itself, as "5. Build" says. One test-only handoff may carry every `strict-tdd` claim
+  of one coherent slice, and one implementation handoff then carries them all: the stage commit names each claim, and
+  the diff inspection, red receipts and validation verdict above cover each claim. Send the implementation handoff to
+  the builder that completed the test-only stage only on a runtime whose handoff guard checks a handoff sent to a
+  running builder; neither runtime's does, since Claude Code's checks only an `Agent` dispatch and Codex's only a spawn
+  and the handoff a builder bound at its start, so dispatch a fresh builder for it.
 - **Review repairs.** A true review finding that a `strict-tdd` claim's safeguard is wrong or incomplete, or that
   a distinct behaviour of the claim has no test, is repaired through the same two handoffs: the test-only
   handoff writes the missing test and logs its red against the reviewed tree before any fix, and the

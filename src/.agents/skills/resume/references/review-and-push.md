@@ -119,7 +119,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   commit is the diff the `sign-off` tier reviews, whatever the gate says of its paths.
 - `security-reviewer` only when a change widens a surface in the Surfaces table's `security review` row; in a release
   update only an adopter part counts, as **Release update in an adopting repository** below says. Follow
-  [Security review](review-routes.md#security-review) for the cross-family dispatch, fallback and result record.
+  [Security review](review-routes.md#security-review) for its start beside the review pass, the cross-family dispatch,
+  fallback and result record.
   The seat owns bounded location lookups.
 - Under `## Merge Danger`, the pull request body records both answers and why: a line beginning `Undo:` that reads
   `easy` or `hard` with one sentence of reason, a line beginning `Reach:` that reads `narrow` or `wide` with one

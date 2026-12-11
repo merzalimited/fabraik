@@ -52,6 +52,8 @@ Before invoking the runner for a Codex seat, verify the installed matching hooks
 
 Set `--writer` to the family that wrote the diff. Give the command a fresh attempt name. Supply the approved plan,
 the pending checks and reviews, and the settled findings described in [Freeze the inputs](#freeze-the-inputs).
+When the change owes `security-reviewer`, start it first, as
+[Security review](../resume/references/review-routes.md#security-review) says.
 `--evidence` names a JSON file declaring each new test with its `tdd` label and each mutation by its three run-log line
 numbers,
 `{"tests":[{"title":"<full title>","label":"new behaviour"}],"mutations":[{"test":"<full title>","pass":<line>,"red":<line>,"restored":<line>}]}`,

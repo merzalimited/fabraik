@@ -9,7 +9,8 @@ builder when the builder starts, and refuses every tool call of a builder thread
 
 Why each line is load-bearing:
 - Builders are capped at their turn budget with NO warning, so each handoff carries one coherent,
-  independently verifiable claim.
+  independently verifiable claim, or the `strict-tdd` claims of one coherent slice that `resume`'s strict-construction
+  reference lets one handoff share.
 - The construction mode and its evidence are fixed before dispatch; a builder cannot select or downgrade them.
 - Mutation-proofing by revert is the ORCHESTRATOR's convergence step; a builder capped mid-revert-cycle ships
   the mutated source.
@@ -31,7 +32,9 @@ two modes is two handoffs.
 Use the evidence block for each affected existing test's file, full title and protected behaviour. Include their
 exact selections in the implementation handoff's `Focused verification command:` line. Combine selections in one command where possible: repeated `--exact-test` titles for `node --test`, or the runner's
 native selector otherwise. Use a fail-loud sequence of focused commands otherwise. Include
-each test once. For strict work, include these selections in the implementation handoff only.
+each test once among them. Outside a test-only stage and the last slice, the command then runs, once each, the whole
+test files of the slice's green checks the `tdd` skill defines; a selected test may run again there, and its exact
+selection stays its evidence receipt. For strict work, include these selections in the implementation handoff only.
 
 `docs/TESTING-STRATEGY.md` owns evidence admissions, focused selection and reporting; `resume` under "5. Build"
 owns staged dispatch. For strict work, use the existing plan, files, evidence and stop fields to declare either
@@ -39,7 +42,8 @@ the test-only stage or the implementation stage. The former names independently 
 red; the latter carries the coordinator-validated red receipt and frozen test contract. Expected-red and stopped
 reports state their actual on-disk state; `fixed` is reserved for completed implementation.
 
-A `strict-tdd` handoff carries exactly one `Stage:` line holding `test-only` or `implementation`. An implementation
+A `strict-tdd` handoff carries exactly one `Stage:` line holding `test-only` or `implementation`, and a handoff
+shared by a slice's `strict-tdd` claims names every claim on its `Claim:` line. An implementation
 handoff also carries one `Frozen test: <file> :: <full title>` line per frozen test and one or more
 `Red receipt:` lines, each a failing run-log receipt copied whole from the job worktree's run log, without the
 indented `reasons:` line under it, together naming every frozen test. The coordinator records these lines and reads
@@ -67,8 +71,9 @@ Focused verification command: {{FOCUSED_TEST_COMMAND}}
 Stop condition: {{STOP_CONDITION}}
 
 Standing contract:
-- Work only in the working directory above. Run the focused verification command. The orchestrator runs the
-  full suite after the claim converges.
+- Work only in the working directory above. Run the focused verification command; outside a test-only stage, it
+  and lint are this slice's checks before its commit. The orchestrator runs the full suite once, on the clean committed review
+  head.
 - Log each focused check through `node scripts/run-log.mjs`. Verify and report each intended test's result,
   including every affected existing test, and the executed count under `docs/TESTING-STRATEGY.md`'s selection
   and executed-evidence rule. Cite the approved requirement for any intentional change to an expected result

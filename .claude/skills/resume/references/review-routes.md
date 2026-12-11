@@ -229,6 +229,15 @@ with the frozen base, head and card snapshot of `cross-review` section 1. For th
 save the validated envelope at `.claude/worklog/<branch>-security-review.md`. A cloud build keeps its route in
 [cloud-build.md](cloud-build.md).
 
+Start an owed `security-reviewer` alongside the review pass the tier runs, on the same frozen inputs. Write the card
+snapshot with the command of `cross-review` section 1 once, to `.claude/worklog/<branch>-review-card.md`, outside any
+attempt folder, and pass that file to the review runner with `--card` and to `security-reviewer`. Once
+`node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and `--pending` text the runner will get,
+`--pending` naming `security-reviewer`, start `security-reviewer` on base `git merge-base origin/main HEAD` and head
+`git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh attempt name, with no fetch or commit
+in between, so both freeze the same base and head. The pair's barrier does not wait for it. Its envelope is
+validated, saved and settled on its own as this section says, and delivery still waits for its validated verdict.
+
 Where a Codex-built job's Claude Code dispatch hit a quota, login or service failure, try the [Antigravity Claude
 fallback](#antigravity-claude-fallback) first if eligible. When authorization is declined, an outage leaves no other
 family review, or the repository runs one runtime, run the own-family seat. Assign the envelope path to a native

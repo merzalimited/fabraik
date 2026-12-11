@@ -83,14 +83,15 @@ A repository's testing strategy can raise the minimum mode for its own subjects,
 failure counts as meaningful only when it shows the claimed defect through the code's public interface. A broken test
 setup or a reference to code that no one has written does not count.
 
-The session hands a `strict-tdd` claim to builders in two handoffs. A test-only builder writes the check and logs its
+The session hands a `strict-tdd` claim to builders in two handoffs, which the `strict-tdd` claims of one coherent
+slice may share. A test-only builder writes the check and logs its
 meaningful failure, and an expected failure is a valid result for that stage. The coordinating session reads the diff
-and the receipt, records its verdict in the job's worklog and fixes the test contract. Only then does an implementation
-builder make the check pass. A distinct safeguard found later stops for classification, and a wrong oracle stops for
+and the receipt, records its verdict in the job's worklog and fixes the test contract. Only then does a fresh implementation
+builder make the check pass; neither runtime's handoff hook checks a handoff sent to a builder already running, so the
+test-only builder is not resumed for it. A distinct safeguard found later stops for classification, and a wrong oracle stops for
 revalidation. No builder edits the fixed assertions to reach green. A missing test that a review finds goes through
 the same two handoffs before any fix.
-[The builder template](../.agents/templates/builder-handoff.md) carries the stage. The handoff hooks refuse a strict handoff without its `Stage:` line. They also refuse an implementation handoff without its `Frozen test:` lines and a failing `Red receipt:` line for each, held in the job worktree's run log. That proves that the job worktree's run log
-holds a well-formed failing receipt naming every frozen test. The session writes that log. A receipt whose `tests=` field is readable, with `nested` 0 and no `unloaded` row, also records each test that did not pass, so the hooks further refuse it unless each frozen test is recorded as exactly one non-passing row with outcome `fail` and nothing else passed or failed. For such a receipt the failure code and first message line of each frozen failure, on the run log's indented `reasons:` line under the receipt, replace the coordinator's validation rerun. The coordinator still reruns where the hook could not check (`tests=unread`, a nested run, a load failure, no `reasons:` line), where a message does not show the claimed reason, and where the counts show an unintended skip or todo. An explicit reporter, `npm test`, another runner or another option order opts out of the recording, so the check catches honest slips only. The `reasons:` line is never copied into a handoff. One exit code covers a whole selection that the hook could not check, so there the chronology audit's stage-commit read stays too.
+[The builder template](../.agents/templates/builder-handoff.md) carries the stage. No hook checks the `Stage:` line, or an implementation handoff's `Frozen test:` lines and the failing `Red receipt:` line copied from the job worktree's run log for each frozen test, so the coordinating session reads each receipt in that log before it dispatches the implementation. Where the run log's indented `reasons:` line under a receipt shows the claimed failure, it replaces the coordinator's validation rerun. The coordinator still reruns where the receipt's outcomes are unread (`tests=unread`, a nested run, a load failure, no `reasons:` line), where a message does not show the claimed reason, and where the counts show an unintended skip or todo. The `reasons:` line is never copied into a handoff, and the chronology audit's stage-commit read stays too.
 
 ### When no runnable baseline exists
 

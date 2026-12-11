@@ -81,7 +81,8 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    Then propose 2-3 approaches with trade-offs; recommend one.
 5. Output a file-level plan (files to create or modify, the evidence landing with them, and the
    regenerate-and-commit-together step for any artifact the Conventions table in `.agents/REPOSITORY.md` marks generated), structured as ordered BOUNDED builder handoffs, one per
-   coherent verifiable claim. Per claim record: Claim, Construction mode (`strict-tdd`, `evidence-required`,
+   coherent verifiable claim, except that a coherent slice's `strict-tdd` claims may share one test-only and one
+   implementation handoff as `resume`'s strict-construction reference says. Per claim record: Claim, Construction mode (`strict-tdd`, `evidence-required`,
    or `preservation` per `docs/TESTING-STRATEGY.md`; risk sets the floor, change shape cannot lower it, and each
    new test labelled `new behaviour` (absent at the job base) or `existing behaviour` (present there, proven by its
    executed mutation), the `tdd` skill saying which mode each admits),
