@@ -3689,6 +3689,26 @@ test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt reads its 
     + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.');
 });
 
+// new behaviour: a Home under a folder whose name holds a space reaches board.mjs as one --worktree argument.
+test('ANTI-REGRESSION: coordinator home: a resumed Home job\'s prompt quotes a worktree path the shell would split', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled', BOUND_CAPABILITIES, join('home with space', 'projects', 'enrolled'));
+  const home = enrolledHome([enrolled]);
+  const main = pinGit(home, 'rev-parse', 'refs/heads/main');
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches: [5] });
+  const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' };
+  addKept(job, 't11', 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': 'R_enrolled' });
+  Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
+  Object.assign(job.details.t11, { cwd: enrolled, name: 'enrolled-job-5' });
+  launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
+  assert.equal(await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, ...resumeOptions('file') }), 0, job.lines.join('\n'));
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], job.lines.join('\n'));
+  const [prompt] = run.at(-1).split(' Workflow drift: ');
+  assert.ok(home.includes(' '), home);
+  assert.ok(prompt.includes(` --worktree '${join(home, 'worktrees', 'enrolled', 'job-5')}' --herdr`), prompt);
+});
+
 test('ANTI-REGRESSION: a job whose session cannot be resumed is reported with its cause and no session starts', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // Each failed check refuses before any kill or launch, naming the session, its cause and the record to remove.
