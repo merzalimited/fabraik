@@ -355,3 +355,12 @@ test('ANTI-REGRESSION both gates refuse a corrupt settings file without echoing 
     }
   }
 });
+
+test('ANTI-REGRESSION: the default docs route refuses each of the five pack pages as an instruction document and admits other documentation and media under docs/packs', async () => {
+  const { docsRouteRefusals } = await policy();
+  const { PACKS } = await import('./init-documents.mjs');
+  for (const path of [...PACKS.map(({ name }) => `docs/packs/${name}.md`), 'docs/PACKS/Python.md']) {
+    assert.deepStrictEqual(docsRouteRefusals([path], []), [{ path, reason: 'an instruction document' }], path);
+  }
+  assert.deepStrictEqual(docsRouteRefusals(['docs/packs/screenshots/cart.png', 'docs/packs/notes/extra.md', 'docs/packs/README.md', 'docs/guide.md', 'docs/packsnotes.md'], []), []);
+});

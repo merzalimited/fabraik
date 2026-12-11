@@ -2,7 +2,7 @@
 // drivers can lack the volume mapping native realpath needs. Compiler files stay in one owned temporary directory.
 
 import { spawnSync } from 'node:child_process';
-import fs, { accessSync, constants, statSync } from 'node:fs';
+import fs, { accessSync, constants, lstatSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve, win32 } from 'node:path';
 
@@ -113,4 +113,12 @@ export function installedTools(env) {
     antigravityOnly: !gemini && foundExe('antigravity'),
     herdr: foundExe('herdr', 'herdr-app'),
   };
+}
+
+// The packs the files at the root of `target` show, for the terminal to offer as its Enter default. Only a regular file at
+// the root counts, so a folder or link at a marker name and a marker below the root show nothing.
+const PACK_MARKERS = [{ pack: 'typescript', markers: ['tsconfig.json'] }, { pack: 'python', markers: ['pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt'] }];
+export function detectedPacks(target) {
+  const held = (name) => lstatSync(join(target, name), { throwIfNoEntry: false })?.isFile() === true;
+  return PACK_MARKERS.filter(({ markers }) => markers.some(held)).map(({ pack }) => pack);
 }

@@ -72,7 +72,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { activate, capture, indexRows } from './activation.mjs';
 import { MANIFEST_PATH, entryState, honoursFileModes, parseManifest, readManifest, regionText, verifyManifest } from './factory-sync.mjs';
 import {
-  FORMAT_DOCUMENTS, FORMAT_PAGES, manualTail, noInterfacePage, pointerPage, starterCodingStandards, starterDesignSystem,
+  FORMAT_DOCUMENTS, FORMAT_PAGES, PACKS, manualTail, noInterfacePage, pointerPage, starterCodingStandards, starterDesignSystem,
   starterGlossary, starterIndex, starterPages, starterProfile, starterTestingStrategy, starterTracker, STARTER_MARKER,
 } from './init-documents.mjs';
 import { createBoard, verifyBoard } from './init-board.mjs';
@@ -125,10 +125,14 @@ const STARTER = 'starter';
 const SWEEP_TEMPLATES = [{ path: 'docs/DOC-SWEEP.md', template: 'scripts/lib/init-doc-sweep.md' }, { path: 'docs/SWEEP-TRIAGE.md', template: 'scripts/lib/init-sweep-triage.md' }];
 // The documents written only where the answers turn the documentation sweep on.
 const SWEEP_DOCUMENTS = [...SWEEP_TEMPLATES.map(({ path }) => path), ...FORMAT_PAGES];
+// The page of each pack the answers select, copied whole from its template.
+const packPath = (name) => `docs/packs/${name}.md`;
+const PACK_PAGES = PACKS.map(({ name }) => packPath(name));
+const packPages = (answers) => (answers.packs ?? []).map((name) => ({ path: packPath(name), template: `scripts/lib/init-packs/${name}.md` }));
 
 export const CUSTOMER_PATHS = [
   PROFILE_PATH, GLOSSARY_PATH, INDEX_PATH, ...STANDARDS.map((document) => document.path), TRACKER_PATH, BOARD_CONFIG_PATH, PACKAGE_PATH,
-  WORKFLOW_PATH, IGNORE_PATH, ATTRIBUTES_PATH, BROWSER_RULE_PATH, CODEX_CONFIG_PATH, DIRECT_DOCS_GATE, DIRECT_DOCS_HELPER, ...SWEEP_DOCUMENTS,
+  WORKFLOW_PATH, IGNORE_PATH, ATTRIBUTES_PATH, BROWSER_RULE_PATH, CODEX_CONFIG_PATH, DIRECT_DOCS_GATE, DIRECT_DOCS_HELPER, ...SWEEP_DOCUMENTS, ...PACK_PAGES,
 ];
 
 const PROJECT_NUMBER = /^[1-9]\d*$/;
@@ -254,11 +258,13 @@ const linkedDocuments = (answers) => STANDARDS.map(({ key }) => answers[key]).fi
 // write away from its path, possibly outside the repository; verifyManifest reports a shared file beneath one as
 // missing, which would plan that write. A link standing at the path itself would do the same to a file written
 // there, and verifyManifest refuses one at a shared path. A sweep-off install judges nothing at the sweep documents;
-// a Claude-only install does not inspect the owner Codex config.
+// a Claude-only install does not inspect the owner Codex config, and only the pages of the selected packs are judged.
 function blockedPaths(target, manifest, answers, refusals) {
   const blocked = new Set();
+  const selectedPages = packPages(answers).map(({ path }) => path);
   const customerPaths = CUSTOMER_PATHS.filter((path) =>
-    (answers.docSweep || !SWEEP_DOCUMENTS.includes(path)) && (path !== CODEX_CONFIG_PATH || answers.runtimes.includes('codex')));
+    (answers.docSweep || !SWEEP_DOCUMENTS.includes(path)) && (path !== CODEX_CONFIG_PATH || answers.runtimes.includes('codex'))
+    && (!PACK_PAGES.includes(path) || selectedPages.includes(path)));
   const writable = [...sharedEntries(manifest).map((entry) => entry.path), MANUAL, MANIFEST_PATH, SETTINGS_PATH, ...CARRIED_PATHS, ...customerPaths];
   for (const path of new Set([...writable, ...linkedDocuments(answers)])) {
     try {
@@ -730,7 +736,10 @@ export function renderInstall({ source, manifest, target, answers, board, state,
   const profile = starterProfile(answers);
   whole(PROFILE_PATH, profile, `kept. Its visual verification row was left as it is. For the answers given, this command writes there: ${/** @type {RegExpMatchArray} */ (profile.match(/^\| visual verification \| (.*) \|$/m))[1]}`);
   whole(GLOSSARY_PATH, starterGlossary());
-  whole(INDEX_PATH, starterIndex(answers));
+  const index = starterIndex(answers);
+  // The rows of the selected packs are the starter index's own, so their text has one home.
+  const packRows = index.split('\n').filter((line) => line.startsWith('| [packs/'));
+  whole(INDEX_PATH, index, packRows.length === 0 ? OWN_FILE : `${OWN_FILE} To have sessions read the selected packs only for their work, add to its table any of these rows it lacks: ${packRows.join('; ')}`);
   for (const document of STANDARDS) {
     const text = documentText(document, answers);
     if (text === undefined) kept.push(`${document.path}: ${OWN_FILE}`);
@@ -741,6 +750,7 @@ export function renderInstall({ source, manifest, target, answers, board, state,
     for (const { path, template } of SWEEP_TEMPLATES) whole(path, read(template).toString('utf8'), MANUAL_NOTICE);
     for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter());
   }
+  for (const { path, template } of packPages(answers)) whole(path, read(template).toString('utf8'));
 
   const heldPackage = capture(target, PACKAGE_PATH);
   if (heldPackage === null) {
@@ -764,6 +774,8 @@ export function renderInstall({ source, manifest, target, answers, board, state,
   if (state.directDocsGateHeld) {
     if (gate !== starterDirectDocsGate(linkedDocuments(answers)) || answers.directDocs === false) {
       kept.push(`${DIRECT_DOCS_GATE}: kept, it is your own gate; its behavior is unverified. Any helper is preserved without execution.`);
+    } else if (state.directDocsHelperHeld && textAt(target, DIRECT_DOCS_HELPER) !== read(DIRECT_DOCS_SOURCE).toString('utf8')) {
+      kept.push(`${DIRECT_DOCS_HELPER}: kept, it is your own file and differs from this release's helper, which keeps pack pages and the other instruction pages off the direct route. Compare it with the release's ${DIRECT_DOCS_SOURCE} and carry that refusal into yours through a pull request.`);
     }
   } else if (answers.directDocs !== false) {
     const helper = read(DIRECT_DOCS_SOURCE).toString('utf8');

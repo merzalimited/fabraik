@@ -104,10 +104,10 @@ Three things hold it, and none of them is GitHub:
 
 1. This manual's rules: merge only the sweep's own pull request, only under the landing rule in the procedure;
    never push to `main`; never skip the hooks.
-2. The pre-push gate, `scripts/gates/pre-push-main`, where the repository has one, which runs only where `npm ci`
-   has armed the hooks and the push did not skip them. For whatever documentation it admits to `main`, the rule
-   never to push to `main` is the routine's only limit; where the repository has no gate, the pre-push hook refuses
-   every push to `main`.
+2. The pre-push gate, `scripts/gates/pre-push-main`, where the repository has one, which runs only where
+   Procedure step 2 has armed the hooks and the push did not skip them. For whatever documentation it admits to
+   `main`, the rule never to push to `main` is the routine's only limit; where the repository has no gate,
+   the pre-push hook refuses every push to `main`.
 3. The branch name. The check judges only a branch whose name begins `docs-sweep/` or `docs-triage/`, which GitHub
    compares without regard to letter case, and the routine opens its pull request under the owner's identity, so a
    run steered off that prefix would land on `test` alone: the branch name in the procedure's first step is part of
@@ -177,8 +177,11 @@ That run publishes nothing.
   cannot be opened once the branch is pushed, finish by reporting that it must be opened by hand, naming the
   branch. Never treat a missing tool as "no drift found".
 - **A fresh checkout has no `node_modules`.** `npm ci` is required before any repository script runs.
-- **`npm ci` arms this repository's git hooks** (`package.json`'s `prepare` script points `core.hooksPath` at
-  `.githooks/`). Use ordinary `git push` with the hooks active. On the sweep's non-main push, `.githooks/pre-push`
+- **`npm run prepare` arms this repository's git hooks** (`package.json`'s `prepare` script points `core.hooksPath` at
+  `.githooks/`). `npm ci` runs it too, except where an `.npmrc` setting such as `ignore-scripts=true` stops it, so
+  Procedure step 2 checks the result and runs it by name only where the hooks are still off. Use ordinary `git push`
+  with the hooks active.
+  On the sweep's non-main push, `.githooks/pre-push`
   reuses qualified successful root-execution receipts for the current clean head only when every nondeleted pushed
   ref names that head, and runs each required lint or script-suite check without applicable evidence. Legacy
   unscoped, nested and unknown-scope receipts cannot qualify. Rerun an affected check after known tool or dependency
@@ -244,7 +247,10 @@ would notice.
    [the documentation standard](DOCUMENTATION-STANDARD.md#the-documentation-site) says. Where it leaves the setting
    unknown, stop as stopped on a failed read. Where the site is off, skip every site sentence in this manual.
 
-2. **Install.** `npm ci`. Nothing below runs without it, and it arms the git hooks described above. If it fails,
+2. **Install.** `npm ci`, then check that `git config core.hooksPath` prints `.githooks`; where it prints anything
+   else or nothing, run `npm run prepare` and check again. Nothing below runs without them; together they arm
+   the git hooks described above. If `npm ci` or `npm run prepare` fails, or the second check does not print
+   `.githooks`,
    stop: do not retry it another way or widen the network access, push nothing, open no pull request, and report
    stopped on an environment or install difference, with what failed. Stop the same way where `package-lock.json`
    carries a `resolved` line on a host other than `registry.npmjs.org`.

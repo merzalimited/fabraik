@@ -24,7 +24,7 @@ The [default helper](../scripts/lib/init-docs-route.mjs) admits two kinds of pat
 
 It excludes every manifest-listed shared file and any `AGENTS.md` or `CLAUDE.md`. It also excludes the instruction
 pages `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `docs/DESIGN-SYSTEM.md`, `docs/ISSUE-TRACKER.md`,
-`docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` and `docs/LOCAL-CI.md`. The
+`docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` and `docs/LOCAL-CI.md`, and every pack page, `docs/packs/<name>.md`. The
 [generated wrapper](../scripts/lib/init-project-files.mjs) also passes each existing standards path named in your
 answers as an exclusion. Instruction and shared-file exclusions ignore letter case. The default also admits a Tier 2 settings save equal to the
 full render: a change to the settings file whose every changed setting is Tier 2, with every other changed path exactly

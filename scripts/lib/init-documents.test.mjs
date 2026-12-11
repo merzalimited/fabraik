@@ -280,3 +280,36 @@ test('every workflow guide link into the testing strategy lands on a heading of 
     assert.ok(repository.includes(fragment), `a workflow guide links TESTING-STRATEGY.md#${fragment}, which is no heading of docs/TESTING-STRATEGY.md`);
   }
 });
+
+test('the pack templates are exactly the five fixed packs, each a title, one Rules list and optional labelled tool config, with at most five rules and at most 25 prose lines', () => {
+  const folder = new URL('./init-packs/', import.meta.url);
+  const names = readdirSync(folder).filter((name) => name.endsWith('.md')).sort();
+  assert.deepEqual(names, ['api-data.md', 'cli-infra.md', 'python.md', 'typescript.md', 'ui-web.md']);
+  const heading = (node, depth) => node?.type === 'heading' && node.depth === depth;
+  const text = (node) => node.children.map((part) => part.value ?? '').join('');
+  for (const name of names) {
+    const source = readFileSync(new URL(name, folder), 'utf8');
+    const [title, rulesHeading, list, ...config] = fromMarkdown(source).children;
+    assert.ok(heading(title, 1), `${name}: the first node is not a depth-1 title`);
+    assert.ok(heading(rulesHeading, 2) && text(rulesHeading) === 'Rules', `${name}: the second node is not the depth-2 "Rules" heading`);
+    assert.equal(list?.type, 'list', `${name}: the third node is not the Rules list`);
+    for (const item of list.children) {
+      assert.deepEqual(item.children.map((child) => child.type), ['paragraph'], `${name}: a rule holds more than one plain paragraph`);
+    }
+    assert.ok(list.children.length <= 5, `${name}: ${list.children.length} rules, at most 5 allowed`);
+    if (config.length > 0) {
+      assert.ok(heading(config[0], 2) && text(config[0]) === 'Tool config', `${name}: the node after the Rules list is not the depth-2 "Tool config" heading`);
+      for (const node of config.slice(1)) {
+        assert.ok(node.type === 'paragraph' || (node.type === 'code' && node.lang !== null), `${name}: tool config holds a ${node.type} node, only paragraphs and labelled code are allowed`);
+      }
+    }
+    const codeLines = new Set();
+    for (const node of config) {
+      if (node.type !== 'code') continue;
+      const { start, end } = /** @type {import("unist").Position} */ (node.position);
+      for (let line = start.line; line <= end.line; line += 1) codeLines.add(line);
+    }
+    const prose = source.split('\n').filter((line, index) => line.trim() !== '' && !codeLines.has(index + 1));
+    assert.ok(prose.length <= 25, `${name}: ${prose.length} prose lines, at most 25 allowed`);
+  }
+});

@@ -198,9 +198,11 @@ read. The one exception is a read the landing rule needs: that leaves the pull r
    [the documentation standard](DOCUMENTATION-STANDARD.md#the-documentation-site) says. Where it leaves the setting
    unknown, stop as stopped on a failed read. Where the site is off, skip every site sentence in this manual.
 
-2. **Install.** `npm ci`. If it fails, or `package-lock.json` carries a `resolved` line on a host other than
-   `registry.npmjs.org`, stop: do not retry it another way or widen the network access, and report stopped on an
-   environment or install difference, with what failed.
+2. **Install.** `npm ci`, then check that `git config core.hooksPath` prints `.githooks`; where it prints anything
+   else or nothing, run `npm run prepare` and check again. If `npm ci` or `npm run prepare` fails, the second check
+   does not print `.githooks`, or `package-lock.json` carries a
+   `resolved` line on a host other than `registry.npmjs.org`, stop: do not retry it another way or widen the network
+   access, and report stopped on an environment or install difference, with what failed.
 
 3. **Pick the target.** A hand-triggered run carries the sweep pull request number in its `routine-fire-payload`
    block, as `#<n>` or a bare number; nothing else in that block is read. A payload still targets only a sweep pull

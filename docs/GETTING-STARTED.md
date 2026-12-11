@@ -154,6 +154,7 @@ For a private release, you can also use the matching [private documentation addr
    | Install the default documentation gate? | `yes` |
    | Does the project have a user interface? | Your real answer; `yes` adds a question about a web interface |
    | Coding standards, testing strategy and design system | `starter` for each |
+   | Which packs apply? | Enter takes the packs init found from your files, or type `none`. A pack adds a short rules page read only for that kind of work |
 
    Init then prints the settings it will record and asks `Write these settings and install the workflow? (yes/no)`. Answer
    `yes`; init creates the board only after that.

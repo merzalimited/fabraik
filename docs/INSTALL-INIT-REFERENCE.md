@@ -343,6 +343,7 @@ in the order shown. The command refuses a key that is not listed.
 | Does the project have a user interface? | `userInterface` | Yes | `true` or `false` | `docs/DESIGN-SYSTEM.md` is a starter page for `true` and a page recording that there is none for `false`; also the `visual verification` row of the profile |
 | Is it a web interface, driven in a browser? | `webInterface` | Yes, in an answers file even where `userInterface` is `false` | `true` or `false`; `false` where `userInterface` is `false`. Asked only where there is a user interface | The `visual verification` row of the profile and, where Codex runs, `.codex/rules/playwright.rules`. No program reads this answer back |
 | Coding standards, testing strategy and (with a user interface) design system: the path of your existing document, or `starter` | `codingStandards`, `testingStrategy`, `designSystem` | `codingStandards` and `testingStrategy`: yes. `designSystem`: where `userInterface` is `true`; refused where it is `false` | `starter` or a repository-relative path of letters, digits, dots, hyphens, underscores and forward slashes, with no empty, `.`, `..` or `.git` segment, `.git` in any letter case | The page at `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` or `docs/DESIGN-SYSTEM.md`: a starter page, a page that points to the named document, or the named document itself where the answer is that fixed path |
+| Which packs apply? Each adds a short rules page read only for that kind of work. Asked last | `packs` | No | A list of `cli-infra`, `ui-web`, `api-data`, `typescript` and `python`, each at most once. Left out or empty, it means none. Refused with its cause: a value that is not a list, a name outside the five, a repeated name, and `ui-web` where `webInterface` is `false`. At the terminal: names separated by commas, or `none`. Enter takes `typescript` where the target root holds a `tsconfig.json` file, `python` where it holds a `pyproject.toml`, `setup.py`, `setup.cfg` or `requirements.txt` file, and `ui-web` for a yes to the web interface question; it takes `none` where none of them applies. A refused reply is asked again with its cause | `docs/packs/<name>.md` for each pack named, and one row for it in `docs/README.md`. No settings key |
 
 Every answers file holds `version`, which must be `1`. A key the file leaves out takes the recommended value for what this
 machine's PATH shows, as the table gives it; only `runtimes` is then required, and only where no settings file is held and neither `claude` nor
@@ -368,13 +369,14 @@ An example answers file, for a personal account that has the command make the bo
   "webInterface": true,
   "codingStandards": "starter",
   "testingStrategy": "docs/testing.md",
-  "designSystem": "starter"
+  "designSystem": "starter",
+  "packs": ["typescript", "ui-web"]
 }
 ```
 
 These answers install both runtimes' files and the default documentation gate, and create a personal board titled
 `hello-world`. They write starter coding standards and design system pages, and a testing strategy page that points
-to the named document.
+to the named document. They add the rules pages of the `typescript` and `ui-web` packs.
 
 Other trackers change the `board` key and the keys that go with it:
 
@@ -484,6 +486,7 @@ bounded Codex configuration merge and exact stock index-row retirement in their 
 | `GLOSSARY.md`, `docs/ISSUE-TRACKER.md` | Starter pages | Kept, with a notice |
 | `docs/README.md` | The document index | Kept, with a notice. An update retiring the guides may remove the exact stock guide row, as [the recovery procedure](INSTALL-UPDATE.md#change-the-workflow-guide-selection) bounds |
 | `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `docs/DESIGN-SYSTEM.md` | A starter page, a page pointing to the document the answer names, or the no-interface page | Kept, with a notice, unless it contradicts the answers; [What it refuses](#what-it-refuses) says which do |
+| `docs/packs/<name>.md` | Written only for each pack the answers select, from the distribution's template for that pack | Customer-owned and never overwritten; a link or a file in the path refuses with nothing written |
 | `docs/DOC-SWEEP.md`, `docs/SWEEP-TRIAGE.md` | Written only with the documentation sweep on, from the distribution's templates | Kept, with the manual notice |
 | docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md | Starter pages, written only with the documentation sweep on | Kept, with a notice |
 | `package.json` | Written with the `lint`, `lint:docs`, `prepare`, `test` and `test:scripts` scripts, the Node version, and `eslint`, `@eslint/js` and `globals`, and, with the documentation sweep on, the five parser packages under `dependencies` | Init adds each missing script, version and package and leaves the rest as it is. It adds a missing `@eslint/js` at the version of the kept `eslint`, and keeps a value that differs, with a notice. The sweep's parser packages follow [The documentation sweep add-on](#the-documentation-sweep-add-on) |
@@ -665,10 +668,17 @@ Init names each kept file on its own line, `<path>: <notice>`, and does not touc
 
 - `kept, it is your own file.` for a page or file the target already holds. A profile adds that its
   `visual verification` row was left as it is, and prints the row the answers call for.
+- `kept, it is your own file. To have sessions read the selected packs only for their work, add to its table any of these rows it lacks: <rows>` for the document index the target already holds, where the answers select a pack. The rows are those of the selected packs, joined by `; `. Each row's first cell links `packs/<name>.md` under that same text, its kind is `instruction` and its last cell is `Read before <trigger>.`, with `<trigger>` set for each pack:
+  - `cli-infra`: `work on a command-line tool, a script or infrastructure automation`
+  - `ui-web`: `work on the web interface`
+  - `api-data`: `work on an API, a data store, a migration or a payment flow`
+  - `typescript`: `writing or changing TypeScript or JavaScript`
+  - `python`: `writing or changing Python`
 - `kept, it is your own manual. The sweep-scope check reads its table headed "| May edit | Never edit |" from the base commit, so keep that table in it.`
   for a sweep manual the target already holds.
 - A kept custom gate says its behavior is unverified and that any helper is preserved without execution. A declined
   default reports that declining does not disable an existing gate.
+- A kept helper under the default gate that differs from the release's helper is named, with the comparison that carries the release's refusal into it.
 - A kept workflow file says that the command cannot tell whether it reports a check named `test`. It also says
   `Require test in a ruleset only after you have seen a check of exactly that name reported.`
 - A kept `.gitattributes` says that the command cannot tell whether its rules keep line-feed endings for the workflow

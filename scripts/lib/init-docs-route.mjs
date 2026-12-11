@@ -20,6 +20,11 @@ const INSTRUCTION_DOCUMENTS = [
   'docs/DOC-SWEEP.md',
   'docs/SWEEP-TRIAGE.md',
   'docs/LOCAL-CI.md',
+  'docs/packs/cli-infra.md',
+  'docs/packs/ui-web.md',
+  'docs/packs/api-data.md',
+  'docs/packs/typescript.md',
+  'docs/packs/python.md',
 ];
 const folded = (path) => path.normalize('NFC').toLowerCase();
 
@@ -37,6 +42,7 @@ export function docsRouteRefusals(paths, manifestPaths, excludedDocuments = []) 
     if (!normalPath(path)) reason = 'not a normal relative path';
     else if (!ROOT_DOCUMENTS.has(path) && !path.startsWith('docs/')) reason = 'outside the documentation locations';
     else if (!EXTENSIONS.has(path.match(/\.([^./]+)$/)?.[1].toLowerCase())) reason = 'not a documentation or media file type';
+    // The five pack pages init writes are instruction pages; other documentation under docs/packs is admitted.
     else if (instructions.has(folded(path)) || /^(agents|claude)\.md$/i.test(path.split('/').at(-1))) reason = 'an instruction document';
     else if (shared.has(folded(path))) reason = 'a shared factory file';
     return reason ? [{ path, reason }] : [];

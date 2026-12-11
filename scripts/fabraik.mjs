@@ -231,7 +231,7 @@ if (!options || (options.command === 'init' && options.home === undefined && opt
   process.exitCode = await runInit({
     source: distribution,
     target,
-    readAnswers: answers === undefined ? () => askAtTerminal({ input: process.stdin, output: process.stdout }) : async (settingsBytes) => readAnswersFile(answers, settingsBytes),
+    readAnswers: answers === undefined ? () => askAtTerminal({ input: process.stdin, output: process.stdout }, target) : async (settingsBytes) => readAnswersFile(answers, settingsBytes),
     exec: ghExec,
     log: console.log,
     env: process.env,

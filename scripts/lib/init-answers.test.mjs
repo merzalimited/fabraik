@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -13,6 +13,7 @@ import { askAnswers, askAtTerminal, parseAnswers, validateAnswers, validateBoard
 import { starterSettings } from './init-project-files.mjs';
 import { readSettingsHeader } from './runtimes.mjs';
 import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
+
 
 const LABEL = 'answers.json';
 const COMPLETE = {
@@ -101,7 +102,7 @@ test('parseAnswers refuses a file that names no runtime where none is detected, 
 });
 
 test('parseAnswers refuses the retired workflowGuides answer', () => {
-  assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, gemini, board, greptile, directDocs, docSweep, herdr, coordinator, docsSite, waitForOwner, planApproval, userInterface, webInterface, codingStandards, testingStrategy, designSystem; found "workflowGuides"' });
+  assert.throws(() => parseAnswers(file({ workflowGuides: true }), LABEL), { message: 'answers.json: file: holds a key besides version, runtimes, crossFamilyReview, gemini, board, greptile, directDocs, docSweep, herdr, coordinator, docsSite, waitForOwner, planApproval, userInterface, webInterface, codingStandards, testingStrategy, designSystem, packs; found "workflowGuides"' });
 });
 
 test('parseAnswers defaults crossFamilyReview to true where both runtimes run and refuses it where one runs or where it is not true or false', () => {
@@ -236,6 +237,35 @@ test('parseAnswers refuses a web interface without a user interface, and a desig
   assert.equal(parseAnswers(file({ ...none, webInterface: false }), LABEL).userInterface, false);
 });
 
+// new behaviour: the oracle is the plan's selection rule: the five fixed packs, none when left out or empty, and each
+// refusal naming the packs answer, its cause and the value it found.
+test('parseAnswers reads packs as an optional list of the five fixed packs, none when left out or empty, and refuses a non-list, an unknown or repeated pack, and ui-web without a web interface, each with its cause', () => {
+  const packsOf = (changes) => /** @type {{ packs?: string[] }} */ (parseAnswers(file(changes), LABEL)).packs;
+  for (const changes of [{}, { packs: [] }]) {
+    assert.equal('packs' in parseAnswers(file(changes), LABEL), false, JSON.stringify(changes));
+  }
+  assert.deepEqual(packsOf({ packs: ['api-data', 'python'] }), ['api-data', 'python']);
+  assert.deepEqual(packsOf({ packs: ['cli-infra', 'ui-web', 'api-data', 'typescript', 'python'] }), ['cli-infra', 'ui-web', 'api-data', 'typescript', 'python']);
+
+  const noWeb = { userInterface: false, webInterface: false, designSystem: undefined };
+  const refused = [
+    [{ packs: 'python' }, /^answers\.json: packs: .*\b(list|array)\b.*; found "python"$/],
+    [{ packs: { python: true } }, /^answers\.json: packs: .*\b(list|array)\b.*; found \{"python":true\}$/],
+    [{ packs: null }, /^answers\.json: packs: .*\b(list|array)\b.*; found null$/],
+    [{ packs: ['python', 7] }, /^answers\.json: packs: .*cli-infra, ui-web, api-data, typescript(,| or) python.*; found 7$/],
+    [{ packs: ['rust'] }, /^answers\.json: packs: .*cli-infra, ui-web, api-data, typescript(,| or) python.*; found "rust"$/],
+    [{ packs: ['../python'] }, /^answers\.json: packs: .*cli-infra, ui-web, api-data, typescript(,| or) python.*; found "\.\.\/python"$/],
+    [{ packs: ['packs/python'] }, /^answers\.json: packs: .*cli-infra, ui-web, api-data, typescript(,| or) python.*; found "packs\/python"$/],
+    [{ packs: ['Python'] }, /^answers\.json: packs: .*cli-infra, ui-web, api-data, typescript(,| or) python.*; found "Python"$/],
+    [{ packs: ['python', 'api-data', 'python'] }, /^answers\.json: packs: .*(repeat|more than once|twice|duplicate).*; found "python"$/],
+    [{ ...noWeb, packs: ['ui-web'] }, /^answers\.json: packs: .*web ?interface.*; found "ui-web"$/i],
+    [{ webInterface: false, packs: ['python', 'ui-web'] }, /^answers\.json: packs: .*web ?interface.*; found "ui-web"$/i],
+  ];
+  for (const [changes, cause] of refused) {
+    assert.throws(() => parseAnswers(file(changes), LABEL), { message: cause }, JSON.stringify(changes));
+  }
+});
+
 test('parseAnswers refuses a document path that leaves the repository, cannot be written as a link, or holds a .git segment in any letter case', () => {
   for (const key of ['codingStandards', 'testingStrategy', 'designSystem']) {
     for (const path of ['../outside.md', 'docs/../outside.md', 'docs/./a.md', '/etc/a.md', 'docs/a b.md', 'docs\\a.md', 'docs/a(1).md', 'docs//a.md', 'docs/', '', 7, '.git/config', 'docs/.GIT/a.md', 'docs/.Git']) {
@@ -271,6 +301,7 @@ const DIRECT_DOCS_Q = 'The direct documentation route uses a local hook and requ
 const INTERFACE_Q = 'Does the project have a user interface? (yes/no)';
 const WEB_Q = 'Is it a web interface, driven in a browser? (yes/no)';
 const document = (name) => `${name}: the path of your existing document, or "starter" for a blank page to fill:`;
+const PACKS_Q = (fallback) => `Which packs apply? Each adds a short rules page read only for that kind of work. (cli-infra, ui-web, api-data, typescript, python, comma-separated, or none; Enter for ${fallback})`;
 
 const bothFront = () => [
   { question: NOTHING_Q, reply: 'neither' },
@@ -305,6 +336,7 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'docs/engineering/testing.md' },
     { question: document('Design system'), reply: 'starter' },
+    { question: PACKS_Q('ui-web'), reply: 'none' },
   ]);
   assert.deepEqual(await askAnswers(personal.ask), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
   assert.ok(personal.finished());
@@ -323,6 +355,7 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
+    { question: PACKS_Q('none'), reply: '' },
   ]);
   assert.deepEqual(await askAnswers(organisation.ask), {
     version: 1,
@@ -372,6 +405,7 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: '../x.md' },
     { question: document('Testing strategy'), reply: 'starter' },
+    { question: PACKS_Q('none'), reply: '' },
   ]);
   await assert.rejects(askAnswers(malformed.ask), (error) => {
     assert.equal(/** @type {{ declined?: boolean }} */ (error).declined, undefined);
@@ -391,6 +425,7 @@ test('askAnswers builds the same answers from typed replies, records the kind of
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
+    { question: PACKS_Q('none'), reply: '' },
   ]);
   await assert.rejects(askAnswers(organisationCreate.ask), (error) => {
     assert.equal(/** @type {{ declined?: boolean }} */ (error).declined, undefined);
@@ -413,6 +448,7 @@ test('askAnswers asks the cross-family question only where both runtimes run and
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
+    { question: PACKS_Q('none'), reply: '' },
   ];
   // Both runtimes with Herdr off: the settings questions after the cross-family one.
   const both = (cross) => [
@@ -439,7 +475,7 @@ test('askAnswers asks the cross-family question only where both runtimes run and
 
 test('askAnswers asks where cards live first among the board questions, naming each choice and who it is for', async () => {
   const asked = [];
-  const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter'];
+  const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter', ''];
   await askAnswers(async (question) => {
     asked.push(question);
     return replies.shift();
@@ -461,6 +497,7 @@ test('askAnswers on markdown asks the owner, kind of owner and repository, never
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
+    { question: PACKS_Q('none'), reply: '' },
   ]);
   assert.deepEqual(await askAnswers(markdown.ask), {
     version: 1,
@@ -501,6 +538,7 @@ test('askAnswers under linear asks for the team key until it is valid and skips 
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
+    { question: PACKS_Q('none'), reply: '' },
   ]);
   assert.deepEqual(await askAnswers(linear.ask), {
     version: 1,
@@ -578,6 +616,7 @@ const tailSteps = [
   { question: INTERFACE_Q, reply: 'no' },
   { question: document('Coding standards'), reply: 'starter' },
   { question: document('Testing strategy'), reply: 'starter' },
+  { question: PACKS_Q('none'), reply: '' },
 ];
 
 test('askAnswers asks the onboarding questions in order, explains who does each job before the Herdr question, and skips each one an earlier answer makes moot', async () => {
@@ -657,6 +696,69 @@ test('askAnswers, where only agy is on PATH, names gemini as found and offers no
   ]);
   await askDetecting(script.ask, { ...NOTHING, gemini: true });
   assert.ok(script.finished(), 'every question was asked, in order, and none beyond them');
+});
+
+// new behaviour: the oracle is the plan's packs question, asked last, whose Enter takes ui-web for a web interface and
+// none otherwise.
+test('askAnswers asks the packs question last, offers ui-web for a web interface as the Enter default, and asks again with the cause after a refused reply', async () => {
+  const web = scripted([
+    ...frontSteps('claude'),
+    ...boardSteps,
+    ...extraSteps(),
+    { question: DIRECT_DOCS_Q, reply: 'yes' },
+    { question: INTERFACE_Q, reply: 'yes' },
+    { question: WEB_Q, reply: 'yes' },
+    { question: document('Coding standards'), reply: 'starter' },
+    { question: document('Testing strategy'), reply: 'starter' },
+    { question: document('Design system'), reply: 'starter' },
+    { question: PACKS_Q('ui-web'), reply: '' },
+  ]);
+  assert.deepEqual(/** @type {{ packs?: string[] }} */ (await askAnswers(web.ask)).packs, ['ui-web']);
+  assert.ok(web.finished(), 'every question was asked, in order, and none beyond them');
+
+  // Without a web interface the packs question offers none; a reply naming no pack is asked again with its cause in front.
+  const before = scripted([
+    ...frontSteps('claude'),
+    ...boardSteps,
+    ...extraSteps(),
+    { question: DIRECT_DOCS_Q, reply: 'yes' },
+    { question: INTERFACE_Q, reply: 'no' },
+    { question: document('Coding standards'), reply: 'starter' },
+    { question: document('Testing strategy'), reply: 'starter' },
+  ]);
+  const packQuestions = [];
+  const replies = ['rust', 'api-data, python'];
+  const answers = await askAnswers(async (question) => {
+    if (!question.endsWith(PACKS_Q('none'))) return before.ask(question);
+    assert.ok(before.finished(), `the packs question was asked before: ${JSON.stringify(before.asked)}`);
+    packQuestions.push(question);
+    return replies.shift() ?? assert.fail(`asked again after an accepted reply: ${question}`);
+  });
+  assert.deepEqual(/** @type {{ packs?: string[] }} */ (answers).packs, ['api-data', 'python']);
+  assert.equal(packQuestions.length, 2, JSON.stringify(packQuestions));
+  assert.equal(packQuestions[0], PACKS_Q('none'));
+  assert.match(packQuestions[1].slice(0, -PACKS_Q('none').length), /"rust"/);
+
+  // ui-web typed without a web interface is refused with the web interface as its cause, then a valid reply is taken.
+  const noWeb = scripted([
+    ...frontSteps('claude'),
+    ...boardSteps,
+    ...extraSteps(),
+    { question: DIRECT_DOCS_Q, reply: 'yes' },
+    { question: INTERFACE_Q, reply: 'no' },
+    { question: document('Coding standards'), reply: 'starter' },
+    { question: document('Testing strategy'), reply: 'starter' },
+  ]);
+  const webQuestions = [];
+  const webReplies = ['ui-web', 'python'];
+  const webAnswers = await askAnswers(async (question) => {
+    if (!question.endsWith(PACKS_Q('none'))) return noWeb.ask(question);
+    webQuestions.push(question);
+    return webReplies.shift() ?? assert.fail(`asked again after an accepted reply: ${question}`);
+  });
+  assert.deepEqual(/** @type {{ packs?: string[] }} */ (webAnswers).packs, ['python']);
+  assert.equal(webQuestions.length, 2, JSON.stringify(webQuestions));
+  assert.match(webQuestions[1].slice(0, -PACKS_Q('none').length), /web ?interface/i);
 });
 
 // new behaviour: the oracle is the brief's disclosure, written by hand: a review Gemini runs sends its materials to Google.
@@ -767,11 +869,13 @@ function terminalStreams(replies) {
   return { input, output, prompts };
 }
 
-test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async () => {
-  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter'];
-  assert.deepEqual(await askAtTerminal(terminalStreams(typed)), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
+test('askAtTerminal returns the answers of a full set of typed lines and rejects, as an ordinary error, when the input ends before every question is answered', async (t) => {
+  const target = mkdtempSync(join(tmpdir(), 'init-answers-target-'));
+  t.after(() => rmSync(target, { recursive: true, force: true }));
+  const typed = ['claude, codex', 'yes', 'yes', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', 'yes', 'yes', 'no', 'yes', 'yes', 'yes', 'starter', 'docs/engineering/testing.md', 'starter', 'none'];
+  assert.deepEqual(await askAtTerminal(terminalStreams(typed), target), { ...COMPLETE, herdr: true, docsSite: 'local', coordinator: 'claude', gemini: false, waitForOwner: 'on-screen', planApproval: false, given: ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'] });
 
-  await assert.rejects(askAtTerminal(terminalStreams(typed.slice(0, 1))), (error) => {
+  await assert.rejects(askAtTerminal(terminalStreams(typed.slice(0, 1)), target), (error) => {
     assert.equal(/** @type {{ declined?: boolean }} */ (error).declined, undefined);
     assert.equal(/** @type {Error} */ (error).message, 'The questions ended before every answer was given, so nothing was installed.');
     return true;
@@ -791,14 +895,16 @@ test("askAtTerminal suggests in its first question what this machine's PATH can 
     }
     return directory;
   };
-  const rest = ['', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter'];
+  const rest = ['', '', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', 'yes', 'no', 'starter', 'starter', ''];
+  // An empty target, so no file of its own offers a pack.
+  const target = folder('target', []);
   // The first question is checked even where the run then fails, so a missing suggestion is reported as itself.
   const run = async (path, first, firstQuestion) => {
     const held = process.env.PATH;
     process.env.PATH = path;
     const streams = terminalStreams([first, ...rest]);
     try {
-      const answers = await askAtTerminal(streams).catch((error) => {
+      const answers = await askAtTerminal(streams, target).catch((error) => {
         assert.equal(streams.prompts[0]?.trimEnd(), firstQuestion);
         throw error;
       });
@@ -840,6 +946,77 @@ test("askAtTerminal suggests in its first question what this machine's PATH can 
   }
 });
 
+// new behaviour: the oracle is the plan's detection rule: only a regular file at the target's root offers its pack, and
+// every pack so offered is the Enter default, in the fixed order.
+test("askAtTerminal offers the packs its target's root files show as the Enter default: typescript for a tsconfig.json, python for a Python project file, and none for a folder at those names or a marker below the root", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'init-answers-packs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // A markdown board and no user interface, the packs question last and answered with Enter.
+  const typed = ['claude', 'no', '', '', 'markdown', 'octocat', 'personal', 'widgets', '', 'no', 'yes', 'no', 'starter', 'starter', ''];
+  const offered = async (name, files, folders = [], links = []) => {
+    const target = join(root, name);
+    mkdirSync(target);
+    for (const path of files) {
+      mkdirSync(join(target, path, '..'), { recursive: true });
+      writeFileSync(join(target, path), '');
+    }
+    for (const path of folders) mkdirSync(join(target, path), { recursive: true });
+    for (const [path, held] of links) {
+      try {
+        symlinkSync(join(target, held), join(target, path), 'file');
+      } catch (error) {
+        // Only Windows without Developer Mode or administrator rights refuses an unprivileged file link, with EPERM.
+        if (process.platform === 'win32' && /** @type {NodeJS.ErrnoException} */ (error).code === 'EPERM') return null;
+        throw error;
+      }
+    }
+    const streams = terminalStreams(typed);
+    const answers = await askAtTerminal(streams, target, { PATH: '' });
+    return { question: streams.prompts.at(-1)?.trimEnd(), packs: /** @type {{ packs?: string[] }} */ (answers).packs };
+  };
+
+  assert.deepEqual(await offered('typescript', ['tsconfig.json']), { question: PACKS_Q('typescript'), packs: ['typescript'] });
+  for (const marker of ['pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt']) {
+    assert.deepEqual(await offered(`python-${marker}`, [marker]), { question: PACKS_Q('python'), packs: ['python'] }, marker);
+  }
+  assert.deepEqual(await offered('both', ['requirements.txt', 'tsconfig.json']), { question: PACKS_Q('typescript, python'), packs: ['typescript', 'python'] });
+  assert.deepEqual(await offered('empty', []), { question: PACKS_Q('none'), packs: undefined });
+  assert.deepEqual(await offered('folders', [], ['tsconfig.json', 'pyproject.toml']), { question: PACKS_Q('none'), packs: undefined });
+  const linked = await offered('linked', ['held.txt'], [], [['tsconfig.json', 'held.txt'], ['pyproject.toml', 'held.txt']]);
+  if (linked) assert.deepEqual(linked, { question: PACKS_Q('none'), packs: undefined });
+  assert.deepEqual(await offered('under-src', ['src/tsconfig.json', 'src/pyproject.toml']), { question: PACKS_Q('none'), packs: undefined });
+  assert.deepEqual(await offered('below', ['app/tsconfig.json', 'service/pyproject.toml']), { question: PACKS_Q('none'), packs: undefined });
+});
+
+// new behaviour: the oracle is the claim that a caller catching askAtTerminal's rejection sees one error and nothing after it.
+test("askAtTerminal ends as the marker read's own error, with no unhandled rejection, when a pack marker at its target cannot be read", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'init-answers-unreadable-'));
+  const unhandled = [];
+  const record = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', record);
+  t.after(() => {
+    process.off('unhandledRejection', record);
+    rmSync(root, { recursive: true, force: true });
+  });
+  // A target that is a link to itself: reading a marker at its root has to resolve the target first, which the system
+  // gives up on with ELOOP. The read finds the marker neither present nor absent, so the claim's failure is not ENOENT.
+  const target = join(root, 'loop');
+  try {
+    symlinkSync(target, target, 'dir');
+  } catch (error) {
+    // Only Windows without Developer Mode or administrator rights refuses an unprivileged link, with EPERM.
+    if (process.platform === 'win32' && /** @type {NodeJS.ErrnoException} */ (error).code === 'EPERM') return;
+    throw error;
+  }
+
+  await assert.rejects(askAtTerminal(terminalStreams([]), target, { PATH: '' }), (error) => {
+    assert.equal(/** @type {NodeJS.ErrnoException} */ (error).code, 'ELOOP');
+    return true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(unhandled, []);
+});
+
 test('parseAnswers reads docSweep as an optional boolean that, left out on a GitHub board, is the sweep state a settings file without the key reads', () => {
   const omitted = parseAnswers(file({ docSweep: undefined }), LABEL).docSweep;
   assert.equal(omitted, readSettingsHeader('{"version":1}', LABEL).docSweep);
@@ -879,7 +1056,7 @@ test('directDocs defaults on, accepts decline, and rejects malformed answers', (
 test('directDocs asks for an explicit choice and discloses the bypass boundary', async () => {
   const disclosure = 'The direct documentation route uses a local hook and requires GitHub to allow your identity to bypass the required checks on main. This command does not check or change that setting. Skipping the hook bypasses its path restriction. Push authorisation is still required.';
   for (const [reply, expected] of [[' YES ', true], ['no', false]]) {
-    const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', '', 'maybe', reply, 'no', 'starter', 'starter'];
+    const replies = ['claude', 'no', '', '', 'github', 'octocat', 'personal', 'widgets', '7', '', '', '', '', 'maybe', reply, 'no', 'starter', 'starter', ''];
     const questions = [];
     const answers = await askAnswers(async (question) => {
       questions.push(question);
@@ -968,6 +1145,7 @@ test('Jira init asks for configuration without credentials', async () => {
     if (question === DIRECT_DOCS_Q) return 'yes';
     if (question === INTERFACE_Q) return 'no';
     if (question === document('Coding standards') || question === document('Testing strategy')) return 'starter';
+    if (question === PACKS_Q('none')) return '';
     assert.fail('Unexpected Jira initialization question: ' + question);
   });
   assert.match(asked.find((question) => /Where should cards live/.test(question)), /jira/i);
@@ -1021,6 +1199,7 @@ test('Azure prompts collect existing mappings without credentials or direct docu
     { question: INTERFACE_Q, reply: 'no' },
     { question: document('Coding standards'), reply: 'starter' },
     { question: document('Testing strategy'), reply: 'starter' },
+    { question: PACKS_Q('none'), reply: '' },
   ]);
   const answers = await askAnswers(replies.ask);
   assert.deepEqual(answers.board, { tracker: 'azure', owner: 'octocat', ownerType: 'user', repository: 'widgets',

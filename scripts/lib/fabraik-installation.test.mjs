@@ -111,6 +111,17 @@ function transport(fixture, commit) {
   return { calls, exec };
 }
 
+test('ANTI-REGRESSION: a release that claims a pack page under docs/packs is refused as a customer-owned release path', async () => {
+  const { loadRelease } = await import('./fabraik-release.mjs');
+  for (const path of ['docs/packs/python.md', 'docs/packs/ui-web.md']) {
+    const claimed = releaseFixture((payload) => {
+      payload.manifest.entries[1].path = path;
+      payload.files[1].path = path;
+    });
+    await assert.rejects(loadRelease({ tag: TAG, exec: transport(claimed).exec }), new RegExp(`customer-owned release path "${path.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}"`));
+  }
+});
+
 test('release input is verified before release-derived target-entry access', async () => {
   const { loadRelease } = await import('./fabraik-release.mjs');
   const valid = releaseFixture();

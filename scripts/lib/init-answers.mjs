@@ -7,11 +7,12 @@
 // board values are written into a GraphQL query and a JavaScript literal later, so the owner and repository rules
 // here are what make them safe to write, not only what makes them GitHub names.
 // parseAnswers(text, label, detected): parses an answers file, then validates it.
-// askAnswers(ask, detected): builds the same raw object from typed replies, `ask(question)` resolving to the typed line, and
-// validates it. The questions run in this order: the tools the owner has (claude, codex, gemini); the cross-family
+// askAnswers(ask, detected, packs): builds the same raw object from typed replies, `ask(question)` resolving to the typed
+// line, and validates it. The questions run in this order: the tools the owner has (claude, codex, gemini); the cross-family
 // question, only with both runtimes; the Herdr question, which first explains who does each job; the coordinator runtime,
 // only with Herdr; when finished work waits; plan approval; where cards live and the board questions; the docs website,
-// the weekly docs check (GitHub only) and Greptile; the direct documentation gate, the interface and the documents.
+// the weekly docs check (GitHub only) and Greptile; the direct documentation gate, the interface and the documents; last, the
+// packs, whose Enter takes `packs`, the packs detected in the target, with ui-web for a web interface.
 // An empty reply takes the recommended answer wherever the question offers one, and any other reply outside a choice is
 // asked again with its cause in front of the question. The cross-family yes is the owner's authorization, recorded in the
 // settings file. Markdown, Linear, Jira and Azure ask no GitHub project or sweep question. Only an answers file can turn
@@ -19,8 +20,9 @@
 // blocking-link mappings. Azure asks for its existing organization, project UUID and JSON mappings, and does not offer
 // direct documentation delivery.
 //
-// askAtTerminal({ input, output }): asks those questions on the two streams with a readline interface, and rejects with
-// an ordinary error, never a declined one, when the input ends before every answer is given.
+// askAtTerminal({ input, output }, target, env): asks those questions on the two streams with a readline interface, the
+// packs the root files of `target` show offered as their default, and rejects with an ordinary error, never a declined
+// one, when the input ends before every answer is given.
 // confirmAtTerminal({ input, output }): an `ask(question)` that puts each question to the terminal the same way, which
 // runInit uses to ask for the confirmation of the settings.
 
@@ -29,9 +31,10 @@ import { DOC_SWEEP_DEFAULT, DOCS_SITE_LEVELS, isRecord, readRuntimes, readSettin
 import { KIND_LABELS, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.mjs';
 import { validateJiraConfig } from './jira-config.mjs';
 import { validateAzureConfig } from './azure-config.mjs';
-import { installedTools } from './init-paths.mjs';
+import { detectedPacks, installedTools } from './init-paths.mjs';
+import { PACKS } from './init-documents.mjs';
 
-const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'gemini', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem'];
+const KEYS = ['version', 'runtimes', 'crossFamilyReview', 'gemini', 'board', 'greptile', 'directDocs', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy', 'designSystem', 'packs'];
 const SETTINGS_KEYS = ['runtimes', 'crossFamilyReview', 'gemini', 'greptile', 'docSweep', 'herdr', 'coordinator', 'docsSite', 'waitForOwner', 'planApproval'];
 const REQUIRED_KEYS = ['version', 'board', 'userInterface', 'webInterface', 'codingStandards', 'testingStrategy'];
 const BOARD_KEYS = ['tracker', 'owner', 'ownerType', 'repository', 'project', 'create', 'team'];
@@ -42,6 +45,7 @@ const REPOSITORY_NAME = /^[A-Za-z0-9._-]+$/;
 const TEAM_KEY = /^[A-Z][A-Z0-9]*$/;
 const DOCUMENT_PATH = /^[A-Za-z0-9._/-]+$/;
 const STARTER = 'starter';
+const PACK_NAMES = PACKS.map(({ name }) => name);
 
 export const NOTHING_DETECTED = Object.freeze({ claude: false, codex: false, gemini: false, antigravityOnly: false, herdr: false });
 
@@ -105,6 +109,17 @@ function validateDocument(raw, key, label) {
   return value;
 }
 
+// The first problem with a list of pack names, as the cause and the value it found, or undefined where it has none.
+function packProblem(packs, webInterface) {
+  if (!Array.isArray(packs)) return { cause: 'must be a list of pack names', found: packs };
+  for (const [index, name] of packs.entries()) {
+    if (!PACK_NAMES.includes(name)) return { cause: `must each be one of ${PACK_NAMES.join(', ')}`, found: name };
+    if (packs.indexOf(name) !== index) return { cause: 'must name each pack once, and one is repeated', found: name };
+    if (name === 'ui-web' && !webInterface) return { cause: 'must leave out ui-web without a web interface', found: name };
+  }
+  return undefined;
+}
+
 /** @param {{ claude?: boolean, codex?: boolean, gemini?: boolean, antigravityOnly?: boolean, herdr?: boolean }} [detected] */
 export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   if (!isRecord(raw)) throw refusal(label, 'file', 'must hold one JSON object', raw);
@@ -149,7 +164,10 @@ export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   if (webInterface && !userInterface) throw refusal(label, 'webInterface', 'must be false where userInterface is false', webInterface);
   const codingStandards = validateDocument(raw, 'codingStandards', label);
   const testingStrategy = validateDocument(raw, 'testingStrategy', label);
-  const answers = /** @type {{ version: 1, runtimes: readonly string[], board: typeof board, greptile: boolean, gemini: boolean, directDocs: boolean, docSweep: boolean, herdr: boolean, docsSite: string, waitForOwner: string, planApproval: boolean, userInterface: boolean, webInterface: boolean, codingStandards: string, testingStrategy: string, given: readonly string[], coordinator?: string, crossFamilyReview?: boolean, designSystem?: string }} */ ({
+  const packs = raw.packs === undefined ? [] : raw.packs;
+  const problem = packProblem(packs, webInterface);
+  if (problem !== undefined) throw refusal(label, 'packs', problem.cause, problem.found);
+  const answers = /** @type {{ version: 1, runtimes: readonly string[], board: typeof board, greptile: boolean, gemini: boolean, directDocs: boolean, docSweep: boolean, herdr: boolean, docsSite: string, waitForOwner: string, planApproval: boolean, userInterface: boolean, webInterface: boolean, codingStandards: string, testingStrategy: string, given: readonly string[], coordinator?: string, crossFamilyReview?: boolean, designSystem?: string, packs?: readonly string[] }} */ ({
     version: 1, runtimes, board, greptile, gemini, directDocs, docSweep, herdr, docsSite,
     waitForOwner: raw.waitForOwner ?? 'on-screen', planApproval: raw.planApproval ?? false,
     userInterface, webInterface, codingStandards, testingStrategy, given,
@@ -162,6 +180,7 @@ export function validateAnswers(raw, label, detected = NOTHING_DETECTED) {
   } else if (raw.designSystem !== undefined) {
     throw refusal(label, 'designSystem', 'is refused where userInterface is false', raw.designSystem);
   }
+  if (packs.length > 0) answers.packs = Object.freeze([...packs]);
   return Object.freeze(answers);
 }
 
@@ -247,8 +266,26 @@ async function askTools(ask, detected) {
   }
 }
 
-/** @param {Parameters<typeof validateAnswers>[2]} [detected] */
-export async function askAnswers(ask, detected = NOTHING_DETECTED) {
+// The last question: the packs, the offered ones taken on Enter and "none" taking none. A reply with a problem is asked
+// again with its cause in front.
+async function askPacks(ask, offered, webInterface) {
+  const fallback = offered.length > 0 ? offered.join(', ') : 'none';
+  const question = `Which packs apply? Each adds a short rules page read only for that kind of work. (${PACK_NAMES.join(', ')}, comma-separated, or none; Enter for ${fallback})`;
+  let prefix = '';
+  for (;;) {
+    const reply = (await ask(`${prefix}${question}`)).trim().toLowerCase();
+    const packs = reply === '' ? offered : reply === 'none' ? [] : reply.split(',').map((name) => name.trim());
+    const problem = packProblem(packs, webInterface);
+    if (problem === undefined) return packs;
+    prefix = `"${reply}" was not taken: the packs ${problem.cause}; found ${JSON.stringify(problem.found)}. `;
+  }
+}
+
+/**
+ * @param {Parameters<typeof validateAnswers>[2]} [detected]
+ * @param {readonly string[]} [packs]
+ */
+export async function askAnswers(ask, detected = NOTHING_DETECTED, packs = []) {
   const { runtimes, gemini } = await askTools(ask, detected);
   const crossFamilyReview = runtimes.length === RUNTIMES.length
     ? await askChoice(ask, `${CROSS_FAMILY_BODY}${gemini ? ` ${GEMINI_REVIEW_DISCLOSURE}` : ''} Authorize cross-family review? (yes/no, Enter for yes)`, YES_NO, true)
@@ -338,6 +375,7 @@ export async function askAnswers(ask, detected = NOTHING_DETECTED) {
     testingStrategy: await askText(ask, documentQuestion('Testing strategy')),
   };
   if (userInterface) raw.designSystem = await askText(ask, documentQuestion('Design system'));
+  raw.packs = await askPacks(ask, PACK_NAMES.filter((name) => packs.includes(name) || (name === 'ui-web' && webInterface)), webInterface);
   return validateAnswers(raw, 'answers', detected);
 }
 
@@ -355,8 +393,8 @@ async function withTerminal({ input, output }, use) {
   }
 }
 
-// The questions asked at a terminal.
-export const askAtTerminal = (streams, env = process.env) => withTerminal(streams, (ask) => askAnswers(ask, installedTools(env)));
+// The questions asked at a terminal about the repository at `target`.
+export const askAtTerminal = (streams, target, env = process.env) => withTerminal(streams, async (ask) => askAnswers(ask, installedTools(env), detectedPacks(target)));
 
 // A question `ask` that puts one question to the terminal each time it is called, for the confirmation of the settings.
 export const confirmAtTerminal = (streams) => (question) => withTerminal(streams, (ask) => ask(question));

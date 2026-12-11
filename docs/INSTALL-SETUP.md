@@ -81,6 +81,27 @@ When a document stays incomplete or verification fails, check the cause:
 Setup changes documents, not labels, configuration, settings or guards. Readable, unmarked documents alone do not
 prove meaningful instructions or a healthy installation.
 
+## Add packs to an existing install
+
+To add packs after the install, [update to the release](INSTALL-UPDATE.md) that carries them. Then run init again
+with the answers your repository now holds, as [Add the gate after install](INSTALL-WORKFLOW.md#add-the-gate-after-install)
+says, `"directDocs": false` included where you declined the default gate, and add the `packs` answer from
+[the questions](INSTALL-INIT-REFERENCE.md#the-questions). The second run keeps your documents, writes the selected pack
+pages, `docs/packs/<name>.md`, and names any index rows to add to `docs/README.md`.
+
+If init refuses only because a carried lint file differs from the release, and refuses no pack page, copy each chosen
+`scripts/lib/init-packs/<name>.md` from the verified release copy to `docs/packs/<name>.md`, where the page's folder is a
+real folder, not a link, and nothing stands at the page. Then add the rows
+[What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) lists that your index lacks.
+
+Where you kept the default gate, compare your `scripts/lib/docs-route.mjs` with the release's
+`scripts/lib/init-docs-route.mjs`, which refuses the pack pages on the direct route, and carry that refusal into yours
+through a pull request, keeping any exclusions of your own. The gate reads the helper on `main`, so pack pages leave
+the direct route once that change merges. Init names a differing helper when it finishes; this step applies after a
+refused run too.
+
+Each pack's tool config blocks are applied during setup to the product's own config files.
+
 ## Next steps
 
 - [Check an install](INSTALL-CHECK.md) explains each category of the report and each exit code.

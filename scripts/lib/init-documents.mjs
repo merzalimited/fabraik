@@ -141,6 +141,15 @@ const SWEEP_INDEX_ROWS = [
   '| [SWEEP-TRIAGE.md](SWEEP-TRIAGE.md) | instruction | The manual the day-after triage routine follows. |',
 ];
 
+// The five packs in their fixed order, each with the work before which a session reads its page.
+export const PACKS = Object.freeze([
+  ['cli-infra', 'work on a command-line tool, a script or infrastructure automation'],
+  ['ui-web', 'work on the web interface'],
+  ['api-data', 'work on an API, a data store, a migration or a payment flow'],
+  ['typescript', 'writing or changing TypeScript or JavaScript'],
+  ['python', 'writing or changing Python'],
+].map(([name, trigger]) => Object.freeze({ name, trigger })));
+
 const MARKDOWN_INDEX_ROW = '| [MARKDOWN-CARDS.md](MARKDOWN-CARDS.md) | instruction | How a Markdown card is written and what each card step becomes where cards are files. |';
 const LINEAR_INDEX_ROW = '| [LINEAR-CARDS.md](LINEAR-CARDS.md) | instruction | How cards live in a Linear team and what each card step becomes there. |';
 const JIRA_INDEX_ROW = '| [JIRA-CARDS.md](JIRA-CARDS.md) | instruction | How cards live in a Jira project and what each card step becomes there. |';
@@ -161,8 +170,8 @@ export function starterIndex(answers) {
     '| [AGENTS.md](../AGENTS.md) | instruction | The index every agent loads: the shared workflow section, then the product, constraints, seams and surfaces of this project. |',
     '| [.agents/REPOSITORY.md](../.agents/REPOSITORY.md) | instruction | The profile of this repository: its product, where its own facts live, its grounding authorities and its Conventions table. |',
     '| [GLOSSARY.md](../GLOSSARY.md) | instruction | The terms this project uses with a fixed meaning. |',
-    '| [CODING-STANDARDS.md](CODING-STANDARDS.md) | instruction | How first-party code is written. |',
-    '| [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | The evidence every claim needs. |',
+    '| [CODING-STANDARDS.md](CODING-STANDARDS.md) | instruction | How first-party code is written; whatever it holds, it keeps at least: edits limited to code being written or next touched, comments that keep the reason for a choice, and refusals narrowed to the harm they name. |',
+    '| [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | The evidence every claim needs; whatever it holds, it keeps at least: an evidence route per kind of claim with its Ceiling, what its observer does not prove, and no test-count or coverage target. |',
     `| [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | ${designSystem} |`,
     '| [ISSUE-TRACKER.md](ISSUE-TRACKER.md) | instruction | The tracker, the board and the triage vocabulary. |',
     ...(answers.board.tracker === 'markdown' ? [MARKDOWN_INDEX_ROW] : []),
@@ -170,6 +179,7 @@ export function starterIndex(answers) {
     ...(answers.board.tracker === 'jira' ? [JIRA_INDEX_ROW] : []),
     ...(answers.board.tracker === 'azure' ? [AZURE_INDEX_ROW] : []),
     ...(answers.docSweep ? SWEEP_INDEX_ROWS : []),
+    ...PACKS.filter(({ name }) => answers.packs?.includes(name)).map(({ name, trigger }) => `| [packs/${name}.md](packs/${name}.md) | instruction | Read before ${trigger}. |`),
   ]);
 }
 
@@ -189,12 +199,9 @@ export function starterCodingStandards() {
     ['Naming', 'Starter: the names this codebase uses for its main concepts, and the rules new names follow.'],
     ['Structure', 'Starter: where each kind of code lives, what belongs in one module, and how new code matches the idioms and comment density around it.'],
     ['Boundaries and errors', 'Starter: where untrusted input is validated, and how a failure is reported.'],
-    ['TypeScript', 'Starter: prefer TypeScript over plain JavaScript for new code. ' +
-      'In first-party TypeScript, including tests, enable `noImplicitAny` and ban explicit `any`, including in ' +
-      'type assertions, because it bypasses type checking. Use a specific type when the shape is known. ' +
-      'Treat untyped input as `unknown` and narrow it with runtime checks before use. Allow a local exception ' +
-      'only when a TypeScript limitation or a required third-party type contract leaves no sound alternative. ' +
-      'Keep it at the smallest site, explain why in a comment, and prevent `any` from spreading to callers.'],
+    ['Scope of these rules', 'Starter: these rules apply to code being written or next touched, never as a reason for a repository-wide rename, comment or restructuring campaign.'],
+    ['Comments', 'Starter: what a comment keeps, such as the reason for a non-obvious choice, and what it never holds, such as a restatement of the code beside it or its history.'],
+    ['Refusals', 'Starter: how a new refusal, whether a check, a hook or a "never" rule, names the harm it prevents and refuses only the narrowest thing that causes it.'],
     ['Dead code and scope', 'Starter: what a change may and may not leave behind.'],
     ['Design quality', 'Starter: how a design is chosen here, for example that the more robust option wins over one that only saves effort, within the scope asked, and that this governs product design, not how much test tooling is built.'],
     ['Test economics', 'Starter: what a new or extended test or tool may cost to run and keep, and how a plan states that cost.'],
@@ -205,6 +212,7 @@ export function starterTestingStrategy() {
   return standardsPage('Testing strategy', 'The plan, the build and the review take the evidence each claim needs from this page', [
     ['Construction modes', 'Starter: use the evidence-admission proposal in .agents/skills/fabraik-setup/SKILL.md, section 2, to settle strict-tdd, evidence-required and preservation here with explicit owner confirmation, preserving this customer-owned authority and stricter local requirements.'],
     ['Evidence', 'Starter: complete the independent expectations, qualifying red, discrimination and alternative evidence choices from that same fabraik-setup proposal, using the actual observers and commands of this repository.'],
+    ['Evidence routes', 'Starter: one row per kind of claim, naming the cheapest observer that can catch its failure and, in the Ceiling column, what that observer does not prove. Test count and coverage percentage are not targets.\n\n| Claim | Cheapest observer | Ceiling |\n|---|---|---|\n| Starter: a kind of claim | Starter: its observer | Starter: what it does not prove |'],
     ['Which suites run where', 'Starter: each test suite, the command that runs it, and whether it runs before a commit, before a push or in continuous integration. ' +
       'Then fill the table below with one row per convergence check, naming the changed paths that make it run again on a commit added after convergence; ' +
       '`.agents/skills/fabraik-setup/SKILL.md`, section 2, proposes its rows for owner confirmation.\n\n' +

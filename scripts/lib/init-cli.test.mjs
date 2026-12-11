@@ -324,6 +324,7 @@ test('fabraik init installs from an answers file without a prompt, exits 0, turn
   assertInstalledFor(target, ['claude', 'codex']);
   assert.equal(JSON.parse(readFileSync(join(target, '.agents/factory-settings.json'), 'utf8')).docSweep, true);
   assert.equal(existsSync(join(target, '.github/workflows/sweep-scope.yml')), true);
+  assert.equal(existsSync(join(target, 'docs/packs')), false);
   assert.deepEqual(treeDigest(home), homeBefore);
   // The measurement is of the manual the install leaves, so the file now on disk is what it must give.
   const manualBytes = String(statSync(join(target, 'AGENTS.md')).size);
@@ -341,6 +342,16 @@ test('fabraik init installs from an answers file without a prompt, exits 0, turn
   assert.equal(second.transcript.some(({ gh }) => /^api graphql /.test(gh ?? '')), false);
   assert.equal(second.stdout.match(MEASUREMENT)?.[1], manualBytes, report(second));
   assert.deepEqual(treeDigest(target), installed);
+});
+
+// new behaviour: the oracle is the plan's python index row and the bytes of the real template in this repository.
+test('fabraik init from an answers file that selects a pack writes exactly that pack page, byte-equal to its template, and indexes it', (t) => {
+  const { target, run, answersFile } = scratch(t);
+  const installed = run('init', '--target', target, '--answers', answersFile('packs.json', { ...ANSWERS, packs: ['python'] }), '--yes');
+  assert.equal(installed.status, 0, report(installed));
+  assert.deepEqual(readdirSync(join(target, 'docs/packs')), ['python.md']);
+  assert.ok(readFileSync(join(target, 'docs/packs/python.md')).equals(readFileSync(join(SOURCE, 'scripts/lib/init-packs/python.md'))));
+  assert.ok(readFileSync(join(target, 'docs/README.md'), 'utf8').split('\n').includes('| [packs/python.md](packs/python.md) | instruction | Read before writing or changing Python. |'), report(installed));
 });
 
 const BARE = { version: 1, board: BOARD, userInterface: false, webInterface: false, codingStandards: 'starter', testingStrategy: 'starter' };
@@ -564,7 +575,7 @@ function inProcessInstall(t) {
   };
   const trueBlob = spawnSync('git', ['-C', source, 'cat-file', 'blob', `${release.tag}:${DOC_LINT}`], { env: { ...fx.env, GIT_NO_REPLACE_OBJECTS: '1' } }).stdout;
   const changed = Buffer.concat([trueBlob, Buffer.from('\n// changed after the tag\n')]);
-  const run = async ({ commit = release.commit, onBoard = () => {}, onLog = () => {} } = {}) => {
+  const run = async ({ answers = ANSWERS, commit = release.commit, onBoard = () => {}, onLog = () => {} } = {}) => {
     const replies = { ...legacyReplies(release), ...attestReplies(release, commit) };
     const exec = (args) => {
       if (args[0] === 'api' && args[1] === 'graphql') {
@@ -578,7 +589,7 @@ function inProcessInstall(t) {
       return verifiesAsset ? '' : replies[line];
     };
     const lines = [];
-    const code = await runInit({ yes: true, source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(ANSWERS), 'answers.json'), exec, log: (text) => { lines.push(text); onLog(); }, env: fx.env });
+    const code = await runInit({ yes: true, source, target: fx.target, readAnswers: async () => parseAnswers(JSON.stringify(answers), 'answers.json'), exec, log: (text) => { lines.push(text); onLog(); }, env: fx.env });
     return { code, output: `exit ${code}\n${lines.join('\n')}` };
   };
   return { fx, source, git, trueBlob, changed, run };
@@ -615,6 +626,21 @@ test("a tagged install activates only the attested commit's bytes", async (t) =>
     assert.equal(code, 1, output);
     assert.deepEqual(treeDigest(fx.target), before);
   });
+});
+
+test('ANTI-REGRESSION: a tagged install writes a selected pack page from the attested commit, not the copy\'s working tree', async (t) => {
+  const PACK = 'scripts/lib/init-packs/python.md';
+  const { fx, source, run } = inProcessInstall(t);
+  const attested = readFileSync(join(source, PACK));
+  const overwrite = Buffer.from('# Not the attested pack\n');
+  const { code, output } = await run({
+    answers: { ...ANSWERS, packs: ['python'] },
+    onBoard: () => writeFileSync(join(source, PACK), overwrite),
+  });
+  assert.equal(code, 0, output);
+  const page = readFileSync(join(fx.target, 'docs/packs/python.md'));
+  assert.ok(page.equals(attested), `the pack page differs from the attested commit's bytes\n${output}`);
+  assert.ok(!page.equals(overwrite), 'the pack page holds the working-tree overwrite');
 });
 
 test('a tagged copy whose tagged commit lacks a file the install reads exits 1, names the refusal and writes nothing', async (t) => {

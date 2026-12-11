@@ -77,6 +77,9 @@ const CARRIED_FILES = {
 };
 // The two real manual templates, which init copies whole where the answers turn the sweep on.
 const SWEEP_TEMPLATES = Object.fromEntries(['scripts/lib/init-doc-sweep.md', 'scripts/lib/init-sweep-triage.md'].map((path) => [path, readFileSync(new URL(`../../${path}`, import.meta.url))]));
+// The five real pack templates, which init copies whole for the packs the answers select. Only the tests that select
+// packs write them into the copy, unlisted like the sweep templates.
+const PACK_TEMPLATES = Object.fromEntries(['cli-infra', 'ui-web', 'api-data', 'typescript', 'python'].map((name) => [`scripts/lib/init-packs/${name}.md`, readFileSync(new URL(`./init-packs/${name}.md`, import.meta.url))]));
 const SOURCE_MANUAL = `# Workflow\n\n${REGION_START}\nThe shared rules.\n${REGION_END}\n\n## Product\n\nThe workflow itself.\n`;
 const SOURCE_PACKAGE = `${JSON.stringify({
   name: 'example-workflow',
@@ -1487,6 +1490,23 @@ test('an install with the sweep on writes the two manuals from the templates and
   ]);
 });
 
+// new behaviour: the oracle is the owner-approved fix for round-three finding V1. npm ignores lifecycle scripts, `prepare` included, under
+// `ignore-scripts=true`, so `npm ci` alone leaves `core.hooksPath` unset; `npm run prepare` still runs the named script.
+// Mutation: delete `npm run prepare` from either Install step.
+test('ANTI-REGRESSION: the installed sweep and triage manuals arm the git hooks with npm run prepare after npm ci and stop unless core.hooksPath is .githooks, so an ignore-scripts setting cannot leave a push unguarded', () => {
+  // Only the exact commands and setting are pinned; the stop rule's meaning is judged in review (docs/TESTING-STRATEGY.md, section 2).
+  for (const [path, bytes] of Object.entries(SWEEP_TEMPLATES)) {
+    const text = bytes.toString();
+    const start = text.search(/^2\. \*\*Install\.\*\*/m);
+    assert.notEqual(start, -1, `${path} has an Install item`);
+    const item = text.slice(start).split(/^3\. /m)[0];
+    assert.ok(item.includes('`npm ci`'), `${path} names npm ci`);
+    assert.ok(item.includes('`npm run prepare`'), `${path} names npm run prepare`);
+    assert.ok(item.includes('`git config core.hooksPath`'), `${path} checks git config core.hooksPath`);
+    assert.ok(item.includes('`.githooks`'), `${path} expects core.hooksPath to print .githooks`);
+  }
+});
+
 test('something other than a regular file at a documentation sweep page is refused only where the answers turn the sweep on', (t) => {
   for (const docSweep of [false, true]) {
     const fx = fixture(t);
@@ -1500,6 +1520,89 @@ test('something other than a regular file at a documentation sweep page is refus
   write(fx.target, SETTINGS, `${JSON.stringify({ version: 1, runtimes: ['claude'], seats: {}, greptile: false, herdr: false, docSweep: false })}\n`);
   const { docSweep, ...omitted } = rawAnswersFor();
   assert.deepEqual(check(fx, validateAnswers(omitted, 'answers')).refusals, [], 'the sweep the held file turns off');
+});
+
+// A fixture whose copy also holds the pack templates.
+const packFixture = (t) => {
+  const fx = fixture(t);
+  for (const [path, bytes] of Object.entries(PACK_TEMPLATES)) write(fx.source, path, bytes);
+  return fx;
+};
+const packTemplate = (name) => PACK_TEMPLATES[`scripts/lib/init-packs/${name}.md`];
+// The plan's index row for each pack, written out by hand.
+const PACK_TRIGGERS = {
+  'cli-infra': 'work on a command-line tool, a script or infrastructure automation',
+  'ui-web': 'work on the web interface',
+  'api-data': 'work on an API, a data store, a migration or a payment flow',
+  typescript: 'writing or changing TypeScript or JavaScript',
+  python: 'writing or changing Python',
+};
+const packRow = (name) => `| [packs/${name}.md](packs/${name}.md) | instruction | Read before ${PACK_TRIGGERS[name]}. |`;
+
+// new behaviour: the oracle is the plan's selection rule and index rows, and the bytes of the real templates.
+test('init writes only the packs the answers select, each byte-equal to its template and named by one index row, and a repository answered without a web interface or TypeScript receives no ui-web or typescript bytes and no TypeScript guidance', async (t) => {
+  const installed = async (changes, packs) => {
+    const fx = packFixture(t);
+    await install(fx, answersFor({ ...changes, packs }));
+    const what = packs.join(', ');
+    assert.deepEqual(readdirSync(join(fx.target, 'docs/packs')).sort(), packs.map((name) => `${name}.md`).sort(), what);
+    for (const name of packs) assert.ok(readFileSync(join(fx.target, `docs/packs/${name}.md`)).equals(packTemplate(name)), `docs/packs/${name}.md holds the bytes of its template`);
+    assert.deepEqual(read(fx.target, 'docs/README.md').split('\n').filter((line) => line.includes('](packs/')), Object.keys(PACK_TRIGGERS).filter((name) => packs.includes(name)).map(packRow), `${what}: the index rows follow the fixed pack order`);
+    return fx;
+  };
+
+  await installed({}, ['typescript', 'cli-infra', 'python']);
+  const plain = await installed({}, ['python', 'api-data']);
+  assert.doesNotMatch(read(plain.target, 'docs/CODING-STANDARDS.md'), /TypeScript/);
+  await installed(WEB, ['ui-web', 'typescript']);
+});
+
+// new behaviour: the oracle is the plan's two frozen refusal lines and the tree of the target before each run.
+test('ANTI-REGRESSION: init refuses a linked docs/packs folder and a folder at a pack page, exits 1, names the path and writes nothing, and installs the same packs into a real folder', async (t) => {
+  const answers = answersFor({ board: MARKDOWN, packs: ['python'] });
+  const refused = async (arrange, line, what) => {
+    const fx = packFixture(t);
+    arrange(fx);
+    const before = treeDigest(fx.target);
+    const { code, lines } = await command(fx, answers, []);
+    assert.equal(code, 1, `${what}: ${JSON.stringify(lines)}`);
+    assert.deepEqual(lines.filter((logged) => logged.startsWith('docs/packs/')), [line], what);
+    assert.deepEqual(treeDigest(fx.target), before, what);
+    return fx;
+  };
+
+  const linked = await refused((fx) => {
+    mkdirSync(join(fx.base, 'outside'));
+    mkdirSync(join(fx.target, 'docs'));
+    folderLink(join(fx.base, 'outside'), join(fx.target, 'docs/packs'));
+  }, 'docs/packs/python.md: a parent folder of this path is a link or a file, so nothing is read or written there. Put a real folder there and run again.', 'a linked docs/packs');
+  assert.deepEqual(readdirSync(join(linked.base, 'outside')), []);
+  await refused((fx) => mkdirSync(join(fx.target, 'docs/packs/python.md'), { recursive: true }),
+    'docs/packs/python.md: this command keeps or writes a regular file at this path, and it holds a directory. Move it aside and run again.', 'a folder at the pack page');
+
+  const real = packFixture(t);
+  mkdirSync(join(real.target, 'docs/packs'), { recursive: true });
+  const { code, lines } = await command(real, answers, []);
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.ok(readFileSync(join(real.target, 'docs/packs/python.md')).equals(packTemplate('python')));
+});
+
+// new behaviour: the oracle is the plan's selection rule (every selected pack has a page) and the frozen refusal line for a link at a path.
+test('ANTI-REGRESSION: init judges the page of every selected pack and refuses a link standing at a pack page, exits 1, names the path and writes nothing', { skip: !FILE_SYMLINKS && 'this machine cannot create a file symlink' }, async (t) => {
+  const answers = answersFor({ board: MARKDOWN, packs: ['api-data', 'python'] });
+  const line = 'docs/packs/python.md: this command keeps or writes a regular file at this path, and it holds a symlink. Move it aside and run again.';
+  for (const [what, destination] of [['inside the target', 'README-held.md'], ['outside the target', join('..', 'outside.md')]]) {
+    const fx = packFixture(t);
+    write(fx.target, 'README-held.md', 'held\n');
+    writeFileSync(join(fx.base, 'outside.md'), 'outside\n');
+    mkdirSync(join(fx.target, 'docs/packs'), { recursive: true });
+    symlinkSync(join(fx.target, destination), join(fx.target, 'docs/packs/python.md'), 'file');
+    const before = treeDigest(fx.target);
+    const { code, lines } = await command(fx, answers, []);
+    assert.equal(code, 1, `${what}: ${JSON.stringify(lines)}`);
+    assert.deepEqual(lines.filter((logged) => logged.startsWith('docs/packs/')), [line], what);
+    assert.deepEqual(treeDigest(fx.target), before, what);
+  }
 });
 
 test("init installs with a held settings file's own values where the answers leave them out", async (t) => {
@@ -4448,4 +4551,81 @@ test('init refuses, before any board call and write, a folder held at the settin
 test('withoutRepositoryVariables drops a repository variable in any case and keeps the rest', () => {
   const kept = withoutRepositoryVariables({ Git_Dir: '/elsewhere', git_index_file: '/elsewhere/index', PATH: process.env.PATH });
   assert.deepEqual(kept, { PATH: process.env.PATH });
+});
+
+// new behaviour: the oracle is the plan's fixed index row and kept-index notice, and the customer's edited bytes.
+test('a second run that selects packs writes only their pages, keeps every customer-owned standards page and the index, and names the index rows to add where missing', async (t) => {
+  const fx = packFixture(t);
+  await install(fx, answersFor());
+  const own = {
+    'docs/CODING-STANDARDS.md': '# Our coding rules\n\nWe write it our way.\n',
+    'docs/README.md': '# Our documents\n\nNone yet.\n',
+  };
+  for (const [path, text] of Object.entries(own)) write(fx.target, path, text);
+  const before = treeDigest(fx.target);
+
+  const { code, lines } = await command(fx, answersFor({ packs: ['cli-infra'] }), [projectReply(BOARD.project)]);
+  const output = lines.join('\n');
+  assert.equal(code, 0, output);
+  const after = treeDigest(fx.target);
+  const changed = Object.keys({ ...before, ...after }).filter((path) => before[path] !== after[path]).sort();
+  assert.deepEqual(changed, ['docs/packs/', 'docs/packs/cli-infra.md'], output);
+  assert.ok(readFileSync(join(fx.target, 'docs/packs/cli-infra.md')).equals(packTemplate('cli-infra')));
+  for (const [path, text] of Object.entries(own)) assert.equal(read(fx.target, path), text, path);
+  assert.ok(lines.includes(`docs/README.md: kept, it is your own file. To have sessions read the selected packs only for their work, add to its table any of these rows it lacks: ${packRow('cli-infra')}`), output);
+});
+
+// new behaviour: the oracle is the customer's edited bytes, the template bytes and the kept notice init.mjs names.
+test('a second run keeps a customised pack page byte for byte, names it as kept, and still writes another selected pack', async (t) => {
+  const fx = packFixture(t);
+  await install(fx, answersFor({ packs: ['python'] }));
+  const customised = '# My Python rules\n';
+  write(fx.target, 'docs/packs/python.md', customised);
+
+  const { code, lines } = await command(fx, answersFor({ packs: ['python', 'cli-infra'] }), [projectReply(BOARD.project)]);
+  const output = lines.join('\n');
+  assert.equal(code, 0, output);
+  assert.equal(read(fx.target, 'docs/packs/python.md'), customised);
+  assert.ok(readFileSync(join(fx.target, 'docs/packs/cli-infra.md')).equals(packTemplate('cli-infra')));
+  assert.ok(lines.includes('docs/packs/python.md: kept, it is your own file.'), output);
+});
+
+test("ANTI-REGRESSION: a second run under the default gate keeps a helper that differs from the release's and names how to carry the release's refusal into it, and names nothing for a helper that matches", async (t) => {
+  const helper = 'scripts/lib/docs-route.mjs';
+  const notice = `${helper}: kept, it is your own file and differs from this release's helper, which keeps pack pages and the other instruction pages off the direct route. Compare it with the release's scripts/lib/init-docs-route.mjs and carry that refusal into yours through a pull request.`;
+  const first = answersFor({ directDocs: true, packs: ['python'] });
+  const second = answersFor({ directDocs: true, packs: ['python', 'cli-infra'] });
+
+  const fx = packFixture(t);
+  await install(fx, first);
+  const older = '// an older helper\n';
+  write(fx.target, helper, older);
+  const gate = read(fx.target, 'scripts/gates/pre-push-main');
+
+  const { code, lines } = await command(fx, second, [projectReply(BOARD.project)]);
+  const output = lines.join('\n');
+  assert.equal(code, 0, output);
+  assert.ok(readFileSync(join(fx.target, 'docs/packs/cli-infra.md')).equals(packTemplate('cli-infra')));
+  assert.equal(read(fx.target, helper), older);
+  assert.equal(read(fx.target, 'scripts/gates/pre-push-main'), gate);
+  assert.ok(lines.includes(notice), output);
+
+  const control = packFixture(t);
+  await install(control, first);
+  const again = await command(control, second, [projectReply(BOARD.project)]);
+  assert.equal(again.code, 0, again.lines.join('\n'));
+  assert.ok(!again.lines.some((line) => line.startsWith(`${helper}: kept`)), again.lines.join('\n'));
+});
+
+test('ANTI-REGRESSION: a second run under the default gate names no kept helper where the helper has been deleted', async (t) => {
+  const helper = 'scripts/lib/docs-route.mjs';
+  const fx = packFixture(t);
+  await install(fx, answersFor({ directDocs: true, packs: ['python'] }));
+  rmSync(join(fx.target, helper));
+
+  const { code, lines } = await command(fx, answersFor({ directDocs: true, packs: ['python', 'cli-infra'] }), [projectReply(BOARD.project)]);
+  const output = lines.join('\n');
+  assert.equal(code, 0, output);
+  assert.ok(!lines.some((line) => line.includes(`${helper}: kept`)), output);
+  assert.ok(!existsSync(join(fx.target, helper)), output);
 });
