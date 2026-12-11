@@ -1092,7 +1092,7 @@ syncBuiltinESMExports();
   const command = homeLaunch ? `git -C ${worktree} rev-parse HEAD` : 'git rev-parse HEAD';
   const hook = ({
     workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
-    thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms,
+    thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
     toolInput = /** @type {{ command: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
   } = {}) => {
     for (const [target, path] of [[actualForeground, processCwd], [transcript(thread), openTranscript]]) {
@@ -1101,7 +1101,7 @@ syncBuiltinESMExports();
     }
     const hc = standInHerdrRead(dir, bin, 'hc', [
       [['get', terminal.address, '--json'], { ...terminal, parent, created_ms: createdMs }],
-      [['get', coordinator.address, '--json'], coordinator],
+      [['get', coordinator.address, '--json'], { ...coordinator, argv: leadArgv }],
       [['get', 't8y', '--json'], { ...coordinator, address: 't8y', state: 'finished', foreground: null }],
     ]);
     const before = hc().length;
@@ -1236,6 +1236,31 @@ test("ANTI-REGRESSION: a Home-root session's quoted job worktree read records th
     assertPrivateWitness(witness, `${JSON.stringify(record)}\n`, `claude accepted ${command} but did not record the checkout witness: ${stderr}`);
     rmSync(witness);
   }
+});
+
+// new behaviour: card #250's witness under Herdr's own Coordinator launch, a shell that runs `"$@"; exec "$0" -i` around the
+// launch. Oracle: the live `hc get` Coordinator argv and the herdr-app wrapper literal. The wrapper's launch tail is judged as
+// an unwrapped parent is: a missing marker or a different script is refused, and only the exact wrapper records the witness.
+// Recurring cost: one disposable Home fixture and three installed hook starts, no network.
+test("ANTI-REGRESSION: a Claude job under Herdr's shell-wrapped Coordinator records its witness, and a wrapped non-Coordinator parent does not", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
+}, (t) => {
+  const { hook, record, witness, namedWitnesses } = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_fixture' });
+  const B = '/usr/bin/bash';
+  const W = '"$@"; exec "$0" -i';
+  const tail = ['claude', '--permission-mode', 'auto', '--', 'fixture Coordinator'];
+  const marker = 'FABRAIK_COORDINATED_COORDINATOR=1';
+  for (const leadArgv of [
+    [B, '-ic', W, B, '/usr/bin/env', ...tail],
+    [B, '-ic', `${W}; true`, B, '/usr/bin/env', marker, ...tail],
+  ]) {
+    const { stderr } = hook({ leadArgv });
+    assert.deepEqual(namedWitnesses(), [], `a wrapped parent was witnessed: ${JSON.stringify(leadArgv)}`);
+    assert.match(stderr, /the native Claude job parent could not be verified/);
+  }
+  const { stderr } = hook({ leadArgv: [B, '-ic', W, B, '/usr/bin/env', marker, ...tail] });
+  assertPrivateWitness(witness, `${JSON.stringify(record)}\n`,
+    `claude under the wrapped Coordinator did not record the checkout witness: ${stderr}`);
 });
 
 // new behaviour. Oracle: the bound terminal generation, Git registration, and physical directory identities.
