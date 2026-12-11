@@ -1479,6 +1479,71 @@ test('the real Claude hook refuses a marked delivery push outside its bound repo
   });
 });
 
+// new behaviour: card #250's guard criteria: a job the Home launches from its root, bound by PRE_APPROVED_RUN_REPO,
+// publishes through the one coordinated entry recording that repositoryId with its clone at projects/<name>, so the
+// documented `git -C <worktree> push` and the Home draft form pass, and a slug match without the ID, a legacy entry,
+// or a draft naming another repository or another card's branch is refused.
+// Recurring cost: one disposable Git fixture (a home, its clone and a linked job worktree) and eight hook starts with a
+// stand-in gh, no network.
+test("ANTI-REGRESSION: the real Claude hook binds a Home job's push and draft to the enrolled clone whose repositoryId matches", { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'coordinator.mjs')) && 'the Herdr Coordinator module is absent') }, (t) => {
+  const { dir, git, hookRaw } = guardFixture(t, 'claude', 'main');
+  const home = join(dir, 'repo');
+  const commit = (path, message) => git('-C', path, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message);
+  // The Home's fetched main names Claude Code; the product's keeps its own settings.
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, '.agents/factory-settings.json'), '{"version":1,"runtimes":["claude"],"waitForOwner":"when-needed"}');
+  git('add', '.agents/factory-settings.json');
+  commit(home, 'home settings');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  symlinkSync(join(ROOT, 'scripts/lib/coordinator.mjs'), join(home, 'scripts/lib/coordinator.mjs'));
+  const clone = join(home, 'projects/fixture');
+  mkdirSync(join(clone, '.agents'), { recursive: true });
+  git('-C', clone, 'init', '-q', '-b', 'main');
+  git('-C', clone, 'remote', 'add', 'origin', 'https://github.com/o/fixture.git');
+  writeFileSync(join(clone, '.agents/factory-settings.json'), '{"version":1,"waitForOwner":"when-needed"}');
+  git('-C', clone, 'add', '.agents/factory-settings.json');
+  commit(clone, 'product settings');
+  git('-C', clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const worktree = join(home, 'worktrees/fixture/job-7');
+  git('-C', clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const gh = standInGh(dir);
+  // The Home's one coordinated entry, its clone and slug always the fixture's, with `recorded` its repository ID field.
+  const list = (recorded) => writeFileSync(join(home, '.agents/home-projects.json'), JSON.stringify({ projects: [{
+    name: 'fixture', path: clone, repository: 'o/fixture', board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true, ...recorded,
+  }] }));
+  const REFUSED = 'Blocked: a pre-approved run session ';
+  // Each start from the Home root, bound to card 7 and the origin's ID: its exit code, and its stderr, or only the
+  // refusal's opening words where it is a run session refusal.
+  const start = (command) => {
+    const run = hookRaw(JSON.stringify(GUARDS.claude.payload(home, command)), {
+      PATH: `${gh.bin}${delimiter}${process.env.PATH}`, PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7', PRE_APPROVED_RUN_REPO: gh.id,
+    });
+    return { status: run.status, stderr: run.status === 2 && run.stderr.startsWith(REFUSED) ? REFUSED : run.stderr };
+  };
+  const push = `git -C ${worktree} push -u origin job/7`;
+  const draft = (repository, branch) => `gh pr create --repo github.com/${repository} --head ${branch} --base main --draft --title "Card 7" --body-file body.md`;
+  const outcomes = (recorded) => {
+    list(recorded);
+    return { push: start(push), draft: start(draft('o/fixture', 'job/7')) };
+  };
+  const passed = { status: 0, stderr: '' };
+  const refused = { status: 2, stderr: REFUSED };
+
+  assert.deepEqual({
+    bound: outcomes({ repositoryId: gh.id }),
+    otherRepository: start(draft('o/other', 'job/7')),
+    otherCard: start(draft('o/fixture', 'job/8')),
+    otherId: outcomes({ repositoryId: 'R_other' }),
+    legacy: outcomes({}),
+  }, {
+    bound: { push: passed, draft: passed },
+    otherRepository: refused,
+    otherCard: refused,
+    otherId: { push: refused, draft: refused },
+    legacy: { push: refused, draft: refused },
+  });
+});
+
 // The independent oracle is card #1285's agreed design: from a home, a --repo merge pinned to a home job worktree's HEAD
 // passes where that worktree is a linked worktree, on a job/<n> branch, of the clone at projects/<project> with a
 // github.com origin, and nothing else under the layouts counts. The home is the fixture's repository; the valid job

@@ -1929,7 +1929,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "760c29817b0fa5be8c39b5735e31ec93dff836e2f459b6947b38b33ef03a9bd4"
+      "sha256": "9e0358eb184f8ddd249ab47947957d6094d470c891f50c921b77c07fe7e7c84e"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -1941,7 +1941,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "3b1afe9eca942bb4e4931470a2a40a5f1b9471a413de1fa3d5c21162b7691cf2"
+      "sha256": "7bb1bfbdf5b60acc0304362fde4bda92d5ed1a4c9b393c72398c917490b2337c"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
