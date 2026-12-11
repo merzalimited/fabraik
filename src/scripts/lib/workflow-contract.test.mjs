@@ -1253,6 +1253,10 @@ test("ANTI-REGRESSION: a Claude job under Herdr's shell-wrapped Coordinator reco
   for (const leadArgv of [
     [B, '-ic', W, B, '/usr/bin/env', ...tail],
     [B, '-ic', `${W}; true`, B, '/usr/bin/env', marker, ...tail],
+    [B, '-ic', W, '/usr/bin/zsh', '/usr/bin/env', marker, ...tail],
+    ['bash', '-ic', W, 'bash', '/usr/bin/env', marker, ...tail],
+    ['/usr/bin/python3', '-ic', W, '/usr/bin/python3', '/usr/bin/env', marker, ...tail],
+    [B, '-ilc', W, B, '/usr/bin/env', marker, ...tail],
   ]) {
     const { stderr } = hook({ leadArgv });
     assert.deepEqual(namedWitnesses(), [], `a wrapped parent was witnessed: ${JSON.stringify(leadArgv)}`);
