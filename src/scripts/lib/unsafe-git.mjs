@@ -1,15 +1,20 @@
 // unsafe-git.mjs: Git refusals shared by the Claude and Codex PreToolUse(Bash) guards, plus
 // cleanup-specific permission for the Claude root hook. The hooks supply checkout facts; direct unit
 // tests cover the policy and subprocess tests cover its wiring. The rules read nothing, except that a
-// home ready or merge reads the home job worktrees through the hook's `homeJobs`, and a pre-approved run
-// session's publish is judged on git and GitHub reads (merge-evidence.mjs).
+// home ready, merge or draft reads the home job worktrees through the hook's `homeJobs`, the hooks-path
+// arming step reads the home project list of the checkout it runs in (home-project.mjs), and a
+// pre-approved run session's publish is judged on git and GitHub reads (merge-evidence.mjs).
 //
 // The rules, judged on each plainly written command segment of an agent's shell call:
 //   git push / gh pr create / ready / merge in a pre-approved run session
 //                            -> judged at the one directory the segment resolves to after a `cd`
 //                                or `-C` in the chain, and refused where none resolves: the session
 //                                acts only in its origin repository (no GH_REPO, GH_HOST, -R or
-//                                --repo but the home forms below, gh acting on origin, no
+//                                --repo but the home forms below and the home draft
+//                                `gh pr create --repo github.com/<owner>/<name> --head job/<n> --base
+//                                main --draft --title <title> --body-file <file>`, admitted only from
+//                                exactly one home job worktree with that origin on job/<n>, the
+//                                session's card where it is bound to one; gh acting on origin, no
 //                                remote.origin.pushurl) from its own
 //                                job/<n> branch; a push names origin and only its own branch, plus
 //                                main for a Herdr job, with no `+` or empty-source refspec, --all,
@@ -63,6 +68,12 @@
 //                            -> disarms the hooks for every later command in the repository, its
 //                                worktrees included; only the arming step and a read that ends at
 //                                the key pass
+//   git config core.hooksPath .githooks in a home's enrolled project checkout
+//                            -> the arming step, refused where the checkout it runs in, after a `cd`
+//                                or `-C`, is the clone at <home>/projects/<name> that launchableEntry
+//                                admits or a job worktree homeJobOf finds for it: an enrolled project
+//                                keeps zero Fabraik git settings. Known limit: a subfolder of that
+//                                checkout, and a home whose list or settings cannot be read
 //   git push --force / -f    -> unsafe overwrite (--force-with-lease is ALLOWED)
 //   git filter-branch        -> history rewrite
 //   git worktree add -B / --force / -f
@@ -136,7 +147,8 @@
 // passes. A backslash-escaped blank does not end a word. An abbreviated `--unset-all` (`--unset-a`)
 // is an unset, because git takes a unique prefix of a long option. An edit of the configuration
 // file itself and a `git config` that removes or renames the whole `core` section are not judged.
-import { posix, win32 } from 'node:path';
+import { basename, dirname, posix, win32 } from 'node:path';
+import { homeJobOf, launchableEntryAt, readJobPolicy } from './home-project.mjs';
 import { COMMIT_TEXT, DEFERRAL_CONTEXT, publishCheck, SHOW_FIRST } from './merge-evidence.mjs';
 
 export const CODEX_HERDR_UNAVAILABLE = 'a Codex Herdr job binding is unavailable';
@@ -144,15 +156,33 @@ const REASON_ADMIN = 'gh pr merge --admin merges past the required checks: drop 
 const REASON_OTHER_REPOSITORY = 'gh pr ready and gh pr merge run unprompted, so they act only on this repository (AGENTS.md guarantee 1): drop -R, --repo, GH_REPO, GH_HOST and any pull request URL, and name the pull request by number';
 const REASON_HOME_JOB = "gh pr ready and gh pr merge name another repository only for a home job worktree with that origin, and a merge only pinned to that worktree's HEAD (AGENTS.md guarantee 1): no job worktree under worktrees/<project>/<job> or projects/<project>/.claude/worktrees/<job> matches";
 const REASON_HOME_PIN = "gh pr merge --repo merges only pinned: add --match-head-commit <full HEAD of the job worktree> in the home job reference's form, with --repo github.com/<owner>/<name>";
+const REASON_ENROLLED_HOOKS = "git config core.hooksPath .githooks in a home's enrolled project checkout: the project's clone and its job worktrees keep zero Fabraik git settings, so the home's hooks are never armed there (AGENTS.md guarantee 1)";
 // The home forms, read whole on a segment whose quoted spans are blanked. The repository is written with its github.com
 // host, so gh acts on github.com whatever host it would default to; the capture is <owner>/<name> without the host.
 const HOME_REPOSITORY = String.raw`github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)`;
 const HOME_READY = new RegExp(String.raw`^gh pr ready (?:--undo )?--repo ${HOME_REPOSITORY} [1-9]\d*$`);
 const HOME_MERGE = new RegExp(String.raw`^gh pr merge --squash --delete-branch --match-head-commit ([0-9a-f]{64}|[0-9a-f]{40}) --repo ${HOME_REPOSITORY} [1-9]\d*$`);
+// The title and the body file are one word each, a quoted title blanked to `""`.
+const HOME_CREATE = new RegExp(String.raw`^gh pr create --repo ${HOME_REPOSITORY} --head job\/([1-9]\d*) --base main --draft --title \S+ --body-file \S+$`);
 const PINNED_PUSH = new RegExp(String.raw`^git push --no-follow-tags origin (${COMMIT_TEXT})\^\{object\}:refs/heads/main$`);
 const NEVER_CLEARS_MARKER = `a Herdr job never clears the ${SHOW_FIRST} marker: the owner removes it`;
 const NEVER_APPROVES_DEFERRAL = 'a Herdr job never approves its own deferred findings: the owner does';
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
+
+// Whether `dir` is a checkout of a home's enrolled project: the clone at <home>/projects/<name> that launchableEntry
+// admits under the home's fetched main, or a job worktree homeJobOf finds for it. A list, settings or git read that
+// fails reads as no such checkout, the hooks-path rule's known limit.
+function enrolledCheckout(dir) {
+  try {
+    if (homeJobOf(dir)) return true;
+    if (basename(dirname(dir)) !== 'projects') return false;
+    const home = dirname(dirname(dir));
+    launchableEntryAt(home, dir, readJobPolicy({ cwd: home, home }).runtimes);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // Whether a Herdr job's command, split into `segments` of words, clears its card's show-me-first marker, as the forms
 // the header lists do. Each segment comes without its leading assignments, and a gh segment is read without gh's `-R`
@@ -442,7 +472,7 @@ export function blockReason(cmd, checkout, {
   const NO_VERIFY = /(?:^|\s)--no-verify(?:\s|=|$)/;
   // The option carriers sit among git's own options, so they anchor as every git rule does.
   const GIT_HOOKS_PATH_OPTION = new RegExp(String.raw`${GIT_INVOCATION_PREFIX}(?:-c\s+|--config-env(?:=|\s+))${HOOKS_PATH_KEY}=`);
-  const GIT_CONFIG = new RegExp(String.raw`${GIT_INVOCATION_PREFIX}config(?=\s)(.*)$`);
+  const GIT_CONFIG = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)config(?=\s)(.*)$`);
   const HOOKS_PATH_WORD = new RegExp(String.raw`^${HOOKS_PATH_KEY}$`);
   const REDIRECTION = /\s(?:\d*[<>]{1,2}|&>>?)(?:&\d+|\s*\S+)/g;
   // An operator ends the word before it with or without a blank, and takes its target with it. A
@@ -458,16 +488,29 @@ export function blockReason(cmd, checkout, {
   // Reads the command's own key when the whole text after `config` is plain words, listed options
   // and trailing plain redirections. An unread command is judged by the older rule, never exempted.
   const CONFIG_KEY_READ = new RegExp(String.raw`^[ \t]+(?:(?:set|unset|get)[ \t]+)?(?:(?:${CONFIG_OPTION})[ \t]+)*((?!-)[\w-]+\.[\w.-]+)(?:[ \t]+${CONFIG_PLAIN})*(?:(?:[ \t]+\d)?[ \t]*(?:>>?|<)[ \t]*${CONFIG_PLAIN})*(?:[ \t]+#)?[ \t]*$`);
-  const rewritesHooksPath = (args) => {
+  // What `git config` with `args` writes to the hooks path: 'rewrite' for another value or an unset, 'arm' for the
+  // arming step, and '' for a read or another setting.
+  const hooksPathWrite = (args) => {
     const written = args.replace(CONFIG_REDIRECTION, ' ').match(new RegExp(CONFIG_WORD, 'g')) ?? [];
     const comment = written.findIndex((word) => word.startsWith('#'));
     const words = comment === -1 ? written : written.slice(0, comment);
     const at = words.findIndex((word) => HOOKS_PATH_WORD.test(word));
-    if (at === -1) return false;
+    const key = CONFIG_KEY_READ.exec(args)?.[1];
+    if (at === -1 || (key !== undefined && !HOOKS_PATH_WORD.test(key))) return '';
     // Git takes a unique prefix of a long option; anything shorter than `--unset` is ambiguous.
     const unset = words.some((word) => word === 'unset' || (word.startsWith('--unset') && '--unset-all'.startsWith(word)));
-    const key = CONFIG_KEY_READ.exec(args)?.[1];
-    return (unset || (at + 1 < words.length && words[at + 1] !== '.githooks')) && (key === undefined || HOOKS_PATH_WORD.test(key));
+    if (unset || (at + 1 < words.length && words[at + 1] !== '.githooks')) return 'rewrite';
+    return at + 1 < words.length ? 'arm' : '';
+  };
+  // Whether the arming step, with git's own `options`, runs in an enrolled project checkout from any directory the walk
+  // holds; a target the walk cannot resolve, and an invocation with --git-dir or --work-tree, are not judged.
+  const armsEnrolledCheckout = (options) => {
+    if (/(?:^|\s)--(?:git-dir|work-tree)(?:=|\s)/.test(options)) return false;
+    const hops = [...options.matchAll(/(?:^|\s)-C\s+(\S+)/g)].map((hop) => hop[1]);
+    return dirs.some((dir) => {
+      const at = hops.reduce(relocate, dir);
+      return at !== null && enrolledCheckout(at);
+    });
   };
   // A worktree invocation is judged on its words after `add` or `remove`. Any `..` step after the
   // job worktrees folder is refused, since the text cannot show where it lands.
@@ -537,14 +580,18 @@ export function blockReason(cmd, checkout, {
   };
   // A home form, whole and with no GH_REPO or GH_HOST in the command or the environment, gives { repository, matches },
   // the home job worktrees whose origin is the named repository in any letter case and, for a merge, whose HEAD is its
-  // pin; any other segment gives undefined and reads no worktree. Known limit: an agent that deliberately fakes a
-  // worktree can pass, as with every accident-catcher.
+  // pin, or, for a draft, whose branch is the job/<n> it names; any other segment gives undefined and reads no worktree.
+  // The draft binds gh to one home job's repository and card (AGENTS.md guarantee 1). Known limit: an agent that
+  // deliberately fakes a worktree can pass, as with every accident-catcher.
   const homeWorktrees = (raw) => {
     const merge = HOME_MERGE.exec(raw);
     const ready = merge ? null : HOME_READY.exec(raw);
-    if ((!merge && !ready) || /\b(?:GH_REPO|GH_HOST)\b/i.test(sanitized) || env.GH_REPO !== undefined || env.GH_HOST !== undefined) return undefined;
-    const repository = merge ? merge[2] : /** @type {RegExpExecArray} */ (ready)[1];
-    const matches = homeJobs().filter((entry) => entry.repository.toLowerCase() === repository.toLowerCase() && (!merge || entry.head === merge[1]));
+    const create = merge || ready ? null : HOME_CREATE.exec(raw);
+    const form = merge ?? ready ?? create;
+    if (!form || /\b(?:GH_REPO|GH_HOST)\b/i.test(sanitized) || env.GH_REPO !== undefined || env.GH_HOST !== undefined) return undefined;
+    const repository = merge ? merge[2] : form[1];
+    const matches = homeJobs().filter((entry) => entry.repository.toLowerCase() === repository.toLowerCase()
+      && (!merge || entry.head === merge[1]) && (!create || entry.branch === `refs/heads/job/${create[2]}`));
     return { repository, matches };
   };
   // The unprompted `gh pr ready *` and merge entries make "no ready or merge in another repository" a boundary (AGENTS.md
@@ -552,9 +599,9 @@ export function blockReason(cmd, checkout, {
   // except a home form naming a home job worktree's origin and, for a merge, its HEAD. A -R before `pr` falls outside
   // those entries and meets the permission prompt.
   const otherRepositoryReason = (raw, plainRaw, home) => {
-    if (home) return home.matches.length > 0 ? '' : REASON_HOME_JOB;
     const pattern = GH_PR_MERGE.test(raw) ? GH_PR_MERGE : GH_PR_READY.test(raw) ? GH_PR_READY : null;
     if (!pattern) return '';
+    if (home) return home.matches.length > 0 ? '' : REASON_HOME_JOB;
     const invocation = pattern.exec(plainRaw);
     const after = invocation ? plainRaw.slice(invocation.index + invocation[0].length) : '';
     const named = /\b(?:GH_REPO|GH_HOST)\b/i.test(sanitized);
@@ -577,9 +624,11 @@ export function blockReason(cmd, checkout, {
       return "a core.hooksPath override skips the pre-commit and pre-push gates";
     }
     const config = GIT_CONFIG.exec(s);
-    if (config && rewritesHooksPath(config[1])) {
+    const hooksPath = config ? hooksPathWrite(config[2]) : '';
+    if (hooksPath === 'rewrite') {
       return "git config core.hooksPath: only the arming step `git config core.hooksPath .githooks` and a read that ends at the key are allowed; another value or an unset skips the pre-commit and pre-push gates, and git can store a word after the key as the value even when it looks like an option, so put options before the key";
     }
+    if (hooksPath === 'arm' && armsEnrolledCheckout(/** @type {RegExpExecArray} */ (config)[1])) return REASON_ENROLLED_HOOKS;
     if (GIT_PUSH.test(s) && /(?:^|\s)(?:--force(?!-with-lease)|-f)(?:\s|$)/.test(s)) {
       return "git push --force is unsafe (use --force-with-lease for a rebase)";
     }

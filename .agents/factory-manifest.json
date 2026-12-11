@@ -679,7 +679,7 @@
     },
     {
       "path": ".claude/hooks/block-unsafe-git.mjs",
-      "sha256": "a3c0e7eeb6400b0f07c90aa596f13d18083ca9b1cbfcefb5e239da6f6dc785b9"
+      "sha256": "2607aca0bdd55aac2f75be87c71c30d94582a757d8a02acb36b885ad7f430433"
     },
     {
       "path": ".claude/hooks/check-builder-handoff.mjs",
@@ -1825,7 +1825,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "3fd589c13c3c783a26080284eaa9837c8a68c2c503bf410b61250e325457967f"
+      "sha256": "c0c0f7cea419b49facd075617711e6d7b43c2031065b8a0b5c11cab6a5e75184"
     },
     {
       "path": "scripts/lib/review-result.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "922ac52951b8e153712a95f5a2c5c5a8c473717eafaab857f5649bfdda4a0ccd"
+      "sha256": "0f0c0c47535147e475181e61f2e62dc8bab9fc236383c75e83dbae5309d93a34"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
@@ -1941,7 +1941,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "7bb1bfbdf5b60acc0304362fde4bda92d5ed1a4c9b393c72398c917490b2337c"
+      "sha256": "8b4c3136dd2fb9230aaa88a22f297affdb8fe3900755945ade98776ba38075c7"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

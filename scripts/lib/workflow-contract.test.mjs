@@ -1481,10 +1481,11 @@ test('the real Claude hook refuses a marked delivery push outside its bound repo
 
 // new behaviour: card #250's guard criteria: a job the Home launches from its root, bound by PRE_APPROVED_RUN_REPO,
 // publishes through the one coordinated entry recording that repositoryId with its clone at projects/<name>, so the
-// documented `git -C <worktree> push` and the Home draft form pass, and a slug match without the ID, a legacy entry,
-// or a draft naming another repository or another card's branch is refused.
-// Recurring cost: one disposable Git fixture (a home, its clone and a linked job worktree) and eight hook starts with a
-// stand-in gh, no network.
+// documented `git -C <worktree> push` and the Home draft form pass, the draft too beside another enrolled project's
+// worktree on the same card's branch, and a slug match without the ID, a legacy entry, or a draft naming another
+// repository or another card's branch is refused.
+// Recurring cost: one disposable Git fixture (a home, two clones each with a linked job worktree) and nine hook starts
+// with a stand-in gh, no network.
 test("ANTI-REGRESSION: the real Claude hook binds a Home job's push and draft to the enrolled clone whose repositoryId matches", { skip: without('claude') || withoutStandInGh || (!existsSync(join(ROOT, 'scripts', 'lib', 'coordinator.mjs')) && 'the Herdr Coordinator module is absent') }, (t) => {
   const { dir, git, hookRaw } = guardFixture(t, 'claude', 'main');
   const home = join(dir, 'repo');
@@ -1506,11 +1507,21 @@ test("ANTI-REGRESSION: the real Claude hook binds a Home job's push and draft to
   git('-C', clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const worktree = join(home, 'worktrees/fixture/job-7');
   git('-C', clone, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  // A second enrolled project with its own ID and a registered worktree on the same card's branch.
+  const widgets = join(home, 'projects/widgets');
+  mkdirSync(widgets);
+  git('-C', widgets, 'init', '-q', '-b', 'main');
+  git('-C', widgets, 'remote', 'add', 'origin', 'https://github.com/o/widgets.git');
+  git('-C', widgets, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'widgets');
+  git('-C', widgets, 'worktree', 'add', '-q', '-b', 'job/7', join(home, 'worktrees/widgets/job-7'));
+  const widgetsEntry = { name: 'widgets', path: widgets, repository: 'o/widgets', repositoryId: 'R_widgets',
+    board: { tracker: 'github', owner: 'o', project: 2 }, coordinated: true };
   const gh = standInGh(dir);
-  // The Home's one coordinated entry, its clone and slug always the fixture's, with `recorded` its repository ID field.
-  const list = (recorded) => writeFileSync(join(home, '.agents/home-projects.json'), JSON.stringify({ projects: [{
+  // The Home's coordinated entries: the fixture's, its clone and slug always the same, with `recorded` its repository ID
+  // field, then `others`.
+  const list = (recorded, others = []) => writeFileSync(join(home, '.agents/home-projects.json'), JSON.stringify({ projects: [{
     name: 'fixture', path: clone, repository: 'o/fixture', board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true, ...recorded,
-  }] }));
+  }, ...others] }));
   const REFUSED = 'Blocked: a pre-approved run session ';
   // Each start from the Home root, bound to card 7 and the origin's ID: its exit code, and its stderr, or only the
   // refusal's opening words where it is a run session refusal.
@@ -1535,12 +1546,15 @@ test("ANTI-REGRESSION: the real Claude hook binds a Home job's push and draft to
     otherCard: start(draft('o/fixture', 'job/8')),
     otherId: outcomes({ repositoryId: 'R_other' }),
     legacy: outcomes({}),
+    // The draft names the bound project, so the other project's job/7 worktree does not count against it.
+    twoProjects: (list({ repositoryId: gh.id }, [widgetsEntry]), start(draft('o/fixture', 'job/7'))),
   }, {
     bound: { push: passed, draft: passed },
     otherRepository: refused,
     otherCard: refused,
     otherId: { push: refused, draft: refused },
     legacy: { push: refused, draft: refused },
+    twoProjects: passed,
   });
 });
 
