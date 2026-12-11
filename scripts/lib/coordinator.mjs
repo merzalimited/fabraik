@@ -359,6 +359,9 @@ export async function listCards({ print, ...tracker }) {
 
 // A same-process foreground only proves a tab stopped if it is a recognized interactive shell with nothing to run.
 const INTERACTIVE_SHELLS = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
+// Herdr starts the Coordinator tab as `<shell> -ic '"$@"; exec "$0" -i' <shell> <launch...>`; the launch argv is what follows.
+export const herdrLaunchArgv = (argv) => (typeof argv[0] === 'string' && argv[0].startsWith('/') && INTERACTIVE_SHELLS.has(posixPath.basename(argv[0]))
+  && argv[1] === '-ic' && argv[2] === '"$@"; exec "$0" -i' && argv[3] === argv[0] ? argv.slice(4) : argv);
 const interactiveShellName = (program, platform = process.platform) => (platform === 'win32' ? win32 : posixPath).basename(program).replace(/^-/, '');
 const isIdleInteractiveShell = (name, argv, platform = process.platform) => {
   const [program, ...options] = argv;
