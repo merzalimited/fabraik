@@ -2446,7 +2446,7 @@ test("ANTI-REGRESSION: a Home job's receipt and failure reasons reach only an ig
     symlinkSync(redirected.outside, join(redirected.home, '.claude', 'worklog'), 'junction');
     const d = homeRun(redirected, { ignore: (file, args) => ({ status: 0, stdout: `${args.at(-1)}\n` }), result: { status: 0 } });
     assert.notEqual(d.exitCode, 0, 'a refused write fails the run');
-    assert.ok(d.stderr.includes(join(redirected.home, '.claude', 'worklog')), `the refusal names the redirected folder: ${d.stderr}`);
+    assert.ok(d.stderr.includes(join(realpathSync.native(redirected.home), '.claude', 'worklog')), `the refusal names the redirected folder: ${d.stderr}`);
     assert.equal(d.stdout, '', 'no receipt is printed');
     assert.deepEqual(readdirSync(join(redirected.outside, 'enrolled')), [], 'no receipt is written outside the Home');
     assert.equal(existsSync(join(redirected.worktree, '.claude')), false, 'nothing is written in the product worktree');

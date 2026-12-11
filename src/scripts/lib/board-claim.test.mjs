@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -914,7 +914,7 @@ const HERE = 'here';
 const CLAIMED = '2026-11-25T08:00Z';
 const CLAIMED_AT = '2026-11-25T08:00:00.000Z';
 const NOW = new Date('2026-11-25T13:00:00.000Z');
-const observeScratch = mkdtempSync(join(tmpdir(), 'observe-claims-'));
+const observeScratch = mkdtempSync(join(realpathSync.native(tmpdir()), 'observe-claims-'));
 after(() => rmSync(observeScratch, { recursive: true, force: true }));
 
 // A live job terminal of the card as `hc ls --json` lists it, launched from `cwd`.

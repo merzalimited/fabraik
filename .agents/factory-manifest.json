@@ -1497,7 +1497,7 @@
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "370ec2ba66fae6d9f2f53cdd863618d2438a10dcd1ea7b421e25fc2ff1ff1aaf"
+      "sha256": "0bd3cf76b8d1ed89fc309ccc6b4c0dbeec579990e9dc597e4a6434e7d33c29b7"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "4d8246b35f128163801636000f4de10d12fa64967add8fa0f9376a5cfa2dd4aa"
+      "sha256": "b969a22608c2a981a099390794cf718375ddcac381cbccd517971ec35cc194f8"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "6707e661a24da4b7d60d9ce0617a053326477ab73855dadce9f07b2ee36545b5"
+      "sha256": "0cdfca276f4667611aafc1093b0c2dc0d7c62850c87e418ac3c8d4661ccb28bc"
     },
     {
       "path": "scripts/lib/run-marks.mjs",

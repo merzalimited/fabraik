@@ -398,7 +398,7 @@ test('a deliver answer taken by a hook killed before it printed leaves no end si
 // A Home with an enrolled clone and the job worktree for card 857 under it, the saved card in the Home worklog at the worktree's
 // HEAD and a stale copy in the worktree's own worklog, with real git and the identity the Home card's files give.
 function homeJobFixture(t) {
-  const base = mkdtempSync(join(realpathSync(tmpdir()), 'owner-menu-home-'));
+  const base = mkdtempSync(join(realpathSync.native(tmpdir()), 'owner-menu-home-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
   const realGit = (cwd, ...args) => {
@@ -469,7 +469,7 @@ test("ANTI-REGRESSION: a Home-root job's deliver menu records its product worktr
   assert.equal(record.worktree, worktree, 'the ask names the product worktree, not the Home');
   assert.equal(record.versionUnread, undefined, 'the Home card is read');
   assert.deepEqual(record.version, { head, identity: expected }, "the version is the product worktree's head and the Home card's");
-  assert.equal(record.repository, clone, 'the repository is the product clone, not the Home');
+  assert.equal(resolve(record.repository), clone, 'the repository is the product clone, not the Home');
 });
 
 // new behaviour: card #250's review repair R12. A session at the Home root's main checkout is no job of the Home's own, so
@@ -556,7 +556,7 @@ test("a Home's own job's deliver menu records its own worktree and repository ev
   assert.equal(record.worktree, worktree, "the ask names the Home's own worktree");
   assert.equal(record.versionUnread, undefined, "the Home job's version is read");
   assert.deepEqual(record.version, { head, identity: expected }, "the version is the Home job's own head and card");
-  assert.equal(record.repository, home, "the repository is the Home's own");
+  assert.equal(resolve(record.repository), home, "the repository is the Home's own");
 });
 
 // The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's.
