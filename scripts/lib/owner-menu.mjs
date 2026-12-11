@@ -6,7 +6,9 @@
 //
 // PermissionRequest records the ask as `ask.json` in its own folder `<Herdr home>/data/fabraik-asks/<terminal>/<askId>/` and
 // waits for `answer.json`, which the queue panel or the coordinator writes there. A job ask records its main checkout
-// as `repository`, or why it could not be read as `repositoryUnread`. A Coordinator ask records that checkout and the terminal's
+// as `repository`, or why it could not be read as `repositoryUnread`. A job session at a Home root records a deliver menu's
+// `worktree`, `version` and `repository` from its card's worktree of the listed project PRE_APPROVED_RUN_REPO names, and its
+// version as unread where the Home names no such worktree. A Coordinator ask records that checkout and the terminal's
 // generation, which must still match when taking an answer and when ending the ask. A permission ask records `whole`, true only where its
 // `input` is the uncut command of a Bash call or url of a WebFetch call and its one-line display is that text exactly, with
 // no newline, tab or doubled space, and records a call whose uncut text holds a
@@ -32,6 +34,7 @@ import { dirname, isAbsolute, join, normalize, parse, resolve, sep, win32 } from
 import { isDeepStrictEqual } from 'node:util';
 import { containedEntry } from './checkout-context.mjs';
 import { longRealpath } from './factory-sync.mjs';
+import { coordinatedHomeProjects, homeJobOf } from './home-project.mjs';
 import { REPLY_MAX, redact, savedIdentity } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
 
@@ -91,7 +94,7 @@ export async function ownerMenu(input, { env, git, hc, herdrApp, now, sleep, cod
   if (env.FABRAIK_COORDINATED_JOB === '1') {
     const card = env.PRE_APPROVED_RUN_CARD;
     if (!CARD_NUMBER.test(card ?? '')) return undefined;
-    if (event === 'PermissionRequest') return awaitAnswer(input, { ...context, card });
+    if (event === 'PermissionRequest') return awaitAnswer(input, { ...context, card, repo: env.PRE_APPROVED_RUN_REPO });
     if (event === 'PostToolUse' && ['AskUserQuestion', 'ExitPlanMode'].includes(toolName)) return endAsk(input, context);
     return undefined;
   }
@@ -191,6 +194,17 @@ function currentVersion({ card, git }, cwd) {
   return { head, identity: savedIdentity(card, cwd, head, git) };
 }
 
+// The checkout a deliver menu's version is read from, with git run there: the session's own `cwd`, or, where `cwd` is a
+// Home root, the worktree of card `card` that homeJobOf confirms for the listed project whose repositoryId is `repo`. A Home
+// naming no such worktree throws, so the version is unread rather than the Home's own.
+function deliverCheckout({ card, repo, git }, cwd) {
+  if (!existsSync(join(cwd, '.agents', 'home-projects.json'))) return { worktree: cwd, git };
+  const job = coordinatedHomeProjects(cwd).map(({ name }) => homeJobOf(join(cwd, 'worktrees', name, `job-${card}`), cwd))
+    .find((found) => found?.entry.repositoryId === repo);
+  if (!job) throw new Error(`the Home ${cwd} names no worktree of card ${card} for repository ${repo ?? '(PRE_APPROVED_RUN_REPO unset)'}`);
+  return { worktree: job.worktree, git: (args) => git(['-C', job.worktree, ...args]) };
+}
+
 // The job's main checkout, the parent folder of its common git folder, or why it could not be read.
 function repositoryOf(git) {
   try {
@@ -218,11 +232,13 @@ async function awaitAnswer(input, context) {
   if (kind === 'question' && !wellFormed(toolInput.questions)) return undefined;
   if (kind === 'plan' && typeof toolInput.plan !== 'string') return undefined;
   let version;
+  let checkout = { worktree: input.cwd, git: context.git };
   const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
   if (deliver?.cause) version = { versionUnread: deliver.cause };
   else if (deliver) {
     try {
-      version = { version: currentVersion(context, input.cwd) };
+      checkout = deliverCheckout(context, input.cwd);
+      version = { version: currentVersion({ card: context.card, git: checkout.git }, checkout.worktree) };
     } catch (error) {
       version = { versionUnread: /** @type {Error} */ (error).message.slice(0, REPLY_MAX) };
     }
@@ -232,7 +248,7 @@ async function awaitAnswer(input, context) {
   mkdirSync(folder, { recursive: true });
   const askedAt = now();
   const content = coordinator ? { worktree: coordinator.repository, questions: context.questions, ...coordinator }
-    : { worktree: input.cwd, card: context.card, ...askContent(kind, input.tool_name, toolInput), ...version, ...repositoryOf(context.git) };
+    : { worktree: checkout.worktree, card: context.card, ...askContent(kind, input.tool_name, toolInput), ...version, ...repositoryOf(checkout.git) };
   const ask = { format: 1, id, terminal, pid: process.pid, kind, toolName: input.tool_name, ...content, askedAt };
   writeAtomic(join(folder, 'ask.json'), `${JSON.stringify(ask)}\n`);
 
