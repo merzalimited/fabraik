@@ -1769,7 +1769,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "786e46c211109b08276c00ad9ff11d3b4b7743e1e941b160aecfc729e47230ab"
+      "sha256": "2280d37f3f0b96c1db89bb90d2536ce8c130ebf10d252b10f7785c7ac3941c5a"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
@@ -1966,7 +1966,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "0b73c9593073c4bab995ed1d4a4f4ebf244c239c8aa80f9de899bcb17ff6b168",
+      "sha256": "6ef7c33400d0e0d9d1422d7cc5c8278aef851f6b5fb1832de8fa169d79aab4b9",
       "executable": true
     },
     {

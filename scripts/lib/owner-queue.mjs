@@ -7,7 +7,9 @@
 // wait unless given) before each retry, `run(args)` runs git with
 // the repository root as its working folder, `readFile`, `listFolder` and `fileTime` (a file's modified time as an ISO
 // string) read the files a job saved, `hostname` is what `hostname` prints on this machine, and `login` is the GitHub
-// account `gh api user --jq .login` names (null where it cannot be read or the tracker is not GitHub). Imports are Node
+// account `gh api user --jq .login` names (null where it cannot be read or the tracker is not GitHub). `collect` reads
+// the configured board and repository unless given `board`, a Home's enrolled project's board identity, and
+// `repositoryName`, its `<owner>/<name>`, which it reads in their place. Imports are Node
 // built-ins, the board toolkit's own modules, the run's card read and state-line writer and the settings validator.
 //
 // A merge item is an `Awaiting push` card the owner can be shown now, under the facts of the `resume` skill's batch
@@ -446,6 +448,7 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
  *   azure?: import('./board-read.mjs').RequestExecutor, pause?: (ms: number) => void,
  *   run: (args: string[]) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
  *   fileTime: (path: string) => string, hostname: string, login: string | null,
+ *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string,
  * }} QueueReaders
  */
 
@@ -454,15 +457,15 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
 // The queue document, each complete merge item's worktree head and saved-file identities, and the card facts
 // each item was drawn from, including its title and whether it is open.
 /** @param {QueueReaders} readers */
-function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, readFile, listFolder, fileTime, hostname, login }) {
+function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, readFile, listFolder, fileTime, hostname, login, board: identity, repositoryName }) {
   const sources = [];
   let omission;
-  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, onOmission: (text) => { omission = text; } }));
+  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, board: identity, onOmission: (text) => { omission = text; } }));
   const problem = board === undefined ? null : boardProblem(tracker, board.items);
   if (board !== undefined) sources.push(problem === null ? { name: 'board', ok: true } : { name: 'board', ok: false, error: problem });
   const cards = (board?.items ?? []).map(normalizeItem).filter((card) => card.number != null && !TERMINAL_STATUSES.includes(card.status));
   const details = board === undefined ? undefined
-    : attempt(sources, 'details', () => readDetails(tracker, { executor, linear, jira, azure, markdown: board.markdown }, cards.map((card) => card.number)));
+    : attempt(sources, 'details', () => readDetails(tracker, { executor, linear, jira, azure, markdown: board.markdown, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
   if (details !== undefined) {
     const error = unread.map(({ number }) => `card ${number}: ${unreadCause(details.get(number))}`).join('; ');
@@ -502,7 +505,7 @@ function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, r
   const context = { tracker, worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings };
   const githubWithLogin = tracker === 'github' && login !== null;
   let repository;
-  const repositoryOf = () => (repository ??= configuredRepository(executor));
+  const repositoryOf = () => (repository ??= queueRepository(executor, repositoryName));
   const items = [];
   const facts = new Map();
   const shown = new Map();
@@ -550,6 +553,18 @@ function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, r
 }
 
 export const collect = (readers) => readQueue(readers).document;
+
+// The `{ id, nameWithOwner }` a queue or report reads in: the configured board repository, or the repository
+// `repositoryName` a Home lists for an enrolled project. configuredRepository is not reused for the latter because
+// a listed repository is spelled as the Home's list writes it, so GitHub's name is matched without case.
+function queueRepository(executor, repositoryName) {
+  if (repositoryName === undefined) return configuredRepository(executor);
+  const repository = JSON.parse(executor(['repo', 'view', repositoryName, '--json', 'id,nameWithOwner']));
+  if (typeof repository?.id !== 'string' || repository.nameWithOwner?.toLowerCase() !== repositoryName.toLowerCase()) {
+    throw new Error(`the repository ${repositoryName} cannot be read`);
+  }
+  return repository;
+}
 
 // Moves card to the Status column `status` through scripts/board-move.mjs, which reports to `output`.
 function moveTo(card, status, executor, output) {
@@ -1195,14 +1210,14 @@ async function screenshotOf(alt, src, fetch) {
  * The report of merge commit `sha` (40 or 64 lowercase hex): `{ format, sha, direct: true }` where no pull request
  * merged into the default branch as `sha`, else `{ format, sha, pull, card, changed, checks, noScreen, outcome, level?,
  * waiting?, holds?, cause?, screenshots }`. Writes nothing. Reads the pull request through GitHub GraphQL in the board
- * repository with `executor`, its card through readCard only where `tracker` is GitHub, the settings file at the merge's
+ * repository, or `repositoryName` where a Home gives an enrolled project's, with `executor`, its card through readCard only where `tracker` is GitHub, the settings file at the merge's
  * first parent through `run(args)` (git) and the card's label history through `executor` only where no waiting record
  * answers, and each screenshot through `fetch`. A pull request read that fails rejects with its cause; every other part
  * it cannot read names its cause in place. No output holds a screenshot's signed address.
  */
-export async function report({ sha, executor, run, fetch, tracker }) {
+export async function report({ sha, executor, run, fetch, tracker, repositoryName }) {
   if (typeof sha !== 'string' || !COMMIT.test(sha)) throw new Error(`${JSON.stringify(sha)} is not a commit`);
-  const repository = configuredRepository(executor);
+  const repository = queueRepository(executor, repositoryName);
   const pull = mergedPull(sha, executor, repository);
   if (pull === undefined) return { format: FORMAT, sha, direct: true };
   // Comments go first, as mergeItem reads its saved write-up.
