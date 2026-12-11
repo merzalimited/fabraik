@@ -1511,15 +1511,32 @@ test("ANTI-REGRESSION: an unreadable Home fails only its own job's queue item an
     ['an unparseable project list', (home) => writeFileSync(join(home, '.agents', 'home-projects.json'), '{'), /home-projects\.json/],
   ])) {
     const { home, read } = homeJobQueue(t);
+    // A second merge item of the same Home, card 8 at the Home's worktrees/enrolled/job-8.
+    realGit(join(home, 'projects', 'enrolled'), 'worktree', 'add', '-q', '-b', 'job/8', join(home, 'worktrees', 'enrolled', 'job-8'));
     unreadable(home);
     let document;
-    assert.doesNotThrow(() => { document = read([card(22, 'A backlog card', 'Backlog')], { i22: detail(22, '', [question]) }); }, row);
+    assert.doesNotThrow(() => {
+      document = read([card(8, 'A second Home merge', 'Awaiting push'), card(22, 'A backlog card', 'Backlog')], {
+        i8: detail(8, 'Scope of card 8.', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']),
+        i22: detail(22, '', [question]),
+      });
+    }, row);
     const items = shown(document.items);
     assert.deepEqual(items.find((item) => item.card === 22), { card: 22, title: 'A backlog card', category: 'question', question }, `${row}: ${JSON.stringify(items)}`);
     assert.ok(failedSources(document).some((source) => cause.test(source.error)), `${row}: ${JSON.stringify(document.sources)}`);
     const merge = items.find((item) => item.card === 7);
     assert.equal(merge?.category, 'merge', `${row}: ${JSON.stringify(items)}`);
     assert.notEqual(merge.missing, undefined, `${row}: the Home job's item is not a healthy waiting merge: ${JSON.stringify(merge)}`);
+    // The cause is reported once, as one failed `wait level` source, however many merge items the Home governs.
+    const waitLevel = document.sources.filter((source) => source.name === 'wait level');
+    assert.equal(waitLevel.length, 1, `${row}: ${JSON.stringify(document.sources)}`);
+    assert.equal(waitLevel[0].ok, false, row);
+    assert.match(waitLevel[0].error, cause, row);
+    for (const number of [7, 8]) {
+      const item = items.find((entry) => entry.card === number);
+      assert.equal(item?.category, 'merge', `${row}: ${JSON.stringify(items)}`);
+      assert.match(item.missing?.fact ?? '', cause, `${row}: card ${number}: ${JSON.stringify(item)}`);
+    }
   }
 });
 
