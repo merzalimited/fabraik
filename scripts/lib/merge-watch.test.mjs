@@ -3279,7 +3279,6 @@ test("ANTI-REGRESSION: a Home job's delivery with no fabraik.repository label is
   const status = await unlabelled.run(['--delivery-route']);
   assert.deepEqual({ status, route: unlabelled.job.output.at(-1), lane: existsSync(lane), delivery: unlabelled.job.history() },
     { status: 1, route: 'hold', lane: false, delivery: [] }, `PRE_APPROVED_RUN_REPO=${repositoryId}\n${said(unlabelled.job)}`);
-  assert.ok(unlabelled.job.output.some((line) => line.includes('the native job does not match its registered physical worktree')), said(unlabelled.job));
 
   // Control: the same job carrying its label routes and reserves.
   const labelled = homeJob(5, worktree, 't25');

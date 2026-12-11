@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "6463c697e428353b683daf8906e2b0fb155b03e35fa56fcb8a66e8d13f52b2ed"
+      "sha256": "3e878f6af8df4845d53de03b85dca419c9d2d6d3f7d0fa9cf5f97a97f7e1f6f3"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "47a07b42601e062370986d79c7a6bec9cdb468b3493fa16a30b3bf019aa6d77e"
+      "sha256": "50b58d0caea5ed423e2b5325fa92378125a48667a1d3549e6c4a5a6cfc8f9631"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1769,7 +1769,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "abe06554b18f55b80fd8359201655130999501e206179d9b4245f5e2a35e1aef"
+      "sha256": "786e46c211109b08276c00ad9ff11d3b4b7743e1e941b160aecfc729e47230ab"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",

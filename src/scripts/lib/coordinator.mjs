@@ -5501,10 +5501,11 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       || inventory.filter((entry) => entry.path === worktree && entry.branch === `refs/heads/job/${card}`).length !== 1
       // Herdr keeps cwd as the launch folder; on Linux only the live Claude foreground shows the worktree the job entered,
       // and on Windows the delivery's process chain proves the job instead.
-      // A home job's launch folder and Claude are its home's root, and its worktree is its enrolled entry's.
+      // A home job's launch folder and Claude are its home's root, and its worktree is its enrolled entry's,
+      // bound by its own native label alone, never by an environment mark.
       || (codex ? generation.cwd !== root
         : (homeJob ? !sameLaunchFolder(generation.cwd, homeJob.home, platform)
-            || (labels['fabraik.repository'] ?? env.PRE_APPROVED_RUN_REPO) !== homeJob.entry.repositoryId
+            || labels['fabraik.repository'] !== homeJob.entry.repositoryId
           : !sameLaunchFolder(generation.cwd, root, platform) && !sameLaunchFolder(generation.cwd, worktree, platform))
           || (windows ? !windowsJobClaude(readProcessTable(), pid, live.foreground?.pid)
             : live.foreground?.name !== 'claude' || live.foreground.cwd !== (homeJob?.home ?? worktree)))) {
