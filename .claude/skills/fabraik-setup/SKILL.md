@@ -81,7 +81,7 @@ ones. After the floor commit, propose
 through to-tickets, each with the setup card as its open blocker in the tracker's native form (GitHub, Markdown
 `Blocked by:`, Jira, Azure DevOps and Linear each have one). Every card that carries the blocker waits in `Backlog`,
 never `Ready`, until the closeout report: a newly filed card, a card the observer is folded into, and an existing
-product card the owner agrees to block, which moves from `Ready` to `Backlog` before it takes the blocker. A `Ready` card whose blocker closes unmerged can be
+product card the owner agrees to block; any of them in `Ready` moves to `Backlog` before it takes the blocker. A `Ready` card whose blocker closes unmerged can be
 started automatically by a coordinator.
 
 - the first product card, carrying item (e) in its acceptance;
