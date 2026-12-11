@@ -2479,6 +2479,32 @@ test("ANTI-REGRESSION: run-log refuses a worktree at a Home job's position that 
   });
 });
 
+// new behaviour: card #250's review repair R10. A Home job's entry that keeps its repositoryId but is no longer marked
+// coordinated is a refused Home entry, not an ordinary uncoordinated project, so run-log refuses the worktree rather than
+// falling back to a log in the product worktree. Oracle: the Home job reference's rule that a refused entry refuses.
+test("ANTI-REGRESSION: run-log refuses a Home job whose entry keeps its repositoryId but is no longer coordinated and writes no receipt", () => {
+  withDir((dir) => {
+    const job = homeJobFixture(dir, 0);
+    const list = join(job.home, '.agents', 'home-projects.json');
+    const [entry] = JSON.parse(readFileSync(list, 'utf8')).projects;
+    writeFileSync(list, JSON.stringify({ projects: [{ ...entry, coordinated: false }] }));
+    const fake = fakeSpawn({
+      git: spawnSync,
+      child: (file, args, options) => {
+        const report = reportDestination(args, options);
+        if (report) writeReport(report, PASSING_REPORT);
+        return { status: 0 };
+      },
+    });
+    const r = runMain(job.worktree, ['outcomes', '--', ...INSTRUMENTED], { spawnSync: fake.spawnSync });
+    assert.equal(r.exitCode, 2, `the run is refused: ${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes(join('.agents', 'home-projects.json')), `the refusal names the Home's project list: ${r.stderr}`);
+    assert.equal(r.stdout, '', 'no receipt is printed');
+    assert.equal(existsSync(join(job.worktree, '.claude', 'worklog')), false, 'no receipt is written in the product worktree');
+    assert.equal(existsSync(job.log), false, 'no receipt is written in the Home worklog');
+  });
+});
+
 // new behaviour: card #250's review repair R5. A Home that lists its project uncoordinated launches no Home job, so a
 // worktree Home startup placed at <home>/worktrees/<name>/job-<N> is an ordinary checkout and keeps the ordinary log.
 // Oracle: run-log's ordinary worklog path, as the existing run-log tests assert, and Home startup's worktree layout.

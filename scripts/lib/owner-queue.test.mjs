@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { GITHUB_TEST_CONFIG, LINEAR_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
 
 // The collector entry, its run/body helpers and the coordinator relay it sends a merge answer through are outside the
 // shipped board toolkit.
@@ -1500,6 +1501,21 @@ test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not 
   assert.equal(merge.missing, undefined, JSON.stringify(merge));
   assert.equal(merge.reason, undefined, 'the Home waits only when needed, so a clear write-up holds nothing');
   assert.equal(merge.head, head);
+});
+
+// new behaviour: card #250's review repair R11. A Home job whose coordinated entry keeps its repositoryId but records a
+// clone outside the Home's projects/<name> fails the Home's placement check, so its worklog and policy reads refuse with
+// that cause rather than falling back to the product worktree's worklog and the product's settings. Oracle: the Home job
+// reference's rule that a Home job's worklog and policy are the Home's and a refused entry refuses.
+test("ANTI-REGRESSION: a Home job whose entry records a clone outside the Home's projects folder reads neither the product's worklog nor its policy", (t) => {
+  const { home } = homeJobQueue(t);
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-7');
+  const list = join(home, '.agents', 'home-projects.json');
+  const [entry] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [{ ...entry, path: join(home, 'archive', 'enrolled') }] }));
+  const refused = (error) => error instanceof Error && error.message.includes(list) && /is not the home's/.test(error.message);
+  assert.throws(() => jobWorklogDir(worktree), refused, "the worklog read is refused, not the product worktree's");
+  assert.throws(() => readJobPolicy({ cwd: worktree }), refused, "the policy read is refused, not the product's settings");
 });
 
 // new behaviour: a Home whose fetched main or project list cannot be read is one failed source, so the queue keeps every

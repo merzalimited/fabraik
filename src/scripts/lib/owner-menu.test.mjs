@@ -472,6 +472,32 @@ test("ANTI-REGRESSION: a Home-root job's deliver menu records its product worktr
   assert.equal(record.repository, clone, 'the repository is the product clone, not the Home');
 });
 
+// new behaviour: card #250's review repair R12. A session at the Home root's main checkout is no job of the Home's own, so
+// a deliver menu there whose run names a repository no coordinated entry records reads no version rather than the Home's
+// own HEAD, saved card and repository. Oracle: the Home job reference, and the unread form the deliver menu records.
+test("ANTI-REGRESSION: a Home-root deliver menu for a repository its list does not coordinate records no version and not the Home's", async (t) => {
+  const fx = menuFixture(t, { PRE_APPROVED_RUN_REPO: 'R_unlisted' });
+  const { home, realGit } = homeJobFixture(t);
+  // The Home has a commit of its own and a saved card of card 857 at that HEAD, which only a Home-checkout read would find.
+  writeFileSync(join(home, 'home.md'), 'the Home\n');
+  realGit(home, 'add', 'home.md');
+  realGit(home, 'commit', '-q', '-m', 'home');
+  const homeHead = realGit(home, 'rev-parse', 'HEAD');
+  const folder = join(home, '.claude', 'worklog', `job_${CARD}-review-${homeHead}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'body.md'), 'the Home root card\n');
+  writeFileSync(join(folder, 'screenshot-1.png'), 'the Home root shot');
+
+  const git = (args) => realGit(home, ...args);
+  const asked = await waitOn(fx, permissionRequest(home, 'AskUserQuestion', { questions: [DELIVER] }), (ask) => [
+    () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [DELIVER.question]: { choices: [APPROVE_LABEL] } } }),
+  ], (input, seams) => ownerMenu(input, { ...seams, git }));
+  const record = fx.json(asked.id, 'ask.json');
+  assert.equal(Object.hasOwn(record, 'version'), false, `no version is recorded: ${JSON.stringify(record)}`);
+  assert.equal(typeof record.versionUnread, 'string', 'the version is recorded as unread');
+  assert.notEqual(record.repository, home, "the repository is not the Home's own");
+});
+
 // new behaviour: card #250's review repair R6. A job of the Home repository itself runs in a linked worktree of the Home,
 // whose tree holds the Home's project list, so its deliver menu takes the ordinary route: its own worktree, version and
 // repository. Oracle: owner-menu's ordinary deliver record, as its non-Home deliver tests assert.

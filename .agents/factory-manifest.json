@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "b6a98809e6029d7f8bd0ba6c57fd9eab1ec160528e235b182ced084d03e185e1"
+      "sha256": "d9a8b6b4a3dd021281d46c38a183cf2733db67af9b0e514700db3f25a798f86d"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "f33a67859156a71fcc80381857cc070155cf93203c346f834ec8165416eeaf0f"
+      "sha256": "bb3e88bf98e1b8771b5d3f192930876f542b3d02bdd9b67b0fb98ad0f4010d20"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "405b71206bf68b8fd4c9cc1934dcb36e254d5f4cf8b457e58e2432b5b0ffc198"
+      "sha256": "6707e661a24da4b7d60d9ce0617a053326477ab73855dadce9f07b2ee36545b5"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
