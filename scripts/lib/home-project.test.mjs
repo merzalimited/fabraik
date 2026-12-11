@@ -317,3 +317,38 @@ test('home project: a list refuses malformed card kinds, naming cardKinds', () =
       (error) => !(error instanceof TypeError) && /\bcardKinds\b/.test(/** @type {Error} */ (error).message), row);
   }
 });
+
+// new behaviour: `enrollingHome(folder, homes)` names the one home among the candidates whose list marks `folder` as an
+// enrolled (coordinated) project; two claims are an error, and a home whose list cannot be read is an error only for a
+// folder under its own projects/.
+const enrollingHome = (/** @type {string} */ folder, /** @type {string[]} */ homes) => {
+  const exported = /** @type {Record<string, unknown>} */ (homeProjectModule).enrollingHome;
+  assert.equal(typeof exported, 'function', 'home-project.mjs exports enrollingHome');
+  return /** @type {(folder: string, homes: string[]) => unknown} */ (exported)(folder, homes);
+};
+
+// A refusal the function made, not a failed check of the test or a crash of its own.
+const refusal = (error) => error instanceof Error && error.name === 'Error';
+
+test('home project home data: enrollingHome names the one home that lists the folder as enrolled, or null', () => {
+  const claiming = home({ projects: [entry(), idleEntry] });
+  const bystander = home({ projects: [idleEntry, entry({ name: 'uncoordinated', coordinated: false })] });
+  const found = enrollingHome(enrolledAlias, [bystander, claiming]);
+  assert.deepEqual(found, { home: claiming, entry: entry() });
+  assert.equal(enrollingHome(enrolledClone, [bystander, home({ projects: [] }, { agents: 'absent' })]), null, 'a folder no list marks coordinated');
+  assert.equal(enrollingHome(otherOriginClone, [claiming]), null, 'a folder the list does not hold');
+});
+
+test('home project home data: enrollingHome throws where two homes list the same clone', () => {
+  const first = home({ projects: [entry()] });
+  const second = home({ projects: [entry({ name: 'again' })] });
+  assert.throws(() => enrollingHome(enrolledClone, [first, second]), refusal);
+});
+
+test('home project home data: enrollingHome fails on an unreadable list only for a folder under that home\'s projects', () => {
+  const broken = home('{ not json');
+  const claiming = home({ projects: [entry()] });
+  const under = join(broken, 'projects', 'anything');
+  assert.throws(() => enrollingHome(under, [claiming, broken]), refusal);
+  assert.deepEqual(enrollingHome(enrolledClone, [broken, claiming]), { home: claiming, entry: entry() }, 'a folder elsewhere ignores the broken home');
+});

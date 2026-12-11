@@ -1697,7 +1697,7 @@
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "8c0d83d2a8d5162e799c690500b659be9df969f6c65f70895213b8a83391b090"
+      "sha256": "46a684fed53658851c1cff3fa4056a7a56db1bb733a70bc444551b0d9b7d9a7d"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -1749,7 +1749,7 @@
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
-      "sha256": "e0f709ba2ae6fb599643f4ec64af79a0195d31150c5b5d6de4c4de2f143e5380"
+      "sha256": "d20d4fc319fcb22efb223dabbc1de94659c313e6f4844e09d0f37bd05d8c1c9f"
     },
     {
       "path": "scripts/lib/merge-watch.mjs",
