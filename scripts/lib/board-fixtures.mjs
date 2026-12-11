@@ -22,8 +22,6 @@ import {
 import * as boardConfig from './board-config.mjs';
 import { kindTypesOf } from './tracker.mjs';
 
-const KIND_TYPES = kindTypesOf(boardConfig);
-
 function connection(nodes) {
   return { totalCount: nodes.length, nodes };
 }
@@ -65,7 +63,7 @@ export function leanNode({
       state: withDefault(rest.state, 'OPEN'),
       repository: withDefault(rest.repository, { nameWithOwner: `${BOARD_OWNER}/${BOARD_REPOSITORY}` }),
       subIssuesSummary: withDefault(rest.subIssuesSummary, { total: 0, completed: 0 }),
-      ...(KIND_TYPES ? { issueType: withDefault(rest.issueType, null) } : {}),
+      ...(kindTypesOf(boardConfig) ? { issueType: withDefault(rest.issueType, null) } : {}),
       labels: issueConnection(labels, (name) => ({ name })),
       assignees: issueConnection(assignees, (login) => ({ login })),
       blockedBy: issueConnection(blockers, asBlocker),

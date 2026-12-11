@@ -1505,7 +1505,7 @@
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
-      "sha256": "bf600f68bd72df86122826a1b4d6affb7cc426b7707a5b8c30584f69d2a6122e"
+      "sha256": "bc77a63324672d76c8309dbeca166aef7204721bada4274f6b1b75365dd90703"
     },
     {
       "path": "scripts/lib/board-linear.mjs",
