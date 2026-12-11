@@ -193,6 +193,23 @@ export function launchableEntryAt(home, root, runtimes) {
 }
 
 /**
+ * Whether `dir` is an enrolled project's clone by its position: <home>/projects/<name>, where the home at <home> lists
+ * <name> as an entry launchableEntry admits under the runtimes `runtimesOf(home)` reads from the home's fetched main.
+ * A list, settings or git read that fails reads as no such clone.
+ * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
+ */
+export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: home, home }).runtimes) {
+  if (basename(dirname(dir)) !== 'projects') return false;
+  const home = dirname(dirname(dir));
+  try {
+    launchableEntryAt(home, dir, runtimesOf(home));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The home job at `path`: a worktree at `<home>/worktrees/<name>/<job>` that git registers for the clone of the coordinated
  * entry `<name>` of the home at `home`, three folders above it unless given, which launchableEntry admits under the home's
  * fetched main. Null where `path` is no such worktree; a list or settings file that cannot be read throws.
@@ -318,7 +335,7 @@ export function homeProject({ home, name, git, gh = ghExec }) {
  * identity needs, the board owner's type, and refuses an owner that is neither a User nor an Organization.
  * @param {{ home: string, name: string, git?: (args: string[]) => string, enrolledOnly?: boolean,
  *   startupOrigin?: (folder: string, cloneRoots: string[]) => string }} options
- * @returns {{ root: string, repository: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity }}
+ * @returns {{ root: string, repository: string, repositoryId?: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity }}
  */
 export function localHomeProject({ home, name, git, enrolledOnly = true, startupOrigin }) {
   const listPath = join(home, '.agents', 'home-projects.json');
@@ -333,6 +350,7 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
   return {
     root: entry.path,
     repository: entry.repository,
+    ...(entry.repositoryId !== undefined && { repositoryId: entry.repositoryId }),
     key: projectKey(entry.path),
     readBoard: (gh) => readBoardIdentity(entry, repositoryName, gh, refuse),
   };

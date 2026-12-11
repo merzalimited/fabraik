@@ -36,7 +36,7 @@ import {
   UNSUPPORTED_PLATFORM_REASON,
 } from './closeout-target-use.mjs';
 import { gitEnvironment, githubRepositoryOf, isGithubRepository } from './factory-sync.mjs';
-import { coordinatedHomeProjects, homeRepositories, localHomeProject } from './home-project.mjs';
+import { coordinatedHomeProjects, enrolledClone, homeRepositories, launchableEntryAt, localHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJobWorktrees } from './job-cards.mjs';
 import { hasPublishedReceipt, readable, readFetchedSettings } from './merge-evidence.mjs';
@@ -922,22 +922,46 @@ const gitReader = (seams) => (args) => {
   return result.stdout;
 };
 
-function cleanupSettings(seams) {
+// The fetched settings that govern cleanup: those of the clone at `seams.root`, or of the home at `home` where given.
+function cleanupSettings(seams, home) {
   try {
-    const git = gitCommand(seams);
-    return { enabled: readFetchedSettings({ git(args) {
+    const git = gitCommand(home === undefined ? seams : { ...seams, root: home });
+    const { herdr, runtimes } = readFetchedSettings({ git(args) {
       const result = git(...args);
       if (!completeCommand(result)) throw new Error('the fetched settings could not be read');
       return result.stdout;
-    } }).herdr === true };
+    } });
+    return { enabled: herdr === true, runtimes };
   } catch (error) {
     return { reason: /** @type {Error} */ (error).message };
   }
 }
 
-/** @param {SweepWake} [wake] */
-async function repositoryCleanup(seams, expectedRoot, work, held, wake) {
-  const settings = cleanupSettings(seams);
+const HOME_SWEEP_ONLY = "an enrolled project's job is removed only by the Home's project sweep";
+const HOME_HERDR_OFF = "an enrolled project's job is removed only on its Herdr witness, which the Home's fetched main does not enable";
+
+// The one boundary every cleanup command crosses. `launch`, which only the Home's project sweep passes for an entry that
+// records a repositoryId, makes the Home the policy source and launch folder: the entry must pass launchableEntry, and
+// removal takes the Herdr witness path or holds, never ordinary cleanup. Without it, a clone of a launchable entry holds,
+// so a Home-launched job leaves only through its Home's project sweep.
+/** @param {SweepWake} [wake] @param {{ home: string, repositoryId: string }} [launch] */
+async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) {
+  const homeRuntimes = (home) => {
+    const read = cleanupSettings(seams, home);
+    if (read.reason) throw new Error(read.reason);
+    return read.runtimes;
+  };
+  if (!launch && enrolledClone(expectedRoot, homeRuntimes)) return held(HOME_SWEEP_ONLY);
+  const settings = cleanupSettings(seams, launch?.home);
+  if (launch) {
+    if (settings.reason) return held(`${HOME_HERDR_OFF}: ${settings.reason}`);
+    try {
+      launchableEntryAt(launch.home, expectedRoot, settings.runtimes);
+    } catch (error) {
+      return held(errorReason(error));
+    }
+    if (!settings.enabled) return held(HOME_HERDR_OFF);
+  }
   if (settings.reason) return held(settings.reason);
   if (!settings.enabled) return work(seams);
   const location = canonicalPath(expectedRoot);
@@ -958,11 +982,11 @@ async function repositoryCleanup(seams, expectedRoot, work, held, wake) {
   }
   const nativeWake = wake && { liveStopAllowed: wake.liveStopAllowed, print: wake.print };
   return implementation.withLocalCleanup(location.path, gitReader(operating), async (scope) => {
-    const fresh = cleanupSettings(operating);
+    const fresh = cleanupSettings(operating, launch?.home);
     if (!fresh.enabled) throw new Error(fresh.reason ?? 'Herdr enablement changed while waiting for the repository lock');
     await wake?.authorize();
     return work(operating, { ...scope, proof: implementation.localCleanupProof });
-  }, held, nativeWake);
+  }, held, nativeWake, launch && { root: launch.home, repositoryId: launch.repositoryId });
 }
 
 /** @typedef {import('./herdr-cleanup.mjs').LocalCleanupScope & { proof: typeof import('./herdr-cleanup.mjs').localCleanupProof }} CleanupScope */
@@ -1326,7 +1350,7 @@ async function sweepProject(name, clone, home, seams, tally, folder, outer, wake
   try {
     const held = preflight(clone, seams);
     if (held) return notSwept(held);
-    const { repository } = localHomeProject({ home, name, git: gitReader(seams) });
+    const { repository, repositoryId } = localHomeProject({ home, name, git: gitReader(seams) });
     const project = { ...seams, root: clone };
     await repositoryCleanup(project, clone, async (operating, scope) => {
       if (scope && scope.origin !== repository.toLowerCase()) return notSwept('the selected clone origin changed while waiting for its cleanup lock');
@@ -1344,7 +1368,7 @@ async function sweepProject(name, clone, home, seams, tally, folder, outer, wake
       }
       await sweepCards(inventory, operating, tally, temporary, scope, outer);
       scope?.verifyRoot();
-    }, notSwept, wake);
+    }, notSwept, wake, repositoryId === undefined ? undefined : { home, repositoryId });
   } catch (error) {
     notSwept(errorReason(error));
   }

@@ -1272,6 +1272,29 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
   assert.deepEqual(failed, []);
 });
 
+// new behaviour: card #250's refinement. An entry that records a repositoryId takes the Home launch path only when it passes
+// the Home launch checks; one that fails them removes nothing and names the failed check, never falling back to the
+// clone's own cleanup. Oracle: the coordinator's revised S5 contract. Recurring cost: one disposable Home fixture with
+// real Git and native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: a project sweep keeps a finished job of an entry that records a repositoryId but fails the Home launch checks', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true });
+  // The Home now lists the clone at projects/selected under the name `renamed`, so it is not at projects/renamed.
+  const list = join(f.launchRoot, '.agents', 'home-projects.json');
+  const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+  writeFileSync(list, JSON.stringify({ projects: projects.map((entry) => ({ ...entry, name: 'renamed' })) }));
+  f.git(f.launchRoot, 'commit', '-qam', 'rename the entry');
+  f.git(f.launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.equal(JSON.parse(readFileSync(list, 'utf8')).projects[0].repositoryId, 'R_selected');
+  const observed = wakeOutcome(f.effect(['sweep', '--project', 'renamed']));
+  assert.equal(observed.result.status, 4, observed.said);
+  assert.ok(observed.said.includes(`is not the home's ${join(f.launchRoot, 'projects', 'renamed')}`), observed.said);
+  assert.deepEqual(observed.trace.filter(wakeGitEffect), [], observed.said);
+  assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
+  assert.deepEqual(observed.writes, [], observed.said);
+});
+
 // The app and core lists can arrive in either order. The exact get must follow that inspection's lists.
 function wakeStopReadback(f, { trace, said }) {
   const address = f.addressOf(5);

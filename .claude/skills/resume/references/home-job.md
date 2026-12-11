@@ -48,9 +48,10 @@ have checked them.
    The command repeats preflight, fetches the project's main commit, verifies the new worktree before checkout,
    and installs dependencies with lifecycle scripts disabled. Startup trusts the clone's configured checkout
    filters, which can run during restore. On Claude Code the worktree is at the home's
-   `worktrees/<project>/<job>`. Work by path and keep the session at the home root. On Codex the worktree is
-   at `.claude/worktrees/<job>` inside the listed clone, normally `projects/<project>/.claude/worktrees/<job>`
-   from the home. In both paths, `<job>` is `job-<N>`.
+   `worktrees/<project>/<job>`. Work by path and keep the session at the home root. In the main session, before any
+   edit, run exactly `git -C <worktree> rev-parse HEAD` as its own command; the guard records the cleanup witness from
+   it. On Codex the worktree is at `.claude/worktrees/<job>` inside the listed clone, normally
+   `projects/<project>/.claude/worktrees/<job>` from the home. In both paths, `<job>` is `job-<N>`.
 
    - Exit 0 means the worktree is ready and the skipped-build report is complete.
    - Exit 6 means installation succeeded and the worktree is ready, with a partial skipped-build report.
@@ -118,11 +119,13 @@ have checked them.
    2. Board, from the home root: `node scripts/board-move.mjs --project <name> <issue> Done` once per closed issue
       (`--batch` does not take `--project`), then `node scripts/board.mjs --project <name> --closeout`, reconciling
       only with `--project` commands.
-   3. Cleanup: the home's `scripts/closeout-cleanup.mjs <issue>`, with `--scratch <absolute path>` for each
-      verified scratch target, run from the clone root through the scratch-script form. It derives proof for
-      the exact card and checkout. The wrapper has no cleanup-specific grant and completes under ordinary runtime review:
-      unattended in auto permission mode, one approval prompt otherwise. The live proof records the
-      permission mode and whether any manual command or permission response was needed.
+   3. Cleanup: a coordinated project's job is removed by the Coordinator's `sweep --project <name>`; the session runs
+      no cleanup command. For any other project, the home's `scripts/closeout-cleanup.mjs <issue>`, with
+      `--scratch <absolute path>` for each verified scratch target, run from the clone root through the
+      scratch-script form. It derives proof for the exact card and checkout. The wrapper has no cleanup-specific
+      grant and completes under ordinary runtime review: unattended in auto permission mode, one approval prompt
+      otherwise. The live proof records the permission mode and whether any manual command or permission response was
+      needed.
 
    The claim script prompts for approval, since the permission list does not allow it.
 5. **Coordination.** A project job under a home is an ordinary job, not one the Herdr coordinator starts, unless the

@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "e761e307f4a8060f16d2e528bba82689da48c6d0736833096f4980a6133f5b71"
+      "sha256": "309b18a30bb7f8ea3c7c49f89280228377848b25436d00f591d32c3a58ec4300"
     },
     {
       "path": ".agents/skills/resume/references/herdr-rate-limit.md",
@@ -679,7 +679,7 @@
     },
     {
       "path": ".claude/hooks/block-unsafe-git.mjs",
-      "sha256": "2607aca0bdd55aac2f75be87c71c30d94582a757d8a02acb36b885ad7f430433"
+      "sha256": "6aad4c63622a3a2dfc85fa29670386506bc13c111af4fc8978a27cf027770b1c"
     },
     {
       "path": ".claude/hooks/check-builder-handoff.mjs",
@@ -963,7 +963,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "e761e307f4a8060f16d2e528bba82689da48c6d0736833096f4980a6133f5b71"
+      "sha256": "309b18a30bb7f8ea3c7c49f89280228377848b25436d00f591d32c3a58ec4300"
     },
     {
       "path": ".claude/skills/resume/references/herdr-rate-limit.md",
@@ -1585,7 +1585,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "581e85752e680ea81fb902a8b74b79fcd85826a6c161ddc73817780637e92b35"
+      "sha256": "7fc49dbdaa0740bbca3aa645137f7e5b27cad103a055e7c09c23cccbdd4e9476"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "f16eb5d1db492854a2aa58c6e13a413cc6774e2ee8e8c56e075e5c983112ad20"
+      "sha256": "69778e03aff7bd55144d12736f4a7992bc3ad101ea28e88ab5952d88c0e73a86"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "4c615638fdb454a7804fdc0c28d47053d83c5242cb9b5c77a3e8a70e3eb5df8a"
+      "sha256": "183537e119844e1398c4a47fa340582c9e4841063f43c39d31ce7feb3ab08510"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "969e3cf809a8ee71f6410b926d2f0ca00e53334844df43c235aeafb34a386c12"
+      "sha256": "4c82a2236f172f4e43596ea1cdb68ab956afd57ac026458987c4816f8fe69732"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",

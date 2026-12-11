@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { blockReason, cleanupPermission } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, cleanupTrust, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
 import { gitRunner } from "../../scripts/lib/factory-sync.mjs";
-import { coordinatedHomeProjects, homeRepositories, launchableEntryAt, readJobPolicy } from "../../scripts/lib/home-project.mjs";
+import { coordinatedHomeProjects, homeJobOf, homeRepositories, launchableEntryAt, readJobPolicy } from "../../scripts/lib/home-project.mjs";
 import { fileRunMarks } from "../../scripts/lib/run-marks.mjs";
 import { LOCAL_HERDR_TERMINAL, treeSettings } from "../../scripts/lib/runtimes.mjs";
 import { workflowRoots } from "../../scripts/lib/workflow-pin.mjs";
@@ -67,6 +67,21 @@ async function boundBinding(repositoryId, card) {
       return checkedJobCheckout(clone, card, gitRunner(clone)).worktree;
     },
   };
+}
+
+// The checkout a coordinated job's read witnesses: its own folder for `git rev-parse HEAD`, and for a Home-root session's
+// `git -C <worktree> rev-parse HEAD` the job worktree homeJobOf finds in the clone bound to its repository ID, as a
+// bound publish selects it. Any other worktree throws, so it records nothing.
+const HOME_READ = /^git -C (\S+) rev-parse HEAD$/;
+function witnessedCheckout(cmd, payload, marks) {
+  const path = HOME_READ.exec(cmd)?.[1];
+  if (path === undefined) return { root: installedRoot, worktree: payload.cwd };
+  const job = homeJobOf(path, installedRoot);
+  const clone = boundClone(marks.boundRepository);
+  if (!job || job.entry.repositoryId !== marks.boundRepository || join(installedRoot, "projects", job.entry.name) !== clone) {
+    throw new Error(`${path} is not a job worktree of the clone bound to this session`);
+  }
+  return { root: clone, worktree: job.worktree };
 }
 
 /** @returns {never} */
@@ -149,13 +164,13 @@ process.stdin.on("end", async () => {
         },
       }));
     }
-  } else if (cmd === "git rev-parse HEAD" && process.platform === "linux" && code !== installedRoot && code === process.env.FABRAIK_WORKFLOW_ROOT
+  } else if ((cmd === "git rev-parse HEAD" || (HOME_READ.test(cmd) && payload.cwd === installedRoot)) && process.platform === "linux" && code !== installedRoot && code === process.env.FABRAIK_WORKFLOW_ROOT
       && environmentMarked && marks.coordinated && hasCwd && LOCAL_HERDR_TERMINAL.test(process.env.HC_TERMINAL_ID ?? "")
       && payload.hook_event_name === "PreToolUse" && payload.tool_name === "Bash") {
     try {
       if (treeSettings(code).herdr) {
         const { recordClaudeCheckoutWitness } = await import("../../scripts/lib/herdr-cleanup.mjs");
-        await recordClaudeCheckoutWitness({ root: installedRoot, code, payload, marks });
+        await recordClaudeCheckoutWitness({ ...witnessedCheckout(cmd, payload, marks), launchRoot: installedRoot, code, payload, marks });
       }
     } catch (error) {
       console.error(`block-unsafe-git: checkout witness unavailable: ${/** @type {Error} */ (error).message.slice(0, 400)}`);
