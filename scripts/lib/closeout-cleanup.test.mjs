@@ -3921,6 +3921,20 @@ test("a finished job's worktree is held by its own helper off its branch, at its
     assert.ok(outLines(result).includes(`removed worktree ${s.worktree}`), `missing removed worktree ${s.worktree}\n${report}`);
     assert.ok(outLines(result).includes(`unattributed helper worktree ${path}: no helper branch names a card; left in place`), `missing the unattributed note\n${report}`);
   });
+  await t.test("a detached checkout in the helper folder at no helper's path", async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    scenarioHelper(s);
+    const stray = join(s.mainDir, '.claude', 'worktrees', 'agent-stray');
+    mkdirSync(stray, { recursive: true });
+    s.state.records.push({ path: stray, head: HELPER_TIP });
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).includes(`unattributed helper worktree ${stray}: no helper branch names a card; left in place`), `missing the unattributed note\n${report}`);
+    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === stray), [], report);
+  });
 });
 
 // new behaviour
