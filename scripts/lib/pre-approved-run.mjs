@@ -601,8 +601,8 @@ export function readWholeCard(card, { exec, repository }) {
 // the edit was built from is an owner edit that landed in between, and the line is written again over that revision, at
 // most three writes in all. A card read `readWholeCard` refuses, a body that is not text among them, is refused before
 // any write, and a history that is unreadable or whose newest revision is not the text just written is refused after it.
-export function writeStateLine(card, line, { exec }) {
-  const repository = configuredRepository(exec);
+// The card is in the configured board repository unless `repository`, its `{ id, nameWithOwner }`, is given.
+export function writeStateLine(card, line, { exec, repository = configuredRepository(exec) }) {
   let replaced = readWholeCard(card, { exec, repository }).body;
   let written = withLine(replaced, line);
   for (let writes = 0; written !== replaced; writes += 1) {

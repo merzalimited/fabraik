@@ -1769,11 +1769,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "842856a860fac6aad30cdc325cd1ca35841ab09a4e18944d2fa64286a40ce69e"
+      "sha256": "70c48d146e92eec17e7eafd4ba62632c73e24bcd2372e51d038ef6051d8b82b4"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "e7289406ff11f7c14093ffc6ecdea83fbcf0ed53d03442b323a8c7fd21c363e9"
+      "sha256": "b0b6c50a4fb2b6735a5d2a7ed03b9883ac9c381fe1d88faf68932f4511090d64"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -1797,7 +1797,7 @@
     },
     {
       "path": "scripts/lib/pre-approved-run.mjs",
-      "sha256": "07ef51b6e33c76b9a55e3f9ff18fdea8d7058ce1d889e3f40d2b2fb5b4d05a37"
+      "sha256": "b7617da187fc71d9d4db49ab5ea3c5c2b95d54db1fa8273358a3bfb49393a07c"
     },
     {
       "path": "scripts/lib/pre-approved-run.test.mjs",
@@ -1966,7 +1966,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "8b4b268b3982bf24b6a824821cee833d18084d652a4ba85f865f8127e9c6b909",
+      "sha256": "fd87b37b2af56c87d4b83be16d21877d808f24983ec0a55b51f5dd8c920458bc",
       "executable": true
     },
     {

@@ -7,18 +7,19 @@
 // one merge commit as one JSON document. Run from the repository root. Run from a Home root, `--projects` prints the
 // Home's coordinated projects as `{"format":1,"projects":[{"name","path"}]}`, and `--project=<name> --clone=<path>`,
 // alone or after `report --sha`, reads that enrolled project's queue or merge report from the board and repository the
-// Home lists for it, running git in its clone, so the product needs no script of its own; the project must be listed,
-// coordinated, its clone `<path>` and its origin the listed repository, or the command refuses before any board read.
-// The write verbs take no `--project`.
+// Home lists for it, running git in its clone, so the product needs no script of its own; after `act`, `relay`, `undo`,
+// `move` or `show-first` it writes to that board and repository instead of the Home's own, `relay`'s line naming the
+// project and `act` refusing `pick`. The project must be listed, coordinated, its clone `<path>` and its origin the
+// listed repository, or the command refuses before any board read. `approve-deferral` takes no `--project`.
 //
 //   node scripts/owner-queue.mjs
 //   node scripts/owner-queue.mjs --projects
 //   node scripts/owner-queue.mjs --project=<name> --clone=<path>
-//   node scripts/owner-queue.mjs act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>]
-//   node scripts/owner-queue.mjs relay --card=<key> --version=<v> --reply=<text>
-//   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json>
-//   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>]
-//   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>
+//   node scripts/owner-queue.mjs act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
 //
@@ -63,17 +64,19 @@ import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 import { JIRA_IDENTIFIER, LINEAR_IDENTIFIER, isAzureIdentifier } from './lib/tracker.mjs';
 
 const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off> | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
-const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' } };
-const RELAY_OPTIONS = { card: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' } };
-const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, record: { type: 'string' } };
+// The pair naming a Home's enrolled project, which the reads, `report` and every write verb but `approve-deferral` take.
+const ENROLLED_OPTIONS = { project: { type: 'string' }, clone: { type: 'string' } };
+const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' }, ...ENROLLED_OPTIONS };
+const RELAY_OPTIONS = { card: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, ...ENROLLED_OPTIONS };
+const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, record: { type: 'string' }, ...ENROLLED_OPTIONS };
 // A refused `report` shape prints its own usage line, so USAGE keeps the form the panel's other verbs are refused with.
 const REPORT_USAGE = 'usage: node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]';
 const READ_USAGE = 'usage: node scripts/owner-queue.mjs [--projects | --project=<name> --clone=<path>]';
-const READ_OPTIONS = { projects: { type: 'boolean' }, project: { type: 'string' }, clone: { type: 'string' } };
-const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' } };
-const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' } };
+const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
+const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
+const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
 const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' } };
-const REPORT_OPTIONS = { sha: { type: 'string' }, project: { type: 'string' }, clone: { type: 'string' } };
+const REPORT_OPTIONS = { sha: { type: 'string' }, ...ENROLLED_OPTIONS };
 const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const HEAD = /^[0-9a-f]{40}$/;
@@ -90,28 +93,34 @@ function strictValues(args, options) {
 }
 
 // The `act` request, or null for any other shape: a positive card number, a panel action and a version of 64 lowercase
-// hex, an optional reply, and a proposal number for a pick and for no other action, with no other option or operand.
+// hex, an optional reply, a proposal number for a pick and for no other action, and optionally one enrolled project,
+// with no other option or operand.
 function readAct(args) {
   const values = strictValues(args, ACT_OPTIONS);
   if (values === null) return null;
   const { card, action, version, reply, proposal } = values;
   if (!CARD.test(card ?? '') || !ACTIONS.includes(action ?? '') || !DIGEST.test(version ?? '')) return null;
   if (action === 'pick' ? !CARD.test(proposal ?? '') : proposal !== undefined) return null;
-  return { card: Number(card), action, version, reply, ...(proposal === undefined ? {} : { proposal: Number(proposal) }) };
+  return withEnrolled(values, { card: Number(card), action, version, reply, ...(proposal === undefined ? {} : { proposal: Number(proposal) }) });
 }
 
 // Whether `key` names a card on `tracker`: a positive number on GitHub and Markdown, the tracker's issue key elsewhere.
 const CARD_KEYS = { linear: (key) => LINEAR_IDENTIFIER.test(key), jira: (key) => JIRA_IDENTIFIER.test(key), azure: isAzureIdentifier };
 const isCardKey = (tracker, key) => (CARD_KEYS[tracker] ?? ((text) => CARD.test(text)))(key);
 
-// The `relay` request, or null for any other shape: a card `tracker` names, a version of 64 lowercase hex and a reply,
-// with no other option or operand. The card stays a number on GitHub and Markdown and a string elsewhere.
-function readRelay(args, tracker) {
+// The `relay` request, or null for any other shape: a card the tracker names, a version of 64 lowercase hex, a reply
+// and optionally one enrolled project, with no other option or operand. The tracker is the configured one, or GitHub
+// for an enrolled project, whose board its Home lists on GitHub. The card stays a number on GitHub and Markdown and a
+// string elsewhere.
+function readRelay(args) {
   const values = strictValues(args, RELAY_OPTIONS);
   if (values === null) return null;
   const { card, version, reply } = values;
+  const enrolled = readEnrolled(values);
+  if (enrolled === null) return null;
+  const tracker = 'project' in enrolled ? 'github' : configuredTracker();
   if (!isCardKey(tracker, card ?? '') || !DIGEST.test(version ?? '') || reply === undefined) return null;
-  return { card: CARD_KEYS[tracker] ? card : Number(card), version, reply };
+  return { card: CARD_KEYS[tracker] ? card : Number(card), version, reply, ...enrolled };
 }
 
 // The relay to the project's coordinator. Herdr names a send's sender from HC_TERMINAL_ID, so the send runs without it
@@ -121,35 +130,36 @@ const coordinatorRelay = (root) => (line) => {
   return relayToCoordinator({ root, herdrApp: herdrCommand('herdr-app'), hc: herdrCommand('hc'), line });
 };
 
-// The `undo` request, or null for any other shape: a positive card number, an action Undo takes back and a non-empty
-// record, with no other option or operand.
+// The `undo` request, or null for any other shape: a positive card number, an action Undo takes back, a non-empty
+// record and optionally one enrolled project, with no other option or operand.
 function readUndo(args) {
   const values = strictValues(args, UNDO_OPTIONS);
   if (values === null) return null;
   const { card, action, record } = values;
   if (!CARD.test(card ?? '') || !UNDOABLE.includes(action ?? '') || !record) return null;
-  return { card: Number(card), action, record };
+  return withEnrolled(values, { card: Number(card), action: /** @type {string} */ (action), record });
 }
 
 // The `move` request, or null for any other shape: a positive card number, a board move and a version of 64 lowercase
-// hex, and a place number for a `place` move and for no other move, with no other option or operand.
+// hex, a place number for a `place` move and for no other move, and optionally one enrolled project, with no other
+// option or operand.
 function readMove(args) {
   const values = strictValues(args, MOVE_OPTIONS);
   if (values === null) return null;
   const { card, move, version, to } = values;
   if (!CARD.test(card ?? '') || !MOVES.includes(move ?? '') || !DIGEST.test(version ?? '')) return null;
   if (move === 'place' ? !CARD.test(to ?? '') : to !== undefined) return null;
-  return { card: Number(card), move, version, ...(to === undefined ? {} : { to: Number(to) }) };
+  return withEnrolled(values, { card: Number(card), move, version, ...(to === undefined ? {} : { to: Number(to) }) });
 }
 
-// The `show-first` request, or null for any other shape: a positive card number and a marker state, with no other option
-// or operand.
+// The `show-first` request, or null for any other shape: a positive card number, a marker state and optionally one
+// enrolled project, with no other option or operand.
 function readShowFirst(args) {
   const values = strictValues(args, SHOW_FIRST_OPTIONS);
   if (values === null) return null;
   const { card, state } = values;
   if (!CARD.test(card ?? '') || !SHOW_FIRST_STATES.includes(state ?? '')) return null;
-  return { card: Number(card), state };
+  return withEnrolled(values, { card: Number(card), state });
 }
 
 // The `approve-deferral` request, or null for any other shape: a positive card number, a head of 40 lowercase hex and a
@@ -170,6 +180,13 @@ function readEnrolled({ project, clone }) {
   return project && clone ? { project, clone } : null;
 }
 
+// `request` with the enrolled project `values` name, or null where readEnrolled refuses them.
+/** @template T @param {{ project?: string, clone?: string }} values @param {T} request */
+function withEnrolled(values, request) {
+  const enrolled = readEnrolled(values);
+  return enrolled === null ? null : { ...request, ...enrolled };
+}
+
 // The request of a read that opens with an option, or null for any other shape: `--projects` alone, or one enrolled
 // project, with no other option or operand.
 function readHomeRead(args) {
@@ -186,8 +203,7 @@ function readHomeRead(args) {
 function readReport(args) {
   const values = strictValues(args, REPORT_OPTIONS);
   if (values === null || !COMMIT.test(values.sha ?? '')) return null;
-  const enrolled = readEnrolled(values);
-  return enrolled === null ? null : { sha: values.sha, ...enrolled };
+  return withEnrolled(values, { sha: values.sha });
 }
 
 // The enrolled project `name` of the Home the working directory is in: listed, coordinated and its clone's origin the
@@ -219,9 +235,9 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb.startsWith('--')) request = readHomeRead(args);
   else if (verb === 'act') request = readAct(args.slice(1));
   else if (verb === 'relay') {
-    // The configured tracker decides which card keys the shape takes.
+    // The configured tracker, read unless the request names an enrolled project, decides which card keys the shape takes.
     try {
-      request = readRelay(args.slice(1), configuredTracker());
+      request = readRelay(args.slice(1));
     } catch (error) {
       return refuse(error);
     }
@@ -241,22 +257,23 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       output.log(JSON.stringify({ format: FORMAT, projects }, null, 2));
       return 0;
     }
-    // An enrolled project is read from its clone, on the GitHub board its Home lists.
-    const enrolled = 'project' in request ? enrolledProject(/** @type {{ project: string, clone: string }} */ (request)) : null;
+    // An enrolled project is read from its clone, and read and written on the GitHub board its Home lists.
+    const { project, clone, ...fields } = /** @type {{ project?: string, clone?: string }} */ (request);
+    const enrolled = project === undefined ? null : enrolledProject({ project, clone: /** @type {string} */ (clone) });
     const tracker = enrolled === null ? configuredTracker() : 'github';
     const folder = enrolled?.root ?? root;
     const git = gitExecutable();
     if (git === null) throw new Error('found no git.exe in an absolute PATH entry');
     const run = (gitArgs) => execFileSync(git, gitArgs, { cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (verb === 'report') {
-      const { sha } = /** @type {NonNullable<ReturnType<typeof readReport>>} */ (request);
+      const { sha } = /** @type {NonNullable<ReturnType<typeof readReport>>} */ (fields);
       return report({ sha, executor: ghExec, run, fetch, tracker, repositoryName: enrolled?.repository }).then((document) => {
         output.log(JSON.stringify(document, null, 2));
         return 0;
       }, refuse);
     }
     if (verb === 'approve-deferral') {
-      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (request), output, executor: ghExec });
+      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec });
       return 0;
     }
     const readers = {
@@ -272,12 +289,12 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
       login: tracker === 'github' ? readGitHubLogin() : null,
-      ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository }),
+      ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };
     if (verb === 'relay') {
-      return relayAnswer({ ...readers, .../** @type {NonNullable<ReturnType<typeof readRelay>>} */ (request), relay: relay ?? coordinatorRelay(root), output }).then(() => 0, refuse);
+      return relayAnswer({ ...readers, .../** @type {NonNullable<ReturnType<typeof readRelay>>} */ (fields), relay: relay ?? coordinatorRelay(root), output }).then(() => 0, refuse);
     }
-    if (args.length === 0 || enrolled !== null) {
+    if (args.length === 0 || verb.startsWith('--')) {
       const document = collect(readers);
       // An enrolled project's coordinator is its Home's, not one its clone's settings name, so its board names that
       // instead of a saved default.
@@ -292,10 +309,10 @@ export function main(args = process.argv.slice(2), output = console, relay = und
         }
       }
       output.log(JSON.stringify(document, null, 2));
-    } else if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (request), output });
-    else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (request), output });
-    else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (request), output });
-    else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (request), output });
+    } else if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (fields), output });
+    else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (fields), output });
+    else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (fields), output });
+    else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (fields), output });
     return 0;
   } catch (error) {
     return refuse(error);

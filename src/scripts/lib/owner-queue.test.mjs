@@ -4616,19 +4616,20 @@ test('home owner queue: an unknown, uncoordinated, mismatched or swapped-origin 
   }))));
 });
 
-// Guard, which holds at base: the write verbs keep their strict shapes, so `--project` never routes a write through a
-// Home. Oracle: the plan's refusal of write verbs given --project, exit 2 with the usage line before any read.
-test('home owner queue: a write verb given --project is refused with exit 2 before any read', async (t) => {
+// existing behaviour: card #296 acceptance criterion 1 lets the write verbs take --project with --clone, so this guard
+// keeps only the shapes still refused: approve-deferral never routes through a Home, and --project alone names no clone.
+// Oracle: the plan's refusal of those shapes, exit 2 with the usage line before any read.
+test('home owner queue: approve-deferral given --project, and a write verb given --project without --clone, is refused with exit 2 before any read', async (t) => {
   const { clone, read } = enrolledHome(t);
   const hex = 'c'.repeat(64);
-  const project = ['--project=enrolled', `--clone=${clone}`];
+  const project = ['--project=enrolled'];
   const shapes = [
     ['act', '--card=27', '--action=park', `--version=${hex}`, ...project],
     ['relay', '--card=27', `--version=${hex}`, '--reply=yes', ...project],
     ['undo', '--card=27', '--action=park', '--record={}', ...project],
     ['move', '--card=27', '--move=ready', `--version=${hex}`, ...project],
     ['show-first', '--card=27', '--state=on', ...project],
-    ['approve-deferral', '--card=27', `--head=${'d'.repeat(40)}`, `--review=${hex}`, ...project],
+    ['approve-deferral', '--card=27', `--head=${'d'.repeat(40)}`, `--review=${hex}`, ...project, `--clone=${clone}`],
   ];
   const entered = [];
   for (const args of shapes) {
