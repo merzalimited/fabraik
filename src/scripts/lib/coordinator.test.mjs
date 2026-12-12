@@ -10635,7 +10635,7 @@ test('1159 start refuses an unknown model or effort with its cause and starts no
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const hc = { ...WIRE_COORDINATOR_GET, ls: JSON.stringify({ hidden_finished: 0, machines: [], terminals: [] }), run: JSON.stringify({ address: 't10' }) };
   for (const [model, effort, cause] of [
-    ['opsu', 'low', 'unknown model opsu (known: opus, sonnet, haiku, fable, gpt-6-astra, gpt-6-sol, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna, gpt-6.2-sol, gpt-6.2-astra, gpt-6.3-astra)'],
+    ['opsu', 'low', 'unknown model opsu (known: opus, sonnet, haiku, fable, gpt-6-astra, gpt-6-sol, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna, gpt-6.2-sol, gpt-6.3-astra)'],
     ['fable', 'extreme', 'unknown effort extreme (known: low, medium, high, xhigh, max)'],
   ]) {
     const { calls, run } = wireFixture(t, { ...CARD_5_UNDERWAY, hc });

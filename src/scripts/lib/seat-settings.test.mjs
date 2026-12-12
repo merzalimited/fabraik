@@ -190,6 +190,10 @@ test('an override that introduces a model or effort the agent check does not kno
   assert.equal(codexProblems.length, 2);
   assert.match(codexProblems[0], /^builder\.toml: unknown model `example-newer-model`/);
   assert.match(codexProblems[1], /^builder\.toml: unknown model_reasoning_effort `example-newer-effort`/);
+  assert.deepEqual(overrideProblems(CODEX_PATH, buffer(codexSeat('builder', 'gpt-6.1-sol', 'medium')), buffer(codexSeat('builder', 'gpt-6.3-astra', 'medium'))), []);
+  const retired = overrideProblems(CODEX_PATH, buffer(codexSeat('builder', 'gpt-6.1-sol', 'medium')), buffer(codexSeat('builder', 'gpt-6.2-astra', 'medium')));
+  assert.equal(retired.length, 1);
+  assert.match(retired[0], /^builder\.toml: unknown model `gpt-6\.2-astra`/);
 
   assert.deepEqual(overrideProblems(CLAUDE_PATH, buffer(claudeSeat('builder', 'sonnet', 'high', 150)), buffer(claudeSeat('builder', 'opus', 'max', 60))), []);
 });

@@ -1170,7 +1170,7 @@ test('subprocess wire proof: checks exact standalone Codex review attempt', asyn
   malformedEvents[malformedEvents.indexOf(startupWarning)] = 0xff;
   const reroutedEvents = eventRows.toSpliced(3, 0, {
     type: 'item.completed',
-    item: { id: 'item_1', type: 'error', message: `model rerouted: ${model} -> gpt-6.2-astra (HighRiskCyberActivity)` },
+    item: { id: 'item_1', type: 'error', message: `model rerouted: ${model} -> gpt-6.3-astra (HighRiskCyberActivity)` },
   }).map((event) => JSON.stringify(event)).join('\n') + '\n';
   const failedEvents = eventRows.toSpliced(-1, 1, { type: 'turn.failed', error: { message: 'Synthetic turn failure' } })
     .map((event) => JSON.stringify(event)).join('\n') + '\n';
