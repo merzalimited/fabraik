@@ -1763,6 +1763,19 @@ export async function readLiveCodexBinding({ root, hc }) {
   return binding;
 }
 
+// A home's Codex job stays where it was bound: the native roster, not its labels, lists its terminal exactly once, in the
+// bound tab of the bound project space.
+/** @param {CodexBinding} binding @param {{ herdrApp: HerdrCommand, hc: HerdrCommand }} options */
+export async function checkedCodexPlacement(binding, { herdrApp, hc }) {
+  const { terminalAddress: address, projectRoot, spaceId, tabId } = binding;
+  const { space } = await coordinatorTerminals({ root: /** @type {string} */ (projectRoot), coordinatorRoot: binding.root, herdrApp, hc });
+  const holding = (space?.tabs ?? []).flatMap(({ id, terminals }) => (Array.isArray(terminals) ? terminals : [])
+    .filter((entry) => entry?.terminal === address).map(() => id));
+  if (space?.id !== spaceId || holding.length !== 1 || holding[0] !== tabId) {
+    throw new Error(`the Codex job at ${address} is not listed once in its bound tab ${tabId} of space ${spaceId}`);
+  }
+}
+
 const RUNTIME_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 const CODEX_JOB_FLAGS = ['--no-daemon', '--enable', 'default_mode_request_user_input'];
 const CODEX_LAUNCH_HELD = 'Codex child launch is held pending job binding and guard activation';
@@ -1847,8 +1860,9 @@ function isCodexJobRecord({ native }) {
 
 const jobRuntimeName = (name) => name === 'claude' || name === 'codex' ? name : undefined;
 
-// Trust the foreground of a stopped job only when its available runtime evidence agrees.
-function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, node) {
+// Trust the foreground of a stopped job only when its available runtime evidence agrees. Only a `home`'s Codex job carries a
+// workflow version.
+function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, node, home) {
   const windows = platform === 'win32';
   const launcher = windows && isLaunchCommand(argv, 'launch-job');
   const program = launcher || argv[0] === LAUNCH_PROGRAM
@@ -1877,7 +1891,7 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
     }
   }
 
-  if (runtime === 'codex' && (labels?.['fabraik.session'] !== undefined || labels?.['fabraik.workflow'] !== undefined)) return undefined;
+  if (runtime === 'codex' && (labels?.['fabraik.session'] !== undefined || (!home && labels?.['fabraik.workflow'] !== undefined))) return undefined;
   const label = labels?.['fabraik.runtime'];
   const reportedAgent = jobRuntimeName(agent);
   if ((retained === undefined || retained === runtime) && (label === undefined || label === runtime)
@@ -1885,9 +1899,12 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
   return undefined;
 }
 
-/** @param {{ root: string, card: number, space: string, address: string, prior?: CodexBinding, parent?: string, argv?: string[], replacement?: boolean, choice?: { model: string, effort: string } }} options `choice` is the predecessor's recorded model and effort, which a replacement's labels must carry. */
-function boundCodexJob(native, receipt, options) {
-  const { root, card, space, address, prior, parent, argv, replacement = false, choice } = options;
+/** @param {{ root: string, card: number, space: string, address: string, herdrApp: HerdrCommand, hc: HerdrCommand, projectRoot?: string, repositoryId?: string, prior?: CodexBinding, parent?: string, argv?: string[], replacement?: boolean, running?: boolean, choice?: { model: string, effort: string } }} options
+ * `projectRoot` and `repositoryId` are a home's enrolled project and its verified repository, which the binding must name;
+ * `running` proves a stopped job still live on its exact launch; `choice` is the predecessor's recorded model and effort,
+ * which a replacement's labels must carry. A retained home job must also hold its bound placement. */
+async function boundCodexJob(native, receipt, options) {
+  const { root, card, space, address, herdrApp, hc, projectRoot, repositoryId, prior, parent, argv, replacement = false, running = false, choice } = options;
   if (receipt == null) throw new Error(`the Codex binding at ${address} is unavailable`);
   const binding = validateCodexBinding(receipt, root, address);
   const labels = native?.labels;
@@ -1898,25 +1915,36 @@ function boundCodexJob(native, receipt, options) {
     || labels['fabraik.runtime'] !== 'codex' || labels['fabraik.card'] !== String(card) || labels['fabraik.runstart'] !== binding.runStart) {
     throw new Error(`the Codex binding does not match the native job record at ${address}`);
   }
-  if (prior && (binding.repositoryId !== prior.repositoryId || binding.runStart !== prior.runStart || binding.threadId !== prior.threadId)) {
-    throw new Error(`the Codex binding at ${address} does not preserve the original repository, run and thread`);
+  if (prior && (binding.repositoryId !== prior.repositoryId || binding.runStart !== prior.runStart || binding.threadId !== prior.threadId
+    || binding.projectRoot !== prior.projectRoot || binding.spaceId !== prior.spaceId || binding.tabId !== prior.tabId || binding.workflow !== prior.workflow)) {
+    throw new Error(`the Codex binding at ${address} does not preserve the original repository, run, thread, project, space, tab and workflow version`);
+  }
+  if (projectRoot !== undefined && (binding.version !== 2 || binding.projectRoot !== projectRoot)) {
+    throw new Error(`the Codex binding at ${address} is for the project ${binding.projectRoot ?? 'of no home'}, not ${projectRoot}`);
+  }
+  if (repositoryId !== undefined && binding.repositoryId !== repositoryId) {
+    throw new Error(`the Codex binding at ${address} is for the repository ${binding.repositoryId}, not ${repositoryId}`);
   }
   if (!Array.isArray(native.argv) || !native.argv.every((arg) => typeof arg === 'string')) {
     throw new Error(`the Codex job at ${address} has unreadable native launch arguments`);
   }
   // A version 2 binding is a home's Codex job, launched with the home's store copy of its pinned commit and its repository.
-  const marks = binding.version === 2
-    ? jobLaunchMarks(card, binding.runStart, join(workflowStore(root), /** @type {string} */ (binding.workflow)), binding.repositoryId)
-    : jobLaunchMarks(card, binding.runStart);
+  const workflowRoot = binding.version === 2 ? join(workflowStore(root), /** @type {string} */ (binding.workflow)) : undefined;
+  const marks = workflowRoot === undefined ? jobLaunchMarks(card, binding.runStart) : jobLaunchMarks(card, binding.runStart, workflowRoot, binding.repositoryId);
+  const foreign = native.argv.slice(0, marks.length).find((word) => word.startsWith(WORKFLOW_ROOT_MARK) && word !== `${WORKFLOW_ROOT_MARK}${workflowRoot}`);
+  if (workflowRoot !== undefined && foreign !== undefined) {
+    throw new Error(`the Codex job at ${address} carries the workflow root mark ${foreign.slice(WORKFLOW_ROOT_MARK.length)}, not ${workflowRoot}`);
+  }
   const executable = native.argv[marks.length];
   const expected = argv ?? [...marks, isCodexExecutablePath(executable) ? executable : 'codex', ...CODEX_JOB_FLAGS];
   const hasLaunch = (!argv || native.argv.length === argv.length) && expected.every((arg, i) => native.argv[i] === arg);
-  if (replacement) {
-    const foreground = native.foreground;
-    if (!hasLaunch || native.state !== 'live' || foreground?.name !== 'codex' || foreground.cwd !== root
-      || !Number.isInteger(foreground.pid) || foreground.pid < 1) {
-      throw new Error(`the replacement at ${address} lacks its expected native Codex launch and foreground`);
-    }
+  const foreground = native.foreground;
+  const liveLaunch = hasLaunch && native.state === 'live' && foreground?.name === 'codex' && foreground.cwd === root
+    && Number.isInteger(foreground.pid) && foreground.pid >= 1;
+  if (running) {
+    if (!liveLaunch) throw new Error(`the stopped Codex job at ${address} lacks its expected native Codex launch and foreground`);
+  } else if (replacement) {
+    if (!liveLaunch) throw new Error(`the replacement at ${address} lacks its expected native Codex launch and foreground`);
     if (labels['fabraik.model'] !== choice?.model || labels['fabraik.effort'] !== choice?.effort) {
       throw new Error(`the replacement at ${address} does not carry its predecessor's fabraik.model and fabraik.effort labels`);
     }
@@ -1928,6 +1956,7 @@ function boundCodexJob(native, receipt, options) {
       throw new Error(`the Codex predecessor at ${address} is not a confirmed stopped record`);
     }
   }
+  if (binding.version === 2 && !replacement) await checkedCodexPlacement(binding, { herdrApp, hc });
   return binding;
 }
 
@@ -4037,6 +4066,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           return 1;
         }
       }
+      // A home's Codex job must be bound to this project and its verified repository.
+      const homeProof = entry ? { projectRoot: root, repositoryId: /** @type {{ id: string }} */ (verified).id } : {};
       // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
       if (!stopped && records.length === 0) {
         // The project's lane read reuses the identity verified above rather than reading and looking up the origin again.
@@ -4071,7 +4102,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           const address = stopped.address;
           const native = await readRecord(hc, address, 'verify the stopped job runtime', (record) => record);
           const jobRuntime = native?.address === address && native.state === 'live' && holder
-            && stoppedKind(interpretTerminal(native, true)) === holder.stopped && stoppedJobRuntime(native, root, platform, node);
+            && stoppedKind(interpretTerminal(native, true)) === holder.stopped && stoppedJobRuntime(native, root, platform, node, entry !== undefined);
           if (!jobRuntime) throw new Error(`the recorded job runtime at ${address} could not be verified`);
           requireJobRuntime(jobRuntime);
         }
@@ -4079,6 +4110,36 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         if (verified && stoppedBinding !== verified.id) {
           print(`Card ${card}'s stopped job ${stopped.address} was not continued: its record is bound to ${stoppedBinding ?? 'no repository'}, not ${repository} (${verified.id}); nothing was sent.`);
           return 1;
+        }
+        if (entry && recordedRuntime === 'codex') {
+          // A home's stopped Codex job carries on only where it was bound, live on its exact launch, with the home checked out
+          // at its workflow version, before its stop label is cleared.
+          const owner = coordinatorRoot;
+          if (!checkCodexHooks || !observeCodexBinding) throw new Error(CODEX_LAUNCH_HELD);
+          const hooks = await checkCodexHooks({ root: owner });
+          if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
+          const address = stopped.address;
+          let cause;
+          try {
+            const native = await readRecord(hc, address, 'verify the stopped Codex job binding', (record) => record);
+            const receipt = await observeCodexBinding({ root: owner, address, wait: false });
+            const binding = await boundCodexJob(native, receipt, { root: owner, card, space: space.id, address, herdrApp, hc, ...homeProof, running: true });
+            const workflow = recordWorkflow({ address, native, labels: native.labels });
+            const dir = join(workflowStore(owner), /** @type {string} */ (binding.workflow));
+            if (!workflow?.commit) cause = workflow?.cause ?? `its record ${address} carries no workflow version`;
+            else if (workflow.commit !== binding.workflow || workflow.mark !== dir) {
+              cause = `its record ${address} carries the workflow version ${workflow.commit} at ${workflow.mark ?? 'no workflow root mark'}, not its bound ${binding.workflow} at ${dir}`;
+            } else if (!onReviewedMain({ cwd: owner, commit: binding.workflow })) cause = `its workflow version ${binding.workflow} is not on the reviewed origin/main`;
+            else if (!checkoutAtVersion({ cwd: owner, commit: binding.workflow })) {
+              cause = `the home ${owner} is not checked out at its workflow version ${binding.workflow} with no tracked file changed`;
+            }
+          } catch (error) {
+            cause = /** @type {Error} */ (error).message;
+          }
+          if (cause) {
+            print(`Card ${card}'s stopped job ${address} was not continued: ${cause}; nothing was sent. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
+            return 1;
+          }
         }
         // The label goes first and is not put back: a failed send leaves the job counted again, the safe side.
         const cleared = await hc(['label', stopped.address, 'fabraik.stopped=']);
@@ -4134,19 +4195,26 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           const [{ address, native, live }] = records;
           if (prebranchCodex && live !== (native.state === 'live')) throw new Error('the stopped Codex job record has conflicting native states');
           const receipt = await observeCodexBinding({ root: owner, address, wait: false });
-          const proof = { root: owner, card, space: space.id, address };
-          const binding = boundCodexJob(native, receipt, proof);
+          const proof = { root: owner, card, space: space.id, address, herdrApp, hc, ...homeProof };
+          const unpinned = (reason) => {
+            print(`Card ${card}'s Codex job could not be resumed: ${reason}; nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
+            return 1;
+          };
+          let binding;
+          try {
+            binding = await boundCodexJob(native, receipt, proof);
+          } catch (error) {
+            if (!entry) throw error;
+            return unpinned(/** @type {Error} */ (error).message);
+          }
           predecessor = { binding, argv: native.argv, live: native.state === 'live', choice: recordedCodexChoice(native.labels, native.argv, binding.threadId) };
           if (entry) {
-            // A home's Codex job resumes on the workflow version its record carries, after its binding and before any
-            // repair or write: the home's checkout, whose hooks it runs, must be at that version before its store copy is made.
-            const unpinned = (reason) => {
-              print(`Card ${card}'s Codex job could not be resumed: ${reason}; nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
-              return 1;
-            };
+            // A home's Codex job resumes on the workflow version its binding and record carry, after its binding and before
+            // any repair or write: the home's checkout, whose hooks it runs, must be at that version before its store copy is made.
             const workflow = recordWorkflow({ address, native, labels: native.labels });
             if (!workflow?.commit) return unpinned(workflow?.cause ?? `its record ${address} carries no workflow version`);
             const { commit } = workflow;
+            if (commit !== binding.workflow) return unpinned(`its record ${address} carries the workflow version ${commit}, not its bound ${binding.workflow}`);
             if (!onReviewedMain({ cwd: owner, commit })) return unpinned(`its workflow version ${commit} is not on the reviewed origin/main`);
             if (!checkoutAtVersion({ cwd: owner, commit })) {
               return unpinned(`the home ${owner} is not checked out at its workflow version ${commit} with no tracked file changed`);
@@ -4274,7 +4342,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         if (predecessor?.live) {
           const address = predecessor.binding.terminalAddress;
           const native = await readRecord(hc, address, 'recheck the idle Codex predecessor', (record) => record);
-          boundCodexJob(native, predecessor.binding, { root: owner, card, space: space.id, address, argv: predecessor.argv });
+          await boundCodexJob(native, predecessor.binding, { root: owner, card, space: space.id, address, herdrApp, hc, ...homeProof, argv: predecessor.argv });
           if (native.state === 'live') {
             const killed = await hc(['kill', address]);
             if (killed.code !== 0) throw new Error(`hc kill ${address} failed: ${failed(killed)}`);
@@ -4392,9 +4460,9 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       const observation = { root: coordinatorRoot, address };
       const receipt = await observeCodexBinding?.({ ...observation, wait: true })
         ?? await observeCodexBinding?.({ ...observation, wait: false });
-      const proof = { root: coordinatorRoot, card, space: space.id, address, parent, prior, argv, replacement: true, choice: predecessor.choice };
+      const proof = { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, parent, prior, argv, replacement: true, choice: predecessor.choice };
       const replacement = await readRecord(hc, address, 'read the Codex replacement', (record) => record);
-      const binding = boundCodexJob(replacement, receipt, proof);
+      const binding = await boundCodexJob(replacement, receipt, proof);
       await capLock(async () => {
         const worktrees = registeredWorktrees(root, git);
         if (!prebranchReady && worktrees.get(card) !== earlierWorktree) throw new Error('the registered worktree changed during Codex recovery');
@@ -4413,8 +4481,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           if (records.length !== 2 || old?.native.state !== 'finished' || old.live || !next?.live || stoppedKind(next)) {
             throw new Error('the Codex predecessor and replacement are no longer the only stopped and running records');
           }
-          boundCodexJob(old.native, prior, { root: coordinatorRoot, card, space: space.id, address: original, argv: predecessor.argv });
-          boundCodexJob(next.native, binding, proof);
+          await boundCodexJob(old.native, prior, { root: coordinatorRoot, card, space: space.id, address: original, herdrApp, hc, argv: predecessor.argv });
+          await boundCodexJob(next.native, binding, proof);
         };
         // The replacement can finish claiming while Herdr reads are in flight.
         await verifyCleanupRecords();
