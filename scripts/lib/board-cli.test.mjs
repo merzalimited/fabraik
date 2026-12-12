@@ -823,6 +823,29 @@ test('ANTI-REGRESSION: an intake board read that failed, drift and an unavailabl
   assert.equal(document.some((line) => line.startsWith('body:') || line.startsWith('card text:')), false, unread.stdout);
   assert.deepEqual(readdirSync(unreadFolder), []);
   assert.match(unread.stderr, /^board intake: details UNAVAILABLE in whole or part for 1 of 1 card\(s\): #20\.$/m);
+
+  // Failed reads of a board that would otherwise hold a pickable card, so the failure, not an empty read, is the exit 2.
+  const wrongProject = structuredClone(PICKABLE_PAGE);
+  Object.values(wrongProject.data)[0].projectV2.number = BOARD_PROJECT_NUMBER + 1;
+  const badProject = await runBoardInProcess(['--intake', newIntakeFolder()], wrongProject);
+
+  assert.equal(badProject.status, 2, badProject.stderr);
+  assert.equal(badProject.stdout, '');
+  assert.match(badProject.stderr, /board page answered for project /);
+
+  const unauthorized = await runBoardInProcess(['--intake', newIntakeFolder()],
+    { ...structuredClone(PICKABLE_PAGE), data: { [Object.keys(PICKABLE_PAGE.data)[0]]: null }, errors: [{ message: 'Resource not accessible by personal access token' }] });
+
+  assert.equal(unauthorized.status, 2, unauthorized.stderr);
+  assert.equal(unauthorized.stdout, '');
+  assert.match(unauthorized.stderr, /the board read returned GraphQL errors: Resource not accessible by personal access token/);
+
+  // No board answer: the executor throws on the listing call, as a failing `gh` does on a network failure.
+  const network = await runBoardInProcess(['--intake', newIntakeFolder()], PICKABLE_PAGE, undefined, { board: undefined });
+
+  assert.equal(network.status, 2, network.stderr);
+  assert.equal(network.stdout, '');
+  assert.match(network.stderr, /board: failed to read the GitHub Projects board/);
 });
 
 // Twenty-one open, fielded Backlog cards: one more than a detail read names, so the intake reads their details
