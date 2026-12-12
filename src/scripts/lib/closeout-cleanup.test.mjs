@@ -3263,7 +3263,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: twelve real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and thirty in-process scenario cases, no network.
+// Recurring cost: thirteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and thirty-six in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -3522,6 +3522,25 @@ test('a helper branch reserved by a rebase in progress in another worktree is ke
   assert.equal(helperTip(f, 'a1').stdout.trim(), helper.tip, report);
   assert.equal(readFileSync(headName, 'utf8'), 'refs/heads/worktree-agent-a1\n', report);
   assert.ok(f.git(['-C', f.repository, 'worktree', 'list', '--porcelain', '-z']).stdout.split('\0').includes(`worktree ${recovery}`), report);
+});
+
+// existing behaviour
+test('a helper ref that turns symbolic after the listing is not followed and the branch it names survives', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  fixtureGit(f, 'worktree', 'remove', helper.path);
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  // feature holds the proven tip, so a deletion that followed the ref would remove it.
+  fixtureGit(f, 'branch', 'feature', helper.tip);
+  // Just before the helper branch's deletion runs, the ref becomes a symbolic link to feature.
+  const calls = gitWrapper(f, `case "$*" in *"-d refs/heads/worktree-agent-a1 "*) git -C '${f.repository}' symbolic-ref refs/heads/worktree-agent-a1 refs/heads/feature ;; esac`);
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assert.ok(calls().some((line) => line.endsWith('symbolic-ref refs/heads/worktree-agent-a1 refs/heads/feature')), `the ref never turned symbolic\n${calls().join('\n')}`);
+  assert.equal(f.git(['-C', f.repository, 'rev-parse', '--verify', '--quiet', 'refs/heads/feature']).stdout.trim(), helper.tip, report);
+  assert.equal(f.git(['-C', f.repository, 'reflog', 'exists', 'refs/heads/feature']).status, 0, report);
 });
 
 const HELPER_TIP ='a'.repeat(40);
@@ -3902,6 +3921,71 @@ test('a node_modules link through a directory alias and .. is judged by its real
   });
 });
 
+// existing behaviour
+test("a kept helper whose node_modules link points below the job worktree's node_modules keeps the job worktree", { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  const path = scenarioHelper(s, { link: true });
+  // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
+  Object.assign(s.state.answers, {
+    ...landedAnswers(MAIN),
+    [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
+  });
+  const target = join(s.worktree, 'node_modules', 'left-pad');
+  mkdirSync(target);
+  const link = join(path, 'node_modules');
+  rmSync(link);
+  symlinkSync(target, link);
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
+  assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+  assert.equal(existsSync(target), true, report);
+  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
+});
+
+// existing behaviour
+test('a helper whose node_modules link cannot be resolved is not proven disposable', { skip: SKIP_POSIX }, async (t) => {
+  // Each helper's node_modules link names a folder that does not exist.
+  const dangle = (s, path) => {
+    const link = join(path, 'node_modules');
+    rmSync(link);
+    symlinkSync(join(s.root, 'gone', 'node_modules'), link);
+    return link;
+  };
+  await t.test('a landed helper with it is retained', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    const path = scenarioHelper(s, { link: true });
+    const link = dangle(s, path);
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).includes(`retained helper worktree ${path}: its ignored entry "node_modules" is not proven disposable`), `missing the helper's retention\n${report}`);
+    assert.equal(lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink(), true, report);
+    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), [], report);
+  });
+  await t.test('a kept helper with it keeps the job worktree', async (t) => {
+    const s = scenario(t);
+    const path = scenarioHelper(s, { link: true });
+    // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
+    Object.assign(s.state.answers, {
+      ...landedAnswers(MAIN),
+      [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
+    });
+    dangle(s, path);
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).some((line) => line.startsWith(`retained worktree ${s.worktree}: helper worktree ${path} could not be checked for a link into it: `)), `missing the job worktree's retention for the link\n${report}`);
+    assert.equal(existsSync(s.worktree), true, report);
+    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
+  });
+});
+
 // new behaviour
 test('a helper whose changed entries never coexist in the target history is retained',{ skip: SKIP_POSIX }, async (t) => {
   const s = scenario(t);
@@ -3996,6 +4080,49 @@ test('a helper branch checked out elsewhere after the first worktree listing is 
 
   assert.ok(occupied, report);
   assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ')), `missing the occupied branch's retention\n${report}`);
+  assert.deepEqual(s.calls.filter((call) => call[0] === 'git' && call.includes('update-ref') && call.includes('-d')), [], report);
+  assert.equal(s.state.helpers[0].tip, HELPER_TIP, report);
+});
+
+// existing behaviour
+test('a helper branch reserved by an apply rebase or a bisect in another worktree is kept', { skip: SKIP_POSIX }, async (t) => {
+  // What Git writes in a linked worktree's administrative folder: an apply rebase names the full ref, a bisect the
+  // short branch name it started on.
+  for (const [file, named] of [['rebase-apply/head-name', 'refs/heads/worktree-agent-a1'], ['BISECT_START', 'worktree-agent-a1']]) {
+    await t.test(file, async (t) => {
+      const s = scenario(t);
+      Object.assign(s.state.answers, landedAnswers(MAIN));
+      scenarioHelper(s, { remnant: true });
+      const folder = join(s.mainDir, '.git', 'worktrees', 'recovery');
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), `${named}\n`);
+
+      const result = await s.cleanup(['23']);
+      const report = JSON.stringify(result);
+
+      assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ') && line.endsWith(`a rebase or bisect in progress names it in ${folder}`)), `missing the reserved branch's retention\n${report}`);
+      assert.equal(result.exitCode, 4, report);
+      assert.deepEqual(s.calls.filter((call) => call[0] === 'git' && call.includes('update-ref') && call.includes('-d')), [], report);
+      assert.equal(s.state.helpers[0].tip, HELPER_TIP, report);
+    });
+  }
+});
+
+// existing behaviour
+test('a helper branch is kept when the administrative worktrees folder cannot be read', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  scenarioHelper(s, { remnant: true });
+  // A file where Git keeps its linked worktrees' folders, so listing it fails with ENOTDIR.
+  const linked = join(s.mainDir, '.git', 'worktrees');
+  mkdirSync(dirname(linked));
+  writeFileSync(linked, '');
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ') && line.includes(`${linked} could not be read: ENOTDIR`)), `missing the unreadable folder's retention\n${report}`);
+  assert.equal(result.exitCode, 4, report);
   assert.deepEqual(s.calls.filter((call) => call[0] === 'git' && call.includes('update-ref') && call.includes('-d')), [], report);
   assert.equal(s.state.helpers[0].tip, HELPER_TIP, report);
 });
