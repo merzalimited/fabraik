@@ -522,11 +522,12 @@ function expectedCardKinds(project, gh, config) {
   return expected;
 }
 
-// `toRecord` receives the value to record before a failure that has one is thrown, for the line printed after the check line.
+// `toRecord` receives the value to record before a failure that has one is thrown, for the line printed after the check line:
+// the expected card kinds, or for a script-free clone that declares types on a personal board, its own labels.
 function checkEnrollmentCardKinds(project, gh, config, toRecord) {
   const expected = expectedCardKinds(project, gh, config);
-  const fail = (detail) => {
-    toRecord(expected);
+  const fail = (detail, value = expected) => {
+    toRecord(value);
     throw new Error(detail);
   };
   const recorded = project.cardKinds;
@@ -535,7 +536,7 @@ function checkEnrollmentCardKinds(project, gh, config, toRecord) {
   if (problem) fail(`The entry's cardKinds ${problem}.`);
   if (config === undefined) {
     if (recorded.types !== undefined && project.readBoard(gh).ownerType !== 'organization') {
-      fail("The entry's cardKinds declares types, which only an organization's board has.");
+      fail("The entry's cardKinds declares types, which only an organization's board has.", { labels: recorded.labels });
     }
   } else if (!isDeepStrictEqual(recorded, expected)) {
     fail(`The entry records cardKinds ${JSON.stringify(recorded)}, not the product's.`);

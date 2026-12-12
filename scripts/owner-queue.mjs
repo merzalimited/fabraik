@@ -279,8 +279,11 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     }
     if (args.length === 0 || enrolled !== null) {
       const document = collect(readers);
-      // An enrolled project's coordinator is its Home's, not one its clone's settings name, so its board carries none.
-      if (enrolled === null && tracker === 'github' && document.board !== null) {
+      // An enrolled project's coordinator is its Home's, not one its clone's settings name, so its board names that
+      // instead of a saved default.
+      if (enrolled !== null && document.board !== null) {
+        document.board.coordinator = { unread: 'this project is enrolled in a Home, which runs its coordinator' };
+      } else if (tracker === 'github' && document.board !== null) {
         try {
           const coordinator = readCoordinator({ git: run, herdr: true, includeInstalled: true });
           document.board.coordinator = { runtime: coordinator.runtime, installed: coordinatorRuntimesOf(coordinator, coordinator.installed) };

@@ -358,8 +358,9 @@ function interleaved(lists) {
 }
 
 // What a card for `repository` may carry, or why none can be offered. A folder some Home lists as an enrolled project takes
-// its card kinds from that Home's entry and its routing from that Home's board settings, never the product's; every other
-// folder is read from its own board settings in `folder`.
+// its card kinds from that Home's entry and its routing from that Home's board settings, never the product's, and gets no
+// card where that entry names a repository other than the folder's origin `repository`; every other folder is read from
+// its own board settings in `folder`.
 async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
   /** @type {ReturnType<typeof enrollingHome>} */
   let found = null;
@@ -372,6 +373,9 @@ async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
   }
   try {
     if (found !== null) {
+      if (found.entry.repository.toLowerCase() !== repository.toLowerCase()) {
+        return { fault: `its Home enrolls that folder as ${found.entry.repository}, not ${repository}, so run check-enrollment` };
+      }
       const { cardKinds } = found.entry;
       if (cardKinds === undefined) return { fault: 'its Home records no card kinds for that project, so run check-enrollment' };
       const problem = cardKindsProblem(cardKinds);

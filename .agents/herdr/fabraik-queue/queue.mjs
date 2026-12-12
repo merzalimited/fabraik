@@ -898,8 +898,11 @@ function rosterProjects(roster) {
  * The sources a read covers, in record order: each registered repository `{ repository }`, a registered Home holding
  * `.agents/home-projects.json` followed by each project its roster enrolls, `{ repository: <clone>, via: { home, name } }`,
  * read through that Home's reader and never through a script in the product. A registered folder a Home enrolls is read
- * once, through the Home. Where a Home's roster cannot be read, the Home carries the cause as `rosterUnread` and each
- * registered folder under its `projects/` is `{ repository, withheld }` with that cause, read through nothing.
+ * once, through the Home, under its registered spelling, the key its cards carry. A clone more than one Home enrolls is
+ * read through none of them: it is `{ repository, withheld }` naming those Homes in record order. Where a Home's roster
+ * cannot be read, or whether the folder holds one cannot be told, the Home carries the cause as `rosterUnread` and each
+ * registered folder under its `projects/` is `{ repository, withheld }` with that cause, read through nothing; a path
+ * that cannot hold a roster, as a file or a folder whose `.agents` is a file, is no Home.
  * @typedef {{ repository: string, via?: { home: string, name: string }, withheld?: string, rosterUnread?: string }} Source
  * @param {string[]} repositories
  * @param {(home: string) => unknown} runRoster
@@ -907,7 +910,11 @@ function rosterProjects(roster) {
  */
 async function selectSources(repositories, runRoster) {
   const rosters = await Promise.all(repositories.map(async (repository) => {
-    if (lstatSync(join(repository, HOME_PROJECTS), { throwIfNoEntry: false }) === undefined) return null;
+    try {
+      if (lstatSync(join(repository, HOME_PROJECTS), { throwIfNoEntry: false }) === undefined) return null;
+    } catch (error) {
+      return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOTDIR' ? null : { unread: readerFailure(error) };
+    }
     try {
       const projects = rosterProjects(await runRoster(repository));
       return projects === null ? { unread: NOT_A_ROSTER } : { projects };
@@ -915,7 +922,17 @@ async function selectSources(repositories, runRoster) {
       return { unread: readerFailure(error) };
     }
   }));
-  const enrolled = new Set(rosters.flatMap((roster) => roster?.projects?.map(({ path }) => pathIdentity(path)) ?? []));
+  const registered = new Map();
+  for (const repository of repositories) if (!registered.has(pathIdentity(repository))) registered.set(pathIdentity(repository), repository);
+  /** @type {Map<string, Set<string>>} */
+  const enrollers = new Map();
+  repositories.forEach((repository, index) => {
+    for (const { path } of rosters[index]?.projects ?? []) {
+      const identity = pathIdentity(path);
+      enrollers.set(identity, (enrollers.get(identity) ?? new Set()).add(repository));
+    }
+  });
+  const enrolled = new Set(enrollers.keys());
   const unreadHomes = repositories.flatMap((repository, index) => (rosters[index]?.unread === undefined ? []
     : [{ projects: `${pathIdentity(join(repository, 'projects'))}${sep}`, unread: rosters[index].unread }]));
   const seen = new Set();
@@ -929,7 +946,13 @@ async function selectSources(repositories, runRoster) {
     let own = { repository };
     if (withheldBy !== undefined) own = { repository, withheld: `not read, as its Home's project roster could not be read: ${withheldBy.unread}` };
     else if (roster?.unread !== undefined) own = { repository, rosterUnread: `${ROSTER_UNREAD}: ${roster.unread}` };
-    const clones = (roster?.projects ?? []).map(({ name, path }) => ({ repository: path, via: { home: repository, name } }));
+    const clones = (roster?.projects ?? []).map(({ name, path }) => {
+      const identity = pathIdentity(path);
+      const clone = registered.get(identity) ?? path;
+      const homes = /** @type {Set<string>} */ (enrollers.get(identity));
+      return homes.size > 1 ? { repository: clone, withheld: `not read, as more than one Home enrolls it: ${[...homes].join(', ')}` }
+        : { repository: clone, via: { home: repository, name } };
+    });
     return [own, ...clones].filter(fresh);
   });
 }
