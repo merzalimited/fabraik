@@ -202,9 +202,9 @@ function withoutDockerSelection(invoke) {
 // merge watch state directory holding no record.
 // `answers`, read before any other answer to a repository git call, maps a call's joined arguments to its reply or to a
 // function returning one. `helpers` are Claude Code's helper branches `worktree-agent-<id>`, each `{ id, tip, subject }`
-// (none unless set): the helper listing prints them, their tip reads answer `tip` until a forced delete, which
-// answers `Deleted branch ... (was <tip abbreviated>).` and resolves that abbreviation back to the tip. A record's own
-// `locked` is its lock reason.
+// (none unless set): the helper listing prints them and their tip reads answer `tip`. `update-ref -d` of a helper
+// branch with an old value is Git's compare-and-delete: it clears `tip` only while `tip` equals that value, and else
+// fails with Git's `cannot lock ref` error and leaves it. A record's own `locked` is its lock reason.
 /** @typedef {ReturnType<typeof scenario>} Scenario */
 function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   const capturedPath = { ...process.env }.PATH;
@@ -219,7 +219,7 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     records: /** @type {Array<{ path: string, branch?: string, prunable?: boolean, head?: string, status?: string, locked?: string }>} */ (
       [{ path: mainDir, branch: 'refs/heads/main' }, { path: worktree, branch: 'refs/heads/job/23' }]),
     answers: /** @type {Record<string, Reply | ((args: string[]) => Reply)>} */ ({}),
-    helpers: /** @type {Array<{ id: string, tip: string | null, subject: string, was?: string }>} */ ([]),
+    helpers: /** @type {Array<{ id: string, tip: string | null, subject: string }>} */ ([]),
     branch: true,
     status: '',
     index: /** @type {Reply} */ (reply(0, 'H kept.txt\0')),
@@ -257,20 +257,21 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     if (key === HELPER_LISTING_KEY) {
       return reply(0, state.helpers.filter(({ tip }) => tip).map(({ id, tip, subject }) => `refs/heads/worktree-agent-${id}\0${tip}\0${subject}\n`).join(''));
     }
-    const helperRead = /^(rev-parse --verify (?:--quiet )?refs\/heads\/|branch -D -- )worktree-agent-(.+)$/.exec(key);
+    const deleted = /^update-ref -d refs\/heads\/worktree-agent-(\S+) ([0-9a-f]{40})$/.exec(key);
+    const removable = deleted && state.helpers.find(({ id }) => id === deleted[1]);
+    if (removable && deleted) {
+      if (removable.tip !== deleted[2]) {
+        return reply(1, '', `error: cannot lock ref 'refs/heads/worktree-agent-${removable.id}': is at ${removable.tip} but expected ${deleted[2]}\n`);
+      }
+      removable.tip = null;
+      return reply(0);
+    }
+    const helperRead = /^rev-parse --verify (--quiet )?refs\/heads\/worktree-agent-(.+)$/.exec(key);
     const helper = helperRead && state.helpers.find(({ id }) => id === helperRead[2]);
-    if (helper && helperRead[1] === 'branch -D -- ' && helper.tip) {
-      helper.was = helper.tip;
-      helper.tip = null;
-      return reply(0, `Deleted branch worktree-agent-${helper.id} (was ${helper.was.slice(0, 7)}).\n`);
-    }
-    if (helper && helperRead[1] !== 'branch -D -- ') {
+    if (helper && helperRead) {
       if (helper.tip) return reply(0, `${helper.tip}\n`);
-      return helperRead[1].includes('--quiet') ? reply(1) : reply(128, '', 'fatal: Needed a single revision\n');
+      return helperRead[1] ? reply(1) : reply(128, '', 'fatal: Needed a single revision\n');
     }
-    const abbreviated = /^rev-parse --verify --quiet ([0-9a-f]{7})\^\{commit\}$/.exec(key)?.[1];
-    const was = abbreviated && state.helpers.find((entry) => entry.was?.startsWith(abbreviated))?.was;
-    if (was) return reply(0, `${was}\n`);
     if (key === 'for-each-ref --format=%(refname) refs/heads/job/') {
       const cards = [...(state.branch ? ['23'] : []), ...Object.entries(state.jobs ?? {}).filter(([, job]) => job.tip).map(([card]) => card)];
       return state.branchList ?? reply(0, cards.map((card) => `refs/heads/job/${card}\n`).join(''));
@@ -377,8 +378,8 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   const answer = (name, args, options) => {
     const key = args.join(' ');
     if (name === 'git') {
-      // A merged pull request's branch, and a helper branch whose deleted commit is read back, are deleted in the C locale.
-      if (/^(?:-C \S+ )?branch -d job\/[1-9]\d*$/.test(key) || key.startsWith('branch -D -- worktree-agent-')) {
+      // A merged pull request's branch is deleted in the C locale.
+      if (/^(?:-C \S+ )?branch -d job\/[1-9]\d*$/.test(key)) {
         assert.deepEqual(options.env, { ...GIT.env, LC_ALL: 'C' });
       }
       else assert.equal(options.env, GIT.env, `git ran without the seam's environment: ${key}`);
@@ -3356,7 +3357,8 @@ test("a finished job's landed helper worktree and its branch are removed without
   const removals = calls().filter((line) => / worktree remove /.test(` ${line}`) && line.endsWith(helper.path));
   assert.ok(removals.length > 0, calls().join('\n'));
   assert.deepEqual(removals.filter((line) => / (?:-f|--force)(?: |$)/.test(line)), []);
-  assert.ok(calls().some((line) => line.endsWith('branch -D -- worktree-agent-a1')), calls().join('\n'));
+  assert.ok(calls().some((line) => line.endsWith(`update-ref -d refs/heads/worktree-agent-a1 ${helper.tip}`)), calls().join('\n'));
+  assert.deepEqual(calls().filter((line) => / branch -[dD] /.test(` ${line} `) && / worktree-agent-a1$/.test(line)), []);
 });
 
 // new behaviour
@@ -3484,7 +3486,7 @@ const treeKey = (commit, ...paths) => ['--literal-pathspecs', 'ls-tree', '-z', '
 // and one later commit whose slice.txt has the helper's mode and blob.
 const landedAnswers = (target) => ({
   [`merge-base ${HELPER_TIP} ${target}`]: reply(0, `${HELPER_BASE}\n`),
-  [`diff --name-only -z --no-renames ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'slice.txt\0'),
+  [`diff --name-only -z --no-renames --ignore-submodules=none ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'slice.txt\0'),
   [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${target} -- slice.txt`]: reply(0, `${LANDED}\n`),
   [treeKey(HELPER_TIP, 'slice.txt')]: reply(0, `100644 blob ${SLICE_BLOB}\tslice.txt\0`),
   [treeKey(LANDED, 'slice.txt')]: reply(0, `100644 blob ${SLICE_BLOB}\tslice.txt\0`),
@@ -3554,7 +3556,7 @@ test("a helper left after its job's own targets are gone is found and retired on
       const result = await s.cleanup(name === 'sweep' ? ['--sweep'] : ['23']);
       const report = JSON.stringify(result);
 
-      const deletions = s.calls.filter((call) => call.join(' ') === 'git branch -D -- worktree-agent-a1');
+      const deletions = s.calls.filter((call) => call.join(' ').startsWith('git update-ref -d refs/heads/worktree-agent-a1 '));
       if (name === 'occupied') {
         assert.ok(outLines(result).some((line) => line.includes(`its branch is checked out at ${elsewhere}`)), `missing its branch is checked out at ${elsewhere}\n${report}`);
         assert.deepEqual(deletions, []);
@@ -3730,7 +3732,7 @@ test('a helper whose changed entries never coexist in the target history is reta
   const [helperA, helperB, oldB, newerA] = ['71', '72', '73', '74'].map((digits) => digits.repeat(20));
   Object.assign(s.state.answers, {
     [`merge-base ${HELPER_TIP} ${MAIN}`]: reply(0, `${HELPER_BASE}\n`),
-    [`diff --name-only -z --no-renames ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'a.txt\0b.txt\0'),
+    [`diff --name-only -z --no-renames --ignore-submodules=none ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'a.txt\0b.txt\0'),
     [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- a.txt b.txt`]: reply(0, `${second}\n${first}\n`),
     [treeKey(HELPER_TIP, 'a.txt', 'b.txt')]: entries(helperA, helperB),
     [treeKey(first, 'a.txt', 'b.txt')]: entries(helperA, oldB),
@@ -3751,7 +3753,7 @@ test('a changed path that is not valid UTF-8 retains the helper', { skip: SKIP_P
   const path = scenarioHelper(s);
   Object.assign(s.state.answers, {
     [`merge-base ${HELPER_TIP} ${MAIN}`]: reply(0, `${HELPER_BASE}\n`),
-    [`diff --name-only -z --no-renames ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'slice�.txt\0'),
+    [`diff --name-only -z --no-renames --ignore-submodules=none ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'slice�.txt\0'),
   });
 
   const result = await s.cleanup(['23']);
