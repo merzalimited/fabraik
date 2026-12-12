@@ -323,7 +323,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "f98cf6b954e226c3a348616c414579470bcdc68234f03474e523ccfb58592248"
+      "sha256": "8f32b1fd7e232592895a672371a3bf4d78a2f17fc1fc4da9c34d09991a5a21f2"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -411,7 +411,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "6d8f324b99cf804149a60b77655c882522c06df6816451e71875e24a5777fe97"
+      "sha256": "11e0403f15fed55c04e2fd3a16d117d72ee32c66defa5576ebed6fb644491d8c"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -987,7 +987,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "f98cf6b954e226c3a348616c414579470bcdc68234f03474e523ccfb58592248"
+      "sha256": "8f32b1fd7e232592895a672371a3bf4d78a2f17fc1fc4da9c34d09991a5a21f2"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
@@ -1075,7 +1075,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "6d8f324b99cf804149a60b77655c882522c06df6816451e71875e24a5777fe97"
+      "sha256": "11e0403f15fed55c04e2fd3a16d117d72ee32c66defa5576ebed6fb644491d8c"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
