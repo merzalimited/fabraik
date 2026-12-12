@@ -3892,7 +3892,10 @@ const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
   const launch = (address, parent, runStart, alter = (receipt) => receipt, labels = {}) => {
     job.launch = { code: 0, stdout: JSON.stringify({ address }), stderr: '' };
     onLaunch = () => {
-      const receipt = record(address, parent, runStart, nativeArgv(job.runs().at(-1)), 'live', labels);
+      const run = job.runs().at(-1);
+      const homeLabel = run.find((word) => word.startsWith('fabraik.codexhome='));
+      const launched = homeLabel ? { 'fabraik.codexhome': homeLabel.slice('fabraik.codexhome='.length) } : {};
+      const receipt = record(address, parent, runStart, nativeArgv(run), 'live', { ...launched, ...labels });
       receipts.set(address, alter(receipt));
     };
   };
@@ -11130,6 +11133,19 @@ test('1159 a resumed Codex job given a Claude Code model keeps its own model and
   assert.equal(await resumed.start({ jobChoice: { model: 'fable', effort: 'low', runtime: 'claude' } }), 0, resumed.job.lines.join('\n'));
   assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded)]);
   assert.ok(resumed.job.lines.includes('Card 5 keeps the model and effort it started on; a named choice applies only to a job that starts fresh.'), resumed.job.lines.join('\n'));
+});
+
+// new behaviour
+test('307 refuses a Codex replacement that does not carry its Codex home label', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { codexHome } = CODEX_PREFLIGHT_FIXTURE;
+  const resumed = codexJobFixture(true);
+  Object.assign(resumed.job.details.t10.labels, { 'fabraik.codexhome': codexHome, 'fabraik.model': 'gpt-6.1-terra', 'fabraik.effort': 'high' });
+  resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', { model: 'gpt-6.1-terra', effort: 'high' }));
+  resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': 'gpt-6.1-terra', 'fabraik.effort': 'high', 'fabraik.codexhome': undefined });
+  assert.equal(await resumed.start(), 1, resumed.job.lines.join('\n'));
+  assert.ok(resumed.job.lines.join('\n').includes(`the replacement at t14h does not carry the fabraik.codexhome label ${codexHome}`), resumed.job.lines.join('\n'));
+  assert.ok(!resumed.job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'), 'the predecessor is kept');
 });
 
 // new behaviour
