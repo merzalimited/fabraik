@@ -3262,7 +3262,7 @@ async function homeDelivery(t) {
       env: { HC_TERMINAL_ID: address, CODEX_THREAD_ID: thread, FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: homePin, GH_HOST: 'github.com',
         GH_REPO: `github.com/${repository}`, PRE_APPROVED_RUN_REPO: repositoryId, ...extra } });
     return { job, run: (args, extra = {}) => job.run(args, overrides(extra)), go: (args, extra = {}) => job.go(args, overrides(extra)),
-      moveTo: (id) => { placed = id; } };
+      moveTo: (id) => { placed = id; }, binding };
   };
   return { home, repositoryId, worktree, foreignWorktree, world, lane, homeJob, codexJob };
 }
@@ -3326,8 +3326,8 @@ test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home b
   const { home, worktree, world, lane, codexJob } = await homeDelivery(t);
   const mismatch = 'Delivery stopped: the native job does not match its registered physical worktree.';
   // A refusal that is lost lets the hold start and sleep; it is stopped and fails the row by assertion instead of hanging.
-  const hold = async (job, env) => {
-    const held = job.go(['--hold-delivery'], env);
+  const hold = async (job, env, args = ['--hold-delivery']) => {
+    const held = job.go(args, env);
     await world.observed(() => held.done || world.sleeping(job.job));
     if (!held.done) {
       job.job.stop();
@@ -3373,6 +3373,27 @@ test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home b
     const { line, ...refused } = await hold(job, { FABRAIK_WORKFLOW_ROOT: join(workflowStore(home), second) });
     assert.deepEqual({ ...refused, stopped: line?.startsWith('Delivery stopped: '), launchRefusal: line === mismatch },
       { status: 1, lane: false, stopped: true, launchRefusal: false }, said(job.job));
+  });
+
+  await t.test('a Home launch labelled with another repository', async () => {
+    const job = codexJob(5, worktree, 't56');
+    job.job.terminal.labels['fabraik.repository'] = 'R_other';
+    assert.deepEqual(await hold(job), { status: 1, line: mismatch, lane: false }, said(job.job));
+  });
+
+  await t.test('a live binding whose projectRoot is another project', async () => {
+    const job = codexJob(5, worktree, 't57');
+    job.binding.projectRoot = join(home, 'worktrees');
+    assert.deepEqual(await hold(job),
+      { status: 1, line: 'Delivery stopped: the live Codex binding does not match the delivery job.', lane: false }, said(job.job));
+  });
+
+  await t.test('the moved tab is refused in the ready form too', async () => {
+    const job = codexJob(5, worktree, 't58');
+    job.moveTo('tbjob9');
+    assert.deepEqual(await hold(job, undefined, ['--delivery-ready', '1']),
+      { status: 1, line: 'Delivery stopped: the Codex job at t58 is not listed once in its bound tab tbjob5 of space spenrolled', lane: false },
+      said(job.job));
   });
 
   await t.test('the valid Home-launched job holds', async () => {
