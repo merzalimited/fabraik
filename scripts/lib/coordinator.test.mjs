@@ -4327,25 +4327,24 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.deepEqual(preserved(failed.job), ['t10']);
 });
 
-test('929 repairs a Codex stale claim only for its verified current parent', async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
+// Card 5's Codex claims on the board repository: an earlier one by `owner` at 11:50 and the current one at 12:11. A native
+// claim history item is `claimReceipt(posted, prior)`: the completed claim command `command`, run in `cwd`, that posted
+// `posted` after the comments `prior`, with the claim script's receipt lines as its output.
+function codexClaimFixture() {
   const repo = `${BOARD_OWNER}/${BOARD_REPOSITORY}`;
   const issueUrl = `https://github.com/${repo}/issues/5`;
   const earlierClaim = { id: 'IC_prior', author: { login: 'owner' }, createdAt: '2026-11-19T11:50:00Z',
     url: `${issueUrl}#issuecomment-4123456788`, body: 'Claim: here, Codex, 2026-11-19T11:50Z' };
   const claim = { id: 'IC_current', author: { login: 'owner' }, createdAt: '2026-11-19T12:11:00Z',
     url: `${issueUrl}#issuecomment-4123456789`, body: 'Claim: here, Codex, 2026-11-19T12:11Z' };
-  const laterClaim = { ...claim, id: 'IC_later', createdAt: '2026-11-19T12:12:00Z', url: `${issueUrl}#issuecomment-4123456790`,
-    body: 'Claim: here, Codex, 2026-11-19T12:12Z' };
-  const replacementClaim = { ...laterClaim, createdAt: '2026-11-19T12:31:00Z', body: 'Claim: here, Codex, 2026-11-19T12:31Z' };
   const claimLine = ({ createdAt, url, body }, index) => JSON.stringify(['claim', index + 1, 'owner', createdAt, url, body]);
-  const claimReceipt = (posted, prior) => ({
+  const claimReceipt = (posted, prior, { cwd = ROOT, command = "/usr/bin/bash -lc 'node scripts/board-claim.mjs 5 --intake intake.txt --runtime Codex'" } = {}) => ({
     turnId: `turn-${posted.id}`,
     startedAtMs: Date.parse(posted.createdAt) - 1000,
     completedAtMs: Date.parse(posted.createdAt) + 1000,
     item: {
-      type: 'commandExecution', id: `command-${posted.id}`, cwd: ROOT, status: 'completed', exitCode: 0,
-      command: "/usr/bin/bash -lc 'node scripts/board-claim.mjs 5 --intake intake.txt --runtime Codex'",
+      type: 'commandExecution', id: `command-${posted.id}`, cwd, status: 'completed', exitCode: 0,
+      command,
       aggregatedOutput: [
         'before: ["state","OPEN"]',
         'before: ["assignees",[]]',
@@ -4365,6 +4364,15 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
       ].join('\n'),
     },
   });
+  return { repo, issueUrl, earlierClaim, claim, claimReceipt };
+}
+
+test('929 repairs a Codex stale claim only for its verified current parent', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { repo, issueUrl, earlierClaim, claim, claimReceipt } = codexClaimFixture();
+  const laterClaim = { ...claim, id: 'IC_later', createdAt: '2026-11-19T12:12:00Z', url: `${issueUrl}#issuecomment-4123456790`,
+    body: 'Claim: here, Codex, 2026-11-19T12:12Z' };
+  const replacementClaim = { ...laterClaim, createdAt: '2026-11-19T12:31:00Z', body: 'Claim: here, Codex, 2026-11-19T12:31Z' };
   const history = [claimReceipt(claim, [earlierClaim])];
   const removeAssignee = ['issue', 'edit', '5', '--remove-assignee', 'owner'];
   const moveReady = ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture',
@@ -10331,17 +10339,20 @@ function codexHookWireFixture(t) {
     ].map((hook, displayOrder) => ({ ...hook, handlerType: 'command', async: false, statusMessage: null, additionalContextLimit: null,
       pluginId: null, environmentId: null, displayOrder, enabled: true, isManaged: false, trustStatus: 'trusted' }));
   };
+  // With `home`, the fixture's root is a Home coordinating the enrolled project at its projects/enrolled, whose card 5 is Ready.
   /** @param {(root: string) => unknown} [result] */
-  const fixture = (result = (root) => ({ data: [{ cwd: root, hooks: rows(root), errors: [] }] }), { parent = 'codex', openJobTab = true } = {}) => {
+  const fixture = (result = (root) => ({ data: [{ cwd: root, hooks: rows(root), errors: [] }] }), { parent = 'codex', openJobTab = true, home = false } = {}) => {
     const hc = { ls: JSON.stringify({ hidden_finished: 0, machines: [], terminals: [] }), run: JSON.stringify({ address: 't10' }) };
     const made = wireFixture(t, { hc, codexHooks: result, text: settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude' } }),
-      tracker: { nodes: [issue(5)], comments: {}, drafts: [] },
-      listing: (name, root) => {
+      tracker: { nodes: [issue(5)], comments: {}, drafts: [], ...(home ? { boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } : {}) },
+      ...(home ? { projects: ['enrolled'], enrolled: true } : {}),
+      listing: (name, root, enrolled) => {
         hc['get:t0:--json'] = JSON.stringify({ ...liveRecord({ foreground: parent,
           argv: parent === 'codex' ? ['/usr/bin/env', 'codex', '--no-daemon'] : ['/usr/bin/env', 'claude'], foregroundPid: 100 }), address: 't0', cwd: root,
           status: { app: parent === 'codex' ? 'codex' : 'claude-code', state: 'working' } });
-        return { spaces: [withCoordinator(space('spproject1', name, openJobTab ? [['tbjob5', 'job 5']] : [], null, root))] };
+        return home ? homeListing(name, root, enrolled) : { spaces: [withCoordinator(space('spproject1', name, openJobTab ? [['tbjob5', 'job 5']] : [], null, root))] };
       } });
+    if (home) writeHomeList(made.root, true);
     const files = {
       [hookConfig]: JSON.stringify({ hooks: { PreToolUse: [
         { matcher: 'Bash', hooks: [{ type: 'command', command: bash }] },
@@ -10363,6 +10374,8 @@ function codexHookWireFixture(t) {
   };
   const start = (made, ...choice) => made.run(['start', '5', '--login', 'octocat', ...choice], { HC_TERMINAL_ID: 't0' });
   const isGitHubRead = (args) => args.join(' ') === 'api rate_limit' || args.join(' ') === 'api user --jq .login'
+    || args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- https://github.com/${ENROLLED_OWNER}/enrolled.git`
+    || args.join(' ') === `api users/${ENROLLED_OWNER} --jq .type`
     || (args[0] === 'pr' && args[1] === 'list')
     || (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => /^query=query[ (]/.test(arg)));
   const isMutation = ({ tool, args }) => (tool === 'herdr-app' && args[0] !== 'ls')
@@ -10502,6 +10515,26 @@ test('1127 the start command checks the requested runtime before launching', (t)
   const calls = callsOfInterest(untrusted);
   assertRead(untrusted, calls, 'the requested Codex runtime reads the required registrations');
   assert.deepEqual(calls.slice(4), [], 'untrusted Codex registration changes nothing');
+});
+
+// new behaviour: an enrolled project's Codex job runs the Home's hooks, so the real start checks the Home's installed Bash
+// guard against the Home's manifest and refuses a changed one before any Herdr or GitHub mutation.
+test('89 refuses an enrolled Codex start on a tampered Home hook before any mutation', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { fixture, callsOfInterest } = codexHookWireFixture(t);
+  const made = fixture(undefined, { parent: 'claude', home: true });
+  // The Home owns the job's workflow version, which declares project-bound publication on its fetched main.
+  mkdirSync(dirname(join(made.root, WORKFLOW_CAPABILITIES)), { recursive: true });
+  writeFileSync(join(made.root, WORKFLOW_CAPABILITIES), BOUND_CAPABILITIES);
+  pinGit(made.root, 'add', WORKFLOW_CAPABILITIES);
+  pinGit(made.root, 'commit', '-m', 'Workflow capabilities');
+  pinGit(made.root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  writeFileSync(join(made.root, '.codex', 'hooks', 'block-unsafe-git.mjs'), 'export const tampered = true;\n');
+  const held = made.run(['start', '--project', 'enrolled', '5', '--login', 'octocat', '--runtime', 'codex'], { HC_TERMINAL_ID: 't0' });
+  const output = held.stdout + held.stderr;
+  assert.equal(held.status, 1, output);
+  assert.ok(output.includes('Codex native hook preflight failed. .codex/hooks/block-unsafe-git.mjs differs from .agents/factory-manifest.json.'), output);
+  assert.deepEqual(callsOfInterest(made).filter(({ tool }) => !['codex', 'codex-rpc'].includes(tool)), [], 'a tampered Home hook changes nothing');
 });
 
 test('coordinator command starts an unfinished job through the hc on PATH under its run mark', (t) => {
@@ -11446,7 +11479,7 @@ test('coordinator home: a Codex job for an enrolled project is refused before an
         hooks.push('checked');
         return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
       },
-      readCodexBinding: () => null, ...options });
+      readCodexBinding: () => null, platform: 'darwin', ...options });
     return { status, hooks };
   };
 
@@ -11471,6 +11504,431 @@ test('coordinator home: a Codex job for an enrolled project is refused before an
   assert.deepEqual(changingCalls(stopped), [], 'a retained stopped Codex job');
   assert.deepEqual(retained.hooks, [], 'a retained stopped Codex job checks no Codex hooks');
   assert.equal(record.labels['fabraik.stopped'], 'overload', 'the stop marker stays');
+});
+
+// new behaviour: on Linux an enrolled project's Codex job runs from the Home, whose trusted hooks it loads: it is launched at
+// the Home root, bound to the project's repository and pinned to the Home's reviewed commit in the Home's store.
+test('coordinator home: a Linux Codex job for an enrolled project launches at the Home root bound to its repository and Home pin', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled], settingsText({ runtimes: ['claude', 'codex'], coordinator: { model: 'sonnet', effort: 'high' } }));
+  const homeMain = pinGit(home, 'rev-parse', 'refs/heads/main');
+  assert.notEqual(homeMain, pinGit(enrolled, 'rev-parse', 'refs/heads/main'), 'the Home and the clone pin different commits');
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+  const hookRoots = [];
+  const status = await job.start(5, { coordinatorRoot: home, repository, runtimeOverride: 'codex', platform: 'linux',
+    git: gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root: enrolled, branches: [], origin: `https://github.com/${repository}.git` }),
+    checkCodexHooks: async ({ root }) => {
+      hookRoots.push(root);
+      return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
+    },
+    readCodexBinding: () => null });
+  assert.equal(status, 0, job.lines.join('\n'));
+  assert.deepEqual(hookRoots, [home], 'the Home root\'s hooks are the ones checked');
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], job.lines.join('\n'));
+  assert.equal(runFlag(run, '--cwd'), home, run.join(' '));
+  const homeCommonDir = pinGit(home, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const launched = run.slice(run.indexOf('--json') + 2);
+  assert.deepEqual(launched.slice(0, launched.indexOf(codexExecutable)), ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_AT}`,
+    'PRE_APPROVED_RUN_CARD=5', 'PRE_APPROVED_RUN_REPO=R_enrolled', 'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`], run.join(' '));
+  const labels = runLabels(run);
+  for (const label of ['herdr.space=spenrolled', 'herdr.tab=tbprojjob5', 'fabraik.runtime=codex', 'fabraik.repository=R_enrolled', `fabraik.workflow=${homeMain}`]) {
+    assert.ok(labels.includes(label), `${label} in ${labels.join(' ')}`);
+  }
+  assert.ok(run.at(-1).includes('Run the resume skill for card #5 of the Home project enrolled as a Herdr job, from the Home root.'), run.at(-1));
+});
+
+// Card 5's retained Codex job of an enrolled project `enrolled`, launched at the Home root by the Home Coordinator t1 into the
+// project's tab job 5 and pinned to the Home's main: its record t11, finished with the retained argv `argv`, its full enrolled
+// launch unless given, or with `live` a live Codex stopped for overload on that launch; and its version 2 binding to the thread
+// 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at the Home root, kept by address in `receipts`. As the real reader, a binding is found
+// only at the root it was written for. The roster lists t11 in the project's tab `tab`, job 5 tbprojjob5 unless given,
+// whatever its labels say. A launch makes the replacement t20, live Codex in the launch folder with that launch's labels and
+// argv, bound at the Home root to the same thread. `branches` and `pages` are the clone's job branches and the board; `store`
+// is the Home's workflow store.
+/** @param {import('node:test').TestContext} t @param {{ argv?: string[], live?: boolean, tab?: string, branches?: number[], pages?: unknown }} [options] */
+function enrolledCodexJob(t, { argv, live = false, tab = 'tbprojjob5', branches = [5], pages } = {}) {
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled], settingsText({ runtimes: ['claude', 'codex'], coordinator: { model: 'sonnet', effort: 'high' } }));
+  const homeMain = pinGit(home, 'rev-parse', 'refs/heads/main');
+  const homeCommonDir = pinGit(home, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const marks = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${KEPT_RUN}`, 'PRE_APPROVED_RUN_CARD=5', 'PRE_APPROVED_RUN_REPO=R_enrolled',
+    'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`];
+  const tabs = /** @type {[string, string][]} */ ([['tbprojjob5', 'job 5'], ...(tab === 'tbprojjob5' ? [] : [[tab, 'scratch']])]);
+  const project = space('spenrolled', 'enrolled', tabs, null, enrolled);
+  project.tabs = project.tabs.map((entry) => (entry.id === tab ? { ...entry, terminals: [{ terminal: 't11', pane: 'p-t11' }] } : entry));
+  const job = homeJobFixture({ root: enrolled, home, project, branches, ...(pages === undefined ? {} : { pages }) });
+  // A real bind record names its Coordinator by a local terminal address, which t0 is not, so the Home Coordinator here is t1.
+  job.coordinatorAddresses = ['t1'];
+  job.details.t1 = { ...job.details.t0, address: 't1' };
+  delete job.details.t0;
+  const binding = (address, terminalCreatedMs) => ({ version: 2, root: home, projectRoot: enrolled, repositoryId: 'R_enrolled', card: 5,
+    runStart: KEPT_RUN, terminalAddress: address, terminalCreatedMs, parentAddress: 't1', threadId: '9cfca99b-cf2b-447c-a7c8-bfca98b32db7',
+    spaceId: 'spenrolled', tabId: 'tbprojjob5', workflow: homeMain });
+  const kept = { address: 't11', agent: 'codex', cwd: home, name: 'enrolled-job-5', parent: 't1', state: live ? 'live' : 'finished' };
+  const launch = argv ?? [...marks, codexExecutable, '--no-daemon', '--enable', 'default_mode_request_user_input', '--', CODEX_JOB_PROMPT(5)];
+  job.terminals.push(kept);
+  job.details.t11 = { ...kept, keep: true, created_ms: 1795090122659, pid: codex.pid, argv: launch,
+    ...(live ? { foreground: { name: 'codex', pid: codex.pid, argv: launch, cwd: home }, status: { app: 'codex', state: 'done' } } : { status: null }),
+    labels: { 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5', 'fabraik.role': 'job', 'fabraik.space': 'spenrolled', 'fabraik.card': '5',
+      'fabraik.runtime': 'codex', 'fabraik.runstart': KEPT_RUN, 'fabraik.repository': 'R_enrolled', 'fabraik.workflow': homeMain,
+      ...(live ? { 'fabraik.stopped': 'overload' } : {}) } };
+  const receipts = new Map([['t11', binding('t11', 1795090122659)]]);
+  job.launch = { code: 0, stdout: JSON.stringify({ address: 't20' }), stderr: '' };
+  const hc = async (args) => {
+    const reply = await job.hc(args);
+    if (args[0] === 'run' && reply.code === 0) {
+      const created = 1795090122700;
+      const launched = { address: 't20', agent: 'codex', cwd: runFlag(args, '--cwd'), name: runFlag(args, '--name'), parent: runFlag(args, '--parent'), state: 'live' };
+      job.terminals.push(launched);
+      job.details.t20 = { ...launched, keep: true, created_ms: created, pid: codex.pid, argv: nativeArgv(args),
+        labels: Object.fromEntries(runLabels(args).map((label) => [label.slice(0, label.indexOf('=')), label.slice(label.indexOf('=') + 1)])),
+        foreground: { name: 'codex', pid: codex.pid, argv: nativeArgv(args), cwd: launched.cwd }, status: { app: 'codex', state: 'working' } };
+      receipts.set('t20', binding('t20', created));
+    }
+    return reply;
+  };
+  const hookRoots = [];
+  const bindingRoots = [];
+  /** @param {Record<string, unknown>} [options] */
+  const start = (options = {}) => job.start(5, { coordinatorRoot: home, repository, platform: 'linux', parent: 't1', hc,
+    git: gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root: enrolled, branches, origin: `https://github.com/${repository}.git` }),
+    checkCodexHooks: async ({ root }) => {
+      hookRoots.push(root);
+      return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
+    },
+    readCodexBinding: ({ root, address }) => {
+      bindingRoots.push(root);
+      return root === home ? receipts.get(address) ?? null : null;
+    },
+    ...options });
+  return { home, enrolled, homeMain, marks, store: join(homeCommonDir, STORE), job, receipts, start, hookRoots, bindingRoots };
+}
+
+// new behaviour: a retained enrolled Codex job resumes from the Home, whose trusted hooks it loads, on its bound thread and Home
+// pin, whether Herdr kept its launch or restored its terminal as a shell.
+test('coordinator home: an enrolled Codex job resumes its exact thread on its Home pin after a finished run and a restored shell', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  for (const { label, argv } of [
+    { label: 'a finished run', argv: undefined },
+    { label: 'a restored shell', argv: ['/bin/bash'] },
+  ]) {
+    const { home, homeMain, marks, job, start, hookRoots, bindingRoots } = enrolledCodexJob(t, { argv });
+    const status = await start();
+    const said = `${label}: ${job.lines.join('\n')}`;
+    assert.equal(status, 0, said);
+    assert.ok(hookRoots.length > 0 && hookRoots.every((root) => root === home), `${label}: hooks checked at ${hookRoots.join(', ')}`);
+    assert.ok(bindingRoots.length > 0 && bindingRoots.every((root) => root === home), `${label}: bindings read at ${bindingRoots.join(', ')}`);
+    const [run, ...more] = job.runs();
+    assert.deepEqual(more, [], said);
+    assert.equal(runFlag(run, '--cwd'), home, `${label}: ${run.join(' ')}`);
+    const launched = run.slice(run.indexOf('--json') + 2);
+    assert.deepEqual(launched.slice(0, launched.indexOf(codexExecutable)), marks, `${label}: ${run.join(' ')}`);
+    const resumeAt = launched.indexOf('resume');
+    assert.deepEqual(launched.slice(resumeAt, resumeAt + 2), ['resume', '9cfca99b-cf2b-447c-a7c8-bfca98b32db7'], `${label}: ${run.join(' ')}`);
+    const labels = runLabels(run);
+    for (const expected of ['herdr.space=spenrolled', 'herdr.tab=tbprojjob5', 'fabraik.runtime=codex', `fabraik.runstart=${KEPT_RUN}`,
+      'fabraik.repository=R_enrolled', `fabraik.workflow=${homeMain}`]) {
+      assert.ok(labels.includes(expected), `${label}: ${expected} in ${labels.join(' ')}`);
+    }
+    assert.ok(run.at(-1).includes('Your session was resumed after a restart. If you were waiting on the owner, first re-run node scripts/board.mjs '
+      + `--project enrolled --waits 5 --worktree ${join(home, 'worktrees', 'enrolled', 'job-5')} --herdr; if it still names show-me-first, `
+      + 'ask again through your question menu with the answer I removed the marker. Otherwise carry on with card #5.'), `${label}: ${run.at(-1)}`);
+    assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+    assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `${label}: the predecessor is removed`);
+  }
+});
+
+// new behaviour: an enrolled Codex job resumes or continues only on its own Home pin, tab, project and repository. Any other
+// refuses, naming its cause and the `hc rm` recovery, before it opens a tab, labels, sends, kills or runs, writes the tracker,
+// or writes the Home's workflow store.
+test('coordinator home: an enrolled Codex resume or continue refuses a moved Home, a foreign pin mark, a restored label naming another valid Home commit, a moved tab, another project or repository before any tab, label, send, kill, tracker or store change', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  // A second reviewed commit of the Home, checked out as its main.
+  const advance = (home) => {
+    pinGit(home, 'commit', '--allow-empty', '-m', 'second');
+    pinGit(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    return pinGit(home, 'rev-parse', 'HEAD');
+  };
+  const retarget = (argv, name, value) => argv.map((word) => (word.startsWith(`${name}=`) ? `${name}=${value}` : word));
+  const liveOptions = { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] };
+  const foreignMark = ({ home, homeMain, job }) => {
+    const mark = join(home, 'elsewhere', STORE, homeMain);
+    job.details.t11.argv = retarget(job.details.t11.argv, 'FABRAIK_WORKFLOW_ROOT', mark);
+    return { causes: [mark] };
+  };
+  // A parentless commit that does not contain the pin, made the Home's reviewed origin/main.
+  const offReviewedMain = ({ home, homeMain }) => {
+    pinGit(home, 'update-ref', 'refs/remotes/origin/main',
+      pinGit(home, 'commit-tree', '-m', 'unrelated', pinGit(home, 'hash-object', '-t', 'tree', '/dev/null')));
+    return { causes: [homeMain, 'is not on the reviewed origin/main'] };
+  };
+  /** @type {{ label: string, options?: Parameters<typeof enrolledCodexJob>[1], change?: (fixture: ReturnType<typeof enrolledCodexJob>) => { causes: string[], absent?: string } | undefined, causes?: string[] }[]} */
+  const rows = [
+    { label: 'a moved Home', change: ({ home, homeMain }) => {
+      advance(home);
+      return { causes: [home, homeMain] };
+    } },
+    { label: 'a foreign pin mark', change: foreignMark },
+    { label: 'a restored label naming another valid Home commit', options: { argv: ['/bin/bash'] }, change: ({ home, homeMain, job, store }) => {
+      const second = advance(home);
+      job.details.t11.labels['fabraik.workflow'] = second;
+      return { causes: [second, homeMain], absent: join(store, second) };
+    } },
+    { label: 'a stopped live job whose tab moved', options: { live: true, tab: 'tbmoved', pages: [leanBoardPage([issue(5, { status: 'In progress' })])] },
+      causes: ['tbprojjob5'] },
+    { label: 'a finished job whose tab moved', options: { tab: 'tbmoved' }, causes: ['tbprojjob5'] },
+    { label: 'a stopped live job whose launch carries a foreign pin mark', options: liveOptions, change: foreignMark },
+    { label: 'a finished job whose pin is not on the reviewed origin/main', change: offReviewedMain },
+    { label: 'a stopped live job whose pin is not on the reviewed origin/main', options: liveOptions, change: offReviewedMain },
+    { label: 'another project', change: ({ enrolled, receipts }) => {
+      pinGit(dirname(enrolled), 'clone', '--quiet', enrolled, 'other');
+      const other = join(dirname(enrolled), 'other');
+      const bound = receipts.get('t11');
+      assert.ok(bound);
+      bound.projectRoot = other;
+      return { causes: [other, enrolled] };
+    } },
+    { label: 'another repository', change: ({ job, receipts }) => {
+      const bound = receipts.get('t11');
+      assert.ok(bound);
+      bound.repositoryId = 'R_other';
+      job.details.t11.labels['fabraik.repository'] = 'R_other';
+      job.details.t11.argv = retarget(job.details.t11.argv, 'PRE_APPROVED_RUN_REPO', 'R_other');
+      return { causes: ['R_other', 'R_enrolled'] };
+    } },
+    { label: 'a restored shell whose native repository label alone names another repository', options: { argv: ['/bin/bash'] }, change: ({ job }) => {
+      job.details.t11.labels['fabraik.repository'] = 'R_other';
+      return { causes: ['R_other', 'R_enrolled'] };
+    } },
+  ];
+  for (const { label, options, change, causes: fixed = [] } of rows) await t.test(label, async (row) => {
+    const fixture = enrolledCodexJob(row, options);
+    const { job, start, store } = fixture;
+    const { causes = fixed, absent } = change?.(fixture) ?? {};
+    const listing = () => (existsSync(store) ? readdirSync(store).sort() : []);
+    const before = listing();
+    if (absent) assert.ok(!existsSync(absent), `${label}: ${absent} starts absent`);
+    const status = await start();
+    const said = `${label}: ${job.lines.join('\n')}`;
+    assert.equal(status, 1, said);
+    const refusal = job.lines.at(-1) ?? '';
+    for (const expected of [...causes, 'hc rm t11 lets start begin card 5 afresh.']) assert.ok(refusal.includes(expected), `${label}: ${expected} in ${refusal}`);
+    assert.deepEqual(job.calls.filter(([verb]) => !['ls', 'get'].includes(verb)), [], `${label}: no tab, label, send, kill, rm or run`);
+    assert.deepEqual(job.app.filter(([verb]) => verb !== 'ls'), [], `${label}: no Herdr change`);
+    // The origin lookup is a read, which trackerWrites would count as a write.
+    assert.deepEqual(trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view')), [], `${label}: no tracker write`);
+    assert.deepEqual(listing(), before, `${label}: the workflow store is unchanged`);
+    if (absent) assert.ok(!existsSync(absent), `${label}: ${absent} stays absent`);
+    if (options?.live) assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', `${label}: the stop marker stays`);
+  });
+});
+// existing behaviour: a home's enrolled Codex resume or continue is held unless the Home's hooks report ready with a verifiable Codex
+// executable. Oracle: the Home's hooks status, here untrusted; the hold names the launch hold and nothing is changed.
+test("89 an enrolled Codex resume or continue is held when the Home's Codex hooks are not ready, before any change", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const liveOptions = { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] };
+  for (const { label, options } of [
+    { label: 'a finished job', options: undefined },
+    { label: 'a stopped live job', options: liveOptions },
+  ]) await t.test(label, async (row) => {
+    const { job, start, store } = enrolledCodexJob(row, options);
+    const listing = () => (existsSync(store) ? readdirSync(store).sort() : []);
+    const before = listing();
+    const status = await start({ checkCodexHooks: async () => ({ status: 'untrusted', executable: codexExecutable, verifyExecutable: () => {} }) });
+    const said = `${label}: ${job.lines.join('\n')}`;
+    assert.equal(status, 1, said);
+    assert.ok(job.lines.some((line) => line.includes('Codex child launch is held pending job binding and guard activation')), said);
+    assert.deepEqual(job.calls.filter(([verb]) => !['ls', 'get'].includes(verb)), [], `${label}: no tab, label, send, kill, rm or run`);
+    assert.deepEqual(job.app.filter(([verb]) => verb !== 'ls'), [], `${label}: no Herdr change`);
+    assert.deepEqual(trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view')), [], `${label}: no tracker write`);
+    assert.deepEqual(listing(), before, `${label}: the workflow store is unchanged`);
+    if (options?.live) assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', `${label}: the stop marker stays`);
+  });
+});
+
+// new behaviour: a Home start reads its enrolled project's board and repository, never the Home's own, so the recovery of an
+// enrolled Codex job rereads the same sources its first read judged. Oracle: the enrolled project's board and repository the
+// Home list names. Here only the enrolled board holds card 5, and only the Home's own repository holds a draft from job/5.
+test("89 recovers an enrolled Codex resume against its own project's board and repository", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const board = { owner: ENROLLED_OWNER, ownerType: BOARD_OWNER_TYPE, project: 7, repository: 'enrolled' };
+  const enrolledPage = leanBoardPage([leanNode({ id: 'PVTI_5', title: 'Card 5', status: 'In progress',
+    content: { __typename: 'Issue', number: 5, repository: { nameWithOwner: repository } } })]);
+  Object.assign(enrolledPage.data[BOARD_OWNER_TYPE], { login: ENROLLED_OWNER });
+  enrolledPage.data[BOARD_OWNER_TYPE].projectV2.number = 7;
+  const { home, job, start } = enrolledCodexJob(t, { pages: [leanBoardPage([issue(6)])] });
+  /** @type {string[][]} */
+  const pullLists = [];
+  const rawGh = (args) => {
+    if (args[0] === 'pr' && args[1] === 'list') {
+      pullLists.push(args);
+      const named = args.includes('--repo') ? args[args.indexOf('--repo') + 1] : undefined;
+      return JSON.stringify(named === `github.com/${repository}` ? [] : [{ number: 77, headRefName: 'job/5' }]);
+    }
+    const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+    if (boardRequestKind(args) === 'board' && query.includes(`login:"${ENROLLED_OWNER}"`) && query.includes('projectV2(number:7)')) {
+      return JSON.stringify(enrolledPage);
+    }
+    return job.tracker.options.rawGh(args);
+  };
+  const status = await start({ rawGh, readBoard: () => board });
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  assert.equal(runFlag(job.runs()[0] ?? [], '--cwd'), home, said);
+  assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+  assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `the predecessor is removed\n${said}`);
+  assert.ok(pullLists.length > 0, said);
+  assert.deepEqual(pullLists.filter((args) => !args.includes('--repo') || args[args.indexOf('--repo') + 1] !== `github.com/${repository}`), [],
+    'every pull request list names the enrolled repository');
+});
+
+// new behaviour: a pre-branch enrolled Codex start rechecks its job sources in its own project's repository, never the Home's.
+// Oracle: the enrolled repository the Home list names. Card 5 is Ready and unassigned with no job branch, and only the
+// Home's own repository holds a draft from job/5.
+test("89 checks an enrolled Codex pre-branch start against its own project's repository", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const { job, start } = enrolledCodexJob(t, { branches: [], pages: [leanBoardPage([issue(5)])] });
+  /** @type {string[][]} */
+  const pullLists = [];
+  const rawGh = (args) => {
+    if (args[0] === 'pr' && args[1] === 'list') {
+      pullLists.push(args);
+      const named = args.includes('--repo') ? args[args.indexOf('--repo') + 1] : undefined;
+      return JSON.stringify(named === `github.com/${repository}` ? [] : [{ number: 77, headRefName: 'job/5' }]);
+    }
+    if (args[0] === 'issue' && args[1] === 'view' && args.includes('state,assignees,comments')) {
+      return JSON.stringify({ state: 'OPEN', assignees: [], comments: [] });
+    }
+    return job.tracker.options.rawGh(args);
+  };
+  const status = await start({ rawGh });
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+  assert.ok(pullLists.length > 0, said);
+  assert.deepEqual(pullLists.filter((args) => !args.includes('--repo') || args[args.indexOf('--repo') + 1] !== `github.com/${repository}`), [],
+    'every pull request list names the enrolled repository');
+});
+
+// Starts a stopped enrolled Codex job with no job branch on card 5, in progress, assigned to owner and claimed by the job's
+// thread from the Home with the claim command `args`. 929's tracker answers through its own fixture's closures; this one
+// answers the same claim card reads and repair writes.
+/** @param {import('node:test').TestContext} t @param {{ args: string, labels?: string[], cardKinds?: Function }} options */
+async function enrolledStaleClaimStart(t, { args, labels, cardKinds }) {
+  const { earlierClaim, claim, claimReceipt } = codexClaimFixture();
+  let status = 'In progress';
+  let assignees = ['owner'];
+  const pages = () => [leanBoardPage([leanNode({ id: 'PVTI_5', title: 'Card 5', status,
+    content: { __typename: 'Issue', number: 5, ...(labels ? { labels } : {}), assignees } })])];
+  const { home, job, start } = enrolledCodexJob(t, { branches: [], pages });
+  const items = [claimReceipt(claim, [earlierClaim], { cwd: home,
+    command: `/usr/bin/bash -lc 'node scripts/board-claim.mjs ${args}'` })];
+  const rawGh = (ghArgs) => {
+    const repoFlag = ghArgs.indexOf('--repo');
+    const invocation = repoFlag === -1 ? ghArgs : ghArgs.filter((_, i) => i !== repoFlag && i !== repoFlag + 1);
+    const query = ghArgs.find((arg) => arg.startsWith('query=')) ?? '';
+    if (ghArgs[0] === 'issue' && ghArgs[1] === 'view') {
+      job.tracker.log.calls.push(ghArgs);
+      const fields = invocation[invocation.indexOf('--json') + 1].split(',');
+      const reply = { state: 'OPEN', assignees: assignees.map((login) => ({ login })), comments: [earlierClaim, claim] };
+      return JSON.stringify(Object.fromEntries(fields.map((field) => [field, reply[field]])));
+    }
+    if (query.includes('field(name:"Status")')) {
+      return JSON.stringify({ data: { [BOARD_OWNER_TYPE]: { projectV2: { id: 'PVT_fixture', field: {
+        id: 'PVTSSF_status', options: [{ id: 'opt-ready', name: 'Ready' }, { id: 'opt-progress', name: 'In progress' }],
+      } } } } });
+    }
+    if (query.includes('projectItems(first:20)') && query.includes('issue(number:5)')) {
+      return JSON.stringify(issueItemReply([{ ...membership('PVTI_5'), value: { name: status } }]));
+    }
+    if (ghArgs[0] === 'issue' && ghArgs[1] === 'edit' || ghArgs[0] === 'project' && ghArgs[1] === 'item-edit') {
+      job.tracker.log.calls.push(invocation);
+      if (ghArgs[0] === 'issue') assignees = [];
+      else status = 'Ready';
+      return '{}';
+    }
+    return job.tracker.options.rawGh(ghArgs);
+  };
+  const code = await start({ rawGh, cardKinds,
+    readCodexClaimHistory: ({ root, threadId }) => (root === home && threadId === '9cfca99b-cf2b-447c-a7c8-bfca98b32db7' ? structuredClone(items) : []) });
+  // The origin lookup is a read, which trackerWrites would count as a write.
+  const writes = trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view'));
+  return { job, outcome: { repaired: job.lines.includes("Card 5's stale Codex claim was repaired and verified Ready and unassigned."), writes, code,
+    tracker: { status, assignees } } };
+}
+
+const STALE_CLAIM_REPAIRED = { repaired: true, code: 0, tracker: { status: 'Ready', assignees: [] }, writes: [
+  ['issue', 'edit', '5', '--remove-assignee', 'owner'],
+  ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture', '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-ready'],
+] };
+const STALE_CLAIM_REFUSED = { repaired: false, writes: [], code: 1, tracker: { status: 'In progress', assignees: ['owner'] } };
+
+// new behaviour: a Home Codex job claims its card from the Home with the claim command naming its project, so its stale claim
+// is repaired on that form only where the form carries `--project` and the name is its own project's, bare or double-quoted.
+test('89 repairs an enrolled Codex stale claim only for a Home claim command naming its own project', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const outcomes = {};
+  for (const { form, args } of [
+    { form: '--project enrolled', args: '5 --project enrolled --intake intake.txt --runtime Codex' },
+    { form: '--project "enrolled"', args: '5 --project "enrolled" --intake intake.txt --runtime Codex' },
+    { form: '--project other', args: '5 --project other --intake intake.txt --runtime Codex' },
+    { form: 'no --project', args: '5 --intake intake.txt --runtime Codex' },
+  ]) {
+    outcomes[form] = (await enrolledStaleClaimStart(t, { args })).outcome;
+  }
+  assert.deepEqual(outcomes, { '--project enrolled': STALE_CLAIM_REPAIRED, '--project "enrolled"': STALE_CLAIM_REPAIRED,
+    '--project other': STALE_CLAIM_REFUSED, 'no --project': STALE_CLAIM_REFUSED });
+});
+
+// new behaviour: a stopped enrolled Codex job's pre-branch claim repair judges epics by its project's recorded card kinds, as a
+// fresh start does, and refuses before any write when they cannot be read.
+test('89 an enrolled Codex pre-branch claim repair judges the card by its project\'s recorded card kinds and refuses before any write when they cannot be read', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const outcomes = {};
+  for (const { row, cardKinds, labels } of [
+    { row: 'Home epic label, project kinds TYPE_EPIC_LABELS', cardKinds: () => ({ kinds: { labels: TYPE_EPIC_LABELS } }), labels: ['epic'] },
+    { row: 'project epic label', cardKinds: () => ({ kinds: { labels: TYPE_EPIC_LABELS } }), labels: ['type: epic'] },
+    { row: 'unreadable card kinds', cardKinds: () => ({ unread: 'the coordinated entry records no cardKinds' }), labels: [] },
+  ]) {
+    const { job, outcome } = await enrolledStaleClaimStart(t, { args: '5 --project enrolled --intake intake.txt --runtime Codex', labels, cardKinds });
+    outcomes[row] = outcome;
+    if (row === 'unreadable card kinds') {
+      assert.equal(job.lines.at(-1), 'Card 5 not started: the coordinated entry records no cardKinds', job.lines.join('\n'));
+      assert.deepEqual(job.calls.filter(([kind]) => ['run', 'kill'].includes(kind)), [], 'nothing is launched or killed');
+    }
+  }
+  assert.deepEqual(outcomes, { 'Home epic label, project kinds TYPE_EPIC_LABELS': STALE_CLAIM_REPAIRED, 'project epic label': STALE_CLAIM_REFUSED,
+    'unreadable card kinds': STALE_CLAIM_REFUSED });
+});
+
+// new behaviour: the project's own-space Coordinator check runs under the shared lock, so a product Coordinator opened while
+// the start waits for the lock still refuses it.
+test('coordinator home: a product Coordinator opened before the shared lock refuses the start naming its space, with no launch', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled]);
+  const project = space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled);
+  const job = homeJobFixture({ root: enrolled, home, project });
+  const status = await job.start(5, { coordinatorRoot: home, repository, capLock: (work) => {
+    // The product's own Coordinator opens between the start's first read and its taking the lock.
+    project.tabs = withCoordinator(project, ['t7']).tabs.map((tab) => (tab.name === 'Coordinator' ? { ...tab, id: 'tbownc' } : tab));
+    job.details.t7 = { ...liveRecord({ pid: 107, foregroundPid: 108 }), address: 't7', cwd: enrolled };
+    return work();
+  } });
+  assert.equal(status, 1, job.lines.join('\n'));
+  assert.equal(job.lines.at(-1),
+    `Card 5 not started: ${enrolled} is coordinated from the home, but its own space spenrolled still runs a Coordinator; close it first.`);
+  assert.deepEqual(job.runs(), [], 'nothing is launched');
+  // The origin lookup is a read, which the shared start check would count as a tracker write.
+  const tracker = { log: { calls: job.tracker.log.calls.filter(([tool, verb]) => !(tool === 'repo' && verb === 'view')) } };
+  assertStartReadsOnly({ ...job, tracker }, 'a product Coordinator opened before the lock changes nothing');
 });
 
 // new behaviour
@@ -11999,7 +12457,7 @@ test('coordinator home: a Codex default runtime for an enrolled project is refus
       hooks.push('checked');
       return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
     },
-    readCodexBinding: () => null });
+    readCodexBinding: () => null, platform: 'win32' });
   assert.equal(status, 1, job.lines.join('\n'));
   assert.equal(job.lines.at(-1),
     'Card 5 not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.');

@@ -7,7 +7,9 @@
 // `git worktree list` runs and one Node start standing in for git; at most 13 scratch repositories with one empty
 // commit each, five of them with a second worktree; one directory fixture for the delivery cwd check;
 // one copy of the node binary on Windows only. The Linux Herdr binding test adds one scratch repository,
-// three settings snapshots and bounded read stand-ins. Codex installs only.
+// three settings snapshots and bounded read stand-ins. The enrolled Home bind tests add eleven binds, each with its
+// own Home and product scratch repository and the same stand-ins, one with a third unadmitted clone; the version 2
+// record test adds one scratch repository and five record reads. Codex installs only.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -376,6 +378,249 @@ console.log(${JSON.stringify(JSON.stringify(reply))});
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
+  }
+});
+
+// The stand-ins repeat 1127's rather than share a helper, because 1127 and 1211 are protected unchanged by this card.
+/** @typedef {{ home: string, clone: string, terminal: { parent: string, argv: string[], labels: Record<string, string> }, parent: { foreground: object }, inventory: { spaces: { id: string, folder: string, tabs: { id: string, name: string, terminals: { terminal: string }[] }[] }[] }, entry: { repositoryId: string }, reads: Record<string, [string[], unknown][]> }} EnrolledFixture */
+
+// The valid enrolled launch 89's bind tests share: `change` edits one piece of it before the bind runs.
+/** @param {import('node:test').TestContext} t @param {(fixture: EnrolledFixture) => void} [change] */
+async function enrolledCodexBind(t, change = () => {}) {
+  const { root: dir, repo: home } = freshRepo(t);
+  git(home, ['remote', 'add', 'origin', 'https://github.com/o/home.git']);
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, SETTINGS_PATH), JSON.stringify({ version: 1, herdr: true, runtimes: ['claude', 'codex'] }));
+  git(home, ['add', SETTINGS_PATH]);
+  git(home, ['-c', 'commit.gpgsign=false', 'commit', '-qm', 'fetched settings']);
+  git(home, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  const workflow = git(home, ['rev-parse', 'HEAD']).trim();
+
+  const clone = join(home, 'projects', 'product');
+  const origin = 'https://github.com/o/product.git';
+  mkdirSync(join(home, 'projects'));
+  git(home, ['init', '-q', clone]);
+  git(clone, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'product base']);
+  git(clone, ['remote', 'add', 'origin', origin]);
+  const entry = {
+    name: 'product', path: clone, repository: 'o/product', repositoryId: 'R_product',
+    board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true,
+  };
+
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const childArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
+  const launchArgv = ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=7',
+    'PRE_APPROVED_RUN_REPO=R_product', 'FABRAIK_COORDINATED_JOB=1',
+    `FABRAIK_WORKFLOW_ROOT=${join(home, '.git', 'fabraik-workflow', workflow)}`, ...childArgv];
+  const terminal = {
+    address: 't14g', state: 'live', cwd: home, created_ms: 1795090122648, parent: 't9y', pid: 2147483647, argv: launchArgv,
+    labels: {
+      'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z',
+      'fabraik.space': 'spP', 'herdr.space': 'spP', 'herdr.tab': 'tbjob7',
+      'fabraik.repository': 'R_product', 'fabraik.workflow': workflow,
+    },
+    foreground: { name: 'codex', argv: childArgv, pid: 2147483647, cwd: home },
+  };
+  const parent = {
+    address: 't9y', state: 'live', cwd: home, created_ms: 1795090100000, argv: ['claude'], pid: 1200,
+    status: { app: 'claude-code', state: 'working' }, labels: { 'herdr.space': 'spH', 'herdr.tab': 'tbc' },
+    foreground: { name: 'claude', argv: ['claude'], pid: 1200, cwd: home },
+  };
+  // The Home space holds the only Coordinator; the product space holds the job's tab and no Coordinator.
+  const inventory = { spaces: [
+    { id: 'spH', name: 'home', folder: home, machine: null, active: true, tabs: [
+      { id: 'tbc', name: 'Coordinator', terminals: [{ terminal: 't9y' }] },
+    ] },
+    { id: 'spP', name: 'product', folder: clone, machine: null, active: false, tabs: [
+      { id: 'tbjob7', name: 'job 7', terminals: [{ terminal: 't14g' }] },
+    ] },
+  ] };
+  const repository = { id: 'R_product', nameWithOwner: 'o/product', defaultBranchRef: { name: 'main' } };
+  // Each stand-in answers only the exact reads it lists.
+  /** @type {EnrolledFixture['reads']} */
+  const reads = {
+    hc: [[['get', 't9y', '--json'], parent]],
+    'herdr-app': [[['ls'], inventory]],
+    gh: [[['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin], repository]],
+  };
+  change({ home, clone, terminal, parent, inventory, entry, reads });
+
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry] }));
+  for (const [program, replies] of Object.entries(reads)) {
+    const answers = JSON.stringify(replies.map(([args, reply]) => [JSON.stringify(args), JSON.stringify(reply)]));
+    writeFileSync(join(bin, program), `#!/usr/bin/env node
+const reply = new Map(${answers}).get(JSON.stringify(process.argv.slice(2)));
+if (reply === undefined) process.exit(1);
+console.log(reply);
+`, { mode: 0o755 });
+  }
+
+  const codexHome = join(dir, 'codex');
+  const sessions = join(codexHome, 'sessions', '2026', '11', '19');
+  const thread = '123e4567-e89b-42d3-a456-426614174000';
+  const rollout = join(sessions, `rollout-2026-11-19T12-00-00-${thread}.jsonl`);
+  mkdirSync(sessions, { recursive: true });
+  writeFileSync(rollout, '');
+  const payload = {
+    hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-89', session_id: thread,
+    cwd: home, transcript_path: rollout, tool_input: { command: 'node scripts/coordinator.mjs bind-job', workdir: home },
+  };
+
+  const proc = `/proc/${terminal.pid}`;
+  const observed = join(dir, 'foreground');
+  const binary = join(bin, 'codex');
+  mkdirSync(join(observed, 'fd'), { recursive: true });
+  writeFileSync(binary, '');
+  writeFileSync(join(observed, 'stat'),
+    [`${terminal.pid} (codex)`, 'S', 1, terminal.pid, 2, 1, terminal.pid, ...Array(13).fill(0), 123].join(' '));
+  symlinkSync(binary, join(observed, 'exe'));
+  symlinkSync(home, join(observed, 'cwd'));
+  symlinkSync(rollout, join(observed, 'fd', '9'));
+
+  const state = join(dir, 'state');
+  mkdirSync(state, { mode: 0o700 });
+  const env = {
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
+    GIT_CONFIG_GLOBAL: join(dir, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1',
+    CODEX_HOME: codexHome, XDG_STATE_HOME: state,
+  };
+  try {
+    for (const name of /** @type {const} */ (['readFileSync', 'readdirSync', 'readlinkSync', 'statSync'])) {
+      const read = fs[name];
+      t.mock.method(fs, name, (path, ...args) => {
+        const inProc = typeof path === 'string' && (path === proc || path.startsWith(`${proc}/`));
+        return Reflect.apply(read, fs, [inProc ? observed + path.slice(proc.length) : path, ...args]);
+      });
+    }
+    syncBuiltinESMExports();
+    const result = await bindCodexHerdrJob({ herdr: { terminal }, payload, operatingRoot: home, sessionCwd: home, env });
+    return { result, home, clone, workflow, thread, env };
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+}
+
+// new behaviour
+test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab, repository and pin', {
+  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
+}, async (t) => {
+  const { codexBindingPath } = await import('./coordinator.mjs');
+  const { result, home, clone, workflow, thread, env } = await enrolledCodexBind(t);
+  assert.equal(result, '', result);
+  assert.deepEqual(JSON.parse(readFileSync(codexBindingPath(home, 't14g', env), 'utf8')), {
+    version: 2, root: home, projectRoot: clone, repositoryId: 'R_product', card: 7, runStart: '2026-11-04T12:00:00Z',
+    terminalAddress: 't14g', terminalCreatedMs: 1795090122648, parentAddress: 't9y', threadId: thread,
+    spaceId: 'spP', tabId: 'tbjob7', workflow,
+  });
+});
+
+// new behaviour
+test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, repository, launch scope or second Coordinator, writing no record', {
+  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
+}, async (t) => {
+  const { codexBindingPath } = await import('./coordinator.mjs');
+  const productSpace = (inventory) => inventory.spaces.find(({ id }) => id === 'spP');
+  const withoutMark = (terminal, mark) => {
+    terminal.argv = terminal.argv.filter((word) => !word.startsWith(`${mark}=`));
+  };
+  const withMark = (terminal, mark, value) => {
+    terminal.argv = terminal.argv.map((word) => (word.startsWith(`${mark}=`) ? `${mark}=${value}` : word));
+  };
+  // A plain version 1 placement: the job's tab in the Home's own space, whose origin the Home repository answers.
+  const inHomeSpace = ({ terminal, inventory, reads }) => {
+    const [homeSpace, product] = inventory.spaces;
+    homeSpace.tabs.push(...product.tabs.splice(0));
+    terminal.labels['fabraik.space'] = homeSpace.id;
+    terminal.labels['herdr.space'] = homeSpace.id;
+    reads.gh.push([['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', 'https://github.com/o/home.git'],
+      { id: 'R_home', nameWithOwner: 'o/home', defaultBranchRef: { name: 'main' } }]);
+  };
+  for (const [row, change] of /** @type {[string, (fixture: EnrolledFixture) => void][]} */ ([
+    ['parent is not the Home Coordinator', ({ terminal }) => {
+      terminal.parent = 't8z';
+    }],
+    ['the job tab is not a job N tab', ({ inventory }) => {
+      productSpace(inventory).tabs[0].name = 'job 8';
+    }],
+    ['the job appears twice in its tab', ({ inventory }) => {
+      productSpace(inventory).tabs[0].terminals.push({ terminal: 't14g' });
+    }],
+    ['the job N tab is another tab than the job\'s own', ({ inventory }) => {
+      productSpace(inventory).tabs[0].id = 'tbOther';
+    }],
+    ['the space folder is a clone the Home does not admit', ({ home, inventory }) => {
+      const stray = join(home, 'projects', 'stray');
+      git(home, ['init', '-q', stray]);
+      productSpace(inventory).folder = stray;
+    }],
+    ["the origin repository ID differs from the entry's", ({ entry }) => {
+      entry.repositoryId = 'R_elsewhere';
+    }],
+    ['the fabraik.repository label differs', ({ terminal }) => {
+      terminal.labels['fabraik.repository'] = 'R_elsewhere';
+    }],
+    ['the repository mark differs', ({ terminal }) => {
+      terminal.argv = terminal.argv.map((word) => (word === 'PRE_APPROVED_RUN_REPO=R_product' ? 'PRE_APPROVED_RUN_REPO=R_elsewhere' : word));
+    }],
+    ['only one of the two Home marks is present', ({ terminal }) => {
+      withoutMark(terminal, 'FABRAIK_WORKFLOW_ROOT');
+    }],
+    ['a plain launch with no marks runs in the enrolled product space', ({ terminal }) => {
+      withoutMark(terminal, 'FABRAIK_WORKFLOW_ROOT');
+      withoutMark(terminal, 'PRE_APPROVED_RUN_REPO');
+    }],
+    ["the launch card mark differs from the job's card label", ({ terminal }) => {
+      withMark(terminal, 'PRE_APPROVED_RUN_CARD', '8');
+    }],
+    ["the launch run start differs from the job's run start label", ({ terminal }) => {
+      withMark(terminal, 'PRE_APPROVED_RUN_SESSION', '2026-11-04T13:00:00Z');
+    }],
+    ['an unreadable Home mark rides a launch placed as a plain job', (fixture) => {
+      inHomeSpace(fixture);
+      withoutMark(fixture.terminal, 'FABRAIK_WORKFLOW_ROOT');
+    }],
+    ['a Coordinator runs in the product space', ({ clone, parent, inventory, reads }) => {
+      productSpace(inventory).tabs.push({ id: 'tbpc', name: 'Coordinator', terminals: [{ terminal: 't7c' }] });
+      reads.hc.push([['get', 't7c', '--json'], {
+        ...parent, address: 't7c', cwd: clone, pid: 1300, labels: { 'herdr.space': 'spP', 'herdr.tab': 'tbpc' },
+        foreground: { ...parent.foreground, pid: 1300, cwd: clone },
+      }]);
+    }],
+  ])) {
+    const { result, home, env } = await enrolledCodexBind(t, change);
+    assert.ok(result.startsWith('a Codex Herdr job binding is unavailable: '), `${row}: ${result}`);
+    assert.equal(existsSync(codexBindingPath(home, 't14g', env)), false, `${row}: no record`);
+  }
+});
+
+// new behaviour
+test('89 refuses a version 2 record whose projectRoot is relative, not canonical or the Home', {
+  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
+}, async (t) => {
+  const { codexBindingPath, readCodexBinding } = await import('./coordinator.mjs');
+  const { root: dir, repo: home } = freshRepo(t);
+  const clone = join(home, 'projects', 'product');
+  mkdirSync(clone, { recursive: true });
+  const link = join(dir, 'product-link');
+  symlinkSync(clone, link);
+  const env = { XDG_STATE_HOME: join(dir, 'state') };
+  const path = codexBindingPath(home, 't14g', env);
+  mkdirSync(dirname(path), { recursive: true });
+  for (const folder of [dirname(dirname(path)), dirname(path)]) chmodSync(folder, 0o700);
+  const valid = {
+    version: 2, root: home, projectRoot: clone, repositoryId: 'R_product', card: 7, runStart: '2026-11-04T12:00:00Z',
+    terminalAddress: 't14g', terminalCreatedMs: 1795090122648, parentAddress: 't9y',
+    threadId: '123e4567-e89b-42d3-a456-426614174000', spaceId: 'spP', tabId: 'tbjob7', workflow: 'a'.repeat(40),
+  };
+  const read = (projectRoot) => {
+    writeFileSync(path, JSON.stringify({ ...valid, projectRoot }), { mode: 0o600 });
+    return readCodexBinding({ root: home, address: 't14g', env });
+  };
+  assert.deepEqual(read(clone), valid);
+  for (const projectRoot of ['projects/product', `${home}/projects/../projects/product`, link, home]) {
+    assert.throws(() => read(projectRoot), /^Error: Codex bind record has an invalid project root$/, projectRoot);
   }
 });
 

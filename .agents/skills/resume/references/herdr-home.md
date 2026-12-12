@@ -87,9 +87,12 @@ own tracker is not GitHub. The board scripts serve any listed project, as [home-
   wake.
 - **A project's own Coordinator.** `start` refuses while the project's own space runs a Coordinator tab, and prints
   that space. Report it to the owner, who closes it; the home never closes it.
-- **A Codex job.** `start` refuses a Codex job for an enrolled project, whether a fresh choice or a retained stopped
-  job, before any label, send or run, since the job could not bind to the home's coordinator. Start it as a Claude
-  Code job.
+- **A Codex job.** On Linux, `start` launches an enrolled project's Codex job at the home root, pinned to the home's
+  workflow version. Its first command, `bind-job`, binds it to the home Coordinator, the project's space and tab, its
+  native thread, the project's GitHub repository and that version; until that bind succeeds the job's git guard
+  refuses every other command. A resume or continue keeps the same thread and refuses unless the home root is still
+  at the job's pinned version. On macOS and Windows `start` refuses a Codex job for an enrolled project, fresh or a
+  retained stopped job, before any label, send or run; start it as a Claude Code job there.
 ## Job watch scopes
 
 Apply [Job watch](herdr-lead.md#job-watch) to the home's own space and every coordinated entry, including empty

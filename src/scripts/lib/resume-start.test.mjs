@@ -784,9 +784,16 @@ function observeHomeStartup(spec) {
     // environment probe that prepares it through spawnSync. No other call is admitted this way.
     const recorderOrigin = method === 'execFileSync' && same(args, ['-C', spec.target, 'remote', 'get-url', 'origin']);
     const recorderProbe = method === 'spawnSync' && cwd === spec.target && same(args, ['rev-parse', '--local-env-vars']);
-    if ([spec.git, 'git'].includes(file) && (recorderOrigin || recorderProbe)) {
+    // An enrolled start's three read-only reads of the Home's fetched-main settings through execFileSync, admitted only
+    // where the scenario names that Home's fetched commit.
+    const homeSettings = method === 'execFileSync' && Boolean(spec.homeMain) && cwd === spec.home && [
+      ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}'],
+      ['ls-tree', '--full-tree', '--format=%(objectmode)', spec.homeMain, '--', '.agents/factory-settings.json'],
+      ['show', spec.homeMain + ':.agents/factory-settings.json'],
+    ].some((expected) => same(args, expected));
+    if ([spec.git, 'git'].includes(file) && (recorderOrigin || recorderProbe || homeSettings)) {
       appendFileSync(spec.trace, JSON.stringify({ kind: 'git', file, args, command, folder, cwd, env }) + '\n');
-      return (recorderOrigin ? nativeExecFileSync : native)(file, args, options);
+      return (recorderProbe ? native : nativeExecFileSync)(file, args, options);
     }
     if (method !== 'spawnSync' || options?.shell || !Array.isArray(args)) return blocked();
     if (file === spec.git) {
@@ -1337,7 +1344,8 @@ function fullHomeFixture(t, files = {}, { gitlink = false, sparse = false, proje
    * @param {{allowAdd?: boolean, allowRestore?: boolean, allowInstall?: boolean, inputEnv?: NodeJS.ProcessEnv,
    * gitReply?: {folder: string, args: string[], status: number, stdout?: string, stderr?: string},
    * offline?: boolean, preflightOnly?: boolean, moveTracking?: string,
-   * installed?: [string, string | {link: string}][], projectReply?: string, failure?: string}} [options]
+   * installed?: [string, string | {link: string}][], projectReply?: string, failure?: string,
+   * clone?: string, target?: string, add?: string[], homeMain?: string}} [options]
    */
   const start = (runtime, { allowAdd = true, allowRestore = true, allowInstall = true, preflightOnly = false, inputEnv = {}, ...scenario } = {}) => {
     const target = targetFor(runtime);
@@ -1469,6 +1477,34 @@ test('home startup supports aliases used only for lookup', (t) => { // new behav
   const claude = f.start('claude');
   assertHomeStop(claude, /^resume-start: expected a portable project name$/m);
   assert.deepEqual(claude.calls, [], claude.said);
+});
+
+test("home startup puts an enrolled coordinated Codex job at the Home's worktrees/<project>/job-<N>", async (t) => { // new behaviour
+  for (const coordinated of [true, false]) await t.test(coordinated ? 'coordinated' : 'uncoordinated', (t) => {
+    const f = fullHomeFixture(t);
+    const clone = join(f.home, 'projects', 'example');
+    mkdirSync(dirname(clone));
+    renameSync(f.checkout, clone);
+    writeFileSync(join(f.home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{
+      name: 'example', path: clone, repository: 'example/workflow', repositoryId: 'R_example',
+      board: { tracker: 'github', owner: 'example', project: 2 }, coordinated: true,
+    }] }));
+    writeFileSync(join(f.home, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"runtimes":["claude","codex"]}\n');
+    f.git(f.home, 'add', '--', '.agents/factory-settings.json');
+    f.git(f.home, ...COMMIT, '-m', 'home settings');
+    f.git(f.home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const homeMain = f.git(f.home, 'rev-parse', 'refs/remotes/origin/main').trim();
+    const target = coordinated ? join(f.home, 'worktrees', 'example', 'job-23') : join(clone, '.claude', 'worktrees', 'job-23');
+    const add = ['-c', 'core.hooksPath=' + join(target, '.git', 'hooks'), '-c', 'hook.reference-transaction.enabled=false',
+      'worktree', 'add', '--no-checkout', '--no-track', '-b', 'job/23', '--', target, f.commit];
+    const result = f.start('codex', { clone, target, add, homeMain,
+      inputEnv: coordinated ? { FABRAIK_COORDINATED_JOB: '1' } : {} });
+    assert.equal(result.status, 0, result.said);
+    assert.equal(result.stderr, '', result.said);
+    assert.ok(result.stdout.includes('home startup ready: ' + target + '\n'), result.said);
+    assert.deepEqual(result.calls.filter(({ kind }) => kind === 'blocked'), [], result.said);
+    assert.equal(f.git(target, 'symbolic-ref', 'HEAD').trim(), 'refs/heads/job/23', result.said);
+  });
 });
 
 test('home startup keeps Git environment discovery diagnostics private', (t) => { // new behaviour
