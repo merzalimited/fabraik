@@ -10331,17 +10331,20 @@ function codexHookWireFixture(t) {
     ].map((hook, displayOrder) => ({ ...hook, handlerType: 'command', async: false, statusMessage: null, additionalContextLimit: null,
       pluginId: null, environmentId: null, displayOrder, enabled: true, isManaged: false, trustStatus: 'trusted' }));
   };
+  // With `home`, the fixture's root is a Home coordinating the enrolled project at its projects/enrolled, whose card 5 is Ready.
   /** @param {(root: string) => unknown} [result] */
-  const fixture = (result = (root) => ({ data: [{ cwd: root, hooks: rows(root), errors: [] }] }), { parent = 'codex', openJobTab = true } = {}) => {
+  const fixture = (result = (root) => ({ data: [{ cwd: root, hooks: rows(root), errors: [] }] }), { parent = 'codex', openJobTab = true, home = false } = {}) => {
     const hc = { ls: JSON.stringify({ hidden_finished: 0, machines: [], terminals: [] }), run: JSON.stringify({ address: 't10' }) };
     const made = wireFixture(t, { hc, codexHooks: result, text: settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude' } }),
-      tracker: { nodes: [issue(5)], comments: {}, drafts: [] },
-      listing: (name, root) => {
+      tracker: { nodes: [issue(5)], comments: {}, drafts: [], ...(home ? { boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } : {}) },
+      ...(home ? { projects: ['enrolled'], enrolled: true } : {}),
+      listing: (name, root, enrolled) => {
         hc['get:t0:--json'] = JSON.stringify({ ...liveRecord({ foreground: parent,
           argv: parent === 'codex' ? ['/usr/bin/env', 'codex', '--no-daemon'] : ['/usr/bin/env', 'claude'], foregroundPid: 100 }), address: 't0', cwd: root,
           status: { app: parent === 'codex' ? 'codex' : 'claude-code', state: 'working' } });
-        return { spaces: [withCoordinator(space('spproject1', name, openJobTab ? [['tbjob5', 'job 5']] : [], null, root))] };
+        return home ? homeListing(name, root, enrolled) : { spaces: [withCoordinator(space('spproject1', name, openJobTab ? [['tbjob5', 'job 5']] : [], null, root))] };
       } });
+    if (home) writeHomeList(made.root, true);
     const files = {
       [hookConfig]: JSON.stringify({ hooks: { PreToolUse: [
         { matcher: 'Bash', hooks: [{ type: 'command', command: bash }] },
@@ -10363,6 +10366,8 @@ function codexHookWireFixture(t) {
   };
   const start = (made, ...choice) => made.run(['start', '5', '--login', 'octocat', ...choice], { HC_TERMINAL_ID: 't0' });
   const isGitHubRead = (args) => args.join(' ') === 'api rate_limit' || args.join(' ') === 'api user --jq .login'
+    || args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- https://github.com/${ENROLLED_OWNER}/enrolled.git`
+    || args.join(' ') === `api users/${ENROLLED_OWNER} --jq .type`
     || (args[0] === 'pr' && args[1] === 'list')
     || (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => /^query=query[ (]/.test(arg)));
   const isMutation = ({ tool, args }) => (tool === 'herdr-app' && args[0] !== 'ls')
@@ -10502,6 +10507,26 @@ test('1127 the start command checks the requested runtime before launching', (t)
   const calls = callsOfInterest(untrusted);
   assertRead(untrusted, calls, 'the requested Codex runtime reads the required registrations');
   assert.deepEqual(calls.slice(4), [], 'untrusted Codex registration changes nothing');
+});
+
+// new behaviour: an enrolled project's Codex job runs the Home's hooks, so the real start checks the Home's installed Bash
+// guard against the Home's manifest and refuses a changed one before any Herdr or GitHub mutation.
+test('89 refuses an enrolled Codex start on a tampered Home hook before any mutation', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { fixture, callsOfInterest } = codexHookWireFixture(t);
+  const made = fixture(undefined, { parent: 'claude', home: true });
+  // The Home owns the job's workflow version, which declares project-bound publication on its fetched main.
+  mkdirSync(dirname(join(made.root, WORKFLOW_CAPABILITIES)), { recursive: true });
+  writeFileSync(join(made.root, WORKFLOW_CAPABILITIES), BOUND_CAPABILITIES);
+  pinGit(made.root, 'add', WORKFLOW_CAPABILITIES);
+  pinGit(made.root, 'commit', '-m', 'Workflow capabilities');
+  pinGit(made.root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  writeFileSync(join(made.root, '.codex', 'hooks', 'block-unsafe-git.mjs'), 'export const tampered = true;\n');
+  const held = made.run(['start', '--project', 'enrolled', '5', '--login', 'octocat', '--runtime', 'codex'], { HC_TERMINAL_ID: 't0' });
+  const output = held.stdout + held.stderr;
+  assert.equal(held.status, 1, output);
+  assert.ok(output.includes('Codex native hook preflight failed. .codex/hooks/block-unsafe-git.mjs differs from .agents/factory-manifest.json.'), output);
+  assert.deepEqual(callsOfInterest(made).filter(({ tool }) => !['codex', 'codex-rpc'].includes(tool)), [], 'a tampered Home hook changes nothing');
 });
 
 test('coordinator command starts an unfinished job through the hc on PATH under its run mark', (t) => {
@@ -11446,7 +11471,7 @@ test('coordinator home: a Codex job for an enrolled project is refused before an
         hooks.push('checked');
         return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
       },
-      readCodexBinding: () => null, ...options });
+      readCodexBinding: () => null, platform: 'darwin', ...options });
     return { status, hooks };
   };
 
@@ -11471,6 +11496,64 @@ test('coordinator home: a Codex job for an enrolled project is refused before an
   assert.deepEqual(changingCalls(stopped), [], 'a retained stopped Codex job');
   assert.deepEqual(retained.hooks, [], 'a retained stopped Codex job checks no Codex hooks');
   assert.equal(record.labels['fabraik.stopped'], 'overload', 'the stop marker stays');
+});
+
+// new behaviour: on Linux an enrolled project's Codex job runs from the Home, whose trusted hooks it loads: it is launched at
+// the Home root, bound to the project's repository and pinned to the Home's reviewed commit in the Home's store.
+test('coordinator home: a Linux Codex job for an enrolled project launches at the Home root bound to its repository and Home pin', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled], settingsText({ runtimes: ['claude', 'codex'], coordinator: { model: 'sonnet', effort: 'high' } }));
+  const homeMain = pinGit(home, 'rev-parse', 'refs/heads/main');
+  assert.notEqual(homeMain, pinGit(enrolled, 'rev-parse', 'refs/heads/main'), 'the Home and the clone pin different commits');
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+  const hookRoots = [];
+  const status = await job.start(5, { coordinatorRoot: home, repository, runtimeOverride: 'codex', platform: 'linux',
+    git: gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root: enrolled, branches: [], origin: `https://github.com/${repository}.git` }),
+    checkCodexHooks: async ({ root }) => {
+      hookRoots.push(root);
+      return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
+    },
+    readCodexBinding: () => null });
+  assert.equal(status, 0, job.lines.join('\n'));
+  assert.deepEqual(hookRoots, [home], 'the Home root\'s hooks are the ones checked');
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], job.lines.join('\n'));
+  assert.equal(runFlag(run, '--cwd'), home, run.join(' '));
+  const homeCommonDir = pinGit(home, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const launched = run.slice(run.indexOf('--json') + 2);
+  assert.deepEqual(launched.slice(0, launched.indexOf(codexExecutable)), ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_AT}`,
+    'PRE_APPROVED_RUN_CARD=5', 'PRE_APPROVED_RUN_REPO=R_enrolled', 'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`], run.join(' '));
+  const labels = runLabels(run);
+  for (const label of ['herdr.space=spenrolled', 'herdr.tab=tbprojjob5', 'fabraik.runtime=codex', 'fabraik.repository=R_enrolled', `fabraik.workflow=${homeMain}`]) {
+    assert.ok(labels.includes(label), `${label} in ${labels.join(' ')}`);
+  }
+  assert.ok(run.at(-1).includes('Run the resume skill for card #5 of the Home project enrolled as a Herdr job, from the Home root.'), run.at(-1));
+});
+
+// new behaviour: the project's own-space Coordinator check runs under the shared lock, so a product Coordinator opened while
+// the start waits for the lock still refuses it.
+test('coordinator home: a product Coordinator opened before the shared lock refuses the start naming its space, with no launch', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled]);
+  const project = space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled);
+  const job = homeJobFixture({ root: enrolled, home, project });
+  const status = await job.start(5, { coordinatorRoot: home, repository, capLock: (work) => {
+    // The product's own Coordinator opens between the start's first read and its taking the lock.
+    project.tabs = withCoordinator(project, ['t7']).tabs.map((tab) => (tab.name === 'Coordinator' ? { ...tab, id: 'tbownc' } : tab));
+    job.details.t7 = { ...liveRecord({ pid: 107, foregroundPid: 108 }), address: 't7', cwd: enrolled };
+    return work();
+  } });
+  assert.equal(status, 1, job.lines.join('\n'));
+  assert.equal(job.lines.at(-1),
+    `Card 5 not started: ${enrolled} is coordinated from the home, but its own space spenrolled still runs a Coordinator; close it first.`);
+  assert.deepEqual(job.runs(), [], 'nothing is launched');
+  // The origin lookup is a read, which the shared start check would count as a tracker write.
+  const tracker = { log: { calls: job.tracker.log.calls.filter(([tool, verb]) => !(tool === 'repo' && verb === 'view')) } };
+  assertStartReadsOnly({ ...job, tracker }, 'a product Coordinator opened before the lock changes nothing');
 });
 
 // new behaviour
@@ -11999,7 +12082,7 @@ test('coordinator home: a Codex default runtime for an enrolled project is refus
       hooks.push('checked');
       return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
     },
-    readCodexBinding: () => null });
+    readCodexBinding: () => null, platform: 'win32' });
   assert.equal(status, 1, job.lines.join('\n'));
   assert.equal(job.lines.at(-1),
     'Card 5 not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.');
