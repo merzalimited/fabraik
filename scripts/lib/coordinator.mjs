@@ -5659,7 +5659,7 @@ async function deliveryRoute({ git, home, ghRead, env, repo, output }) {
 export async function runDelivery(/** @type {DeliveryForm} */ options, dependencies) {
   const {
     cwd = process.cwd(), gitExec: git = (args) => execFileSync('git', args, { cwd, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe', timeout: 15_000 }),
-    hc = herdrCommand('hc', 5_000), env = process.env, ghExec: gh, ghRead, output, watch,
+    hc = herdrCommand('hc', 5_000), herdrApp = herdrCommand('herdr-app', 5_000), env = process.env, ghExec: gh, ghRead, output, watch,
     pid = process.pid, now = Date.now, sleep = delay,
     readLiveCodexBinding: liveBinding = readLiveCodexBinding, readDeliveryLease = localDeliveryLease, untilSignal = () => new Promise(() => {}),
   } = dependencies;
@@ -5706,7 +5706,8 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       // and on Windows the delivery's process chain proves the job instead.
       // A home job's launch folder and Claude are its home's root, and its worktree is its enrolled entry's,
       // bound by its own native label alone, never by an environment mark.
-      || (codex ? generation.cwd !== root
+      || (codex ? (homeJob ? generation.cwd !== homeJob.home || labels['fabraik.repository'] !== homeJob.entry.repositoryId
+        : generation.cwd !== root)
         : (homeJob ? !sameLaunchFolder(generation.cwd, homeJob.home, platform)
             || labels['fabraik.repository'] !== homeJob.entry.repositoryId
           : !sameLaunchFolder(generation.cwd, root, platform) && !sameLaunchFolder(generation.cwd, worktree, platform))
@@ -5715,7 +5716,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       throw deliveryError('the native job does not match its registered physical worktree.');
     }
 
-    const pinned = !codex && env.FABRAIK_COORDINATED_JOB === '1';
+    const pinned = env.FABRAIK_COORDINATED_JOB === '1' && (!codex || homeJob !== null);
     // A pinned caller's label keeps its whole reason, so the readiness check that reports it never cuts the recovery short.
     label = async (phase, details = {}, stopped = false) => {
       let terminalRow;
@@ -5740,18 +5741,25 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       if (marked.code !== 0) throw deliveryError('Herdr could not update the current delivery label.');
     };
 
-    // A coordinated Claude job, the only kind Herdr pins to a workflow version, verifies that version, drift included,
-    // at the head of its reserve and readiness routes, before any lane, lock or lease access.
-    if (pinned && (options.mode === 'hold' || options.mode === 'ready')) verifyJobPin({ env, cwd: owner, drift: true });
+    // A coordinated Claude job or a home's Codex job, the kinds Herdr pins to a workflow version, verifies that version,
+    // drift included, at the head of its reserve and readiness routes, before any lane, lock or lease access.
+    const pin = pinned && (options.mode === 'hold' || options.mode === 'ready') ? verifyJobPin({ env, cwd: owner, drift: true }) : undefined;
 
     const origin = readOrigin({ git });
     const slug = deliveryOriginSlug(origin);
     if (!DELIVERY_REPO.test(slug)) throw deliveryError('the origin is not an explicit github.com repository.');
-    const binding = codex ? await liveBinding({ root, hc }) : undefined;
+    // A home's Codex job is bound at its home to this product clone, and delivers only from its bound tab on the pin
+    // its binding records.
+    const binding = codex ? await liveBinding({ root: owner, hc }) : undefined;
     if (binding && (binding.card !== card || binding.runStart !== runStart
       || binding.terminalAddress !== address || binding.terminalCreatedMs !== generation.created_ms
-      || binding.parentAddress !== generation.parent || binding.threadId !== env.CODEX_THREAD_ID)) {
+      || binding.parentAddress !== generation.parent || binding.threadId !== env.CODEX_THREAD_ID
+      || (homeJob && binding.projectRoot !== root))) {
       throw deliveryError('the live Codex binding does not match the delivery job.');
+    }
+    if (binding && homeJob) {
+      await checkedCodexPlacement(binding, { herdrApp, hc });
+      if (pin && pin.commit !== binding.workflow) throw deliveryError('the pinned workflow version is not the one the live Codex binding records.');
     }
     // A Claude job the Home bound to an enrolled project delivers only where its origin verifies as that repository id.
     // The binding is the one on the job's own Herdr record; an environment mark may repeat it but never drop or change it.
