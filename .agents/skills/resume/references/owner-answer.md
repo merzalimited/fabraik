@@ -37,7 +37,7 @@ every review level. The `show-me-first` marker on its card is the only hold the 
 only approval, except for a deferral, which **The deferral approval** below covers. The owner removes the marker on the
 Queue panel's switch or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
 **Releasing a marked job**; the guard refuses a job's own plainly written attempt with `a Herdr job never clears the
-show-me-first marker: the owner removes it`. The owner's answer to the job's own native question naming the one pass the
+show-me-first marker: the owner removes it`. The owner's yes to the job's own native question naming the one pass the
 **Repair stop** in [review-routes.md](review-routes.md#repair-stop) asks for buys that pass alone. Once the marker is
 gone every later repair merges when its checks and review are clear, with no further question until the **Repair stop**
 asks one, and adding it again holds again; a deferral asks again on a moved head, as **A deferral question** says.
