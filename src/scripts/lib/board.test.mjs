@@ -985,16 +985,18 @@ test('ANTI-REGRESSION: a Done-filtered board read recovers a dropped open card a
   const ready = omittedCard('PVTI_ready_11', 11, 'OPEN', 'Ready');
   const openDone = omittedCard('PVTI_done_12', 12, 'OPEN', 'Done');
   const closedDone = omittedCard('PVTI_done_13', 13, 'CLOSED', 'Done');
+  const openDoing = omittedCard('PVTI_doing_14', 14, 'OPEN', 'Doing');
   const { exec, calls } = boardReadExec({
     board: [leanBoardPage([RECOVERY_LISTED])],
     issues: [issuesPage([
       walkedIssue(LISTED_ISSUE, [membership('PVTI_listed', { status: { name: 'Ready' } })]),
       walkedIssue(11, [membership(ready.id, { status: { name: 'Ready' } })]),
       walkedIssue(12, [membership(openDone.id, { status: { name: 'Done' } })]),
+      walkedIssue(14, [membership(openDoing.id, { status: { name: 'Doing' } })]),
     ])],
     closedIssues: [issuesPage([walkedIssue(13, [membership(closedDone.id, { status: { name: 'Done' } })])])],
     // Every walked card is readable by id, so leaving a Done one unread is the reader's own decision.
-    items: [hydratedItem(ready), hydratedItem(openDone), hydratedItem(closedDone)],
+    items: [hydratedItem(ready), hydratedItem(openDone), hydratedItem(closedDone), hydratedItem(openDoing)],
   });
   const advisories = [];
 
@@ -1002,13 +1004,15 @@ test('ANTI-REGRESSION: a Done-filtered board read recovers a dropped open card a
 
   const itemReads = calls.filter((args) => boardRequestKind(args) === 'items');
   assert.equal(itemReads.length, 1);
-  assert.deepEqual(listingQueryOf(itemReads[0]).match(/PVTI_[A-Za-z0-9_-]+/g), [ready.id]);
+  assert.deepEqual(listingQueryOf(itemReads[0]).match(/PVTI_[A-Za-z0-9_-]+/g), [ready.id, openDoing.id]);
   assert.deepEqual(sortedById(items).map((i) => [i.id, i.content.number]), [
+    [openDoing.id, 14],
     ['PVTI_listed', LISTED_ISSUE],
     [ready.id, 11],
   ]);
   assert.equal(advisories.length, 1, advisories.join('\n'));
   assert.ok(namesId(advisories[0], ready.id) && namesNumber(advisories[0], 11), advisories[0]);
+  assert.ok(namesId(advisories[0], openDoing.id) && namesNumber(advisories[0], 14), advisories[0]);
   for (const card of [openDone, closedDone]) {
     assert.equal(namesId(advisories[0], card.id), false, advisories[0]);
     assert.equal(namesNumber(advisories[0], card.content.number), false, advisories[0]);
@@ -1017,20 +1021,29 @@ test('ANTI-REGRESSION: a Done-filtered board read recovers a dropped open card a
 
 // new behaviour: a Status the read cannot tell Done or not is refused, never guessed either way.
 test('ANTI-REGRESSION: a Done-filtered board read refuses a membership Status it cannot read', () => {
-  for (const status of [{}, { name: 7 }]) {
+  // The membership fixture turns an undefined status into null, so the no-key case removes the key from the built node.
+  const noStatusKey = membership('PVTI_unreadable_11');
+  delete noStatusKey.status;
+  /** @type {[string, ReturnType<typeof membership>][]} */
+  const unreadable = [
+    ['an empty status object', membership('PVTI_unreadable_11', { status: {} })],
+    ['a non-string status name', membership('PVTI_unreadable_11', { status: { name: 7 } })],
+    ['no status key', noStatusKey],
+  ];
+  for (const [label, node] of unreadable) {
     const card = omittedCard('PVTI_unreadable_11', 11, 'OPEN', 'Ready');
     const { exec } = boardReadExec({
       board: [leanBoardPage([RECOVERY_LISTED])],
       issues: [issuesPage([
         walkedIssue(LISTED_ISSUE, [membership('PVTI_listed', { status: { name: 'Ready' } })]),
-        walkedIssue(11, [membership(card.id, { status })]),
+        walkedIssue(11, [node]),
       ])],
       items: [hydratedItem(card)],
     });
     assert.throws(
       () => fetchBoard(exec, { withoutDone: true, onOmission: () => {} }),
       /incomplete board recovery/,
-      JSON.stringify(status),
+      label,
     );
   }
 });

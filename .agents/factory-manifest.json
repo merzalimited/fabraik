@@ -1565,7 +1565,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "ab1e9ebfca1eeb68dacf536c6e89ca84fde9c3d7f5b418474f2f84ce91ee85ac"
+      "sha256": "e97d2f6b2aa8e44fe087d8685452619cfc5f7f2ee24d92f532eb5ad2bb58d17f"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
