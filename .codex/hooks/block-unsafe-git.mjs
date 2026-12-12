@@ -73,8 +73,11 @@ process.stdin.on("end", async () => {
   let codexHerdr;
   let observedCheckout;
   let homeCodex;
-  if (herdr && !herdr.terminal && herdr.runUnavailable
-      && lstatSync(join(operatingRoot, ".agents", "home-projects.json"), { throwIfNoEntry: false }) !== undefined) {
+  // A marker lookup that fails counts as a home, so the refusal below still applies.
+  const atHome = () => {
+    try { return lstatSync(join(operatingRoot, ".agents", "home-projects.json"), { throwIfNoEntry: false }) !== undefined; } catch { return true; }
+  };
+  if (herdr && !herdr.terminal && herdr.runUnavailable && atHome()) {
     // At a home, a terminal whose identity cannot be read may be one of its jobs, so it runs nothing.
     homeCodex = { refusal: herdr.runUnavailable, worktree: "" };
   } else if (herdr?.terminal && !binding) {

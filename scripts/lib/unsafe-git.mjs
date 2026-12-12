@@ -104,7 +104,9 @@
 //                                lies inside the job worktree its checkout proof bound; an unresolved
 //                                directory, --git-dir or --work-tree refuses. Before that worktree
 //                                exists, a plainly written board claim or home job startup naming
-//                                another card or project than its binding's is refused. Judged only
+//                                another card or project than its binding's is refused, as is a
+//                                repository-job startup; a read-only `--check` claim or
+//                                `--preflight-only` startup is admitted. Judged only
 //                                when the hook passes `homeCodex`
 //
 // The guard is an accident-catcher for an agent's own plainly written tool calls, not a security
@@ -180,7 +182,7 @@ const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind
 const REASON_HOME_CODEX_WORKTREE = "a home's Codex job commits and does other branch work only in the job worktree it is bound to, with every `cd` and `-C` landing inside it (AGENTS.md guarantee 1)";
 // The plainly written claim and home job startup a home's Codex job runs before its worktree exists.
 const HOME_CODEX_CLAIM = /^node\s+scripts\/board-claim\.mjs\s+(\S+)(.*)$/;
-const HOME_CODEX_STARTUP = /^node\s+scripts\/resume-start\.mjs\s+--home-job\s+(\S+)\s+(\S+)/;
+const HOME_CODEX_STARTUP = /^node\s+scripts\/resume-start\.mjs\s+(?:--home-job\s+(\S+)\s+(\S+)|--repo-job(?:\s|$))/;
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
 
 // Whether `dir` is a checkout of a home's enrolled project: the clone at <home>/projects/<name> that launchableEntry
@@ -731,11 +733,14 @@ export function blockReason(cmd, checkout, {
   // A symlinked directory is judged by its spelling, a known limit of this accident-catcher.
   const insideBound = (dir) => dir !== null && (dir === homeCodex?.worktree || dir.startsWith(`${homeCodex?.worktree}${sep}`));
   // Before its worktree exists, a home's Codex job claims and starts only its bound card and project, so it never takes
-  // over another job's card or project.
+  // over another job's card or project, and never starts a repository job; a read-only `--check` claim (no `--runtime`)
+  // or `--preflight-only` startup writes nothing and is admitted. The plain segment is judged, so quoted words count.
   const foreignStartReason = (s) => {
     if (!homeCodex || homeCodex.worktree) return '';
     const claim = HOME_CODEX_CLAIM.exec(s);
     const startup = HOME_CODEX_STARTUP.exec(s);
+    if (claim ? /(?:^|\s)--check(?:\s|$)/.test(claim[2]) && !/(?:^|\s)--runtime(?:[\s=]|$)/.test(claim[2])
+      : startup && /(?:^|\s)--preflight-only(?:\s|$)/.test(s)) return '';
     const named = claim ? { card: claim[1], project: /(?:^|\s)--project[\s=](\S+)/.exec(claim[2])?.[1] }
       : startup ? { card: startup[2], project: startup[1] } : undefined;
     if (!named || (homeCodex.project && named.project === homeCodex.project && named.card === String(homeCodex.card))) return '';
@@ -770,7 +775,7 @@ export function blockReason(cmd, checkout, {
       const moved = dirs.map((dir) => relocate(dir, relocation[1]));
       dirs = [...new Set(after === '&&' ? moved : [...dirs, ...moved])];
     }
-    const hit = rootCheckoutReason(s) || foreignStartReason(s) || ruleReason(s, raw, plain, plainRaw);
+    const hit = rootCheckoutReason(s) || foreignStartReason(plain) || ruleReason(s, raw, plain, plainRaw);
     if (hit) return hit;
   }
   return '';
