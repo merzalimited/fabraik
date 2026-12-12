@@ -3259,7 +3259,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: seven real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and fourteen in-process scenario cases, no network.
+// Recurring cost: eight real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and fourteen in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -3401,6 +3401,25 @@ test('a helper holding an ignored entry it did not commit is retained with it', 
   assert.ok(run.stdout.includes('its ignored entry "node_modules/" is not proven disposable'), `missing its ignored entry "node_modules/" is not proven disposable\n${report}`);
   assert.equal(run.status, 4, report);
   assert.equal(existsSync(settings), true);
+  assert.equal(helperRegistered(f, helper.path), true);
+});
+
+// new behaviour
+test("a helper whose node_modules links anywhere but the job worktree's is retained with it", { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  const sentinel = placeFile(join(dirname(f.repository), 'elsewhere', 'node_modules', 'left-pad', 'index.js'));
+  const link = join(helper.path, 'node_modules');
+  symlinkSync(join(dirname(f.repository), 'elsewhere', 'node_modules'), link);
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assert.ok(run.stdout.includes('its ignored entry "node_modules" is not proven disposable'), `missing its ignored entry "node_modules" is not proven disposable\n${report}`);
+  assert.equal(run.status, 4, report);
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(existsSync(sentinel), true);
   assert.equal(helperRegistered(f, helper.path), true);
 });
 
