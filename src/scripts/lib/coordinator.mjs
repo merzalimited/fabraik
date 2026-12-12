@@ -1977,10 +1977,12 @@ function verifiedClaim(read, { card, runStart }, login, board) {
   }
 }
 
-function verifyClaimHistory(items, binding, { claim, position, comments }, login) {
+// An enrolled project's job claims from the home, so its claim command may also name that project, and only that one.
+function verifyClaimHistory(items, binding, { claim, position, comments }, login, project) {
   if (!Array.isArray(items) || !items.every((entry) => nonempty(entry?.item?.id) && nonempty(entry.item.type) && nonempty(entry.turnId))
     || new Set(items.map(({ item }) => item.id)).size !== items.length) throw new Error('Codex claim history contains malformed or duplicate items');
-  const command = new RegExp(`^/usr/bin/bash -lc 'node scripts/board-claim\\.mjs ${binding.card} --intake [A-Za-z0-9_./-]+ --runtime (?:Codex|"Codex")'$`);
+  const scope = project === undefined ? '' : `(?: --project ${RegExp.escape(project)})?`;
+  const command = new RegExp(`^/usr/bin/bash -lc 'node scripts/board-claim\\.mjs ${binding.card}${scope} --intake [A-Za-z0-9_./-]+ --runtime (?:Codex|"Codex")'$`);
   const matches = items.filter(({ item, completedAtMs }) => item.type === 'commandExecution' && typeof item.command === 'string'
     && command.exec(item.command)?.[0] === item.command
     && !(Number.isSafeInteger(completedAtMs) && completedAtMs > 0 && completedAtMs < binding.terminalCreatedMs));
@@ -4161,8 +4163,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
               if (binding.parentAddress !== parent) throw new Error('the stopped Codex job belongs to a different Coordinator; the stale claim was kept');
               if (!readCodexClaimHistory) throw new Error('native Codex claim history is unavailable');
               verifiedClaim(before, binding, login, board);
-              const items = await readCodexClaimHistory({ root, threadId: binding.threadId }, codexPreflight);
-              verifyClaimHistory(items, binding, before, login);
+              const items = await readCodexClaimHistory({ root: owner, threadId: binding.threadId }, codexPreflight);
+              verifyClaimHistory(items, binding, before, login, entry?.name);
               await verifyPrebranchStart('stale claim repair');
               const latest = await jobRecords({ hc, space: space.id, card });
               if (!isDeepStrictEqual(latest, records)) throw new Error('the job records changed before stale claim repair');
@@ -4430,8 +4432,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
               throw new Error('the replacement claim was already present before launch');
             }
             if (!readCodexClaimHistory) throw new Error('native Codex claim history is unavailable');
-            const items = await readCodexClaimHistory({ root, threadId: binding.threadId }, codexPreflight);
-            verifyClaimHistory(items, binding, claimState, login);
+            const items = await readCodexClaimHistory({ root: coordinatorRoot, threadId: binding.threadId }, codexPreflight);
+            verifyClaimHistory(items, binding, claimState, login, entry?.name);
             await verifyCleanupRecords();
             if (!isDeepStrictEqual(readClaimState(gate.gh, card, board), claimState)) {
               throw new Error('the tracker card or claim changed before Codex predecessor cleanup');
