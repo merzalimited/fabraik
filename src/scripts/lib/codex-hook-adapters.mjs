@@ -295,8 +295,8 @@ export async function readCodexHerdrDeliveryBinding({ herdr, payload, operatingR
     return await checkedNativeJob(terminal, payload, root, env, (worktree) => checkedDeliveryCwd(payload, { root, worktree }),
       'the Bash working directory could not be verified', { eventAllowed: nativeDeliveryEvent(payload), observeCheckout });
   } catch (error) {
-    const { message, cause = 'launch' } = /** @type {Error} */ (error);
-    throw new Error(`${CODEX_HERDR_UNAVAILABLE}: ${message}`, { cause });
+    const { message, cause = 'launch', bound } = /** @type {Error & { bound?: { card: number, project: string } }} */ (error);
+    throw Object.assign(new Error(`${CODEX_HERDR_UNAVAILABLE}: ${message}`, { cause }), { bound });
   }
 }
 
@@ -312,10 +312,13 @@ const herdrRead = (program, root, env, killSignal) => async (args) => {
 // The launch proof, then the checkout proof. The launch proof is the live native job, its launch, root callback and
 // checked binding; for a home-launched job also the version 2 binding's labels, launch marks and native roster placement.
 // The checkout proof adds the job worktree registered for the project's clone, which for a home-launched job is the
-// home's worktrees/<name>/job-<N>, and `validCwd`. A failure throws its check with `cause` naming the proof that failed.
+// home's worktrees/<name>/job-<N>, and `validCwd`. A failure throws its check with `cause` naming the proof that failed;
+// a home-launched job's failed checkout proof also carries `bound`, its binding's card and enrolled project name, which
+// is '' where the bound project is not directly under the home's projects folder.
 async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProblem, { eventAllowed = true, killSignal = 'SIGTERM', observeCheckout = /** @type {((value: CheckoutObservation) => void) | undefined} */ (undefined) } = {}) {
   let check = 'the live Codex Herdr job identity or binding is missing';
   let proof = 'launch';
+  let bound;
   try {
     const home = homeCodexLaunch(terminal);
     const job = nativeBindIdentity(terminal, root);
@@ -346,6 +349,7 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
       // Labels alone never place the job: the native roster must list it in its bound tab.
       await checkedCodexPlacement(binding, { herdrApp: herdrRead('herdr-app', root, env, killSignal), hc: herdrRead('hc', root, env, killSignal) });
       projectRoot = /** @type {string} */ (binding.projectRoot);
+      bound = { card: job.card, project: dirname(projectRoot) === join(root, 'projects') ? basename(projectRoot) : '' };
     }
 
     proof = 'checkout';
@@ -373,7 +377,7 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     // The shared publication check compares the bound origin ID against the worktree's live origin.
     return { ...binding, worktree };
   } catch {
-    throw new Error(check, { cause: proof });
+    throw Object.assign(new Error(check, { cause: proof }), proof === 'checkout' ? { bound } : {});
   }
 }
 

@@ -7,7 +7,8 @@
 // launcher or bound to a native app session. A failed native lookup cannot drop those restrictions.
 // PRE_APPROVED_RUN_CARD, which the coordinator sets on each job session it starts, binds that session to the one card it names.
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { lstatSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { blockReason } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
 import { CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard, codexCwdForGuard, homeCodexLaunch, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal } from "../../scripts/lib/codex-hook-adapters.mjs";
@@ -72,8 +73,13 @@ process.stdin.on("end", async () => {
   let codexHerdr;
   let observedCheckout;
   let homeCodex;
-  if (herdr?.terminal && !binding) {
+  if (herdr && !herdr.terminal && herdr.runUnavailable
+      && lstatSync(join(operatingRoot, ".agents", "home-projects.json"), { throwIfNoEntry: false }) !== undefined) {
+    // At a home, a terminal whose identity cannot be read may be one of its jobs, so it runs nothing.
+    homeCodex = { refusal: herdr.runUnavailable, worktree: "" };
+  } else if (herdr?.terminal && !binding) {
     let launchRefusal = "";
+    let bound;
     try {
       codexHerdr = await readCodexHerdrDeliveryBinding({ herdr, payload, operatingRoot,
         observeCheckout: (observation) => { observedCheckout = observation; },
@@ -82,9 +88,11 @@ process.stdin.on("end", async () => {
     } catch (error) {
       runUnavailable = /** @type {Error} */ (error).message;
       if (/** @type {Error} */ (error).cause === "launch") launchRefusal = runUnavailable;
+      ({ bound } = /** @type {Error & { bound?: { card: number, project: string } }} */ (error));
     }
-    // A home-launched job runs nothing but its bind without the launch proof, and works only in its bound worktree.
-    if (homeCodexLaunch(herdr.terminal)) homeCodex = { refusal: launchRefusal, worktree: codexHerdr?.worktree ?? "" };
+    // A home-launched job runs nothing but its bind without the launch proof, works only in its bound worktree, and
+    // before that worktree exists claims and starts only its bound card and project.
+    if (homeCodexLaunch(herdr.terminal)) homeCodex = { refusal: launchRefusal, worktree: codexHerdr?.worktree ?? "", ...bound };
   }
   const reason = blockReason(cmd, checkout, {
     preApproved: (codexHerdr?.runStart ?? preApprovedStart) === undefined ? null : { appJob, boundCard, codexHerdr },

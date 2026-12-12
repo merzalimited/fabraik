@@ -102,8 +102,10 @@
 //                                roster placement are proven, and its branch work above is refused
 //                                unless every directory the walk resolves, after each `cd` and `-C`,
 //                                lies inside the job worktree its checkout proof bound; an unresolved
-//                                directory, --git-dir or --work-tree refuses. Judged only when the
-//                                hook passes `homeCodex`
+//                                directory, --git-dir or --work-tree refuses. Before that worktree
+//                                exists, a plainly written board claim or home job startup naming
+//                                another card or project than its binding's is refused. Judged only
+//                                when the hook passes `homeCodex`
 //
 // The guard is an accident-catcher for an agent's own plainly written tool calls, not a security
 // boundary (AGENTS.md guarantee 1), except where it bounds a command the permission list runs
@@ -176,6 +178,9 @@ const NEVER_CLEARS_MARKER = `a Herdr job never clears the ${SHOW_FIRST} marker: 
 const NEVER_APPROVES_DEFERRAL = 'a Herdr job never approves its own deferred findings: the owner does';
 const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind until its binding, launch marks and native roster placement are proven, so it never claims, starts or works as another job (AGENTS.md guarantee 1)";
 const REASON_HOME_CODEX_WORKTREE = "a home's Codex job commits and does other branch work only in the job worktree it is bound to, with every `cd` and `-C` landing inside it (AGENTS.md guarantee 1)";
+// The plainly written claim and home job startup a home's Codex job runs before its worktree exists.
+const HOME_CODEX_CLAIM = /^node\s+scripts\/board-claim\.mjs\s+(\S+)(.*)$/;
+const HOME_CODEX_STARTUP = /^node\s+scripts\/resume-start\.mjs\s+--home-job\s+(\S+)\s+(\S+)/;
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
 
 // Whether `dir` is a checkout of a home's enrolled project: the clone at <home>/projects/<name> that launchableEntry
@@ -288,10 +293,11 @@ function apiClearsMarker(args) {
 // read: it publishes nothing, as `runUnavailable` says, and still never clears the show-me-first marker.
 // `homeJobs` returns the home job worktrees, read only for a home form, and `env` is the environment gh would inherit.
 // `homeCodex` marks a Codex job a home launched for an enrolled project: `refusal` is why its launch proof failed, which
-// refuses every command, and `worktree` is the job worktree its checkout proof bound, '' where that proof failed.
+// refuses every command, and `worktree` is the job worktree its checkout proof bound, '' where that proof failed;
+// `card` and `project` are its binding's card and enrolled project name where only the checkout proof failed.
 /** @typedef {Omit<import('./merge-evidence.mjs').PublicationOptions, 'pinnedPull' | 'pinnedSource' | 'cwd' | 'repository'> & { start?: string, tracker?: string }} PreApprovedRun */
 /** @typedef {{ path: string, head: string, branch: string, repository: string }} HomeJob */
-/** @typedef {{ preApproved?: PreApprovedRun | null, appRun?: boolean, runUnavailable?: string, runMarkUnreadable?: string, herdrTerminal?: boolean, homeJobs?: () => HomeJob[], env?: NodeJS.ProcessEnv, homeCodex?: { refusal: string, worktree: string } }} BlockOptions */
+/** @typedef {{ preApproved?: PreApprovedRun | null, appRun?: boolean, runUnavailable?: string, runMarkUnreadable?: string, herdrTerminal?: boolean, homeJobs?: () => HomeJob[], env?: NodeJS.ProcessEnv, homeCodex?: { refusal: string, worktree: string, card?: number, project?: string } }} BlockOptions */
 
 /**
  * @param {string | undefined} cmd
@@ -722,7 +728,19 @@ export function blockReason(cmd, checkout, {
   let dirs = [checkout?.cwd ?? null];
   // A home's Codex job does branch work only where every directory the walk holds lies inside its bound worktree; an
   // unresolved directory, --git-dir or --work-tree, or a job without that worktree refuses.
+  // A symlinked directory is judged by its spelling, a known limit of this accident-catcher.
   const insideBound = (dir) => dir !== null && (dir === homeCodex?.worktree || dir.startsWith(`${homeCodex?.worktree}${sep}`));
+  // Before its worktree exists, a home's Codex job claims and starts only its bound card and project, so it never takes
+  // over another job's card or project.
+  const foreignStartReason = (s) => {
+    if (!homeCodex || homeCodex.worktree) return '';
+    const claim = HOME_CODEX_CLAIM.exec(s);
+    const startup = HOME_CODEX_STARTUP.exec(s);
+    const named = claim ? { card: claim[1], project: /(?:^|\s)--project[\s=](\S+)/.exec(claim[2])?.[1] }
+      : startup ? { card: startup[2], project: startup[1] } : undefined;
+    if (!named || (homeCodex.project && named.project === homeCodex.project && named.card === String(homeCodex.card))) return '';
+    return `a home's Codex job claims and starts only its bound card ${homeCodex.card ?? 'of no binding'} of project ${homeCodex.project || 'of no binding'} (AGENTS.md guarantee 1)`;
+  };
   const rootCheckoutReason = (s) => {
     const invocation = checkout || homeCodex ? GIT_BRANCH_WORK.exec(s) : null;
     if (!invocation) return '';
@@ -752,7 +770,7 @@ export function blockReason(cmd, checkout, {
       const moved = dirs.map((dir) => relocate(dir, relocation[1]));
       dirs = [...new Set(after === '&&' ? moved : [...dirs, ...moved])];
     }
-    const hit = rootCheckoutReason(s) || ruleReason(s, raw, plain, plainRaw);
+    const hit = rootCheckoutReason(s) || foreignStartReason(s) || ruleReason(s, raw, plain, plainRaw);
     if (hit) return hit;
   }
   return '';

@@ -1925,6 +1925,9 @@ async function boundCodexJob(native, receipt, options) {
   if (repositoryId !== undefined && binding.repositoryId !== repositoryId) {
     throw new Error(`the Codex binding at ${address} is for the repository ${binding.repositoryId}, not ${repositoryId}`);
   }
+  if (binding.version === 2 && labels['fabraik.repository'] !== binding.repositoryId) {
+    throw new Error(`the Codex job at ${address} is labelled for the repository ${labels['fabraik.repository'] ?? 'of no label'}, not ${binding.repositoryId}`);
+  }
   if (!Array.isArray(native.argv) || !native.argv.every((arg) => typeof arg === 'string')) {
     throw new Error(`the Codex job at ${address} has unreadable native launch arguments`);
   }
@@ -4175,7 +4178,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         const other = await runningTerminals({ hc, space: space.id, worktrees: new Map([[card, undefined]]) });
         if (other.has(card)) throw new Error(`a competing job holder appeared before ${step}`);
         const worktrees = registeredWorktrees(root, git);
-        if (jobSources({ worktrees, git, gh: gate.gh }).has(card)) throw new Error(`a job source appeared before ${step}`);
+        if (jobSources({ worktrees, git, gh: gate.gh, repository }).has(card)) throw new Error(`a job source appeared before ${step}`);
       };
       let codexPreflight;
       let predecessor;
@@ -4466,7 +4469,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       await capLock(async () => {
         const worktrees = registeredWorktrees(root, git);
         if (!prebranchReady && worktrees.get(card) !== earlierWorktree) throw new Error('the registered worktree changed during Codex recovery');
-        const [current] = await unfinishedJobs({ root, git, gate, hc, space: space.id, hostname, only: card, worktrees, except: address });
+        const [current] = await unfinishedJobs({ root, git, gate, board, hc, space: space.id, hostname, only: card, worktrees, repository, except: address });
         if ((current && current.verdict !== 'continue') || (!prebranchReady && (!current || current.detail !== unfinished?.detail))) {
           throw new Error(`the eligible job sources or holders changed during Codex recovery${current ? ` (${current.detail})` : ''}`);
         }
@@ -5716,7 +5719,10 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       throw deliveryError('the native job does not match its registered physical worktree.');
     }
 
-    const pinned = env.FABRAIK_COORDINATED_JOB === '1' && (!codex || homeJob !== null);
+    // A home's Codex job always runs pinned, so its delivery never proceeds without the pin its binding records.
+    const homeCodex = codex && homeJob !== null;
+    if (homeCodex && env.FABRAIK_COORDINATED_JOB !== '1') throw deliveryError('a home\'s Codex job delivers only as a coordinated job.');
+    const pinned = env.FABRAIK_COORDINATED_JOB === '1' && (!codex || homeCodex);
     // A pinned caller's label keeps its whole reason, so the readiness check that reports it never cuts the recovery short.
     label = async (phase, details = {}, stopped = false) => {
       let terminalRow;
@@ -5742,8 +5748,9 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     };
 
     // A coordinated Claude job or a home's Codex job, the kinds Herdr pins to a workflow version, verifies that version,
-    // drift included, at the head of its reserve and readiness routes, before any lane, lock or lease access.
-    const pin = pinned && (options.mode === 'hold' || options.mode === 'ready') ? verifyJobPin({ env, cwd: owner, drift: true }) : undefined;
+    // drift included, at the head of its reserve and readiness routes, and a home's Codex job in every mode, before any
+    // lane, lock, lease or merge-queue access.
+    const pin = pinned && (homeCodex || options.mode === 'hold' || options.mode === 'ready') ? verifyJobPin({ env, cwd: owner, drift: true }) : undefined;
 
     const origin = readOrigin({ git });
     const slug = deliveryOriginSlug(origin);
@@ -5759,7 +5766,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     }
     if (binding && homeJob) {
       await checkedCodexPlacement(binding, { herdrApp, hc });
-      if (pin && pin.commit !== binding.workflow) throw deliveryError('the pinned workflow version is not the one the live Codex binding records.');
+      if (pin?.commit !== binding.workflow) throw deliveryError('the pinned workflow version is not the one the live Codex binding records.');
     }
     // A Claude job the Home bound to an enrolled project delivers only where its origin verifies as that repository id.
     // The binding is the one on the job's own Herdr record; an environment mark may repeat it but never drop or change it.
