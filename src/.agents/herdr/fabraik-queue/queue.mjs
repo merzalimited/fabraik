@@ -1379,22 +1379,37 @@ async function runReader(key, repository, args, maxBuffer = COLLECTOR_MAX_BUFFER
  * Hands `action` on the cached item whose `key` is `key`, with `version` and any `reply`, to its repository's
  * `scripts/owner-queue.mjs act`; a `pick`'s reply is its proposal number, handed on as `--proposal`, and an answer to a
  * merge goes to `scripts/owner-queue.mjs relay`, which sends it to the coordinator. An older reader refuses `relay`
- * before any read, so it never writes a merge answer to the card. It returns the undo record the reader's last line gives, or null where it gives none.
- * It throws, running nothing, where there is no such item, the item has no version, the machine record does not list its
- * repository or the repository has no queue reader, and throws the reader's reason where it refuses or fails.
+ * before any read, so it never writes a merge answer to the card. A clone a registered Home enrolls runs it in that Home
+ * with `--project` and `--clone`, as `readerSource` says. It returns the undo record the reader's last line gives, or null
+ * where it gives none. It throws, running nothing, where there is no such item, the item has no version, the machine
+ * record does not list its repository, the source is withheld or the reader has no queue reader, and throws the reader's
+ * reason where it refuses or fails.
  */
 async function act({ home, key, action, version, reply }) {
   const { items } = JSON.parse(readFileSync(statePaths(home).cache, 'utf8'));
   const item = items.find((entry) => entry.key === key);
   if (item === undefined) throw new Error(`${key}: no cached item`);
   if (item.version === undefined) throw new Error(`${key}: the cached item has no version, so its queue reader cannot take an answer`);
-  requireListed(home, key, item.repository);
+  const { folder, pair } = await readerSource(home, key, item.repository);
   const args = item.category === 'merge' && action === 'answer'
     ? ['relay', `--card=${item.card}`, `--version=${version}`, `--reply=${reply ?? ''}`]
     : ['act', `--card=${item.card}`, `--action=${action}`, `--version=${version}`,
       ...(reply === undefined ? [] : [`--${action === 'pick' ? 'proposal' : 'reply'}=${reply}`])];
-  const last = (await runReader(key, item.repository, args)).split('\n').findLast((line) => line.trim() !== '');
+  const last = (await runReader(key, folder, [...args, ...pair])).split('\n').findLast((line) => line.trim() !== '');
   return last?.startsWith(UNDO_RECORD) ? last.slice(UNDO_RECORD.length) : null;
+}
+
+// The folder whose `scripts/owner-queue.mjs` serves `repository` and the arguments naming it there: the repository with
+// none where a refresh reads it itself, or the registered Home that enrolls it with `--project=<name> --clone=<repository>`.
+// It throws, running nothing, where the machine record does not list `repository`, the one `key` names, or the source is
+// withheld, with that cause.
+async function readerSource(home, key, repository) {
+  const sources = await selectSources(readRecord(statePaths(home), home).repositories, runRosterProcess);
+  const source = sources.find((entry) => entry.repository === repository);
+  if (source === undefined) throw new Error(`${key}: the machine record does not list ${repository}`);
+  if (source.withheld !== undefined) throw new Error(`${key}: ${source.withheld}`);
+  const { via } = source;
+  return { folder: via?.home ?? repository, pair: via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`] };
 }
 
 // Throws, running nothing, where the machine record does not list `repository`, the one `key` names.
@@ -1431,41 +1446,40 @@ function openCoordinator({ home, repository, runtime }) {
   }
 }
 
-// The `<repository>#<card>` key's repository and card, checked against the machine record.
-function listedCard(home, key) {
+// The `<repository>#<card>` key's card and the reader source of its repository, checked against the machine record.
+async function listedCard(home, key) {
   const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
-  requireListed(home, key, repository);
-  return { repository, card };
+  return { card, ...await readerSource(home, key, repository) };
 }
 
 /**
  * Hands the reader's undo `record` for `action` on the card in `key`, `<repository>#<card>`, to the repository's
- * `scripts/owner-queue.mjs undo`. It throws, running nothing, where the machine record does not list the repository or
- * it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * `scripts/owner-queue.mjs undo`, run in the Home with `--project` and `--clone` for a clone a registered Home enrolls. It
+ * throws, running nothing, where the machine record does not list the repository, the source is withheld or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function undo({ home, key, action, record }) {
-  const { repository, card } = listedCard(home, key);
-  await runReader(key, repository, ['undo', `--card=${card}`, `--action=${action}`, `--record=${record}`]);
+  const { folder, card, pair } = await listedCard(home, key);
+  await runReader(key, folder, [...['undo', `--card=${card}`, `--action=${action}`, `--record=${record}`], ...pair]);
 }
 
 /**
  * Hands the Board `move` with `version` on the card in `key`, `<repository>#<card>`, to the repository's
- * `scripts/owner-queue.mjs move`. It throws, running nothing, where the machine record does not list the repository or
- * it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * `scripts/owner-queue.mjs move`, run in the Home with `--project` and `--clone` for a clone a registered Home enrolls. It
+ * throws, running nothing, where the machine record does not list the repository, the source is withheld or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function moveCard({ home, key, move, version, place }) {
-  const { repository, card } = listedCard(home, key);
-  await runReader(key, repository, ['move', `--card=${card}`, `--move=${move}`, `--version=${version}`, ...(place === undefined ? [] : [`--to=${place}`])]);
+  const { folder, card, pair } = await listedCard(home, key);
+  await runReader(key, folder, [...['move', `--card=${card}`, `--move=${move}`, `--version=${version}`, ...(place === undefined ? [] : [`--to=${place}`])], ...pair]);
 }
 
 /**
  * Hands the Show me first `state` of the card in `key`, `<repository>#<card>`, to the repository's
- * `scripts/owner-queue.mjs show-first`. It throws, running nothing, where the machine record does not list the repository
- * or it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * `scripts/owner-queue.mjs show-first`, run in the Home with `--project` and `--clone` for a clone a registered Home
+ * enrolls. It throws, running nothing, where the machine record does not list the repository, the source is withheld or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function markCard({ home, key, state }) {
-  const { repository, card } = listedCard(home, key);
-  await runReader(key, repository, ['show-first', `--card=${card}`, `--state=${state}`]);
+  const { folder, card, pair } = await listedCard(home, key);
+  await runReader(key, folder, [...['show-first', `--card=${card}`, `--state=${state}`], ...pair]);
 }
 
 const SHOT_TYPES = ['png', 'jpeg', 'gif', 'webp'];
@@ -1536,15 +1550,10 @@ function keptReportName(repository, sha) {
  */
 async function report({ home, key }) {
   const [, repository, sha] = /** @type {RegExpExecArray} */ (REPORT_KEY.exec(key));
-  const sources = await selectSources(readRecord(statePaths(home), home).repositories, runRosterProcess);
-  const source = sources.find((entry) => entry.repository === repository);
-  if (source === undefined) throw new Error(`${key}: the machine record does not list ${repository}`);
-  if (source.withheld !== undefined) throw new Error(`${key}: ${source.withheld}`);
-  const { via } = source;
-  const args = ['report', `--sha=${sha}`, ...(via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`])];
+  const { folder, pair } = await readerSource(home, key, repository);
   let document;
   try {
-    document = JSON.parse(await runReader(key, via?.home ?? repository, args, REPORT_MAX_BUFFER));
+    document = JSON.parse(await runReader(key, folder, ['report', `--sha=${sha}`, ...pair], REPORT_MAX_BUFFER));
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
   }
