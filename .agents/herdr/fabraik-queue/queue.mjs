@@ -1388,7 +1388,8 @@ async function runReader(key, repository, args, maxBuffer = COLLECTOR_MAX_BUFFER
  * before any read, so it never writes a merge answer to the card. A clone a registered Home enrolls runs it in that Home
  * with `--project` and `--clone`, as `readerSource` says. It returns the undo record the reader's last line gives, or null
  * where it gives none. It throws, running nothing, where there is no such item, the item has no version, the machine
- * record does not list its repository, the source is withheld or the reader has no queue reader, and throws the reader's
+ * record does not list its repository, the source is withheld, the repository lies in the `projects/` folder of a Home
+ * whose roster could not be read (with that Home's cause) or the reader has no queue reader, and throws the reader's
  * reason where it refuses or fails.
  */
 async function act({ home, key, action, version, reply }) {
@@ -1473,7 +1474,7 @@ async function listedCard(home, key) {
 /**
  * Hands the reader's undo `record` for `action` on the card in `key`, `<repository>#<card>`, to the repository's
  * `scripts/owner-queue.mjs undo`, run in the Home with `--project` and `--clone` for a clone a registered Home enrolls. It
- * throws, running nothing, where the machine record does not list the repository, the source is withheld or it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * throws, running nothing, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function undo({ home, key, action, record }) {
   const { folder, card, pair } = await listedCard(home, key);
@@ -1483,7 +1484,7 @@ async function undo({ home, key, action, record }) {
 /**
  * Hands the Board `move` with `version` on the card in `key`, `<repository>#<card>`, to the repository's
  * `scripts/owner-queue.mjs move`, run in the Home with `--project` and `--clone` for a clone a registered Home enrolls. It
- * throws, running nothing, where the machine record does not list the repository, the source is withheld or it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * throws, running nothing, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function moveCard({ home, key, move, version, place }) {
   const { folder, card, pair } = await listedCard(home, key);
@@ -1493,7 +1494,7 @@ async function moveCard({ home, key, move, version, place }) {
 /**
  * Hands the Show me first `state` of the card in `key`, `<repository>#<card>`, to the repository's
  * `scripts/owner-queue.mjs show-first`, run in the Home with `--project` and `--clone` for a clone a registered Home
- * enrolls. It throws, running nothing, where the machine record does not list the repository, the source is withheld or it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * enrolls. It throws, running nothing, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function markCard({ home, key, state }) {
   const { folder, card, pair } = await listedCard(home, key);

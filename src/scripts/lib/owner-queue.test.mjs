@@ -4332,9 +4332,16 @@ const ENROLLED_CARDS = [
   [29, 'Enrolled card 29 second in the build order', 'Ready', 'Scope of enrolled card 29.'],
   [30, 'Proposed: An enrolled suggestion', 'Backlog', 'Scope of enrolled card 30.'],
   [31, 'Enrolled card 31 waiting to merge', 'Awaiting push', 'Scope of enrolled card 31.'],
+  [33, 'Enrolled card 33 waiting in Backlog', 'Backlog', 'Scope of enrolled card 33.'],
   [ENROLLED_RETRO, `Proposed: Weekly retro for the week of ${RETRO_WEEK}`, 'Backlog', retroBody(RETRO_DRAFTS, RETRO_WRITE_UP)],
 ];
 const ENROLLED_KEPT = { number: 32, title: 'An accepted enrolled suggestion', body: 'Scope of enrolled card 32.' };
+// Two more cards off the board's page, as card 32 is: 34 a suggestion rejected from the queue panel, closed in Done, which
+// an Undo of Drop reopens, and 35 a merge parked from it, in Backlog with a body already holding the parked line and the
+// panel's hold as its last comment, which an Undo of Park takes back.
+const ENROLLED_DROPPED = { number: 34, title: 'Proposed: A rejected enrolled suggestion', body: 'Scope of enrolled card 34.' };
+const ENROLLED_PARKED = { number: 35, title: 'Enrolled card 35 put aside', body: 'Scope of enrolled card 35.\nParked: from the queue panel' };
+const enrolledHold = (number) => `Needs owner: Parked from the queue panel: what should change? Job: job/${number} on ${hostname()}.`;
 // The claim this machine's jobs post, which the reader run here takes as its own.
 const OWN_CLAIM = `Claim: ${hostname()}, Claude Code, 2026-11-14T08:00Z`;
 // The Status field of the enrolled board, its project and field ids and each column's option id distinct from the
@@ -4400,7 +4407,7 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
   const lookup = (number, column) => issueItemReply([{ ...membership(enrolledItem(number), { project: ENROLLED_PROJECT, owner: ENROLLED_OWNER }),
     value: { name: column } }], { issueId: `I_enrolled_${number}` });
   // A whole card read's reply: card `number` open with `title`, `body` and `comments`, each by `owner` and unedited.
-  const wholeCard = (number, title, body, comments) => ({ data: { repository: { id: 'R_enrolled', issue: { state: 'OPEN', title, body,
+  const wholeCard = (number, title, body, comments, state = 'OPEN') => ({ data: { repository: { id: 'R_enrolled', issue: { state, title, body,
     comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: comments.map((text, at) => ({
       author: { login: 'owner' }, lastEditedAt: null, url: `https://github.com/${ENROLLED_REPOSITORY}/issues/${number}#issuecomment-${5000 + at}`, body: text,
     })) } } } } });
@@ -4432,6 +4439,9 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
       [`${ENROLLED_REPOSITORY}#27`]: cardRead('R_enrolled', 27, ENROLLED_TITLE, [CLAIM, ...(waiting ? [{ body: 'Waiting for you: check', createdAt: '2026-11-14T10:00:00Z' }] : [])]),
       [`${ENROLLED_REPOSITORY}#31`]: wholeCard(31, parkedTitle, parkedBody, [OWN_CLAIM]),
       [`${ENROLLED_REPOSITORY}#${ENROLLED_KEPT.number}`]: wholeCard(ENROLLED_KEPT.number, ENROLLED_KEPT.title, ENROLLED_KEPT.body, []),
+      [`${ENROLLED_REPOSITORY}#${ENROLLED_DROPPED.number}`]: wholeCard(ENROLLED_DROPPED.number, ENROLLED_DROPPED.title, ENROLLED_DROPPED.body, [], 'CLOSED'),
+      [`${ENROLLED_REPOSITORY}#${ENROLLED_PARKED.number}`]: wholeCard(ENROLLED_PARKED.number, ENROLLED_PARKED.title, ENROLLED_PARKED.body,
+        [enrolledHold(ENROLLED_PARKED.number)]),
     },
     // Card 31's two newest revisions once its parked line is written: that write, then the body it replaced.
     edits: { [`${ENROLLED_REPOSITORY}#31`]: { data: { repository: { id: 'R_enrolled', issue: { userContentEdits: { nodes: [
@@ -4439,7 +4449,8 @@ function enrolledHome(t, root, { waiting = true, merging = false } = {}) {
     ] } } } } } },
     fields: { [`organization:${ENROLLED_OWNER}#${ENROLLED_PROJECT}`]: { data: { organization: { projectV2: { id: ENROLLED_BOARD_ID,
       field: { id: ENROLLED_STATUS_FIELD, options: STATUS_OPTIONS.map((name) => ({ id: enrolledOption(name), name })) } } } } } },
-    items: Object.fromEntries([...ENROLLED_CARDS.map(([number, , status]) => [number, status]), [ENROLLED_KEPT.number, 'Backlog']]
+    items: Object.fromEntries([...ENROLLED_CARDS.map(([number, , status]) => [number, status]), [ENROLLED_KEPT.number, 'Backlog'],
+      [ENROLLED_DROPPED.number, 'Done'], [ENROLLED_PARKED.number, 'Backlog']]
       .map(([number, column]) => [`${ENROLLED_REPOSITORY}#${number}`, lookup(number, column)])),
   }));
   const readsOf = (calls) => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
@@ -4648,7 +4659,12 @@ test('home owner queue: approve-deferral given --project, and a write verb given
 // board's fakes give, and no call names BOARD_OWNER, whose configured board and repository the Home's own commands use.
 // An undo record holds the sha256 hex of the card's body and of the JSON of its comment texts.
 test("home owner queue: each write verb given --project with --clone writes only to the enrolled project's repository and board", async (t) => {
-  const { clone, read } = enrolledHome(t);
+  const { home, clone, read } = enrolledHome(t);
+  // A move to Ready wakes the coordinator: a fake Herdr that lists no space for the Home leaves it none to reach.
+  const herdr = fakeHerdr(t, home);
+  const savedPath = process.env.PATH;
+  process.env.PATH = herdr.env.PATH;
+  t.after(() => { process.env.PATH = savedPath; });
   const project = ['--project=enrolled', `--clone=${clone}`];
   const queue = await read(project);
   assert.equal(queue.code, 0, queue.errors.join('\n'));
@@ -4691,8 +4707,31 @@ test("home owner queue: each write verb given --project with --clone writes only
       writes: [['issue', 'edit', String(ENROLLED_KEPT.number), '--repo', ENROLLED_REPOSITORY, '--title', `Proposed: ${ENROLLED_KEPT.title}`]],
       bodies: [],
     }],
+    ['undo drop', ['undo', `--card=${ENROLLED_DROPPED.number}`, '--action=drop', `--record=${JSON.stringify({
+      column: 'Backlog', open: true, title: ENROLLED_DROPPED.title, body: sha256(ENROLLED_DROPPED.body), comments: sha256('[]'),
+    })}`], {
+      lines: [`owner-queue: card ${ENROLLED_DROPPED.number}: drop taken back`],
+      record: undefined,
+      writes: [['issue', 'reopen', String(ENROLLED_DROPPED.number), '--repo', ENROLLED_REPOSITORY], statusWrite(ENROLLED_DROPPED.number, 'Backlog')],
+      bodies: [],
+    }],
+    ['undo park', ['undo', `--card=${ENROLLED_PARKED.number}`, '--action=park', `--record=${JSON.stringify({
+      column: 'Awaiting push', open: true, title: ENROLLED_PARKED.title, body: sha256(ENROLLED_PARKED.body), comments: sha256('[]'),
+    })}`], {
+      lines: [`owner-queue: card ${ENROLLED_PARKED.number}: park taken back`],
+      record: undefined,
+      writes: [
+        statusWrite(ENROLLED_PARKED.number, 'Awaiting push'),
+        ['api', '-X', 'DELETE', `repos/${ENROLLED_REPOSITORY}/issues/comments/5000`],
+      ],
+      bodies: [],
+    }],
     ['move backlog', ['move', '--card=28', '--move=backlog', `--version=${boardCard(28).version}`], {
       lines: ['owner-queue: card 28: backlog written'], record: undefined, writes: [statusWrite(28, 'Backlog')], bodies: [],
+    }],
+    ['move ready', ['move', '--card=33', '--move=ready', `--version=${boardCard(33).version}`], {
+      lines: ['owner-queue: card 33: ready written'], record: undefined,
+      writes: [{ position: { project: ENROLLED_BOARD_ID, item: enrolledItem(33), after: enrolledItem(29) } }, statusWrite(33, 'Ready')], bodies: [],
     }],
     ['move up', ['move', '--card=29', '--move=up', `--version=${boardCard(29).version}`], {
       lines: ['owner-queue: card 29: up written'], record: undefined,
@@ -4715,6 +4754,7 @@ test("home owner queue: each write verb given --project with --clone writes only
       assert.deepEqual(done.reads.filter((call) => call.join(' ').includes(BOARD_OWNER)), [], 'no call names the Home\'s own board or repository');
     });
   }
+  assert.deepEqual(herdr.sends(), [], 'no wake reached a coordinator terminal');
 });
 
 // new behaviour: card #296 review repair R3. Oracle: the repair plan's R3, a Home whose own tracker is not GitHub (its
