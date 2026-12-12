@@ -2130,6 +2130,34 @@ test('a write on a clone two homes enroll, or under a home whose roster cannot b
   }
 });
 
+// existing behaviour: a write on a clone the machine record does not list and no registered home enrolls is refused naming
+// the clone before any reader runs. Oracle: card #296 acceptance criterion 3 (refused with its cause, before any write).
+test('a write on a clone the machine record neither lists nor reaches through a home is refused before any reader runs', async (t) => {
+  const route = homeRoute(t);
+  const calls = { home: join(route.base, 'home-calls.jsonl'), unlisted: join(route.base, 'unlisted-calls.jsonl') };
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(calls.home, { projects: route.roster, enrolled: {} }));
+  mkdirSync(join(route.other, 'scripts'));
+  writeFileSync(join(route.other, 'scripts', 'owner-queue.mjs'), recordingReader(calls.unlisted, {}));
+  const { home, state, cache } = releasedHome(t, [route.homeRepository, route.other]);
+  // The refresh draws the key while the record lists the clone; the record then drops it, as an unlisted clone's key stays cached.
+  const runCollector = (repository, via) => (repository === route.other && via === undefined
+    ? collectorDocument({ items: [{ card: ENROLLED_CARD, title: OTHER_TITLE, category: 'merge', decisionCard: 'Ship it.', visual: 'none', version: route.version }] })
+    : route.runCollector(repository, via));
+  await refresh({ home, runCollector, runRoster: () => structuredClone(route.roster) });
+  const key = `${route.other}#${ENROLLED_CARD}`;
+  assert.deepEqual(cache().items.filter((item) => item.key === key).map((item) => item.version), [route.version], 'the key is drawn');
+  writeFileSync(join(state, 'machine.json'), JSON.stringify({ ...releaseReceipt(), repositories: [route.homeRepository] }));
+
+  for (const { shape } of enrolledWriteShapes(route, key)) {
+    const refused = spawnSync(process.execPath, [QUEUE, ...shape, '--home', home], { encoding: 'utf8' });
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout }, { status: 1, stdout: '' }, `${shape[0]}: ${refused.stderr}`);
+    assert.ok(refused.stderr.includes(`the machine record does not list ${route.other}`), `${shape[0]} names the clone: ${refused.stderr}`);
+  }
+  for (const [source, record] of Object.entries(calls)) {
+    assert.deepEqual(recordedCalls(record).filter(({ args }) => args[0] !== '--projects'), [], `${source}: no reader runs a write`);
+  }
+});
+
 test('a refresh removes kept reports over a day old and keeps the screenshots the others name', async (t) => {
   const repository = temporaryFolder(t, 'herdr-queue-repo-');
   const { home, state } = releasedHome(t, [repository]);
