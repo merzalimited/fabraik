@@ -848,6 +848,30 @@ test('ANTI-REGRESSION: an intake board read that failed, drift and an unavailabl
   assert.match(network.stderr, /board: failed to read the GitHub Projects board/);
 });
 
+test('new behaviour: board CLI --intake reads a GitHub board that exists and lists no items as an empty backlog and exits 0', async () => {
+  const folder = newIntakeFolder();
+  const run = await runBoardInProcess(['--intake', folder], leanBoardPage([]));
+
+  assert.equal(run.status, 0, run.stderr);
+  const document = linesOf(run.stdout);
+  assert.match(
+    document[0],
+    new RegExp(`^Board ${BOARD_OWNER}/${BOARD_REPOSITORY} project ${BOARD_PROJECT_NUMBER} — Backlog/Ready: 0 of 0 item\\(s\\)$`),
+  );
+  assert.ok(document.includes('Card summaries: 0 pickable card(s), then 0 claimed card(s) with no closing pull request.'), run.stdout);
+  assert.deepEqual(readdirSync(folder), []);
+  assert.equal(run.stderr.includes('returned 0 items'), false, run.stderr);
+});
+
+test('new behaviour: board CLI reads a GitHub board that exists and lists no items as clean and exits 0', async () => {
+  const run = await runBoardInProcess([], leanBoardPage([]));
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.includes(UNQUALIFIED_CLEAN), run.stdout);
+  assert.equal(run.stdout.includes('returned 0 items'), false, run.stdout);
+  assert.equal(run.stderr.includes('returned 0 items'), false, run.stderr);
+});
+
 // Twenty-one open, fielded Backlog cards: one more than a detail read names, so the intake reads their details
 // in two batches, cards 1 to 20 and then card 21.
 const TWO_BATCH_NUMBERS = Array.from({ length: 21 }, (_, index) => index + 1);

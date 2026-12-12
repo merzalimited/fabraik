@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "daf44b6712a73d1ddaef8172d5178e131cc5c2cf77f89b21927677411c555c7c"
+      "sha256": "3a878fa96e7d90ca0bc4effbf3c18baa3ad328daac887ff79b7283f01d452aa6"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
