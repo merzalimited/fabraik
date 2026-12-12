@@ -4431,7 +4431,8 @@ test('home owner queue: --projects lists the Home\'s coordinated projects by nam
 
 // new behaviour: card #249. Oracle: the enrolled entry's hand-written board (organization enrolled-owner, project 7) and
 // repository, distinct from the Home's own configured ones, and the clone's own job/27 worktree, which only git run in
-// the clone lists.
+// the clone lists. new behaviour: card #249, review repair G. Oracle: the repair plan's unread text for the board's
+// coordinator choice.
 test('home owner queue: --project with --clone collects the enrolled project from its own board and repository, running git in its clone', async (t) => {
   const { clone, worktree, read } = enrolledHome(t);
   const collected = await read(['--project=enrolled', `--clone=${clone}`]);
@@ -4446,6 +4447,7 @@ test('home owner queue: --project with --clone collects the enrolled project fro
   assert.equal(shownCard.worktree, worktree, 'git listed the clone\'s worktrees, not the Home\'s');
   assert.deepEqual(readSources(collected.reads), { boards: [`organization:${ENROLLED_OWNER}#${ENROLLED_PROJECT}`], repositories: [ENROLLED_REPOSITORY] });
   assert.deepEqual(collected.reads.filter((args) => args.join(' ').includes(BOARD_OWNER)), [], 'no read names the Home\'s own board');
+  assert.deepEqual(document.board.coordinator, { unread: 'this project is enrolled in a Home, which runs its coordinator' });
 });
 
 // new behaviour: card #249. Oracle: the merge report the existing report command prints for a waited merge, here for the

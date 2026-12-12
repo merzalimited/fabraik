@@ -1021,6 +1021,25 @@ test('local retro home data: a clone that two Homes list gets no card, with that
   assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
 });
 
+// new behaviour: card #249, review repair E. Oracle: the repair plan's fault text, naming the entry's repository and then
+// the folder's origin, written by hand.
+test('local retro home data: an enrolled folder whose origin is not its Home entry\'s repository gets no card, naming both', async (t) => {
+  const MOVED = 'example-owner/moved-repo';
+  const w = homeWorld(t, bothEnrolled);
+  w.origins[w.folder('own/projects/other')] = `https://github.com/${MOVED}.git`;
+  proposing(w, [
+    [MOVED, card('Tidy the moved board', { workstream: 'Product' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  const why = reasons(w.body());
+  assert.equal(why[MOVED], `its Home enrolls that folder as ${OTHER}, not ${MOVED}, so run check-enrollment`);
+  assert.equal(why[TYPED], null);
+  assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
+});
+
 test('the weekly retro offers one card for each title in a project', async (t) => {
   const w = world(t);
   w.claude('own/a.jsonl', [said(w.folder('own'), 'Keep the weekly summary short and plain')]);

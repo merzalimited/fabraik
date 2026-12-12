@@ -11834,6 +11834,17 @@ test("Home enrollment accepts a script-free clone's declared card kinds, types o
   assert.ok(none.includes(`Record "cardKinds": ${JSON.stringify({ labels: HOME_KIND_LABELS })}`), `the Home's labels are recorded; ${none}`);
 });
 
+// new behaviour: card #249, review repair F. Oracle: the repair plan's recorded value, the entry's own hand-written labels
+// with its types dropped, never the Home's labels.
+test("Home enrollment records a script-free clone's own labels when it declares types on a personal board", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const custom = { ...HOME_KIND_LABELS, task: 'chore' };
+  const said = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: custom, types: ORG_KIND_TYPES } } })(1);
+  assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
+  const recorded = said.split('\n').filter((line) => line.startsWith('Record "cardKinds": '));
+  assert.equal(recorded.length, 1, said);
+  assert.deepEqual(JSON.parse(recorded[0].slice('Record "cardKinds": '.length)), { labels: custom });
+});
+
 // new behaviour: a recorded value that is not a card-kind declaration is named, with its problem
 test('Home enrollment fails card kinds that are malformed, naming cardKinds', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   const said = enrollmentFixture(t, false, { productConfig: productKinds(HOME_KIND_LABELS), home: { ...ENROLLED_HOME, cardKinds: { labels: { epic: 'epic' } } } })(1);

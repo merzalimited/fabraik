@@ -1965,6 +1965,88 @@ test('a home whose roster is a dangling link is still a home: its folders under 
   assert.ok(route.titles(cache()).includes(HOME_OWN_TITLE), "the Home's own queue still shows");
 });
 
+// new behaviour: card #249, review repair H1. Oracle: the repair plan's H1, a path that cannot hold the roster being no
+// Home, and the folder-unreadable problem line a registered file gave before any Home check.
+test('a registered file or a folder whose .agents is a file is no home, and a healthy sibling is still read', async (t) => {
+  const route = homeRoute(t);
+  const file = join(route.base, 'plain-file');
+  writeFileSync(file, 'not a folder');
+  const dotted = join(route.base, 'dotted');
+  mkdirSync(dotted);
+  writeFileSync(join(dotted, '.agents'), 'not a folder');
+  const DOTTED_TITLE = 'Card of a folder whose .agents is a file';
+  const { home, cache } = releasedHome(t, [file, dotted, route.other]);
+  const runCollector = (repository, via) => (repository === dotted && via === undefined
+    ? collectorDocument({ items: [{ card: 5, title: DOTTED_TITLE, category: 'question', question: 'Which dotted?' }] })
+    : route.runCollector(repository, via));
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return structuredClone(route.roster);
+  };
+  await assert.doesNotReject(refresh({ home, runCollector, runRoster }));
+
+  assert.deepEqual(route.rosters, [], 'no roster is read');
+  assert.ok(route.titles(cache()).includes(OTHER_TITLE), 'the healthy sibling is still read');
+  assert.ok(route.titles(cache()).includes(DOTTED_TITLE), 'the folder whose .agents is a file is read as a plain repository');
+  const fileLines = cache().problems.filter((line) => line.startsWith('plain-file: '));
+  assert.equal(fileLines.length, 1, JSON.stringify(cache().problems));
+  assert.match(fileLines[0], new RegExp(`^plain-file: folder unreadable: ENOTDIR: not a directory, \\w+ '${literal(file)}'$`));
+});
+
+// new behaviour: card #249, review repair H2. Oracle: the repair plan's H2, the machine record's own spelling of the clone
+// being its card key, which `act` checks against that record.
+test('a clone registered through another spelling of its path keeps that spelling as its key while read through home', async (t) => {
+  const route = homeRoute(t);
+  const alias = join(route.base, 'alias');
+  try { symlinkSync(route.clone, alias, 'junction'); } catch { return t.skip("the platform cannot create a symbolic link"); }
+  const { home, cache } = releasedHome(t, [route.homeRepository, alias]);
+  const reads = [];
+  const runCollector = (repository, via) => {
+    reads.push({ repository, via });
+    return route.runCollector(repository === alias ? route.clone : repository, via);
+  };
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return structuredClone(route.roster);
+  };
+  await refresh({ home, runCollector, runRoster });
+
+  assert.deepEqual(route.rosters, [route.homeRepository], "the Home's roster is read once");
+  assert.deepEqual(reads.filter(({ repository }) => repository === alias || repository === route.clone),
+    [{ repository: alias, via: { home: route.homeRepository, name: ENROLLED } }], 'the clone is read once, through the Home, by its registered spelling');
+  const key = `${alias}#${ENROLLED_CARD}`;
+  assert.deepEqual(cache().items.filter((item) => item.title === ENROLLED_TITLE).map((item) => item.key), [key], 'the card is keyed by the registered spelling');
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE));
+
+  const acted = spawnSync(process.execPath, [QUEUE, 'act', key, 'park', route.version, '--home', home], { encoding: 'utf8' });
+  assert.doesNotMatch(acted.stderr, /no cached item|machine record does not list/, `act finds the item and its listed repository: ${acted.stderr}`);
+});
+
+// new behaviour: card #249, review repair H3. Oracle: the repair plan's H3 withheld cause, naming the two Homes in record
+// order, written by hand.
+test('a clone two homes enroll is read through neither and names both', async (t) => {
+  const route = homeRoute(t);
+  const hub = join(route.base, 'hub');
+  mkdirSync(join(hub, '.agents'), { recursive: true });
+  writeFileSync(join(hub, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  const HUB_TITLE = "The second Home's own card";
+  const { home, cache } = releasedHome(t, [route.homeRepository, hub, route.other]);
+  const runCollector = (repository, via) => (repository === hub && via === undefined
+    ? collectorDocument({ items: [{ card: 6, title: HUB_TITLE, category: 'question', question: 'Which hub?' }] })
+    : route.runCollector(repository, via));
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return repository === hub ? { format: 1, projects: [{ name: 'shared', path: route.clone }] } : structuredClone(route.roster);
+  };
+  await refresh({ home, runCollector, runRoster });
+
+  assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone), [], 'the clone is read through no Home');
+  assert.deepEqual(cache().problems.filter((line) => line.startsWith(`${ENROLLED}: `)),
+    [`${ENROLLED}: not read, as more than one Home enrolls it: ${route.homeRepository}, ${hub}`]);
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE) && !route.titles(cache()).includes(ENROLLED_TITLE), 'nothing of the clone is drawn');
+  for (const title of [HOME_OWN_TITLE, HUB_TITLE, OTHER_TITLE]) assert.ok(route.titles(cache()).includes(title), `${title} still shows`);
+});
+
 // new behaviour, beside a guard that holds at the base: a key read through the Home gives no write path. The Home's
 // reader and the unregistered clone's own reader both record any call.
 test('a write on a key read through home stays refused and reaches neither the home nor the product', async (t) => {
