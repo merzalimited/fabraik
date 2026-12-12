@@ -63,7 +63,7 @@ import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 import { JIRA_IDENTIFIER, LINEAR_IDENTIFIER, isAzureIdentifier } from './lib/tracker.mjs';
 
-const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off> | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
+const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
 // The pair naming a Home's enrolled project, which the reads, `report` and every write verb but `approve-deferral` take.
 const ENROLLED_OPTIONS = { project: { type: 'string' }, clone: { type: 'string' } };
 const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' }, ...ENROLLED_OPTIONS };

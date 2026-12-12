@@ -31,6 +31,7 @@ stays in the home's space.
 | Job watch | home root | `node scripts/coordinator.mjs forward --project <name> [--retry]` | the entry's verified clone and full Herdr space |
 | Overlap read before each start | home root | `node scripts/board.mjs --all --project <name>` | the entry's board |
 | Ready ordering and the stale-claim move | home root | `node scripts/board-move.mjs --project <name> [--top] <N> <column>` | the entry's board |
+| Queue panel answer for an enrolled card | home root | **Batch review** step 1, as **A queue panel answer** in [herdr-lead.md](herdr-lead.md) runs it, reading the waiting jobs with `node scripts/board.mjs --status="Awaiting push" --project <name>`, the job worktree `git -C <clone> worktree list --porcelain` registers and its saved write-up there | the entry's board and clone |
 | Stale-claim reads and assignee removal | home root | `gh issue view <N> --repo <repository>` and `gh issue edit <N> --repo <repository>`, with the board read of [claim-reads.md](claim-reads.md) taking the entry's board owner and repository | the entry's repository |
 | Root update | home root | `node scripts/coordinator.mjs follow-main --project <name> <local> <origin>` | the entry's clone |
 | Project sweep | home root | `node scripts/coordinator.mjs sweep --project <name>` | the enrolled clone after its six preflight reads and origin check |

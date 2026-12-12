@@ -66,30 +66,36 @@
 //
 // `act` writes nothing local and takes no write lock. Its action is `park`, `answer`, `keep`, `drop` or `pick` and its
 // version 64 lowercase hex; a `pick` takes the number of the weekly retro proposal to make a card, in place of a reply.
-// It finds the cached item whose `key` is the one given and runs `node
-// <repository>/scripts/owner-queue.mjs act --card=<n> --action=<action> --version=<version> [--reply=<reply>]
-// [--proposal=<k>]` in that
-// repository, with no shell and the collector's timeout; that command reads the queue again and writes to the card only
-// for the item the panel drew. No such item, an item without a version (from an older collector) or a refusal there
-// exits 1 with the reason. Where the reader's last line is `owner-queue: undo record <record>`, `act` prints the record
-// and a newline on stdout for the panel to hold; otherwise it prints nothing.
+// It finds the cached item whose `key` is the one given; its repository must be one the machine record lists or a listed
+// Home enrolls. It runs `node <repository>/scripts/owner-queue.mjs act --card=<n> --action=<action> --version=<version>
+// [--reply=<reply>] [--proposal=<k>]` there, an answer to a merge going to `relay --card=<n> --version=<version>
+// --reply=<reply>` instead, or for an enrolled clone the same verb in the Home, `node <home>/scripts/owner-queue.mjs ...
+// --project=<name> --clone=<repository>`, with no shell and the collector's timeout; that command reads the queue again
+// and writes to the card only for the item the panel drew. No such item, an item without a version (from an older
+// collector) or a refusal there exits 1 with the reason. Where the reader's last line is `owner-queue: undo record
+// <record>`, `act` prints the record and a newline on stdout for the panel to hold; otherwise it prints nothing.
+//
+// Each write, `act`, `undo`, `move` and `show-first`, finds where it runs as a refresh selects its sources, except that
+// it never runs the written repository's own reader, not even for its roster. Before any reader runs but the other Homes'
+// roster reads, it exits 1 with the cause for a repository the machine record neither lists nor reaches through a Home,
+// one a refresh withholds, one in the `projects/` folder of a Home whose roster could not be read, listed or enrolled
+// elsewhere or not, with that Home's cause, and one without a queue reader.
 //
 // `undo <key> <action> <record>` takes back a `park`, `keep` or `drop` as the record the reader gave says, and writes
-// nothing local. The key's repository must be one the machine record lists; it runs `node
-// <repository>/scripts/owner-queue.mjs undo --card=<n> --action=<action> --record=<record>` there, with no shell and the
-// collector's timeout, and prints nothing. An unlisted repository, a repository without a queue reader or a refusal
-// there exits 1 with the reason.
+// nothing local. It runs `node <repository>/scripts/owner-queue.mjs undo --card=<n> --action=<action> --record=<record>`
+// there, or for an enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the
+// collector's timeout, and prints nothing. A refusal there exits 1 with the reason.
 //
 // `move <key> <move> <version> [<place>]` hands a Board move, `ready`, `backlog`, `up` or `place`, on the card in `key` at
 // the version the panel drew, and writes nothing local; `place` takes the 1-based place in the build order and no other
 // move does. It runs `node <repository>/scripts/owner-queue.mjs move --card=<n> --move=<move> --version=<version>`, with
-// `--to=<place>` for `place`, there, with no shell and the collector's timeout, and prints nothing. An unlisted repository, a
-// repository without a queue reader or a refusal there exits 1 with the reason.
+// `--to=<place>` for `place`, there, or for an enrolled clone in the Home with `--project=<name> --clone=<repository>`,
+// with no shell and the collector's timeout, and prints nothing. A refusal there exits 1 with the reason.
 //
 // `show-first <key> <on|off>` hands the Show me first state of the card in `key` to its repository, and writes nothing
-// local. It runs `node <repository>/scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>` there, with no shell and
-// the collector's timeout, and prints nothing. An unlisted repository, a repository without a queue reader or a refusal
-// there exits 1 with the reason.
+// local. It runs `node <repository>/scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>` there, or for an
+// enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout, and
+// prints nothing. A refusal there exits 1 with the reason.
 //
 // `report <key>` prints the report of the merge in `key`, `<repository>@<sha>`, the sha 40 or 64 lowercase hex. The
 // repository must be one the machine record lists or a listed Home enrolls. It runs `node <repository>/scripts/owner-queue.mjs
@@ -1401,13 +1407,25 @@ async function act({ home, key, action, version, reply }) {
 
 // The folder whose `scripts/owner-queue.mjs` serves `repository` and the arguments naming it there: the repository with
 // none where a refresh reads it itself, or the registered Home that enrolls it with `--project=<name> --clone=<repository>`.
-// It throws, running nothing, where the machine record does not list `repository`, the one `key` names, or the source is
-// withheld, with that cause.
+// The sources are those a refresh selects, except that `repository`'s own reader never runs, not even for its roster,
+// which counts as enrolling nothing. It throws, running nothing but the other Homes' roster reads, where the source is
+// withheld, with that cause; where `repository` lies in the `projects/` folder of a Home whose roster could not be read,
+// with that Home's cause, whether the machine record lists it or another Home enrolls it; and where the machine record
+// does not list `repository`, the one `key` names.
 async function readerSource(home, key, repository) {
-  const sources = await selectSources(readRecord(statePaths(home), home).repositories, runRosterProcess);
+  const target = pathIdentity(repository);
+  const runRoster = (folder) => (pathIdentity(folder) === target ? { format: COLLECTOR_FORMAT, projects: [] } : runRosterProcess(folder));
+  const sources = await selectSources(readRecord(statePaths(home), home).repositories, runRoster);
   const source = sources.find((entry) => entry.repository === repository);
+  if (source?.withheld !== undefined) throw new Error(`${key}: ${source.withheld}`);
+  const unreadHome = sources.find(({ repository: folder, rosterUnread }) => rosterUnread !== undefined
+    && target.startsWith(`${pathIdentity(join(folder, 'projects'))}${sep}`));
+  if (unreadHome !== undefined) {
+    // The same text selectSources gives a registered folder there, so a write and a refresh name one cause.
+    const cause = /** @type {string} */ (unreadHome.rosterUnread).slice(`${ROSTER_UNREAD}: `.length);
+    throw new Error(`${key}: not read, as its Home's project roster could not be read: ${cause}`);
+  }
   if (source === undefined) throw new Error(`${key}: the machine record does not list ${repository}`);
-  if (source.withheld !== undefined) throw new Error(`${key}: ${source.withheld}`);
   const { via } = source;
   return { folder: via?.home ?? repository, pair: via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`] };
 }

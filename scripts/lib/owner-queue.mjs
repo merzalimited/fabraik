@@ -10,7 +10,7 @@
 // account `gh api user --jq .login` names (null where it cannot be read or the tracker is not GitHub). `collect` reads
 // the configured board and repository unless given `board`, a Home's enrolled project's board identity, and
 // `repositoryName`, its `<owner>/<name>`, which it reads in their place; the write routes write to them too, and take
-// `project`, the enrolled project's name, which board-move's `--project` and the relay line name. Imports are Node
+// `project`, the enrolled project's name, which the relay line names. Imports are Node
 // built-ins, the board toolkit's own modules, the run's card read and state-line writer and the settings validator.
 //
 // A merge item is an `Awaiting push` card the owner can be shown now, under the facts of the `resume` skill's batch
@@ -70,7 +70,7 @@ import { main as moveCard } from '../board-move.mjs';
 import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, HERDR_HOLDS, HTML_COMMENT, readable, readCard, readDeferralApproval, readFetchedSettings, REPLY_MAX, redact, reviewFingerprint, saysNoVisualChange, SCREENSHOT, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
-import { lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery } from './board-move.mjs';
+import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
 import { isContentUnresolved, newestClaim, normalizeItem, whatToBuildSection } from './board.mjs';
 import { isFailedEmptyRead, readBoard, readDetails } from './board-read.mjs';
 import { detailUnread } from './board-rules.mjs';
@@ -567,11 +567,25 @@ function queueRepository(executor, repositoryName) {
   return repository;
 }
 
-// Moves card to the Status column `status` through scripts/board-move.mjs, which reports to `output`, on the board the
-// working Home lists for `project` where given.
-function moveTo(card, status, executor, output, project) {
-  const args = [...(project === undefined ? [] : ['--project', project]), String(card), status];
-  if (moveCard(args, { ghExec: executor, output }) !== 0) throw new Error(`card ${card} could not be moved to ${status}`);
+// Moves card to the Status column `status` through scripts/board-move.mjs, which reports to `output`, or, given `board`,
+// an enrolled project's board identity the write's queue read validated, on that board through `moveCards`, so neither
+// the Home's own tracker nor its roster is read again. A move to Ready there wakes the coordinator once as board-move
+// does, a failed wake being an advisory on `output` that never changes the outcome.
+function moveTo(card, status, executor, output, board) {
+  if (board === undefined) {
+    if (moveCard([String(card), status], { ghExec: executor, output }) !== 0) throw new Error(`card ${card} could not be moved to ${status}`);
+    return;
+  }
+  let moved;
+  try {
+    [moved] = moveCards([{ issueNumber: card, statusName: status }], executor, 'Status', board);
+  } finally {
+    // As board-move, a requested Ready move wakes even where the move failed, unless it was already there.
+    if (isReady(status) && moved?.skipped !== true) {
+      const failed = wakeCoordinator();
+      if (failed) output.error(`owner-queue: the coordinator was not woken: ${failed}`);
+    }
+  }
 }
 
 // The owner's reply as one line, refused where it is empty or over REPLY_MAX characters or holds what `redact` takes for a
@@ -669,18 +683,18 @@ export function act({ card, action, version, reply, proposal, output, ...readers
   const { facts, item } = drawnItem(card, version, readers);
   if (action === 'answer' && item.category === 'merge') throw new Error(MERGE_ANSWER);
   if (!ROUTES[action]?.(item, proposal)) throw new Error(`${action} does not answer card ${card}'s ${item.category} item: answer in chat`);
-  const { executor, hostname, project } = readers;
+  const { executor, hostname, board } = readers;
   const repository = queueRepository(executor, readers.repositoryName);
   const { nameWithOwner } = repository;
   if (action === 'park') {
     writeStateLine(card, PARKED_LINE, { exec: executor, repository });
     withBodyFile(parkHold(card, hostname), (file) => executor(['issue', 'comment', String(card), '--repo', nameWithOwner, '--body-file', file]));
-    moveTo(card, 'Backlog', executor, output, project);
+    moveTo(card, 'Backlog', executor, output, board);
   } else if (action === 'keep') executor(['issue', 'edit', String(card), '--repo', nameWithOwner, '--title', item.title.slice(PROPOSED.length)]);
   else if (action === 'pick') fileDraft({ card, proposal, body: facts.get(card).body, login: readers.login, nameWithOwner }, executor);
   else {
     executor(['issue', 'close', String(card), '--repo', nameWithOwner, '--reason', 'not planned']);
-    moveTo(card, 'Done', executor, output, project);
+    moveTo(card, 'Done', executor, output, board);
   }
   output.log(`owner-queue: card ${card}: ${action} written`);
   if (UNDOABLE.includes(action)) output.log(`owner-queue: undo record ${JSON.stringify(undoRecord(facts.get(card)))}`);
@@ -728,7 +742,7 @@ export async function relayAnswer({ card, version, reply, relay, output, ...read
  * earlier writes standing.
  * @param {{ card: number, action: string, record: string, output: QueueOutput } & QueueReaders} request
  */
-export function undo({ card, action, record, output, tracker, executor, hostname, login, board, repositoryName, project }) {
+export function undo({ card, action, record, output, tracker, executor, hostname, login, board, repositoryName }) {
   if (tracker !== 'github') throw new Error(GITHUB_ONLY);
   if (!Number.isSafeInteger(card) || card <= 0) throw new Error(`${JSON.stringify(card)} is not a card number`);
   if (!UNDOABLE.includes(action)) throw new Error(`${JSON.stringify(action)} has no Undo: correct it in chat`);
@@ -768,7 +782,7 @@ export function undo({ card, action, record, output, tracker, executor, hostname
     replaced = previous;
   }
   if (action === 'park') {
-    moveTo(card, AWAITING_PUSH, executor, output, project);
+    moveTo(card, AWAITING_PUSH, executor, output, board);
     if (replaced !== undefined) writeStateLine(card, lastStateLine(replaced), { exec: executor, repository });
     executor(['api', '-X', 'DELETE', `repos/${nameWithOwner}/issues/comments/${/** @type {RegExpExecArray} */ (COMMENT_ID.exec(hold.url))[1]}`]);
   } else if (action === 'keep') executor(['issue', 'edit', String(card), '--repo', nameWithOwner, '--title', `${PROPOSED}${issue.title}`]);
@@ -825,7 +839,7 @@ export function moveOnBoard({ card, move, version, to, output, ...readers }) {
   if (move === 'up' && rank === 0) throw new Error(`card ${card} is first in the build order already`);
   if (move === 'place' && target > ranked.length) throw new Error(`card ${card} cannot take place ${target}: the build order ends at place ${ranked.length}`);
   if (move === 'place' && target === rank + 1) throw new Error(`card ${card} is at place ${target} already`);
-  const { executor, board: identity, project } = readers;
+  const { executor, board: identity } = readers;
   if (move === 'ready') {
     if (ranked.length > 0) {
       try {
@@ -834,8 +848,8 @@ export function moveOnBoard({ card, move, version, to, output, ...readers }) {
         throw new Error(`card ${card} was not moved to Ready: its place last in the build order could not be set: ${cause(error)}`);
       }
     }
-    moveTo(card, 'Ready', executor, output, project);
-  } else if (move === 'backlog') moveTo(card, 'Backlog', executor, output, project);
+    moveTo(card, 'Ready', executor, output, identity);
+  } else if (move === 'backlog') moveTo(card, 'Backlog', executor, output, identity);
   else {
     const place = move === 'up' ? rank : target;
     const others = ranked.filter((each) => each.card !== card);
