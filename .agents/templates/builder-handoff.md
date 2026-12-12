@@ -78,7 +78,9 @@ Standing contract:
   runtime created for this dispatch: before any edit, confirm that `pwd` prints a path under
   `.claude/worktrees/agent-` and that `git rev-parse HEAD` prints that commit; otherwise edit nothing and stop,
   reporting both. Then run `ln -s <path> node_modules` with the job worktree's `node_modules` path the handoff names,
-  never `npm ci` or `npm install`, and leave no other file git ignores apart from your run log.
+  never `npm ci` or `npm install`. As the last step before you report, run `unlink node_modules` only if
+  `readlink node_modules` still prints that path, so anything that replaced the link stays, and leave no other file
+  git ignores apart from your run log.
 - Log each focused check through `node scripts/run-log.mjs`. Verify and report each intended test's result,
   including every affected existing test, and the executed count under `docs/TESTING-STRATEGY.md`'s selection
   and executed-evidence rule. Cite the approved requirement for any intentional change to an expected result

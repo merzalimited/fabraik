@@ -30,9 +30,9 @@ a half-built slice.
 
 1. **Dispatch.** Run `git rev-parse HEAD` in the job worktree and fill each handoff's `Working directory:` as
    `isolated worktree from <that commit>`, and name in its task the job worktree's absolute `node_modules` path,
-   which the builder links into its helper instead of installing dependencies. Before dispatching, append
-   `isolated dispatch <slice> from <commit>: pending` to the job worklog, and as soon as the runtime names the
-   helper's path and branch, append them to that line's slice as `helper <slice>: <path> <branch>`.
+   which the builder links into its helper instead of installing dependencies and removes before it reports. Before
+   dispatching, append `isolated dispatch <slice> from <commit>: pending` to the job worklog, and as soon as the runtime
+   names the helper's path and branch, append them to that line's slice as `helper <slice>: <path> <branch>`.
 2. **Transport.** Go on only when the builder's report ends with the completion line it was asked for; a stopped or
    capped builder's helper is kept where the runtime left it, and its work follows the handoff template's capped route.
    Enter the helper with `EnterWorktree`. Read `git diff --name-only -z --no-renames HEAD`,
@@ -45,7 +45,8 @@ a half-built slice.
    fresh dispatch. Enter the job worktree again, check its HEAD, and move the helper's run log,
    `.claude/worklog/worktree-agent-<id>.md` in the helper, to this worktree's `.claude/worklog/helper-<id>.md` with
    `mv`, which keeps it, then run `rmdir <helper>/.claude/worklog`, which removes that folder only once it is empty.
-   Never bypass a commit gate's refusal.
+   If `readlink <helper>/node_modules` still prints the `node_modules` path the handoff named, run
+   `unlink <helper>/node_modules`; anything else there stays for the cleanup command to keep. Never bypass a commit gate's refusal.
 3. **Merge back** one slice at a time, in finish order. In the job worktree run
    `git diff --binary --no-renames <base> <transport commit> > .claude/worklog/helper-<name>.patch` and
    `git apply --exclude=.agents/factory-manifest.json .claude/worklog/helper-<name>.patch`, then regenerate what the
@@ -57,9 +58,9 @@ a half-built slice.
    Update local main does: its `HEAD` equals the target recorded when it was selected, and `git status --porcelain`
    prints nothing; select one again by that step when either check fails or its path is gone. From the job worktree,
    run `node "<verifier>/scripts/closeout-cleanup.mjs" <issue> --helpers`. The command first checks, without changing
-   anything, that nothing uses the helper and that it holds nothing beyond its committed files and the
-   `node_modules` link. Only then does it unlock a locked helper, check everything again before removing that link and
-   again before removing the helper with plain `git worktree remove`, relocking it if a check fails. It deletes the
+   anything, that nothing uses the helper and that it holds nothing beyond its committed files. Only then does it
+   unlock a locked helper and check everything again before removing the helper with plain `git worktree remove`,
+   relocking it if a check fails. It deletes the
    helper's branch with `git update-ref --no-deref -d` only while the branch still holds the commit it proved landed on
    the local `job/<issue>` branch, and keeps the branch otherwise. It never touches the job worktree or branch, and it
    keeps and reports every other helper. Never remove a helper with `--force` or `rm -rf`, which leaves git's record of

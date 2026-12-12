@@ -51,7 +51,7 @@
     },
     {
       "path": ".agents/skills/closeout/SKILL.md",
-      "sha256": "8848f90a70656b97d7c23f4ff6f5131e3cc8dfe2fe61656ae0a42bfe50483018"
+      "sha256": "f256b4f064f19fff429b3032f1ce10050621aea4cd378a38265b5aeaf1934180"
     },
     {
       "path": ".agents/skills/closeout/references/deferred-cleanup.md",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
-      "sha256": "9a9b7a8e63ea5066a4a1a8e3e2c61c2b947bd964c0514d6345d26177853b9eac"
+      "sha256": "a2d8b05de240eba7ce150532f1140470a6c5098a3cf242950c3ad71fd35fa285"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -463,7 +463,7 @@
     },
     {
       "path": ".agents/templates/builder-handoff.md",
-      "sha256": "34dbccaddbadb6f677482c0ae046f84756e890e02347b5acbb9401b29256eac9"
+      "sha256": "d56d0e91e05f66860ed5653cdc2a139d80181106d55bfdff151f3a9f537f285a"
     },
     {
       "path": ".agents/templates/planner-handoff.md",
@@ -719,7 +719,7 @@
     },
     {
       "path": ".claude/skills/closeout/SKILL.md",
-      "sha256": "8848f90a70656b97d7c23f4ff6f5131e3cc8dfe2fe61656ae0a42bfe50483018"
+      "sha256": "f256b4f064f19fff429b3032f1ce10050621aea4cd378a38265b5aeaf1934180"
     },
     {
       "path": ".claude/skills/closeout/references/deferred-cleanup.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
-      "sha256": "9a9b7a8e63ea5066a4a1a8e3e2c61c2b947bd964c0514d6345d26177853b9eac"
+      "sha256": "a2d8b05de240eba7ce150532f1140470a6c5098a3cf242950c3ad71fd35fa285"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",

@@ -240,10 +240,13 @@ the private temporary folders `scripts/run-log.mjs` gives each run, and removes 
 another job's. It also removes each of the job's inactive helper worktrees, `.claude/worktrees/agent-*`, through plain
 `git worktree remove`, once the helper's `transport: job/<issue>` commit ties it to the job, every file that commit
 changed apart from `.agents/factory-manifest.json` is proven landed with its mode, and nothing uses the helper or holds
-anything in it beyond its committed files and a `node_modules` link to the job worktree's own; it then deletes the
+anything in it beyond its committed files; it then deletes the
 helper's `worktree-agent-*` branch with `git update-ref --no-deref -d` only while the branch still holds that commit,
 and keeps it otherwise. It keeps and reports any other helper, which the leftover rule settles, keeps the job worktree
-while a kept helper links into it, and nothing removes a helper with `--force` or `rm -rf`.
+while one of the job's own helpers is kept, and nothing removes a helper with `--force` or `rm -rf`. A helper no
+transport commit ties to a card, such as one whose builder stopped before transport, is reported and left in place;
+before the cleanup command runs for a job that dispatched isolated builders, settle each of its `isolated dispatch`
+worklog lines as step 5 of [Parallel slices](../resume/references/parallel-slices.md) says.
 The `--sweep` run, at a home, also removes the system temporary folder's entries named `<repository>-<issue>` for a
 finished job, and the job's worktrees registered there, under the job's class; it holds any name more than one job
 could claim, and every such name where no home lists the repositories.
