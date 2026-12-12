@@ -34,7 +34,7 @@ import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecord, readManagedRecordSnapshot, readWorktreeRecords, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, CODEX_ROOT_THREAD, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader } from './runtimes.mjs';
 import { cardRef, trackerOf } from './tracker.mjs';
-import { contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
+import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
 
@@ -1770,8 +1770,8 @@ const WORKFLOW_ROOT_MARK = 'FABRAIK_WORKFLOW_ROOT=';
 export const ENVIRONMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for `suffix`.
 const jobTerminalName = (root, suffix) => basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
-// The launch marks of a job; only a Claude job carries its pinned workflow root `workflowRoot`, and only a Claude job a home
-// starts for an enrolled project the GitHub id `repositoryId` of the repository it is bound to.
+// The launch marks of a job; only a pinned job, a Claude job or a home's fresh Codex job, carries its pinned workflow root
+// `workflowRoot`, and only a job a home starts for an enrolled project the GitHub id `repositoryId` of the repository it is bound to.
 export const jobLaunchMarks = (card, runStart, workflowRoot, repositoryId) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
   `PRE_APPROVED_RUN_CARD=${card}`, ...(repositoryId === undefined ? [] : [`PRE_APPROVED_RUN_REPO=${repositoryId}`]), 'FABRAIK_COORDINATED_JOB=1',
   ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];
@@ -3862,14 +3862,16 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // A home coordinating the project at `root` from `coordinatorRoot` reads and moves the board `readBoard` names, verifies `parent`
 // in its own space and opens tabs in the project's. The job takes its coordinator setting and installed runtimes from the
 // home's fetched main, through `homeGit`, and before any Herdr call it refuses, exit 1, unless the home's list holds an entry
-// for the clone at `root` that launchableEntry admits. Before any label, send or run it refuses, exit 1, while the
-// project's own space runs a Coordinator, and refuses any Codex job, fresh, recorded or stopped, whose binding needs a
-// Coordinator in the project's space. A fresh start pauses, exit 1, while its root's follow-main owes a drain, and a
+// for the clone at `root` that launchableEntry admits. Under `capLock`, before any label, send or run, it refuses, exit 1,
+// while the project's own space runs a Coordinator, and off Linux refuses any Codex job, fresh, recorded or stopped, whose
+// binding needs a Coordinator in the project's space. A fresh start pauses, exit 1, while its root's follow-main owes a drain, and a
 // project's also while the home's does, read through `homeGit` bound to `coordinatorRoot`. A home's job is bound to the
 // GitHub id of the project's origin: it refuses, exit 1, an origin that is not the github.com repository `repository`
 // names or whose id is not the entry's repositoryId, a recorded session whose fabraik.repository label is not that id and a workflow version without project-bound
-// publication, and launches the Claude job with PRE_APPROVED_RUN_REPO=<id> and the label fabraik.repository=<id>. The home owns
-// that job's workflow version: it is pinned in the home's store and launched at the home's root with homeJobPrompt.
+// publication, and launches the job with PRE_APPROVED_RUN_REPO=<id> and the label fabraik.repository=<id>. The home owns
+// that job's workflow version: it is pinned in the home's store and launched at the home's root with homeJobPrompt. A fresh
+// Codex job there checks the home's hooks first, and refuses, exit 1, unless the home is checked out at that version with no
+// tracked file changed.
 /** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
 export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
@@ -3892,19 +3894,6 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
   if (!space) {
     print(`No Herdr space has folder ${root}; open the coordinator first.`);
     return 1;
-  }
-  if (coordinatorRoot !== root) {
-    let own;
-    try {
-      own = await coordinatorTerminals({ root, herdrApp, hc, platform });
-    } catch (error) {
-      print(`Card ${card} not started: ${/** @type {Error} */ (error).message}`);
-      return 1;
-    }
-    if (own.terminals.some(({ running }) => running)) {
-      print(`Card ${card} not started: ${root} is coordinated from the home, but its own space ${space.id} still runs a Coordinator; close it first.`);
-      return 1;
-    }
   }
   const name = jobTerminalName(root, `-job-${card}`);
   let earlierRecords;
@@ -3964,9 +3953,14 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
     return 1;
   }
   const stopped = unfinished?.verdict === 'stopped' ? unfinished : undefined;
-  // The count and the launch share the cap lock, so two starts cannot both take the last place.
+  // The count and the launch share the cap lock, so two starts cannot both take the last place, and a product Coordinator
+  // opened while the start waits for the lock still refuses it.
   try {
     const result = await capLock(async () => {
+      if (coordinatorRoot !== root && (await coordinatorTerminals({ root, herdrApp, hc, platform })).terminals.some(({ running }) => running)) {
+        print(`Card ${card} not started: ${root} is coordinated from the home, but its own space ${space.id} still runs a Coordinator; close it first.`);
+        return 1;
+      }
       const limit = cap();
       if (limit !== 'off') {
         if (!Number.isInteger(limit) || limit < 1) throw new Error(`the cap must be a whole number of at least 1 or "off", not ${JSON.stringify(limit)}`);
@@ -4006,7 +4000,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       };
       const recordedRuntime = prebranchCodex || records.some(isCodexJobRecord)
         ? 'codex' : records.length > 0 ? 'claude' : undefined;
-      if (coordinatorRoot !== root && (runtimeOverride === 'codex' || jobChoice?.runtime === 'codex'
+      if (coordinatorRoot !== root && platform !== 'linux' && (runtimeOverride === 'codex' || jobChoice?.runtime === 'codex'
         || (recordedRuntime ?? runtimeOverride ?? jobChoice?.runtime ?? jobRuntimeUnder(runtime, settings.installed)) === 'codex')) {
         print(`Card ${card} not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.`);
         return 1;
@@ -4120,9 +4114,11 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       let codexPreflight;
       let predecessor;
       let prebranchReady;
+      const owner = coordinatorRoot;
       if (jobRuntime === 'codex') {
         if (!checkCodexHooks || !observeCodexBinding) throw new Error(CODEX_LAUNCH_HELD);
-        const hooks = await checkCodexHooks({ root });
+        // An enrolled project's Codex job runs at the home's root, so the hooks it loads are the home's.
+        const hooks = await checkCodexHooks({ root: owner });
         if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
         codexPreflight = hooks;
         if (records.length > 0) {
@@ -4159,11 +4155,11 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
       }
       // A Claude job runs its workflow from the store's verified copy of one commit: a fresh start's local main, a resume's
-      // recorded commit, or local main for a pre-pin job's resume. The home owns an enrolled project's workflow version.
+      // recorded commit, or local main for a pre-pin job's resume. The home owns an enrolled project's workflow version, and
+      // pins a fresh Codex job there too, whose hooks run from the home's checkout, so that checkout must be at the commit.
       let pin;
       let driftNotice;
-      const owner = coordinatorRoot;
-      if (jobRuntime === 'claude') {
+      if (jobRuntime === 'claude' || (entry && !predecessor)) {
         const store = workflowStore(owner);
         if (recorded?.workflow) {
           const { commit, mark } = recorded.workflow;
@@ -4191,6 +4187,10 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           pin = { commit, dir };
         } else {
           const commit = selectWorkflowVersion({ cwd: owner });
+          if (jobRuntime === 'codex' && !checkoutAtVersion({ cwd: owner, commit })) {
+            print(`Card ${card} not started: the home ${owner} is not checked out at its workflow version ${commit} with no tracked file changed; nothing was started.`);
+            return 1;
+          }
           pin = { commit, dir: join(store, commit) };
           ensureWorkflowSnapshot(owner, commit, pin.dir);
         }
@@ -4241,7 +4241,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       if (codexPreflight) {
         const { executable, verifyExecutable } = codexPreflight;
         const thread = predecessor?.binding.threadId;
-        const prompt = thread ? `Your session was resumed after a restart. Carry on with card #${card}.` : jobPrompt(card);
+        const prompt = thread ? `Your session was resumed after a restart. Carry on with card #${card}.` : entry ? homeJobPrompt(card, entry.name) : jobPrompt(card);
         const deliveryGuidance = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the show-me-first label waits for the owner.';
         const choice = predecessor ? predecessor.choice : jobChoice;
         const argv = [...marks, executable, ...CODEX_JOB_FLAGS, ...(thread ? ['resume', thread] : []),
@@ -4263,7 +4263,9 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           }
         }
         verifyExecutable();
-        const launched = await launch(['fabraik.runtime=codex', ...(choice ? [`fabraik.model=${choice.model}`, `fabraik.effort=${choice.effort}`] : [])], argv);
+        // A home's fresh Codex job is the only one pinned, and carries its repository and workflow version as labels.
+        const bound = pin ? [`fabraik.repository=${/** @type {{ id: string }} */ (verified).id}`, `fabraik.workflow=${pin.commit}`] : [];
+        const launched = await launch(['fabraik.runtime=codex', ...(choice ? [`fabraik.model=${choice.model}`, `fabraik.effort=${choice.effort}`] : []), ...bound], argv);
         if (launched.code !== 0) throw new Error(`hc run failed: ${failed(launched)}`);
         if (predecessor) {
           let address;
