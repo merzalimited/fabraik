@@ -7223,6 +7223,126 @@ test('ANTI-REGRESSION: sweep: a home clone whose preflight reads find a file mon
   assert.deepEqual(s.unexpected, []);
 });
 
+// A home whose one clone, alpha, holds finished job 5, its pull request merged, and card 5's landed helper agent-a1,
+// its branch listed throughout and its worktree registered at <clone>/.claude/worktrees/agent-a1 with `record`'s
+// fields, its folder present unless `absent`. A `late` helper registers just after the clone's first worktree list read.
+function homeHelper(s, { late = false, absent = false, record = {} } = {}) {
+  const [alpha] = homeClones(s, ['alpha']);
+  const job = join(s.mainDir, 'worktrees', alpha.name, 'job-5');
+  mkdirSync(job, { recursive: true });
+  alpha.records.push({ path: job, branch: 'refs/heads/job/5', head: OWN_TIP });
+  alpha.tips = { 5: OWN_TIP };
+  alpha.jobs = { 5: { prs: [listedPr({ headRefName: 'job/5', headRefOid: OWN_TIP, url: 'https://github.com/example/alpha/pull/42' })] } };
+  s.state.commits = { [OWN_TIP]: { inMain: reply(1) }, [MERGE]: { inMain: reply(0) } };
+  const helper = join(alpha.root, '.claude', 'worktrees', 'agent-a1');
+  if (!absent) mkdirSync(helper, { recursive: true });
+  const registration = { path: helper, branch: 'refs/heads/worktree-agent-a1', head: HELPER_TIP, ...record };
+  if (!late) alpha.records.push(registration);
+  let tip = /** @type {string | null} */ (HELPER_TIP);
+  let listings = 0;
+  const ref = 'refs/heads/worktree-agent-a1';
+  alpha.answers = {
+    ...landedAnswers(OWN_TIP),
+    [HELPER_LISTING_KEY]: () => reply(0, tip ? `${ref}\0\0${tip}\0transport: job/5 s1\n` : ''),
+    [`rev-parse --verify ${ref}`]: () => (tip ? reply(0, `${tip}\n`) : reply(128, '', 'fatal: Needed a single revision\n')),
+    [`rev-parse --verify --quiet ${ref}`]: () => (tip ? reply(0, `${tip}\n`) : reply(1)),
+    [`update-ref --no-deref -d ${ref} ${HELPER_TIP}`]: () => {
+      tip = null;
+      return reply(0);
+    },
+    'worktree list --porcelain -z': () => {
+      const listing = reply(0, worktreeListing([{ path: alpha.root, branch: 'refs/heads/main' }, ...alpha.records]));
+      listings += 1;
+      if (late && listings === 1) alpha.records.push(registration);
+      return listing;
+    },
+  };
+  return { alpha, helper };
+}
+
+// Each git command whose last `-C` names `folder`, from the word after it.
+const gitIn = (s, folder) => s.calls
+  .filter(([command, ...args]) => command === 'git' && args.lastIndexOf('-C') >= 0 && args[args.lastIndexOf('-C') + 1] === folder)
+  .map(([, ...args]) => args.slice(args.lastIndexOf('-C') + 2).join(' '));
+const fileMonitor = (alpha) => reply(0, `file:${join(alpha.root, '.git', 'config')}\0true\0`);
+
+test("sweep: a home sweep holds a clone whose registered helper's Git settings fail the preflight, and runs no other git command in that helper", { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const s = emptyScenario(t);
+  const { alpha, helper } = homeHelper(s);
+  alpha.preflightAt = { [helper]: { 'core.fsmonitor': fileMonitor(alpha) } };
+  const result = await s.cleanup(['--sweep']);
+  const report = JSON.stringify(result);
+  assert.ok([...result.out, ...result.err].some((line) => line.startsWith(`cleanup sweep: project alpha at ${alpha.root}: not swept: `) && line.includes(helper)), report);
+  assert.deepEqual(gitIn(s, helper).filter((command) => !command.startsWith('config ') && !command.startsWith('rev-parse --path-format=absolute --git-path ')), [], report);
+  assert.equal(result.exitCode, 4, report);
+  assert.deepEqual(s.unexpected, []);
+});
+
+test("sweep: a home sweep keeps a clone's helper whose Git settings fail the preflight, though it registered after the sweep's first read, and runs no git status in it", { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const s = emptyScenario(t);
+  const { alpha, helper } = homeHelper(s, { late: true });
+  alpha.preflightAt = { [helper]: { 'core.fsmonitor': fileMonitor(alpha) } };
+  const result = await s.cleanup(['--sweep']);
+  const report = JSON.stringify(result);
+  assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${helper}: `) && line.includes('core.fsmonitor')), report);
+  assert.deepEqual(gitIn(s, helper).filter((command) => command.startsWith('status ')), [], report);
+});
+
+test("sweep: a home sweep keeps a clone's helper whose file monitor appears before the worktree removal reads it", { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const s = emptyScenario(t);
+  const { alpha, helper } = homeHelper(s);
+  // Its reads are the upfront preflight's, the hold's and the removal entry's; only the third finds the file monitor.
+  let reads = 0;
+  alpha.preflightAt = { [helper]: { get 'core.fsmonitor'() {
+    reads += 1;
+    return reads >= 3 ? fileMonitor(alpha) : reply(1);
+  } } };
+  const result = await s.cleanup(['--sweep']);
+  const report = JSON.stringify(result);
+  assert.equal(gitIn(s, helper).filter((command) => command.startsWith('status ')).length, 1, report);
+  assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${helper}: `) && line.includes('core.fsmonitor')), report);
+});
+
+test("sweep: a home sweep keeps a run folder inside a clone's helper that registered after the sweep's first read, and runs no git ls-files in it", { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const s = emptyScenario(t);
+  const { alpha, helper } = homeHelper(s, { late: true });
+  alpha.preflightAt = { [helper]: { 'core.fsmonitor': fileMonitor(alpha) } };
+  // The temporary folder lies in the helper, so finished job 5's run folder does too; the clone tracks nothing there.
+  const temp = join(helper, 'tmp');
+  mkdirSync(temp);
+  const runFolder = join(temp, `${runFolderPrefix(join(s.mainDir, 'worktrees', 'alpha', 'job-5'))}x`);
+  mkdirSync(runFolder);
+  alpha.answers[`--literal-pathspecs -C ${alpha.root} ls-files -z -- ${relative(alpha.root, runFolder)}`] = reply(0);
+  const result = await s.cleanup(['--sweep'], { tmpdir: temp });
+  const report = JSON.stringify(result);
+  assert.ok(outLines(result).some((line) => line.startsWith(`retained run folder ${runFolder}: `) && line.includes('core.fsmonitor')), report);
+  assert.deepEqual(gitIn(s, helper).filter((command) => command.startsWith('ls-files ')), [], report);
+});
+
+test("sweep: a home sweep retires a clone's clean landed helper that registered after the sweep's first read", { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const s = emptyScenario(t);
+  const { helper } = homeHelper(s, { late: true });
+  const result = await s.cleanup(['--sweep']);
+  const report = JSON.stringify(result);
+  assert.ok(outLines(result).includes(`removed helper worktree ${helper}`), report);
+  assert.ok(outLines(result).includes('removed helper branch worktree-agent-a1'), report);
+  assert.equal(existsSync(helper), false, report);
+  assert.deepEqual(s.unexpected, []);
+});
+
+test('sweep: a home sweep still sweeps a clone whose absent helper Git lists as prunable, and retains that helper for pruning', { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const s = emptyScenario(t);
+  const { alpha, helper } = homeHelper(s, { absent: true, record: { prunable: true } });
+  // Git run in a folder that is gone fails before reading anything.
+  alpha.preflightAt = { [helper]: { 'core.hooksPath': reply(128, '', `fatal: cannot change to '${helper}': No such file or directory\n`) } };
+  const result = await s.cleanup(['--sweep']);
+  const report = JSON.stringify(result);
+  assert.deepEqual([...result.out, ...result.err].filter((line) => line.includes('not swept')), [], report);
+  assert.ok(result.out.some((line) => line.startsWith('sweep #5 ')), report);
+  assert.ok(outLines(result).includes(`retained helper worktree ${helper}: run \`git worktree prune\`, then this command again`), report);
+  assert.deepEqual(s.unexpected, []);
+});
+
 // A finished job's background processes: its merge watch, the gh launcher and gh-webhook forwarder it started, and a
 // delivery hold, each running with a job worktree as its working folder. The hand-written watch record names the watch,
 // launcher and forwarder by pid and start time, as `ps` prints it in the C locale and UTC, and the forwarding hook by id.
