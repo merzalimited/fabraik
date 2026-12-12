@@ -248,6 +248,10 @@ startable cards build meanwhile.
   `EnterWorktree`. On Codex, use [the physical workdir and shell prefix](references/codex.md#3-start-the-job).
   The active hook uses this authenticated entry for [Herdr cleanup](references/herdr-lead.md#a-merged-job).
   Require the observed HEAD to equal the recorded commit. Preserve and report a mismatch before edits.
+- **Starter safety rows.** On a product card, never the setup card or a starter document's card, while the
+  `sign-off`, `security review` or `hard to undo` row of `AGENTS.md` on fetched `main`, read in the job worktree, holds
+  `Starter:` text, add `show-me-first` to the card, a Herdr job's too, so finished work waits for the owner; if that
+  fails, hold and tell the owner. Stock `sign-off` has no `Starter:` clause, which confirms nothing.
 - After entering the verified job worktree or the worktree created for a parallel slice, read its project files and
   run its commands there, including read-only checks and packaging. Give file tools that worktree path when their
   default folder differs.
