@@ -80,7 +80,8 @@ findings rather than fixes. On the normal authorized dual-runtime route, the
 [supplemental reviewer](../.claude/agents/reviewer-supplemental.md) independently reads the same frozen tree and returns findings.
 [The review route](../.agents/skills/cross-review/SKILL.md#1-dispatch-the-required-seats-as-configured) owns how both passes stay independent.
 A dotted arrow carries a dispatch only when its condition holds. A widened trust perimeter
-calls the [security reviewer](../.claude/agents/security-reviewer.md) and a named escalation calls the
+calls the [security reviewer](../.claude/agents/security-reviewer.md), started alongside the reviewers on the same
+frozen tree, and a named escalation calls the
 [oracle](../.claude/agents/oracle.md). The session, architect, oracle, security reviewer and each reviewer ask
 their own [explorer](../.claude/agents/explorer.md) for bounded location work.
 
@@ -96,8 +97,9 @@ On both runtimes the handoff hook requires one non-empty line each for the worki
 command and construction mode. It rejects recognised command placeholders and unknown construction modes. A builder
 checks every labelled line before editing and stops on a decision the plan left open.
 
-A builder proves only its own slice. The full suite, every commit and the convergence evidence stay with the
-coordinating session, as [the `resume` skill](../.agents/skills/resume/SKILL.md#5-build) says under "5. Build".
+A builder proves only its own slice, through the slice's green checks the [`tdd` skill](../.agents/skills/tdd/SKILL.md)
+defines. The full suite, which runs once on the clean committed review head, every commit and the convergence evidence
+stay with the coordinating session, as [the `resume` skill](../.agents/skills/resume/SKILL.md#5-build) says under "5. Build".
 [Enforcement and instruction](AI-WORKFLOW-enforcement.md) explains how the hook works on each runtime.
 
 ### Discovery on each runtime

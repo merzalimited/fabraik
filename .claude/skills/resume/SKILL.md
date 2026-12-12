@@ -368,14 +368,14 @@ startable cards build meanwhile.
 - **Strict construction and clerical corrections.** Read
   [references/strict-construction.md](references/strict-construction.md) whole before the first handoff of any
   `strict-tdd` claim or of a review repair to one, and before authorizing any clerical correction.
-- Commit on the job branch after every green slice, and commit green work before any stop, handoff, replan or split
-  proposal. A local commit needs no authorisation; only the push does.
+- Commit on the job branch after every green slice, as the `tdd` skill defines one, and commit green work before any
+  stop, handoff, replan or split proposal. A local commit needs no authorisation; only the push does.
 - **Tester.** A job changes code unless every file it changes is documentation. In a job that changes code, once a
   slice is committed whose claim changes a protected invariant, as the repository's testing strategy defines one, or
   whose test's discrimination is genuinely in doubt, read [references/tester.md](references/tester.md) whole before
   dispatching the `tester` seat.
 - Wrap every executed check in `node scripts/run-log.mjs <label words> -- <command>` (plain unquoted label,
-  then a bare `--`) so the exit code is recorded by a script, not asserted: focused tests, the discrimination
+  then a bare `--`): focused tests, the discrimination
   evidence the `tdd` skill selects, lint,
   and the convergence checks `docs/TESTING-STRATEGY.md` names. The log lives at `.claude/worklog/<branch>.md`.
   On every agent-initiated rerun, supply a nonblank diagnosed reason through `RUN_LOG_RERUN_REASON`; for example,

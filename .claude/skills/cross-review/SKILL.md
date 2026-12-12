@@ -52,6 +52,8 @@ Before invoking the runner for a Codex seat, verify the installed matching hooks
 
 Set `--writer` to the family that wrote the diff. Give the command a fresh attempt name. Supply the approved plan,
 the pending checks and reviews, and the settled findings described in [Freeze the inputs](#freeze-the-inputs).
+When the change owes `security-reviewer`, start it first, as
+[Security review](../resume/references/review-routes.md#security-review) says.
 `--evidence` names a JSON file declaring each new test with its `tdd` label and each mutation by its three run-log line
 numbers,
 `{"tests":[{"title":"<full title>","label":"new behaviour"}],"mutations":[{"test":"<full title>","pass":<line>,"red":<line>,"restored":<line>}]}`,
@@ -67,7 +69,7 @@ For a non-GitHub tracker, capture its card and comments using that tracker's sub
 file with `--card`. A supplied snapshot is read once without a GitHub lookup. To retry one failed seat, use a
 new attempt name, the original attempt's `card.md`, `plan.md` and `settled.md`, the same pending text, context,
 writer, base and head, and `--seats primary` or `--seats supplemental`. Confirm the frozen refs still match before
-retrying. Retain valid peer evidence and keep peer findings private from the retry.
+retrying. Retain valid peer evidence and any running or finished `security-reviewer` attempt, which a seat retry never starts again, and keep peer findings private from the retry.
 
 If the runner refuses or fails, record the reason and diagnose it. A refusal before an attempt is reserved creates
 no snapshot and leaves no peer result to retain; establish a

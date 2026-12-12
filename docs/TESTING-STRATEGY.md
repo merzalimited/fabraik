@@ -27,9 +27,10 @@ document is the one authority for the fail-loud invocation rule.
    `tdd` skill sets: qualifying ordinary pre-fix red/unchanged-test green, an executed mutation, or a declared alternative.
    A list of inputs the code handles the same way is one behaviour, not one proof per input. Preservation uses
    existing evidence for an unchanged protected contract and invents no new test or mutation ceremony.
-6. **Bound the feedback.** Focused evidence during construction; the applicable integrated evidence once at
+6. **Bound the feedback.** The green-slice checks of section 6 between slices; the applicable integrated evidence once at
    convergence; a further broad rerun needs a named reason — changed evidence, an invalidated environment, or
-   an investigated flake. A commit added after convergence is changed evidence only for the checks section 6 reruns
+   an investigated flake. An earlier run of the full suite in the same job, under any run-log label, needs a named
+   reason too, given through `RUN_LOG_RERUN_REASON`. A commit added after convergence is changed evidence only for the checks section 6 reruns
    for it, by its table or by the recorded investigation of a path the table does not cover; an invalidated
    environment stays a reason of its own. The mechanics live in the `resume` skill.
 7. **Stop or escalate.** When retries stop producing new information, stop. An automated-judge
@@ -159,8 +160,13 @@ Performance budgets stay advisory and labelled with the environment they were me
 
 ## 6. Which suites run where
 
-Locally, focused evidence runs during construction and the applicable integrated evidence once at convergence: `npm run
-lint` and `npm run test:scripts`. Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
+Locally, a slice's routine checks are the green-slice checks the `tdd` skill defines, which here are: before its
+commit, its focused tests, every test file that it edits or that imports or names a file it
+changes, other than the two contract tests below where it changes a manifest-listed file or a skill file, and
+`npm run lint`; after its commit and before the next slice, `scripts/lib/repo-invariants.test.mjs` and
+`scripts/lib/workflow-contract.test.mjs` whenever it changes a manifest-listed file or a skill file. The applicable
+integrated evidence runs once at convergence, on the clean committed review head before review: `npm run lint` and
+`npm run test:scripts`. Documentation changes also run the stable `npm run lint:docs` command. Supply the applicable commands to
 `node scripts/job-evidence.mjs --checks-only` as exact vectors under the [receipt reuse rule](../.agents/skills/resume/references/deliver.md#receipt-reuse).
 The shared `node scripts/job-evidence.mjs` command defines pull request Evidence formatting. Use the [publication instructions](../.agents/skills/resume/references/deliver.md#evidence-for-publication).
 For a documentation job on the pull request route, the vectors are:
@@ -227,7 +233,7 @@ Before a push leaves the machine, the pre-push hook runs the gates its header na
 
 Receipt reuse at push, its `scope=root` qualification and its fallbacks are the deliver reference's. The bounded trust limit of writable local receipts belongs in `.agents/GUARD-LOOSENINGS.md`.
 
-Construction keeps focused evidence. When Stop requires lint, it reuses a successful root-execution lint receipt only for the same head and exact current working-tree fingerprint; otherwise its existing lint checks and fallback apply. Its product gate still runs. Convergence runs once on the clean review head. Required GitHub and native checks gate the protected-branch merge route; they do not cover every draft or tag push.
+Construction keeps the green-slice checks above. When Stop requires lint, it reuses a successful root-execution lint receipt only for the same head and exact current working-tree fingerprint; otherwise its existing lint checks and fallback apply. Its product gate still runs. Convergence runs once on the clean review head. Required GitHub and native checks gate the protected-branch merge route; they do not cover every draft or tag push.
 
 A commit added on top of one whose checks passed reruns a convergence check where this table names it for the commit,
 or where the investigation of a path the table does not cover finds it affected; the `resume` skill's Receipt reuse

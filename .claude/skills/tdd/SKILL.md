@@ -28,9 +28,18 @@ evidence does not change the strict test-first learning cycle below.
   implementation starts only after coordinator validation with the test contract fixed. An incorrect oracle returns for
   revalidation and an explicit revised contract.
 - **Green.** In the implementation stage, write only enough code to pass the validated case set.
+- **Green slice.** Between slices the routine checks are these, and no wider suite runs: before the slice's commit,
+  its focused tests, every test file it edits or that imports or names a file it changes, such as a fixture's copy
+  list, other than the contract tests below where the slice changes a manifest-listed or skill file, and the
+  repository's lint; after the commit, which records what they read, and before the next slice starts,
+  the contract tests the local testing strategy names for a change to a manifest-listed or skill file. The last slice
+  runs only its focused tests and lint before its commit, because the full suite then runs once, on the clean
+  committed review head before review. Evidence a subject owes at its own point, such as a `tester` run, keeps that
+  point. An earlier full run in the same job, under any label, needs a named reason under the local testing strategy.
 - **Vertical slices.** One coherent claim's focused case set, then its minimal implementation, repeat. A claim
   may contain related material behaviours or cases; additional assertions or related cases alone do not create
-  another checkpoint. Independently distinct safeguards or claims start their own cycle. Preserve the validated
+  another checkpoint. Independently distinct safeguards or claims start their own cycle, though a coherent slice's
+  claims may share each stage's handoff as `resume`'s staged dispatch allows. Preserve the validated
   test contract and expectations. The first slice is a tracer bullet: one path end-to-end, then build outward.
 - **Refactor only after green**, as the separate Simplify step.
 
@@ -53,8 +62,8 @@ evidence does not change the strict test-first learning cycle below.
   unchanged.
 - **Tautological:** the expected value is recomputed the way the code computes it. Expected values come from an
   INDEPENDENT source: a hand-computed literal, a worked example, the spec.
-- **Horizontal slicing:** batching tests for unrelated claims or independently distinct safeguards before
-  implementing any of them, instead of completing one coherent claim's red-then-green cycle.
+- **Horizontal slicing:** batching tests for unrelated claims, or for the claims of more than one coherent slice,
+  before implementing any of them, instead of completing one coherent slice's red-then-green cycle.
 
 ## Mocking
 
