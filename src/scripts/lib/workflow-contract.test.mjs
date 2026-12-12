@@ -917,8 +917,10 @@ function observedDirectory(path) {
 }
 
 // `rootFolder` names the launch checkout. With `homeLaunch`, it is a Home whose one coordinated entry, `fixture`, records
-// `boundRepository` and has its clone at projects/fixture: the Claude job is launched at the Home root, works in the
-// clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space.
+// `boundRepository` and has its clone at projects/fixture: the job is launched at the Home root, pinned to the Home's
+// commit, works in the clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space; a Codex job
+// there holds a version 2 binding naming that clone, space, tab and pin. The hook's `judge` returns a refusal rather than
+// failing on it, and its `jobTab` is the tab the native roster lists the job in.
 /** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, rootFolder?: string }} [options] */
 function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, rootFolder = 'repo' } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
@@ -1004,14 +1006,15 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
   const runMarks = { PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7',
     ...(boundRepository === undefined ? {} : { PRE_APPROVED_RUN_REPO: boundRepository }), FABRAIK_COORDINATED_JOB: '1' };
   const pin = join(workflowStore(root), commit);
-  if (!codex) {
+  if (!codex || homeLaunch) {
     const log = t.mock.method(console, 'log', () => {});
     try {
       repairWorkflowSnapshot({ cwd: root, commit });
     } finally {
       log.mock.restore();
     }
-    assert.deepEqual(verifyJobPin({ env: { FABRAIK_WORKFLOW_ROOT: pin }, cwd: worktree, drift: true }), { root: pin, commit });
+    // The Claude hook runs from the pin; a Codex job runs the Home's own hooks and carries the pin only as its mark.
+    if (!codex) assert.deepEqual(verifyJobPin({ env: { FABRAIK_WORKFLOW_ROOT: pin }, cwd: worktree, drift: true }), { root: pin, commit });
     Object.assign(runMarks, { FABRAIK_WORKFLOW_ROOT: pin });
   }
   const program = codex ? 'codex' : 'claude';
@@ -1022,7 +1025,7 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7' };
   Object.assign(labels, codex ? { 'fabraik.runtime': 'codex' }
     : { 'fabraik.session': sessionId, 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' },
-    homeLaunch ? { 'fabraik.repository': boundRepository } : {});
+    homeLaunch ? { 'fabraik.repository': boundRepository, ...(codex && { 'fabraik.workflow': commit }) } : {});
   const terminal = {
     address: 't14g', state: 'live', keep: true, cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 2147483647,
     argv: ['/usr/bin/env', ...Object.entries(runMarks).map(([key, value]) => `${key}=${value}`),
@@ -1040,24 +1043,26 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     foreground: { name: program, pid: 2147483646, cwd: root, argv: coordinatorArgv },
   };
   const coordinatorTab = { id: 'tbc', name: 'Coordinator', terminals: [{ terminal: coordinator.address }] };
-  const jobTab = { id: 'tbjob7', name: 'job 7', terminals: [{ terminal: terminal.address }] };
   // Under a Home launch the Coordinator's tab is in the Home's space and the job's in the clone's.
-  const appCalls = standInHerdrRead(dir, bin, 'herdr-app', [[['ls'], { spaces: homeLaunch ? [
-    { id: 'sph', name: 'home', folder: root, machine: null, active: true, tabs: [coordinatorTab] },
-    { id: 'sp1', name: 'fixture', folder: clone, machine: null, active: false, tabs: [jobTab] },
-  ] : [{ id: 'sp1', name: 'repo', folder: root, machine: null, active: true, tabs: [coordinatorTab, jobTab] }] }]]);
+  const roster = (jobTabId) => {
+    const jobTab = { id: jobTabId, name: 'job 7', terminals: [{ terminal: terminal.address }] };
+    return { spaces: homeLaunch ? [
+      { id: 'sph', name: 'home', folder: root, machine: null, active: true, tabs: [coordinatorTab] },
+      { id: 'sp1', name: 'fixture', folder: clone, machine: null, active: false, tabs: [jobTab] },
+    ] : [{ id: 'sp1', name: 'repo', folder: root, machine: null, active: true, tabs: [coordinatorTab, jobTab] }] };
+  };
   // Claude Code keeps a session's transcript under its launch folder's name.
   const sessions = codex ? join(codexHome, 'sessions/2026/11/19') : join(home, '.claude/projects', terminal.foreground.cwd.replaceAll('/', '-'));
   const transcript = (id) => join(sessions, codex ? `rollout-2026-11-19T12-00-00-${id}.jsonl` : `${id}.jsonl`);
   mkdirSync(sessions, { recursive: true });
   for (const id of [sessionId, foreignId]) writeFileSync(transcript(id), '', { mode: 0o600 });
+  const binding = join(state, 'fabraik-lead/codex-delivery', `bind-${witnessHash(`${root}\0${terminal.address}`)}.json`);
   if (codex) {
-    const delivery = join(state, 'fabraik-lead/codex-delivery');
-    mkdirSync(delivery, { recursive: true, mode: 0o700 });
-    writeFileSync(join(delivery, `bind-${witnessHash(`${root}\0${terminal.address}`)}.json`), JSON.stringify({
-      version: 1, root, repositoryId: 'R_1', card: 7, runStart: RUN_START, terminalAddress: terminal.address,
-      terminalCreatedMs: terminal.created_ms, parentAddress: terminal.parent, threadId: sessionId,
-    }), { mode: 0o600 });
+    mkdirSync(dirname(binding), { recursive: true, mode: 0o700 });
+    const fields = { version: 1, root, repositoryId: 'R_1', card: 7, runStart: RUN_START, terminalAddress: terminal.address,
+      terminalCreatedMs: terminal.created_ms, parentAddress: terminal.parent, threadId: sessionId };
+    writeFileSync(binding, JSON.stringify(homeLaunch ? { ...fields, version: 2, repositoryId: boundRepository, projectRoot: clone,
+      spaceId: 'sp1', tabId: 'tbjob7', workflow: commit } : fields), { mode: 0o600 });
   }
 
   // As in the adapter's foreground fixture, only the provider's process paths are redirected.
@@ -1091,9 +1096,10 @@ fs.realpathSync.native = (path, ...args) => nativeRealpath(observedPath(path), .
 syncBuiltinESMExports();
 `);
 
-  const command = homeLaunch ? `git -C ${worktree} rev-parse HEAD` : 'git rev-parse HEAD';
+  // Claude Code runs the read from the Home root and names the worktree; Codex runs it with the worktree as its workdir.
+  const command = homeLaunch && !codex ? `git -C ${worktree} rev-parse HEAD` : 'git rev-parse HEAD';
   const hook = ({
-    workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
+    judge = false, jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
     thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
     toolInput = /** @type {{ command: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
   } = {}) => {
@@ -1106,6 +1112,7 @@ syncBuiltinESMExports();
       [['get', coordinator.address, '--json'], { ...coordinator, argv: leadArgv }],
       [['get', 't8y', '--json'], { ...coordinator, address: 't8y', state: 'finished', foreground: null }],
     ]);
+    const appCalls = standInHerdrRead(dir, bin, 'herdr-app', [[['ls'], roster(jobTab)]]);
     const before = hc().length;
     writeFileSync(trace, '');
     const payload = {
@@ -1117,14 +1124,16 @@ syncBuiltinESMExports();
       env: { ...env, HC_TERMINAL_ID: terminal.address, ...(codex ? {} : runMarks) },
     });
     assert.equal(run.error, undefined);
-    assert.equal(run.status, 0, `${runtime} must permit the ordinary Bash read: ${run.stderr}`);
-    assert.equal(run.stdout, '', 'the hook adds no special permission for the safe read');
+    if (!judge) {
+      assert.equal(run.status, 0, `${runtime} must permit the ordinary Bash read: ${run.stderr}`);
+      assert.equal(run.stdout, '', 'the hook adds no special permission for the safe read');
+    }
     const nativeReads = hc().slice(before);
     if (codex) assert.ok(nativeReads.some((args) => args.join(' ') === `get ${terminal.address} --json`),
       'the installed hook read the addressed native job');
     appCalls();
-    assert.deepEqual(gh.calls(), [], 'a safe read uses no GitHub commands');
-    return { stderr: run.stderr, processReads: readFileSync(trace, 'utf8').split('\n') };
+    if (!judge) assert.deepEqual(gh.calls(), [], 'a safe read uses no GitHub commands');
+    return { status: run.status, stderr: run.stderr, processReads: readFileSync(trace, 'utf8').split('\n') };
   };
   const record = {
     version: 1, root: integration, origin: 'o/fixture', card: 7, terminalAddress: terminal.address, terminalCreatedMs: terminal.created_ms,
@@ -1134,7 +1143,8 @@ syncBuiltinESMExports();
   const generation = witnessHash(JSON.stringify([record.terminalAddress, record.terminalCreatedMs, record.parentAddress, record.launchFolder]));
   const folder = join(state, 'fabraik-lead', 'cleanup', witnessHash(integration));
   const namedWitnesses = () => existsSync(folder) ? readdirSync(folder).filter((name) => name.startsWith('witness-')) : [];
-  return { hook, record, folder, witness: join(folder, `witness-${generation}.json`), namedWitnesses, foreignId };
+  return { hook, record, folder, witness: join(folder, `witness-${generation}.json`), namedWitnesses, foreignId, git, binding,
+    ghCalls: gh.calls };
 }
 
 function assertAuthenticatedWitnessCallback(processReads, message) {
@@ -1298,6 +1308,73 @@ test('ANTI-REGRESSION: automated Codex Herdr startup witnesses the registered ch
   assertAuthenticatedWitnessCallback(accepted.processReads, 'the startup callback must reach the authenticated adapter recheck');
   assertPrivateWitness(witness, JSON.stringify(record) + '\n',
     'Codex accepted the startup HEAD check but did not record the authenticated checkout witness');
+});
+
+// new behaviour: card #89's guard and witness for an enrolled Codex job launched at its Home. Every command but the bind
+// needs the live binding and roster placement; branch work and publishing also need the bound job worktree, wherever a
+// `-C` aims them. Oracle: the plan's C3a rows, with literal Home layout paths and commands, and card #250's witness layout
+// (root the product clone, launchFolder the Home). Recurring cost: one disposable Home fixture (a Home, its clone and two
+// linked job worktrees) and sixteen installed hook starts, no network.
+test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home job worktree and placement and witnesses product root with Home launch folder", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, async (t) => {
+  const { hook, record, witness, namedWitnesses, git, binding, ghCalls } = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
+  const home = record.launchFolder;
+  const clone = join(home, 'projects/fixture');
+  const job = join(home, 'worktrees/fixture/job-7');
+  const second = join(home, 'worktrees/fixture/job-8');
+  assert.deepEqual([record.root, record.worktree.path], [clone, job]);
+  git('-C', clone, 'worktree', 'add', '-q', '-b', 'job/8', second);
+  const worktrees = () => git('-C', clone, 'worktree', 'list', '--porcelain');
+  const commit = 'git commit -qm wip';
+  const push = 'git push -u origin job/7';
+  const claim = 'node scripts/board-claim.mjs 7 --project fixture --intake intake.md --runtime Codex';
+  const startup = 'node scripts/resume-start.mjs --home-job fixture 7 codex';
+  // The hook's decision on `command` run with `workdir` as its Bash folder: admitted, refused, or its raw outcome.
+  const decide = (command, workdir = job, options = {}) => {
+    const { status, stderr } = hook({ judge: true, workdir, toolInput: { command, workdir }, ...options });
+    if (status === 0) return 'admitted';
+    return status === 2 && /^Blocked: /m.test(stderr) ? 'refused' : `exit ${status}: ${stderr}`;
+  };
+
+  await t.test('before any bind, the claim and worktree startup are refused with no tracker write or worktree created', () => {
+    const bytes = readFileSync(binding);
+    rmSync(binding);
+    try {
+      const [calls, listed] = [ghCalls().length, worktrees()];
+      assert.deepEqual({ claim: decide(claim, home), startup: decide(startup, home) }, { claim: 'refused', startup: 'refused' });
+      assert.deepEqual(ghCalls().slice(calls), []);
+      assert.equal(worktrees(), listed);
+    } finally {
+      writeFileSync(binding, bytes, { mode: 0o600 });
+    }
+  });
+  await t.test('in its Home job worktree, commit and push are admitted', () => {
+    assert.deepEqual({ commit: decide(commit), push: decide(push) }, { commit: 'admitted', push: 'admitted' });
+  });
+  await t.test('from a second registered worktree, commit and push are refused', () => {
+    assert.deepEqual({ commit: decide(commit, second), push: decide(push, second) }, { commit: 'refused', push: 'refused' });
+  });
+  await t.test('a commit from the job worktree directed by git -C at the second worktree is refused', () => {
+    assert.equal(decide(`git -C ${second} commit -qm wip`), 'refused');
+  });
+  await t.test('after the roster moves the job to another tab with its labels unchanged, every guarded command is refused', () => {
+    const moved = { jobTab: 'tbmoved' };
+    assert.deepEqual({
+      commit: decide(commit, job, moved), push: decide(push, job, moved), read: decide('git rev-parse HEAD', job, moved),
+      claim: decide(claim, home, moved), startup: decide(startup, home, moved),
+    }, { commit: 'refused', push: 'refused', read: 'refused', claim: 'refused', startup: 'refused' });
+    assert.deepEqual(namedWitnesses(), []);
+  });
+  await t.test('the job worktree read witnesses the product root with the Home launch folder', () => {
+    assert.equal(decide('git rev-parse HEAD'), 'admitted');
+    assertPrivateWitness(witness, `${JSON.stringify({ ...record, root: clone, launchFolder: home })}\n`,
+      'Codex admitted git rev-parse HEAD in its Home job worktree but recorded no checkout witness');
+  });
+  await t.test('after a valid bind and before its worktree exists, the claim and worktree startup are admitted', () => {
+    git('-C', clone, 'worktree', 'remove', job);
+    assert.deepEqual({ claim: decide(claim, home), startup: decide(startup, home) }, { claim: 'admitted', startup: 'admitted' });
+  });
 });
 
 // Oracle: a native host bind requires the provider's live foreground process and its open rollout.
