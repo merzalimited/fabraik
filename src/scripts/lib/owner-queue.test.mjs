@@ -4982,3 +4982,47 @@ test('home owner queue: the real command refuses an enrolled clone whose origin 
   assert.match(refused.stderr, /enrolled-owner\/enrolled/);
   assert.deepEqual(refused.reads, []);
 });
+
+// new behaviour: card #326. The panel's refresh never shows notification evidence, so a collection asked to omit it
+// reads none. Oracle: the plan's S3 design; the default collection over the same board proves the fixture reads it.
+test('a collection asked to omit notifications reads no ownership evidence and carries no notifications field', async () => {
+  const collected = async (extra) => {
+    const model = actModel();
+    model.cards = { 23: model.cards[23] };
+    const { exec } = actExec(model);
+    const requests = [];
+    const executor = (args) => {
+      requests.push(args);
+      return exec(args);
+    };
+    const document = await collect({ ...modelReaders(model), tracker: 'github', login: 'owner', hostname: HOST, executor, ...extra });
+    return { document, requests };
+  };
+  const ownershipReads = (requests) => requests.filter((args) => (args[0] === 'repo' && args[1] === 'view')
+    || (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && arg.includes('viewer'))));
+
+  const kept = await collected({});
+  assert.ok(kept.document.notifications, 'the default collection carries notifications');
+  assert.ok(ownershipReads(kept.requests).length > 0, 'the fixture reads ownership evidence by default');
+
+  const omitted = await collected({ notifications: false });
+  assert.equal('notifications' in omitted.document, false);
+  assert.deepEqual(ownershipReads(omitted.requests), []);
+});
+
+// new behaviour: card #326. An environment value an older or newer panel could not mean is refused, never guessed.
+test('the collector refuses an unknown notifications setting before any read', (t) => {
+  const recording = installFakeGh('owner-queue-notifications-', `
+require('node:fs').appendFileSync(process.env.QUEUE_CALLS, process.argv.slice(2).join(' ') + '\\n');
+process.stderr.write('fake gh: offline'); process.exitCode = 1;`);
+  t.after(() => recording.cleanup());
+  const calls = recording.newCallsFile();
+  const refused = spawnSync(process.execPath, [toolkit.script('owner-queue.mjs')], {
+    cwd: toolkit.root, encoding: 'utf8', timeout: 30_000,
+    env: recording.env({ FABRAIK_QUEUE_NOTIFICATIONS: 'bogus', QUEUE_CALLS: calls }),
+  });
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.ok(refused.stderr.includes('FABRAIK_QUEUE_NOTIFICATIONS'), refused.stderr);
+  assert.equal(refused.stdout, '');
+  assert.equal(existsSync(calls), false, 'no gh call was made');
+});

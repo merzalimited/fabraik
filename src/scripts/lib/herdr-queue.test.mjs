@@ -1400,7 +1400,7 @@ function moveReaders(t) {
     writeFileSync(join(folder, 'scripts', 'owner-queue.mjs'), [
       "import { appendFileSync } from 'node:fs';",
       'const args = process.argv.slice(2);',
-      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), notifications: process.env.FABRAIK_QUEUE_NOTIFICATIONS ?? null }) + '\\n');`,
       "process.stdout.write('owner-queue: card 5: move written\\n');",
       '',
     ].join('\n'));
@@ -1531,7 +1531,7 @@ function reportReaders(t) {
     writeFileSync(join(folder, 'scripts', 'owner-queue.mjs'), [
       "import { appendFileSync, readFileSync } from 'node:fs';",
       'const args = process.argv.slice(2);',
-      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), notifications: process.env.FABRAIK_QUEUE_NOTIFICATIONS ?? null }) + '\\n');`,
       "process.stdout.write(readFileSync(new URL('../report.txt', import.meta.url), 'utf8'));",
       '',
     ].join('\n'));
@@ -1826,7 +1826,7 @@ function recordingReader(record, replies) {
   return [
     "import { appendFileSync } from 'node:fs';",
     'const args = process.argv.slice(2);',
-    `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), notifications: process.env.FABRAIK_QUEUE_NOTIFICATIONS ?? null }) + '\\n');`,
     `const replies = ${JSON.stringify(replies)};`,
     "const reply = args.length === 0 ? replies.own : args[0] === '--projects' ? replies.projects"
       + " : args[0] === 'report' ? replies.report : args.some((arg) => arg.startsWith('--project=')) ? replies.enrolled : undefined;",
@@ -1838,6 +1838,10 @@ function recordingReader(record, replies) {
 
 const recordedCalls = (record) => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean)
   .map((line) => JSON.parse(line)).map(({ args, cwd }) => ({ args, cwd: realpathSync(cwd) })) : []);
+
+// The `FABRAIK_QUEUE_NOTIFICATIONS` value each recorded run held, `null` where it was unset.
+const recordedSettings = (record) => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean)
+  .map((line) => JSON.parse(line)).filter(({ args }) => !args.includes('--projects')).map(({ notifications }) => notifications) : []);
 
 // The arguments past the first `lead` ones, sorted, so the order the panel passes options in is not pinned.
 const optionsAfter = (args, lead) => [...args.slice(0, lead), ...args.slice(lead).sort()];
@@ -12706,4 +12710,41 @@ test("a coordinator relay through waiting-menu and answer-menu reaches the job's
       decision: { behavior: 'allow', updatedInput: { questions: [COLOUR], answers: { [COLOUR.question]: WORDS } } },
     },
   });
+});
+
+// new behaviour: card #326. A refresh never shows notification evidence, so it asks each collector to omit it; a
+// notification tick needs it, so it never passes the setting on, even when its own environment holds it. Oracle: the
+// plan's S3 design, the setting each collector run held as the recording reader saw it.
+test('a refresh asks each collector to omit notifications and a notification tick never does, even when the panel inherits the setting', { skip: process.platform !== 'linux' && 'notification flock, private modes and directory sync require Linux' }, (t) => {
+  const route = homeRoute(t);
+  const homeCalls = join(route.base, 'home-calls.jsonl');
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(homeCalls,
+    { own: route.documents.own, projects: route.roster, enrolled: route.documents.enrolled }));
+  const { home } = releasedHome(t, [route.homeRepository]);
+  const account = join(route.base, 'account');
+  const trustedDirectory = join(route.base, 'sender');
+  const configHome = join(route.base, 'config');
+  const stateHome = join(route.base, 'state');
+  for (const path of [account, trustedDirectory, join(configHome, 'fabraik'), stateHome]) mkdirSync(path, { recursive: true, mode: 0o700 });
+  writeFileSync(join(configHome, 'fabraik', 'notifications.json'), JSON.stringify({ format: 1, login: 'owner', claudeConfigDir: account,
+    trustedDirectory, morning: { time: '08:00', timeZone: 'Europe/London' } }), { mode: 0o600 });
+  const { FABRAIK_QUEUE_NOTIFICATIONS: _setting, ...clean } = process.env;
+  const env = { ...clean, XDG_CONFIG_HOME: configHome, XDG_STATE_HOME: stateHome };
+  const queue = (setting, ...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home],
+    { encoding: 'utf8', env: setting === undefined ? env : { ...env, FABRAIK_QUEUE_NOTIFICATIONS: setting } });
+
+  const refreshed = queue(undefined, 'refresh');
+  assert.equal(refreshed.status, 0, refreshed.stderr);
+  const refreshSettings = recordedSettings(homeCalls);
+  assert.ok(refreshSettings.length >= 2, 'the Home and its enrolled clone were each read');
+  assert.deepEqual([...new Set(refreshSettings)], ['omit'], 'each collector is asked to omit notifications');
+
+  const initialized = queue(undefined, 'notify', '--initialize');
+  assert.equal(initialized.status, 0, initialized.stderr);
+  rmSync(homeCalls);
+  // The stub carries no notifications, so the tick ends unavailable; what it read is already recorded.
+  queue('omit', 'notify');
+  const notifySettings = recordedSettings(homeCalls);
+  assert.ok(notifySettings.length >= 2, 'the tick read each collector');
+  assert.deepEqual([...new Set(notifySettings)], [null], 'no collector is asked to omit, whatever the panel inherited');
 });

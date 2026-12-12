@@ -1697,7 +1697,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "89535a2bf423e7d20cb3fdc089276363dd9f4885dc0171fb84ccde497e0e0e52"
+      "sha256": "ddc1242f12460af794f0ff9d8b219b2030917de61bbd14d7abb44a13cfc13fdf"
     },
     {
       "path": "scripts/lib/home-project.mjs",
@@ -1781,7 +1781,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "fab113d6fc77a517f037c4fbf55dc210452b2fde95a799d5a3fa51e01cf293a8"
+      "sha256": "a6eb2e740b5ede8de862a2eff51fdf6bc25047f6de66b9b6e2b3b9349d0ada01"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
