@@ -68,9 +68,10 @@ An owner file or a tracked deliverable is never a leftover.
      `git worktree remove <path>` for a worktree, then `git worktree list --porcelain` to confirm, and ordinary
      `git branch -d <branch>` for a branch. Outside step 5's Branch exceptions, never force any of them; a refusal
      keeps the target while its cause is diagnosed under step 4 and is reported with the evidence. A delivered
-     job's own worktree, branch, scratch and helper worktrees and branches that still match that job go instead through closeout step 5's cleanup
+     job's own worktree, branch and scratch that still match that job go instead through closeout step 5's cleanup
      command, as [Settle inherited targets](deferred-cleanup.md#settle-inherited-targets) says: only that command
      applies the job branch exception a squash-merged `job/<issue>` branch needs.
+     A helper its own job's `isolated dispatch` worklog line records is retired instead as step 4 of [Parallel slices](../../resume/references/parallel-slices.md) says.
    - Unsettled: after relevant evidence is exhausted or unavailable, the investigation still cannot establish
      dead or live, including an unproven workflow origin or tie to a card, pull request or branch. Preserve it and
      ask the owner about that exact path, giving the attempted checks, the exact uncertainty and a recommendation.

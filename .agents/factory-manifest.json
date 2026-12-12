@@ -51,7 +51,7 @@
     },
     {
       "path": ".agents/skills/closeout/SKILL.md",
-      "sha256": "f256b4f064f19fff429b3032f1ce10050621aea4cd378a38265b5aeaf1934180"
+      "sha256": "ec1e3f10f7d1850c6362f5f6ae54d7df17b839fca4c11916f5137cf6fcee3998"
     },
     {
       "path": ".agents/skills/closeout/references/deferred-cleanup.md",
@@ -67,7 +67,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/leftover-rule.md",
-      "sha256": "169e64f8a41a137a49dfa80d9f2440f2cdff449d600cc22ab3974149a308b3a8"
+      "sha256": "dd66841566abb70ac5846cb944bde95a6e63ef5b1e0c9dfad2acc035f120c07a"
     },
     {
       "path": ".agents/skills/closeout/references/pre-squash-backup.md",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
-      "sha256": "c23f1487b83a96019ad0f6acbff245b3634cd800e6be2e17a96e57d628f603b3"
+      "sha256": "52f6b008c48666d1c447a44ceeec213b63058560579ff522fe76e6c52fc9fe7c"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -719,7 +719,7 @@
     },
     {
       "path": ".claude/skills/closeout/SKILL.md",
-      "sha256": "f256b4f064f19fff429b3032f1ce10050621aea4cd378a38265b5aeaf1934180"
+      "sha256": "ec1e3f10f7d1850c6362f5f6ae54d7df17b839fca4c11916f5137cf6fcee3998"
     },
     {
       "path": ".claude/skills/closeout/references/deferred-cleanup.md",
@@ -735,7 +735,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/leftover-rule.md",
-      "sha256": "169e64f8a41a137a49dfa80d9f2440f2cdff449d600cc22ab3974149a308b3a8"
+      "sha256": "dd66841566abb70ac5846cb944bde95a6e63ef5b1e0c9dfad2acc035f120c07a"
     },
     {
       "path": ".claude/skills/closeout/references/pre-squash-backup.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
-      "sha256": "c23f1487b83a96019ad0f6acbff245b3634cd800e6be2e17a96e57d628f603b3"
+      "sha256": "52f6b008c48666d1c447a44ceeec213b63058560579ff522fe76e6c52fc9fe7c"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",
@@ -1251,7 +1251,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "45f960f3426f4960ac4464626866468a92975e8aabaf56049a8fa8b2048482bd"
+      "sha256": "fc5e61fd347c010e0e2c1ca6933237899ff1471135e714c3f4acfdd7396a0540"
     },
     {
       "path": "CLAUDE.md",
@@ -1412,7 +1412,7 @@
     },
     {
       "path": "scripts/closeout-cleanup.mjs",
-      "sha256": "9d19f40c0db2f0b486499626332a6a7367445643ee25424ddcf18af11f05ecfd"
+      "sha256": "db21b6080931a1f015aef67b5a9b3f396011841f544de4a40450b64634f48e0e"
     },
     {
       "path": "scripts/factory-sync.mjs",
@@ -1593,11 +1593,11 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "cd015a4eaba7faeb579acbdf1433f3cfaa3781a9765f71e9dc341423ef5d4280"
+      "sha256": "050d25a2f3dbfef9b2ddd7b3af57d6edaa927d1a3a56fa7de6bc486a3d19c3aa"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "5eba3c52d93496cc276984bf18fade9ba185b9d7a665f537b1c8588bd8550671"
+      "sha256": "6e352ff2922d506c38f7fef4e13ede003303aba0ce3bfb074a8a52037d582ecb"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",

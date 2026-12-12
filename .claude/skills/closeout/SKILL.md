@@ -237,16 +237,12 @@ needed for unfinished work or handoff. Another job's artifacts are leftovers. Ve
 closeout's cleanup steps; existing worktree, branch, server and container
 safeguards remain. The cleanup command also stops any process still running from one of the job's own run folders,
 the private temporary folders `scripts/run-log.mjs` gives each run, and removes those folders; it never touches
-another job's. It also removes each of the job's inactive helper worktrees, `.claude/worktrees/agent-*`, through plain
-`git worktree remove`, once the helper's `transport: job/<issue>` commit ties it to the job, every file that commit
-changed apart from `.agents/factory-manifest.json` is proven landed with its mode, and nothing uses the helper or holds
-anything in it beyond its committed files; it then deletes the
-helper's `worktree-agent-*` branch with `git update-ref --no-deref -d` only while the branch still holds that commit,
-and keeps it otherwise. It keeps and reports any other helper, which the leftover rule settles, keeps the job worktree
-while one of the job's own helpers is kept, and nothing removes a helper with `--force` or `rm -rf`. A helper no
-transport commit ties to a card, such as one whose builder stopped before transport, is reported and left in place;
-before the cleanup command runs for a job that dispatched isolated builders, settle each of its `isolated dispatch`
-worklog lines as step 5 of [Parallel slices](../resume/references/parallel-slices.md) says.
+another job's. Before that command runs for a job that dispatched isolated builders, the session retires each helper its
+`isolated dispatch` worklog lines record that `git worktree list --porcelain` still shows, as step 4 of
+[Parallel slices](../resume/references/parallel-slices.md) says: plain `git worktree remove <exact-path>`, never
+`--force` or `rm -rf`, and `git branch -D worktree-agent-<id>` for a helper on a branch whose slice it verified landed
+on `job/<issue>`, the one helper branch deletion outside step 5's Branch exceptions. A helper it cannot verify is kept
+and reported, and the leftover rule settles any other helper.
 The `--sweep` run, at a home, also removes the system temporary folder's entries named `<repository>-<issue>` for a
 finished job, and the job's worktrees registered there, under the job's class; it holds any name more than one job
 could claim, and every such name where no home lists the repositories.
@@ -256,7 +252,7 @@ workflow made and the paragraph above does not settle reads
 [Leftover rule](#leftover-rule) in the `closeout` skill before it reports, deletes
 or leaves it. Only a leftover that investigation shows dead is deleted without further approval. A safeguard's refusal
 keeps the target and is reported with the evidence, except for the two verified branch exceptions that
-closeout step 5 owns. This grants no general deletion or publication authority;
+closeout step 5 owns and the helper branch deletion above. This grants no general deletion or publication authority;
 other destructive actions keep exact-target approval.
 
 ## Leftover rule

@@ -29,7 +29,7 @@ and [The seats](AI-WORKFLOW-seats.md) shows which agent it hands each piece of w
 | Review | The reviewers required by the selected tier, and the security reviewer when the trust perimeter widens | Settled findings and a review line | Nothing: review rests on instruction |
 | Push authorisation | The session's judgement of the saved write-up, then the owner where a wait reason holds | Work that merges on its evidence, or the card in Awaiting push with its wait reasons and one yes to the decision card and its screenshot | In a run session the git guard refuses a ready or merge while the card carries `show-me-first`; elsewhere the judgement and the yes rest on instruction |
 | Delivery | The session, then the platform | A draft pull request, checks on the merge result and a squash merge; or a push straight to `main` | The git guard refuses an `--admin` merge and a force push, and for a Herdr job a merge that does not pin the checked head |
-| Closeout | The session | The issue closed, the card in Done and the job's worktree, branch and helper worktrees removed where checks pass | The cleanup command keeps every target its checks or git hold back |
+| Closeout | The session | The issue closed, the card in Done and the job's worktree and branch removed where checks pass | The cleanup command keeps every target its checks or git hold back |
 
 Responsibility moves between the owner, the job, git and GitHub as the job runs.
 
@@ -122,7 +122,7 @@ No guard holds this gate.
 ### Building
 
 Builder seats build from a filled handoff, one slice at a time unless the parallel route below applies. The session makes only a wording-only change and a mechanical
-change that meets three conditions, both of which [`AGENTS.md`](../AGENTS.md#runtime-notes) defines under "Runtime notes". Two or three slices with disjoint files may run at once. On Claude Code each builds in a helper worktree the runtime cuts from the job's current commit, and the session lands the slices in the job worktree one at a time and reruns their checks there. The cleanup command then removes each helper whose work has landed, that nothing uses and that holds nothing beyond its committed files, as [the parallel slices reference](../.agents/skills/resume/references/parallel-slices.md) says, and review starts only once none remains. On Codex, builders run one at a time, or a second slice runs in its own worktree cut from the job branch and merged back into it.
+change that meets three conditions, both of which [`AGENTS.md`](../AGENTS.md#runtime-notes) defines under "Runtime notes". Two or three slices with disjoint files may run at once. On Claude Code each builds in a helper worktree the runtime cuts from the job's current commit, and the session lands the slices in the job worktree one at a time and reruns their checks there. The session then retires each helper whose work has landed and that nothing uses with plain `git worktree remove`, and deletes its branch, as [the parallel slices reference](../.agents/skills/resume/references/parallel-slices.md) says, and review starts only once none remains. On Codex, builders run one at a time, or a second slice runs in its own worktree cut from the job branch and merged back into it.
 
 Every check runs through a logger, `scripts/run-log.mjs`, which writes its real exit code to the job's worklog. The pull
 request body then quotes what a script wrote, not what an agent remembers. The worklog stays on the machine that ran
