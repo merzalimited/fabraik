@@ -1802,7 +1802,8 @@ function ensureWorkflowSnapshot(root, commit, dir) {
 async function readyCodexHooks({ checkCodexHooks, observeCodexBinding, root }) {
   if (!checkCodexHooks || !observeCodexBinding) throw new Error(CODEX_LAUNCH_HELD);
   const hooks = await checkCodexHooks({ root });
-  if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
+  if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || !CODEX_RELEASE.test(hooks.release)
+    || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
   return hooks;
 }
 
@@ -1846,14 +1847,18 @@ function recordWorkflow({ address, native, labels }) {
   return { commit: label };
 }
 
-/** @typedef {{ status: 'ready', executable: string, verifyExecutable: () => void }} CodexHookPreflight */
+/** @typedef {{ status: 'ready', executable: string, release: string, verifyExecutable: () => void }} CodexHookPreflight */
 
 const isCodexExecutablePath = (path) => typeof path === 'string' && isAbsolute(path) && resolve(path) === path && basename(path) === 'codex';
 const CODEX_RELEASE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
+// `pacman -Q openai-codex`: the full version, then its pkgver without the epoch and pkgrel.
+const CODEX_PACKAGE_QUERY = /^openai-codex ((?:\d+:)?([^\s/-]+)-[^\s/-]+)$/;
 
 // A versioned install keeps a normal update from replacing the executable that answered hooks/list.
 /** @param {string} executable
- * @param {(release: string) => string} findRelease */
+ * @param {(release: string) => string} findRelease
+ * @returns {string} */
 export function requireVersionedCodex(executable, findRelease) {
   const diagnosis = 'the native executable does not match a version-addressed mise Codex installation';
   if (!isCodexExecutablePath(executable)) throw new Error(diagnosis);
@@ -1863,12 +1868,159 @@ export function requireVersionedCodex(executable, findRelease) {
   try {
     if (lstatSync(executable).isFile() && realpathSync.native(executable) === executable) {
       accessSync(executable, constants.X_OK);
-      if (findRelease(release) === releaseDir) return;
+      if (findRelease(release) === releaseDir) return release;
     }
   } catch (cause) {
     throw new Error(diagnosis, { cause });
   }
   throw new Error(diagnosis);
+}
+
+// The Codex the preflight runs: the one mise selects for the integration root, whose refusal stands, else the packaged one.
+/** @param {{ which: () => string | null, findRelease: (release: string) => string, queryPackage: () => { executable: string, release: string } }} sources
+ * @returns {{ executable: string, release: string }} */
+export function selectCodex({ which, findRelease, queryPackage }) {
+  const executable = which();
+  if (executable !== null) return { executable, release: requireVersionedCodex(executable, findRelease) };
+  try {
+    return queryPackage();
+  } catch (error) {
+    throw new Error(`no Codex installation the preflight can verify: mise selects none for the integration root, and ${/** @type {Error} */ (error).message}`);
+  }
+}
+
+// The stat of `path` once it and every folder above it are root's alone: owned by root, writable by neither group nor
+// others and no symbolic link, with `path` a regular file or a folder as `file` says. Throws `<path> <cause>` otherwise.
+function rootOnlyStat(path, file, lstat) {
+  let leaf;
+  for (let current = path, wantFile = file; ; current = dirname(current), wantFile = false) {
+    let stat;
+    try {
+      stat = lstat(current, { bigint: true });
+    } catch (error) {
+      const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+      throw new Error(`${current} is unreadable (${code ?? message})`);
+    }
+    if (stat.isSymbolicLink()) throw new Error(`${current} is a symbolic link`);
+    if (wantFile ? !stat.isFile() : !stat.isDirectory()) throw new Error(`${current} is not a ${wantFile ? 'regular file' : 'folder'}`);
+    if (Number(stat.uid) !== 0) throw new Error(`${current} is not owned by root`);
+    if ((Number(stat.mode) & 0o022) !== 0) throw new Error(`${current} is writable by group or others`);
+    leaf ??= stat;
+    if (current === '/') return leaf;
+  }
+}
+
+// Whether the file at `path` that `stat` describes starts with the ELF magic. The open follows no link and never
+// blocks, so a swapped link or a pipe cannot stand in for the file.
+function isNativeFile(path, stat) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) return false;
+    const magic = Buffer.alloc(ELF_MAGIC.length);
+    return readSync(fd, magic, 0, magic.length, 0) === magic.length && magic.equals(ELF_MAGIC);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The `openai-codex` package's file list and version, read only once pacman, its configuration and its local database
+// are root's alone, so no user can make the query report a file it did not install.
+/** @returns {{ files: string[], query: string }} */
+export function queryCodexPackage({ lstat = lstatSync, run }) {
+  const trusted = (path, file) => {
+    try {
+      rootOnlyStat(path, file, lstat);
+    } catch (error) {
+      throw new Error(`package query is not trustworthy: ${/** @type {Error} */ (error).message}`);
+    }
+  };
+  trusted('/usr/bin/pacman', true);
+  trusted('/etc/pacman.conf', true);
+  trusted('/var/lib/pacman/local', false);
+  // The absolute program and the bare environment keep PATH, LD_PRELOAD and the like out of the query.
+  const pacman = (action) => run('/usr/bin/pacman', ['--config', '/etc/pacman.conf', '--dbpath', '/var/lib/pacman/', action, 'openai-codex'],
+    { env: { LC_ALL: 'C', PATH: '/usr/bin' }, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 });
+  const files = pacman('-Qlq').split('\n').filter((line) => line !== '');
+  const query = pacman('-Q').trim();
+  const full = CODEX_PACKAGE_QUERY.exec(query)?.[1];
+  if (!full) throw new Error(`package query reported ${query}, not an openai-codex version`);
+  const entry = `/var/lib/pacman/local/openai-codex-${full}`;
+  trusted(entry, false);
+  trusted(`${entry}/files`, true);
+  return { files, query };
+}
+
+// The one native `codex` the package lists, with its release. Every listed `codex` must be root's alone before any
+// byte of one is read, so a pipe or a user's file is refused before it is opened.
+/** @param {string[]} files
+ * @param {string} query
+ * @returns {{ executable: string, release: string }} */
+export function requirePackagedCodex(files, query, { lstat = lstatSync, native = isNativeFile } = {}) {
+  const candidates = files.filter((path) => basename(path) === 'codex').map((path) => {
+    if (!isCodexExecutablePath(path)) throw new Error(`the openai-codex package lists ${path}, which is not a canonical path`);
+    try {
+      return { path, stat: rootOnlyStat(path, true, lstat) };
+    } catch (error) {
+      throw new Error(`the openai-codex package's ${path} is not root's alone: ${/** @type {Error} */ (error).message}`);
+    }
+  });
+  const natives = candidates.filter(({ path, stat }) => native(path, stat));
+  if (natives.length !== 1) throw new Error(`the openai-codex package lists ${natives.length} native codex executables, not one`);
+  const release = CODEX_PACKAGE_QUERY.exec(query)?.[2];
+  if (!release || !CODEX_RELEASE.test(release)) throw new Error(`the openai-codex package version in ${query} is not a Codex release`);
+  return { executable: natives[0].path, release };
+}
+
+// The canonical regular file at `executable`, or undefined where it is not one or cannot be read.
+function canonicalCodexFile(executable, lstat, realpath) {
+  try {
+    if (!isCodexExecutablePath(executable) || realpath(executable) !== executable) return undefined;
+    const stat = lstat(executable, { bigint: true });
+    return stat.isFile() ? stat : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Pins the selected file by device and inode before it runs; `verifyExecutable` then requires that same file, now
+// native. Known limits: a native file at the pinned path that re-executes a different file in the same process while
+// keeping its arguments and version passes; a replacement after the final check and before Herdr's process opens the
+// path is not observed; a same-user PATH can shadow `mise`, but cannot make an unlisted or non-root file pass.
+/** @param {string} executable
+ * @param {string} release
+ * @returns {{ executable: string, release: string, verifyExecutable: () => void }} */
+// eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, self-check that the pinned file is its own physical path
+export function pinCodexExecutable(executable, release, { lstat = lstatSync, realpath = realpathSync.native, native = isNativeFile } = {}) {
+  const pinned = canonicalCodexFile(executable, lstat, realpath);
+  if (!pinned) throw new Error(`native Codex executable ${executable} is not a canonical regular file`);
+  const verifyExecutable = () => {
+    const stat = canonicalCodexFile(executable, lstat, realpath);
+    if (!stat || stat.dev !== pinned.dev || stat.ino !== pinned.ino) throw new Error(`native Codex executable ${executable} changed since the preflight`);
+    if (!native(executable, stat)) throw new Error(`native Codex executable ${executable} is not a native executable`);
+  };
+  return { executable, release, verifyExecutable };
+}
+
+// Refuses the app-server that answered unless its process is still the pinned file as started: no child processes,
+// the exact start arguments and the pinned release in its user agent.
+/** @param {{ pid: number | undefined, executable: string, release: string, client: string, userAgent: unknown }} responder */
+export function requireResponderIdentity({ pid, executable, release, client, userAgent }, { read = (path) => readFileSync(path, 'utf8'), list = (path) => readdirSync(path) } = {}) {
+  const cause = () => {
+    try {
+      if (list(`/proc/${pid}/task`).some((tid) => read(`/proc/${pid}/task/${tid}/children`).trim() !== '')) return 'it has child processes';
+      const words = read(`/proc/${pid}/cmdline`).split('\0');
+      if (words.at(-1) === '') words.pop();
+      if (!isDeepStrictEqual(words, [executable, 'app-server', '--listen', 'stdio://'])) return 'its command line differs from its start';
+    } catch (error) {
+      const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
+      return `its process evidence is unreadable (${code ?? message})`;
+    }
+    if (typeof userAgent !== 'string' || !userAgent.startsWith(`${client}/${release} `)) return `it reports ${userAgent}, not ${client}/${release}`;
+    return '';
+  };
+  const refused = cause();
+  if (refused) throw new Error(`native Codex app-server is not the pinned executable: ${refused}`);
 }
 
 // A Codex record with a lost label must not fall through to the historic Claude session-label path.

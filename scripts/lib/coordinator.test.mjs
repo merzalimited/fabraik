@@ -10340,6 +10340,7 @@ test('307 selects a mise Codex first and queries the package only when mise sele
   mkdirSync(dirname(executable), { recursive: true });
   writeFileSync(executable, '', { mode: 0o755 });
   const packaged = { executable: '/usr/lib/openai-codex/bin/codex', release: '0.177.3' };
+  /** @type {(which: string | null, queryPackage?: { executable: string, release: string } | Error) => { run: () => unknown, queried: string[], looked: string[] }} */
   const choose = (which, queryPackage = packaged) => {
     const queried = [];
     const looked = [];
@@ -10507,10 +10508,10 @@ test('307 admits only a native codex the openai-codex package records and only r
     options: { env: { LC_ALL: 'C', PATH: '/usr/bin' }, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 } });
   assert.deepEqual(calls.sort((a, b) => a.args[4].localeCompare(b.args[4])), [pacman('-Q'), pacman('-Qlq')]);
 
-  for (const [label, changes] of [
+  for (const [label, changes] of /** @type {[string, Record<string, object>][]} */ ([
     ['a program owned by another user', { '/usr/bin/pacman': node('file', 1000, 0o755) }],
     ['a database writable by group and others', { '/var/lib/pacman/local': node('directory', 0, 0o775) }],
-  ]) {
+  ])) {
     const ran = [];
     assert.throws(() => queryCodexPackage({ lstat: world(changes).lstat, run: () => ran.push('run') }),
       { message: /^package query is not trustworthy: \/\S+ / }, label);
@@ -10527,14 +10528,14 @@ test('307 admits only a native codex the openai-codex package records and only r
   assert.deepEqual(requirePackagedCodex(listed, 'openai-codex 0.177.3-1', { lstat: world().lstat, native: nativeFiles(library).native }),
     { executable: library, release: '0.177.3' });
 
-  for (const [label, changes] of [
+  for (const [label, changes] of /** @type {[string, Record<string, object>][]} */ ([
     ['a file another user owns, with native bytes', { [library]: node('file', 1000, 0o755) }],
     ['a group-writable file', { [library]: node('file', 0, 0o775) }],
     ['an ancestor another user owns', { '/usr/lib/openai-codex': node('directory', 1000, 0o755) }],
     ['an other-writable ancestor', { '/usr/lib/openai-codex/bin': node('directory', 0, 0o757) }],
     ['a symbolic link ancestor', { '/usr/lib/openai-codex': node('link', 0, 0o755) }],
     ['a listed codex that is a pipe', { [library]: node('fifo', 0, 0o755) }],
-  ]) {
+  ])) {
     const natives = nativeFiles(library);
     assert.throws(() => requirePackagedCodex(listed, `openai-codex ${full}`, { lstat: world(changes).lstat, native: natives.native }), isRefusal, label);
     assert.deepEqual(natives.seen, [], `${label}: no byte is read before trust`);

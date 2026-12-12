@@ -574,3 +574,19 @@ changed key Tier 2, a job never delivers it, and an agent runs the save only aft
 The Antigravity guard answers such a save with `force_ask`, which asks and never approves. `ANTI-REGRESSION` tests in
 `scripts/lib/docs-route.test.mjs`, `scripts/lib/init-docs-route.test.mjs`, `scripts/lib/settings-save.test.mjs` and
 `scripts/lib/workflow-contract.test.mjs` pin it. This grants no other bypass.
+
+Fifty-second, the Codex hook preflight binds the app-server that reports hooks to the executable a Codex job runs by
+evidence a non-dumpable Codex leaves readable, not by the kernel's record of the running file: it starts the pinned
+file itself, requires the answering process to have no child processes, its command line to equal the arguments it was
+started with and its reported version to equal the pinned release, and requires the file's device and inode to be
+unchanged from its selection through the final check before the coordinator asks Herdr to run it. It cannot see a
+native file at the pinned path that re-executes a different file in the same process while keeping those arguments and
+that version, nor a replacement after that final check and before Herdr's process opens the path. Beside a
+version-addressed mise Codex, the preflight also accepts the native `codex` file the system package `openai-codex`
+records, read by running `/usr/bin/pacman` with an empty environment against `/var/lib/pacman/` only after that
+program, `/etc/pacman.conf` and the local database are found owned by root and writable by no one else, when root owns
+that file and every folder above it and none is writable by group or others.
+`307 refuses a launcher wrapper as the native Codex app-server`,
+`307 refuses a changed native Codex executable generation` and
+`307 admits only a native codex the openai-codex package records and only root can write`
+in `scripts/lib/coordinator.test.mjs` pin it. This grants no other executable source.
