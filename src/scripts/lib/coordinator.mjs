@@ -2128,7 +2128,7 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
  * admitted as before, with no agreement claimed.
  * `projectRoot` and `repositoryId` are a home's enrolled project and its verified repository, which the binding must name;
  * `running` proves a stopped job still live on its exact launch; `choice` is the predecessor's recorded model and effort,
- * which a replacement's labels must carry. A retained home job must also hold its bound placement. */
+ * which a replacement's labels must carry, with its `fabraik.codexhome` label. A retained home job must also hold its bound placement. */
 async function boundCodexJob(native, receipt, options) {
   const { root, card, space, address, herdrApp, hc, codexHome, projectRoot, repositoryId, prior, parent, argv, replacement = false, running = false, choice } = options;
   if (receipt == null) throw new Error(`the Codex binding at ${address} is unavailable`);
@@ -2185,6 +2185,9 @@ async function boundCodexJob(native, receipt, options) {
     if (!liveLaunch) throw new Error(`the replacement at ${address} lacks its expected native Codex launch and foreground`);
     if (labels['fabraik.model'] !== choice?.model || labels['fabraik.effort'] !== choice?.effort) {
       throw new Error(`the replacement at ${address} does not carry its predecessor's fabraik.model and fabraik.effort labels`);
+    }
+    if (labels['fabraik.codexhome'] !== codexHome) {
+      throw new Error(`the replacement at ${address} does not carry the fabraik.codexhome label ${codexHome}`);
     }
   } else {
     // Herdr can restore an idle shell in the same kept terminal, replacing its original argv.
