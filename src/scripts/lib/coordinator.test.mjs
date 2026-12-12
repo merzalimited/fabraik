@@ -11689,6 +11689,10 @@ test('coordinator home: an enrolled Codex resume or continue refuses a moved Hom
       job.details.t11.argv = retarget(job.details.t11.argv, 'PRE_APPROVED_RUN_REPO', 'R_other');
       return { causes: ['R_other', 'R_enrolled'] };
     } },
+    { label: 'a restored shell whose native repository label alone names another repository', options: { argv: ['/bin/bash'] }, change: ({ job }) => {
+      job.details.t11.labels['fabraik.repository'] = 'R_other';
+      return { causes: ['R_other', 'R_enrolled'] };
+    } },
   ];
   for (const { label, options, change, causes: fixed = [] } of rows) await t.test(label, async (row) => {
     const fixture = enrolledCodexJob(row, options);
@@ -11710,6 +11714,72 @@ test('coordinator home: an enrolled Codex resume or continue refuses a moved Hom
     if (absent) assert.ok(!existsSync(absent), `${label}: ${absent} stays absent`);
     if (options?.live) assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', `${label}: the stop marker stays`);
   });
+});
+
+// new behaviour: a Home start reads its enrolled project's board and repository, never the Home's own, so the recovery of an
+// enrolled Codex job rereads the same sources its first read judged. Oracle: the enrolled project's board and repository the
+// Home list names. Here only the enrolled board holds card 5, and only the Home's own repository holds a draft from job/5.
+test("89 recovers an enrolled Codex resume against its own project's board and repository", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const board = { owner: ENROLLED_OWNER, ownerType: BOARD_OWNER_TYPE, project: 7, repository: 'enrolled' };
+  const enrolledPage = leanBoardPage([leanNode({ id: 'PVTI_5', title: 'Card 5', status: 'In progress',
+    content: { __typename: 'Issue', number: 5, repository: { nameWithOwner: repository } } })]);
+  Object.assign(enrolledPage.data[BOARD_OWNER_TYPE], { login: ENROLLED_OWNER });
+  enrolledPage.data[BOARD_OWNER_TYPE].projectV2.number = 7;
+  const { home, job, start } = enrolledCodexJob(t, { pages: [leanBoardPage([issue(6)])] });
+  /** @type {string[][]} */
+  const pullLists = [];
+  const rawGh = (args) => {
+    if (args[0] === 'pr' && args[1] === 'list') {
+      pullLists.push(args);
+      const named = args.includes('--repo') ? args[args.indexOf('--repo') + 1] : undefined;
+      return JSON.stringify(named === `github.com/${repository}` ? [] : [{ number: 77, headRefName: 'job/5' }]);
+    }
+    const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+    if (boardRequestKind(args) === 'board' && query.includes(`login:"${ENROLLED_OWNER}"`) && query.includes('projectV2(number:7)')) {
+      return JSON.stringify(enrolledPage);
+    }
+    return job.tracker.options.rawGh(args);
+  };
+  const status = await start({ rawGh, readBoard: () => board });
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  assert.equal(runFlag(job.runs()[0] ?? [], '--cwd'), home, said);
+  assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+  assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `the predecessor is removed\n${said}`);
+  assert.ok(pullLists.length > 0, said);
+  assert.deepEqual(pullLists.filter((args) => !args.includes('--repo') || args[args.indexOf('--repo') + 1] !== `github.com/${repository}`), [],
+    'every pull request list names the enrolled repository');
+});
+
+// new behaviour: a pre-branch enrolled Codex start rechecks its job sources in its own project's repository, never the Home's.
+// Oracle: the enrolled repository the Home list names. Card 5 is Ready and unassigned with no job branch, and only the
+// Home's own repository holds a draft from job/5.
+test("89 checks an enrolled Codex pre-branch start against its own project's repository", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const { job, start } = enrolledCodexJob(t, { branches: [], pages: [leanBoardPage([issue(5)])] });
+  /** @type {string[][]} */
+  const pullLists = [];
+  const rawGh = (args) => {
+    if (args[0] === 'pr' && args[1] === 'list') {
+      pullLists.push(args);
+      const named = args.includes('--repo') ? args[args.indexOf('--repo') + 1] : undefined;
+      return JSON.stringify(named === `github.com/${repository}` ? [] : [{ number: 77, headRefName: 'job/5' }]);
+    }
+    if (args[0] === 'issue' && args[1] === 'view' && args.includes('state,assignees,comments')) {
+      return JSON.stringify({ state: 'OPEN', assignees: [], comments: [] });
+    }
+    return job.tracker.options.rawGh(args);
+  };
+  const status = await start({ rawGh });
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
+  assert.ok(pullLists.length > 0, said);
+  assert.deepEqual(pullLists.filter((args) => !args.includes('--repo') || args[args.indexOf('--repo') + 1] !== `github.com/${repository}`), [],
+    'every pull request list names the enrolled repository');
 });
 
 // new behaviour: a Home Codex job claims its card from the Home with the claim command naming its project, so its stale claim

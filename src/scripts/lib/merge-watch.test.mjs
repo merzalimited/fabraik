@@ -3163,7 +3163,7 @@ test('ANTI-REGRESSION: delivery stops on a changed or drifted workflow version',
 const withoutHerdr = !existsSync(join(CODE_ROOT, 'scripts/lib/coordinator-fixtures.mjs')) && 'the Herdr add-on is not installed';
 const homeDeliverySkip = { skip: (process.platform !== 'linux' && 'requires Linux /proc process identity') || withoutHerdr };
 // A Home that enrols `enrolled` with card 5's worktree at worktrees/enrolled/job-5, an unlisted clone's worktree for
-// card 6, the Home's pin of its main, and the delivery world its Claude and Codex jobs run in.
+// card 6, the Home's pin of its main, and the delivery world its Claude and Codex jobs run in; `ghCalls` records each gh call.
 async function homeDelivery(t) {
   const { deliveryWorld, settingsText } = await import('./coordinator-fixtures.mjs');
   const repository = 'enrolled-owner/enrolled';
@@ -3214,7 +3214,10 @@ async function homeDelivery(t) {
 
   const world = deliveryWorld(t);
   const lane = join(world.lockRoot, createHash('sha256').update(repositoryId).digest('hex'));
+  /** @type {string[][]} */
+  const ghCalls = [];
   const ghExec = (args) => {
+    ghCalls.push(args);
     if (args[0] === 'repo') {
       assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', origin]);
       return JSON.stringify({ id: repositoryId, nameWithOwner: repository, defaultBranchRef: { name: 'main' } });
@@ -3264,7 +3267,7 @@ async function homeDelivery(t) {
     return { job, run: (args, extra = {}) => job.run(args, overrides(extra)), go: (args, extra = {}) => job.go(args, overrides(extra)),
       moveTo: (id) => { placed = id; }, binding };
   };
-  return { home, repositoryId, worktree, foreignWorktree, world, lane, homeJob, codexJob };
+  return { home, repositoryId, worktree, foreignWorktree, world, lane, homeJob, codexJob, ghCalls };
 }
 const said = (job) => job.output.join('\n');
 
@@ -3323,7 +3326,7 @@ test("ANTI-REGRESSION: a Home job's delivery with no fabraik.repository label is
 // and refuses anything else before the lane exists. The valid hold runs last because it leaves the lane in place.
 test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home binding, placement and pin, and refuses a product-root launch, a moved tab, a drifted pin and another valid snapshot",
   homeDeliverySkip, async (t) => {
-  const { home, worktree, world, lane, codexJob } = await homeDelivery(t);
+  const { home, worktree, world, lane, codexJob, ghCalls } = await homeDelivery(t);
   const mismatch = 'Delivery stopped: the native job does not match its registered physical worktree.';
   // A refusal that is lost lets the hold start and sleep; it is stopped and fails the row by assertion instead of hanging.
   const hold = async (job, env, args = ['--hold-delivery']) => {
@@ -3361,6 +3364,30 @@ test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home b
       { status: 1, lane: false, namesTheDrift: true }, said(job.job));
   });
 
+  await t.test('the hold without the coordinated-job mark is refused', async () => {
+    const job = codexJob(5, worktree, 't59');
+    // A lost refusal reserves the lane before it fails; it is removed so the later rows still start without one.
+    try {
+      const { line, ...refused } = await hold(job, { FABRAIK_COORDINATED_JOB: undefined });
+      assert.deepEqual({ ...refused, stopped: line?.startsWith('Delivery stopped: ') }, { status: 1, lane: false, stopped: true }, said(job.job));
+    } finally {
+      if (existsSync(lane)) {
+        unlock(lane);
+        rmSync(lane, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test('the route form with a drifted pin holds', async () => {
+    const job = codexJob(5, worktree, 't60');
+    const contract = readFileSync(join(home, SHARED_PIN));
+    writeFileSync(join(home, SHARED_PIN), Buffer.concat([contract, Buffer.from('// moved on\n')]));
+    const status = await job.run(['--delivery-route']);
+    writeFileSync(join(home, SHARED_PIN), contract);
+    assert.deepEqual({ status, output: job.job.output, lane: existsSync(lane) },
+      { status: 1, output: ['The live job or its origin repository could not be verified.', 'hold'], lane: false }, said(job.job));
+  });
+
   await t.test('FABRAIK_WORKFLOW_ROOT naming a second valid Home snapshot whose shared files match', async () => {
     writeFileSync(join(home, 'notes.txt'), 'A Home change outside the shared contracts.\n');
     gitIn(home, ['add', 'notes.txt']);
@@ -3373,6 +3400,17 @@ test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home b
     const { line, ...refused } = await hold(job, { FABRAIK_WORKFLOW_ROOT: join(workflowStore(home), second) });
     assert.deepEqual({ ...refused, stopped: line?.startsWith('Delivery stopped: '), launchRefusal: line === mismatch },
       { status: 1, lane: false, stopped: true, launchRefusal: false }, said(job.job));
+  });
+
+  await t.test('queue submission with another valid snapshot is refused', async () => {
+    const second = gitIn(home, ['rev-parse', 'HEAD']);
+    const job = codexJob(5, worktree, 't61');
+    const calls = ghCalls.length;
+    const status = await job.run(['--queue-submit', '1', gitIn(worktree, ['rev-parse', 'HEAD'])], { FABRAIK_WORKFLOW_ROOT: join(workflowStore(home), second) });
+    const line = job.job.output.at(-1);
+    // A refusal before the queue issues no merge-queue request, read or write; the origin lookup is the one gh call it may make.
+    assert.deepEqual({ status, stopped: line?.startsWith('Delivery stopped: '), queueRequests: ghCalls.slice(calls).filter(([tool]) => tool !== 'repo') },
+      { status: 1, stopped: true, queueRequests: [] }, said(job.job));
   });
 
   await t.test('a Home launch labelled with another repository', async () => {

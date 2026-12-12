@@ -920,7 +920,8 @@ function observedDirectory(path) {
 // `boundRepository` and has its clone at projects/fixture: the job is launched at the Home root, pinned to the Home's
 // commit, works in the clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space; a Codex job
 // there holds a version 2 binding naming that clone, space, tab and pin. The hook's `judge` returns a refusal rather than
-// failing on it, and its `jobTab` is the tab the native roster lists the job in.
+// failing on it, its `jobTab` is the tab the native roster lists the job in, and its `jobRecord` is what the native read
+// of the job's terminal answers.
 /** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, rootFolder?: string }} [options] */
 function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, rootFolder = 'repo' } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
@@ -1102,13 +1103,14 @@ syncBuiltinESMExports();
     judge = false, jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
     thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
     toolInput = /** @type {{ command: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
+    jobRecord = /** @type {object | null} */ ({ ...terminal, parent, created_ms: createdMs }),
   } = {}) => {
     for (const [target, path] of [[actualForeground, processCwd], [transcript(thread), openTranscript]]) {
       rmSync(path, { force: true });
       symlinkSync(target, path);
     }
     const hc = standInHerdrRead(dir, bin, 'hc', [
-      [['get', terminal.address, '--json'], { ...terminal, parent, created_ms: createdMs }],
+      [['get', terminal.address, '--json'], jobRecord],
       [['get', coordinator.address, '--json'], { ...coordinator, argv: leadArgv }],
       [['get', 't8y', '--json'], { ...coordinator, address: 't8y', state: 'finished', foreground: null }],
     ]);
@@ -1366,6 +1368,20 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     }, { commit: 'refused', push: 'refused', read: 'refused', claim: 'refused', startup: 'refused' });
     assert.deepEqual(namedWitnesses(), []);
   });
+  await t.test('at a Home, an unreadable terminal identity refuses every command', () => {
+    const unreadable = { jobRecord: null };
+    const [calls, head] = [ghCalls().length, git('-C', job, 'rev-parse', 'HEAD')];
+    assert.deepEqual({ commit: decide('git commit -m wip', job, unreadable), claim: decide(claim, home, unreadable) },
+      { commit: 'refused', claim: 'refused' });
+    assert.deepEqual(ghCalls().slice(calls), []);
+    assert.equal(git('-C', job, 'rev-parse', 'HEAD'), head);
+  });
+  await t.test('outside a Home, an unreadable terminal identity still refuses only publication', (row) => {
+    const plain = witnessHookFixture(row, 'codex');
+    const { status, stderr } = plain.hook({ judge: true, workdir: plain.record.worktree.path,
+      toolInput: { command: commit, workdir: plain.record.worktree.path }, jobRecord: null });
+    assert.equal(status, 0, stderr);
+  });
   await t.test('the job worktree read witnesses the product root with the Home launch folder', () => {
     assert.equal(decide('git rev-parse HEAD'), 'admitted');
     assertPrivateWitness(witness, `${JSON.stringify({ ...record, root: clone, launchFolder: home })}\n`,
@@ -1374,6 +1390,17 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
   await t.test('after a valid bind and before its worktree exists, the claim and worktree startup are admitted', () => {
     git('-C', clone, 'worktree', 'remove', job);
     assert.deepEqual({ claim: decide(claim, home), startup: decide(startup, home) }, { claim: 'admitted', startup: 'admitted' });
+  });
+  await t.test('after a valid bind and before its worktree exists, a claim or startup naming another card or project is refused', () => {
+    const [calls, listed] = [ghCalls().length, worktrees()];
+    assert.deepEqual({
+      otherCard: decide('node scripts/board-claim.mjs 8 --project fixture --intake intake.md --runtime Codex', home),
+      otherProject: decide('node scripts/board-claim.mjs 7 --project other --intake intake.md --runtime Codex', home),
+      startupOtherProject: decide('node scripts/resume-start.mjs --home-job other 7 codex', home),
+      startupOtherCard: decide('node scripts/resume-start.mjs --home-job fixture 8 codex', home),
+    }, { otherCard: 'refused', otherProject: 'refused', startupOtherProject: 'refused', startupOtherCard: 'refused' });
+    assert.deepEqual(ghCalls().slice(calls), []);
+    assert.equal(worktrees(), listed);
   });
 });
 
