@@ -33,7 +33,7 @@ Use the evidence block for each affected existing test's file, full title and pr
 exact selections in the implementation handoff's `Focused verification command:` line. Combine selections in one command where possible: repeated `--exact-test` titles for `node --test`, or the runner's
 native selector otherwise. Use a fail-loud sequence of focused commands otherwise. Include
 each test once among them. Outside a test-only stage and the last slice, the command then runs, once each, the whole
-test files of the slice's green checks the `tdd` skill defines; a selected test may run again there, and its exact
+test files of the slice's green checks the `tdd` skill defines before its commit; a selected test may run again there, and its exact
 selection stays its evidence receipt. For strict work, include these selections in the implementation handoff only.
 
 `docs/TESTING-STRATEGY.md` owns evidence admissions, focused selection and reporting; `resume` under "5. Build"
