@@ -354,9 +354,6 @@ The setup card confirms the safety floor: the test command, the product hard con
 product change. The other starter documents wait for follow-up cards, so nothing but the floor stands between you and
 your first product change. In Codex, start each skill name with `$` in place of `/`, such as `$to-tickets`.
 
-Until follow-up card [#291](https://github.com/merzalimited/fabraik/issues/291) lands, the guarantee that auto-merge
-never silently runs against blank safety rows holds on this guided path only.
-
 Start the card in a fresh session.
 
 ### File and pick the setup card

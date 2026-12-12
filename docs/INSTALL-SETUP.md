@@ -20,9 +20,6 @@ The floor is the small set of content a first product change needs: the test com
 the three gating rows of `AGENTS.md` (`sign-off`, `security review` and `hard to undo`), one evidence rule and the
 observer for your first product change. Follow-up cards complete the remaining starter documents.
 
-Until follow-up card [#291](https://github.com/merzalimited/fabraik/issues/291) lands, the guarantee that auto-merge
-never silently runs against blank safety rows holds on this guided path only.
-
 Confirm the proposal using the installed tracker convention and board configuration. Where the
 configuration sets routing, confirm the routing too. If the convention is unsettled, the agent asks you to settle it. The skill then publishes and verifies
 the issue and its board placement through its approval steps. It changes no board schema, labels or configuration.
