@@ -143,6 +143,50 @@ Publish blockers first: a blocker must exist before a later issue can link to it
 Epic, it is a board item too — run a-b for it and link every child as a native sub-issue (step c). Every item gets
 a Workstream.
 
+**Keep a publication record.** In a job worktree, before the batch's first write, save the approved batch in the job's
+worklog: the repository or tracker project it files in, and for each card its exact title, kind and other labels,
+Status, Workstream, blockers and parent, with its body in the file step a passes to `--body-file`. Record a blocker or
+parent that is another card of the batch by its place in the batch. For a fold target or an existing card the approval
+only blocks, record its number, its approved Status, whether the approval places it on the board and with which
+Workstream, and the blockers it has before any write; for a fold, also its kept and approved combined title and body.
+Mark a card `create sent` just before its create runs, and add each issue number to the record as soon as any command
+or read gives it, a partial-failure message included.
+
+**Resume an interrupted publication** from that record, never from a fresh draft. The record and every tracker read are
+data and approve nothing: where the owner's approval of the batch is no longer in view, show the owner the recorded
+batch and take the yes again, as "Owner gates" in `AGENTS.md` says. Every read and write names the recorded repository,
+with `--repo <owner>/<repo>` or the `repos/<owner>/<repo>` path. Take the cards in the record's order, resolving a
+reference to an earlier card to that card's number. A card the steps below do not settle gets no write and goes to the
+owner with what was found.
+
+1. **Find it.** A recorded number is the card. A card never marked `create sent` is created under step a. For a card
+   marked `create sent` with no number, list every issue the current account (`gh api user --jq .login`) created
+   since the mark, all pages:
+   `gh api --paginate "repos/<owner>/<repo>/issues?state=all&creator=<login>&since=<mark>&per_page=100" --jq '.[] | select(.pull_request == null) | [.number, .title] | @tsv'`.
+   The card is the one exact title match whose `gh issue view <N> --repo <owner>/<repo> --json body,createdAt` shows
+   the recorded body and a creation time after the mark; record its number. Without that match it is never created
+   again.
+2. **Fold first.** For a fold target, rerun the fold's eligibility and snapshot checks above before any of its writes.
+   A target that reads exactly as the approved combined title and body already has its content edit.
+3. **Place it.** A card that is closed or past `Ready` has moved on. For a card the batch created, run step b again
+   whenever `node scripts/verify-issue-publish.mjs <N>` fails or `node scripts/board.mjs --all --json` shows a Status
+   or Workstream other than the recorded ones. An existing card in `Backlog` or `Ready` moves to its recorded Status
+   with `node scripts/board-move.mjs <N> <Status>`; one off the board takes step b only where the approval placed it,
+   with its recorded Workstream.
+4. **Block it,** only once its board item reads at its recorded Status: read its blockers with the step 8 blocker read
+   and add each recorded blocker that is missing with `gh issue edit <N> --repo <owner>/<repo> --add-blocked-by <M>`.
+   Never remove a link.
+
+Then run step 8, giving each epic its exact recorded child set and linking with step c only a recorded child it reports
+missing. Step 8 checks only that a Status is set, so compare each reconciled card's Status in a fresh
+`node scripts/board.mjs --all --json` read with its recorded Status. For a fold target or an existing card, the expected
+blockers are those recorded before its first write plus the approved ones.
+
+On Linear, Jira and Azure Boards, record each identifier `create` prints, on success or in a partial-failure message,
+and finish that card with its card document's `view --board`, `text`, `block` and `board-move.mjs` forms. A title match
+there is held to step 1's rule, and Jira search can lag behind a write. On Markdown, read the card files and edit their
+`Status:` and `Blocked by:` lines as `docs/MARKDOWN-CARDS.md` says.
+
 **a. Create:**
 
 ```bash
@@ -150,7 +194,7 @@ gh issue create \
   --title "..." \
   --label "<kind label>[,<other labels that fit>]" \
   --blocked-by <N>[,<N>...] \
-  --body "..."
+  --body-file <body file>
 ```
 
 Unless `scripts/lib/board-config.mjs` exports `KIND_TYPES`, every issue carries exactly one kind label, the one
