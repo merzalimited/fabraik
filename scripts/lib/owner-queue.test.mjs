@@ -38,9 +38,10 @@ after(() => toolkit.cleanup());
 const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } = await toolkit.load('lib/owner-queue.mjs');
 const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
-  LINEAR_AWAITING, boardReadExec, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, linearBoard, linearIssue, membership, walkedIssue,
+  LINEAR_AWAITING, boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, linearBoard, linearIssue, membership, walkedIssue,
 } = await toolkit.load('lib/board-fixtures.mjs');
 const { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } = await toolkit.load('lib/board-config.mjs');
+const { DETAIL_BATCH_SIZE } = await toolkit.load('lib/board.mjs');
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 
@@ -769,6 +770,125 @@ test('a board read refused for an expired sign-in is reported in plain words, wi
     error: 'GitHub did not accept the saved sign-in (HTTP 401). Sign in again with gh auth login, then read again.',
     details: 'Command failed: gh api graphql -f query=q gh: Bad credentials (HTTP 401)',
   });
+});
+
+// A `start` as `ghStart` gives one: it records each request it starts and resolves it to its outcome, a function that
+// returns `answer`'s reply or throws its failure. A request `holds` picks stays pending until the test releases it,
+// with the failure it should settle with, if any; every other request settles at once. `peak.pending` is the largest
+// number of requests held at one time.
+/** @param {(args: string[]) => string} answer @param {(args: string[]) => boolean} holds */
+function heldStart(answer, holds) {
+  /** @type {string[][]} */
+  const started = [];
+  /** @type {{ request: string[], release: (failure?: Error) => void }[]} */
+  const held = [];
+  const peak = { pending: 0 };
+  /** @param {string[]} request @param {Error} [failure] */
+  const outcome = (request, failure) => {
+    if (failure !== undefined) return () => { throw failure; };
+    try {
+      const reply = answer(request);
+      return () => reply;
+    } catch (error) {
+      return () => { throw error; };
+    }
+  };
+  const start = (/** @type {string[]} */ request) => {
+    started.push(request);
+    if (!holds(request)) return Promise.resolve(outcome(request));
+    return new Promise((resolve) => {
+      const entry = { request, release: (/** @type {Error | undefined} */ failure) => {
+        held.splice(held.indexOf(entry), 1);
+        resolve(outcome(request, failure));
+      } };
+      held.push(entry);
+      peak.pending = Math.max(peak.pending, held.length);
+    });
+  };
+  return { start, started, held, peak };
+}
+
+// One turn of the event loop: every promise a settled read resolved has run on by the end of it. The tests wait on
+// it, never on a held read, so a collector that starts nothing ends at an assertion instead of hanging.
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+const IDENTITY_READ = 'api user --jq .login';
+const requestKind = (args) => (args.join(' ') === IDENTITY_READ ? 'identity' : boardRequestKind(args));
+
+// new behaviour: the queue's opening reads need no reply of one another, so they are in flight together: the gh
+// login, the project listing without its Done cards and the open issue walk. The recently updated walk is read after
+// the open walk answered, as fetchBoard reads it, and the login the queue reports is the one the identity read printed.
+test('collect starts the identity, the Done-filtered listing and the open issue walk together, and the recently updated walk only after', async () => {
+  const replies = {
+    board: [leanBoardPage([card(10, 'A ready card', 'Ready')])],
+    other: (/** @type {string[]} */ args) => (args.join(' ') === IDENTITY_READ ? 'signed-in-owner\n' : { data: { repository: { i10: detail(10, '', []) } } }),
+  };
+  const answers = boardReadExec(replies);
+  const { exec, calls } = boardReadExec(replies);
+  let holding = true;
+  const reads = heldStart(answers.exec, () => holding);
+
+  const collecting = collect({
+    root: ROOT, tracker: 'github', executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, fileTime: notFound, ...folder({}),
+  });
+  await turn();
+
+  assert.deepEqual(reads.started.map(requestKind).sort(), ['board', 'identity', 'issues']);
+  const listing = reads.started.find((args) => boardRequestKind(args) === 'board');
+  assert.match(/** @type {string[]} */ (listing).join(' '), /-status:Done/);
+  assert.deepEqual(reads.started.find((args) => requestKind(args) === 'identity'), ['api', 'user', '--jq', '.login']);
+  assert.ok(!calls.some((args) => boardRequestKind(args) === 'closedIssues'), calls.map((args) => args.join(' ')).join('\n'));
+
+  holding = false;
+  for (const entry of [...reads.held]) entry.release();
+  await turn();
+  const document = await collecting;
+
+  assert.ok(calls.some((args) => boardRequestKind(args) === 'closedIssues'), calls.map((args) => args.join(' ')).join('\n'));
+  assert.equal(document.notifications.login, 'signed-in-owner');
+});
+
+// new behaviour: card details are read in batches of DETAIL_BATCH_SIZE cards, at most four batches in flight, the
+// next starting as one settles; a batch that fails leaves exactly its own cards unread, whatever order batches settle in.
+test('collect reads card details at most four batches at a time and attributes each card', async () => {
+  const numbers = Array.from({ length: 5 * DETAIL_BATCH_SIZE }, (_, index) => index + 1);
+  const isDetailRead = (/** @type {string[]} */ args) => (args.find((arg) => arg.startsWith('query=')) ?? '').includes('CardDetails');
+  const replies = {
+    board: [leanBoardPage(numbers.map((number) => card(number, `Card ${number}`, 'Ready')))],
+    other: (/** @type {string[]} */ args) => {
+      const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+      const asked = [...query.matchAll(/\bi(\d+): issue\(number:/g)].map(([, number]) => Number(number));
+      return { data: { repository: Object.fromEntries(asked.map((number) => [`i${number}`, detail(number, '', [])])) } };
+    },
+  };
+  const answers = boardReadExec(replies);
+  const { exec } = boardReadExec(replies);
+  const reads = heldStart(answers.exec, isDetailRead);
+  const detailsStarted = () => reads.started.filter(isDetailRead);
+
+  const collecting = collect({
+    root: ROOT, tracker: 'github', executor: exec, start: reads.start, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+  });
+  await turn();
+
+  assert.equal(detailsStarted().length, 4);
+  assert.equal(reads.held.length, 4);
+
+  // The second batch settles first and fails.
+  /** @type {{ release: (failure?: Error) => void }} */ (reads.held[1]).release(new Error('gh: batch offline'));
+  await turn();
+
+  assert.equal(detailsStarted().length, 5);
+  for (const entry of [...reads.held]) entry.release();
+  await turn();
+  const document = await collecting;
+
+  assert.equal(reads.peak.pending, 4);
+  const failedCards = Array.from({ length: DETAIL_BATCH_SIZE }, (_, index) => DETAIL_BATCH_SIZE + 1 + index);
+  assert.deepEqual(document.sources.find((source) => source.name === 'details'), {
+    name: 'details', ok: false, error: failedCards.map((number) => `card ${number}: gh: batch offline`).join('; '),
+  });
+  assert.deepEqual(document.board.cards.filter((entry) => entry.unread !== undefined).map((entry) => entry.card), failedCards);
 });
 
 // A board read that is whole on GitHub keeps the board's own order, and every other read has none to keep: a card
