@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "fdfad038bb850d0a3d7a1e781355885891188122659dc756f9826fe57f1e8878"
+      "sha256": "fc46a6582ea2c6b779b1335fcc8d16986ded6be3061685b54c5674e5b35efd7a"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "c17492ec0e53f723c67866460c7cc3df28415a0e10526af479c18a1806122a3e"
+      "sha256": "0ecf6e753a43443882a1c936e031c4100c142101afbfc5e93eed657bfd9219f0"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",

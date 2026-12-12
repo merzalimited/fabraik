@@ -547,6 +547,9 @@ test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, re
     ['the job appears twice in its tab', ({ inventory }) => {
       productSpace(inventory).tabs[0].terminals.push({ terminal: 't14g' });
     }],
+    ['the job N tab is another tab than the job\'s own', ({ inventory }) => {
+      productSpace(inventory).tabs[0].id = 'tbOther';
+    }],
     ['the space folder is a clone the Home does not admit', ({ home, inventory }) => {
       const stray = join(home, 'projects', 'stray');
       git(home, ['init', '-q', stray]);

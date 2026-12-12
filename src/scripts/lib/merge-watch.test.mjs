@@ -3370,6 +3370,7 @@ test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home b
     try {
       const { line, ...refused } = await hold(job, { FABRAIK_COORDINATED_JOB: undefined });
       assert.deepEqual({ ...refused, stopped: line?.startsWith('Delivery stopped: ') }, { status: 1, lane: false, stopped: true }, said(job.job));
+      assert.ok(line.includes("a home's Codex job delivers only as a coordinated job."), line);
     } finally {
       if (existsSync(lane)) {
         unlock(lane);
