@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "237348b187d0fdcf31ccc7da65bab8de52abd1734a9df2a564aabbab327cdec1"
+      "sha256": "834ac1762721583b25a6e5ed419f1650260d51cf5139244653f872a92fb61478"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "3cacaa2dd2d99638417b2c0efc48c948fa6260e44bf1dcc1580a9b10c7f3bc56"
+      "sha256": "4420dfed362acc68959de3956033cea3de3e8a054e38ed125b75104e4a13cd00"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -671,7 +671,7 @@
     },
     {
       "path": ".claude/agents/security-reviewer.md",
-      "sha256": "996dd4686d53226d9286a4996d88a15fd4a7407bd359710d1c3e95a3d8c3a495"
+      "sha256": "ea8ea4c2937e13ea591490cb8d06d021e31ad531d3668e7f0154df28d0236507"
     },
     {
       "path": ".claude/agents/tester.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "237348b187d0fdcf31ccc7da65bab8de52abd1734a9df2a564aabbab327cdec1"
+      "sha256": "834ac1762721583b25a6e5ed419f1650260d51cf5139244653f872a92fb61478"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
@@ -1047,7 +1047,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "3cacaa2dd2d99638417b2c0efc48c948fa6260e44bf1dcc1580a9b10c7f3bc56"
+      "sha256": "4420dfed362acc68959de3956033cea3de3e8a054e38ed125b75104e4a13cd00"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
@@ -1167,7 +1167,7 @@
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
-      "sha256": "59abbab9d91707d3cd0536e12e3019ae7037203a46cf4ce222cf496a5bf1fe1d"
+      "sha256": "112d3da9bb1077455263ef87f33810e4ad857a0848b9c43478c4b93ac9a63e9b"
     },
     {
       "path": ".codex/agents/tester.toml",

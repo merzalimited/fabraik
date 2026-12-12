@@ -55,7 +55,7 @@ owner-only. Continuous integration keeps strict least privilege and never runs u
 Before consulting the plan or the pull request body, independently classify every coherent trust-perimeter
 claim under `docs/TESTING-STRATEGY.md` (the floor is set by security and privacy risk and cannot be lowered by
 change shape; a known limit of an accident-catcher, as the first guarantee defines it, sets no floor), audit its observer, oracle, executed mutation under the `tdd` skill's "Discrimination proof", and focused evidence, then compare with what the
-body records. A mode below the subject floor, a claim the record leaves out or evidence short of what its mode
+body records. A mode below the subject floor or below the mode its tests' labels set, a claim the record leaves out or evidence short of what its mode
 requires is a blocking finding, never rewritten silently, and its repair is a pass under the **Repair stop** in
 `.agents/skills/resume/references/review-routes.md`; any other difference is no finding.
 In an adopting repository's release update, a change inside the released shared files is no claim to classify:

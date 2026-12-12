@@ -231,15 +231,16 @@ save the validated envelope at `.claude/worklog/<branch>-security-review.md`. A 
 
 Start an owed `security-reviewer` alongside the review pass the tier runs, on the same frozen inputs. Write the card
 snapshot with the command of `cross-review` section 1 once, to `.claude/worklog/<branch>-review-card.md`, outside any
-attempt folder, and pass that file to the review runner with `--card`, to a manual or single-seat route as its `<out>/card.md`, and
-to `security-reviewer`. Every `security-reviewer` route, a scoped repair pass included, also gets the approved plan at
-`.claude/worklog/<branch>-plan.md`, where the session first saves its own short plan. Once
-`node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and `--pending` text the runner will get,
-`--pending` naming `security-reviewer`, start `security-reviewer` on base `git merge-base origin/main HEAD` and head
-`git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh attempt name, with no fetch or commit
-in between, so both freeze the same base and head. The pair's barrier does not wait for it, but no repair, edit or
-commit starts in the job worktree while its attempt runs, so its findings are settled with the pair's. Its envelope is
-validated and saved on its own as this section says, its findings are settled as **Repair** in
+attempt folder, and pass that file to the review runner with `--card`, to a manual or single-seat route as its
+`<out>/card.md`, and to `security-reviewer`. Every `security-reviewer` route, a scoped repair pass included, also gets
+the approved plan at `.claude/worklog/<branch>-plan.md`, where the session first saves its own short plan; a cloud draft
+finished locally has none, so its prompt drops the plan and its review judges within the standing security guarantees in
+`AGENTS.md`. Once `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and `--pending` text the
+runner will get, `--pending` naming `security-reviewer`, start `security-reviewer` on base `git merge-base origin/main
+HEAD` and head `git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh attempt name, with no
+fetch or commit in between, so both freeze the same base and head. The pair's barrier does not wait for it, but no
+repair, edit or commit starts in the job worktree while its attempt runs, so its findings are settled with the pair's.
+Its envelope is validated and saved on its own as this section says, its findings are settled as **Repair** in
 [review-and-push.md](review-and-push.md) says, its repair passes counting under the [Repair stop](#repair-stop), and
 delivery still waits for its validated verdict.
 
@@ -321,10 +322,8 @@ and a Herdr job's setback review after its final rebase and fresh review before 
 [herdr-job.md](herdr-job.md). A carried review, a retry that needs no new review, an attempt of the external review
 add-on, which follows its own skill, and a settlement the session makes as **Repair** says are none. The job's worklog
 records each pass before it starts, the kinds of true findings the first review and each pass raised, and any named-pass
-yes, which the pass it buys spends; a job delivered from a cloud draft also keeps that record in the draft's Review
-findings block, updated before each pass starts, and carries the approved plan's `Threat boundary` there for any review
-that finishes locally. A resumed job reads that record first, and the session counts it before any pass starts, after a
-clean second pass too; a count it cannot read is spent.
+yes, which the pass it buys spends. A resumed job reads that record first, and the session counts it before any pass
+starts, after a clean second pass too; a count it cannot read is spent.
 
 An owner yes renews nothing. Past the cap only a yes to one named pass buys it: a push approval, a marker release or a
 deferral approval buys none, and an owner's approval of optional machinery adds no acceptance criterion. Where the cap
