@@ -3336,7 +3336,7 @@ function assertInOrder(lines, expected, report) {
 test("a finished job's landed helper worktree and its branch are removed without force", { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
   const f = cliFixture(t, DOCKER_EMPTY);
   fixtureGit(f, 'branch', '-M', 'main');
-  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' }, link: true });
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
   writeFileSync(join(f.worktree, 'slice.txt'), 'slice\n');
   fixtureGit(f, '-C', f.worktree, 'add', '--', 'slice.txt');
   fixtureGit(f, '-C', f.worktree, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'job changes');
@@ -3352,8 +3352,7 @@ test("a finished job's landed helper worktree and its branch are removed without
   const report = run.stdout + run.stderr;
 
   assertInOrder(reportLines(run.stdout), [
-    (line) => line.startsWith('removed helper link '), `removed helper worktree ${helper.path}`, 'removed helper branch worktree-agent-a1',
-    `removed worktree ${f.worktree}`, 'removed branch job/23',
+    `removed helper worktree ${helper.path}`, 'removed helper branch worktree-agent-a1', `removed worktree ${f.worktree}`, 'removed branch job/23',
   ], report);
   assert.equal(run.status, 0, report);
   assert.equal(helperRegistered(f, helper.path), false);
@@ -3413,22 +3412,22 @@ test('a helper holding an ignored entry it did not commit is retained with it', 
 });
 
 // new behaviour
-test("a helper whose node_modules links anywhere but the job worktree's is retained with it", { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+test("a landed helper whose node_modules links to the job worktree's is retained with it, and so is the job worktree", { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
   const f = cliFixture(t, DOCKER_EMPTY);
-  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' }, link: true });
   deliverToMain(f, { 'slice.txt': 'slice\n' });
-  const sentinel = placeFile(join(dirname(f.repository), 'elsewhere', 'node_modules', 'left-pad', 'index.js'));
   const link = join(helper.path, 'node_modules');
-  symlinkSync(join(dirname(f.repository), 'elsewhere', 'node_modules'), link);
 
   const run = f.cleanup();
   const report = run.stdout + run.stderr;
 
-  assert.ok(run.stdout.includes('its ignored entry "node_modules" is not proven disposable'), `missing its ignored entry "node_modules" is not proven disposable\n${report}`);
+  const lines = reportLines(run.stdout);
+  assert.ok(lines.includes(`retained helper worktree ${helper.path}: its ignored entry "node_modules" is not proven disposable`), `missing the helper's retention\n${report}`);
+  assert.ok(lines.includes(`retained worktree ${f.worktree}: its helper worktree ${helper.path} is retained`), `missing the job worktree's retention\n${report}`);
   assert.equal(run.status, 4, report);
   assert.equal(lstatSync(link).isSymbolicLink(), true);
-  assert.equal(existsSync(sentinel), true);
   assert.equal(helperRegistered(f, helper.path), true);
+  assert.equal(existsSync(f.worktree), true);
 });
 
 // new behaviour
@@ -3565,18 +3564,14 @@ const landedAnswers = (target) => ({
 });
 
 // The helper agent-a1 in a scenario: its branch worktree-agent-a1 at HELPER_TIP, listed with `subject`, and unless it is
-// a `remnant` its worktree registered at the main checkout's .claude/worktrees/agent-a1 with `record`'s fields, holding
-// a node_modules link to the job worktree's when `link` is set. Returns the helper's path.
-function scenarioHelper(s, { subject = TRANSPORT, remnant = false, link = false, record = {} } = {}) {
+// a `remnant` its worktree registered at the main checkout's .claude/worktrees/agent-a1 with `record`'s fields. Returns
+// the helper's path.
+function scenarioHelper(s, { subject = TRANSPORT, remnant = false, record = {} } = {}) {
   const path = join(s.mainDir, '.claude', 'worktrees', 'agent-a1');
   s.state.helpers.push({ id: 'a1', tip: HELPER_TIP, subject });
   if (remnant) return path;
   mkdirSync(path, { recursive: true });
-  if (link) {
-    mkdirSync(join(s.worktree, 'node_modules'));
-    symlinkSync(join(s.worktree, 'node_modules'), join(path, 'node_modules'));
-  }
-  s.state.records.push({ path, branch: 'refs/heads/worktree-agent-a1', head: HELPER_TIP, ...(link ? { status: '!! node_modules\0' } : {}), ...record });
+  s.state.records.push({ path, branch: 'refs/heads/worktree-agent-a1', head: HELPER_TIP, ...record });
   return path;
 }
 
@@ -3720,12 +3715,48 @@ test("a helper left after its job's own targets are gone is found and retired on
 });
 
 // new behaviour
+test("a finished job's worktree is removed while another card's helper keeps a node_modules link elsewhere", { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  const path = scenarioHelper(s, { subject: 'transport: job/24 s1' });
+  const elsewhere = join(s.root, 'elsewhere', 'node_modules');
+  mkdirSync(elsewhere, { recursive: true });
+  const link = join(path, 'node_modules');
+  symlinkSync(elsewhere, link);
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).includes(`removed worktree ${s.worktree}`), `missing removed worktree ${s.worktree}\n${report}`);
+  assert.equal(lstatSync(link).isSymbolicLink(), true, report);
+  assert.deepEqual(helperChanges(s, path), [], report);
+});
+
+// new behaviour
+test("a finished job's worktree is kept while one of its own helpers is kept", { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  const path = scenarioHelper(s);
+  // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
+  Object.assign(s.state.answers, {
+    ...landedAnswers(MAIN),
+    [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
+  });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
+  assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper worktree ${path} is retained`), `missing the job worktree's retention\n${report}`);
+  assert.equal(existsSync(s.worktree), true, report);
+  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
+});
+
+// new behaviour
 test('a helper in use is retained untouched with no unlock, stop or removal', { skip: SKIP_POSIX }, async (t) => {
   for (const name of ['process', 'run folder']) {
     await t.test(name, async (t) => {
       const s = scenario(t);
       Object.assign(s.state.answers, landedAnswers(MAIN));
-      const path = scenarioHelper(s, { link: name === 'process', record: { locked: 'claude' } });
+      const path = scenarioHelper(s, { record: { locked: 'claude' } });
       const runFolder = join(s.root, 'fixture-tmp', `${runFolderPrefix(path)}x`);
       if (name === 'process') present(s.state.lsof).open.push({ pid: 4100, command: 'node', name: path });
       else mkdirSync(runFolder);
@@ -3741,299 +3772,53 @@ test('a helper in use is retained untouched with no unlock, stop or removal', { 
       assert.deepEqual(helperChanges(s, path), []);
       assert.deepEqual(s.calls.filter(([command, ...args]) => command === 'docker' && ['stop', 'rm'].includes(args[2])), []);
       assert.deepEqual(signals, []);
-      if (name === 'run folder') {
-        assert.equal(existsSync(runFolder), true);
-      } else {
-        assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
-        assert.equal(existsSync(s.worktree), true);
-        assert.equal(lstatSync(join(path, 'node_modules')).isSymbolicLink(), true);
-        assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), []);
-      }
-    });
-  }
-});
-
-// new behaviour
-test('a holder that appears after the inventory refresh retains and relocks the helper', { skip: SKIP_POSIX }, async (t) => {
-  const s = scenario(t);
-  Object.assign(s.state.answers, landedAnswers(MAIN));
-  const path = scenarioHelper(s, { link: true, record: { locked: 'claude' } });
-  const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
-  const container = 'c0ffee'.repeat(10) + 'c0ff';
-  let unlocked = false;
-  Object.assign(s.state.answers, {
-    [`worktree unlock ${path}`]: () => {
-      unlocked = true;
-      delete record.locked;
-      return reply(0);
-    },
-    [`worktree lock --reason claude ${path}`]: () => {
-      record.locked = 'claude';
-      return reply(0);
-    },
-  });
-  const docker = present(s.state.docker);
-  // The first listener read after the unlock is the effect-boundary hold's; a container starts binding the helper then.
-  Object.defineProperty(present(s.state.lsof), 'l1', {
-    get: () => {
-      if (unlocked && !docker.containers.length) docker.containers.push(containerRecord(container, { running: true, mounts: [bindMount(path)] }));
-      return undefined;
-    },
-  });
-
-  const result = await s.cleanup(['23']);
-  const report = JSON.stringify(result);
-
-  assertInOrder(outLines(result), [
-    `unlocked helper worktree ${path}`,
-    (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes(container.slice(0, 12)),
-    `relocked helper worktree ${path}`,
-  ], report);
-  assert.ok(s.calls.some((call) => call.join(' ') === `git worktree lock --reason claude ${path}`), report);
-  assert.deepEqual(worktreeRemovals(s), []);
-  assert.equal(lstatSync(join(path, 'node_modules')).isSymbolicLink(), true);
-});
-
-// new behaviour
-test('a holder that appears only at the final check before removal retains the helper', { skip: SKIP_POSIX }, async (t) => {
-  const s = scenario(t);
-  Object.assign(s.state.answers, landedAnswers(MAIN));
-  const path = scenarioHelper(s, { link: true, record: { locked: 'claude' } });
-  const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
-  const link = join(path, 'node_modules');
-  // git status lists the link only while it exists.
-  Object.defineProperty(record, 'status', { get: () => (lstatSync(link, { throwIfNoEntry: false }) ? '!! node_modules\0' : '') });
-  const container = 'c0ffee'.repeat(10) + 'c0ff';
-  Object.assign(s.state.answers, {
-    [`worktree unlock ${path}`]: () => {
-      delete record.locked;
-      return reply(0);
-    },
-    [`worktree lock --reason claude ${path}`]: () => {
-      record.locked = 'claude';
-      return reply(0);
-    },
-  });
-  const docker = present(s.state.docker);
-  // Once the link is gone, only the final hold before the worktree removal is left to read; a container starts
-  // binding the helper at its listener read.
-  Object.defineProperty(present(s.state.lsof), 'l1', {
-    get: () => {
-      if (!lstatSync(link, { throwIfNoEntry: false }) && !docker.containers.length) {
-        docker.containers.push(containerRecord(container, { running: true, mounts: [bindMount(path)] }));
-      }
-      return undefined;
-    },
-  });
-
-  const result = await s.cleanup(['23']);
-  const report = JSON.stringify(result);
-
-  assertInOrder(outLines(result), [
-    `unlocked helper worktree ${path}`,
-    (line) => line.startsWith('removed helper link '),
-    (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes(container.slice(0, 12)),
-    `relocked helper worktree ${path}`,
-  ], report);
-  assert.ok(s.calls.some((call) => call.join(' ') === `git worktree lock --reason claude ${path}`), report);
-  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), []);
-});
-
-// new behaviour
-test('a kept helper whose node_modules link reaches the job worktree by another path form keeps the job worktree', { skip: SKIP_POSIX }, async (t) => {
-  for (const name of ['a relative link', 'an absolute link through a linked folder']) {
-    await t.test(name, async (t) => {
-      const s = scenario(t);
-      const path = scenarioHelper(s, { link: true });
-      // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
-      Object.assign(s.state.answers, {
-        ...landedAnswers(MAIN),
-        [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
-      });
-      const target = join(s.worktree, 'node_modules');
-      const link = join(path, 'node_modules');
-      rmSync(link);
-      if (name === 'a relative link') {
-        symlinkSync(relative(path, target), link);
-      } else {
-        const alias = join(s.root, 'alias');
-        symlinkSync(s.root, alias);
-        symlinkSync(join(alias, relative(s.root, target)), link);
-      }
-
-      const result = await s.cleanup(['23']);
-      const report = JSON.stringify(result);
-
-      assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-      assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
+      if (name === 'run folder') assert.equal(existsSync(runFolder), true);
+      assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper worktree ${path} is retained`), `missing the job worktree's retention\n${report}`);
       assert.equal(existsSync(s.worktree), true);
-      assert.equal(existsSync(target), true);
       assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), []);
     });
   }
 });
 
 // new behaviour
-test('a node_modules link through a directory alias and .. is judged by its real destination', { skip: SKIP_POSIX }, async (t) => {
-  await t.test('a kept helper reaching the job worktree only through the alias keeps the job worktree', async (t) => {
-    const s = scenario(t);
-    const path = scenarioHelper(s, { link: true });
-    // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
-    Object.assign(s.state.answers, {
-      ...landedAnswers(MAIN),
-      [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
-    });
-    // <root>/alias is <job worktree>/child, so <root>/alias/.. is the job worktree, where its text reads <root>.
-    mkdirSync(join(s.worktree, 'child'));
-    const alias = join(s.root, 'alias');
-    symlinkSync(join(s.worktree, 'child'), alias);
-    const link = join(path, 'node_modules');
-    rmSync(link);
-    symlinkSync(`${alias}/../node_modules`, link);
-
-    const result = await s.cleanup(['23']);
-    const report = JSON.stringify(result);
-
-    assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
-    assert.equal(existsSync(join(s.worktree, 'node_modules')), true);
-    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
-  });
-  await t.test('a landed helper whose link only reads as the job worktree\'s is retained', async (t) => {
-    const s = scenario(t);
-    Object.assign(s.state.answers, landedAnswers(MAIN));
-    const path = scenarioHelper(s, { link: true });
-    // <job worktree>/alias is <root>/foreign/child, so <job worktree>/alias/.. is <root>/foreign, where its text reads
-    // the job worktree.
-    const foreign = join(s.root, 'foreign');
-    mkdirSync(join(foreign, 'child'), { recursive: true });
-    const sentinel = placeFile(join(foreign, 'node_modules', 'left-pad', 'index.js'));
-    symlinkSync(join(foreign, 'child'), join(s.worktree, 'alias'));
-    const link = join(path, 'node_modules');
-    rmSync(link);
-    symlinkSync(`${s.worktree}/alias/../node_modules`, link);
-
-    const result = await s.cleanup(['23']);
-    const report = JSON.stringify(result);
-
-    assert.equal(lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink(), true, report);
-    assert.ok(outLines(result).includes(`retained helper worktree ${path}: its ignored entry "node_modules" is not proven disposable`), `missing the helper's retention\n${report}`);
-    assert.equal(readFileSync(sentinel, 'utf8'), 'scratch\n', report);
-    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), [], report);
-  });
-});
-
-// new behaviour
-test("a kept helper whose node_modules link points below the job worktree's node_modules keeps the job worktree", { skip: SKIP_POSIX }, async (t) => {
+test('a holder that appears only at the final check before removal retains the helper', { skip: SKIP_POSIX }, async (t) => {
   const s = scenario(t);
-  const path = scenarioHelper(s, { link: true });
-  // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  const path = scenarioHelper(s, { record: { locked: 'claude' } });
+  const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
+  const container = 'c0ffee'.repeat(10) + 'c0ff';
   Object.assign(s.state.answers, {
-    ...landedAnswers(MAIN),
-    [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
+    [`worktree unlock ${path}`]: () => {
+      delete record.locked;
+      return reply(0);
+    },
+    [`worktree lock --reason claude ${path}`]: () => {
+      record.locked = 'claude';
+      return reply(0);
+    },
   });
-  const target = join(s.worktree, 'node_modules', 'left-pad');
-  mkdirSync(target);
-  const link = join(path, 'node_modules');
-  rmSync(link);
-  symlinkSync(target, link);
+  const docker = present(s.state.docker);
+  // The helper's second git status read is the worktree removal's entry read; a container starts binding the helper
+  // then, so only the final hold's fresh Docker read before the removal sees it.
+  let reads = 0;
+  Object.defineProperty(record, 'status', {
+    get: () => {
+      reads += 1;
+      if (reads === 2) docker.containers.push(containerRecord(container, { running: true, mounts: [bindMount(path)] }));
+      return '';
+    },
+  });
 
   const result = await s.cleanup(['23']);
   const report = JSON.stringify(result);
 
-  assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-  assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
-  assert.equal(existsSync(target), true, report);
-  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
-});
-
-// new behaviour
-test('a kept helper whose node_modules link really ends in the job checkout keeps the job worktree', { skip: SKIP_POSIX }, async (t) => {
-  // A kept helper, its work not landed: no commit in the delivered history holds its slice.txt. Its node_modules link
-  // is replaced by one to `destination`.
-  const keptHelper = (s, destination) => {
-    const path = scenarioHelper(s, { link: true });
-    Object.assign(s.state.answers, {
-      ...landedAnswers(MAIN),
-      [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
-    });
-    const link = join(path, 'node_modules');
-    rmSync(link);
-    symlinkSync(destination, link);
-    return path;
-  };
-  const assertKept = (s, path, result) => {
-    const report = JSON.stringify(result);
-    assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
-    assert.equal(existsSync(s.worktree), true, report);
-    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
-  };
-  await t.test('through a job package link', async (t) => {
-    const s = scenario(t);
-    // <job worktree>/node_modules/widget is a workspace link to <job worktree>/packages/widget.
-    mkdirSync(join(s.worktree, 'packages', 'widget'), { recursive: true });
-    const path = keptHelper(s, join(s.worktree, 'node_modules', 'widget'));
-    symlinkSync(join(s.worktree, 'packages', 'widget'), join(s.worktree, 'node_modules', 'widget'));
-
-    assertKept(s, path, await s.cleanup(['23']));
-  });
-  await t.test('to a job node_modules that is itself an alias', async (t) => {
-    const s = scenario(t);
-    const path = keptHelper(s, join(s.worktree, 'node_modules'));
-    // <root>/shared/alias is <root>/cache/child, so the job's node_modules, <root>/shared/alias/../node_modules, is
-    // <root>/cache/node_modules, where Node's JavaScript resolver, collapsing the `..` first, reads
-    // <root>/shared/node_modules.
-    for (const folder of ['shared/node_modules', 'cache/node_modules', 'cache/child']) mkdirSync(join(s.root, folder), { recursive: true });
-    symlinkSync(join(s.root, 'cache', 'child'), join(s.root, 'shared', 'alias'));
-    rmSync(join(s.worktree, 'node_modules'), { recursive: true });
-    symlinkSync(`${join(s.root, 'shared', 'alias')}/../node_modules`, join(s.worktree, 'node_modules'));
-    assert.equal(realpathSync.native(join(s.worktree, 'node_modules')), join(s.root, 'cache', 'node_modules'));
-    assert.equal(realpathSync(join(s.worktree, 'node_modules')), join(s.root, 'shared', 'node_modules'));
-
-    assertKept(s, path, await s.cleanup(['23']));
-  });
-});
-
-// new behaviour
-test('a helper whose node_modules link cannot be resolved is not proven disposable', { skip: SKIP_POSIX }, async (t) => {
-  // Each helper's node_modules link names a folder that does not exist.
-  const dangle = (s, path) => {
-    const link = join(path, 'node_modules');
-    rmSync(link);
-    symlinkSync(join(s.root, 'gone', 'node_modules'), link);
-    return link;
-  };
-  await t.test('a landed helper with it is retained', async (t) => {
-    const s = scenario(t);
-    Object.assign(s.state.answers, landedAnswers(MAIN));
-    const path = scenarioHelper(s, { link: true });
-    const link = dangle(s, path);
-
-    const result = await s.cleanup(['23']);
-    const report = JSON.stringify(result);
-
-    assert.ok(outLines(result).includes(`retained helper worktree ${path}: its ignored entry "node_modules" is not proven disposable`), `missing the helper's retention\n${report}`);
-    assert.equal(lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink(), true, report);
-    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), [], report);
-  });
-  await t.test('a kept helper with it keeps the job worktree', async (t) => {
-    const s = scenario(t);
-    const path = scenarioHelper(s, { link: true });
-    // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
-    Object.assign(s.state.answers, {
-      ...landedAnswers(MAIN),
-      [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
-    });
-    dangle(s, path);
-
-    const result = await s.cleanup(['23']);
-    const report = JSON.stringify(result);
-
-    assert.ok(outLines(result).some((line) => line.startsWith(`retained worktree ${s.worktree}: helper worktree ${path} could not be checked for a link into it: `)), `missing the job worktree's retention for the link\n${report}`);
-    assert.equal(existsSync(s.worktree), true, report);
-    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
-  });
+  assertInOrder(outLines(result), [
+    `unlocked helper worktree ${path}`,
+    (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes(container.slice(0, 12)),
+    `relocked helper worktree ${path}`,
+  ], report);
+  assert.ok(s.calls.some((call) => call.join(' ') === `git worktree lock --reason claude ${path}`), report);
+  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), []);
 });
 
 // new behaviour
@@ -4203,7 +3988,7 @@ test('--helpers retires a landed helper mid-job and leaves the job worktree, bra
   const f = cliFixture(t, DOCKER_EMPTY);
   const ghLog = join(f.bin, 'gh.log');
   writeFileSync(join(f.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${ghLog}'\nexit 1\n`, { mode: 0o755 });
-  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' }, link: true });
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
   writeFileSync(join(f.worktree, 'slice.txt'), 'slice\n');
   fixtureGit(f, '-C', f.worktree, 'add', '--', 'slice.txt');
   fixtureGit(f, '-C', f.worktree, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'job changes');
@@ -4220,9 +4005,7 @@ test('--helpers retires a landed helper mid-job and leaves the job worktree, bra
   const report = run.stdout + run.stderr;
 
   assert.equal(run.status, 0, report);
-  assertInOrder(reportLines(run.stdout), [
-    (line) => line.startsWith('removed helper link '), `removed helper worktree ${helper.path}`, 'removed helper branch worktree-agent-a1',
-  ], report);
+  assertInOrder(reportLines(run.stdout), [`removed helper worktree ${helper.path}`, 'removed helper branch worktree-agent-a1'], report);
   assert.deepEqual(job(), before, report);
   assert.equal(existsSync(ghLog), false, report);
 });
@@ -4281,51 +4064,42 @@ test('--helpers keeps a helper when the job branch moves during the check', { sk
 
 // new behaviour
 test('--helpers keeps a helper when the job branch moves during the final holder checks', { skip: SKIP_POSIX }, async (t) => {
-  for (const name of ['before the link removal', 'before the worktree removal']) {
-    await t.test(name, async (t) => {
-      const s = scenario(t);
-      Object.assign(s.state.answers, landedAnswers(HEAD));
-      const path = scenarioHelper(s, { link: true, record: { locked: 'claude' } });
-      const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
-      const link = join(path, 'node_modules');
-      // git status lists the link only while it exists.
-      Object.defineProperty(record, 'status', { get: () => (lstatSync(link, { throwIfNoEntry: false }) ? '!! node_modules\0' : '') });
-      let unlocked = false;
-      let moved = false;
-      Object.assign(s.state.answers, {
-        [`worktree unlock ${path}`]: () => {
-          unlocked = true;
-          delete record.locked;
-          return reply(0);
-        },
-        [`worktree lock --reason claude ${path}`]: () => {
-          record.locked = 'claude';
-          return reply(0);
-        },
-        'rev-parse --verify --quiet refs/heads/job/23': () => reply(0, `${moved ? AFTER : HEAD}\n`),
-      });
-      // job/23 reads HEAD through the recheck after the unlock, then moves at the listener read of a later hold: the
-      // one before the link removal, or, once the link is gone, the final one before the worktree removal.
-      Object.defineProperty(present(s.state.lsof), 'l1', {
-        get: () => {
-          if (unlocked && (name === 'before the link removal' || !lstatSync(link, { throwIfNoEntry: false }))) moved = true;
-          return undefined;
-        },
-      });
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(HEAD));
+  const path = scenarioHelper(s, { record: { locked: 'claude' } });
+  const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
+  let unlocked = false;
+  let moved = false;
+  Object.assign(s.state.answers, {
+    [`worktree unlock ${path}`]: () => {
+      unlocked = true;
+      delete record.locked;
+      return reply(0);
+    },
+    [`worktree lock --reason claude ${path}`]: () => {
+      record.locked = 'claude';
+      return reply(0);
+    },
+    'rev-parse --verify --quiet refs/heads/job/23': () => reply(0, `${moved ? AFTER : HEAD}\n`),
+  });
+  // job/23 reads HEAD through the recheck after the unlock, then moves at the first listener read after the unlock.
+  Object.defineProperty(present(s.state.lsof), 'l1', {
+    get: () => {
+      if (unlocked) moved = true;
+      return undefined;
+    },
+  });
 
-      const result = await s.cleanup(['23', '--helpers']);
-      const report = JSON.stringify(result);
+  const result = await s.cleanup(['23', '--helpers']);
+  const report = JSON.stringify(result);
 
-      assertInOrder(outLines(result), [
-        `unlocked helper worktree ${path}`,
-        (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes('job/23 moved'),
-        `relocked helper worktree ${path}`,
-      ], report);
-      assert.equal(result.exitCode, 4, report);
-      assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), [], report);
-      if (name === 'before the link removal') assert.equal(lstatSync(link).isSymbolicLink(), true);
-    });
-  }
+  assertInOrder(outLines(result), [
+    `unlocked helper worktree ${path}`,
+    (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes('job/23 moved'),
+    `relocked helper worktree ${path}`,
+  ], report);
+  assert.equal(result.exitCode, 4, report);
+  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), [], report);
 });
 
 // new behaviour
@@ -8005,12 +7779,13 @@ test('closeout under Herdr with the job branch absent retires a landed helper wi
   const f = cleanupGateFixture(t);
   const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
   deliverToMain(f, { 'slice.txt': 'slice\n' });
-  // A first closeout keeps the helper for a file it holds and removes the job's worktree and branch under its saved proof.
-  const settings = placeFile(join(helper.path, 'node_modules', 'local-settings.json'));
+  // A first closeout, its helper branch renamed out of the helper pattern, removes the job's worktree and branch under
+  // its saved proof.
+  fixtureGit(f, 'branch', '-m', 'worktree-agent-a1', 'parked-a1');
   const first = await f.start(['23']).result;
   assert.ok(reportLines(first.stdout).includes('removed branch job/23'), first.report);
   assert.ok(readPresent(f.checkpoint), first.report);
-  rmSync(dirname(settings), { recursive: true });
+  fixtureGit(f, 'branch', '-m', 'parked-a1', 'worktree-agent-a1');
 
   const result = await f.start(['23']).result;
 
