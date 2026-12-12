@@ -1415,9 +1415,8 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
 }
 
 // A coordinated clone of the home at `home`: the preflight in the clone, its entry's checks, its inventory with the
-// home's job folder for it, its targets in the temporary `folder`, the preflight again in each job worktree, each
-// registered helper but a prunable one that is gone, and each worktree registered in the temporary folder, the latter
-// only while it is the folder read, then its jobs with every git command run in the clone and the preflight again before
+// home's job folder for it, its targets in the temporary `folder`, the preflight again in each job worktree and each
+// worktree registered in the temporary folder, the latter only while it is the folder read, then its jobs with every git command run in the clone and the preflight again before
 // each Git read entering a helper or a place check's worktree. A hold, failed read or throw prints its cause naming the clone and counts the project not swept.
 // Only the scoped project sweep, the one given `wake`, binds a clone whose entry records a repositoryId to its Home; the
 // unscoped sweep counts such a project not swept, wherever its clone lives, before any read in the clone's job worktrees,
@@ -1442,12 +1441,8 @@ async function sweepProject(name, clone, home, seams, tally, folder, outer, wake
       if (wake && inventory.main !== operating.root) return notSwept('the enrolled checkout is not its integration root');
       const freshFolder = scope || !folder ? readTemporaryFolder(seams, home, tally) : folder;
       const temporary = readTemporary(freshFolder, repository, inventory, seams.uid);
-      const helpers = helperRecords(inventory.records)
-        // A confirmed-absent prunable helper has nothing to enter; its retirement retains it for pruning.
-        .filter(({ path, prunable }) => prunable === undefined || lstatSync(path, { throwIfNoEntry: false }))
-        .map(({ path }) => path);
-      for (const path of unique([...[...inventory.worktrees.values()].map((worktree) => worktree.path), ...temporary.identities.keys(), ...helpers])) {
-        const where = temporary.identities.has(path) ? 'temporary' : helpers.includes(path) ? 'helper' : 'job';
+      for (const path of unique([...[...inventory.worktrees.values()].map((worktree) => worktree.path), ...temporary.identities.keys()])) {
+        const where = temporary.identities.has(path) ? 'temporary' : 'job';
         // Known limit: a temporary worktree replaced between this check and its preflight's own git reads is not seen.
         if (where === 'temporary' && identityAt(path) !== temporary.identities.get(path)) return notSwept(`in its temporary worktree ${path}: ${REPLACED}`);
         const worktreeHeld = preflight(path, seams);
@@ -2545,7 +2540,8 @@ function retireHelpers(issue, helpers, target, context, report, options) {
   const kept = [];
   for (const helper of helpers.byCard.get(issue) ?? []) {
     const path = join(helperFolder(records), `agent-${helper.id}`);
-    if (retireHelper(helper, path, target, context, report, options.hold)) kept.push(path);
+    const held = retireHelper(helper, path, target, context, report, options.hold);
+    if (held) kept.push(held);
   }
   return kept;
 }
@@ -2561,7 +2557,8 @@ function unattributedHelperLines(helpers, records) {
 }
 
 // One helper, in order: the run's hold, its landed check, its registration, its read-only holds, its unlock, its
-// worktree and branch removals. Returns whether its registered worktree at `path` is kept.
+// worktree and branch removals. Returns the path of its registered worktree, wherever its branch is checked out, when
+// that worktree is kept, else null.
 /** @param {Helper} helper @param {string} path */
 function retireHelper(helper, path, target, context, report, hold) {
   const record = context.records.find(({ branch }) => branch === helper.ref);
@@ -2569,7 +2566,7 @@ function retireHelper(helper, path, target, context, report, hold) {
   const retain = (reason) => {
     if (registered) report.retained('helper worktree', path, reason);
     report.retained('helper branch', helper.branch, registered ? 'its worktree is retained' : reason);
-    return registered;
+    return record?.path ?? null;
   };
   if (hold) return retain(hold);
   const unlanded = helperLanded(context.git, helper.tip, target.commit);
@@ -2578,12 +2575,12 @@ function retireHelper(helper, path, target, context, report, hold) {
   if (record) {
     if (record.HEAD !== helper.tip) return retain('its HEAD does not match its branch tip');
     if (record.prunable !== undefined) return retain('run `git worktree prune`, then this command again');
-    if (retireHelperWorktree(helper, record, target, context, report, retain)) return true;
+    if (retireHelperWorktree(helper, record, target, context, report, retain)) return path;
   }
   const reason = removeExactBranch(helper.branch, helper.tip, HELPER_BRANCH, context, context.proof);
   if (reason) report.retained('helper branch', helper.branch, reason);
   else report.removed('helper branch', helper.branch);
-  return false;
+  return null;
 }
 
 // Null when one commit in `target`'s history since its common point with `tip` holds every entry the helper changed,
@@ -2619,7 +2616,7 @@ function helperLanded(git, tip, target) {
 }
 
 // The first reason a helper worktree is held, mutating nothing: the command running inside it, a listener serving it,
-// a run folder of it, a process using it, a failed preflight, contents not proven disposable, then, as the last read, a container in a
+// a run folder of it, a process using it, a failed preflight, a rebase or bisect in progress in it, contents not proven disposable, then, as the last read, a container in a
 // fresh Docker inventory. Else { docker }, that inventory.
 /**
  * @param {{ path: string, canonical: string, forms: string[] }} helper
@@ -2643,6 +2640,8 @@ function helperHold(helper, context) {
   if (use) return { reason: use.reason };
   const refused = context.preflight?.(helper.path);
   if (refused) return { reason: `its preflight: ${refused}` };
+  const operation = helperOperation(helper, context.git);
+  if (operation) return { reason: operation };
   const contents = helperContents(helper, context);
   if (contents) return { reason: contents };
   const docker = dockerSnapshot(seams);
@@ -2655,11 +2654,29 @@ function helperHold(helper, context) {
   return { docker };
 }
 
+// Why removing the helper would erase a rebase, apply or bisect in progress in it: a marker in its own Git folder,
+// read by its metadata alone, or a folder or marker that cannot be read; else null.
+function helperOperation(helper, git) {
+  const read = git('-C', helper.path, 'rev-parse', '--absolute-git-dir');
+  const folder = completeCommand(read) ? completeLine(read.stdout) : null;
+  if (!folder || !isAbsolute(folder)) return `its Git folder could not be read: ${describe(read)}`;
+  for (const marker of ['rebase-merge', 'rebase-apply', 'BISECT_START']) {
+    const path = join(folder, marker);
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false })) return `a rebase or bisect is in progress in it: ${path} exists`;
+    } catch (error) {
+      return `${path} could not be read: ${errorReason(error)}`;
+    }
+  }
+  return null;
+}
+
 // Why a helper's contents are not proven disposable, or null when git status lists nothing, its index flags hide
 // nothing, and no other registered worktree, no mount and no nested checkout lies at or below it.
 /** @returns {string | null} */
 function helperContents(helper, { git, records, seams }) {
-  const status = git('-C', helper.path, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
+  // Forcing file-mode comparison exposes executable-bit differences, and the helper is kept when Git reports one.
+  const status = git('-C', helper.path, '-c', 'core.fileMode=true', 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
   if (status.status !== 0) return `git status failed: ${describe(status)}`;
   const entries = parseStatusEntries(status.stdout);
   if (!entries) return 'git status printed an unreadable entry';
