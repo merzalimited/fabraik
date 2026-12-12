@@ -312,10 +312,14 @@ export async function sweepJob(request, seams) {
 export async function retireJobHelpers(request, seams) {
   const job = `job/${request.issue}`;
   const display = (reason) => heldSingle(request, reason, `helpers of ${job}`);
-  const inventory = inspectJob(request, seams);
-  if ('failure' in inventory) return failure(inventory.failure);
-  if ('held' in inventory) return display(inventory.held);
-  return repositoryCleanup(seams, inventory.records[0].path, async (operating) => {
+  const initial = inspectJob(request, seams);
+  if ('failure' in initial) return failure(initial.failure);
+  if ('held' in initial) return display(initial.held);
+  return repositoryCleanup(seams, initial.records[0].path, async (operating, scope) => {
+    // Under the lock the inventory is read again, so a change made while waiting for it is seen.
+    const inventory = scope ? inspectJob(request, operating) : initial;
+    if ('failure' in inventory) return failure(inventory.failure);
+    if ('held' in inventory) return display(inventory.held);
     const { helpers, records, refusal, worktree } = inventory;
     const issue = Number(request.issue);
     const own = 'byCard' in helpers ? helpers.byCard.get(issue) ?? [] : [];
@@ -576,7 +580,7 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       const delivered = classed?.cls === 'merged-pr' ? facts?.pulls?.[0]?.headRefOid : undefined;
       const kept = retireHelpers(Number(request.issue), helpers, {
         commit: ownHelpers.length ? (delivered ?? fetchedMain(git)) : null, recheck: () => null, jobPath: worktree?.path,
-      }, { ...context, proof: branchProofHold }, report, {
+      }, { ...context, proof: branchPresent ? branchProofHold : () => proofHold() }, report, {
         notes: !request.temporary,
         hold: classed?.unrecorded ? NO_RECEIPTS : request.enrolled ? ENROLLED_HELPERS : undefined,
       });
@@ -1097,9 +1101,9 @@ async function admitLocalJob(scope, job, seams, outer, wake) {
   }
 }
 
-// A repository's job inventory: { main, records, worktrees, cards, helperCards } with its main worktree's path, every
-// registered worktree, its job worktrees by card, `layouts` adding job folders, its job branches' cards and the cards
-// its helper branches name; or { failure }.
+// A repository's job inventory: { main, records, worktrees, cards, helpers, helperCards } with its main worktree's path,
+// every registered worktree, its job worktrees by card, `layouts` adding job folders, its job branches' cards, its helper
+// branches and the cards they name; or { failure }.
 function readJobInventory(seams, layouts = []) {
   const git = gitReader(seams);
   try {
@@ -1111,7 +1115,7 @@ function readJobInventory(seams, layouts = []) {
     const worktrees = registeredJobWorktrees(seams.root ?? main, () => listing, seams.platform, layouts);
     const helpers = readHelpers(gitCommand(seams));
     if ('unreadable' in helpers) throw new Error(`the helper branches could not be read: ${helpers.unreadable}`);
-    return { main, records, worktrees, cards: jobBranchCards(git), helperCards: [...helpers.byCard.keys()] };
+    return { main, records, worktrees, cards: jobBranchCards(git), helpers, helperCards: [...helpers.byCard.keys()] };
   } catch (error) {
     return { failure: errorReason(error) };
   }
@@ -1163,8 +1167,10 @@ async function reportLegacyWake(scope, card, run, hold) {
 // Classify and admit each card before background cleanup, then run local removals and any proved native retirement.
 /** @param {CleanupScope} [scope] */
 async function sweepCards(inventory, seams, tally, temporary, scope, outer = outerProtection()) {
-  const { main, records, worktrees } = inventory;
+  const { main, records, worktrees, helpers } = inventory;
   for (const line of temporary.held) holdTemporary(tally, line);
+  // Once per repository: a card's own run in a sweep prints no helper notes.
+  tally.lines.push(...unattributedHelperLines(helpers, records));
   const targets = (/** @type {Map<number, TemporaryTarget[]>} */ map, /** @type {number} */ card) => map.get(card) ?? [];
   const cards = new Set(cleanupCards(inventory, temporary));
   const pending = new Set(scope?.pendingCards);
@@ -2438,8 +2444,10 @@ function readHelpers(git) {
   const unattributed = [];
   for (const line of read.stdout.split('\n').slice(0, -1)) {
     const fields = line.split('\0');
+    if (fields.length !== 3 || !FULL_COMMIT.test(fields[1])) return unreadable;
+    // A branch the glob lists outside the helper pattern, such as worktree-agent-recovery.v2, is no helper: left untouched.
     const id = HELPER_REF.exec(fields[0])?.[1];
-    if (fields.length !== 3 || !id || !FULL_COMMIT.test(fields[1])) return unreadable;
+    if (!id) continue;
     const helper = { id, branch: `worktree-agent-${id}`, ref: fields[0], tip: fields[1] };
     const card = Number(TRANSPORT_SUBJECT.exec(fields[2])?.[1]);
     if (card) byCard.set(card, [...(byCard.get(card) ?? []), helper]);
@@ -2506,19 +2514,23 @@ function retireHelpers(issue, helpers, target, context, report, options) {
     report.retained('helper branches', HELPER_REFS, helpers.unreadable);
     return [];
   }
-  if (options.notes) {
-    for (const { branch, tip } of helpers.unattributed) report.line(`unattributed helper branch ${branch} at ${tip}: no transport commit names a card; left in place`);
-    const listed = new Set([...[...helpers.byCard.values()].flat(), ...helpers.unattributed].map(({ ref }) => ref));
-    for (const { path } of helperRecords(records).filter(({ branch }) => !listed.has(branch))) {
-      report.line(`unattributed helper worktree ${path}: no helper branch names a card; left in place`);
-    }
-  }
+  if (options.notes) for (const line of unattributedHelperLines(helpers, records)) report.line(line);
   const kept = [];
   for (const helper of helpers.byCard.get(issue) ?? []) {
     const path = join(helperFolder(records), `agent-${helper.id}`);
     if (retireHelper(helper, path, target, context, report, options.hold)) kept.push(path);
   }
   return kept;
+}
+
+// A note for each helper branch no transport commit ties to a card and each helper worktree no helper branch lists.
+/** @param {{ byCard: Map<number, Helper[]>, unattributed: Helper[] }} helpers */
+function unattributedHelperLines(helpers, records) {
+  const listed = new Set([...[...helpers.byCard.values()].flat(), ...helpers.unattributed].map(({ ref }) => ref));
+  return [
+    ...helpers.unattributed.map(({ branch, tip }) => `unattributed helper branch ${branch} at ${tip}: no transport commit names a card; left in place`),
+    ...helperRecords(records).filter(({ branch }) => !listed.has(branch)).map(({ path }) => `unattributed helper worktree ${path}: no helper branch names a card; left in place`),
+  ];
 }
 
 // One helper, in order: the run's hold, its landed check, its registration, its read-only holds, its unlock, its
