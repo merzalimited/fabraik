@@ -1988,7 +1988,7 @@ async function boundCodexJob(native, receipt, options) {
 const claimRepository = (board = CONFIGURED_BOARD) => `${board.owner}/${board.repository}`;
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
 
-function readClaimState(gh, card, board) {
+function readClaimState(gh, card, board, kinds) {
   const { state, assignees, comments } = readOf('the claim card', () => JSON.parse(gh([
     'issue', 'view', String(card), '--repo', claimRepository(board), '--json', 'state,assignees,comments',
   ])));
@@ -1996,7 +1996,7 @@ function readClaimState(gh, card, board) {
     || !Array.isArray(comments) || !comments.every((entry) => typeof entry?.body === 'string')) {
     throw new Error('the card state, assignees or comments are incomplete');
   }
-  const rows = fetchBoard(gh, { board });
+  const rows = fetchBoard(gh, { board, kinds });
   const cards = rows.filter(({ content }) => content?.number === card);
   if (cards.length !== 1 || !nonempty(cards[0].id) || rows.some(isContentUnresolved)) {
     throw new Error('the board does not show one unambiguous card');
@@ -2007,17 +2007,16 @@ function readClaimState(gh, card, board) {
   return { state, board: { ...normalizeItem(item), id: item.id }, logins, comments, claim: comments[index], position: index + 1 };
 }
 
-function claimStateEligible(read, status, login) {
+function claimStateEligible(read, status, login, kinds) {
   const { state, board, logins, comments } = read;
   return state === 'OPEN' && board.status === status && !cardIneligibility(board)
-    // A Codex job in a Home-coordinated project is refused before any claim, so the claim board is always this repository's.
-    && readyOnBoard({ ...board, status: 'Ready', assignees: [] }, CONFIGURED_KINDS)
+    && readyOnBoard({ ...board, status: 'Ready', assignees: [] }, kinds)
     && isDeepStrictEqual([...board.assignees].sort(), logins) && logins.every((assignee) => assignee === login)
     && !comments.some(({ body }) => body.trimStart().startsWith('Needs owner:'));
 }
 
-function verifiedClaim(read, { card, runStart }, login, board) {
-  if (!nonempty(login) || !claimStateEligible(read, 'In progress', login)) throw new Error('the card is not eligible for stale claim repair');
+function verifiedClaim(read, { card, runStart }, login, board, kinds) {
+  if (!nonempty(login) || !claimStateEligible(read, 'In progress', login, kinds)) throw new Error('the card is not eligible for stale claim repair');
   const { claim, comments } = read;
   const prefix = `https://github.com/${claimRepository(board)}/issues/${card}#issuecomment-`;
   const claimedAt = Date.parse(claim?.createdAt);
@@ -2063,11 +2062,11 @@ function verifyClaimHistory(items, binding, { claim, position, comments }, login
     || lines.indexOf(wrote) >= lines.indexOf(after)) throw new Error('the Codex claim receipt does not match the newest tracker claim');
 }
 
-function repairedClaimState(read, before) {
-  return claimStateEligible(read, 'Ready', undefined) && read.board.id === before.board.id && isDeepStrictEqual(read.claim, before.claim);
+function repairedClaimState(read, before, kinds) {
+  return claimStateEligible(read, 'Ready', undefined, kinds) && read.board.id === before.board.id && isDeepStrictEqual(read.claim, before.claim);
 }
 
-function repairClaim(gh, card, login, before, print, board) {
+function repairClaim(gh, card, login, before, print, board, kinds) {
   let step = 'remove the assignee';
   let writeFailure;
   try {
@@ -2079,11 +2078,11 @@ function repairClaim(gh, card, login, before, print, board) {
   }
   let readBack;
   try {
-    readBack = readClaimState(gh, card, board);
+    readBack = readClaimState(gh, card, board, kinds);
   } catch (error) {
     throw new Error(`${writeFailure ? `${writeFailure}; ` : ''}stale claim repair read-back failed: ${oneLine(/** @type {Error} */ (error).message)}`);
   }
-  if (writeFailure || !repairedClaimState(readBack, before)) {
+  if (writeFailure || !repairedClaimState(readBack, before, kinds)) {
     throw new Error(`${writeFailure ? `${writeFailure}; ` : ''}stale claim repair read-back shows ${readBack.state}, ${readBack.board.status}, assignees ${JSON.stringify(readBack.logins)}; eligibility for resume is unconfirmed`);
   }
   print(`Card ${card}'s stale Codex claim was repaired and verified Ready and unassigned.`);
@@ -3986,29 +3985,35 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
     return 1;
   }
   const prebranchCodex = !unfinished && earlierRecords.some(isCodexJobRecord);
-  if (!unfinished && !prebranchCodex) {
-    // Only a fresh start judges the board's epics, so a coordinated project's unknown card kinds never stop a resume.
+  // A fresh start and a stopped Codex job's pre-branch claim repair judge the board's epics, so a coordinated project's
+  // unreadable card kinds stop them; resuming an unfinished job never judges epics and is unaffected.
+  /** @type {import('./board.mjs').CardKinds | undefined} */
+  let kinds;
+  if (!unfinished) {
     const verdict = (cardKinds ?? configuredCardKinds)(CONFIGURED_KINDS, board);
     if (verdict.unread !== undefined) {
       print(`Card ${card} not started: ${oneLine(verdict.unread)}`);
       return 1;
     }
-    let cards;
-    try {
-      cards = startableCards(gate.gh, print, board, verdict.kinds);
-    } catch (error) {
+    kinds = verdict.kinds;
+    if (!prebranchCodex) {
+      let cards;
+      try {
+        cards = startableCards(gate.gh, print, board, verdict.kinds);
+      } catch (error) {
+        const ended = gate.ended(print);
+        if (ended === undefined) throw error;
+        return ended;
+      }
       const ended = gate.ended(print);
-      if (ended === undefined) throw error;
-      return ended;
+      if (ended !== undefined) return ended;
+      if (!cards) return 1;
+      if (!cards.some(({ number }) => number === card)) {
+        print(`Card ${card} is not a startable Ready card.`);
+        return 1;
+      }
     }
-    const ended = gate.ended(print);
-    if (ended !== undefined) return ended;
-    if (!cards) return 1;
-    if (!cards.some(({ number }) => number === card)) {
-      print(`Card ${card} is not a startable Ready card.`);
-      return 1;
-    }
-  } else if (unfinished && unfinished.verdict !== 'continue' && unfinished.verdict !== 'stopped') {
+  } else if (unfinished.verdict !== 'continue' && unfinished.verdict !== 'stopped') {
     print(`Card ${card} is not started: ${unfinished.verdict}: ${unfinished.detail}.`);
     return 1;
   }
@@ -4234,13 +4239,13 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           }
           if (prebranchCodex) {
             const { gh } = gate;
-            const before = readClaimState(gh, card, board);
-            if (claimStateEligible(before, 'Ready', undefined)) {
+            const before = readClaimState(gh, card, board, kinds);
+            if (claimStateEligible(before, 'Ready', undefined, kinds)) {
               prebranchReady = before;
             } else {
               if (binding.parentAddress !== parent) throw new Error('the stopped Codex job belongs to a different Coordinator; the stale claim was kept');
               if (!readCodexClaimHistory) throw new Error('native Codex claim history is unavailable');
-              verifiedClaim(before, binding, login, board);
+              verifiedClaim(before, binding, login, board, kinds);
               const items = await readCodexClaimHistory({ root: owner, threadId: binding.threadId }, codexPreflight);
               verifyClaimHistory(items, binding, before, login, entry?.name);
               await verifyPrebranchStart('stale claim repair');
@@ -4248,9 +4253,9 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
               if (!isDeepStrictEqual(latest, records)) throw new Error('the job records changed before stale claim repair');
               const confirmed = await observe({ root: owner, address, wait: false });
               if (!isDeepStrictEqual(confirmed, binding)) throw new Error('the Codex binding changed before stale claim repair');
-              const current = readClaimState(gh, card, board);
+              const current = readClaimState(gh, card, board, kinds);
               if (!isDeepStrictEqual(current, before)) throw new Error('the tracker card or claim changed before stale claim repair');
-              prebranchReady = repairClaim(gh, card, login, before, print, board);
+              prebranchReady = repairClaim(gh, card, login, before, print, board, kinds);
             }
           }
         }
@@ -4360,7 +4365,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
         if (prebranchReady) {
           await verifyPrebranchStart('Codex recovery launch');
-          if (!isDeepStrictEqual(readClaimState(gate.gh, card, board), prebranchReady)) {
+          if (!isDeepStrictEqual(readClaimState(gate.gh, card, board, kinds), prebranchReady)) {
             throw new Error('the Ready tracker card or claim changed before Codex recovery launch');
           }
         }
@@ -4497,14 +4502,14 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         // The replacement can finish claiming while Herdr reads are in flight.
         await verifyCleanupRecords();
         if (prebranchReady) {
-          const claimState = readClaimState(gate.gh, card, board);
+          const claimState = readClaimState(gate.gh, card, board, kinds);
           if (isDeepStrictEqual(claimState, prebranchReady)) {
             if (current) throw new Error('a job source appeared without a verified replacement claim');
           } else {
             if (claimState.board.id !== prebranchReady.board.id || claimState.position <= prebranchReady.position || claimState.logins.length !== 1) {
               throw new Error('the Ready card changed without a new claim on the same board item');
             }
-            verifiedClaim(claimState, binding, login, board);
+            verifiedClaim(claimState, binding, login, board, kinds);
             const { id, url } = claimState.claim;
             if (prebranchReady.comments.some((comment) => comment.id === id || comment.url === url)) {
               throw new Error('the replacement claim was already present before launch');
@@ -4513,7 +4518,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
             const items = await readCodexClaimHistory({ root: coordinatorRoot, threadId: binding.threadId }, codexPreflight);
             verifyClaimHistory(items, binding, claimState, login, entry?.name);
             await verifyCleanupRecords();
-            if (!isDeepStrictEqual(readClaimState(gate.gh, card, board), claimState)) {
+            if (!isDeepStrictEqual(readClaimState(gate.gh, card, board, kinds), claimState)) {
               throw new Error('the tracker card or claim changed before Codex predecessor cleanup');
             }
           }
