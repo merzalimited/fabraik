@@ -967,14 +967,15 @@ export function boardOpeningRequests(board = CONFIGURED_BOARD, kinds = CONFIGURE
 // recently updated issue walk is never one a caller starts: it is read here once the open walk has answered. The
 // listing is judged first either way, so its failure is the one reported when several reads fail.
 // Every request, an opening read included, is retried through retryTransient, waiting through `pause`, all of them
-// sharing the one `budget` this read starts with; a started opening read is asked again through `exec`.
+// sharing the one `budget` this read starts with; a started opening read is asked again through `exec`, its first
+// attempt timed from the budget's start to its `settledAt`, on the budget's clock, where the caller stamped one.
 // `kinds` are the kinds whose type field the read asks for and checks; a read that judges no epic keeps the Home's, as before.
 // `withoutDone` leaves Done cards out of the listing, and its recovery leaves out every walked card whose Status is Done.
 /** @typedef {((args: string[]) => string) & { onePagePerRequest?: boolean }} GhExecutor the `gh` call: argv in, stdout out */
 
 /**
  * @param {GhExecutor} exec
- * @param {{ onOmission?: (advisory: string) => void, opening?: { listing?: () => string, openIssues?: () => string }, now?: number, pause?: (ms: number) => void, budget?: ReturnType<typeof retryBudget>, board?: BoardIdentity, kinds?: CardKinds, withoutDone?: boolean }} [options]
+ * @param {{ onOmission?: (advisory: string) => void, opening?: { listing?: (() => string) & { settledAt?: number }, openIssues?: (() => string) & { settledAt?: number } }, now?: number, pause?: (ms: number) => void, budget?: ReturnType<typeof retryBudget>, board?: BoardIdentity, kinds?: CardKinds, withoutDone?: boolean }} [options]
  */
 export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Date.now(), pause = sleepSync, budget = retryBudget(), board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS, withoutDone = false } = {}) {
   const pageInfoOf = (page) => issueConnectionOf(page)?.pageInfo;
@@ -986,7 +987,7 @@ export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Da
   };
   const opened = (name) => {
     const started = opening[name];
-    return started === undefined ? reads[name](retrying) : () => retryTransient(started, pause, reads[name](exec), budget, budget.startedAt);
+    return started === undefined ? reads[name](retrying) : () => retryTransient(started, pause, reads[name](exec), budget, budget.startedAt, started.settledAt);
   };
   // Each listed card keeps its place in the order the listing asks for; a recovered card has none.
   const listed = fetchListedBoard(opened('listing'), board, kinds).map((item, boardPosition) => ({ ...item, boardPosition }));

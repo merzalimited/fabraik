@@ -41,8 +41,9 @@
 // Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
 // `act`, `relay`, `undo`, `move`, `show-first` or `approve-deferral` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
 // the usage line, `report`'s own for a `report` shape and the reads' own for a shape that opens with an option. The queue panel the Herdr add-on installs runs this command in
-// each repository it lists. The environment variable FABRAIK_QUEUE_NOTIFICATIONS is unset to collect the document's `notifications` evidence or `omit` to
-// skip its reads and leave the field out, as the panel's refresh asks; any other value is refused with exit 2 and a usage line before any read.
+// each repository it lists. The environment variable FABRAIK_QUEUE_NOTIFICATIONS steers only the queue document read, with no argument or with
+// `--project` and `--clone`: unset collects the document's `notifications` evidence and `omit` skips its reads and leaves the field out, as the
+// panel's refresh asks; any other value refuses that read with exit 2 and a usage line before any read. Every other command ignores it.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -222,7 +223,8 @@ function enrolledProject({ project: name, clone }) {
   return listed;
 }
 
-// The exit code, or for `report` and `relay` a promise of it, the verbs that wait on another program. `relay` sends
+// The exit code, or for `report`, `relay` and the queue document read a promise of it, the verbs that wait on another
+// program or a started read. `relay` sends
 // through `relay(line)`, the project's coordinator unless given.
 export function main(args = process.argv.slice(2), output = console, relay = undefined) {
   const verb = args[0];
@@ -253,8 +255,10 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     output.error(verb === 'report' ? REPORT_USAGE : verb?.startsWith('--') ? READ_USAGE : USAGE);
     return 2;
   }
+  // The read verb collects the queue document; `--projects` lists the Home's projects instead.
+  const reading = args.length === 0 || (verb.startsWith('--') && !('projects' in request));
   const setting = process.env.FABRAIK_QUEUE_NOTIFICATIONS;
-  if (setting !== undefined && setting !== 'omit') {
+  if (reading && setting !== undefined && setting !== 'omit') {
     output.error(NOTIFICATIONS_USAGE);
     return 2;
   }
@@ -284,7 +288,6 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       return 0;
     }
     // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.
-    const reading = args.length === 0 || verb.startsWith('--');
     const readers = {
       root: folder,
       tracker,
@@ -297,7 +300,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       listFolder: readdirSync,
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
-      notifications: setting === undefined,
+      notifications: !reading || setting === undefined,
       ...(tracker !== 'github' ? { login: null } : !reading ? { login: readGitHubLogin() } : { start: ghStart }),
       ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };

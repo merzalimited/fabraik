@@ -457,12 +457,14 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
 /** @typedef {{ log: (line: string) => void, error: (line: string) => void }} QueueOutput where board-move and the action report */
 
 // The board phase of a queue read: the board, whether it can be trusted, its open cards and any omission advisory, with
-// the sources it listed. `opening`, `budget` and `withoutDone` reach fetchBoard as `collect` started its opening reads.
-/** @param {QueueReaders} readers @param {{ opening?: import('./board-read.mjs').FetchOptions['opening'], budget?: import('./board-read.mjs').FetchOptions['budget'], withoutDone?: boolean }} [started] */
-function readQueueBoard({ tracker, executor, linear, jira, azure, pause, board: identity }, { opening, budget, withoutDone } = {}) {
+// the sources it listed. A GitHub board is read without its Done cards, which the queue never shows, by `collect` and
+// the write routes alike, so a Done card's omission or unresolved content changes neither what the panel drew nor what
+// a write checks it against. `opening` and `budget` reach fetchBoard as `collect` started its opening reads.
+/** @param {QueueReaders} readers @param {{ opening?: import('./board-read.mjs').FetchOptions['opening'], budget?: import('./board-read.mjs').FetchOptions['budget'] }} [started] */
+function readQueueBoard({ tracker, executor, linear, jira, azure, pause, board: identity }, { opening, budget } = {}) {
   const sources = [];
   let omission;
-  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, opening, budget, withoutDone, board: identity, onOmission: (text) => { omission = text; } }));
+  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, opening, budget, withoutDone: true, board: identity, onOmission: (text) => { omission = text; } }));
   const problem = board === undefined ? null : boardProblem(board.items);
   if (board !== undefined) sources.push(problem === null ? { name: 'board', ok: true } : { name: 'board', ok: false, error: problem });
   const cards = (board?.items ?? []).map(normalizeItem).filter((card) => card.number != null && !TERMINAL_STATUSES.includes(card.status));
@@ -567,6 +569,16 @@ function finishQueue({ root, tracker, executor, linear, jira, azure, run, readFi
 /** @param {QueueReaders} readers */
 const readQueue = (readers) => finishQueue(readers, readQueueBoard(readers), { login: /** @type {string | null} */ (readers.login) });
 
+// The card detail batches' requests, or none where a card number from a malformed board reply cannot build one: the
+// detail reader then reads every batch itself, so that failure stays with its own batch's cards.
+function detailRequestsOf(numbers, identity) {
+  try {
+    return cardDetailRequests(numbers, identity);
+  } catch {
+    return [];
+  }
+}
+
 // Starts `requests` through `start`, never more than `limit` in flight, the next as soon as one settles; resolves to
 // their outcomes in request order.
 /** @template T @param {(request: string[]) => Promise<T>} start @param {string[][]} requests @param {number} limit */
@@ -596,16 +608,22 @@ export async function collect(readers) {
   if (readers.tracker !== 'github') return readQueue(readers).document;
   const { executor, start = (request) => settledRead(() => executor(request)), board: identity } = readers;
   const budget = retryBudget();
+  // Each opening board read's outcome, carrying when it settled on the budget's clock, so a failed read's retry is
+  // admitted on its own attempt's length and never on the time spent waiting for its sibling.
+  const opened = async (request) => {
+    const outcome = await start(request);
+    return Object.assign(() => outcome(), { settledAt: budget.now() });
+  };
   const requests = boardOpeningRequests(identity, undefined, true);
   const [listing, openIssues, identityRead] = await Promise.all([
-    start(requests.listing),
-    start(requests.openIssues),
+    opened(requests.listing),
+    opened(requests.openIssues),
     ...(readers.login === undefined ? [start(['api', 'user', '--jq', '.login'])] : []),
   ]);
   const login = identityRead === undefined ? /** @type {string | null} */ (readers.login) : readGitHubLogin(() => identityRead());
-  const boarded = readQueueBoard(readers, { opening: { listing, openIssues }, budget, withoutDone: true });
+  const boarded = readQueueBoard(readers, { opening: { listing, openIssues }, budget });
   const started = boarded.board === undefined ? []
-    : await startAtMost(start, cardDetailRequests(boarded.cards.map((card) => card.number), identity), DETAIL_READS_IN_FLIGHT);
+    : await startAtMost(start, detailRequestsOf(boarded.cards.map((card) => card.number), identity), DETAIL_READS_IN_FLIGHT);
   return finishQueue(readers, boarded, { login, started }).document;
 }
 

@@ -1400,7 +1400,7 @@ function moveReaders(t) {
     writeFileSync(join(folder, 'scripts', 'owner-queue.mjs'), [
       "import { appendFileSync } from 'node:fs';",
       'const args = process.argv.slice(2);',
-      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), notifications: process.env.FABRAIK_QUEUE_NOTIFICATIONS ?? null }) + '\\n');`,
+      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
       "process.stdout.write('owner-queue: card 5: move written\\n');",
       '',
     ].join('\n'));
@@ -1531,7 +1531,7 @@ function reportReaders(t) {
     writeFileSync(join(folder, 'scripts', 'owner-queue.mjs'), [
       "import { appendFileSync, readFileSync } from 'node:fs';",
       'const args = process.argv.slice(2);',
-      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), notifications: process.env.FABRAIK_QUEUE_NOTIFICATIONS ?? null }) + '\\n');`,
+      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
       "process.stdout.write(readFileSync(new URL('../report.txt', import.meta.url), 'utf8'));",
       '',
     ].join('\n'));

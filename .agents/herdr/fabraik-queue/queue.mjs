@@ -1310,7 +1310,8 @@ function writeCache(paths, readStartedAt, problems, machineProblems, items, dige
  * Rebuilds `<home>/fabraik-queue/queue.json` from the collector of every source `selectSources` selects from the
  * repositories the machine record lists. `runRoster(home)` returns, or resolves to, a Home's roster; by default it runs
  * `node <home>/scripts/owner-queue.mjs --projects` there. `runCollector(repository, via, { notifications: false })` returns, or resolves to, that
- * repository's collector document without its notification evidence; by default it runs `node <repository>/scripts/owner-queue.mjs` there or, for a clone
+ * repository's collector document, asking the collector to omit its notification evidence, which an older collector
+ * may still include; by default it runs `node <repository>/scripts/owner-queue.mjs` there or, for a clone
  * enrolled `via` `{ home, name }`, `node <home>/scripts/owner-queue.mjs --project=<name> --clone=<repository>` in the Home,
  * all sources at once once the rosters are read. It throws before writing anything where
  * `shots` or `reports` is not a real folder. `terminals` is the herdr-core terminal list text the panel read as the refresh began,
