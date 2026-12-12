@@ -3261,7 +3261,7 @@ async function homeDelivery(t) {
     const overrides = (extra) => ({ cwd: folder, root: undefined, gitExec: undefined, ghExec, herdrApp, readLiveCodexBinding,
       env: { HC_TERMINAL_ID: address, CODEX_THREAD_ID: thread, FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: homePin, GH_HOST: 'github.com',
         GH_REPO: `github.com/${repository}`, PRE_APPROVED_RUN_REPO: repositoryId, ...extra } });
-    return { job, run: (args, extra = {}) => job.run(args, overrides(extra)), go: (args) => job.go(args, overrides({})),
+    return { job, run: (args, extra = {}) => job.run(args, overrides(extra)), go: (args, extra = {}) => job.go(args, overrides(extra)),
       moveTo: (id) => { placed = id; } };
   };
   return { home, repositoryId, worktree, foreignWorktree, world, lane, homeJob, codexJob };
@@ -3325,7 +3325,17 @@ test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home b
   homeDeliverySkip, async (t) => {
   const { home, worktree, world, lane, codexJob } = await homeDelivery(t);
   const mismatch = 'Delivery stopped: the native job does not match its registered physical worktree.';
-  const hold = async (job, env) => ({ status: await job.run(['--hold-delivery'], env), line: job.job.output.at(-1), lane: existsSync(lane) });
+  // A refusal that is lost lets the hold start and sleep; it is stopped and fails the row by assertion instead of hanging.
+  const hold = async (job, env) => {
+    const held = job.go(['--hold-delivery'], env);
+    await world.observed(() => held.done || world.sleeping(job.job));
+    if (!held.done) {
+      job.job.stop();
+      await held.result;
+      assert.fail(`the delivery hold started instead of refusing\n${said(job.job)}`);
+    }
+    return { status: await held.result, line: job.job.output.at(-1), lane: existsSync(lane) };
+  };
 
   await t.test('a launch at the product clone rather than the Home root', async () => {
     const job = codexJob(5, worktree, 't51');
