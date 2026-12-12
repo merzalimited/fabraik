@@ -1395,7 +1395,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "9377386ee615197941078c8fbbe307326409308e9af5f643c43c0cbf5ec8796c",
+      "sha256": "026108b5ce80fcd922dbf6d5d7ac6cbd698bb63db0f2877857d0c20ea98dd7ef",
       "executable": true
     },
     {
@@ -1412,7 +1412,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "058fcb118c78ac2541095ec9b11ade9c34c30540223842f8791e50a6c0a48433",
+      "sha256": "acb684abd0db998ab15000b5f1d3ceb22a5bb2a5ed225a0899ae33438845eeab",
       "executable": true
     },
     {
@@ -1473,7 +1473,7 @@
     },
     {
       "path": "scripts/lib/azure-workflow.test.mjs",
-      "sha256": "8d08f109371b19640412de2b4a2ff17635d5ae0336694a9af3e0f82ba4523154"
+      "sha256": "906d310ae645f372e145b3bae963d04248d0a90f7476bb8369d7e10c05114858"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1533,19 +1533,19 @@
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
-      "sha256": "cea7d94751d7f9e1582880816de30f3b9fd8e66bebc00bea51a3feacf960a6ff"
+      "sha256": "53f996470df6247999c9cce2a793f3e39f5fcaaa7e017d6bcc9fd541f82aeb48"
     },
     {
       "path": "scripts/lib/board-read.mjs",
-      "sha256": "ba7e8041191a7d622aa031ef33ced85928a3130ff1c0909c3310bff6f9c97e1e"
+      "sha256": "1de608f716da2080f47868d32ef5595df324af3babc2fac71e74cee473351de1"
     },
     {
       "path": "scripts/lib/board-rules.mjs",
-      "sha256": "34ddd2dd0b9d54e3871bc6b40b36a018f951a7b1028c2bbc08b4c1ac0f9b2c47"
+      "sha256": "44985d580fe8c471b3156ef8ed87a7fc65b3c817f3f9b02eff1438fa69bc5b07"
     },
     {
       "path": "scripts/lib/board-rules.test.mjs",
-      "sha256": "26ec19f7e84d91cb019b28e8e86555a4a357eadb4f7838c62e010f1f0ed82d1b"
+      "sha256": "9b66f63998ea178a77f438ec2fe03f603578f3cf6b859fbe9500bdf87a08a2c7"
     },
     {
       "path": "scripts/lib/board-toolkit-copy.mjs",
@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "9e0ac1a40385eacc51ac2383affae9aff71c8e4f7eccaea0c47b86980727f500"
+      "sha256": "3dbcd2825dcd8465494aa6792e7a72e9e6ac0425679b187a6debecf31c283671"
     },
     {
       "path": "scripts/lib/board.test.mjs",
@@ -1625,11 +1625,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "1e1ec6c0a8fcd039fadd6039e8458e731555938942f33ce19acfd90e641c6298"
+      "sha256": "425e06090ca3331d132f81401125cb585ccaac22f23a7657fae8dfd071e1d202"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "e78347fee26e00dc904af0d66455d1d0945b30720d2c9a3960157794113db98f"
+      "sha256": "eb63465164d9f545e818868f97e2b86b83b40602a03593fa39e1972c294ed98e"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "2584b83c5e90164c129b446ea316f6861a19abcad313756feca737404fdea846"
+      "sha256": "005af6b06d6b920cc412a7403f79e4b3b2c5ab155b2a8c78bfeff74d07b8dead"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1797,7 +1797,7 @@
     },
     {
       "path": "scripts/lib/pre-approved-run.mjs",
-      "sha256": "5f6af0af910fbf6eff4de62c20e7a5d21a9758dfff510ee40c979e35cdf4b6a0"
+      "sha256": "07ef51b6e33c76b9a55e3f9ff18fdea8d7058ce1d889e3f40d2b2fb5b4d05a37"
     },
     {
       "path": "scripts/lib/pre-approved-run.test.mjs",
@@ -1917,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/tracker.mjs",
-      "sha256": "cc1e725dc27ceeee7d427444e50f179ed210394ad33cf37548fc8652d83e278b"
+      "sha256": "ce1d540f68427588fc563e0b5d76b6955ef740805d6afc890e1b428be0515c95"
     },
     {
       "path": "scripts/lib/tracker.test.mjs",

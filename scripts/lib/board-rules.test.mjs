@@ -26,7 +26,7 @@ const {
   WAIT_STATUSES,
 } = await toolkit.load('lib/board-config.mjs');
 const { leanBoardPage, leanNode } = await toolkit.load('lib/board-fixtures.mjs');
-const { formatList, intakeCardFiles, intakeSummary, normalizeItem, parseBoardPage } = await toolkit.load('lib/board.mjs');
+const { CONFIGURED_KINDS, formatList, intakeCardFiles, intakeSummary, normalizeItem, parseBoardPage } = await toolkit.load('lib/board.mjs');
 const {
   blockedClaimDrift,
   formatDrift,
@@ -86,7 +86,7 @@ function issueNode({
 // Every rule test goes through the REAL scanBoard over really-parsed board items: drop
 // a rule's call from scanBoard and the row disappears from here, whatever the pure
 // rule function still returns.
-const scan = (cards) => scanBoard(parsedLeanItems(cards.map(issueNode)));
+const scan = (cards) => scanBoard(parsedLeanItems(cards.map(issueNode)), CONFIGURED_KINDS);
 const rowsFor = (drifted, number) => drifted.filter((d) => d.number === number);
 // Fatal means the row fails the closeout strict gate; an advisory row is printed there
 // but never fails it. Asserted per rule, so a mis-tagged row cannot pass.
@@ -220,7 +220,7 @@ test('rule 3b — the advisory is withheld while any board item is unreadable, s
   const result = scanBoard(parsedLeanItems([
     issueNode({ number: 40, status: 'Ready', blockers: [{ number: 41, state: 'OPEN' }] }),
     leanNode({ id: 'PVTI_unresolved_blocker', content: null, status: 'Ready', routing: 'Product' }),
-  ]));
+  ]), CONFIGURED_KINDS);
   assert.deepEqual(result.unreadable.map((card) => card.id), ['PVTI_unresolved_blocker']);
   assert.deepEqual(rowsFor(result.drifted, 40), []);
 });
@@ -248,6 +248,7 @@ test('an unassigned Linear claim names linear-card.mjs assign as the remedy', as
   const linearToolkit = copyToolkit(LINEAR_TEST_CONFIG);
   t.after(linearToolkit.cleanup);
   const { scanBoard: scanLinearBoard } = await linearToolkit.load('lib/board-rules.mjs');
+  const { CONFIGURED_KINDS: linearKinds } = await linearToolkit.load('lib/board.mjs');
   const linearItem = (identifier, assignees) => ({
     id: `id-${identifier}`,
     status: 'In progress',
@@ -260,7 +261,7 @@ test('an unassigned Linear claim names linear-card.mjs assign as the remedy', as
     content: { __typename: 'Issue', number: identifier, state: 'OPEN', subIssuesSummary: { total: 0, completed: 0 } },
   });
 
-  const { drifted } = scanLinearBoard([linearItem('ENG-12', []), linearItem('ENG-13', ['alice'])]);
+  const { drifted } = scanLinearBoard([linearItem('ENG-12', []), linearItem('ENG-13', ['alice'])], linearKinds);
 
   assert.deepEqual(drifted, [{
     number: 'ENG-12',
@@ -324,6 +325,7 @@ const stalledReason = (suffix) =>
 const observedReasons = (observation) => {
   const { drifted } = scanBoard(
     parsedLeanItems([issueNode({ number: 1, status: 'In progress' }), issueNode({ number: 2, status: 'In progress' })]),
+    CONFIGURED_KINDS,
     new Map([[1, observation]]),
   );
   return { observed: rowsFor(drifted, 1).map((d) => d.reason), twin: rowsFor(drifted, 2).map((d) => d.reason) };
@@ -370,7 +372,7 @@ test('new behaviour: rule 5 — old activity with no live-process check is unkno
 });
 
 test('new behaviour: rule 5 — a claim with no observation keeps the plain reason byte for byte', () => {
-  const { drifted } = scanBoard(parsedLeanItems([issueNode({ number: 1, status: 'In progress' })]), new Map());
+  const { drifted } = scanBoard(parsedLeanItems([issueNode({ number: 1, status: 'In progress' })]), CONFIGURED_KINDS, new Map());
   assert.deepEqual(rowsFor(drifted, 1).map((d) => d.reason), ['claimed in "In progress" but no closing pull request exists — if no session is actively building it, resume it or return it to Ready']);
 });
 
@@ -381,8 +383,8 @@ const normalizedCard = (facts) => normalizeItem(parsedLeanItems([issueNode(facts
 
 test('rule 5 — a parked claim with no closing pull request is not stalled; the identical unparked card is', () => {
   const claim = normalizedCard({ number: 1, status: 'In progress' });
-  assert.equal(stalledClaimDrift({ ...claim, parked: true }), null);
-  assert.deepEqual(stalledClaimDrift({ ...claim, parked: false }), {
+  assert.equal(stalledClaimDrift({ ...claim, parked: true }, undefined, CONFIGURED_KINDS), null);
+  assert.deepEqual(stalledClaimDrift({ ...claim, parked: false }, undefined, CONFIGURED_KINDS), {
     number: 1,
     status: 'In progress',
     title: 'card 1',
@@ -394,10 +396,10 @@ test('rule 5 — a parked claim with no closing pull request is not stalled; the
 test('unassignedClaimDrift skips a card whose claim is a branch', () => {
   // A markdown card is claimed by its job branch and never has an assignee; the same item without a branch is reported.
   const [raw] = parsedLeanItems([issueNode({ number: 1, status: 'In progress', assignees: [], closingPullRequests: [{ number: 9 }] })]);
-  const claimedByBranch = scanBoard([{ ...raw, jobBranch: { local: true, remote: false } }]);
+  const claimedByBranch = scanBoard([{ ...raw, jobBranch: { local: true, remote: false } }], CONFIGURED_KINDS);
   assert.deepEqual(claimedByBranch.drifted, []);
   assert.equal(normalizeItem({ ...raw, jobBranch: { local: false, remote: true } }).jobBranch.remote, true);
-  assert.deepEqual(scanBoard([raw]).drifted.map((d) => d.number), [1]);
+  assert.deepEqual(scanBoard([raw], CONFIGURED_KINDS).drifted.map((d) => d.number), [1]);
 });
 
 test('a parked claim is still reported by rule 4 when unassigned and by rule 3 when an open blocker holds it', () => {
@@ -465,7 +467,7 @@ test('rule 8 — a card missing Status or the routing field is fatal drift, incl
   const { drifted } = scanBoard(parsedLeanItems([
     leanNode({ id: 'PVTI_draft', content: { __typename: 'DraftIssue' }, title: 'draft note' }),
     issueNode({ number: 2, status: 'Ready' }), // twin: fully fielded
-  ]));
+  ]), CONFIGURED_KINDS);
   assert.deepEqual(drifted, [{
     number: '?',
     status: '(no status)',
@@ -603,7 +605,7 @@ test('scanBoard: a card whose content did not resolve is unreadable only — nev
   const { drifted, unreadable } = scanBoard(parsedLeanItems([
     leanNode({ id: 'PVTI_unresolved_unfielded', content: null, routing: 'Product' }),
     leanNode({ id: 'PVTI_unresolved_inflight', content: null, status: 'In progress', routing: 'Product' }),
-  ]));
+  ]), CONFIGURED_KINDS);
   assert.deepEqual(drifted, []);
   assert.deepEqual(unreadable.map((c) => c.id), ['PVTI_unresolved_unfielded', 'PVTI_unresolved_inflight']);
 });
@@ -635,11 +637,11 @@ test('the pickable, terminal and wait columns are board-config\'s, and Awaiting 
 });
 
 test('isEpic: true for the configured epic kind label alone, false for any other label', () => {
-  assert.equal(isEpic({ labels: [KIND_LABELS.epic] }), true);
-  assert.equal(isEpic({ labels: ['area:ui', KIND_LABELS.epic] }), true);
-  assert.equal(isEpic({ labels: [`x:${KIND_LABELS.epic}`] }), false);
-  assert.equal(isEpic({ labels: [KIND_LABELS.feature] }), false);
-  assert.equal(isEpic({ labels: [] }), false);
+  assert.equal(isEpic({ labels: [KIND_LABELS.epic] }, CONFIGURED_KINDS), true);
+  assert.equal(isEpic({ labels: ['area:ui', KIND_LABELS.epic] }, CONFIGURED_KINDS), true);
+  assert.equal(isEpic({ labels: [`x:${KIND_LABELS.epic}`] }, CONFIGURED_KINDS), false);
+  assert.equal(isEpic({ labels: [KIND_LABELS.feature] }, CONFIGURED_KINDS), false);
+  assert.equal(isEpic({ labels: [] }, CONFIGURED_KINDS), false);
 });
 
 test('formatDrift: renders #number, the column and the reason', () => {

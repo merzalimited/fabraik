@@ -11348,7 +11348,7 @@ test('coordinator home: an unfinished enrolled job resumes though its coordinate
   Object.assign(job.details.t11, { cwd: enrolled, name: 'enrolled-job-5' });
   launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
   const status = await job.start(5, { coordinatorRoot: home, repository, ...resumeOptions('file'),
-    cardKinds: /** @type {{ cardKinds?: (...args: unknown[]) => unknown }} */ (localHomeProject({ home, name: 'enrolled' })).cardKinds });
+    cardKinds: localHomeProject({ home, name: 'enrolled' }).cardKinds });
   const said = job.lines.join('\n');
   assert.equal(status, 0, said);
   const [run, ...more] = job.runs();

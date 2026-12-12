@@ -3,7 +3,7 @@
 // reads the details of the cards a listing names. Each branch calls its tracker's own reader and passes
 // its result through unchanged. On GitHub a caller may hand either read the outcomes of the reads it
 // started itself, `opening` as fetchBoard takes it and `started` as fetchCardDetails does, and the board read the
-// `pause` fetchBoard waits through between retries. Both reads take the `board` identity they read, the configured
+// `pause` fetchBoard waits through between retries, and the card `kinds` whose type field fetchBoard reads. Both reads take the `board` identity they read, the configured
 // board unless a home passes that of a project the home lists, whose repository answers the detail reads.
 
 import { CONFIGURED_BOARD, fetchBoard, fetchCardDetails } from './board.mjs';
@@ -25,9 +25,9 @@ import { markdownCardDetails, readMarkdownBoard } from './board-markdown.mjs';
 
 /**
  * @param {string} tracker
- * @param {{ executor: GhExecutor, linear?: LinearExecutor, jira?: RequestExecutor, azure?: RequestExecutor, onOmission?: (advisory: string) => void, opening?: FetchOptions['opening'], pause?: FetchOptions['pause'], budget?: FetchOptions['budget'], board?: FetchOptions['board'] }} readers
+ * @param {{ executor: GhExecutor, linear?: LinearExecutor, jira?: RequestExecutor, azure?: RequestExecutor, onOmission?: (advisory: string) => void, opening?: FetchOptions['opening'], pause?: FetchOptions['pause'], budget?: FetchOptions['budget'], board?: FetchOptions['board'], kinds?: FetchOptions['kinds'] }} readers
  */
-export function readBoard(tracker, { executor, linear, jira, azure, onOmission, opening, pause, budget, board = CONFIGURED_BOARD }) {
+export function readBoard(tracker, { executor, linear, jira, azure, onOmission, opening, pause, budget, board = CONFIGURED_BOARD, kinds }) {
   /** @type {ReturnType<typeof readMarkdownBoard> | null} */
   let markdown = null;
   let items;
@@ -41,7 +41,7 @@ export function readBoard(tracker, { executor, linear, jira, azure, onOmission, 
   } else if (tracker === 'azure') {
     ({ items } = readAzureBoard(azure, executor));
   } else {
-    items = fetchBoard(executor, { onOmission, opening, pause, budget, board });
+    items = fetchBoard(executor, { onOmission, opening, pause, budget, board, kinds });
   }
   return { items, markdown };
 }

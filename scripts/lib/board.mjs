@@ -30,17 +30,21 @@ import {
 import { rejectUnknownArgs } from './cli-flags.mjs';
 import { GhOutputTooLargeError, retryBudget, retryTransient, sleepSync } from './gh-exec.mjs';
 import { showFirstAmong } from './merge-evidence.mjs';
-import { LINEAR_IDENTIFIER, cardRef, compareCardIds, kindTypesOf } from './tracker.mjs';
+import { LINEAR_IDENTIFIER, cardKindsOf, cardRef, compareCardIds } from './tracker.mjs';
 // A namespace import, because board-config.mjs is the adopter's file and an update never touches
 // it: a named import of KIND_TYPES would stop every board tool at link time where it is absent.
 import * as boardConfig from './board-config.mjs';
 
 /** @typedef {{ field: string, option: string }} ParkedLane */
 
+// The configuration's card kinds: its kind labels, and its native issue types where it chooses them.
+/** @type {Readonly<CardKinds>} */
+export const CONFIGURED_KINDS = Object.freeze(cardKindsOf(boardConfig));
 // The map from each kind to its native issue type where the configuration chooses types, else null.
-export const KIND_TYPES = kindTypesOf(boardConfig);
+export const KIND_TYPES = CONFIGURED_KINDS.types ?? null;
 
 /** @typedef {{ owner: string, ownerType: string, project: number, repository: string }} BoardIdentity */
+/** @typedef {{ labels: Record<string, string>, types?: Record<string, string> }} CardKinds */
 
 // The board board-config.mjs configures. Every board read and move defaults to it; a home passes an enrolled
 // project's identity instead, and only that identity varies: the columns, routing field and parked lane stay
@@ -196,9 +200,10 @@ const STATUS_FIELD = 'Status';
 // One board item's card fields: the board read asks for them on every listed item and on each
 // item it recovers by id, and the issue-side probe on an archived item the read cannot list, so
 // all parse through parseNode.
-// The issue type is asked for only where the configuration chooses native types, so a labels
-// repository's requests are the same bytes as before.
-export const BOARD_CARD_FIELDS = `content { __typename ... on Issue { number title state repository { nameWithOwner } subIssuesSummary { total completed } ${KIND_TYPES ? 'issueType { name } ' : ''}labels(first:20) { totalCount nodes { name } } assignees(first:20) { totalCount nodes { login } } blockedBy(first:20) { totalCount nodes { number state stateReason repository { nameWithOwner } } } closedByPullRequestsReferences(first:20) { totalCount nodes { number } } } } fieldValues(first:20) { totalCount nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } } ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } } }`;
+// The issue type is asked for only where the board's `kinds` choose native types, so a labels
+// board's requests are the same bytes as before.
+const boardCardFields = (kinds) => `content { __typename ... on Issue { number title state repository { nameWithOwner } subIssuesSummary { total completed } ${kinds.types ? 'issueType { name } ' : ''}labels(first:20) { totalCount nodes { name } } assignees(first:20) { totalCount nodes { login } } blockedBy(first:20) { totalCount nodes { number state stateReason repository { nameWithOwner } } } closedByPullRequestsReferences(first:20) { totalCount nodes { number } } } } fieldValues(first:20) { totalCount nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } } ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } } }`;
+export const BOARD_CARD_FIELDS = boardCardFields(CONFIGURED_KINDS);
 
 const PROJECT_FIELDS = 'id number closed fields(first:50) { totalCount nodes { ... on ProjectV2FieldCommon { name dataType } ... on ProjectV2SingleSelectField { options { name } } } }';
 
@@ -229,8 +234,8 @@ export function boardFieldsQuery(board) {
 // legitimately numberless (a draft, a pull request) from one whose content did not
 // resolve on this read. Without it both arrive as `number: null` and a just-added card
 // reads as never added (#572).
-export function boardQuery(board = CONFIGURED_BOARD) {
-  return `query($endCursor: String) { ${board.ownerType}(login:"${board.owner}") { login projectV2(number:${board.project}) { ${PROJECT_FIELDS} items(first:100, after:$endCursor, orderBy:{field:POSITION, direction:ASC}) { totalCount pageInfo { hasNextPage endCursor } nodes { id ${BOARD_CARD_FIELDS} } } } } }`;
+export function boardQuery(board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS) {
+  return `query($endCursor: String) { ${board.ownerType}(login:"${board.owner}") { login projectV2(number:${board.project}) { ${PROJECT_FIELDS} items(first:100, after:$endCursor, orderBy:{field:POSITION, direction:ASC}) { totalCount pageInfo { hasNextPage endCursor } nodes { id ${boardCardFields(kinds)} } } } } }`;
 }
 
 const RERUN = 'rerun the board read, and if it repeats inspect the GitHub Projects API response';
@@ -299,12 +304,12 @@ function fieldValue(fieldValues, name, cardId) {
 // own facts off content. A draft card keeps its `DraftIssue` typename with no number, and a
 // content that did not resolve arrives as `{}` — that is the distinction normalizeItem and
 // isContentUnresolved read.
-export function parseNode(node, board = CONFIGURED_BOARD) {
+export function parseNode(node, board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS) {
   assertWholeConnection(node.fieldValues, 'fieldValues', `board item ${node.id}`);
   const fieldValues = node.fieldValues.nodes;
   const content = node.content ?? {};
   const issue = content.__typename === 'Issue' ? content : null;
-  if (issue) assertIssueContent(issue, node.id, board);
+  if (issue) assertIssueContent(issue, node.id, board, kinds);
   const connectionNodes = (connection) => connection?.nodes ?? [];
   return {
     id: node.id ?? null,
@@ -313,7 +318,7 @@ export function parseNode(node, board = CONFIGURED_BOARD) {
     routing: ROUTING_FIELD ? fieldValue(fieldValues, ROUTING_FIELD, node.id) : null,
     ...(PARKED_LANE ? { lane: fieldValue(fieldValues, /** @type {ParkedLane} */ (PARKED_LANE).field, node.id) } : {}),
     labels: connectionNodes(issue?.labels).map((l) => l.name),
-    ...(KIND_TYPES ? { issueType: issue?.issueType?.name ?? null } : {}),
+    ...(kinds.types ? { issueType: issue?.issueType?.name ?? null } : {}),
     assignees: connectionNodes(issue?.assignees).map((a) => a.login),
     // A blocker keeps its repository only when that is not the board's own: a blocker with none is
     // this board's card, as every other tracker's blocker is.
@@ -340,7 +345,7 @@ export function parseNode(node, board = CONFIGURED_BOARD) {
 // a closing reference without a number would make an in-flight claim read as stalled,
 // and an assignee without a usable login would print as an account on the intake
 // document.
-function assertIssueContent(issue, cardId, board) {
+function assertIssueContent(issue, cardId, board, kinds) {
   const where = `board item ${cardId}`;
   assertWholeConnection(issue.labels, 'labels', where);
   assertWholeConnection(issue.assignees, 'assignees', where);
@@ -357,7 +362,7 @@ function assertIssueContent(issue, cardId, board) {
   }
   // A card with no type is legitimate (null) and is reported downstream; a type that is not a
   // named one is a malformed read, and a missing key is too, since null is what GitHub sends.
-  if (KIND_TYPES && issue.issueType !== null && (typeof issue.issueType?.name !== 'string' || issue.issueType.name.trim() === '')) {
+  if (kinds.types && issue.issueType !== null && (typeof issue.issueType?.name !== 'string' || issue.issueType.name.trim() === '')) {
     throw new Error(`${card} carried no usable issue type — expected null or a named type; ${RERUN}`);
   }
   const repository = issue.repository?.nameWithOwner ?? 'no repository';
@@ -512,7 +517,7 @@ function assertNoDuplicateCards(items) {
 // value are NOT malformed: this board legitimately holds all four, and they are
 // reported as drift rows downstream. A parser that threw on them would strand every
 // session instead.
-export function parseBoardPage(json, board = CONFIGURED_BOARD) {
+export function parseBoardPage(json, board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS) {
   let data;
   try {
     data = typeof json === 'string' ? JSON.parse(json) : json;
@@ -535,7 +540,7 @@ export function parseBoardPage(json, board = CONFIGURED_BOARD) {
   const fieldSignature = assertFieldSchema(project.fields);
   const itemsNode = project.items;
   assertConnectionShape(itemsNode, 'items', 'board page');
-  const items = itemsNode.nodes.map((node) => parseNode(node, board));
+  const items = itemsNode.nodes.map((node) => parseNode(node, board, kinds));
   assertNoDuplicateCards(items);
   const { hasNextPage, endCursor } = assertPageInfo(itemsNode.pageInfo);
   return {
@@ -620,9 +625,9 @@ function readPages(exec, query, pageInfoOf, what) {
 // item count at the end. `readListing` returns that process's reply or throws its
 // failure, so the transport stays at the CLI edge and the walk checks are testable
 // without `gh`.
-function fetchListedBoard(readListing, board) {
+function fetchListedBoard(readListing, board, kinds) {
   const out = readListing();
-  const pages = parseSlurpedBoardPages(out).map((page) => parseBoardPage(page, board));
+  const pages = parseSlurpedBoardPages(out).map((page) => parseBoardPage(page, board, kinds));
   const items = [];
   let expected;
   const usedCursors = new Set();
@@ -708,8 +713,8 @@ function membershipWalkQuery(number, board) {
 }
 
 // Item ids are GitHub's own opaque strings; JSON quoting is valid GraphQL string syntax.
-function omittedItemsQuery(ids) {
-  return `query { nodes(ids:[${ids.map((id) => JSON.stringify(id)).join(',')}]) { ... on ProjectV2Item { ${MEMBERSHIP_FIELDS} ${BOARD_CARD_FIELDS} } } }`;
+function omittedItemsQuery(ids, kinds) {
+  return `query { nodes(ids:[${ids.map((id) => JSON.stringify(id)).join(',')}]) { ... on ProjectV2Item { ${MEMBERSHIP_FIELDS} ${boardCardFields(kinds)} } } }`;
 }
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -895,11 +900,11 @@ function omittedMemberships(exec, listed, readOpenIssues, readRecentIssues, boar
 
 // Each omitted item read by its own id, in batches, and parsed as a listed card is, once its
 // id, archive flag, board and issue agree with what the walk saw.
-function readOmittedItems(exec, omitted, board) {
+function readOmittedItems(exec, omitted, board, kinds) {
   const items = [];
   for (let start = 0; start < omitted.length; start += OMITTED_ITEM_BATCH_SIZE) {
     const batch = omitted.slice(start, start + OMITTED_ITEM_BATCH_SIZE);
-    const reply = parseRecoveryReply(exec(['api', 'graphql', '-f', `query=${omittedItemsQuery(batch.map((m) => m.id))}`]), 'omitted item read');
+    const reply = parseRecoveryReply(exec(['api', 'graphql', '-f', `query=${omittedItemsQuery(batch.map((m) => m.id), kinds)}`]), 'omitted item read');
     const nodes = reply?.data?.nodes;
     if (!isPlainObject(reply) || reply.errors != null || !Array.isArray(nodes) || nodes.length !== batch.length) {
       throw new Error(recoveryError('the omitted item read carried errors or not one node per requested item'));
@@ -910,7 +915,7 @@ function readOmittedItems(exec, omitted, board) {
       if (node.id !== id || node.isArchived || !isOnBoard(node, board) || node.content?.__typename !== 'Issue' || node.content.number !== number) {
         throw new Error(recoveryError(`omitted item ${id} did not read back as the unarchived board card of issue #${number}`));
       }
-      items.push(parseNode(node, board));
+      items.push(parseNode(node, board, kinds));
     });
   }
   return items;
@@ -927,9 +932,9 @@ const recentIssuesFilter = (now) =>
 // issue walk. Neither needs the other's reply, so a caller may start both together. The recently updated issue walk is left to
 // fetchBoard, which starts it after the open walk has answered, so an issue that closes or reopens between the two
 // reads is in it.
-export function boardOpeningRequests(board = CONFIGURED_BOARD) {
+export function boardOpeningRequests(board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS) {
   return {
-    listing: ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${boardQuery(board)}`],
+    listing: ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${boardQuery(board, kinds)}`],
     openIssues: ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${issueWalkQuery(OPEN_ISSUES_FILTER, board)}`],
   };
 }
@@ -948,17 +953,18 @@ export function boardOpeningRequests(board = CONFIGURED_BOARD) {
 // listing is judged first either way, so its failure is the one reported when several reads fail.
 // Every request, an opening read included, is retried through retryTransient, waiting through `pause`, all of them
 // sharing the one `budget` this read starts with; a started opening read is asked again through `exec`.
+// `kinds` are the kinds whose type field the read asks for and checks; a read that judges no epic keeps the Home's, as before.
 /** @typedef {((args: string[]) => string) & { onePagePerRequest?: boolean }} GhExecutor the `gh` call: argv in, stdout out */
 
 /**
  * @param {GhExecutor} exec
- * @param {{ onOmission?: (advisory: string) => void, opening?: { listing?: () => string, openIssues?: () => string }, now?: number, pause?: (ms: number) => void, budget?: ReturnType<typeof retryBudget>, board?: BoardIdentity }} [options]
+ * @param {{ onOmission?: (advisory: string) => void, opening?: { listing?: () => string, openIssues?: () => string }, now?: number, pause?: (ms: number) => void, budget?: ReturnType<typeof retryBudget>, board?: BoardIdentity, kinds?: CardKinds }} [options]
  */
-export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Date.now(), pause = sleepSync, budget = retryBudget(), board = CONFIGURED_BOARD } = {}) {
+export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Date.now(), pause = sleepSync, budget = retryBudget(), board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS } = {}) {
   const pageInfoOf = (page) => issueConnectionOf(page)?.pageInfo;
   const retrying = Object.assign((args) => retryTransient(() => exec(args), pause, undefined, budget), { onePagePerRequest: exec.onePagePerRequest });
   const reads = {
-    listing: (run) => () => readPages(run, boardQuery(board), (page) => parseBoardPage(page, board), 'project listing'),
+    listing: (run) => () => readPages(run, boardQuery(board, kinds), (page) => parseBoardPage(page, board, kinds), 'project listing'),
     openIssues: (run) => () => readPages(run, issueWalkQuery(OPEN_ISSUES_FILTER, board), pageInfoOf, 'open issue walk'),
     recentIssues: (run) => () => readPages(run, issueWalkQuery(recentIssuesFilter(now), board), pageInfoOf, 'recently updated issue walk'),
   };
@@ -967,8 +973,8 @@ export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Da
     return started === undefined ? reads[name](retrying) : () => retryTransient(started, pause, reads[name](exec), budget, budget.startedAt);
   };
   // Each listed card keeps its place in the order the listing asks for; a recovered card has none.
-  const listed = fetchListedBoard(opened('listing'), board).map((item, boardPosition) => ({ ...item, boardPosition }));
-  const recovered = readOmittedItems(retrying, omittedMemberships(retrying, listed, opened('openIssues'), reads.recentIssues(retrying), board), board);
+  const listed = fetchListedBoard(opened('listing'), board, kinds).map((item, boardPosition) => ({ ...item, boardPosition }));
+  const recovered = readOmittedItems(retrying, omittedMemberships(retrying, listed, opened('openIssues'), reads.recentIssues(retrying), board), board, kinds);
   if (recovered.length === 0) return listed;
   const items = [...listed, ...recovered];
   assertNoDuplicateCards(items);
@@ -1236,9 +1242,9 @@ function bodyLines(body) {
   return [`body: ${body.split(LINE_BREAK).length} line(s)`, ...cardText(body)];
 }
 
-// A card's labels on one line, led by its issue type where the configuration chooses native types.
+// A card's labels on one line, led by its issue type where its board's kinds choose native types.
 function cardLabels(card) {
-  const shown = KIND_TYPES ? [card.issueType ?? 'no issue type', ...card.labels] : card.labels;
+  const shown = 'issueType' in card ? [card.issueType ?? 'no issue type', ...card.labels] : card.labels;
   return oneLine(shown.length ? shown.join(', ') : '—');
 }
 
@@ -1529,7 +1535,7 @@ export function normalizeItem(i) {
     routing: i.routing ?? null,
     parked: isParked(i),
     labels: list(i.labels),
-    ...(KIND_TYPES ? { issueType: i.issueType ?? null } : {}),
+    ...('issueType' in i ? { issueType: i.issueType ?? null } : {}),
     state: i.content?.state ?? null,
     assignees: list(i.assignees),
     openBlockers: holding.map((b) => b.number),

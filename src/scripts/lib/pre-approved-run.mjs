@@ -3,7 +3,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, sep, win32 } from 'node:path';
 import { createHash } from 'node:crypto';
-import { fetchBoard, fetchCardDetails, normalizeItem } from './board.mjs';
+import { CONFIGURED_KINDS, fetchBoard, fetchCardDetails, normalizeItem } from './board.mjs';
 import { isEpic } from './board-rules.mjs';
 import { cardIneligibility, COMMIT_TEXT, readCard, readOrigin, originRepository, requireMergeOnEvidence } from './merge-evidence.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
@@ -137,7 +137,7 @@ function readRunInventory(exec, git, records = readWorktreeRecords(git), closing
       const firstLine = comment.trimStart().split(/[\r\n]/, 1)[0].trimEnd();
       return firstLine.startsWith('Needs owner:') && new RegExp(`Job: job/${card} on \\S+\\.$`).test(firstLine);
     });
-    if ((['In progress', 'Awaiting push', 'In review'].includes(item.status) && !isEpic(normalizeItem(item))) || held) currentCards.add(card);
+    if ((['In progress', 'Awaiting push', 'In review'].includes(item.status) && !isEpic(normalizeItem(item), CONFIGURED_KINDS)) || held) currentCards.add(card);
     if (held) heldCards.add(card);
   }
   for (const entry of worktrees) {
@@ -771,8 +771,9 @@ function verifyClaimContext(selection, { exec, git }) {
 }
 
 // Whether `card`, a board item as normalizeItem reads it, is a `Ready` card a run may take on the board's own facts: open,
-// numbered, no epic, unassigned, with no open blocker and no closing pull request.
-export const readyOnBoard = (card) => card.status === READY && card.state === 'OPEN' && cardNumber(card.number) && !isEpic(card)
+// numbered, no epic by its board's card `kinds`, unassigned, with no open blocker and no closing pull request.
+/** @param {import('./board.mjs').CardKinds} kinds */
+export const readyOnBoard = (card, kinds) => card.status === READY && card.state === 'OPEN' && cardNumber(card.number) && !isEpic(card, kinds)
   && !card.assignees.length && !card.openBlockers.length && !card.closingPullRequests.length;
 
 export function managedPath(path) {
