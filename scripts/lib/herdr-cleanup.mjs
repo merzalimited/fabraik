@@ -121,8 +121,9 @@ async function readNativeGeneration(hc, root, launchRoot, card, address, listed,
   const runtime = labels['fabraik.runtime'] === 'codex' ? 'codex' : 'claude';
   let sessionId = labels['fabraik.session'];
   if (runtime === 'codex') {
-    const binding = readCodexBinding({ root, address });
-    if (sessionId !== undefined || binding.card !== card || binding.terminalCreatedMs !== created
+    // A home's Codex job is bound where it was launched, and its version 2 binding names the clone it works in.
+    const binding = readCodexBinding({ root: launchRoot, address });
+    if (sessionId !== undefined || (binding.version === 2 ? binding.projectRoot : binding.root) !== root || binding.card !== card || binding.terminalCreatedMs !== created
         || binding.parentAddress !== parent || binding.runStart !== runStart) throw new Error('the native generation conflicts with the Codex binding');
     sessionId = binding.threadId;
   } else if (labels['fabraik.runtime'] !== undefined || !CLAUDE_SESSION.test(sessionId ?? '')) {
@@ -707,8 +708,8 @@ async function recordCheckoutWitness({ root, card, terminalAddress, terminalCrea
 }
 
 export async function recordCodexCheckoutWitness(binding, observation) {
-  const { root, card, terminalAddress, terminalCreatedMs, parentAddress, runStart, threadId, worktree } = binding;
-  await recordCheckoutWitness({ root, card, terminalAddress, terminalCreatedMs, parentAddress, launchFolder: root,
+  const { root, projectRoot = root, card, terminalAddress, terminalCreatedMs, parentAddress, runStart, threadId, worktree } = binding;
+  await recordCheckoutWitness({ root: projectRoot, card, terminalAddress, terminalCreatedMs, parentAddress, launchFolder: root,
     runStart, runtime: 'codex', sessionId: threadId }, { ...observation, worktree });
 }
 

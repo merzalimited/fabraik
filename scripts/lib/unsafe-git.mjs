@@ -97,6 +97,13 @@
 //                                `checkout` ({ cwd, isRootCheckout(dir), platform }, resolved in
 //                                scripts/lib/checkout-context.mjs); `git switch main`,
 //                                `git branch -d`, pulls, and worktree upkeep stay allowed
+//   any command but the bind, from a Codex job a home launched for an enrolled project
+//                            -> refused until its version 2 binding, labels, launch marks and native
+//                                roster placement are proven, and its branch work above is refused
+//                                unless every directory the walk resolves, after each `cd` and `-C`,
+//                                lies inside the job worktree its checkout proof bound; an unresolved
+//                                directory, --git-dir or --work-tree refuses. Judged only when the
+//                                hook passes `homeCodex`
 //
 // The guard is an accident-catcher for an agent's own plainly written tool calls, not a security
 // boundary (AGENTS.md guarantee 1), except where it bounds a command the permission list runs
@@ -167,6 +174,8 @@ const HOME_CREATE = new RegExp(String.raw`^gh pr create --repo ${HOME_REPOSITORY
 const PINNED_PUSH = new RegExp(String.raw`^git push --no-follow-tags origin (${COMMIT_TEXT})\^\{object\}:refs/heads/main$`);
 const NEVER_CLEARS_MARKER = `a Herdr job never clears the ${SHOW_FIRST} marker: the owner removes it`;
 const NEVER_APPROVES_DEFERRAL = 'a Herdr job never approves its own deferred findings: the owner does';
+const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind until its binding, launch marks and native roster placement are proven, so it never claims, starts or works as another job (AGENTS.md guarantee 1)";
+const REASON_HOME_CODEX_WORKTREE = "a home's Codex job commits and does other branch work only in the job worktree it is bound to, with every `cd` and `-C` landing inside it (AGENTS.md guarantee 1)";
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
 
 // Whether `dir` is a checkout of a home's enrolled project: the clone at <home>/projects/<name> that launchableEntry
@@ -278,9 +287,11 @@ function apiClearsMarker(args) {
 // be read: that session publishes nothing. `herdrTerminal` marks a Codex Herdr job terminal whose binding could not be
 // read: it publishes nothing, as `runUnavailable` says, and still never clears the show-me-first marker.
 // `homeJobs` returns the home job worktrees, read only for a home form, and `env` is the environment gh would inherit.
+// `homeCodex` marks a Codex job a home launched for an enrolled project: `refusal` is why its launch proof failed, which
+// refuses every command, and `worktree` is the job worktree its checkout proof bound, '' where that proof failed.
 /** @typedef {Omit<import('./merge-evidence.mjs').PublicationOptions, 'pinnedPull' | 'pinnedSource' | 'cwd' | 'repository'> & { start?: string, tracker?: string }} PreApprovedRun */
 /** @typedef {{ path: string, head: string, branch: string, repository: string }} HomeJob */
-/** @typedef {{ preApproved?: PreApprovedRun | null, appRun?: boolean, runUnavailable?: string, runMarkUnreadable?: string, herdrTerminal?: boolean, homeJobs?: () => HomeJob[], env?: NodeJS.ProcessEnv }} BlockOptions */
+/** @typedef {{ preApproved?: PreApprovedRun | null, appRun?: boolean, runUnavailable?: string, runMarkUnreadable?: string, herdrTerminal?: boolean, homeJobs?: () => HomeJob[], env?: NodeJS.ProcessEnv, homeCodex?: { refusal: string, worktree: string } }} BlockOptions */
 
 /**
  * @param {string | undefined} cmd
@@ -289,8 +300,10 @@ function apiClearsMarker(args) {
  */
 export function blockReason(cmd, checkout, {
   preApproved = null, appRun = false, runUnavailable = '', runMarkUnreadable = '', herdrTerminal = false, homeJobs = () => [], env = process.env,
+  homeCodex = undefined,
 } = {}) {
   cmd = cmd ?? "";
+  if (homeCodex?.refusal) return `${homeCodex.refusal}: ${REASON_HOME_CODEX_UNPROVEN}`;
   const codexHerdr = preApproved?.codexHerdr;
   const herdrJob = codexHerdr || preApproved?.coordinated;
   // Check submitted text, including quoted paths, without importing the Git-spawning checkout module.
@@ -674,7 +687,7 @@ export function blockReason(cmd, checkout, {
   const CD_SEGMENT = /^cd(?:\s+(\S+))?(?:\s|$)/;
   const GIT_BRANCH_WORK = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)(commit|checkout|switch|branch|merge|cherry-pick|revert|rebase|am)(?=\s|$)(.*)$`);
   const onWindows = checkout?.platform === 'win32';
-  const { isAbsolute, resolve } = onWindows ? win32 : posix;
+  const { isAbsolute, resolve, sep } = onWindows ? win32 : posix;
   const relocate = (from, target) => {
     if (target === undefined) return null;
     const planted = /^␀(\d+)␀$/.exec(target);
@@ -707,14 +720,20 @@ export function blockReason(cmd, checkout, {
       || !options.every((token) => /^(?:-q|--quiet|--guess|--no-guess|--progress|--no-progress|--ignore-other-worktrees|--no-ignore-other-worktrees|--recurse-submodules|--no-recurse-submodules)$/.test(token));
   };
   let dirs = [checkout?.cwd ?? null];
+  // A home's Codex job does branch work only where every directory the walk holds lies inside its bound worktree; an
+  // unresolved directory, --git-dir or --work-tree, or a job without that worktree refuses.
+  const insideBound = (dir) => dir !== null && (dir === homeCodex?.worktree || dir.startsWith(`${homeCodex?.worktree}${sep}`));
   const rootCheckoutReason = (s) => {
-    const invocation = checkout ? GIT_BRANCH_WORK.exec(s) : null;
+    const invocation = checkout || homeCodex ? GIT_BRANCH_WORK.exec(s) : null;
     if (!invocation) return '';
     const [, options, subcommand, args] = invocation;
-    if (/(?:^|\s)--(?:git-dir|work-tree)(?:=|\s)/.test(options) || !isBranchWork(subcommand, args)) return '';
+    if (!isBranchWork(subcommand, args)) return '';
+    const unknown = /(?:^|\s)--(?:git-dir|work-tree)(?:=|\s)/.test(options);
     const hops = [...options.matchAll(/(?:^|\s)-C\s+(\S+)/g)].map((hop) => hop[1]);
     const at = dirs.map((dir) => hops.reduce(relocate, dir));
-    if (!at.some((dir) => dir !== null && /** @type {NonNullable<typeof checkout>} */ (checkout).isRootCheckout(dir))) return '';
+    if (homeCodex && (unknown || !homeCodex.worktree || !at.every(insideBound))) return REASON_HOME_CODEX_WORKTREE;
+    if (unknown || !checkout) return '';
+    if (!at.some((dir) => dir !== null && checkout.isRootCheckout(dir))) return '';
     return `git ${subcommand} in the integration checkout: the root stays on main and nothing is branched, switched, or committed there — open a job checkout with git worktree add and run it from there`;
   };
   // The separator AFTER each segment is kept: the integration-checkout walk needs to know whether a

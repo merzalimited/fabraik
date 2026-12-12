@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { blockReason } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
-import { CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard, codexCwdForGuard, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal } from "../../scripts/lib/codex-hook-adapters.mjs";
+import { CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard, codexCwdForGuard, homeCodexLaunch, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal } from "../../scripts/lib/codex-hook-adapters.mjs";
 import { treeSettings } from "../../scripts/lib/runtimes.mjs";
 
 const operatingRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -71,7 +71,9 @@ process.stdin.on("end", async () => {
   if (cmd === "" && preApprovedStart !== undefined) refusePreApproved("is refused a call whose hook payload holds no string command");
   let codexHerdr;
   let observedCheckout;
+  let homeCodex;
   if (herdr?.terminal && !binding) {
+    let launchRefusal = "";
     try {
       codexHerdr = await readCodexHerdrDeliveryBinding({ herdr, payload, operatingRoot,
         observeCheckout: (observation) => { observedCheckout = observation; },
@@ -79,7 +81,10 @@ process.stdin.on("end", async () => {
       runUnavailable = undefined;
     } catch (error) {
       runUnavailable = /** @type {Error} */ (error).message;
+      if (/** @type {Error} */ (error).cause === "launch") launchRefusal = runUnavailable;
     }
+    // A home-launched job runs nothing but its bind without the launch proof, and works only in its bound worktree.
+    if (homeCodexLaunch(herdr.terminal)) homeCodex = { refusal: launchRefusal, worktree: codexHerdr?.worktree ?? "" };
   }
   const reason = blockReason(cmd, checkout, {
     preApproved: (codexHerdr?.runStart ?? preApprovedStart) === undefined ? null : { appJob, boundCard, codexHerdr },
@@ -87,6 +92,7 @@ process.stdin.on("end", async () => {
     runUnavailable,
     herdrTerminal: Boolean(herdr?.terminal),
     homeJobs: () => homeJobWorktrees(operatingRoot),
+    homeCodex,
   });
   if (reason) refuse(reason, connection === null);
   const workdir = Object.hasOwn(payload?.tool_input ?? {}, "workdir") ? payload.tool_input.workdir : payload?.cwd;

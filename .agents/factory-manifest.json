@@ -1175,7 +1175,7 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "1fbd559f36c66b6b1b6b4ec8eadb165aac2c564ed13e85f745d5004d7ad55ef9"
+      "sha256": "6f6655fdb1791bc8d1d70e29c3cd8ae045438378df02ca06aff3ce505387f4cf"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
@@ -1605,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "f802e9930af7d1e462a91da1db5cacb254013b025d612eec6471348354f71e64"
+      "sha256": "2da17d61423047ace8004398c11442d5607c7c77f02ad8169069e7959e10dea0"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "e2c2c35c130e5a812c99f8404f7cbb2b41852104b1ec4aaaa70c91cba38ac25d"
+      "sha256": "a2410bf4c0658522f8377ffe6b206c75751f6f33abfd94a242afa1be2bf55636"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "3fd7bd4219c90012b91fab860fda5f1530b27c51fc9200acb8bc505f11477d26"
+      "sha256": "cd7516679dbbf2333d5a848a7ef489b868c56fe497c6d189152d16fc7ec7827f"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "4d5c21a9cd4be75310c4a7d095512393c1b3f4b0fe60140b5b82b32d21245700"
+      "sha256": "5bdc379fdee393eb38060e9161783b2ee767f01ba4ef148b94fa4b3e09960ecd"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
