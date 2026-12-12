@@ -3,7 +3,7 @@
 // Local Git, GitHub and holder checks go through the injected `run`. The optional Herdr implementation reads native
 // evidence under the repository lock. An absent tool, a failed run, unrecognised output or an unresolved path
 // retains the target it was checking. Forced deletion is limited to a merged job's worktree, on Linux where the mount
-// table is read, and the exact verified merged-PR job branch.
+// table is read, the exact verified merged-PR job branch and the exact tip of a helper branch whose work is proven landed.
 
 import { spawnSync } from 'node:child_process';
 import {
@@ -38,7 +38,7 @@ import {
 import { gitEnvironment, githubRepositoryOf, isGithubRepository } from './factory-sync.mjs';
 import { coordinatedHomeProjects, enrolledClone, homeRepositories, launchableEntryAt, localHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJobWorktrees } from './job-cards.mjs';
+import { FULL_COMMIT, JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJobWorktrees } from './job-cards.mjs';
 import { hasPublishedReceipt, readable, readFetchedSettings } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { atOrBelow, pathRelation, relates } from './process-inspection.mjs';
@@ -320,6 +320,7 @@ function inspectJob(request, seams) {
   const job = `job/${request.issue}`;
   const inventory = readInventory(job, gitCommand(seams), seams.platform);
   if ('failure' in inventory) return inventory;
+  const helpers = readHelpers(gitCommand(seams));
   const [mainRecord, ...linked] = inventory.records;
   let path = request.path;
   if (path === undefined && !request.temporary) {
@@ -337,13 +338,14 @@ function inspectJob(request, seams) {
     if (canonical.unresolved) worktree.retained = `could not be resolved: ${canonical.unresolved}`;
     if (canonical.path) worktree.canonical = canonical.path;
   }
-  return { ...inventory, path, record, worktree, refusal: wholeRunRefusal(mainRecord, job, worktree, seams) };
+  return { ...inventory, helpers, path, record, worktree, refusal: wholeRunRefusal(mainRecord, job, worktree, seams) };
 }
 
 // Local cleanup in two steps: the job's inventory and class, then `finish(retention)`, its removals, with `retention`, when
 // given, retaining its worktree. `item` is the classed job, whose `unchanged` rereads whether its worktree and branch
 // are still those it was classed with. `request.temporary` carries the sweep's attributable temporary targets.
-// Without it a job worktree in the temporary folder retains every target.
+// Without it a job worktree in the temporary folder retains every target. The card's helpers count among its targets,
+// and `request.enrolled` marks a job bound to its Home, whose helpers are left to it.
 function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
   const job = `job/${request.issue}`;
   const gitArgs = (args) => (seams.root ? ['-C', seams.root, ...args] : args);
@@ -353,8 +355,9 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     return { finish: () => failed };
   }
   if ('held' in inventory) return { finish: () => heldSingle(request, inventory.held) };
-  const { records, tip, record, worktree } = inventory;
+  const { records, tip, record, worktree, helpers } = inventory;
   const branchPresent = tip !== null;
+  const ownHelpers = 'byCard' in helpers ? helpers.byCard.get(Number(request.issue)) ?? [] : [];
   // Called only once the job has a worktree.
   const retainWorktree = (/** @type {string} */ reason) => {
     /** @type {JobWorktree} */ (worktree).retained ??= reason;
@@ -380,9 +383,10 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     for (const { path } of extras) report.retained('temporary worktree', path, reason);
     for (const { path, reason: held } of conflicts) report.retained('temporary worktree', path, /** @type {string} */ (held));
     if (branchPresent) report.retained('branch', job, reason);
+    retainHelperTargets(helpers, ownHelpers, records, report, reason);
     return finish();
   };
-  const present = Boolean(worktree || branchPresent || temporaryTargets.length);
+  const present = Boolean(worktree || branchPresent || temporaryTargets.length || ownHelpers.length);
   const refusal = inventory.refusal ??
     (inTemporary && !request.temporary ? 'it lies in the temporary folder, which only the cleanup sweep removes' : null) ??
     (ownConflict?.reason === NO_TEMPORARY_HOME ? NO_TEMPORARY_HOME : null);
@@ -526,6 +530,24 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
         // Removing the worktree would delete a retained target inside it.
         const places = worktree ? [worktree.path, ...(worktree.canonical ? [worktree.canonical] : [])] : [];
         if (forms && relates(forms, places, ['equal', 'below'])) retainWorktree(`holds retained scratch ${path}`);
+      }
+    }
+    // The helpers go before the job checkout, which a helper's node_modules link may point into.
+    if (classed || 'unreadable' in helpers) {
+      const delivered = classed?.cls === 'merged-pr' ? facts?.pulls?.[0]?.headRefOid : undefined;
+      const kept = retireHelpers(Number(request.issue), helpers, {
+        commit: ownHelpers.length ? (delivered ?? fetchedMain(git)) : null, recheck: () => null, jobPath: worktree?.path,
+      }, { ...context, proof: branchProofHold }, report, {
+        notes: !request.temporary,
+        hold: classed?.unrecorded ? NO_RECEIPTS : request.enrolled ? ENROLLED_HELPERS : undefined,
+      });
+      if (worktree) {
+        const folder = helperFolder(records);
+        const ownAt = ({ path, branch }) => ownHelpers.some(({ id, ref }) => branch === ref && path === join(folder, `agent-${id}`));
+        for (const path of unique([...kept, ...helperRecords(records).filter((entry) => !ownAt(entry)).map(({ path }) => path)])) {
+          const linked = helperLinkHold(path, worktree.path);
+          if (linked) retainWorktree(linked);
+        }
       }
     }
 
@@ -1036,8 +1058,9 @@ async function admitLocalJob(scope, job, seams, outer, wake) {
   }
 }
 
-// A repository's job inventory: { main, records, worktrees, cards } with its main worktree's path, every registered
-// worktree, its job worktrees by card, `layouts` adding job folders, and its job branches' cards; or { failure }.
+// A repository's job inventory: { main, records, worktrees, cards, helperCards } with its main worktree's path, every
+// registered worktree, its job worktrees by card, `layouts` adding job folders, its job branches' cards and the cards
+// its helper branches name; or { failure }.
 function readJobInventory(seams, layouts = []) {
   const git = gitReader(seams);
   try {
@@ -1047,14 +1070,16 @@ function readJobInventory(seams, layouts = []) {
     const main = records[0].path;
     // registeredJobWorktrees reads only the worktree list, which is read already.
     const worktrees = registeredJobWorktrees(seams.root ?? main, () => listing, seams.platform, layouts);
-    return { main, records, worktrees, cards: jobBranchCards(git) };
+    const helpers = readHelpers(gitCommand(seams));
+    if ('unreadable' in helpers) throw new Error(`the helper branches could not be read: ${helpers.unreadable}`);
+    return { main, records, worktrees, cards: jobBranchCards(git), helperCards: [...helpers.byCard.keys()] };
   } catch (error) {
     return { failure: errorReason(error) };
   }
 }
 
-function cleanupCards({ worktrees, cards }, temporary) {
-  return [...new Set([...worktrees.keys(), ...cards, ...temporary.byCard.keys(), ...temporary.worktrees.keys(), ...temporary.conflicts.keys()])].sort((a, b) => a - b);
+function cleanupCards({ worktrees, cards, helperCards }, temporary) {
+  return [...new Set([...worktrees.keys(), ...cards, ...helperCards, ...temporary.byCard.keys(), ...temporary.worktrees.keys(), ...temporary.conflicts.keys()])].sort((a, b) => a - b);
 }
 
 function cardOutcome(tally, root, card) {
@@ -1114,7 +1139,7 @@ async function sweepCards(inventory, seams, tally, temporary, scope, outer = out
   const jobs = [];
   for (const card of [...new Set([...cards, ...pending])].sort((a, b) => a - b)) {
     const path = worktrees.get(card)?.path;
-    const job = prepareJob({ issue: String(card), scratch: [], path, temporary: {
+    const job = prepareJob({ issue: String(card), scratch: [], path, enrolled: Boolean(scope?.enrolled), temporary: {
       root: temporary.root, entries: targets(temporary.byCard, card), worktrees: targets(temporary.worktrees, card), conflicts: targets(temporary.conflicts, card),
     } }, seams);
     const hasLocal = cards.has(card);
@@ -1558,8 +1583,9 @@ function ordinaryBranchOptions(git, job) {
   return observedLine(git(...options, 'rev-parse', '--symbolic-full-name', `${job}@{upstream}`)) === main ? options : null;
 }
 
-// Only this exact branch tip is disposable; squash ancestry cannot establish head identity.
-function removeExactBranch(job, expected, { label, expected: name, ordinary = false }, { git, docker }, branchProofHold) {
+// Only this exact branch tip is disposable; squash ancestry cannot establish head identity. With `was`, the forced
+// deletion runs in the C locale so Git names the commit it deleted, and a branch that moved before it is recreated there.
+function removeExactBranch(job, expected, { label, expected: name, ordinary = false, was = false }, { git, docker, seams }, branchProofHold) {
   const tip = () => observedLine(git('rev-parse', '--verify', `refs/heads/${job}`));
   if (tip() !== expected) return `${label}: branch tip does not match ${name}`;
   const listing = git('worktree', 'list', '--porcelain', '-z');
@@ -1572,11 +1598,28 @@ function removeExactBranch(job, expected, { label, expected: name, ordinary = fa
   if (tip() !== expected) return `${label}: branch tip changed before deletion`;
   const branchFailure = branchProofHold();
   if (branchFailure) return branchFailure;
+  const forced = ['branch', '-D', '--', job];
   const deletion = ordinary
     ? git(...options, 'branch', '-d', '--', job)
-    : git('branch', '-D', '--', job);
+    : was
+      ? seams.run(seams.git.command, seams.root ? ['-C', seams.root, ...forced] : forced, { env: { ...seams.git.env, LC_ALL: 'C' } })
+      : git(...forced);
   // Ordinary deletion can succeed with a warning when local HEAD trails its selected upstream.
   if (ordinary ? deletion.status !== 0 : !completeCommand(deletion)) return `${label}: exact branch deletion failed`;
+  if (was) {
+    const prefix = `Deleted branch ${job} (was `;
+    const abbreviated = deletion.stdout.startsWith(prefix) && deletion.stdout.endsWith(').\n') ? deletion.stdout.slice(prefix.length, -3) : '';
+    const deleted = /^[0-9a-f]{4,64}$/.test(abbreviated) ? observedLine(git('rev-parse', '--verify', '--quiet', `${abbreviated}^{commit}`)) : null;
+    if (!deleted || !FULL_COMMIT.test(deleted)) {
+      return `${label}: deleted at an unverified commit; expected ${expected}; git said: ${JSON.stringify(deletion.stdout + deletion.stderr)}`;
+    }
+    if (deleted !== expected) {
+      // An empty old value makes update-ref create the branch only where nothing has taken its name since.
+      const recreated = git('update-ref', `refs/heads/${job}`, deleted, '');
+      return completeCommand(recreated) ? `${label}: moved to ${deleted} before its deletion; recreated at ${deleted}`
+        : `${label}: moved to ${deleted} before its deletion and could not be recreated`;
+    }
+  }
   const absent = git('rev-parse', '--verify', '--quiet', `refs/heads/${job}`);
   if (absent.status !== 1 || absent.stdout !== '' || absent.stderr !== '') return `${label}: branch absence could not be verified`;
   return null;
@@ -2341,6 +2384,294 @@ function removeTemporaryWorktree(target, reach, delivered, context, report) {
     removeWorktree(own, retain, context.docker.verify, { forced: false, head: target.head, contents }, stopped);
   }
   return worktree.retained;
+}
+
+// Claude Code's helper branches, each holding one isolated helper's work on its own worktree under the main checkout.
+const HELPER_REFS = 'refs/heads/worktree-agent-*';
+const HELPER_REF = /^refs\/heads\/worktree-agent-([A-Za-z0-9][A-Za-z0-9_-]*)$/;
+const HELPER_FOLDER = /^agent-[A-Za-z0-9][A-Za-z0-9_-]*$/;
+// The subject of the commit a builder hands its helper's work over with, which names the card.
+const TRANSPORT_SUBJECT = /^transport: job\/([1-9]\d*) \S/;
+const TREE_FORMAT = '%(objectmode) %(objecttype) %(objectname)%x09%(path)';
+// Derived from the sources it fingerprints, so a helper's copy is landed wherever its sources are.
+const DERIVED_MANIFEST = '.agents/factory-manifest.json';
+const HELPER_BRANCH = { label: 'helper branch', expected: 'the commit proven landed', was: true };
+const ENROLLED_HELPERS = "an enrolled project's helpers are left to its Home";
+
+/** @typedef {{ id: string, branch: string, ref: string, tip: string }} Helper */
+
+// The helper branches in one read: { byCard, unattributed }, the helpers a transport commit at the tip ties to each
+// card and those it ties to none, or { unreadable } with why the listing could not be read.
+/** @returns {{ byCard: Map<number, Helper[]>, unattributed: Helper[] } | { unreadable: string }} */
+function readHelpers(git) {
+  const read = git('for-each-ref', '--format=%(refname)%00%(objectname)%00%(contents:subject)', HELPER_REFS);
+  if (!completeCommand(read)) return { unreadable: describe(read) };
+  const unreadable = { unreadable: 'git for-each-ref printed an unreadable record' };
+  if (read.stdout !== '' && !read.stdout.endsWith('\n')) return unreadable;
+  /** @type {Map<number, Helper[]>} */
+  const byCard = new Map();
+  const unattributed = [];
+  for (const line of read.stdout.split('\n').slice(0, -1)) {
+    const fields = line.split('\0');
+    const id = HELPER_REF.exec(fields[0])?.[1];
+    if (fields.length !== 3 || !id || !FULL_COMMIT.test(fields[1])) return unreadable;
+    const helper = { id, branch: `worktree-agent-${id}`, ref: fields[0], tip: fields[1] };
+    const card = Number(TRANSPORT_SUBJECT.exec(fields[2])?.[1]);
+    if (card) byCard.set(card, [...(byCard.get(card) ?? []), helper]);
+    else unattributed.push(helper);
+  }
+  return { byCard, unattributed };
+}
+
+const helperFolder = (records) => join(records[0].path, '.claude', 'worktrees');
+// The registered worktrees in Claude Code's helper folder.
+const helperRecords = (records) => records.slice(1).filter(({ path }) => dirname(path) === helperFolder(records) && HELPER_FOLDER.test(basename(path)));
+
+// Each of the card's helpers retained with `reason`, or the unreadable listing retained with its cause.
+function retainHelperTargets(helpers, own, records, report, reason) {
+  if ('unreadable' in helpers) return report.retained('helper branches', HELPER_REFS, helpers.unreadable);
+  for (const { branch, ref } of own) {
+    const registered = records.find((record) => record.branch === ref);
+    if (registered) report.retained('helper worktree', registered.path, reason);
+    report.retained('helper branch', branch, reason);
+  }
+}
+
+// The reason the job checkout is kept for a helper worktree whose node_modules links into it, or null.
+function helperLinkHold(path, jobPath) {
+  const link = join(path, 'node_modules');
+  try {
+    if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === `${jobPath}/node_modules`) return `helper worktree ${path} links into its node_modules`;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') return `helper worktree ${path} could not be checked for a link into it: ${errorReason(error)}`;
+  }
+  return null;
+}
+
+// Retires the card `issue`'s helpers whose work `target.commit` holds, each only once every check passes, and notes, with
+// `options.notes`, each helper no transport commit ties to a card. `target.recheck()` is the caller's reason to stop
+// before the first effect, or null; `target.jobPath` the job worktree a helper's node_modules may link to. `context`
+// carries the git runner, the seams, the worktree records, the Docker inventory the branch deletion verifies, the note
+// sink and `proof`, the branch proof callback. `options.hold` retains every helper with its reason. Returns the paths of
+// the registered helpers it kept.
+/**
+ * @param {number} issue
+ * @param {ReturnType<typeof readHelpers>} helpers
+ * @param {{ commit: string | null, recheck: () => string | null, jobPath: string | undefined }} target
+ * @param {{ notes: boolean, hold?: string }} options
+ * @returns {string[]}
+ */
+function retireHelpers(issue, helpers, target, context, report, options) {
+  const { records } = context;
+  if ('unreadable' in helpers) {
+    report.retained('helper branches', HELPER_REFS, helpers.unreadable);
+    return [];
+  }
+  if (options.notes) {
+    for (const { branch, tip } of helpers.unattributed) report.line(`unattributed helper branch ${branch} at ${tip}: no transport commit names a card; left in place`);
+    const listed = new Set([...[...helpers.byCard.values()].flat(), ...helpers.unattributed].map(({ ref }) => ref));
+    for (const { path } of helperRecords(records).filter(({ branch }) => !listed.has(branch))) {
+      report.line(`unattributed helper worktree ${path}: no helper branch names a card; left in place`);
+    }
+  }
+  const kept = [];
+  for (const helper of helpers.byCard.get(issue) ?? []) {
+    const path = join(helperFolder(records), `agent-${helper.id}`);
+    if (retireHelper(helper, path, target, context, report, options.hold)) kept.push(path);
+  }
+  return kept;
+}
+
+// One helper, in order: the run's hold, its landed check, its registration, its read-only holds, its unlock, its
+// link, worktree and branch removals. Returns whether its registered worktree at `path` is kept.
+/** @param {Helper} helper @param {string} path */
+function retireHelper(helper, path, target, context, report, hold) {
+  const record = context.records.find(({ branch }) => branch === helper.ref);
+  const registered = record?.path === path;
+  const retain = (reason) => {
+    if (registered) report.retained('helper worktree', path, reason);
+    report.retained('helper branch', helper.branch, registered ? 'its worktree is retained' : reason);
+    return registered;
+  };
+  if (hold) return retain(hold);
+  const unlanded = helperLanded(context.git, helper.tip, target.commit);
+  if (unlanded) return retain(unlanded);
+  if (record && !registered) return retain(`its branch is checked out at ${record.path}`);
+  if (record) {
+    if (record.HEAD !== helper.tip) return retain('its HEAD does not match its branch tip');
+    if (record.prunable !== undefined) return retain('run `git worktree prune`, then this command again');
+    if (retireHelperWorktree(helper, record, target, context, report, retain)) return true;
+  }
+  const reason = removeExactBranch(helper.branch, helper.tip, HELPER_BRANCH, context, context.proof);
+  if (reason) report.retained('helper branch', helper.branch, reason);
+  else report.removed('helper branch', helper.branch);
+  return false;
+}
+
+// Null when one commit in `target`'s history since its common point with `tip` holds every entry the helper changed,
+// with the helper's mode and content, together; else its work is not proven landed and why.
+function helperLanded(git, tip, target) {
+  const unproven = (detail) => `its work is not proven landed: ${detail}`;
+  if (!target) return unproven('the delivered history could not be read');
+  const base = git('merge-base', tip, target);
+  const common = completeCommand(base) ? completeLine(base.stdout) : null;
+  if (!common || !FULL_COMMIT.test(common)) return unproven(`git merge-base could not be read: ${describe(base)}`);
+  const diff = git('diff', '--name-only', '-z', '--no-renames', common, tip);
+  const names = completeCommand(diff) && (diff.stdout === '' || diff.stdout.endsWith('\0')) ? diff.stdout.split('\0').slice(0, -1) : null;
+  if (!names || names.includes('')) return unproven(`git diff could not be read: ${describe(diff)}`);
+  const paths = names.filter((name) => name !== DERIVED_MANIFEST);
+  if (paths.some((name) => name.includes('�') || Buffer.from(name, 'utf8').toString('utf8') !== name)) return unproven('a changed path is not valid UTF-8');
+  // A helper that changed nothing else holds no work of its own.
+  if (!paths.length) return null;
+  const entries = (commit) => {
+    const read = git('--literal-pathspecs', 'ls-tree', '-z', '--full-tree', `--format=${TREE_FORMAT}`, commit, '--', ...paths);
+    return completeCommand(read) ? read.stdout : null;
+  };
+  const own = entries(tip);
+  if (own === null) return unproven('git ls-tree could not be read');
+  const history = git('--literal-pathspecs', 'rev-list', '--full-history', `${common}..${target}`, '--', ...paths);
+  const commits = completeCommand(history) && (history.stdout === '' || history.stdout.endsWith('\n')) ? history.stdout.split('\n').slice(0, -1) : null;
+  if (!commits || !commits.every((commit) => FULL_COMMIT.test(commit))) return unproven(`git rev-list could not be read: ${describe(history)}`);
+  for (const commit of commits) {
+    const at = entries(commit);
+    if (at === null) return unproven('git ls-tree could not be read');
+    if (at === own) return null;
+  }
+  return unproven('no commit in the delivered history holds its changed entries together');
+}
+
+// The first reason a helper worktree is held, mutating nothing: the command running inside it, a listener serving it,
+// a run folder of it, a process using it, contents not proven disposable, then, as the last read, a container in a
+// fresh Docker inventory. Else { before, docker }: its proven node_modules link's lstat, when it has one, and that
+// inventory.
+/**
+ * @param {{ path: string, canonical: string, forms: string[] }} helper
+ * @returns {{ reason: string } | { before?: import('node:fs').Stats, docker: ReturnType<typeof dockerSnapshot> }}
+ */
+function helperHold(helper, jobPath, context) {
+  const { seams, note } = context;
+  const cwd = canonicalPath(seams.cwd);
+  if (cwd.unresolved !== undefined) return { reason: `the working directory could not be resolved: ${cwd.unresolved}` };
+  if (atOrBelow(cwd.path, helper.canonical)) return { reason: 'the command runs inside it' };
+  const listener = inspectListenerUse(seams.run, helper.forms);
+  if (listener) return { reason: listener };
+  let runFolders;
+  try {
+    runFolders = runFolderPaths(helper.canonical, seams);
+  } catch (error) {
+    return { reason: `its run folders could not be read: ${errorReason(error)}` };
+  }
+  if (runFolders.length) return { reason: `its run folder ${runFolders[0]} exists` };
+  const use = inspectTargetUse({ path: helper.path, forms: helper.forms, directory: true, run: seams.run, pid: seams.pid, note });
+  if (use) return { reason: use.reason };
+  const contents = helperContents(helper, jobPath, context);
+  if ('reason' in contents) return contents;
+  const docker = dockerSnapshot(seams);
+  /** @type {Map<string, string>} */
+  const stopped = new Map();
+  const container = containerRetention(helper.forms, false, { docker, containers: { gone: new Set(), clean: true } }, stopped);
+  if (container) return { reason: container.reason };
+  const [passedOver] = stopped.values();
+  if (passedOver) return { reason: passedOver };
+  return { before: contents.before, docker };
+}
+
+// A helper's contents: { reason } unless git status lists nothing but a node_modules link to the job worktree's, its
+// index flags hide nothing, no other registered worktree and no mount lies at or below it; else { before }, the link's
+// lstat when there is one.
+/** @returns {{ reason: string } | { before?: import('node:fs').Stats }} */
+function helperContents(helper, jobPath, { git, records, seams }) {
+  const status = git('-C', helper.path, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
+  if (status.status !== 0) return { reason: `git status failed: ${describe(status)}` };
+  const entries = parseStatusEntries(status.stdout);
+  if (!entries) return { reason: 'git status printed an unreadable entry' };
+  let before;
+  for (const { code, path } of entries) {
+    if (code === '!!' && path === 'node_modules' && jobPath !== undefined) {
+      const link = join(helper.path, path);
+      try {
+        const stat = lstatSync(link);
+        if (stat.isSymbolicLink() && readlinkSync(link) === `${jobPath}/node_modules`) {
+          before = stat;
+          continue;
+        }
+      } catch {
+        // An unreadable link is not proven disposable.
+      }
+    }
+    return { reason: code === '!!' ? `its ignored entry "${path}" is not proven disposable` : `git status lists "${code} ${path}"` };
+  }
+  // removeWorktree reads the same flags; its copy stays inside the removal it guards.
+  const index = git('-C', helper.path, 'ls-files', '-v', '-z');
+  if (index.status !== 0) return { reason: `could not read git index flags: ${describe(index)}` };
+  if (index.stderr !== '' || index.stdout !== '' && (!index.stdout.endsWith('\0') ||
+    !index.stdout.slice(0, -1).split('\0').every((entry) => entry.startsWith('H ') && entry.length > 2))) {
+    return { reason: 'git index flags are hidden or unreadable' };
+  }
+  for (const { path } of records.filter((other) => other.path !== helper.path)) {
+    const resolved = pathForms(path);
+    if (resolved.unresolved) return { reason: `could not be compared with the registered worktree ${path}: ${resolved.unresolved}` };
+    if (relates(resolved.forms, helper.forms, ['equal', 'below'])) return { reason: `holds the registered worktree ${path}` };
+  }
+  const mounted = worktreeContents(helper, seams, false);
+  return mounted ? { reason: mounted } : { before };
+}
+
+// A registered helper worktree's removal once its read-only holds pass: its unlock, then each effect directly after a
+// full helperHold, its proven link and then the worktree, never forced. `retain` reports a failure; a worktree it
+// unlocked is then locked again. Returns whether the worktree is kept.
+/** @param {Helper} helper @param {WorktreeRecord} record */
+function retireHelperWorktree(helper, record, target, context, report, retain) {
+  const { git, seams } = context;
+  const { path, locked } = record;
+  const canonical = canonicalPath(path);
+  if (canonical.unresolved !== undefined) return retain(`could not be resolved: ${canonical.unresolved}`);
+  const helperPath = { path, canonical: /** @type {string} */ (canonical.path), forms: unique([path, /** @type {string} */ (canonical.path)]) };
+  const hold = () => helperHold(helperPath, target.jobPath, context);
+  let held = hold();
+  if ('reason' in held) return retain(held.reason);
+  const { before } = held;
+  const registry = () => {
+    const listing = git('worktree', 'list', '--porcelain', '-z');
+    return completeCommand(listing) ? parseWorktreeList(listing.stdout, seams.platform) : null;
+  };
+  const kept = (reason) => {
+    retain(reason);
+    if (locked !== undefined && (registry() ?? [record]).some((entry) => entry.path === path)) {
+      const relock = git('worktree', 'lock', ...(locked ? ['--reason', locked] : []), path);
+      report.line(completeCommand(relock) ? `relocked helper worktree ${path}` : `could not relock helper worktree ${path}: ${describe(relock)}`);
+    }
+    return true;
+  };
+  if (locked !== undefined) {
+    const unlock = git('worktree', 'unlock', path);
+    if (!completeCommand(unlock)) return retain(`git worktree unlock failed: ${describe(unlock)}`);
+    report.line(`unlocked helper worktree ${path}`);
+    const now = registry()?.find((entry) => entry.path === path);
+    if (!now || now.branch !== helper.ref || now.HEAD !== helper.tip || now.locked !== undefined) return kept(`its registration ${CHANGED}`);
+  }
+  const stop = target.recheck();
+  if (stop) return kept(stop);
+  if (before) {
+    held = hold();
+    if ('reason' in held) return kept(held.reason);
+    const link = join(path, 'node_modules');
+    const unlinked = removal(link, before);
+    if (unlinked) return kept(`its node_modules link: ${unlinked}`);
+    report.removed('helper link', link);
+  }
+  /** @type {string | null} */
+  let retained = null;
+  const own = { git, worktree: { ...helperPath, retained: null }, records: context.records, seams, docker: held.docker };
+  removeWorktree(own, (reason) => {
+    retained ??= reason;
+  }, () => null, { forced: false, head: helper.tip, contents: () => {
+    const last = hold();
+    return 'reason' in last ? last.reason : null;
+  } }, new Map());
+  if (retained) return kept(retained);
+  report.removed('helper worktree', path);
+  return false;
 }
 
 // Each stopped ID maps to the reason its container would hold the target when live.

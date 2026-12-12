@@ -1585,11 +1585,11 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "050d25a2f3dbfef9b2ddd7b3af57d6edaa927d1a3a56fa7de6bc486a3d19c3aa"
+      "sha256": "9aba2b0acddbb34781734a03cd37f2bdf1b0568bac0d38d6f6701b1f21e813cc"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "d6e806782165eebb3569b43a2ee3ccfee99d6f0a554ade670a39b2a37be827ad"
+      "sha256": "1a2b43502144645c80e3797dde3a11b4d6f4495079c67011d2278e62da414dd8"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",

@@ -2167,7 +2167,7 @@ test("the job worktree's own copy of the command retains everything with no dock
     out: framed([`retained worktree ${s.worktree}: ${reason}`, `retained branch job/23: ${reason}`, 'closeout-cleanup: 0 removed, 2 retained'], { cls: 'unknown', held: reason }),
     err: [],
   });
-  assert.deepEqual(s.calls, onlyStepOne);
+  assert.deepEqual(s.calls, [...onlyStepOne, ['git', ...HELPER_LISTING_KEY.split(' ')]]);
 });
 
 test('the job branch checked out in the main worktree retains everything', { skip: SKIP_POSIX }, async (t) => {
@@ -2179,7 +2179,7 @@ test('the job branch checked out in the main worktree retains everything', { ski
       { cls: 'unknown', held: `job/23 is checked out in the main worktree ${s.mainDir}` }),
     err: [],
   });
-  assert.deepEqual(s.calls, onlyStepOne);
+  assert.deepEqual(s.calls, [...onlyStepOne, ['git', ...HELPER_LISTING_KEY.split(' ')]]);
 });
 
 test('a prunable worktree record retains the worktree', { skip: SKIP_POSIX }, async (t) => {
@@ -2206,7 +2206,7 @@ test('on Windows every target is retained with no docker, lsof or ps call', asyn
     out: framed([`retained worktree ${s.worktree}: ${reason}`, `retained branch job/23: ${reason}`, 'closeout-cleanup: 0 removed, 2 retained'], { cls: 'unknown', held: reason }),
     err: [],
   });
-  assert.deepEqual(s.calls, onlyStepOne);
+  assert.deepEqual(s.calls, [...onlyStepOne, ['git', ...HELPER_LISTING_KEY.split(' ')]]);
 });
 
 test('malformed docker inspect output retains the worktree', { skip: SKIP_POSIX }, async (t) => {
