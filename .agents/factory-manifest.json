@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "75b50539df75acb3dcb543c7b183482db3cca68ee72f4e17c595deacd7444a84"
+      "sha256": "d221af5fe7f55b4c6287232dee03cd3d633f6000f52f6e53069627ba8f8a6930"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "75b50539df75acb3dcb543c7b183482db3cca68ee72f4e17c595deacd7444a84"
+      "sha256": "d221af5fe7f55b4c6287232dee03cd3d633f6000f52f6e53069627ba8f8a6930"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1395,7 +1395,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "9377386ee615197941078c8fbbe307326409308e9af5f643c43c0cbf5ec8796c",
+      "sha256": "026108b5ce80fcd922dbf6d5d7ac6cbd698bb63db0f2877857d0c20ea98dd7ef",
       "executable": true
     },
     {
@@ -1412,7 +1412,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "058fcb118c78ac2541095ec9b11ade9c34c30540223842f8791e50a6c0a48433",
+      "sha256": "acb684abd0db998ab15000b5f1d3ceb22a5bb2a5ed225a0899ae33438845eeab",
       "executable": true
     },
     {
@@ -1473,7 +1473,7 @@
     },
     {
       "path": "scripts/lib/azure-workflow.test.mjs",
-      "sha256": "8d08f109371b19640412de2b4a2ff17635d5ae0336694a9af3e0f82ba4523154"
+      "sha256": "906d310ae645f372e145b3bae963d04248d0a90f7476bb8369d7e10c05114858"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1533,19 +1533,19 @@
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
-      "sha256": "cea7d94751d7f9e1582880816de30f3b9fd8e66bebc00bea51a3feacf960a6ff"
+      "sha256": "53f996470df6247999c9cce2a793f3e39f5fcaaa7e017d6bcc9fd541f82aeb48"
     },
     {
       "path": "scripts/lib/board-read.mjs",
-      "sha256": "ba7e8041191a7d622aa031ef33ced85928a3130ff1c0909c3310bff6f9c97e1e"
+      "sha256": "1de608f716da2080f47868d32ef5595df324af3babc2fac71e74cee473351de1"
     },
     {
       "path": "scripts/lib/board-rules.mjs",
-      "sha256": "34ddd2dd0b9d54e3871bc6b40b36a018f951a7b1028c2bbc08b4c1ac0f9b2c47"
+      "sha256": "44985d580fe8c471b3156ef8ed87a7fc65b3c817f3f9b02eff1438fa69bc5b07"
     },
     {
       "path": "scripts/lib/board-rules.test.mjs",
-      "sha256": "26ec19f7e84d91cb019b28e8e86555a4a357eadb4f7838c62e010f1f0ed82d1b"
+      "sha256": "9b66f63998ea178a77f438ec2fe03f603578f3cf6b859fbe9500bdf87a08a2c7"
     },
     {
       "path": "scripts/lib/board-toolkit-copy.mjs",
@@ -1553,11 +1553,11 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "9e0ac1a40385eacc51ac2383affae9aff71c8e4f7eccaea0c47b86980727f500"
+      "sha256": "aacc04fb0955df446ae282e8edcecc38185e57553879f51ad5dc03cc5a9ff3ee"
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "ddb0417f6d6010d3e74b8e7f39d3235e667a1983ff7bf4fc02bcb3cac894e281"
+      "sha256": "7e0ee6d2e6d3c11f36d5bb73f7a00400b1954d1efde3b507129402143137865b"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1617,7 +1617,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "a9c7d3447464bec4bdbcf1a891906fdc28eda64660db189ec09dd4b074644067"
+      "sha256": "5cb9c605ea3581cb47058d4b247accd6c86b9f2bdc26056becff9a52dfc860e8"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
@@ -1625,11 +1625,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "1e1ec6c0a8fcd039fadd6039e8458e731555938942f33ce19acfd90e641c6298"
+      "sha256": "425e06090ca3331d132f81401125cb585ccaac22f23a7657fae8dfd071e1d202"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "f0a7699867e7f8c98ebe9dc1f3714c123081b006d65745fdcd5c060d211b5753"
+      "sha256": "3b5d68bd63606a4f377f7100ecd9753b8b181063b02a4766ab7a993c5eb0a44b"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1693,11 +1693,11 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "2584b83c5e90164c129b446ea316f6861a19abcad313756feca737404fdea846"
+      "sha256": "1f739dd07411d2c57130fb0887a8ecb9234404b587f563e80adda8f7faaac60a"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "95094154516ac9bc3b9a8a9b37a374233922744abb4544de717299bdc9c0aea5"
+      "sha256": "b8334dca94a5f290656a1b11dc61ed41a228d6d5579f0b1cc0ec6f61e682ced7"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -1797,7 +1797,7 @@
     },
     {
       "path": "scripts/lib/pre-approved-run.mjs",
-      "sha256": "5f6af0af910fbf6eff4de62c20e7a5d21a9758dfff510ee40c979e35cdf4b6a0"
+      "sha256": "07ef51b6e33c76b9a55e3f9ff18fdea8d7058ce1d889e3f40d2b2fb5b4d05a37"
     },
     {
       "path": "scripts/lib/pre-approved-run.test.mjs",
@@ -1917,7 +1917,7 @@
     },
     {
       "path": "scripts/lib/tracker.mjs",
-      "sha256": "cc1e725dc27ceeee7d427444e50f179ed210394ad33cf37548fc8652d83e278b"
+      "sha256": "ce1d540f68427588fc563e0b5d76b6955ef740805d6afc890e1b428be0515c95"
     },
     {
       "path": "scripts/lib/tracker.test.mjs",

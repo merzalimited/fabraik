@@ -230,15 +230,17 @@ test('Azure board surfaces kind-label drift without changing other trackers', as
   const github = copyToolkit(GITHUB_TEST_CONFIG);
   t.after(github.cleanup);
   const { scanBoard: scanGithub } = await github.load('lib/board-rules.mjs');
+  const { CONFIGURED_KINDS: githubKinds } = await github.load('lib/board.mjs');
   const githubItems = items.map((item, index) => ({
     ...item, id: `PVTI_${301 + index}`, routing: 'Product', content: { number: 301 + index, state: 'OPEN' },
   }));
-  assert.deepEqual(scanGithub(githubItems), { drifted: [], unreadable: [] });
+  assert.deepEqual(scanGithub(githubItems, githubKinds), { drifted: [], unreadable: [] });
 
   const azure = copyToolkit(AZURE_TEST_CONFIG);
   t.after(azure.cleanup);
   const { scanBoard } = await azure.load('lib/board-rules.mjs');
-  const { drifted, unreadable } = scanBoard(items);
+  const { CONFIGURED_KINDS } = await azure.load('lib/board.mjs');
+  const { drifted, unreadable } = scanBoard(items, CONFIGURED_KINDS);
   assert.deepEqual(unreadable, []);
   assert.deepEqual(drifted.filter((row) => row.number === 'AB-303'), []);
   for (const number of ['AB-301', 'AB-302']) {

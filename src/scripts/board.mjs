@@ -90,6 +90,7 @@ import { CARDS_DIR, configuredTracker } from './lib/board-markdown.mjs';
 import { localHomeProject, readJobPolicy, registeredWorktree, workingHome } from './lib/home-project.mjs';
 import {
   BOARD_HELP,
+  CONFIGURED_KINDS,
   INTAKE_EXIT,
   boardOpeningRequests,
   cardDetailRequests,
@@ -146,16 +147,16 @@ const startTogether = (start, requests) => Promise.all(requests.map((request) =>
 
 // The board's raw items, and a markdown install's cards and claims, on `tracker`: on GitHub the item listing and the
 // open issue walk are started together first, as every board read here opens, on the enrolled project's `board`
-// identity where one is given and on the configured board otherwise.
-async function readItems(tracker, { executor, linear, jira, azure, start, onOmission, pause, now, board }) {
+// identity where one is given and on the configured board otherwise, asking for the type field its card `kinds` choose.
+async function readItems(tracker, { executor, linear, jira, azure, start, onOmission, pause, now, board, kinds }) {
   const budget = retryBudget(now);
   let opening;
   if (tracker === 'github') {
-    const requests = boardOpeningRequests(board);
+    const requests = boardOpeningRequests(board, kinds);
     const [listing, openIssues] = await startTogether(start, [requests.listing, requests.openIssues]);
     opening = { listing, openIssues };
   }
-  return readBoard(tracker, { executor, linear, jira, azure, onOmission, opening, pause, budget, board });
+  return readBoard(tracker, { executor, linear, jira, azure, onOmission, opening, pause, budget, board, kinds });
 }
 
 // A listed project's board is read with this repository's columns and routing field, which only a GitHub
@@ -187,8 +188,8 @@ async function waitsLine(card, { herdr, beforeReady, beforeMerge }, tracker, boa
 
 // The board line and the card summaries on stdout, the full card texts in the directory; the
 // scan and the details outcome on stderr, so a caller that captures stdout holds the summary alone. A listed project's
-// `board` heads the summary and its repository answers each detail read.
-async function printIntake(items, args, { executor, start, linear, jira, azure, output, tracker, markdown, writeFile, observing, board }) {
+// `board` heads the summary and its repository answers each detail read; its epics are told by `kinds`.
+async function printIntake(items, args, { executor, start, linear, jira, azure, output, tracker, markdown, writeFile, observing, board, kinds }) {
   const { candidates, claims, numberless, unplaced } = intakeCards(items);
   const numbers = [...candidates, ...claims].map((card) => card.number);
   const started = tracker === 'github' ? await startTogether(start, cardDetailRequests(numbers, board)) : [];
@@ -198,7 +199,7 @@ async function printIntake(items, args, { executor, start, linear, jira, azure, 
   const listing = intakeListing(headerLine(PICKABLE_STATUSES.join('/'), picks, items, tracker, board), picks);
   const files = writeCardFiles(intakeCardFiles({ candidates, claims, details }), details, args.intake, writeFile);
   const document = intakeSummary({ listing, candidates, claims, numberless, details, directory: args.intake, files, readyOrder: tracker === 'github' ? { unplaced } : null });
-  const { lines, exitCode } = intakeOutcome({ ...scanBoard(items, observations), details });
+  const { lines, exitCode } = intakeOutcome({ ...scanBoard(items, kinds, observations), details });
   output.log(document.join('\n'));
   const parkedNote = parkedLine(items, args);
   if (parkedNote) output.error(parkedNote);
@@ -281,13 +282,27 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     return readFailed;
   }
   let board;
+  // The kinds the board's epics are told by: a listed project's, as its Home records them, and this configuration's otherwise.
+  let kinds = CONFIGURED_KINDS;
   // The listed project's clone, whose worktrees the intake's claim observation reads; the working directory's otherwise.
   let clone;
   if (parsed.project) {
     try {
       const project = listedProject(parsed.project, tracker);
       clone = project.root;
+      // A coordinated entry that shows no valid card kinds is refused before any GitHub read.
+      const before = project.cardKinds(CONFIGURED_KINDS);
+      if (before.unread !== undefined) {
+        output.error(`board: ${before.unread}`);
+        return readFailed;
+      }
       board = project.readBoard(executor);
+      const verdict = project.cardKinds(CONFIGURED_KINDS, board);
+      if (verdict.unread !== undefined) {
+        output.error(`board: ${verdict.unread}`);
+        return readFailed;
+      }
+      kinds = verdict.kinds;
     } catch (err) {
       output.error(`board: ${/** @type {Error} */ (err).message}`);
       return readFailed;
@@ -298,7 +313,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
   let markdown = null;
   let items;
   try {
-    ({ items, markdown } = await readItems(tracker, { ...boardReads, board }));
+    ({ items, markdown } = await readItems(tracker, { ...boardReads, board, kinds }));
   } catch (err) {
     const source = { markdown: 'markdown cards', linear: `Linear team ${linearTeamKey()}`, jira: 'Jira project', azure: 'Azure project', github: 'GitHub Projects board' }[tracker];
     reportFailure(err, `board: failed to read the ${source} — `);
@@ -316,7 +331,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
       stat: dependencies.stat ?? lstatSync,
       readFile: dependencies.readFile ?? readFileSync,
     };
-    return printIntake(items, parsed, { executor, start, linear, jira, azure, output, tracker, markdown, writeFile, observing, board });
+    return printIntake(items, parsed, { executor, start, linear, jira, azure, output, tracker, markdown, writeFile, observing, board, kinds });
   }
 
   // Under --json stdout is a document a caller parses, so the scan goes to stderr rather
@@ -341,7 +356,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     if (parkedNote) report(parkedNote);
   }
 
-  const { lines, exitCode } = scanOutcome({ ...scanBoard(items), closeout: parsed.closeout });
+  const { lines, exitCode } = scanOutcome({ ...scanBoard(items, kinds), closeout: parsed.closeout });
   for (const line of lines) report(line);
   return exitCode;
 }

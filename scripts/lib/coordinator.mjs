@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { herdrCommand, jobTerminalListing, jobTerminals, interpretTerminal, isLive, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
-import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
+import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
 import * as homeBoardConfig from './board-config.mjs';
 import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
@@ -286,8 +286,14 @@ export async function openCoordinator({ root, login, runtimeOverride, git, herdr
 
 // What the tracker tools take: the raw `gh` the reads run and where the command prints. `readBoard`, for a project a home
 // coordinates, reads that project's board identity through the gated `gh`, so a quota refusal there ends the command as any
-// other tracker read does; without it the tools read the configured board.
-/** @typedef {{ rawGh: (args: string[]) => string, print: (line: string) => void, readBoard?: (gh: (args: string[]) => string) => import('./board.mjs').BoardIdentity }} TrackerTools */
+// other tracker read does, and `cardKinds` gives the kinds its epics are told by, or why they cannot be; without them the
+// tools read and judge the configured board.
+/** @typedef {{ rawGh: (args: string[]) => string, print: (line: string) => void, readBoard?: (gh: (args: string[]) => string) => import('./board.mjs').BoardIdentity,
+ *   cardKinds?: ReturnType<typeof import('./home-project.mjs').localHomeProject>['cardKinds'] }} TrackerTools */
+
+// The card kinds of tools that carry none: the configured board's, judged by the configured kinds.
+/** @type {NonNullable<TrackerTools['cardKinds']>} */
+const configuredCardKinds = (configured) => ({ kinds: configured });
 
 // The exit a command takes where GitHub refused one of its tracker reads for quota.
 const HELD_EXIT = 6;
@@ -326,26 +332,41 @@ function trackerGate(rawGh) {
 
 // The startable Ready cards, `{ number, title }` in build order: the Ready cards the coordinator's own candidate rule takes on the
 // board's facts, `readyOnBoard`, that are no proposal, in the board's own order; or undefined, printed why, when the read
-// holds card content that did not resolve, so what is startable is unknown. One read of `board` through the gated `gh`.
-/** @param {(args: string[]) => string} gh @param {(line: string) => void} print @param {import('./board.mjs').BoardIdentity} [board] */
-function startableCards(gh, print, board) {
-  const rows = fetchBoard(gh, { board });
+// holds card content that did not resolve, so what is startable is unknown. One read of `board` through the gated `gh`, its
+// epics told by `kinds`.
+/** @param {(args: string[]) => string} gh @param {(line: string) => void} print @param {import('./board.mjs').BoardIdentity | undefined} board
+ * @param {import('./board.mjs').CardKinds} kinds */
+function startableCards(gh, print, board, kinds) {
+  const rows = fetchBoard(gh, { board, kinds });
   if (rows.some(isContentUnresolved)) {
     print('The board read holds unresolved card content, so the startable Ready cards are unknown; ask again.');
     return undefined;
   }
-  return sortForDisplay(pickable(rows)).map(normalizeItem).filter((card) => readyOnBoard(card) && !cardIneligibility(card))
+  return sortForDisplay(pickable(rows)).map(normalizeItem).filter((card) => readyOnBoard(card, kinds) && !cardIneligibility(card))
     .map(({ number, title }) => ({ number, title }));
 }
 
-// Prints the startable Ready cards in build order, one `#N title` line each. Exit 0; 1 when they are unknown; 6 when GitHub
+// Prints the startable Ready cards in build order, one `#N title` line each. Exit 0; 1 when they are unknown, a coordinated
+// project's unknown card kinds included, refused before any read of its board where the entry shows them; 6 when GitHub
 // refused a read for quota.
 /** @param {TrackerTools} tools */
 export async function listCards({ print, ...tracker }) {
+  const unknown = (verdict) => print(`The startable Ready cards are unknown: ${oneLine(verdict.unread)}`);
+  const before = tracker.cardKinds?.(CONFIGURED_KINDS);
+  if (before?.unread !== undefined) {
+    unknown(before);
+    return 1;
+  }
   const gate = trackerGate(tracker.rawGh);
   let cards;
   try {
-    cards = startableCards(gate.gh, print, tracker.readBoard?.(gate.gh));
+    const identity = tracker.readBoard?.(gate.gh);
+    const verdict = (tracker.cardKinds ?? configuredCardKinds)(CONFIGURED_KINDS, identity);
+    if (verdict.unread !== undefined) {
+      unknown(verdict);
+      return 1;
+    }
+    cards = startableCards(gate.gh, print, identity, verdict.kinds);
   } catch (error) {
     const ended = gate.ended(print);
     if (ended === undefined) throw error;
@@ -1915,7 +1936,8 @@ function readClaimState(gh, card, board) {
 function claimStateEligible(read, status, login) {
   const { state, board, logins, comments } = read;
   return state === 'OPEN' && board.status === status && !cardIneligibility(board)
-    && readyOnBoard({ ...board, status: 'Ready', assignees: [] })
+    // A Codex job in a Home-coordinated project is refused before any claim, so the claim board is always this repository's.
+    && readyOnBoard({ ...board, status: 'Ready', assignees: [] }, CONFIGURED_KINDS)
     && isDeepStrictEqual([...board.assignees].sort(), logins) && logins.every((assignee) => assignee === login)
     && !comments.some(({ body }) => body.trimStart().startsWith('Needs owner:'));
 }
@@ -3833,7 +3855,7 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 /** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown> }} options */
 export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
-  platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, readBoard, ...tracker }) {
+  platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, readBoard, cardKinds, ...tracker }) {
   if (!parent) {
     print(`Card ${card} not started: HC_TERMINAL_ID names no coordinator terminal.`);
     return 1;
@@ -3898,9 +3920,15 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
   }
   const prebranchCodex = !unfinished && earlierRecords.some(isCodexJobRecord);
   if (!unfinished && !prebranchCodex) {
+    // Only a fresh start judges the board's epics, so a coordinated project's unknown card kinds never stop a resume.
+    const verdict = (cardKinds ?? configuredCardKinds)(CONFIGURED_KINDS, board);
+    if (verdict.unread !== undefined) {
+      print(`Card ${card} not started: ${oneLine(verdict.unread)}`);
+      return 1;
+    }
     let cards;
     try {
-      cards = startableCards(gate.gh, print, board);
+      cards = startableCards(gate.gh, print, board, verdict.kinds);
     } catch (error) {
       const ended = gate.ended(print);
       if (ended === undefined) throw error;

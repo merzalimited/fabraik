@@ -12,10 +12,10 @@ import assert from 'node:assert/strict';
 import { installFakeGh } from './fake-gh.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
+import { GITHUB_KIND_TYPES_TEST_CONFIG, GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 
 const toolkit = copyToolkit(GITHUB_TEST_CONFIG);
 after(() => toolkit.cleanup());
@@ -2680,11 +2680,11 @@ const enrolledCard = (/** @type {string} */ id, /** @type {number} */ number) =>
   status: 'Ready',
   routing: 'Product',
 });
-function enrolledBoardPage(nodes) {
-  const page = leanBoardPage(nodes);
-  page.data.user.login = 'enrolled-owner';
-  page.data.user.projectV2.number = 7;
-  return page;
+function enrolledBoardPage(nodes, ownerKey = 'user') {
+  const owner = leanBoardPage(nodes).data.user;
+  owner.login = 'enrolled-owner';
+  owner.projectV2.number = 7;
+  return { data: { [ownerKey]: owner } };
 }
 
 test("board: a project board read queries that project's owner, number and repository, never the configured board", () => {
@@ -2804,8 +2804,11 @@ function git(args) {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 }
-// Repeated in board-move.test.mjs, whose home answers the move's calls through its own fake `gh`.
-function enrolledHome(configSource) {
+// The card kinds its entry records unless `kinds` says otherwise (false records none): the epic label differs from
+// the configured board's, so a board read judging by the home's own kinds tells the two apart.
+const ENROLLED_KINDS = { labels: { epic: 'type: epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' } };
+// Repeated, without card kinds, in board-move.test.mjs, whose home answers the move's calls through its own fake `gh`.
+function enrolledHome(configSource, { kinds = /** @type {object | false} */ (ENROLLED_KINDS), name = 'enrolled' } = {}) {
   const home = copyToolkit(configSource);
   const projects = mkdtempSync(join(tmpdir(), 'enrolled-projects-'));
   after(() => {
@@ -2820,7 +2823,8 @@ function enrolledHome(configSource) {
   git(['init', '-q', home.root]);
   mkdirSync(join(home.root, '.agents'));
   writeFileSync(join(home.root, '.agents', 'home-projects.json'), JSON.stringify({
-    projects: [{ name: 'enrolled', path: clone, repository: 'enrolled-owner/enrolled-repo', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }],
+    projects: [{ name, path: clone, repository: 'enrolled-owner/enrolled-repo', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true,
+      ...(kinds === false ? {} : { cardKinds: kinds }) }],
   }));
   return home;
 }
@@ -2836,7 +2840,7 @@ const args = process.argv.slice(2);
 appendFileSync(process.env.FAKE_GH_CALLS, JSON.stringify(args) + '\\n');
 import(${JSON.stringify(pathToFileURL(githubHome.script('lib/board-fixtures.mjs')).href)}).then(({ boardRequestKind }) => {
   const kind = boardRequestKind(args);
-  if (JSON.stringify(args) === JSON.stringify(['api', 'users/enrolled-owner', '--jq', '.type'])) process.stdout.write('User\\n');
+  if (JSON.stringify(args) === JSON.stringify(['api', 'users/enrolled-owner', '--jq', '.type'])) process.stdout.write((process.env.FAKE_OWNER_TYPE ?? 'User') + '\\n');
   else if (kind === 'board' && args.includes('--paginate') && args.includes('--slurp')) process.stdout.write(process.env.FAKE_BOARD);
   else if (kind === 'issues' || kind === 'closedIssues') process.stdout.write(process.env.FAKE_ISSUES);
   else if (kind === 'other' && args[1] === 'graphql' && !args.includes('--paginate') && process.env.FAKE_ENTRY_DETAILS) {
@@ -2937,7 +2941,7 @@ function listedHome() {
   const listPath = join(home.root, '.agents', 'home-projects.json');
   const { projects: [{ coordinated, ...entry }] } = JSON.parse(readFileSync(listPath, 'utf8'));
   assert.equal(coordinated, true);
-  writeFileSync(listPath, JSON.stringify({ projects: [{ ...entry, name: 'listed' }] }));
+  writeFileSync(listPath, JSON.stringify({ projects: [{ ...entry, name: 'listed', cardKinds: null }] }));
   commitSettings(home.root, 'always');
   commitSettings(entry.path, 'when-needed');
   const jobs = mkdtempSync(join(tmpdir(), 'listed-jobs-'));
@@ -2995,6 +2999,101 @@ test("board: --project --intake heads the intake with the listed project's board
   // The clone registers a worktree on job/6 with no worklog, which the home does not.
   const row = run.stderr.split('\n').find((line) => line.startsWith('#6 [In progress] ') && line.includes('no closing pull request'));
   assert.match(row ?? '', /; last step: no step recorded — /, run.stderr);
+});
+
+// ── a coordinated project's epics are told by the card kinds its entry records ──
+const LS = String.fromCharCode(0x2028);
+const intakeFolders = [];
+after(() => intakeFolders.forEach((folder) => rmSync(folder, { recursive: true, force: true })));
+const intakeFolder = () => {
+  const folder = mkdtempSync(join(tmpdir(), 'intake-'));
+  intakeFolders.push(folder);
+  return folder;
+};
+const listPathOf = (home) => join(realpathSync.native(home.root), '.agents', 'home-projects.json');
+// An organization project's recorded card kinds, whose epic is the native type Initiative.
+const INITIATIVE_KINDS = { labels: ENROLLED_KINDS.labels, types: { epic: 'Initiative', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' } };
+const noKindsHome = enrolledHome(GITHUB_TEST_CONFIG, { kinds: false });
+const unnamedKindsHome = enrolledHome(GITHUB_TEST_CONFIG, { kinds: false, name: `en${LS}rolled` });
+const typesHome = enrolledHome(GITHUB_KIND_TYPES_TEST_CONFIG);
+const initiativeHome = enrolledHome(GITHUB_TEST_CONFIG, { kinds: INITIATIVE_KINDS });
+const inProgressCard = (id, number, content = {}) => {
+  const card = enrolledCard(id, number);
+  return { ...card, status: 'In progress', content: { ...card.content, ...content } };
+};
+
+test("board: --project --intake judges a coordinated project's epics by the epic label its Home records, not the Home's own", () => {
+  const folder = intakeFolder();
+  const cards = [inProgressCard('PVTI_enrolled6', 6, { labels: ['type: epic'] }), inProgressCard('PVTI_enrolled7', 7, { labels: ['epic'] })];
+  const run = runFromHome(githubHome, ['--project', 'enrolled', '--intake', folder], {
+    FAKE_BOARD: JSON.stringify([enrolledBoardPage(cards.map(leanNode))]),
+    FAKE_ENTRY_DETAILS: listedDetails('enrolled-owner/enrolled-repo', [6, 'The card 6 body.', 'a comment'], [7, 'The card 7 body.', 'a comment']),
+    FAKE_HOME_DETAILS: listedDetails(`${BOARD_OWNER}/${BOARD_REPOSITORY}`, [6, 'The home card 6 body.', 'a comment'], [7, 'The home card 7 body.', 'a comment']),
+  });
+  assert.equal(run.status, 3, run.stderr);
+  const lines = run.stderr.split('\n');
+  assert.ok(lines.includes('#6 [In progress] enrolled card 6 — claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'), run.stderr);
+  assert.ok(lines.some((line) => line.startsWith('#7 [In progress] enrolled card 7 — claimed in "In progress" ') && line.includes('no closing pull request')), run.stderr);
+  assert.ok(!lines.some((line) => line.startsWith('#6 ') && line.includes('no closing pull request')), run.stderr);
+  assert.ok(!lines.some((line) => line.startsWith('#7 ') && line.includes('sub-issues')), run.stderr);
+});
+
+test('ANTI-REGRESSION: board: --project refuses --closeout and --intake for a coordinated project recording no card kinds, naming cardKinds, before any GitHub read', () => {
+  const unnamed = runFromHome(unnamedKindsHome, ['--project', `en${LS}rolled`, '--closeout']);
+  assert.equal(unnamed.status, 1, unnamed.stderr);
+  assert.equal(unnamed.stderr, `board: ${listPathOf(unnamedKindsHome)}: project "en\\u{2028}rolled" records no cardKinds, so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports\n`);
+  assert.deepEqual(unnamed.calls, []);
+
+  const folder = intakeFolder();
+  const intake = runFromHome(noKindsHome, ['--project', 'enrolled', '--intake', folder]);
+  assert.equal(intake.status, 2, intake.stderr);
+  assert.equal(intake.stderr, `board: ${listPathOf(noKindsHome)}: project "enrolled" records no cardKinds, so its epics cannot be told; run check-enrollment for it and act on what it reports\n`);
+  assert.deepEqual(intake.calls, []);
+});
+
+test('board: a Home that uses issue types reads a coordinated labels-only project without asking for or showing an issue type', () => {
+  const listing = runFromHome(typesHome, ['--project', 'enrolled', '--all']);
+  assert.equal(listing.status, 0, listing.stderr);
+  assert.ok(!listing.stdout.includes('no issue type'), listing.stdout);
+  for (const call of listing.calls.filter((args) => boardRequestKind(args) === 'board')) {
+    assert.ok(!(call.find((arg) => arg.startsWith('query=')) ?? '').includes('issueType'), JSON.stringify(call));
+  }
+  const json = runFromHome(typesHome, ['--project', 'enrolled', '--all', '--json']);
+  assert.equal(json.status, 0, json.stderr);
+  assert.ok(!json.stdout.includes('issueType'), json.stdout);
+});
+
+test("board: --project scans a coordinated organization project's epics by its recorded issue type name", () => {
+  const cards = [inProgressCard('PVTI_enrolled11', 11, { issueType: { name: 'Initiative' } }),
+    inProgressCard('PVTI_enrolled12', 12, { labels: ['epic'], issueType: { name: 'Task' } }),
+    inProgressCard('PVTI_enrolled13', 13, { issueType: { name: 'Initiative' }, subIssuesSummary: { total: 2, completed: 2 } })];
+  const run = runFromHome(initiativeHome, ['--project', 'enrolled', '--all'], {
+    FAKE_OWNER_TYPE: 'Organization',
+    FAKE_BOARD: JSON.stringify([enrolledBoardPage(cards.map(leanNode), 'organization')]),
+  });
+  assert.equal(run.status, 1, run.stderr);
+  const lines = run.stdout.split('\n');
+  assert.ok(lines.includes('#11 [In progress] enrolled card 11 — claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'), run.stdout);
+  assert.ok(lines.includes('#12 [In progress] enrolled card 12 — claimed in "In progress" but no closing pull request exists — if no session is actively building it, resume it or return it to Ready'), run.stdout);
+  assert.ok(lines.includes('#13 [In progress] enrolled card 13 — epic open but all 2 child issues closed — close it and move to Done'), run.stdout);
+  assert.ok(!lines.some((line) => line.startsWith('#11 ') && line.includes('no closing pull request')), run.stdout);
+  const query = run.calls.filter((args) => boardRequestKind(args) === 'board').map((args) => args.find((arg) => arg.startsWith('query='))).join('\n');
+  assert.ok(query.includes('issueType { name }'), query);
+});
+
+test('fetchBoard with project issue types asks for and keeps the type of a card the listing left out', () => {
+  const typed = omittedCard('PVTI_typed', 21, 'OPEN', 'Ready');
+  const read = boardReadExec({
+    board: [{ data: { organization: leanBoardPage([]).data.user } }],
+    issues: [issuesPage([walkedIssue(21, [membership('PVTI_typed')])])],
+    items: [hydratedItem({ ...typed, content: { ...typed.content, issueType: { name: 'Initiative' } } })],
+  });
+  const omissions = [];
+  const items = fetchBoard(read.exec, { board: { ...board.CONFIGURED_BOARD, ownerType: 'organization' }, kinds: INITIATIVE_KINDS, onOmission: (advisory) => omissions.push(advisory) });
+  assert.deepEqual(items.map((i) => [i.content.number, i.issueType]), [[21, 'Initiative']]);
+  const hydration = read.calls.find((args) => boardRequestKind(args) === 'items');
+  assert.ok((hydration.find((arg) => arg.startsWith('query=')) ?? '').includes('issueType { name }'), JSON.stringify(hydration));
+  assert.equal(omissions.length, 1, omissions.join('\n'));
 });
 
 test("board: --project --waits judges the job worktree's write-up and settings and the project's marker", () => {

@@ -249,10 +249,10 @@ export function externalLockProbe(path) {
 // and the `rate_limit` probe answers that the REST allowance is spent until RESET_SECONDS. Each of `linked` is a linked
 // worktree of the project folder beside it, under that name, whose top-level and common-directory reads pass to the real git.
 // `listing` is given the project folder's name, its path and `enrolled`.
-/** @param {import('node:test').TestContext} t @param {{ listing: (name: string, root: string, enrolled: boolean) => unknown, enrolled?: boolean, hc?: Record<string, string | string[]> | ((main: string) => Record<string, string | string[]>), text?: string, login?: string | null, codexHooks?: (root: string) => unknown, repository?: { branches: number[], worktrees: number[] }, projects?: string[], linked?: string[], ownerQuota?: boolean, useRealGit?: boolean, recordGitCwd?: boolean, privateCommands?: boolean, tracker?: { nodes: any[], comments: Record<number, string[]>, drafts: { number: number, headRefName: string }[], boards?: Record<string, any>, issues?: Record<number, string>, emptyMergedHead?: string } }}options any because typed tracker nodes fail tsc where `content` is null or an untyped record and the fake reads `content.number` */
+/** @param {import('node:test').TestContext} t @param {{ listing: (name: string, root: string, enrolled: boolean) => unknown, enrolled?: boolean, hc?: Record<string, string | string[]> | ((main: string) => Record<string, string | string[]>), text?: string, login?: string | null, codexHooks?: (root: string) => unknown, repository?: { branches: number[], worktrees: number[] }, projects?: string[], linked?: string[], ownerQuota?: boolean, useRealGit?: boolean, recordGitCwd?: boolean, privateCommands?: boolean, ownerType?: 'User' | 'Organization', tracker?: { nodes: any[], comments: Record<number, string[]>, drafts: { number: number, headRefName: string }[], boards?: Record<string, any>, issues?: Record<number, string>, emptyMergedHead?: string } }}options any because typed tracker nodes fail tsc where `content` is null or an untyped record and the fake reads `content.number` */
 export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }),
   login = 'octocat\n', codexHooks, repository = { branches: [], worktrees: [] }, projects = [], enrolled = false, linked = [], ownerQuota = false,
-  useRealGit = false, recordGitCwd = false, privateCommands = false, tracker = { nodes: [], comments: {}, drafts: [] } }) {
+  useRealGit = false, recordGitCwd = false, privateCommands = false, ownerType = 'User', tracker = { nodes: [], comments: {}, drafts: [] } }) {
   // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, test project folder only joined and written under, and echoed by its own fakes
   const root = join(realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-wire-'))), 'Wire Project');
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
@@ -361,7 +361,7 @@ else if (replies.emptyMergedHead && args[0] === 'pr' && args[1] === 'list' &&
   args[args.indexOf('--head') + 1] === replies.emptyMergedHead && args[args.indexOf('--state') + 1] === 'merged') say([]);
 else if (args[0] === 'api' && /^users\\/[^/]+$/.test(args[1]) && args.slice(2).join(' ') === '--jq .type') {
   if (${ownerQuota}) { process.stderr.write('gh: API rate limit exceeded for user ID 12345. (HTTP 403)'); process.exit(1); }
-  process.stdout.write('User\\n');
+  process.stdout.write(${JSON.stringify(ownerType + '\n')});
 }
 else if (args.slice(0, 5).join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef --' && args.length === 6
   && /^https:\\/\\/github\\.com\\/[^/]+\\/[^/]+\\.git$/.test(args[5])) {
@@ -609,6 +609,9 @@ export const WIRE_COORDINATOR_GET = { 'get:t0:--json': JSON.stringify({ ...liveR
 
 export const ENROLLED_OWNER = 'enrolled-owner';
 
+// The card labels a Home records for an enrolled project, one per kind.
+export const HOME_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' };
+
 // The wire home's project `name`: beside the home, or with `enrolled` in its projects folder, where a start can launch it.
 /** @param {string} home @param {string} name @param {boolean} [enrolled] */
 export const projectFolder = (home, name, enrolled = false) => (enrolled ? join(home, 'projects', name) : join(dirname(home), name));
@@ -627,13 +630,13 @@ export function writeHomeList(home, enrolled = false) {
   const entry = (name, project) => ({ name, path: projectFolder(home, name, enrolled), repository: `${ENROLLED_OWNER}/${name}`,
     ...enrolledId(name, enrolled), board: { tracker: 'github', owner: ENROLLED_OWNER, project } });
   mkdirSync(join(home, '.agents'), { recursive: true });
-  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ ...entry('enrolled', 7), coordinated: true }, entry('idle', 8)] }));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ ...entry('enrolled', 7), coordinated: true, cardKinds: { labels: HOME_KIND_LABELS } }, entry('idle', 8)] }));
 }
 // The wire home's list naming each given project, in order, all coordinated; `enrolled` places them as writeHomeList does.
 /** @param {string} home @param {string[]} names @param {boolean} [enrolled] */
 export function writeCoordinatedList(home, names, enrolled = false) {
   const projects = names.map((name, index) => ({ name, path: projectFolder(home, name, enrolled), repository: `${ENROLLED_OWNER}/${name}`,
-    ...enrolledId(name, enrolled), board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 + index }, coordinated: true }));
+    ...enrolledId(name, enrolled), board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 + index }, coordinated: true, cardKinds: { labels: HOME_KIND_LABELS } }));
   mkdirSync(join(home, '.agents'), { recursive: true });
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects }));
 }

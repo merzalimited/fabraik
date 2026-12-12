@@ -74,7 +74,7 @@ import { configuredTracker } from './lib/board-markdown.mjs';
 import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath, MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { isGitHubLogin, readGitHubLogin, runGh } from './lib/gh-exec.mjs';
-import { coordinatedHomeProjects, localHomeProject, readEnrollmentProject, workingHome } from './lib/home-project.mjs';
+import { checkableProjectName, coordinatedHomeProjects, localHomeProject, readEnrollmentProject, workingHome } from './lib/home-project.mjs';
 import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
@@ -309,7 +309,7 @@ function parse(args) {
   const [command, ...words] = args;
   if (command === 'check-enrollment') {
     const [flag, project] = words;
-    if (words.length === 2 && flag === '--project' && project.trim() && !project.startsWith('-') && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(project)) {
+    if (words.length === 2 && flag === '--project' && checkableProjectName(project)) {
       return { command, project };
     }
     return undefined;
@@ -463,7 +463,7 @@ async function main(args) {
       return await openCoordinator({ root, login, runtimeOverride: options.runtimeOverride, git, herdrApp, hc: herdrCommand('hc'),
         capLock: lockMachineCap, print });
     }
-    const tracker = { rawGh: runGh, print, readBoard: project?.readBoard };
+    const tracker = { rawGh: runGh, print, readBoard: project?.readBoard, cardKinds: project?.cardKinds };
     if (options.command === 'cards') return await listCards(tracker);
     if (options.command === 'unfinished') {
       const observeGit = (...args) => runCommand('git', args, { env: gitEnvironment() });

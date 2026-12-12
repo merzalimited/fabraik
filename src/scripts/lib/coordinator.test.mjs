@@ -39,6 +39,7 @@ import { parseJobHistory } from './job-history.mjs';
 import { openEventRoute } from './merge-watch.mjs';
 import { isHerdrPath, treeSettings } from './runtimes.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { localHomeProject } from './home-project.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { STORE, repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
@@ -46,7 +47,7 @@ import { SCRIPTS, COMMAND, OFF_LINUX, OID, settingsText, gitFor, ROOT, space, wi
   committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT, keptLabels, keptTerminal, pinGit, LANE_CONTRACT, writable, pinnedRoot, pinMark,
   WORKFLOW_CAPABILITIES, SETTLED_CAPABILITIES, BOUND_CAPABILITIES, settledProcessOps, fixtureHolders, liveRecord, agyRecord, CAP_LOCK_URL, externalLockProbe, wireFixture,
   DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS, READY, OPEN_PR, deliveryWorld, nodeProcessFixture,
-  WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
+  WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList, writeCoordinatedList, NO_TERMINALS } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 const NO_EXTENSIONLESS_FAKES = process.platform === 'win32' && 'the fixture\'s fake git and hc are extensionless #! scripts on a colon-separated PATH, which Windows cannot run';
@@ -11332,6 +11333,31 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
   }
 });
 
+// existing behaviour: resuming an unfinished job reads no card kinds, so a coordinated entry recording none still resumes.
+test('coordinator home: an unfinished enrolled job resumes though its coordinated entry records no card kinds', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled]);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const main = pinGit(home, 'rev-parse', 'refs/heads/main');
+  const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' };
+  // Card 5's finished job of the enrolled project, kept in its tab job 5 with its session, run start and binding.
+  const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches: [5] });
+  addKept(job, 't11', 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': 'R_enrolled' });
+  Object.assign(job.terminals[0], { cwd: enrolled, name: 'enrolled-job-5' });
+  Object.assign(job.details.t11, { cwd: enrolled, name: 'enrolled-job-5' });
+  launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
+  const status = await job.start(5, { coordinatorRoot: home, repository, ...resumeOptions('file'),
+    cardKinds: localHomeProject({ home, name: 'enrolled' }).cardKinds });
+  const said = job.lines.join('\n');
+  assert.equal(status, 0, said);
+  const [run, ...more] = job.runs();
+  assert.deepEqual(more, [], said);
+  assert.ok(run.includes('--resume') && run.includes(KEPT_SESSION), run.join(' '));
+  assert.deepEqual(run.slice(run.indexOf('--json') + 2).filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), ['PRE_APPROVED_RUN_REPO=R_enrolled'], run.join(' '));
+  assert.ok(runLabels(run).includes('fabraik.repository=R_enrolled'), run.join(' '));
+});
+
 // new behaviour
 test("coordinator home: start refuses while the project's own space still runs a Coordinator", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -11467,15 +11493,14 @@ test("coordinator home: follow-main for an enrolled project advances that projec
 });
 
 // A card of the enrolled board, and that board's listing page.
-const enrolledIssue = (number, status = 'Ready') => leanNode({ id: `PVTI_enrolled${number}`, title: `Enrolled card ${number}`, status,
-  content: { __typename: 'Issue', number, blockers: [], repository: { nameWithOwner: `${ENROLLED_OWNER}/enrolled` } } });
-function enrolledBoardPage(nodes) {
+const enrolledIssue = (number, status = 'Ready', { labels = /** @type {string[]} */ ([]), issueType = /** @type {string | undefined} */ (undefined) } = {}) => leanNode({ id: `PVTI_enrolled${number}`, title: `Enrolled card ${number}`, status,
+  content: { __typename: 'Issue', number, blockers: [], labels, ...(issueType === undefined ? {} : { issueType: { name: issueType } }),
+    repository: { nameWithOwner: `${ENROLLED_OWNER}/enrolled` } } });
+function enrolledBoardPage(nodes, ownerKey = 'user') {
   const { projectV2 } = Object.values(leanBoardPage(nodes).data)[0];
-  return { data: { user: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
+  return { data: { [ownerKey]: { login: ENROLLED_OWNER, projectV2: { ...projectV2, number: 7 } } } };
 }
 
-// The Home's own label for each kind, which a clone with no scripts/lib/board-config.mjs shares.
-const HOME_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' };
 // The repository ID GitHub gives the enrollment candidate's origin.
 const CANDIDATE_ID = 'R_kgDOCandidate';
 // A Home and product that both turn Herdr on, with the entry recording the candidate's repository ID.
@@ -12000,6 +12025,107 @@ test("coordinator home: cards --project lists the project's Ready cards from its
     assert.match(query, /\buser\(login:"enrolled-owner"\)/);
     assert.match(query, /\bprojectV2\(number:7\)/);
   }
+});
+
+// The wire home's list with its `enrolled` entry recording `cardKinds`, in place of the labels writeHomeList records.
+/** @param {string} root @param {object | undefined} cardKinds */
+function recordCardKinds(root, cardKinds) {
+  const listPath = join(root, '.agents', 'home-projects.json');
+  const list = JSON.parse(readFileSync(listPath, 'utf8'));
+  list.projects[0].cardKinds = cardKinds;
+  writeFileSync(listPath, JSON.stringify(list));
+  return listPath;
+}
+// An organization project's recorded card kinds, whose epic is the native type Initiative.
+const INITIATIVE_KINDS = { labels: HOME_KIND_LABELS, types: { epic: 'Initiative', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' } };
+const TYPE_EPIC_LABELS = { ...HOME_KIND_LABELS, epic: 'type: epic' };
+
+// new behaviour
+test("coordinator home: cards --project leaves out the project's epics by the epic label its Home records, not the Home's own", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS },
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([
+      enrolledIssue(6, 'Ready', { labels: ['type: epic'] }), enrolledIssue(7, 'Ready', { labels: ['epic'] }), enrolledIssue(8)]) } } });
+  writeHomeList(root);
+  recordCardKinds(root, { labels: TYPE_EPIC_LABELS });
+  const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
+  assert.equal(listed.status, 0, listed.stdout + listed.stderr);
+  assert.equal(listed.stdout, '#7 Enrolled card 7\n#8 Enrolled card 8\n');
+});
+
+// new behaviour
+test('coordinator home: a fresh start --project of a Ready card its Home records as an epic launches nothing', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], enrolled: true,
+    hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, run: JSON.stringify({ address: 't10' }) },
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5, 'Ready', { labels: ['type: epic'] })]) } } });
+  writeHomeList(root, true);
+  recordCardKinds(root, { labels: TYPE_EPIC_LABELS });
+  mkdirSync(dirname(join(root, WORKFLOW_CAPABILITIES)), { recursive: true });
+  writeFileSync(join(root, WORKFLOW_CAPABILITIES), BOUND_CAPABILITIES);
+  pinGit(root, 'add', WORKFLOW_CAPABILITIES);
+  pinGit(root, 'commit', '-m', 'Workflow capabilities');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0' });
+  const said = `${ran.stdout}${ran.stderr}`;
+  assert.equal(ran.status, 1, said);
+  assert.ok(ran.stdout.split('\n').includes('Card 5 is not a startable Ready card.'), said);
+  assert.deepEqual(calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run'), [], said);
+});
+
+// new behaviour
+test('coordinator home: cards for an enrolled organization project reads issue types and leaves out the cards of its recorded epic type', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS }, ownerType: 'Organization',
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([
+      enrolledIssue(5, 'Ready', { issueType: 'Initiative' }), enrolledIssue(6, 'Ready', { labels: ['epic'], issueType: 'Task' })], 'organization') } } });
+  writeHomeList(root);
+  recordCardKinds(root, INITIATIVE_KINDS);
+  const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
+  assert.equal(listed.status, 0, listed.stdout + listed.stderr);
+  assert.equal(listed.stdout, '#6 Enrolled card 6\n');
+  const queries = calls().filter(({ tool }) => tool === 'gh')
+    .flatMap(({ args }) => args.filter((arg) => arg.startsWith('query=') && /\bprojectV2\(/.test(arg)));
+  assert.ok(queries.length > 0, 'the board is read');
+  for (const query of queries) assert.ok(query.includes('issueType { name }'), query);
+});
+
+// The refusal's cause, shown after the home list's path, for the enrolled entry.
+const KINDS_TAIL = ', so its epics cannot be told; run check-enrollment for it and act on what it reports';
+
+// new behaviour
+test('ANTI-REGRESSION: coordinator home: cards --project refuses, naming cardKinds, a coordinated project whose card kinds are malformed, before any GitHub read of it', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], hc: { ls: NO_TERMINALS },
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(6)]) } } });
+  writeHomeList(root);
+  const listPath = recordCardKinds(root, { labels: {} });
+  const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
+  const said = `${listed.stdout}${listed.stderr}`;
+  assert.equal(listed.status, 1, said);
+  assert.equal(listed.stdout, `The startable Ready cards are unknown: ${listPath}: project "enrolled" records a cardKinds that needs labels mapping exactly the kinds epic, feature, task, bug, docs to non-empty strings${KINDS_TAIL}\n`);
+  const reads = calls().filter(({ tool, args }) => tool === 'gh' && (args.some((arg) => arg.includes('users/enrolled-owner')) || args.some((arg) => /\bprojectV2\(/.test(arg))));
+  assert.deepEqual(reads, [], said);
+});
+
+// new behaviour
+test('ANTI-REGRESSION: coordinator home: a fresh start --project refuses, naming cardKinds, a coordinated project recording issue types on a personal board', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], enrolled: true,
+    hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, run: JSON.stringify({ address: 't10' }) },
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
+  writeHomeList(root, true);
+  const listPath = recordCardKinds(root, INITIATIVE_KINDS);
+  mkdirSync(dirname(join(root, WORKFLOW_CAPABILITIES)), { recursive: true });
+  writeFileSync(join(root, WORKFLOW_CAPABILITIES), BOUND_CAPABILITIES);
+  pinGit(root, 'add', WORKFLOW_CAPABILITIES);
+  pinGit(root, 'commit', '-m', 'Workflow capabilities');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0' });
+  const said = `${ran.stdout}${ran.stderr}`;
+  assert.equal(ran.status, 1, said);
+  assert.ok(ran.stdout.split('\n').includes(`Card 5 not started: ${listPath}: project "enrolled" records a cardKinds with types, which only an organization's board has, but its board owner enrolled-owner is a User${KINDS_TAIL}`), said);
+  assert.deepEqual(calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run'), [], said);
 });
 
 // new behaviour
