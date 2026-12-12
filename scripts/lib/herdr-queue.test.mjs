@@ -1946,12 +1946,33 @@ test("a roster that cannot be read through home names its cause and withholds th
   }
 });
 
-// new behaviour, beside a guard that holds at the base: a key read through the Home gives no write path. The clone has
-// no reader of its own, as an enrolled product has none, and the Home's reader records any call.
+// new behaviour (repair D2): a Home whose roster entry is a dangling link is still a Home whose roster cannot be read.
+test('a home whose roster is a dangling link is still a home: its folders under projects are withheld', async (t) => {
+  const route = homeRoute(t);
+  const roster = join(route.homeRepository, '.agents', 'home-projects.json');
+  rmSync(roster, { force: true });
+  try { symlinkSync(join(route.base, 'missing-roster.json'), roster, 'file'); } catch { return t.skip("the platform cannot create a symbolic link"); }
+  const { home, cache } = releasedHome(t, [route.homeRepository, route.clone, route.other]);
+  const options = { home, runCollector: route.runCollector, runRoster: () => structuredClone(route.roster) };
+  await refresh(options);
+
+  assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone), [], 'the clone is never read');
+  const lines = (folder) => cache().problems.filter((line) => line.startsWith(`${basename(folder)}: `));
+  assert.ok(lines(route.homeRepository)[0], `the Home has a problem line: ${JSON.stringify(cache().problems)}`);
+  assert.ok(lines(route.clone)[0], `the withheld clone has a problem line: ${JSON.stringify(cache().problems)}`);
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE) && !route.titles(cache()).includes(ENROLLED_TITLE), 'nothing of the clone is drawn');
+  assert.ok(route.titles(cache()).includes(HOME_OWN_TITLE), "the Home's own queue still shows");
+});
+
+// new behaviour, beside a guard that holds at the base: a key read through the Home gives no write path. The Home's
+// reader and the unregistered clone's own reader both record any call.
 test('a write on a key read through home stays refused and reaches neither the home nor the product', async (t) => {
   const route = homeRoute(t);
   const homeCalls = join(route.base, 'home-calls.jsonl');
   writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(homeCalls, {}));
+  const cloneCalls = join(route.base, 'clone-calls.jsonl');
+  mkdirSync(join(route.clone, 'scripts'));
+  writeFileSync(join(route.clone, 'scripts', 'owner-queue.mjs'), recordingReader(cloneCalls, {}));
   const { home, cache } = releasedHome(t, [route.homeRepository]);
   const options = { home, runCollector: route.runCollector, runRoster: () => structuredClone(route.roster) };
   await refresh(options);
@@ -1966,9 +1987,11 @@ test('a write on a key read through home stays refused and reaches neither the h
   ]) {
     const refused = spawnSync(process.execPath, [QUEUE, ...shape, '--home', home], { encoding: 'utf8' });
     assert.deepEqual({ status: refused.status, stdout: refused.stdout }, { status: 1, stdout: '' }, `${shape[0]}: ${refused.stderr}`);
+    if (shape[0] === 'act') assert.match(refused.stderr, /machine record does not list/, `act names the machine record: ${refused.stderr}`);
   }
   assert.deepEqual(recordedCalls(homeCalls), [], "no write reaches the Home's reader");
-  assert.equal(existsSync(join(route.clone, 'scripts')), false, 'the product still has no reader to write through');
+  // Revised contract (repair D1): the unregistered clone carries a recording reader, so a run of its script is seen.
+  assert.deepEqual(recordedCalls(cloneCalls), [], "no write runs a script in the clone, which the machine record does not list");
 });
 
 test('a refresh removes kept reports over a day old and keeps the screenshots the others name', async (t) => {
