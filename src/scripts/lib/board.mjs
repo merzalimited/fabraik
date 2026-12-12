@@ -42,6 +42,8 @@ import * as boardConfig from './board-config.mjs';
 export const CONFIGURED_KINDS = Object.freeze(cardKindsOf(boardConfig));
 // The map from each kind to its native issue type where the configuration chooses types, else null.
 export const KIND_TYPES = CONFIGURED_KINDS.types ?? null;
+// The status a Done-filtered read leaves out of the listing.
+const [DONE] = boardConfig.TERMINAL_STATUSES;
 
 /** @typedef {{ owner: string, ownerType: string, project: number, repository: string }} BoardIdentity */
 /** @typedef {import('./home-project.mjs').CardKinds} CardKinds */
@@ -234,8 +236,10 @@ export function boardFieldsQuery(board) {
 // legitimately numberless (a draft, a pull request) from one whose content did not
 // resolve on this read. Without it both arrive as `number: null` and a just-added card
 // reads as never added (#572).
-export function boardQuery(board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS) {
-  return `query($endCursor: String) { ${board.ownerType}(login:"${board.owner}") { login projectV2(number:${board.project}) { ${PROJECT_FIELDS} items(first:100, after:$endCursor, orderBy:{field:POSITION, direction:ASC}) { totalCount pageInfo { hasNextPage endCursor } nodes { id ${boardCardFields(kinds)} } } } } }`;
+//
+// `withoutDone` asks GitHub to leave Done cards out of the listing with the project items' own `query` filter.
+export function boardQuery(board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS, withoutDone = false) {
+  return `query($endCursor: String) { ${board.ownerType}(login:"${board.owner}") { login projectV2(number:${board.project}) { ${PROJECT_FIELDS} items(first:100, after:$endCursor, orderBy:{field:POSITION, direction:ASC}${withoutDone ? `, query:"-status:${DONE}"` : ''}) { totalCount pageInfo { hasNextPage endCursor } nodes { id ${boardCardFields(kinds)} } } } } }`;
 }
 
 const RERUN = 'rerun the board read, and if it repeats inspect the GitHub Projects API response';
@@ -689,6 +693,11 @@ const recoveryError = (detail) =>
 // owner is a user or an organisation, so its login is read through both.
 const MEMBERSHIP_FIELDS = 'id isArchived project { number owner { ... on User { login } ... on Organization { login } } }';
 
+// A Done-filtered read's walks also ask each membership for its Status, which tells a Done card the filter left out
+// from one GitHub dropped.
+const walkedMembershipFields = (withoutDone) =>
+  withoutDone ? `${MEMBERSHIP_FIELDS} status: fieldValueByName(name:"Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }` : MEMBERSHIP_FIELDS;
+
 // The issue walk reads one issue's memberships up to this cap; an issue past it has its
 // memberships walked on their own.
 const MEMBERSHIP_PAGE_SIZE = 100;
@@ -704,12 +713,12 @@ const RECENTLY_CLOSED_WINDOW_DAYS = 28;
 // The repository's issues the `filter` selects, each with its project memberships, archived ones included so an
 // archived card is told apart from an absent one. Only the issues connection carries a pageInfo: gh pages on the
 // first one it finds.
-function issueWalkQuery(filter, board) {
-  return `query($endCursor: String) { repository(owner:"${board.owner}", name:"${board.repository}") { issues(first:100, after:$endCursor, ${filter}) { totalCount pageInfo { hasNextPage endCursor } nodes { number projectItems(first:${MEMBERSHIP_PAGE_SIZE}, includeArchived:true) { totalCount nodes { ${MEMBERSHIP_FIELDS} } } } } } }`;
+function issueWalkQuery(filter, board, withoutDone) {
+  return `query($endCursor: String) { repository(owner:"${board.owner}", name:"${board.repository}") { issues(first:100, after:$endCursor, ${filter}) { totalCount pageInfo { hasNextPage endCursor } nodes { number projectItems(first:${MEMBERSHIP_PAGE_SIZE}, includeArchived:true) { totalCount nodes { ${walkedMembershipFields(withoutDone)} } } } } } }`;
 }
 
-function membershipWalkQuery(number, board) {
-  return `query($endCursor: String) { repository(owner:"${board.owner}", name:"${board.repository}") { issue(number:${number}) { number projectItems(first:${MEMBERSHIP_PAGE_SIZE}, after:$endCursor, includeArchived:true) { totalCount pageInfo { hasNextPage endCursor } nodes { ${MEMBERSHIP_FIELDS} } } } } }`;
+function membershipWalkQuery(number, board, withoutDone) {
+  return `query($endCursor: String) { repository(owner:"${board.owner}", name:"${board.repository}") { issue(number:${number}) { number projectItems(first:${MEMBERSHIP_PAGE_SIZE}, after:$endCursor, includeArchived:true) { totalCount pageInfo { hasNextPage endCursor } nodes { ${walkedMembershipFields(withoutDone)} } } } } }`;
 }
 
 // Item ids are GitHub's own opaque strings; JSON quoting is valid GraphQL string syntax.
@@ -786,11 +795,12 @@ function assertMembership(membership, where) {
 const isOnBoard = (membership, board) =>
   membership.project.number === board.project && isBoardOwner(membership.project.owner.login, board.owner);
 
+// A membership's Status stays out of its key, so a card moved between two walks is no disagreement.
 const membershipKey = (m) => JSON.stringify([m.id, m.isArchived, m.project.number, m.project.owner.login]);
 
 // One walked issue's memberships, whole. Past the first page they are walked on their own, and
 // that walk must still hold every membership the first page showed, unchanged.
-function issueMemberships(exec, issue, board) {
+function issueMemberships(exec, issue, board, withoutDone) {
   const where = `issue #${issue.number}`;
   const firstPage = issue.projectItems;
   assertConnectionShape(firstPage, 'projectItems', where);
@@ -818,7 +828,7 @@ function issueMemberships(exec, issue, board) {
     }
     return walked.projectItems;
   };
-  const out = readPages(exec, membershipWalkQuery(issue.number, board), (page) => connectionOf(page)?.pageInfo, walkOf);
+  const out = readPages(exec, membershipWalkQuery(issue.number, board, withoutDone), (page) => connectionOf(page)?.pageInfo, walkOf);
   const memberships = walkConnection(out, walkOf, connectionOf);
   memberships.forEach((membership) => assertMembership(membership, where));
   const walkedKeys = new Set(memberships.map(membershipKey));
@@ -846,14 +856,15 @@ function walkIssues(out, what) {
 // another board, archived or under another issue disagrees with the listing, as does one item id
 // walked twice; an unresolved listed card has no number to disagree with. One issue twice within a
 // walk is refused by walkIssues. An issue in both walks, as one that closes or reopens between the two reads is, is
-// compared and its open observation stands.
-function omittedMemberships(exec, listed, readOpenIssues, readRecentIssues, board) {
+// compared and its open observation stands. A Done-filtered read leaves out an unlisted Done card, which the filter
+// dropped, and refuses an on-board Status it cannot read; off-board Statuses are not judged.
+function omittedMemberships(exec, listed, readOpenIssues, readRecentIssues, board, withoutDone) {
   const listedNumbers = new Map(listed.map((item) => [item.id, item.content?.number ?? null]));
   const openIssues = walkIssues(readOpenIssues(), 'open issue walk');
   const recentIssues = walkIssues(readRecentIssues(), 'recently updated issue walk');
   const openMemberships = new Map();
   const membershipsOfOpen = (issue) => {
-    if (!openMemberships.has(issue.number)) openMemberships.set(issue.number, issueMemberships(exec, issue, board));
+    if (!openMemberships.has(issue.number)) openMemberships.set(issue.number, issueMemberships(exec, issue, board, withoutDone));
     return openMemberships.get(issue.number);
   };
   const openByNumber = new Map(openIssues.map((issue) => [issue.number, issue]));
@@ -865,7 +876,7 @@ function omittedMemberships(exec, listed, readOpenIssues, readRecentIssues, boar
       continue;
     }
     const openKeys = new Set(membershipsOfOpen(opened).map(membershipKey));
-    const recent = issueMemberships(exec, issue, board);
+    const recent = issueMemberships(exec, issue, board, withoutDone);
     const recentKeys = new Set(recent.map(membershipKey));
     if (recentKeys.size !== recent.length) {
       throw new Error(recoveryError(`issue #${issue.number}'s recently updated walk observation repeats a project item`));
@@ -877,11 +888,15 @@ function omittedMemberships(exec, listed, readOpenIssues, readRecentIssues, boar
   const seenIds = new Set();
   const omitted = [];
   for (const issue of issues) {
-    for (const membership of openByNumber.get(issue.number) === issue ? membershipsOfOpen(issue) : issueMemberships(exec, issue, board)) {
+    for (const membership of openByNumber.get(issue.number) === issue ? membershipsOfOpen(issue) : issueMemberships(exec, issue, board, withoutDone)) {
       if (seenIds.has(membership.id)) {
         throw new Error(recoveryError(`project item ${membership.id} was walked twice`));
       }
       seenIds.add(membership.id);
+      const { status } = membership;
+      if (withoutDone && isOnBoard(membership, board) && status !== null && !(isPlainObject(status) && typeof status.name === 'string')) {
+        throw new Error(recoveryError(`project item ${membership.id} on issue #${issue.number} carried a Status without a name`));
+      }
       if (listedNumbers.has(membership.id)) {
         if (!isOnBoard(membership, board)) {
           throw new Error(recoveryError(`listed board item ${membership.id} is walked on project ${membership.project.number} of ${membership.project.owner.login} on issue #${issue.number}`));
@@ -890,7 +905,7 @@ function omittedMemberships(exec, listed, readOpenIssues, readRecentIssues, boar
         if (membership.isArchived || (number !== null && number !== issue.number)) {
           throw new Error(recoveryError(`listed board item ${membership.id} is ${membership.isArchived ? 'archived' : `#${number}`} on issue #${issue.number}`));
         }
-      } else if (isOnBoard(membership, board) && !membership.isArchived) {
+      } else if (isOnBoard(membership, board) && !membership.isArchived && !(withoutDone && status?.name === DONE)) {
         omitted.push({ id: membership.id, number: issue.number });
       }
     }
@@ -931,11 +946,11 @@ const recentIssuesFilter = (now) =>
 // The two reads every board read opens with, as `gh` arguments: the project's item listing and the repository's open
 // issue walk. Neither needs the other's reply, so a caller may start both together. The recently updated issue walk is left to
 // fetchBoard, which starts it after the open walk has answered, so an issue that closes or reopens between the two
-// reads is in it.
-export function boardOpeningRequests(board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS) {
+// reads is in it. `withoutDone` must match the fetchBoard read they open.
+export function boardOpeningRequests(board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS, withoutDone = false) {
   return {
-    listing: ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${boardQuery(board, kinds)}`],
-    openIssues: ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${issueWalkQuery(OPEN_ISSUES_FILTER, board)}`],
+    listing: ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${boardQuery(board, kinds, withoutDone)}`],
+    openIssues: ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${issueWalkQuery(OPEN_ISSUES_FILTER, board, withoutDone)}`],
   };
 }
 
@@ -954,19 +969,20 @@ export function boardOpeningRequests(board = CONFIGURED_BOARD, kinds = CONFIGURE
 // Every request, an opening read included, is retried through retryTransient, waiting through `pause`, all of them
 // sharing the one `budget` this read starts with; a started opening read is asked again through `exec`.
 // `kinds` are the kinds whose type field the read asks for and checks; a read that judges no epic keeps the Home's, as before.
+// `withoutDone` leaves Done cards out of the listing, and its recovery leaves out every walked card whose Status is Done.
 /** @typedef {((args: string[]) => string) & { onePagePerRequest?: boolean }} GhExecutor the `gh` call: argv in, stdout out */
 
 /**
  * @param {GhExecutor} exec
- * @param {{ onOmission?: (advisory: string) => void, opening?: { listing?: () => string, openIssues?: () => string }, now?: number, pause?: (ms: number) => void, budget?: ReturnType<typeof retryBudget>, board?: BoardIdentity, kinds?: CardKinds }} [options]
+ * @param {{ onOmission?: (advisory: string) => void, opening?: { listing?: () => string, openIssues?: () => string }, now?: number, pause?: (ms: number) => void, budget?: ReturnType<typeof retryBudget>, board?: BoardIdentity, kinds?: CardKinds, withoutDone?: boolean }} [options]
  */
-export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Date.now(), pause = sleepSync, budget = retryBudget(), board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS } = {}) {
+export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Date.now(), pause = sleepSync, budget = retryBudget(), board = CONFIGURED_BOARD, kinds = CONFIGURED_KINDS, withoutDone = false } = {}) {
   const pageInfoOf = (page) => issueConnectionOf(page)?.pageInfo;
   const retrying = Object.assign((args) => retryTransient(() => exec(args), pause, undefined, budget), { onePagePerRequest: exec.onePagePerRequest });
   const reads = {
-    listing: (run) => () => readPages(run, boardQuery(board, kinds), (page) => parseBoardPage(page, board, kinds), 'project listing'),
-    openIssues: (run) => () => readPages(run, issueWalkQuery(OPEN_ISSUES_FILTER, board), pageInfoOf, 'open issue walk'),
-    recentIssues: (run) => () => readPages(run, issueWalkQuery(recentIssuesFilter(now), board), pageInfoOf, 'recently updated issue walk'),
+    listing: (run) => () => readPages(run, boardQuery(board, kinds, withoutDone), (page) => parseBoardPage(page, board, kinds), 'project listing'),
+    openIssues: (run) => () => readPages(run, issueWalkQuery(OPEN_ISSUES_FILTER, board, withoutDone), pageInfoOf, 'open issue walk'),
+    recentIssues: (run) => () => readPages(run, issueWalkQuery(recentIssuesFilter(now), board, withoutDone), pageInfoOf, 'recently updated issue walk'),
   };
   const opened = (name) => {
     const started = opening[name];
@@ -974,7 +990,7 @@ export function fetchBoard(exec, { onOmission = () => {}, opening = {}, now = Da
   };
   // Each listed card keeps its place in the order the listing asks for; a recovered card has none.
   const listed = fetchListedBoard(opened('listing'), board, kinds).map((item, boardPosition) => ({ ...item, boardPosition }));
-  const recovered = readOmittedItems(retrying, omittedMemberships(retrying, listed, opened('openIssues'), reads.recentIssues(retrying), board), board, kinds);
+  const recovered = readOmittedItems(retrying, omittedMemberships(retrying, listed, opened('openIssues'), reads.recentIssues(retrying), board, withoutDone), board, kinds);
   if (recovered.length === 0) return listed;
   const items = [...listed, ...recovered];
   assertNoDuplicateCards(items);
