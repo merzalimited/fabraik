@@ -102,7 +102,7 @@ For a primary retry with a peer, use the original supplemental output path as `<
 to leave that folder and its findings unread. For a seat with no peer, omit the peer-directory entry from the policy.
 Give the prompt the seat's role and frozen inputs. For `reviewer` use the base,
 head, card, plan, pending list, settled list and any original context. For `security-reviewer` use the base, head,
-card, pending list and settled list. For `plan-reviewer` use the card and plan. Direct it to read its charter,
+card, plan, pending list and settled list. For `plan-reviewer` use the card and plan. Direct it to read its charter,
 `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` and the Surfaces and standing security guarantees at the end
 of `AGENTS.md`. Give the reviewer no output path. Ask it to return its complete JSON verdict and
 completion line in its final message.
@@ -222,23 +222,26 @@ A Claude session uses the [named read-only seat launcher](codex.md#named-read-on
 
 ```sh
 claude -p --agent security-reviewer --permission-mode plan --output-format json \
-  "Review frozen base <base> and head <head> for issue #<issue>. Use the frozen card/comments snapshot at .claude/worklog/<branch>-review-card.md instead of live issue reads. Take no output path and return the review envelope as your final message." > .claude/worklog/<branch>-security-result.json
+  "Review frozen base <base> and head <head> for issue #<issue>. Use the frozen card/comments snapshot at .claude/worklog/<branch>-review-card.md instead of live issue reads. Judge findings within the Threat boundary of the approved plan at .claude/worklog/<branch>-plan.md. Take no output path and return the review envelope as your final message." > .claude/worklog/<branch>-security-result.json
 ```
 
-with the frozen base, head and card snapshot below. For these routes and the fallbacks below,
+with the frozen base, head, card snapshot and plan below. For these routes and the fallbacks below,
 save the validated envelope at `.claude/worklog/<branch>-security-review.md`. A cloud build keeps its route in
 [cloud-build.md](cloud-build.md).
 
 Start an owed `security-reviewer` alongside the review pass the tier runs, on the same frozen inputs. Write the card
 snapshot with the command of `cross-review` section 1 once, to `.claude/worklog/<branch>-review-card.md`, outside any
 attempt folder, and pass that file to the review runner with `--card`, to a manual or single-seat route as its `<out>/card.md`, and
-to `security-reviewer`. Once
+to `security-reviewer`. Every `security-reviewer` route, a scoped repair pass included, also gets the approved plan at
+`.claude/worklog/<branch>-plan.md`, where the session first saves its own short plan. Once
 `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and `--pending` text the runner will get,
 `--pending` naming `security-reviewer`, start `security-reviewer` on base `git merge-base origin/main HEAD` and head
 `git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh attempt name, with no fetch or commit
 in between, so both freeze the same base and head. The pair's barrier does not wait for it, but no repair, edit or
 commit starts in the job worktree while its attempt runs, so its findings are settled with the pair's. Its envelope is
-validated, saved and settled on its own as this section says, and delivery still waits for its validated verdict.
+validated and saved on its own as this section says, its findings are settled as **Repair** in
+[review-and-push.md](review-and-push.md) says, its repair passes counting under the [Repair stop](#repair-stop), and
+delivery still waits for its validated verdict.
 
 Where a Codex-built job's Claude Code dispatch hit a quota, login or service failure, try the [Antigravity Claude
 fallback](#antigravity-claude-fallback) first if eligible. When authorization is declined, an outage leaves no other
@@ -305,3 +308,38 @@ against the [JSON review object contract](../../cross-review/SKILL.md#dispatch-b
 not a top-level array) and the `review delivered in full` closing line; no Codex native-child receipt applies. Where
 `agy` is unavailable as an executable file on `PATH`, fall back to the repository's configured supplemental seat (Codex
 or Claude, matching the primary reviewer) and record the fallback in `## Review`.
+
+## Repair stop
+
+**Repair** is the bullet of that name under "6. Verify and review" in [review-and-push.md](review-and-push.md).
+
+A job has two repair passes in all. A pass is any seat's check of repaired work, a `tester` run and a return to the
+seat that wrote the plan once building began included, and any review a classification finding, a delivery repair or a
+rebase sends the job back through: the resolved files' review in [Deliver](deliver.md#delivery), and a Herdr job's
+setback review after its final rebase and fresh review before a queue retry in [herdr-job.md](herdr-job.md). A carried
+review, a retry that needs no new review, an attempt of the external review add-on, which follows its own skill, and a
+settlement the session makes as **Repair** says are none. The job's worklog records each pass, the kinds of its true
+findings and any named-pass yes; a resumed job reads that record first, and the session counts it before any pass
+starts, after a clean second pass too.
+
+An owner yes renews nothing. Past the cap only a yes to one named pass buys it: a push approval, a marker release or a
+deferral approval buys none, and an owner's approval of optional machinery adds no acceptance criterion. Where the cap
+is spent and work still needs a pass, the job asks the owner for one named pass or recommends parking the card.
+
+A pass is non-converging when it raises a true finding of a kind no earlier pass raised. When the second pass still
+leaves true findings, no further pass runs: judge them. Where the job is non-converging, or most passes' true findings
+land on code, tests or a refusal the job added that the card's acceptance criteria do not name, stop repairing and
+recommend to the owner, never more repair, either parking the card or the smallest design without such additions that
+still meets every acceptance criterion and keeps every required test and constraint, saying what it gives up. The job
+builds the owner's pick, and findings it removes are settled by removal; where the removal is a repair **Repair** sends
+to a reviewer seat, it stays unsettled until a re-check the owner directs has run. Otherwise the session settles a
+remaining finding itself as **Repair** says, or simplifies its claim by cutting it and linking its owning rule, only
+where the result needs no pass. Every other remaining finding goes to the owner unsettled, as a choice with a
+recommendation, and so does one that needs an unsettled design, owner judgment or evidence that cannot be bounded, or
+that would change the card's outcome, product meaning or a trade-off it rests on.
+
+The owner may defer a true finding **Repair** lets him set aside, except one on behaviour the card requires or one that
+a test does not discriminate a protected invariant: at any round, that finding is never deferred and never ships
+unsettled, and the owner's answer buys one named pass or parks the card. Findings are never ignored: **Repair** settles
+an upstream finding at any round, and a known limit of an accident-catcher, as the first standing security guarantee in
+`AGENTS.md` defines it, by its dismissal at any round, never by a repair.

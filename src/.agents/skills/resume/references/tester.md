@@ -16,13 +16,13 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   both, as the helper tabs of the Herdr lead reference do. Record both absolute paths in the worklog before dispatch
   and give them to the tester. Write its report and receipts in the worklog. If cleanup is unconfirmed, settle
   the recorded temporary folder first, then the clone folder, under closeout's Disposable job cleanup.
-- A behaviour the tester reports `green` goes back to a builder as a true review finding does, unless the session
-  refutes it by running the break itself, before any review dispatch: a `strict-tdd` claim through the review-repair
-  route of [strict-construction.md](strict-construction.md). The tester then runs once more on the repaired behaviours;
-  a behaviour still `green` is settled as "6. Verify and review" settles a finding after two repair cycles whose true
-  findings do not mostly land on additions the card does not name. A behaviour reported `untested` or `failing before
-  any break`, or missing from the report, is settled by the session before review and never counts as `red`. A tester
-  that cannot be dispatched, or returns no report, leaves every behaviour missing from the report. No tester run counts
-  as a review round.
+- A behaviour the tester reports `green` is judged against the **Finding bar** in [review-and-push.md](review-and-push.md);
+  one that meets it goes back to a builder as a true review finding does, unless the session refutes it by running the
+  break itself, before any review dispatch: a `strict-tdd` claim through the review-repair route of
+  [strict-construction.md](strict-construction.md). The tester's run on the repaired behaviours is a pass under the
+  **Repair stop** in [review-routes.md](review-routes.md#repair-stop), and a behaviour still `green` is settled as that rule says. A
+  behaviour reported `untested` or `failing before any break`, or missing from the report, is settled by the session
+  before review and never counts as `red`. A tester that cannot be dispatched, or returns no report, leaves every
+  behaviour missing from the report. A tester run is no review round.
 - A tester run is evidence beside the session's own and discharges no mutation the repository's testing strategy
   requires. A repair to a test or its oracle never weakens an assertion that protects a protected invariant.

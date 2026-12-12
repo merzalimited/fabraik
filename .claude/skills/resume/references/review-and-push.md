@@ -151,13 +151,14 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   delivery; where the head moves after the review, the session judges this again at the final head before pushing it. An
   upstream finding is settled and holds no merge: the Review findings block names its card's link, no count of the
   review line includes it, and **Not done** does not name it; any other such finding is named under **Not done** and
-  goes to the owner as a plain-language decision, and the owner may set it aside as deferred. Fix each other true
-  finding by the cheapest valid fix it names. A wording finding is fixed by shortening the claim and linking the rule's
-  owning home, never by adding inline caveats, and a claim whose wording still fails after two fixes is simplified,
-  never patched again. A wrong fact, or text that must match another record exactly, is corrected against its source. A
-  true finding whose every fix costs more than it is worth goes to the owner as a plain-language decision, and the owner
-  may set it aside as deferred; a finding is dismissed, with a reason, only when it is false or when the first standing
-  security guarantee in `AGENTS.md` calls it a known limit of an accident-catcher. A repair pass by a reviewer seat, the
+  goes to the owner as a plain-language decision, and the owner may set it aside as deferred where the **Repair stop**
+  allows. Fix each other true finding by the cheapest valid fix it names. A wording finding is fixed by shortening the
+  claim and linking the rule's owning home, never by adding inline caveats, and a claim whose wording still fails after
+  two fixes is simplified, never patched again. A wrong fact, or text that must match another record exactly, is
+  corrected against its source. A true finding whose every fix costs more than it is worth goes to the owner as a
+  plain-language decision, and the owner may set it aside as deferred where the **Repair stop** allows; a finding is
+  dismissed, with a reason, only when it is false or when the first standing security guarantee in `AGENTS.md` calls it
+  a known limit of an accident-catcher. A repair pass by a reviewer seat, the
   same reviewer with its context intact where it can be reached, runs for a repair that adds behaviour no test covers,
   changes a guard the guard rule above names or a surface in the Surfaces table's `security review` row, or edits a
   release decision bullet that publication makes immutable, and for no other repair; a passing test or a checked source
@@ -170,20 +171,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   needs has run, wherever a rule reads the commit a review covered, a `Reviewed commit:` line included; it is no seat
   verdict and adds no round. Record the review in the pull request body's review line, in the format the Review section
   of [the pull request template](../../../../.github/pull_request_template.md) specifies.
-- **Repair stop.** At most two repair passes by a reviewer seat run without the owner; the external review add-on's
-  attempts are no such pass and follow its own skill. When the second still leaves true findings, new or repeated, no
-  further automated pass runs: judge them. Where most of those two passes' true findings land on code, tests or a
-  refusal the job added that the card's acceptance criteria do not name, and the smallest design without it still meets
-  every acceptance criterion and keeps every required test and constraint, stop repairing, since more rounds build what
-  the card never asked for: bring the owner that design, what it gives up and a recommendation. The job builds the
-  owner's pick, and findings it removes are settled by removal; where the removal is a repair **Repair** sends to a
-  reviewer seat, it stays unsettled until a re-check the owner directs has run. Otherwise the session settles a
-  remaining finding itself as **Repair** says, or simplifies its claim by cutting it and linking its owning rule, only
-  where the result needs no repair pass by a reviewer seat. Every other remaining finding goes to the owner unsettled,
-  as a choice with a recommendation, and so does one that needs an unsettled design, owner judgment or evidence that
-  cannot be bounded, or that would change the card's outcome, product meaning or a trade-off it rests on. **Repair**
-  settles an upstream finding at any round. Findings are never ignored, and one the first standing security guarantee in
-  `AGENTS.md` calls a known limit of an accident-catcher is settled by its dismissal at any round, never by a repair.
+- **Repair stop.** Before any repair pass, read the **Repair stop** in [review-routes.md](review-routes.md#repair-stop)
+  whole and follow it: a job has two repair passes in all.
 - **Release update in an adopting repository.** Read [references/release-update.md](release-update.md) whole
   before planning, choosing the tier of, or reviewing a release update in an adopting repository.
 
@@ -203,7 +192,7 @@ tense, another repository's `owner/repo#N` included. Every other mention, such a
 canonical repository's card for a deferred finding, which `to-tickets` step 6 says how to file, keeps those words
 from directly before its link. The owner's yes, or any instruction to push, approves the card and covers every step of section 8: the
 push, the draft pull request, the comments that request the external review where the add-on is on, repairs on the same
-branch, rebasing onto `main`, marking ready, and submitting the merge. Nothing in section 8 stops to ask again, except for a
+branch within the **Repair stop**, rebasing onto `main`, marking ready, and submitting the merge. Nothing in section 8 stops to ask again, except for a
 material limit the card did not carry, as the Chat presentation rule says; a public comment there is delivery, not a
 new action. A coordinated Herdr job asks no such yes: it merges unless its card carries `show-me-first`, as
 [the merge route](herdr-job.md#the-merge-route) says. Push only after it, or where the work merges on its evidence.

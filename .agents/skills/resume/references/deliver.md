@@ -153,7 +153,8 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    it, settled as above, and never by committing the manifest alone, which the commit gate refuses while a file the
    commit leaves unchanged disagrees with the fingerprint at HEAD. Every later rebase below is settled the same way.
    Where the rebase stopped on a conflict in any file other than `.agents/factory-manifest.json`, the resolved files are
-   reviewed again at the change's tier before the push.
+   reviewed again at the change's tier before the push, a pass under the **Repair stop** in
+   [review-routes.md](review-routes.md#repair-stop).
    Settle convergence under **Receipt reuse** and refresh the saved evidence for this head as
    [Review and push](review-and-push.md#7-push-authorisation-owner-gate-two) says. Use ordinary `git push`. The hook remains
    active, except under a home, where [home-job.md](home-job.md) item 6 has the session run each check itself. For a push containing no main ref, it reuses qualified successful `scope=root` receipts for the current
@@ -192,7 +193,9 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    reservation as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says, which orders its return to draft. Complete local repair evidence, settling the
    convergence checks under the Receipt reuse rule, and
    reassess the full pull-request diff against the section 6 tiers; repeat step 2 only when the external review is
-   required. An unchanged-head CI retry needs no new review.
+   required. An unchanged-head CI retry needs no new review. A CI repair is settled as **Repair** in
+   [review-and-push.md](review-and-push.md) says, and any seat's check it needs is a pass under the **Repair stop** in
+   [review-routes.md](review-routes.md#repair-stop).
 4. Watch it land. In an ordinary session, await the one owned watch command under the Waiting rule in "5. Build".
    In a coordinated Herdr job, use the runtime's tasks in the job terminal. Run each delivery command from the
    registered job worktree.
