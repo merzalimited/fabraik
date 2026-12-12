@@ -45,6 +45,8 @@ const ordinaryBranchDeleteOptions = (job) => ['-c', `branch.${job}.remote=.`, '-
 const ordinaryBranchDeleteKey = (job) => [...ordinaryBranchDeleteOptions(job), 'branch', '-d', '--', job].join(' ');
 // The one read that lists Claude Code's helper branches: each ref, the ref a symbolic one names, its tip and its tip's subject.
 const HELPER_LISTING_KEY = 'for-each-ref --format=%(refname)%00%(symref)%00%(objectname)%00%(contents:subject) refs/heads/worktree-agent-*';
+// The git status read of a worktree's contents, after its `-C <worktree>`.
+const STATUS = 'status --porcelain -z --untracked-files=normal --ignored=matching';
 const mergedPr = () => ({ state: 'MERGED', mergedAt: '2026-10-18T10:00:00Z', mergeCommit: { oid: MERGE },
   headRefName: 'job/23', headRefOid: HEAD, isCrossRepository: false, baseRefName: 'main', url: PR_URL });
 const reply = (status, stdout = '', stderr = '') => ({ status, stdout, stderr });
@@ -218,7 +220,7 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   mkdirSync(mainDir);
   mkdirSync(worktree, { recursive: true });
   const state = {
-    records: /** @type {Array<{ path: string, branch?: string, prunable?: boolean, head?: string, status?: string, locked?: string }>} */ (
+    records: /** @type {Array<{ path: string, branch?: string, prunable?: boolean, head?: string, status?: string, locked?: string, gitDir?: Reply }>} */ (
       [{ path: mainDir, branch: 'refs/heads/main' }, { path: worktree, branch: 'refs/heads/job/23' }]),
     answers: /** @type {Record<string, Reply | ((args: string[]) => Reply)>} */ ({}),
     helpers: /** @type {Array<{ id: string, tip: string | null, subject: string, ref?: string, onDelete?: () => void }>} */ ([]),
@@ -297,7 +299,8 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     if (record) {
       const rest = args.slice(2).join(' ');
       if (args[2] === 'rev-parse' && args.at(-1) === 'HEAD') return reply(0, `${record.head ?? HEAD}\n`);
-      if (rest === 'status --porcelain -z --untracked-files=normal --ignored=matching') return reply(0, record.status ?? '');
+      if (rest === STATUS || rest === `-c core.fileMode=true ${STATUS}`) return reply(0, record.status ?? '');
+      if (rest === 'rev-parse --absolute-git-dir') return record.gitDir ?? reply(0, `${join(mainDir, '.git', 'worktrees', basename(record.path))}\n`);
       if (rest === 'ls-files -v -z') return reply(0, 'H kept.txt\0');
     }
     const removed = /^worktree remove (?:--force )?(.+)$/.exec(key)?.[1];
@@ -330,7 +333,8 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     if (at !== clone.root) {
       const record = clone.records.find(({ path }) => path === at);
       if (rest[0] === 'rev-parse' && rest.at(-1) === 'HEAD') return reply(0, `${record.head}\n`);
-      if (key === 'status --porcelain -z --untracked-files=normal --ignored=matching') return reply(0, '');
+      if (key === STATUS || key === `-c core.fileMode=true ${STATUS}`) return reply(0, '');
+      if (key === 'rev-parse --absolute-git-dir') return record.gitDir ?? reply(0, `${join(clone.root, '.git', 'worktrees', basename(at))}\n`);
       return key === 'ls-files -v -z' ? reply(0, 'H kept.txt\0') : undefined;
     }
     // A removal of one of the clone's registered worktrees deletes its folder and record, and a forced branch delete its tip.
@@ -3265,7 +3269,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: thirteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and thirty-nine in-process scenario cases, no network.
+// Recurring cost: fourteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and forty-two in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -3409,6 +3413,23 @@ test('a helper holding an ignored entry it did not commit is retained with it', 
   assert.equal(run.status, 4, report);
   assert.equal(existsSync(settings), true);
   assert.equal(helperRegistered(f, helper.path), true);
+});
+
+// new behaviour
+test('a helper whose executable bit changed under core.fileMode=false is retained with the change', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  fixtureGit(f, 'config', 'core.fileMode', 'false');
+  const file = join(helper.path, 'slice.txt');
+  chmodSync(file, 0o755);
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assert.ok(reportLines(run.stdout).includes(`retained helper worktree ${helper.path}: git status lists " M slice.txt"`), `missing the helper's retention\n${report}`);
+  assert.ok(statSync(file).mode & 0o100, report);
+  assert.equal(run.status, 4, report);
 });
 
 // new behaviour
@@ -3751,6 +3772,25 @@ test("a finished job's worktree is kept while one of its own helpers is kept", {
 });
 
 // new behaviour
+test("a finished job's worktree is kept while one of its own helpers is registered elsewhere in the helper folder", { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  scenarioHelper(s, { remnant: true });
+  const moved = join(s.mainDir, '.claude', 'worktrees', 'agent-recovered');
+  mkdirSync(moved, { recursive: true });
+  s.state.records.push({ path: moved, branch: 'refs/heads/worktree-agent-a1', head: HELPER_TIP });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).includes(`retained helper branch worktree-agent-a1: its branch is checked out at ${moved}`), `missing the helper branch's retention\n${report}`);
+  assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper worktree ${moved} is retained`), `missing the job worktree's retention\n${report}`);
+  assert.equal(existsSync(s.worktree), true, report);
+  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
+  assert.deepEqual(helperChanges(s, moved), [], report);
+});
+
+// new behaviour
 test('a helper in use is retained untouched with no unlock, stop or removal', { skip: SKIP_POSIX }, async (t) => {
   for (const name of ['process', 'run folder']) {
     await t.test(name, async (t) => {
@@ -3981,6 +4021,53 @@ test('a helper branch is kept when the administrative worktrees folder cannot be
   assert.equal(result.exitCode, 4, report);
   assert.deepEqual(s.calls.filter((call) => call[0] === 'git' && call.includes('update-ref') && call.includes('-d')), [], report);
   assert.equal(s.state.helpers[0].tip, HELPER_TIP, report);
+});
+
+// new behaviour
+test('a helper whose own rebase or bisect state is present or unreadable is retained', { skip: SKIP_POSIX }, async (t) => {
+  await t.test('its bisect is in progress', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    const path = scenarioHelper(s);
+    // A bisect started in the helper, in its own administrative folder, as Git writes it.
+    const file = join(s.mainDir, '.git', 'worktrees', 'agent-a1', 'BISECT_START');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'worktree-agent-a1\n');
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).includes(`retained helper worktree ${path}: a rebase or bisect is in progress in it: ${file} exists`), `missing the helper's retention\n${report}`);
+    assert.deepEqual(helperChanges(s, path), [], report);
+    assert.equal(existsSync(file), true, report);
+    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper worktree ${path} is retained`), `missing the job worktree's retention\n${report}`);
+    assert.equal(result.exitCode, 4, report);
+  });
+  await t.test('its Git folder cannot be read', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    const path = scenarioHelper(s, { record: { gitDir: reply(128, '', 'fatal: x\n') } });
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its Git folder could not be read`)), `missing the helper's retention\n${report}`);
+    assert.deepEqual(helperChanges(s, path), [], report);
+  });
+  await t.test('a marker cannot be read', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    // A regular file where the helper's Git folder is said to be, so reading a marker in it fails with ENOTDIR.
+    const notFolder = join(s.root, 'not-a-folder');
+    writeFileSync(notFolder, '');
+    const path = scenarioHelper(s, { record: { gitDir: reply(0, `${notFolder}\n`) } });
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: ${join(notFolder, 'rebase-merge')} could not be read: `) && line.includes('ENOTDIR')), `missing the unreadable marker's retention\n${report}`);
+    assert.deepEqual(helperChanges(s, path), [], report);
+  });
 });
 
 // new behaviour
@@ -6820,7 +6907,7 @@ function markerFolder(s, name, settled) {
 function homeClones(s, names, directories = names) {
   mkdirSync(join(s.mainDir, '.agents'));
   const clones = names.map((name, index) => ({ name, root: join(s.root, 'clones', directories[index]), repository: `example/${name}`,
-    records: /** @type {Array<{ path: string, head: string }>} */ ([]), tips: {}, jobs: {}, preflight: {},
+    records: /** @type {Array<{ path: string, head: string, gitDir?: Reply }>} */ ([]), tips: {}, jobs: {}, preflight: {},
     preflightAt: /** @type {Record<string, Record<string, Reply>>} */ ({}) }));
   for (const { root } of clones) mkdirSync(root, { recursive: true });
   writeFileSync(join(s.mainDir, '.agents', 'home-projects.json'), JSON.stringify({
@@ -7266,40 +7353,33 @@ const gitIn = (s, folder) => s.calls
   .map(([, ...args]) => args.slice(args.lastIndexOf('-C') + 2).join(' '));
 const fileMonitor = (alpha) => reply(0, `file:${join(alpha.root, '.git', 'config')}\0true\0`);
 
-test("sweep: a home sweep holds a clone whose registered helper's Git settings fail the preflight, and runs no other git command in that helper", { skip: SKIP_POSIX }, async (t) => { // new behaviour
+test("sweep: a home sweep keeps a clone's registered helper whose Git settings fail the preflight, still sweeps the clone, and runs no other git command in that helper", { skip: SKIP_POSIX }, async (t) => { // new behaviour
   const s = emptyScenario(t);
   const { alpha, helper } = homeHelper(s);
   alpha.preflightAt = { [helper]: { 'core.fsmonitor': fileMonitor(alpha) } };
   const result = await s.cleanup(['--sweep']);
   const report = JSON.stringify(result);
-  assert.ok([...result.out, ...result.err].some((line) => line.startsWith(`cleanup sweep: project alpha at ${alpha.root}: not swept: `) && line.includes(helper)), report);
+  assert.deepEqual([...result.out, ...result.err].filter((line) => line.includes('not swept')), [], report);
+  assert.ok(result.out.some((line) => line.startsWith('sweep #5 ')), report);
+  assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${helper}: `) && line.includes('core.fsmonitor')), report);
+  assert.ok(outLines(result).includes(`retained worktree ${join(s.mainDir, 'worktrees', alpha.name, 'job-5')}: its helper worktree ${helper} is retained`), report);
   assert.deepEqual(gitIn(s, helper).filter((command) => !command.startsWith('config ') && !command.startsWith('rev-parse --path-format=absolute --git-path ')), [], report);
   assert.equal(result.exitCode, 4, report);
   assert.deepEqual(s.unexpected, []);
 });
 
-test("sweep: a home sweep keeps a clone's helper whose Git settings fail the preflight, though it registered after the sweep's first read, and runs no git status in it", { skip: SKIP_POSIX }, async (t) => { // new behaviour
-  const s = emptyScenario(t);
-  const { alpha, helper } = homeHelper(s, { late: true });
-  alpha.preflightAt = { [helper]: { 'core.fsmonitor': fileMonitor(alpha) } };
-  const result = await s.cleanup(['--sweep']);
-  const report = JSON.stringify(result);
-  assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${helper}: `) && line.includes('core.fsmonitor')), report);
-  assert.deepEqual(gitIn(s, helper).filter((command) => command.startsWith('status ')), [], report);
-});
-
 test("sweep: a home sweep keeps a clone's helper whose file monitor appears before the worktree removal reads it", { skip: SKIP_POSIX }, async (t) => { // new behaviour
   const s = emptyScenario(t);
   const { alpha, helper } = homeHelper(s);
-  // Its reads are the upfront preflight's, the hold's and the removal entry's; only the third finds the file monitor.
+  // Its reads are the hold's and the removal entry's; only the second finds the file monitor.
   let reads = 0;
   alpha.preflightAt = { [helper]: { get 'core.fsmonitor'() {
     reads += 1;
-    return reads >= 3 ? fileMonitor(alpha) : reply(1);
+    return reads >= 2 ? fileMonitor(alpha) : reply(1);
   } } };
   const result = await s.cleanup(['--sweep']);
   const report = JSON.stringify(result);
-  assert.equal(gitIn(s, helper).filter((command) => command.startsWith('status ')).length, 1, report);
+  assert.equal(gitIn(s, helper).filter((command) => command.split(' ').includes('status')).length, 1, report);
   assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${helper}: `) && line.includes('core.fsmonitor')), report);
 });
 
