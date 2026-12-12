@@ -1948,14 +1948,14 @@ test('ANTI-REGRESSION: the sweep scope workflow retains its reviewed job gate an
   );
 });
 
-// Independent oracle for the resume skill's parallel-slice route: Git runs its commands verbatim. Recurring cost: one
+// Independent oracle for the resume parallel-slices reference's named-worktree route: Git runs its commands verbatim. Recurring cost: one
 // disposable repository and about fifteen Git subprocesses. Remove if builders no longer run parallel slices.
 test("the resume skill's parallel-slice commands run while the job branch is checked out", () => {
   const fixture = mkdtempSync(join(tmpdir(), 'workflow-parallel-slice-'));
   const repository = join(fixture, 'repository');
   const jobWorktree = join(fixture, 'job-1421');
   const sliceWorktree = join(jobWorktree, '.claude', 'worklog', 'slice-parallel');
-  const commands = [...RESUME.matchAll(/`(git (?:worktree add|merge|worktree remove|branch -d) [^`]*slice[^`]*)`/g)].map(([, command]) =>
+  const commands = [...readFileSync(resolve(ROOT, RESUME_REFERENCES, 'parallel-slices.md'), 'utf8').matchAll(/`(git (?:worktree add|merge|worktree remove|branch -d) [^`]*slice[^`]*)`/g)].map(([, command]) =>
     command.replaceAll('<issue>', '1421').replaceAll('<name>', 'parallel'));
   for (const command of commands) assert.doesNotMatch(command, /<[^>]+>/, `unfilled placeholder in \`${command}\``);
   const argvs = commands.map((command) => command.split(/\s+/).slice(1));

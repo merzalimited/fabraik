@@ -260,14 +260,9 @@ startable cards build meanwhile.
   [the tester reference](references/tester.md) says.
   Keep needed handoff evidence and follow [closeout step 5](../closeout/SKILL.md) under
   [Disposable job cleanup](../closeout/SKILL.md#disposable-job-cleanup).
-- Builders work inside the job worktree, one at a time. Two slices with disjoint files may run at once: from the
-  job worktree, give the second its own branch and worktree with
-  `git worktree add -b slice/<issue>-<name> .claude/worklog/slice-<name> job/<issue>`, since git refuses to check the job branch out in a
-  second worktree. Once that slice is green and committed there, run `git merge --no-edit slice/<issue>-<name>` in
-  the job worktree, then `git worktree remove .claude/worklog/slice-<name>` and `git branch -d slice/<issue>-<name>`.
-  A slice checkout left there by an interrupted session holds the finished job in every cleanup sweep, which names it;
-  run those two commands for it by hand. A runtime's own subagent worktree branches from `main`, not the job branch,
-  so it is not used for builders.
+- Builders work inside the job worktree, one at a time, unless the plan has two or more ready slices whose
+  editable files are disjoint: before running any at once, read
+  [references/parallel-slices.md](references/parallel-slices.md) whole.
 - After manual or per-chat managed entry, verify HEAD, confirm any hand claim before `npm ci`.
   Require `git config --get core.hooksPath` to print `.githooks`, else run
   `git config core.hooksPath .githooks` and report, not in a [Home job](references/home-job.md).
