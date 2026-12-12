@@ -3644,6 +3644,102 @@ test('a helper branch that moves at its deletion is recreated at the commit git 
   assert.equal(result.exitCode, 4, report);
 });
 
+// new behaviour
+test('--helpers retires a landed helper mid-job and leaves the job worktree, branch and card', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  const ghLog = join(f.bin, 'gh.log');
+  writeFileSync(join(f.bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${ghLog}'\nexit 1\n`, { mode: 0o755 });
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' }, link: true });
+  writeFileSync(join(f.worktree, 'slice.txt'), 'slice\n');
+  fixtureGit(f, '-C', f.worktree, 'add', '--', 'slice.txt');
+  fixtureGit(f, '-C', f.worktree, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'job changes');
+  const job = () => ({
+    registered: f.registered(),
+    files: readdirSync(f.worktree, { recursive: true }).map(String).sort(),
+    slice: readPresent(join(f.worktree, 'slice.txt')),
+    dependency: readPresent(join(f.worktree, 'node_modules', 'left-pad', 'index.js')),
+    tip: fixtureGit(f, 'rev-parse', 'refs/heads/job/23'),
+  });
+  const before = job();
+
+  const run = f.command(['23', '--helpers']);
+  const report = run.stdout + run.stderr;
+
+  assert.equal(run.status, 0, report);
+  assertInOrder(reportLines(run.stdout), [
+    (line) => line.startsWith('removed helper link '), `removed helper worktree ${helper.path}`, 'removed helper branch worktree-agent-a1',
+  ], report);
+  assert.deepEqual(job(), before, report);
+  assert.equal(existsSync(ghLog), false, report);
+});
+
+// new behaviour
+test('--helpers keeps a helper whose work is only on main, not on the job branch', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+
+  const run = f.command(['23', '--helpers']);
+  const report = run.stdout + run.stderr;
+
+  assert.equal(run.status, 4, report);
+  assert.ok(run.stdout.includes('its work is not proven landed'), `missing its work is not proven landed\n${report}`);
+});
+
+// new behaviour
+test("--helpers never touches a finished job's worktree or branch, or an unattributed helper", { skip: SKIP_POSIX }, async (t) => {
+  // The scenario's card is closed and its job has no commits of its own.
+  const s = scenario(t);
+  scenarioHelper(s, { subject: 'wip s1' });
+
+  const result = await s.cleanup(['23', '--helpers']);
+  const report = JSON.stringify(result);
+
+  assert.equal(result.exitCode, 3, report);
+  assert.ok(outLines(result).includes(`unattributed helper branch worktree-agent-a1 at ${HELPER_TIP}: no transport commit names a card; left in place`), `missing the unattributed note\n${report}`);
+  assert.deepEqual(s.calls.filter(([name, ...args]) => name === 'gh' || (name === 'git' &&
+    (args.includes('branch') || args.includes('update-ref') || (args.includes('worktree') && args.includes('remove'))))), [], report);
+});
+
+// new behaviour
+test('--helpers keeps a helper when the job branch moves during the check', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(HEAD));
+  scenarioHelper(s);
+  // job/23's tip reads HEAD until the landed check has used it, and another commit after.
+  let moved = false;
+  Object.assign(s.state.answers, {
+    [`merge-base ${HELPER_TIP} ${HEAD}`]: () => {
+      moved = true;
+      return reply(0, `${HELPER_BASE}\n`);
+    },
+    'rev-parse --verify --quiet refs/heads/job/23': () => reply(0, `${moved ? AFTER : HEAD}\n`),
+  });
+
+  const result = await s.cleanup(['23', '--helpers']);
+  const report = JSON.stringify(result);
+
+  assert.equal(result.exitCode, 4, report);
+  assert.ok(outLines(result).some((line) => line.includes('job/23 moved during the check')), `missing job/23 moved during the check\n${report}`);
+  assert.deepEqual(s.calls.filter(([name, verb, sub]) => name === 'git' && ((verb === 'worktree' && sub === 'remove') || (verb === 'branch' && sub === '-D'))), [], report);
+});
+
+// new behaviour
+test('--helpers takes one issue number and no other option', async (t) => {
+  const s = scenario(t);
+  const invalid = [
+    ['--helpers'], ['--helpers', 'eng-1'], ['23', '24', '--helpers'], ['23', '--helpers', '--scratch', '/fixture/x'],
+    ['--helpers', '--sweep'], ['--helpers', '--check', '/fixture/x'],
+  ];
+  for (const args of invalid) {
+    const { exitCode, out, err } = await s.cleanup(args);
+    assert.equal(exitCode, 2, JSON.stringify(args));
+    assert.deepEqual(out, [], JSON.stringify(args));
+    assert.equal(err.at(-1), 'usage: node scripts/closeout-cleanup.mjs <issue> --helpers', JSON.stringify(args));
+  }
+  assert.deepEqual(s.calls, []);
+});
+
 test("ANTI-REGRESSION: a merged job's ignored and untracked files are removed with its worktree across the CLI boundary", { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => { // new behaviour
   const f = cliFixture(t, DOCKER_EMPTY);
   const git = (...args) => {
@@ -7238,6 +7334,26 @@ test('ANTI-REGRESSION: in an enrolled clone, the one-card cleanup and the unscop
       assert.equal(result.status, 4, result.report);
     });
   }
+});
+
+// new behaviour
+// This case sits below CLEANUP_GATE_LINUX, which its options read as the file loads.
+test("--helpers in an enrolled clone holds every helper for the Home's project sweep", CLEANUP_GATE_LINUX, async (t) => {
+  const f = cleanupGateFixture(t, { enrolled: true });
+  // job/23 takes fetched main and then the helper's one change, so the helper's work has landed on it.
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  fixtureGit(f, '-C', f.worktree, 'merge', '-q', '--ff-only', 'main');
+  writeFileSync(join(f.worktree, 'slice.txt'), 'slice\n');
+  fixtureGit(f, '-C', f.worktree, 'add', '--', 'slice.txt');
+  fixtureGit(f, '-C', f.worktree, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'job changes');
+
+  const result = await f.start(['23', '--helpers']).result;
+
+  assert.equal(result.status, 4, result.report);
+  assert.ok(result.report.includes("an enrolled project's job is removed only by the Home's project sweep"), result.report);
+  assert.deepEqual(f.effects().map(({ command, args }) => [command, args]), [], result.report);
+  assert.equal(helperRegistered(f, helper.path), true);
+  assert.equal(helperTip(f, 'a1').stdout.trim(), helper.tip);
 });
 
 // new behaviour: card #250's review repair. A Home whose list or fetched main cannot be read, or whose entry records a
