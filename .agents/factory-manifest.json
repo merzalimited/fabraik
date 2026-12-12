@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "3a878fa96e7d90ca0bc4effbf3c18baa3ad328daac887ff79b7283f01d452aa6"
+      "sha256": "f90846c5be6a7253f0f0ab92d326866bb42920d23687e38b067952ccfd111360"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
@@ -1557,7 +1557,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "510fb42ba47430aad6e1d9ef6640ab108fe89ea1b02a5e02348dc78eada19da3"
+      "sha256": "ddb0417f6d6010d3e74b8e7f39d3235e667a1983ff7bf4fc02bcb3cac894e281"
     },
     {
       "path": "scripts/lib/check-agents.mjs",

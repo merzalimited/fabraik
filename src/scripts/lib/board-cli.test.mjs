@@ -834,7 +834,7 @@ test('ANTI-REGRESSION: an intake board read that failed, drift and an unavailabl
   assert.match(badProject.stderr, /board page answered for project /);
 
   const unauthorized = await runBoardInProcess(['--intake', newIntakeFolder()],
-    { ...structuredClone(PICKABLE_PAGE), data: { [Object.keys(PICKABLE_PAGE.data)[0]]: null }, errors: [{ message: 'Resource not accessible by personal access token' }] });
+    { data: { [Object.keys(PICKABLE_PAGE.data)[0]]: null }, errors: [{ message: 'Resource not accessible by personal access token' }] });
 
   assert.equal(unauthorized.status, 2, unauthorized.stderr);
   assert.equal(unauthorized.stdout, '');
@@ -854,10 +854,7 @@ test('new behaviour: board CLI --intake reads a GitHub board that exists and lis
 
   assert.equal(run.status, 0, run.stderr);
   const document = linesOf(run.stdout);
-  assert.match(
-    document[0],
-    new RegExp(`^Board ${BOARD_OWNER}/${BOARD_REPOSITORY} project ${BOARD_PROJECT_NUMBER} — Backlog/Ready: 0 of 0 item\\(s\\)$`),
-  );
+  assert.match(document[0], BOARD_LINE(0, 0));
   assert.ok(document.includes('Card summaries: 0 pickable card(s), then 0 claimed card(s) with no closing pull request.'), run.stdout);
   assert.deepEqual(readdirSync(folder), []);
   assert.equal(run.stderr.includes('returned 0 items'), false, run.stderr);
@@ -867,7 +864,7 @@ test('new behaviour: board CLI reads a GitHub board that exists and lists no ite
   const run = await runBoardInProcess([], leanBoardPage([]));
 
   assert.equal(run.status, 0, run.stderr);
-  assert.ok(run.stdout.includes(UNQUALIFIED_CLEAN), run.stdout);
+  assert.ok(linesOf(run.stdout).includes(UNQUALIFIED_CLEAN), run.stdout);
   assert.equal(run.stdout.includes('returned 0 items'), false, run.stdout);
   assert.equal(run.stderr.includes('returned 0 items'), false, run.stderr);
 });
