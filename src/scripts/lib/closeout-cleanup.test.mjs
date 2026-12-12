@@ -3269,7 +3269,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: fifteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and fifty in-process scenario cases, no network.
+// Recurring cost: fifteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and fifty-one in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -4054,6 +4054,27 @@ test('a helper branch that moves before its deletion is kept at its new tip', { 
   assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ') && line.includes('moved')), `missing the moved branch's retention\n${report}`);
   assert.equal(result.exitCode, 4, report);
   assert.equal(helper.tip, MOVED, report);
+});
+
+// new behaviour
+test('a finished job\'s worktree is removed once its helper\'s worktree is, though the helper\'s branch moves before its deletion', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  const path = scenarioHelper(s);
+  const [helper] = s.state.helpers;
+  helper.onDelete = () => {
+    helper.tip = MOVED;
+  };
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+  const removed = worktreeRemovals(s).map((call) => call.at(-1));
+
+  assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ') && line.includes('moved')), `missing the moved branch's retention\n${report}`);
+  assert.ok(removed.includes(path), `missing the helper worktree's removal\n${report}`);
+  assert.ok(removed.includes(s.worktree), `missing the job worktree's removal\n${report}`);
+  assert.ok(!outLines(result).some((line) => line.startsWith(`retained worktree ${s.worktree}:`)), `the job worktree was retained\n${report}`);
+  assert.equal(result.exitCode, 4, report);
 });
 
 // new behaviour
