@@ -238,7 +238,7 @@ closeout's cleanup steps; existing worktree, branch, server and container
 safeguards remain. The cleanup command also stops any process still running from one of the job's own run folders,
 the private temporary folders `scripts/run-log.mjs` gives each run, and removes those folders; it never touches
 another job's. Before that command runs for a job that dispatched isolated builders, the session retires each helper its
-`isolated dispatch` worklog lines record that `git worktree list --porcelain` still shows, as step 4 of
+`isolated dispatch` worklog lines record that `git worktree list --porcelain` or `git branch --list 'worktree-agent-*'` still shows, as step 4 of
 [Parallel slices](../resume/references/parallel-slices.md) says: plain `git worktree remove <exact-path>`, never
 `--force` or `rm -rf`, and `git branch -D worktree-agent-<id>` for a helper on a branch whose slice it verified landed
 on `job/<issue>`, the one helper branch deletion outside step 5's Branch exceptions. A helper it cannot verify is kept

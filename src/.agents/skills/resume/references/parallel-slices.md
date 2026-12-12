@@ -33,7 +33,9 @@ only at merge-back, so its end-of-turn checks never read a half-built slice.
    `detached` for a helper with no branch.
 2. **Transport.** Go on only when the builder's report ends with the completion line it was asked for; a stopped or
    capped builder's helper is kept where the runtime left it, and its work follows the handoff template's capped route.
-   Enter the helper with `EnterWorktree`. Read `git diff --name-only -z --no-renames HEAD`,
+   Leave the job worktree with `ExitWorktree` (`action: "keep"`), which returns to the root checkout, and enter the
+   helper from there with `EnterWorktree`; every move between worktrees here passes through the root this way, so a
+   removed helper is never the folder `ExitWorktree` returns to. Read `git diff --name-only -z --no-renames HEAD`,
    `git diff --cached --name-only -z --no-renames` and `git ls-files -z --others --exclude-standard`; stop, keeping the
    helper, if any path lies outside the handoff's files, their installed copies and `.agents/factory-manifest.json`.
    Stage them with `git add -- <path>...`, then read `git diff --cached --binary --no-renames` whole and stop, keeping
@@ -45,8 +47,8 @@ only at merge-back, so its end-of-turn checks never read a half-built slice.
    `<job worktree>/.claude/worklog/helper-<id>.md` with `mv`, which keeps it, then run `rmdir .claude/worklog`, which
    removes that folder only once it is empty. If `readlink node_modules` still prints the `node_modules` path the
    handoff named, run `unlink node_modules`. Then run `git status --porcelain --untracked-files=normal --ignored=matching`:
-   anything it prints stays, and keeps the helper for step 5 to report. Enter the job worktree again and check its
-   HEAD. Never bypass a commit gate's refusal.
+   anything it prints stays, and keeps the helper for step 5 to report. Enter the job worktree again through the root and check
+   its HEAD. Never bypass a commit gate's refusal.
 3. **Merge back** one slice at a time, in finish order. In the job worktree run
    `git diff --binary --no-renames <base> <transport commit> > .claude/worklog/helper-<name>.patch` and
    `git apply --exclude=.agents/factory-manifest.json .claude/worklog/helper-<name>.patch`, then regenerate what the
@@ -57,12 +59,16 @@ only at merge-back, so its end-of-turn checks never read a half-built slice.
    requires for it is `red` or settled. In the job worktree, confirm the slice landed on `job/<issue>`:
    `git diff --quiet --no-renames <transport commit> job/<issue> -- <path>...` exits 0, naming each path
    `git diff --name-only --no-renames <base> <transport commit>` prints apart from `.agents/factory-manifest.json`.
-   Confirm nothing uses the helper: check the verifier as step 5 of Update local main does, its `HEAD` equal to the
-   target recorded when it was selected and `git status --porcelain` printing nothing, selecting one again by that step
-   when either check fails or its path is gone, then run `node "<verifier>/scripts/closeout-cleanup.mjs" --check <path>`
-   on the helper's exact recorded path, which must report it `unused`. Then run `git worktree remove <path>` on that
-   path. Git refuses a helper that holds modified or untracked files or is locked; its refusal keeps the helper, and
-   nothing unlocks one. For a helper on a branch, run `git branch -D worktree-agent-<id>` only after the landed check
+   While a fresh `git worktree list --porcelain` still shows the helper's exact recorded path, confirm nothing uses it:
+   check the verifier as step 5 of Update local main does, its `HEAD` equal to the target recorded when it was selected
+   and `git status --porcelain` printing nothing, selecting one again by that step when either check fails or its path
+   is gone, then run `node "<verifier>/scripts/closeout-cleanup.mjs" --check <path>` on that path, which must report it
+   `unused`. Enter the helper as step 2 does and rerun its
+   `git status --porcelain --untracked-files=normal --ignored=matching`: anything it prints keeps the helper, because
+   `git worktree remove` deletes ignored files without refusing. Back in the job worktree, run
+   `git worktree remove <path>` on that path. Git refuses a helper that holds modified or untracked files or is locked;
+   its refusal keeps the helper, and nothing unlocks one. Where the listing no longer shows the path, only the helper's
+   branch remains to retire. For a helper on a branch, run `git branch -D worktree-agent-<id>` only after the landed check
    passed and `git rev-parse refs/heads/worktree-agent-<id>` still prints the transport commit; a detached helper has no
    branch to delete. Never remove a helper with `--force` or `rm -rf`, which leaves git's record of the worktree behind
    so `scripts/pre-approved-run.mjs` fails with `ENOENT`. A check that fails or cannot run keeps the helper and its
