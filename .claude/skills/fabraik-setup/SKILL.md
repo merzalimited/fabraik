@@ -76,9 +76,13 @@ confirmed, in one commit through step 3's rules; a partial floor is never commit
 run against starter safety rows. Record item (e) in the setup job's worklog before that commit, so a resumed session
 has it.
 
-**File the follow-ups with blockers.** List the cards that already carry the setup blocker, filing only the missing
-ones. After the floor commit, propose
-through to-tickets, each with the setup card as its open blocker in the tracker's native form (GitHub, Markdown
+**File the follow-ups with blockers.** First look in the setup job's worklog for to-tickets' publication record. With
+one, resume that batch as to-tickets says under "Resume an interrupted publication", taking the owner's yes again where
+`AGENTS.md` requires it; a card that already carries the setup blocker still goes through it, because the blocker alone
+does not show the card reached `Backlog`. With none on a rerun whose branch already held the floor commit, ask the
+owner whether any follow-up card was already filed, since one filed before the record existed would be filed twice, and
+if one was, write nothing until the owner names those cards. Otherwise, after the floor commit, propose through
+to-tickets, each with the setup card as its open blocker in the tracker's native form (GitHub, Markdown
 `Blocked by:`, Jira, Azure DevOps and Linear each have one). Every card that carries the blocker waits in `Backlog`,
 never `Ready`, until the closeout report: a newly filed card, a card the observer is folded into, and an existing
 product card the owner agrees to block; any of them in `Ready` moves to `Backlog` before it takes the blocker. A `Ready` card whose blocker closes unmerged can be
@@ -90,7 +94,7 @@ started automatically by a coordinator.
 
 File no product card or deferred starter card without that blocker, or it could be picked before the floor merges.
 Also offer to add the same blocker to every open product card that already exists. The owner approves through
-to-tickets. Call the first card "your first product change" or "the first product card".
+to-tickets. Keep to-tickets' publication record in the setup job's worklog. Call the first card "your first product change" or "the first product card".
 
 Then run step 4 for the checker, before delivery, while the setup worktree exists.
 

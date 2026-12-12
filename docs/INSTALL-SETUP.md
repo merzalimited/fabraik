@@ -55,7 +55,10 @@ to find the rules while completing `docs/README.md`.
 Setup preserves shared workflow bytes, existing customer content and standards pointers with their authorities. A
 changed proposal needs confirmation again. Unanswered questions, a refusal or an interruption keep unfinished starter
 text and leave a named list of what remains. A rerun while the setup card is open resumes the floor run, or
-resumes at filing the follow-up cards once the floor commit exists, filing only the cards still missing.
+resumes at filing the follow-up cards once the floor commit exists. That resumed filing works from the record of the
+cards you approved, which setup keeps, and checks each against your tracker: it finishes a card that exists but lacks
+the setup blocker or its place in `Backlog`, creates only the cards that were never sent, and asks you about any card it
+cannot identify, so no card is filed twice.
 
 ### Block the follow-up cards
 

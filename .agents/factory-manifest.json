@@ -423,7 +423,7 @@
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
-      "sha256": "8512d791fad98722b0076690be906924aa2d4500161d92b8d460ab1149092300"
+      "sha256": "e280215fb1dd20f5a0e545800b73eb8f50f16d7412736a245296133e82374f7d"
     },
     {
       "path": ".agents/skills/to-tickets/references/wide-refactors.md",
@@ -1087,7 +1087,7 @@
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
-      "sha256": "8512d791fad98722b0076690be906924aa2d4500161d92b8d460ab1149092300"
+      "sha256": "e280215fb1dd20f5a0e545800b73eb8f50f16d7412736a245296133e82374f7d"
     },
     {
       "path": ".claude/skills/to-tickets/references/wide-refactors.md",
@@ -1359,7 +1359,7 @@
     },
     {
       "path": "docs/LINEAR-CARDS.md",
-      "sha256": "09ac387364fc232d03598d004eba5da2e900c2cb462585dcfde657c2d477522b"
+      "sha256": "3c76c057e6bc69809687157a3c40a56289cd2fa0e7d8fd5d3a686295a156744f"
     },
     {
       "path": "docs/MARKDOWN-CARDS.md",
@@ -2007,11 +2007,11 @@
     },
     {
       "path": ".agents/skills/fabraik-setup/SKILL.md",
-      "sha256": "74cb443d55f2d130ddb03c34f8ec880b32f8acaa6d1f8cdc34190f016f750cb9"
+      "sha256": "501ad0ce9cbca0b0ed512640258f8a0e9b3b653150a2c068c17c3385bf7b8857"
     },
     {
       "path": ".claude/skills/fabraik-setup/SKILL.md",
-      "sha256": "74cb443d55f2d130ddb03c34f8ec880b32f8acaa6d1f8cdc34190f016f750cb9"
+      "sha256": "501ad0ce9cbca0b0ed512640258f8a0e9b3b653150a2c068c17c3385bf7b8857"
     },
     {
       "path": ".agents/skills/create-verification-skill/SKILL.md",
