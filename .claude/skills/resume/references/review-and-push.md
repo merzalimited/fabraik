@@ -193,7 +193,7 @@ canonical repository's card for a deferred finding, which `to-tickets` step 6 sa
 from directly before its link. The owner's yes, or any instruction to push, approves the card and covers every step of section 8: the
 push, the draft pull request, the comments that request the external review where the add-on is on, repairs on the same
 branch within the **Repair stop**, rebasing onto `main`, marking ready, and submitting the merge. Nothing in section 8 stops to ask again, except for a
-material limit the card did not carry, as the Chat presentation rule says; a public comment there is delivery, not a
+material limit the card did not carry, as the Chat presentation rule says, or for the question the **Repair stop** asks; a public comment there is delivery, not a
 new action. A coordinated Herdr job asks no such yes: it merges unless its card carries `show-me-first`, as
 [the merge route](herdr-job.md#the-merge-route) says. Push only after it, or where the work merges on its evidence.
 

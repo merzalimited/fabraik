@@ -42,7 +42,8 @@ names a reachable trigger, the concrete input, state or sequence that reaches it
 boundary of the dispatched plan names or from an agent's own plain tool call, and the concrete harm; one that cannot
 is refuted. Its `summary` names the cheapest valid fix, narrowing or deleting what it protects included. A remedy
 that would need new destructive automation names instead the smallest safe design that meets the card, as the
-**Design quality** standard in `docs/CODING-STANDARDS.md` says, never a mid-job scope question. No threat boundary
+**Destructive automation** rule in
+`.agents/skills/resume/references/plan-review.md` says, never a mid-job scope question. No threat boundary
 narrows a harm the first guarantee keeps strict.
 
 On a one-developer-per-workstation machine or an isolated continuous integration runner, non-credential workflow

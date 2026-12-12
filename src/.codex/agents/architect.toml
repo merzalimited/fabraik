@@ -74,9 +74,9 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    rule belongs, what callers need to know, and how to verify the behaviour through the interface they use.
    Where the existing design already keeps the rule in one place and supports that verification,
    you may recommend using it as it stands.
-   Declare the plan's `Threat boundary` as the **Declared threat boundary** standard in
-   `docs/CODING-STANDARDS.md` says, and plan no new destructive automation outside its own card, as its
-   **Design quality** standard says.
+   Declare the plan's `Threat boundary` as the **Threat boundary** rule in
+   `.agents/skills/resume/references/plan-review.md` says, and plan no new destructive automation outside its own card, as its
+   **Destructive automation** rule says.
    Then propose 2-3 approaches with trade-offs; recommend one.
 5. Output a file-level plan (files to create or modify, the evidence landing with them, and the
    regenerate-and-commit-together step for any artifact the Conventions table in `.agents/REPOSITORY.md` marks generated), structured as ordered BOUNDED builder handoffs, one per

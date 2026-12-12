@@ -20,7 +20,8 @@ the code. You are not the diff reviewer: nothing has been built yet.
    supplies — never the plan's restatement. Flag speculative abstraction, unrequested configurability,
    impossible-case error handling, folded-in unrelated cleanup, any criterion the plan silently does not deliver,
    any parser, state machine, or general framework the outcome did not name, and any new destructive automation
-   outside its own card, which the **Design quality** standard in `docs/CODING-STANDARDS.md` forbids.
+   outside its own card, which the **Destructive automation** rule in
+   `.agents/skills/resume/references/plan-review.md` forbids.
 3. **Coherence**: internally consistent and consistent with the contracts it touches — each claim's observer
    discriminates it, its plausible mutation rejects the credible wrong behaviour, and nothing contradicts an
    `AGENTS.md` hard constraint, a scoped rule, or the mode admissions in `docs/TESTING-STRATEGY.md`.
@@ -34,8 +35,8 @@ the code. You are not the diff reviewer: nothing has been built yet.
    runnable baseline has the local strategy's sufficient alternative, and strict handoffs follow `resume`'s
    staged validation under "5. Build". A list of inputs the code handles the same way is one behaviour, so requiring
    separate mutations for those inputs is a finding.
-4. **Security-privacy**: does the plan omit or misdeclare its `Threat boundary`, as the **Declared threat
-   boundary** standard in `docs/CODING-STANDARDS.md` says; widen a surface in the `security review` row of the
+4. **Security-privacy**: does the plan omit or misdeclare its `Threat boundary`, as the **Threat boundary** rule in
+   `.agents/skills/resume/references/plan-review.md` says; widen a surface in the `security review` row of the
    Surfaces table in `AGENTS.md`; read persisted or external data an adversary in that boundary can write
    without hostile-input handling in the same slice; or need a `security-reviewer` pass it never names?
 

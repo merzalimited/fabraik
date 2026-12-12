@@ -139,7 +139,8 @@ Rules:
   every finding leads to over-engineering: a finding whose remedy needs new machinery (a new subsystem,
   lifecycle, protocol, or guard layer) is a scope question for the owner, never a fix instruction. A remedy that
   would need new destructive automation is neither: the finding names the smallest safe design that meets the
-  card, as the **Design quality** standard in `docs/CODING-STANDARDS.md` says, and a diff that adds such
+  card, as the **Destructive automation** rule in
+  `.agents/skills/resume/references/plan-review.md` says, and a diff that adds such
   automation outside its own card is a finding.
 - A hypothetical finding names a realistic way it happens, the concrete input, state or sequence that reaches it
   in this repository, and the concrete harm it causes; one that cannot is refuted and goes in `dismissed`.
