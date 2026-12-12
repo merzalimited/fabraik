@@ -279,13 +279,15 @@ export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordin
     writable(dirname(root));
     rmSync(dirname(root), { recursive: true, force: true });
   });
-  const fake = (name, answer, recordCall = true) => {
-    const recordCwd = name === 'codex' || (name === 'git' && recordGitCwd);
+  // `name` is the file, `dir` its folder and `tool` the name its calls are recorded under.
+  const fake = (name, answer, recordCall = true, { dir = bin, tool = name } = {}) => {
+    const recordCwd = tool === 'codex' || (tool === 'git' && recordGitCwd);
     const source = [`#!${process.execPath}`, `const args = process.argv.slice(2);`,
       `const record = (entry) => require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');`,
-      recordCall ? `record({ tool: ${JSON.stringify(name)}, args${recordCwd ? ', cwd: process.cwd()' : ''} });` : '', answer].join('\n');
-    writeFileSync(join(bin, name), `${source}\n`);
-    chmodSync(join(bin, name), 0o755);
+      recordCall ? `record({ tool: ${JSON.stringify(tool)}, args${recordCwd ? ', cwd: process.cwd()' : ''} });` : '', answer].join('\n');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), `${source}\n`);
+    chmodSync(join(dir, name), 0o755);
   };
   const jobs = gitFor(text, [], { root, ...repository });
   const branchRead = ['for-each-ref', '--format=%(refname)', 'refs/heads/job/'];
@@ -325,6 +327,10 @@ if (Array.isArray(reply)) {
   reply = reply[Math.min(used, reply.length - 1)];
 }
 process.stdout.write(reply);`);
+  const codexInstall = join(dirname(root), 'mise', 'installs', 'codex', '0.171.0');
+  if (codexHooks) fake('mise', `process.stdout.write(args[0] === 'which' ? ${JSON.stringify(join(codexInstall, 'bin', 'codex'))} : args[0] === 'where' ? ${JSON.stringify(codexInstall)} : '');`, false);
+  // A `codex` on PATH is never the one the preflight runs.
+  if (codexHooks) fake('codex', 'process.exit(1);', true, { tool: 'codex-decoy' });
   if (codexHooks) fake('codex', `const hooks = ${JSON.stringify(codexHooks(root))};
 const lines = require('node:readline').createInterface({ input: process.stdin });
 lines.on('line', (line) => {
@@ -332,14 +338,14 @@ lines.on('line', (line) => {
   record({ tool: 'codex-rpc', message });
   const reply = (result) => process.stdout.write(JSON.stringify({ id: message.id, result }) + '\\n');
   if (message.method === 'initialize') {
-    reply({ userAgent: 'codex/0.171.0', codexHome: process.env.HOME, platformFamily: 'unix', platformOs: 'linux' });
+    reply({ userAgent: \`\${message.params.clientInfo.name}/0.171.0 (fixture)\`, codexHome: process.env.HOME, platformFamily: 'unix', platformOs: 'linux' });
   } else if (message.method === 'hooks/list') {
     if (hooks === null) process.exit(1);
     reply(hooks);
   } else if (message.method !== 'initialized') {
     process.exit(1);
   }
-});`);
+});`, true, { dir: join(codexInstall, 'bin') });
   const boards = tracker.boards ?? {};
   const issueStates = tracker.issues ?? {};
   const boardNumbers = Object.values(boards).flatMap((page) => Object.values(page.data)[0].projectV2.items.nodes.map(({ content }) => content.number));

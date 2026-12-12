@@ -3843,6 +3843,8 @@ test('929 routes fresh jobs from their verified current coordinator', async (t) 
 });
 
 const codexExecutable = '/fixture/codex/0.173.0-alpha.4/codex';
+// The preflight result every Codex job stub carries beside its executable: the release the preflight's source reported.
+const CODEX_PREFLIGHT_FIXTURE = { release: '0.171.0' };
 const resumedPrompt = `${CODEX_BIND_FIRST} Your session was resumed after a restart. Carry on with card #5. ${CODEX_DELIVERY_GUIDANCE}`;
 const codexJobRunArgs = (parent, runStart, thread, program = codexExecutable, choice) => ['run', '--bg', '--keep', '--parent', parent, '--outlive-parent',
   '--name', 'fabraik-job-5', '--cwd', ROOT, '--label', 'herdr.space=spproject1', '--label', 'herdr.tab=tbjob5',
@@ -3900,7 +3902,7 @@ const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
     git: gitFor(settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude', model: 'sonnet', effort: 'high' } }), [], { branches }),
     checkCodexHooks: async ({ root }) => {
       job.calls.push(['<hooks>', root]);
-      return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {
+      return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {
         job.calls.push(['<verify-executable>']);
         verifyExecutable();
       } };
@@ -3936,7 +3938,7 @@ test('1127 starts the requested runtime in the same Herdr project tab', async (t
     const start = (choice = {}) => job.start(5, {
       git,
       checkCodexHooks: async () => ({
-        status: 'ready', executable: codexExecutable, verifyExecutable: () => job.calls.push(['<verify-executable>']),
+        status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => job.calls.push(['<verify-executable>']),
       }),
       readCodexBinding: () => null,
       ...choice,
@@ -10303,7 +10305,7 @@ test('929 admits only a known versioned native Codex install', async (t) => {
   assert.equal(requireVersionedCodex(executable, (requestedRelease) => {
     lookedUp.push(requestedRelease);
     return releaseDir;
-  }), undefined);
+  }), release);
   assert.deepEqual(lookedUp, [release], 'mise must be asked for the concrete release');
 
   const fixed = makeCodex(join(root, 'fixed'));
@@ -10322,6 +10324,227 @@ test('929 admits only a known versioned native Codex install', async (t) => {
   assert.throws(() => requireVersionedCodex(executable, () => alias), unavailable, 'lookup reports a symlink release directory');
   assert.throws(() => requireVersionedCodex(join(missing, 'bin', 'codex'), () => missing), unavailable, 'nonexistent install');
   assert.throws(() => requireVersionedCodex(executable, () => { throw new Error('release unavailable'); }), unavailable, 'missing lookup');
+});
+
+// new behaviour; declared failure `Codex selector is unavailable`: the runnable interface would run the machine's root-owned pacman against its real database.
+test('307 selects a mise Codex first and queries the package only when mise selects none', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const selectCodex = Reflect.get(await import('./coordinator.mjs'), 'selectCodex');
+  assert.equal(typeof selectCodex, 'function', 'Codex selector is unavailable');
+
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-select-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const release = '0.173.0-alpha.4';
+  const releaseDir = join(root, 'mise', 'installs', 'codex', release);
+  const executable = join(releaseDir, 'bin', 'codex');
+  mkdirSync(dirname(executable), { recursive: true });
+  writeFileSync(executable, '', { mode: 0o755 });
+  const packaged = { executable: '/usr/lib/openai-codex/bin/codex', release: '0.177.3' };
+  const choose = (which, queryPackage = packaged) => {
+    const queried = [];
+    const looked = [];
+    const run = () => selectCodex({ which: () => which, findRelease: (requested) => (looked.push(requested), releaseDir),
+      queryPackage: () => { queried.push('query'); if (queryPackage instanceof Error) throw queryPackage; return queryPackage; } });
+    return { run, queried, looked };
+  };
+
+  const valid = choose(executable);
+  assert.deepEqual(valid.run(), { executable, release });
+  assert.deepEqual(valid.looked, [release], 'mise is asked for the concrete release');
+  assert.deepEqual(valid.queried, [], 'a valid mise Codex never queries the package');
+
+  const invalid = choose(join(root, 'fixed', 'codex'));
+  assert.throws(invalid.run, /version-addressed mise Codex installation/);
+  assert.deepEqual(invalid.queried, [], 'an invalid mise Codex never falls through to the package');
+
+  const none = choose(null);
+  assert.deepEqual(none.run(), packaged);
+  assert.deepEqual(none.queried, ['query']);
+
+  const refused = choose(null, new Error('package query is not trustworthy: /usr/bin/pacman is not owned by root'));
+  assert.throws(refused.run, { message: 'no Codex installation the preflight can verify: mise selects none for the integration root, '
+    + 'and package query is not trustworthy: /usr/bin/pacman is not owned by root' });
+});
+
+// new behaviour; declared failure `native Codex executable pin is unavailable`
+test('307 refuses a launcher wrapper as the native Codex app-server', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const coordinator = await import('./coordinator.mjs');
+  const pinCodexExecutable = Reflect.get(coordinator, 'pinCodexExecutable');
+  const requireResponderIdentity = Reflect.get(coordinator, 'requireResponderIdentity');
+  assert.equal(typeof pinCodexExecutable, 'function', 'native Codex executable pin is unavailable');
+  assert.equal(typeof requireResponderIdentity, 'function', 'native Codex executable pin is unavailable');
+
+  const executable = '/fixture/mise/installs/codex/0.171.0/bin/codex';
+  const release = '0.171.0';
+  const client = 'fabraik-hook-inspection';
+  const answer = { pid: 4242, executable, release, client, userAgent: `${client}/${release} (fixture)` };
+  const evidence = ({ children = ['', ''], cmdline = [executable, 'app-server', '--listen', 'stdio://'], threads = ['4242', '4243'] } = {}) => ({
+    list: (path) => {
+      assert.equal(path, '/proc/4242/task');
+      return threads;
+    },
+    read: (path) => {
+      const child = /^\/proc\/4242\/task\/(\d+)\/children$/.exec(path);
+      if (child) return children[threads.indexOf(child[1])];
+      assert.equal(path, '/proc/4242/cmdline');
+      return `${cmdline.join('\0')}\0`;
+    },
+  });
+  const pinned = 'native Codex app-server is not the pinned executable: ';
+  assert.equal(requireResponderIdentity(answer, evidence()), undefined, 'the matching responder passes');
+  assert.throws(() => requireResponderIdentity(answer, evidence({ children: ['', '4300 '] })), { message: `${pinned}it has child processes` });
+  assert.throws(() => requireResponderIdentity(answer, evidence({ cmdline: ['/usr/bin/node', executable, 'app-server', '--listen', 'stdio://'] })),
+    { message: `${pinned}its command line differs from its start` });
+  assert.throws(() => requireResponderIdentity(answer, evidence({ children: ['4300', ''], cmdline: ['/bin/sh', executable] })),
+    { message: `${pinned}it has child processes` }, 'children are checked before the command line');
+  assert.throws(() => requireResponderIdentity({ ...answer, userAgent: `${client}/0.177.3 (fixture)` }, evidence()),
+    { message: `${pinned}it reports ${client}/0.177.3 (fixture), not ${client}/0.171.0` });
+  assert.throws(() => requireResponderIdentity({ ...answer, userAgent: `${client}/0.171.01 (fixture)` }, evidence()),
+    { message: `${pinned}it reports ${client}/0.171.01 (fixture), not ${client}/0.171.0` }, 'the release ends at a space');
+  const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+  assert.throws(() => requireResponderIdentity(answer, { ...evidence(), read: () => { throw denied; } }),
+    { message: `${pinned}its process evidence is unreadable (EACCES)` });
+  assert.throws(() => requireResponderIdentity(answer, { ...evidence(), list: () => { throw new Error('gone'); } }),
+    { message: `${pinned}its process evidence is unreadable (gone)` });
+
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-pin-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const native = join(folder, 'native', 'codex');
+  const script = join(folder, 'script', 'codex');
+  const link = join(folder, 'link', 'codex');
+  for (const file of [native, script, link]) mkdirSync(dirname(file));
+  writeFileSync(native, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), { mode: 0o755 });
+  writeFileSync(script, '#!/bin/sh\nexec "$0.real" "$@"\n', { mode: 0o755 });
+  symlinkSync(native, link);
+
+  const pin = pinCodexExecutable(native, release);
+  assert.equal(pin.executable, native);
+  assert.equal(pin.release, release);
+  assert.equal(pin.verifyExecutable(), undefined, 'a native executable verifies');
+  const wrapper = pinCodexExecutable(script, release);
+  assert.throws(wrapper.verifyExecutable, { message: `native Codex executable ${script} is not a native executable` });
+  assert.throws(() => pinCodexExecutable(link, release), { message: `native Codex executable ${link} is not a canonical regular file` });
+});
+
+// new behaviour; declared failure `native Codex executable pin is unavailable`
+test('307 refuses a changed native Codex executable generation', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pinCodexExecutable = Reflect.get(await import('./coordinator.mjs'), 'pinCodexExecutable');
+  assert.equal(typeof pinCodexExecutable, 'function', 'native Codex executable pin is unavailable');
+
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-generation-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
+  const changed = (executable) => ({ message: `native Codex executable ${executable} changed since the preflight` });
+  const place = (name) => {
+    const executable = join(folder, name, 'codex');
+    mkdirSync(dirname(executable));
+    writeFileSync(executable, elf, { mode: 0o755 });
+    return executable;
+  };
+
+  const replaced = place('replaced');
+  const pin = pinCodexExecutable(replaced, '0.171.0');
+  assert.equal(pin.verifyExecutable(), undefined, 'the pinned file verifies before any replacement');
+  writeFileSync(`${replaced}.new`, elf, { mode: 0o755 });
+  renameSync(`${replaced}.new`, replaced);
+  assert.throws(pin.verifyExecutable, changed(replaced), 'a native file renamed over the pinned path is another generation');
+
+  const removed = place('removed');
+  const gone = pinCodexExecutable(removed, '0.171.0');
+  unlinkSync(removed);
+  assert.throws(gone.verifyExecutable, changed(removed), 'a removed file');
+
+  const linked = place('linked');
+  const other = place('other');
+  const swapped = pinCodexExecutable(linked, '0.171.0');
+  unlinkSync(linked);
+  symlinkSync(other, linked);
+  assert.throws(swapped.verifyExecutable, changed(linked), 'a symbolic link to another native file');
+});
+
+// new behaviour; declared failure `packaged Codex verifier is unavailable`
+test('307 admits only a native codex the openai-codex package records and only root can write', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const coordinator = await import('./coordinator.mjs');
+  const queryCodexPackage = Reflect.get(coordinator, 'queryCodexPackage');
+  const requirePackagedCodex = Reflect.get(coordinator, 'requirePackagedCodex');
+  assert.equal(typeof queryCodexPackage, 'function', 'packaged Codex verifier is unavailable');
+  assert.equal(typeof requirePackagedCodex, 'function', 'packaged Codex verifier is unavailable');
+
+  const TYPE = { file: 0o100000, directory: 0o040000, link: 0o120000, fifo: 0o010000 };
+  let inode = 0;
+  const node = (kind, uid, permission) => ({ uid, mode: TYPE[kind] | permission, dev: 1, ino: ++inode,
+    isFile: () => kind === 'file', isDirectory: () => kind === 'directory', isSymbolicLink: () => kind === 'link', isFIFO: () => kind === 'fifo' });
+  const full = '1:0.177.3-2';
+  const entry = `/var/lib/pacman/local/openai-codex-${full}`;
+  const library = '/usr/lib/openai-codex/bin/codex';
+  /** The packaged world as root leaves it; each case changes one node. */
+  const world = (changes = {}) => {
+    const nodes = {};
+    for (const folder of ['/', '/usr', '/usr/bin', '/usr/lib', '/usr/lib/openai-codex', '/usr/lib/openai-codex/bin', '/etc', '/var', '/var/lib',
+      '/var/lib/pacman', '/var/lib/pacman/local', entry]) nodes[folder] = node('directory', 0, 0o755);
+    for (const [file, permission] of [['/usr/bin/pacman', 0o755], ['/etc/pacman.conf', 0o644], ['/usr/bin/codex', 0o755], [library, 0o755],
+      [`${entry}/files`, 0o644]]) nodes[file] = node('file', 0, permission);
+    Object.assign(nodes, changes);
+    return { nodes, lstat: (path) => {
+      if (!(path in nodes)) throw Object.assign(new Error(`no ${path}`), { code: 'ENOENT' });
+      return nodes[path];
+    } };
+  };
+  const listed = ['/usr/', '/usr/bin/', '/usr/bin/codex', '/usr/lib/', '/usr/lib/openai-codex/', '/usr/lib/openai-codex/bin/', library];
+  const nativeFiles = (...paths) => { const seen = []; return { seen, native: (path) => (seen.push(path), paths.includes(path)) }; };
+  const isRefusal = (error) => error instanceof Error && error.constructor === Error && error.message !== '';
+
+  const calls = [];
+  const queried = queryCodexPackage({ lstat: world().lstat, run: (file, args, options) => {
+    calls.push({ file, args, options });
+    return args[4] === '-Qlq' ? `${listed.join('\n')}\n` : `openai-codex ${full}\n`;
+  } });
+  assert.deepEqual(queried, { files: listed, query: `openai-codex ${full}` });
+  const pacman = (action) => ({ file: '/usr/bin/pacman', args: ['--config', '/etc/pacman.conf', '--dbpath', '/var/lib/pacman/', action, 'openai-codex'],
+    options: { env: { LC_ALL: 'C', PATH: '/usr/bin' }, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 } });
+  assert.deepEqual(calls.sort((a, b) => a.args[4].localeCompare(b.args[4])), [pacman('-Q'), pacman('-Qlq')]);
+
+  for (const [label, changes] of [
+    ['a program owned by another user', { '/usr/bin/pacman': node('file', 1000, 0o755) }],
+    ['a database writable by group and others', { '/var/lib/pacman/local': node('directory', 0, 0o775) }],
+  ]) {
+    const ran = [];
+    assert.throws(() => queryCodexPackage({ lstat: world(changes).lstat, run: () => ran.push('run') }),
+      { message: /^package query is not trustworthy: \/\S+ / }, label);
+    assert.deepEqual(ran, [], `${label}: nothing runs`);
+  }
+  assert.throws(() => queryCodexPackage({ lstat: world({ [entry]: node('directory', 1000, 0o755) }).lstat,
+    run: (file, args) => (args[4] === '-Qlq' ? `${library}\n` : `openai-codex ${full}\n`) }), isRefusal, 'a package entry another user owns');
+  assert.throws(() => queryCodexPackage({ lstat: world().lstat, run: (file, args) => (args[4] === '-Qlq' ? `${library}\n` : 'openai-codex-other 1-1\n') }),
+    isRefusal, 'a query that is not the package');
+
+  const admitted = nativeFiles(library);
+  assert.deepEqual(requirePackagedCodex(listed, `openai-codex ${full}`, { lstat: world().lstat, native: admitted.native }),
+    { executable: library, release: '0.177.3' });
+  assert.deepEqual(requirePackagedCodex(listed, 'openai-codex 0.177.3-1', { lstat: world().lstat, native: nativeFiles(library).native }),
+    { executable: library, release: '0.177.3' });
+
+  for (const [label, changes] of [
+    ['a file another user owns, with native bytes', { [library]: node('file', 1000, 0o755) }],
+    ['a group-writable file', { [library]: node('file', 0, 0o775) }],
+    ['an ancestor another user owns', { '/usr/lib/openai-codex': node('directory', 1000, 0o755) }],
+    ['an other-writable ancestor', { '/usr/lib/openai-codex/bin': node('directory', 0, 0o757) }],
+    ['a symbolic link ancestor', { '/usr/lib/openai-codex': node('link', 0, 0o755) }],
+    ['a listed codex that is a pipe', { [library]: node('fifo', 0, 0o755) }],
+  ]) {
+    const natives = nativeFiles(library);
+    assert.throws(() => requirePackagedCodex(listed, `openai-codex ${full}`, { lstat: world(changes).lstat, native: natives.native }), isRefusal, label);
+    assert.deepEqual(natives.seen, [], `${label}: no byte is read before trust`);
+  }
+  assert.throws(() => requirePackagedCodex(['/usr/', '/usr/share/', '/usr/share/doc/openai-codex/README'], `openai-codex ${full}`,
+    { lstat: world().lstat, native: nativeFiles(library).native }), isRefusal, 'a root-owned codex the package does not list');
+  assert.throws(() => requirePackagedCodex(['/usr/bin/codex'], `openai-codex ${full}`, { lstat: world().lstat, native: nativeFiles(library).native }),
+    isRefusal, 'only the launcher script is listed');
+  assert.throws(() => requirePackagedCodex(listed, 'openai-codex 0.177.3alpha1-1', { lstat: world().lstat, native: nativeFiles(library).native }),
+    isRefusal, 'a package version that is not a Codex release');
 });
 
 function codexHookWireFixture(t) {
@@ -10390,13 +10613,14 @@ function codexHookWireFixture(t) {
     assert.match(initialize.message.params.clientInfo.name, /^fabraik\b/i, label);
     assert.equal(initialize.message.params.capabilities.experimentalApi, true, label);
     assert.equal(initialized.message.id, undefined, label);
+    assert.deepEqual(made.calls().filter(({ tool }) => tool === 'codex-decoy'), [], `${label}: the codex on PATH never runs`);
     assert.deepEqual(list.message.params, { cwds: [made.root] }, label);
   };
   const report = (change) => (root) => ({ data: [{ cwd: root, hooks: change(rows(root)), errors: [] }] });
   return { fixture, start, callsOfInterest, assertRead, report, rows };
 }
 
-const nativeCodexIdentityRefusal = /^(?=.*\bnative Codex executable\b)(?=.*\bidentity\b)(?=.*\b(?:unverified|could not|cannot|failed)\b)/im;
+const nativeCodexIdentityRefusal = /native Codex app-server is not the pinned executable: its command line differs from its start/;
 
 // existing behaviour
 test('967 holds real Codex child launch until the Bash guard is verified', (t) => {
@@ -10409,7 +10633,7 @@ test('967 holds real Codex child launch until the Bash guard is verified', (t) =
   assertRead(trusted, calls, 'the native hook inventory is read with no delivery hook flag');
   const output = held.stdout + held.stderr;
   assert.equal(held.status, 1, output);
-  // The fixture executable is a script. Its responding process runs Node, so a valid inventory cannot establish Codex identity.
+  // The fixture executable is a script. Its responding process runs Node, so its command line differs from its start.
   assert.match(output, nativeCodexIdentityRefusal);
   assert.deepEqual(calls.slice(4), [], 'trusted registrations hold before any Herdr or GitHub mutation');
 
@@ -10434,7 +10658,8 @@ test('967 holds real Codex child launch until the Bash guard is verified', (t) =
     const held = start(refused);
     assert.equal(held.status, 1, `${label}: ${held.stdout}${held.stderr}`);
     assert.match(held.stdout + held.stderr, cause, label);
-    assert.doesNotMatch(held.stdout + held.stderr, /native Codex executable[^\n]*identity/, `${label}: not the identity refusal`);
+    assert.doesNotMatch(held.stdout + held.stderr, nativeCodexIdentityRefusal, `${label}: not the responder refusal`);
+    assert.doesNotMatch(held.stdout + held.stderr, /is not a native executable/, `${label}: not the file refusal`);
     const calls = callsOfInterest(refused);
     assertRead(refused, calls, label);
     assert.deepEqual(calls.slice(4), [], `${label} holds before any Herdr or GitHub mutation`);
@@ -10473,6 +10698,19 @@ test('1126 Codex jobs require the exact trusted question hook', (t) => {
     'wrong timeout': beforeIdentity,
     untrusted: beforeIdentity,
   });
+});
+
+// new behaviour: the PATH decoy exits 1, so a start that spawned the PATH codex would reach an app-server failure instead.
+test('307 refuses a selected mise Codex that is not version-addressed before any app-server', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { fixture, start } = codexHookWireFixture(t);
+  const made = fixture();
+  made.fake('mise', `process.stdout.write(args[0] === 'which' ? 'codex' : '');`, false);
+  const held = start(made);
+  const output = held.stdout + held.stderr;
+  assert.equal(held.status, 1, output);
+  assert.match(output, /does not match a version-addressed mise Codex installation/);
+  assert.deepEqual(made.calls().filter(({ tool }) => ['codex', 'codex-rpc', 'codex-decoy'].includes(tool)), [], 'no Codex process starts');
 });
 
 // new behaviour
@@ -10684,7 +10922,7 @@ test('1159 a model of the other runtime is refused before anything starts', asyn
     assert.deepEqual(job.runs(), [], 'no job is launched');
   };
   await refuse({
-    checkCodexHooks: async () => ({ status: 'ready', executable: codexExecutable, verifyExecutable: () => {} }),
+    checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} }),
     readCodexBinding: () => null,
     runtimeOverride: 'codex',
     jobChoice: { model: 'fable', effort: 'low', runtime: 'claude' },
@@ -10908,7 +11146,7 @@ test('1159 a fresh start naming only a model runs on that model\'s runtime', asy
     const job = jobFixture({ root, spaces: [space('spother', 'elsewhere'), space('spproject1', 'fabraik', [['tbjob5', 'job 5']], null, root)], pages: READY_BOARD() });
     if (parentRuntime === 'codex') job.details.t0 = { ...codex, status: { app: 'codex', state: 'working' }, address: 't0', cwd: root };
     const git = gitFor(settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: parentRuntime, model: 'sonnet', effort: 'high' } }), [], { root });
-    const code = await job.start(5, { git, jobChoice: choice, checkCodexHooks: async () => ({ status: 'ready', executable: codexExecutable, verifyExecutable: () => {} }), readCodexBinding: () => null });
+    const code = await job.start(5, { git, jobChoice: choice, checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} }), readCodexBinding: () => null });
     assert.equal(code, 0, `${choice.model}: ${job.lines.join('\n')}`);
     const [run] = job.runs();
     assert.ok(run, `${choice.model}: a job launched`);
@@ -11477,7 +11715,7 @@ test('coordinator home: a Codex job for an enrolled project is refused before an
     const status = await job.start(5, { coordinatorRoot: home, git: gitFor(settings, [], { root: enrolled, branches }),
       checkCodexHooks: async () => {
         hooks.push('checked');
-        return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
+        return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
       },
       readCodexBinding: () => null, platform: 'darwin', ...options });
     return { status, hooks };
@@ -11521,7 +11759,7 @@ test('coordinator home: a Linux Codex job for an enrolled project launches at th
     git: gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root: enrolled, branches: [], origin: `https://github.com/${repository}.git` }),
     checkCodexHooks: async ({ root }) => {
       hookRoots.push(root);
-      return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
+      return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
     },
     readCodexBinding: () => null });
   assert.equal(status, 0, job.lines.join('\n'));
@@ -11598,7 +11836,7 @@ function enrolledCodexJob(t, { argv, live = false, tab = 'tbprojjob5', branches 
     git: gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root: enrolled, branches, origin: `https://github.com/${repository}.git` }),
     checkCodexHooks: async ({ root }) => {
       hookRoots.push(root);
-      return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
+      return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
     },
     readCodexBinding: ({ root, address }) => {
       bindingRoots.push(root);
@@ -11738,7 +11976,7 @@ test("89 an enrolled Codex resume or continue is held when the Home's Codex hook
     const { job, start, store } = enrolledCodexJob(row, options);
     const listing = () => (existsSync(store) ? readdirSync(store).sort() : []);
     const before = listing();
-    const status = await start({ checkCodexHooks: async () => ({ status: 'untrusted', executable: codexExecutable, verifyExecutable: () => {} }) });
+    const status = await start({ checkCodexHooks: async () => ({ status: 'untrusted', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} }) });
     const said = `${label}: ${job.lines.join('\n')}`;
     assert.equal(status, 1, said);
     assert.ok(job.lines.some((line) => line.includes('Codex child launch is held pending job binding and guard activation')), said);
@@ -12455,7 +12693,7 @@ test('coordinator home: a Codex default runtime for an enrolled project is refus
     git: gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root: enrolled, branches: [] }),
     checkCodexHooks: async () => {
       hooks.push('checked');
-      return { status: 'ready', executable: codexExecutable, verifyExecutable: () => {} };
+      return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
     },
     readCodexBinding: () => null, platform: 'win32' });
   assert.equal(status, 1, job.lines.join('\n'));
