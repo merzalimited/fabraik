@@ -78,7 +78,7 @@ import { checkableProjectName, coordinatedHomeProjects, localHomeProject, readEn
 import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
-import { checkEnrollment, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { checkEnrollment, chooseCodexHome, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readCap } from './lib/settings-state.mjs';
 import { isCanonicalLeadFolder } from './lib/pre-approved-run.mjs';
@@ -102,15 +102,17 @@ function installedFile(root, path) {
   return file;
 }
 
-// This connection only initializes and makes one read request. It never starts a thread or a turn. The responder check
-// runs on the reply, while the app-server is still alive, and its refusal is returned for the caller to raise in order.
+// This connection only initializes and makes one read request. It never starts a thread or a turn. It runs under
+// `codexHome`, which `initialize` must report back. The responder check runs on the reply, while the app-server is still
+// alive, and its refusal is returned for the caller to raise in order.
 /** @param {'hooks/list' | 'thread/items/list'} request
  * @param {{ cwds: string[] } | { threadId: string, limit: number }} params
  * @param {{ executable: string, release: string }} pin
+ * @param {string} codexHome
  * @returns {Promise<{ reply: { data?: unknown, nextCursor?: unknown }, responder: Error | undefined }>} */
-async function readNativeAppServer(root, request, params, pin) {
+async function readNativeAppServer(root, request, params, pin, codexHome) {
   const client = request === 'hooks/list' ? 'fabraik-hook-inspection' : 'fabraik-claim-history';
-  const child = spawn(pin.executable, ['app-server', '--listen', 'stdio://'], { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = spawn(pin.executable, ['app-server', '--listen', 'stdio://'], { cwd: root, env: { ...process.env, CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'ignore'] });
   const closed = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
   const exitCause = ({ code, signal }) => `app-server exited with ${signal ?? `code ${code}`}`;
   const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
@@ -156,6 +158,7 @@ async function readNativeAppServer(root, request, params, pin) {
             if (![reply.userAgent, reply.codexHome, reply.platformFamily, reply.platformOs].every((value) => typeof value === 'string' && value)) {
               throw new Error('app-server initialize returned incomplete server information');
             }
+            if (reply.codexHome !== codexHome) throw new Error(`app-server used Codex home ${reply.codexHome}, not ${codexHome}`);
             userAgent = reply.userAgent;
             method = request;
             id = 2;
@@ -211,7 +214,18 @@ async function checkCodexHooks({ root }) {
     };
     const selected = selectCodex({ which, findRelease: (release) => mise(['where', `codex@${release}`]), queryPackage });
     const pin = pinCodexExecutable(selected.executable, selected.release);
-    const { reply: { data }, responder } = await readNativeAppServer(root, 'hooks/list', { cwds: [root] }, pin);
+    const accountHome = () => {
+      try {
+        return execFileSync('omarchy-agent-account-home', ['codex'], {
+          encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024,
+        }).trim();
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null;
+        throw error;
+      }
+    };
+    const codexHome = chooseCodexHome(process.env, homedir(), accountHome);
+    const { reply: { data }, responder } = await readNativeAppServer(root, 'hooks/list', { cwds: [root] }, pin, codexHome);
     if (!Array.isArray(data) || data.length !== 1 || data[0]?.cwd !== root) throw new Error('hooks/list did not report exactly the integration root');
     const { hooks, errors } = data[0];
     if (!Array.isArray(hooks) || !Array.isArray(errors)) throw new Error('hooks/list returned an incomplete inventory');
@@ -242,7 +256,7 @@ async function checkCodexHooks({ root }) {
     if (prompting) throw new Error(`enabled registration ${prompting.key} is ${prompting.trustStatus}`);
     if (responder) throw responder;
     pin.verifyExecutable();
-    return { status: 'ready', executable: pin.executable, release: pin.release, verifyExecutable: pin.verifyExecutable };
+    return { status: 'ready', executable: pin.executable, release: pin.release, codexHome, verifyExecutable: pin.verifyExecutable };
   } catch (error) {
     throw new Error(`Codex native hook preflight failed. ${/** @type {Error} */ (error).message}. Inspect /hooks in Codex for the exact definitions.`);
   }
@@ -253,7 +267,7 @@ async function checkCodexHooks({ root }) {
 async function readCodexClaimHistory({ root, threadId }, preflight) {
   const limit = 20;
   preflight.verifyExecutable();
-  const { reply: { data, nextCursor }, responder } = await readNativeAppServer(root, 'thread/items/list', { threadId, limit }, preflight);
+  const { reply: { data, nextCursor }, responder } = await readNativeAppServer(root, 'thread/items/list', { threadId, limit }, preflight, preflight.codexHome);
   if (responder) throw responder;
   preflight.verifyExecutable();
   if (!Array.isArray(data) || data.length > limit || nextCursor !== null) throw new Error('Codex claim history did not return one complete bounded page');
