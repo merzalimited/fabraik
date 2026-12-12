@@ -64,5 +64,3 @@ export function readDetails(tracker, { executor, linear, jira, azure, markdown, 
     github: () => fetchCardDetails(executor, numbers, started, board),
   }[tracker]();
 }
-
-export const isFailedEmptyRead = (tracker, items) => tracker === 'github' && items.length === 0;

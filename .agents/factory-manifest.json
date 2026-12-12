@@ -1537,7 +1537,7 @@
     },
     {
       "path": "scripts/lib/board-read.mjs",
-      "sha256": "1de608f716da2080f47868d32ef5595df324af3babc2fac71e74cee473351de1"
+      "sha256": "eb3139f9818fee95b6fc14249ed65cc421184c4ea324d88bdb4895df68afa2d7"
     },
     {
       "path": "scripts/lib/board-rules.mjs",
@@ -1769,11 +1769,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "e6642321b685682133b7a80a471c6f138ec4cc0bfd90d1396b6af9e19f6d8734"
+      "sha256": "f8ee1d7e1fdebeeef9d7a5e64c9da5b9c769c0d373738ed761fc6432489a5040"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "cb82402985ff34cf44395877ddfb8c90f603b883a9e4ce46e340b3de54885156"
+      "sha256": "5e3ec45d22e1c2aee7ad3a6a7e6f881ee8f7493e4f0004f3eb764722fa2982c5"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

@@ -531,11 +531,9 @@ test('a failed source is reported with its cause', (t) => {
   ]);
   assert.deepEqual(shown(unread.document.items), []);
 
-  // A GitHub board that lists nothing is an auth, network or project problem, not an empty board.
+  // A GitHub board that exists and lists nothing is an empty board, not a failed source.
   const empty = read({ page: leanBoardPage([]), details: {}, jobs: {} });
-  assert.deepEqual(failedSources(empty.document), [
-    { name: 'board', ok: false, error: 'the board read returned no cards: an auth, network or project problem, not an empty board' },
-  ]);
+  assert.deepEqual(failedSources(empty.document), []);
   assert.deepEqual(shown(empty.document.items), []);
 
   // A merge digest that cannot be read is null, never the empty list that reads as "nothing merged".
@@ -733,14 +731,14 @@ test('a board that cannot be read is null, never empty', () => {
   const offline = collect({
     root: ROOT, tracker: 'github', executor: () => { throw new Error('gh: offline'); }, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
   });
-  // A GitHub board that lists nothing is an auth, network or project problem, not an empty board.
+  // A GitHub board that exists and lists nothing is an empty board: available, with no cards.
   const { document: empty } = read({ page: leanBoardPage([]), details: {}, jobs: {} });
 
   assert.deepEqual(failedSources(offline), [{ name: 'board', ok: false, error: 'gh: offline' }]);
-  assert.deepEqual(failedSources(empty), [
-    { name: 'board', ok: false, error: 'the board read returned no cards: an auth, network or project problem, not an empty board' },
-  ]);
-  assert.deepEqual([offline.board, empty.board], [null, null]);
+  assert.deepEqual(failedSources(empty), []);
+  assert.deepEqual(empty.sources.find((source) => source.name === 'board'), { name: 'board', ok: true });
+  assert.equal(offline.board, null);
+  assert.deepEqual(empty.board.cards, []);
 });
 
 test('a board that stays unavailable is reported in plain words with no raw command', () => {
@@ -950,7 +948,7 @@ const SCOPED = ['## Why', '', 'The panel needs it.', '', '## What to build', '',
  * @typedef {{ login: string | null | (() => string), heads: Record<number, string>, dirty: number[], files: Record<string, string>,
  *   cards: Record<number, ModelCard>, order?: number[], filed?: Record<string, unknown[]>, issues?: unknown, items?: unknown,
  *   positionReply?: unknown, removedColumn?: string, settingText?: string, settingOid?: string, duringAct?: (args: string[]) => void,
- *   foreignLaterPage?: boolean }} Model
+ *   foreignLaterPage?: boolean, boardFails?: string }} Model
  * @typedef {(model: Model) => void} Edit
  * @typedef {[string, { card: number | string, action: string, reply?: string, item?: number }, (Edit | null)?, (Edit | null)?, (string | null)?, string?]} ActRow
  */
@@ -1203,8 +1201,11 @@ function actExec(model) {
     if (writes.length > recorded) model.duringAct?.(args);
     return reply;
   };
-  const board = () => [leanBoardPage((model.order ?? Object.keys(model.cards).map(Number)).filter((number) => !cardOf(number).closed && !cardOf(number).unlisted)
-    .map((number) => card(number, model.cards[number].title, model.cards[number].status, model.cards[number].labels)))];
+  const board = () => {
+    if (model.boardFails !== undefined) throw new Error(model.boardFails);
+    return [leanBoardPage((model.order ?? Object.keys(model.cards).map(Number)).filter((number) => !cardOf(number).closed && !cardOf(number).unlisted)
+      .map((number) => card(number, model.cards[number].title, model.cards[number].status, model.cards[number].labels)))];
+  };
   const { exec, calls } = boardReadExec({ board, other, issues: model.issues, items: model.items });
   return { exec, calls, writes, bodyFiles };
 }
@@ -2320,7 +2321,8 @@ test('ANTI-REGRESSION: a board move writes nothing where the tracker, card, deta
       refused: 'the panel moves cards only on a GitHub board: move them in your tracker' },
     { row: 'card 0', request: { card: 0, move: 'ready', version: hex }, refused: ONE_LINE },
     { row: 'move down', request: { card: 31, move: 'down' }, refused: ONE_LINE },
-    { row: 'a board that cannot be read', request: { card: 31, move: 'ready' }, change: (model) => { model.cards = {}; model.order = []; }, refused: ONE_LINE },
+    { row: 'an empty board', request: { card: 31, move: 'ready' }, change: (model) => { model.cards = {}; model.order = []; }, refused: 'card 31 is not on the board now: refresh the queue' },
+    { row: 'a board that cannot be read', request: { card: 31, move: 'ready' }, change: (model) => { model.boardFails = 'gh: board listing failed'; }, refused: 'the board was not read: gh: board listing failed' },
     { row: 'a card not on the board', request: { card: 99, move: 'ready', version: hex }, refused: 'card 99 is not on the board now: refresh the queue' },
     { row: 'a card whose details were not read', request: { card: 31, move: 'ready' }, change: (model) => { model.cards[31].body = null; },
       refused: 'the details of card 31 were not read: malformed detail: body' },
@@ -2428,7 +2430,6 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
   const ADD = '--add-label';
   const REMOVE = '--remove-label';
   const MARKER = 'show-me-first';
-  const notRead = 'the board was not read: the board read returned no cards: an auth, network or project problem, not an empty board';
   // Each row: the request, the labels its card holds first, the tracker, a change made to the model, the writes it
   // makes, the last line it logs or the line it refuses with, and the labels the card holds after.
   const rows = [
@@ -2446,7 +2447,8 @@ test('ANTI-REGRESSION: show-first writes the marker only where the card is in Re
     { row: 'card 0', request: { card: 0, state: 'on' }, refused: '0 is not a card number' },
     { row: 'card "32"', request: { card: '32', state: 'on' }, refused: '"32" is not a card number' },
     { row: 'state toggle', request: { card: 32, state: 'toggle' }, refused: '"toggle" is not a Show me first state' },
-    { row: 'a board that cannot be read', request: { card: 32, state: 'on' }, change: (model) => { model.cards = {}; model.order = []; }, refused: notRead },
+    { row: 'an empty board', request: { card: 32, state: 'on' }, change: (model) => { model.cards = {}; model.order = []; }, refused: 'card 32 is not on the board now: refresh the queue' },
+    { row: 'a board that cannot be read', request: { card: 32, state: 'on' }, change: (model) => { model.boardFails = 'gh: board listing failed'; }, refused: 'the board was not read: gh: board listing failed' },
     { row: 'a card not on the board', request: { card: 99, state: 'on' }, refused: 'card 99 is not on the board now: refresh the queue' },
     { row: 'a suggestion in Ready', request: { card: 33, state: 'on' }, refused: 'card 33 is a suggestion: accept it first' },
     { row: 'a suggestion in Backlog', request: { card: 38, state: 'off' }, refused: 'card 38 is a suggestion: accept it first' },
