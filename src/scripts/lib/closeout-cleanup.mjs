@@ -1622,9 +1622,9 @@ function ordinaryBranchOptions(git, job) {
   return observedLine(git(...options, 'rev-parse', '--symbolic-full-name', `${job}@{upstream}`)) === main ? options : null;
 }
 
-// Only this exact branch tip is disposable; squash ancestry cannot establish head identity. With `was`, the forced
-// deletion runs in the C locale so Git names the commit it deleted, and a branch that moved before it is recreated there.
-function removeExactBranch(job, expected, { label, expected: name, ordinary = false, was = false }, { git, docker, seams }, branchProofHold) {
+// Only this exact branch tip is disposable; squash ancestry cannot establish head identity. With `compare`, Git's
+// compare-and-delete removes the branch only while it still holds `expected`, so a branch that moved before it is kept.
+function removeExactBranch(job, expected, { label, expected: name, ordinary = false, compare = false }, { git, docker }, branchProofHold) {
   const tip = () => observedLine(git('rev-parse', '--verify', `refs/heads/${job}`));
   if (tip() !== expected) return `${label}: branch tip does not match ${name}`;
   const listing = git('worktree', 'list', '--porcelain', '-z');
@@ -1637,27 +1637,13 @@ function removeExactBranch(job, expected, { label, expected: name, ordinary = fa
   if (tip() !== expected) return `${label}: branch tip changed before deletion`;
   const branchFailure = branchProofHold();
   if (branchFailure) return branchFailure;
-  const forced = ['branch', '-D', '--', job];
-  const deletion = ordinary
-    ? git(...options, 'branch', '-d', '--', job)
-    : was
-      ? seams.run(seams.git.command, seams.root ? ['-C', seams.root, ...forced] : forced, { env: { ...seams.git.env, LC_ALL: 'C' } })
-      : git(...forced);
-  // Ordinary deletion can succeed with a warning when local HEAD trails its selected upstream.
-  if (ordinary ? deletion.status !== 0 : !completeCommand(deletion)) return `${label}: exact branch deletion failed`;
-  if (was) {
-    const prefix = `Deleted branch ${job} (was `;
-    const abbreviated = deletion.stdout.startsWith(prefix) && deletion.stdout.endsWith(').\n') ? deletion.stdout.slice(prefix.length, -3) : '';
-    const deleted = /^[0-9a-f]{4,64}$/.test(abbreviated) ? observedLine(git('rev-parse', '--verify', '--quiet', `${abbreviated}^{commit}`)) : null;
-    if (!deleted || !FULL_COMMIT.test(deleted)) {
-      return `${label}: deleted at an unverified commit; expected ${expected}; git said: ${JSON.stringify(deletion.stdout + deletion.stderr)}`;
-    }
-    if (deleted !== expected) {
-      // An empty old value makes update-ref create the branch only where nothing has taken its name since.
-      const recreated = git('update-ref', `refs/heads/${job}`, deleted, '');
-      return completeCommand(recreated) ? `${label}: moved to ${deleted} before its deletion; recreated at ${deleted}`
-        : `${label}: moved to ${deleted} before its deletion and could not be recreated`;
-    }
+  if (compare) {
+    const deletion = git('update-ref', '-d', `refs/heads/${job}`, expected);
+    if (!completeCommand(deletion)) return `${label}: moved before its deletion or could not be deleted: ${describe(deletion)}`;
+  } else {
+    const deletion = ordinary ? git(...options, 'branch', '-d', '--', job) : git('branch', '-D', '--', job);
+    // Ordinary deletion can succeed with a warning when local HEAD trails its selected upstream.
+    if (ordinary ? deletion.status !== 0 : !completeCommand(deletion)) return `${label}: exact branch deletion failed`;
   }
   const absent = git('rev-parse', '--verify', '--quiet', `refs/heads/${job}`);
   if (absent.status !== 1 || absent.stdout !== '' || absent.stderr !== '') return `${label}: branch absence could not be verified`;
@@ -2434,7 +2420,7 @@ const TRANSPORT_SUBJECT = /^transport: job\/([1-9]\d*) \S/;
 const TREE_FORMAT = '%(objectmode) %(objecttype) %(objectname)%x09%(path)';
 // Derived from the sources it fingerprints, so a helper's copy is landed wherever its sources are.
 const DERIVED_MANIFEST = '.agents/factory-manifest.json';
-const HELPER_BRANCH = { label: 'helper branch', expected: 'the commit proven landed', was: true };
+const HELPER_BRANCH = { label: 'helper branch', expected: 'the commit proven landed', compare: true };
 const ENROLLED_HELPERS = "an enrolled project's helpers are left to its Home";
 
 /** @typedef {{ id: string, branch: string, ref: string, tip: string }} Helper */
@@ -2476,11 +2462,25 @@ function retainHelperTargets(helpers, own, records, report, reason) {
   }
 }
 
+// Whether the symbolic link `link` reaches the job worktree's node_modules in one of `relations`, its text resolved
+// against its folder and both sides compared in their recorded and canonical forms: { reaches }, or { unresolved }.
+function linkReaches(link, jobPath, relations) {
+  const destination = pathForms(resolve(dirname(link), readlinkSync(link)));
+  if (destination.unresolved) return { unresolved: destination.unresolved };
+  const modules = pathForms(join(jobPath, 'node_modules'));
+  if (modules.unresolved) return { unresolved: modules.unresolved };
+  return { reaches: relates(destination.forms, modules.forms, relations) };
+}
+
 // The reason the job checkout is kept for a helper worktree whose node_modules links into it, or null.
 function helperLinkHold(path, jobPath) {
   const link = join(path, 'node_modules');
   try {
-    if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === `${jobPath}/node_modules`) return `helper worktree ${path} links into its node_modules`;
+    if (lstatSync(link).isSymbolicLink()) {
+      const reach = linkReaches(link, jobPath, ['equal', 'below']);
+      if (reach.unresolved !== undefined) return `helper worktree ${path} could not be checked for a link into it: ${reach.unresolved}`;
+      if (reach.reaches) return `helper worktree ${path} links into its node_modules`;
+    }
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') return `helper worktree ${path} could not be checked for a link into it: ${errorReason(error)}`;
   }
@@ -2489,7 +2489,7 @@ function helperLinkHold(path, jobPath) {
 
 // Retires the card `issue`'s helpers whose work `target.commit` holds, each only once every check passes, and notes, with
 // `options.notes`, each helper no transport commit ties to a card. `target.recheck()` is the caller's reason to stop
-// before the first effect, or null; `target.jobPath` the job worktree a helper's node_modules may link to. `context`
+// before each effect, or null; `target.jobPath` the job worktree a helper's node_modules may link to. `context`
 // carries the git runner, the seams, the worktree records, the Docker inventory the branch deletion verifies, the note
 // sink and `proof`, the branch proof callback. `options.hold` retains every helper with its reason. Returns the paths of
 // the registered helpers it kept.
@@ -2555,7 +2555,7 @@ function helperLanded(git, tip, target) {
   const base = git('merge-base', tip, target);
   const common = completeCommand(base) ? completeLine(base.stdout) : null;
   if (!common || !FULL_COMMIT.test(common)) return unproven(`git merge-base could not be read: ${describe(base)}`);
-  const diff = git('diff', '--name-only', '-z', '--no-renames', common, tip);
+  const diff = git('diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none', common, tip);
   const names = completeCommand(diff) && (diff.stdout === '' || diff.stdout.endsWith('\0')) ? diff.stdout.split('\0').slice(0, -1) : null;
   if (!names || names.includes('')) return unproven(`git diff could not be read: ${describe(diff)}`);
   const paths = names.filter((name) => name !== DERIVED_MANIFEST);
@@ -2616,8 +2616,8 @@ function helperHold(helper, jobPath, context) {
 }
 
 // A helper's contents: { reason } unless git status lists nothing but a node_modules link to the job worktree's, its
-// index flags hide nothing, no other registered worktree and no mount lies at or below it; else { before }, the link's
-// lstat when there is one.
+// index flags hide nothing, no other registered worktree, no mount and no nested checkout lies at or below it; else
+// { before }, the link's lstat when there is one.
 /** @returns {{ reason: string } | { before?: import('node:fs').Stats }} */
 function helperContents(helper, jobPath, { git, records, seams }) {
   const status = git('-C', helper.path, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
@@ -2630,7 +2630,7 @@ function helperContents(helper, jobPath, { git, records, seams }) {
       const link = join(helper.path, path);
       try {
         const stat = lstatSync(link);
-        if (stat.isSymbolicLink() && readlinkSync(link) === `${jobPath}/node_modules`) {
+        if (stat.isSymbolicLink() && linkReaches(link, jobPath, ['equal']).reaches) {
           before = stat;
           continue;
         }
@@ -2652,13 +2652,13 @@ function helperContents(helper, jobPath, { git, records, seams }) {
     if (resolved.unresolved) return { reason: `could not be compared with the registered worktree ${path}: ${resolved.unresolved}` };
     if (relates(resolved.forms, helper.forms, ['equal', 'below'])) return { reason: `holds the registered worktree ${path}` };
   }
-  const mounted = worktreeContents(helper, seams, false);
-  return mounted ? { reason: mounted } : { before };
+  const inside = worktreeContents(helper, seams, true);
+  return inside ? { reason: inside } : { before };
 }
 
 // A registered helper worktree's removal once its read-only holds pass: its unlock, then each effect directly after a
-// full helperHold, its proven link and then the worktree, never forced. `retain` reports a failure; a worktree it
-// unlocked is then locked again. Returns whether the worktree is kept.
+// full helperHold and the caller's recheck, its proven link and then the worktree, never forced. `retain` reports a
+// failure; a worktree it unlocked is then locked again. Returns whether the worktree is kept.
 /** @param {Helper} helper @param {WorktreeRecord} record */
 function retireHelperWorktree(helper, record, target, context, report, retain) {
   const { git, seams } = context;
@@ -2694,6 +2694,8 @@ function retireHelperWorktree(helper, record, target, context, report, retain) {
   if (before) {
     held = hold();
     if ('reason' in held) return kept(held.reason);
+    const moved = target.recheck();
+    if (moved) return kept(moved);
     const link = join(path, 'node_modules');
     const unlinked = removal(link, before);
     if (unlinked) return kept(`its node_modules link: ${unlinked}`);
@@ -2706,7 +2708,7 @@ function retireHelperWorktree(helper, record, target, context, report, retain) {
     retained ??= reason;
   }, () => null, { forced: false, head: helper.tip, contents: () => {
     const last = hold();
-    return 'reason' in last ? last.reason : null;
+    return 'reason' in last ? last.reason : target.recheck();
   } }, new Map());
   if (retained) return kept(retained);
   report.removed('helper worktree', path);
