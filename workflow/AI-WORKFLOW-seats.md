@@ -137,7 +137,9 @@ skill](../.agents/skills/cross-review/SKILL.md#4-review-a-plan-before-the-build)
 Every seat that plans, builds or reviews code reads the coding standards before it starts, as
 [`AGENTS.md`](../AGENTS.md#coding-standards-and-the-executed-test-bar) says. The standards also set what a test or tool
 may cost, and the plan makes that choice. A builder cannot change a plan once it arrives. So a standard read only at
-build time reaches the work after the plan fixes its design, and a finding then costs a replan.
+build time reaches the work after the plan fixes its design, and a finding then costs a replan. The plan also declares
+its threat boundary: the actors it trusts, the adversaries it guards against and the authority each slice holds.
+Reviewers judge security findings within it.
 
 ### Seat settings in an adopting repository
 

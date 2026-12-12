@@ -133,7 +133,7 @@ regenerates any artifact the `generated artifacts` row of the Conventions table 
 [`.agents/REPOSITORY.md`](../.agents/REPOSITORY.md) names, and the session commits it with its source. Nobody merges
 such an artifact by hand, and the hooks keep it from landing stale.
 
-The `tester` seat runs after a committed slice that changes a protected invariant, or whose test's discrimination is in doubt; any other fix or feature relies on its red-before-green run and fresh review instead. It breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and runs the tests that claim to cover it. A break the tests leave green goes back to a builder before any review starts, as a review finding would. The tester uses a private temporary folder for test runs and fixes nothing. [The `resume` skill's tester reference](../.agents/skills/resume/references/tester.md) owns its steps.
+The `tester` seat runs after a committed slice that changes a protected invariant, or whose test's discrimination is in doubt; any other fix or feature relies on its red-before-green run and fresh review instead. It breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and runs the tests that claim to cover it. A break the tests leave green goes back to a builder before any review starts, as a true review finding would, and the tester's run on the repair counts against the job's two repair passes. The tester uses a private temporary folder for test runs and fixes nothing. [The `resume` skill's tester reference](../.agents/skills/resume/references/tester.md) owns its steps.
 
 [The `resume` skill](../.agents/skills/resume/SKILL.md#5-build) owns the build steps under "5. Build".
 
@@ -149,7 +149,7 @@ Then the selected tier's required reviews read the final tree. Two questions cho
 and how far does the damage reach if it is wrong? The answers choose the `document`, `code` or `sign-off` tier that
 [the review line](AI-WORKFLOW.md#the-review-line) records. A true finding is repaired as the build step assigns and the
 session verifies it again; a pass scoped to the repair reviews it only where [the repair
-rule](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review) asks for one. The session dismisses a false finding with a reason.
+rule](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review) asks for one. A job has two repair passes in all, whichever seat checks the repair, and only the owner's yes to one named pass adds one. The session dismisses a false finding with a reason.
 [The `resume` skill](../.agents/skills/resume/SKILL.md#6-verify-and-review) owns the tiers, the reviewer routes and the
 repair rounds, under "6. Verify and review". [The cross-review route](../.agents/skills/cross-review/SKILL.md) uses a shared runner to freeze inputs and launch
 the independent paired passes. The route keeps a manual fallback when the runner cannot complete.
@@ -359,7 +359,7 @@ the two.
 | The session stops while a plan awaits approval | The agents have built nothing; the branch, claim and plan stay on that machine | A later session there presents the plan and asks again; an earlier approval does not carry over |
 | A check passes but misses part of the claim | The receipt is green, yet the check never observes that part | That part of acceptance stays unproved; a receipt cannot show that the session chose the right command |
 | A review finding is true | The reviewer names a real defect or gap | A builder repairs it and the session verifies it, or the session takes it to the owner where judgment remains |
-| Two repair passes still raise true findings | The second reviewer repair pass still raises findings | The session settles or simplifies it where that needs no reviewer pass, and otherwise asks the owner, as [the repair stop rule](../.agents/skills/resume/references/review-and-push.md#6-verify-and-review) says |
+| A job's two repair passes still leave true findings | The second repair pass of the job still leaves findings, whichever seat ran it | The session settles or simplifies what needs no further pass, and otherwise asks the owner with each round's findings and the smallest design that meets the card, as [the repair stop rule](../.agents/skills/resume/references/review-routes.md#repair-stop) says |
 | A reviewer is unreachable | A usage, sign-in or provider failure | The substitution route runs and the pull request body declares it; unavailable is never a clean review |
 | `main` moves during delivery | The job's base and the remote history differ | The session rebases while draft, and receipt reuse decides which checks run again |
 | A required check fails, or the pull request is blocked or closed | The merge watch ends with its reason | The session reports it and returns the pull request to draft before pushing a repair |
