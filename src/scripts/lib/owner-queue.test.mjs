@@ -736,6 +736,7 @@ test('a board that cannot be read is null, never empty', () => {
 
   assert.deepEqual(failedSources(offline), [{ name: 'board', ok: false, error: 'gh: offline' }]);
   assert.deepEqual(failedSources(empty), []);
+  assert.deepEqual(empty.sources.find((source) => source.name === 'board'), { name: 'board', ok: true });
   assert.equal(offline.board, null);
   assert.deepEqual(empty.board.cards, []);
 });
@@ -1202,10 +1203,9 @@ function actExec(model) {
   };
   const board = () => {
     if (model.boardFails !== undefined) throw new Error(model.boardFails);
-    return boardPages();
+    return [leanBoardPage((model.order ?? Object.keys(model.cards).map(Number)).filter((number) => !cardOf(number).closed && !cardOf(number).unlisted)
+      .map((number) => card(number, model.cards[number].title, model.cards[number].status, model.cards[number].labels)))];
   };
-  const boardPages = () => [leanBoardPage((model.order ?? Object.keys(model.cards).map(Number)).filter((number) => !cardOf(number).closed && !cardOf(number).unlisted)
-    .map((number) => card(number, model.cards[number].title, model.cards[number].status, model.cards[number].labels)))];
   const { exec, calls } = boardReadExec({ board, other, issues: model.issues, items: model.items });
   return { exec, calls, writes, bodyFiles };
 }

@@ -70,8 +70,7 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
 ## Limits
 
 - **Unreadable is never left out or empty.** The panel records a repository's board as unreadable, with its cause, when the
-  board read fails. The same holds when a GitHub read lists no cards, or when a card's content does not resolve. No
-  partial list stands in for it.
+  board read fails. The same holds when a card's content does not resolve. No partial list stands in for it.
 - **Unread details.** A card whose details were not read keeps its column, place and blockers. It records its cause in
   place of its claim and what it waits on, so its claim is not known.
 - **Unnamed sources.** When a queue source such as worktrees fails, the board names that source. A card with no

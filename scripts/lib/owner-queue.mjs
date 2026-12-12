@@ -31,8 +31,8 @@
 //
 // A bad read is a problem with its cause. A source that cannot be read (the board, card details, wait level,
 // worktree list or digest) is listed in sources with its error and contributes no item. The board is a failed
-// source when the GitHub read returned no card or some card's content did not resolve. Details fail when any open
-// card's details or comments were not read in whole. Such a card is not classified.
+// source when its read fails or some card's content did not resolve; a board with no cards is an empty board.
+// Details fail when any open card's details or comments were not read in whole. Such a card is not classified.
 //
 //
 // Every item carries `version`, `itemVersion` of what the panel shows and what it was drawn from, so `act` writes only
