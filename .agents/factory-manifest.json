@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "8cab6bcfed64b153265c2d0fff7ae80b1c56ef0f5e6b86b59ac5047aa93748c0"
+      "sha256": "237348b187d0fdcf31ccc7da65bab8de52abd1734a9df2a564aabbab327cdec1"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -343,7 +343,7 @@
     },
     {
       "path": ".agents/skills/resume/references/plan-review.md",
-      "sha256": "02f855e356d046a9f0de93f155a2d4e2cdf8cd33d71217cf7e76bdb46010a2f8"
+      "sha256": "dcae6e2079fe35151f0b5e4299f95e41c42eebd7eb87d1e687e3236a1f5a2455"
     },
     {
       "path": ".agents/skills/resume/references/pre-approved-deliver.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "ddf902359ec59ca0ff1442904309c4cca45f883f9257973832d5284a87bbdf3e"
+      "sha256": "3cacaa2dd2d99638417b2c0efc48c948fa6260e44bf1dcc1580a9b10c7f3bc56"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -391,7 +391,7 @@
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
-      "sha256": "498117b25f3434728080dffa021307ffb9f4f30f6bd2ac93fc8c80d5bd9ebb11"
+      "sha256": "0f6d196c3a494293206c282b2d98b95982cef24c38148e1ed23d7ef5c3c516d2"
     },
     {
       "path": ".agents/skills/resume/references/sweep-intake.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "8cab6bcfed64b153265c2d0fff7ae80b1c56ef0f5e6b86b59ac5047aa93748c0"
+      "sha256": "237348b187d0fdcf31ccc7da65bab8de52abd1734a9df2a564aabbab327cdec1"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
@@ -1011,7 +1011,7 @@
     },
     {
       "path": ".claude/skills/resume/references/plan-review.md",
-      "sha256": "02f855e356d046a9f0de93f155a2d4e2cdf8cd33d71217cf7e76bdb46010a2f8"
+      "sha256": "dcae6e2079fe35151f0b5e4299f95e41c42eebd7eb87d1e687e3236a1f5a2455"
     },
     {
       "path": ".claude/skills/resume/references/pre-approved-deliver.md",
@@ -1047,7 +1047,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "ddf902359ec59ca0ff1442904309c4cca45f883f9257973832d5284a87bbdf3e"
+      "sha256": "3cacaa2dd2d99638417b2c0efc48c948fa6260e44bf1dcc1580a9b10c7f3bc56"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
@@ -1059,7 +1059,7 @@
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",
-      "sha256": "498117b25f3434728080dffa021307ffb9f4f30f6bd2ac93fc8c80d5bd9ebb11"
+      "sha256": "0f6d196c3a494293206c282b2d98b95982cef24c38148e1ed23d7ef5c3c516d2"
     },
     {
       "path": ".claude/skills/resume/references/sweep-intake.md",

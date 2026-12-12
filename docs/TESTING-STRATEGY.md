@@ -146,12 +146,12 @@ invariant.
 
 The architect fixes the observer, independent expectations and acceptance examples before implementation, then
 proposes the mode per claim; the orchestrator validates the proposal and applies the subject floor.
-The builder follows the handed-off mode and cannot reinterpret or downgrade it. The reviewer independently derives
-the claims and classifications from the issue and final diff before reading the recorded selection. Only a mode below
-the subject floor, a claim the selection leaves out, or evidence short of what its mode requires is a finding; any other
-difference is none. The orchestrator resolves it with a new selection and fresh evidence, checked by a scoped repair
-pass that counts against the **Repair stop** in `resume`'s review routes reference; reaching that stop never waives
-the evidence the mode requires.
+The builder follows the handed-off mode and cannot reinterpret or downgrade it. The reviewer independently derives the
+claims and classifications from the issue and final diff before reading the recorded selection. Only a mode below the
+subject floor or below the mode its tests' labels set, a claim the selection leaves out, or evidence short of what its
+mode requires is a finding; any other difference is none. The orchestrator resolves it with a new selection and fresh
+evidence, checked by a scoped repair pass that counts against the **Repair stop** in `resume`'s review routes reference;
+reaching that stop never waives the evidence the mode requires.
 
 ## 5. Economics
 

@@ -313,32 +313,35 @@ or Claude, matching the primary reviewer) and record the fallback in `## Review`
 
 **Repair** is the bullet of that name under "6. Verify and review" in [review-and-push.md](review-and-push.md).
 
-A job has two repair passes in all, since a job whose repairs keep finding new kinds of fault, or keep building what
-the card never asked for, does not converge by repairing more. A pass is any seat's check of repaired work, a `tester` run and a return to the
-seat that wrote the plan once building began included, and any review a classification finding, a delivery repair or a
-rebase sends the job back through: the resolved files' review in [Deliver](deliver.md#delivery), and a Herdr job's
-setback review after its final rebase and fresh review before a queue retry in [herdr-job.md](herdr-job.md). A carried
-review, a retry that needs no new review, an attempt of the external review add-on, which follows its own skill, and a
-settlement the session makes as **Repair** says are none. The job's worklog records the kinds of true
-findings the first review and each pass raised, and any named-pass yes, and a job delivered from a cloud draft carries
-that record in the draft's Review findings block. A resumed job reads that record first, and the session counts it
-before any pass starts, after a clean second pass too; a count it cannot read is spent.
+A job has two repair passes in all, since a job whose repairs keep finding new kinds of fault, or keep building what the
+card never asked for, does not converge by repairing more. A pass is any seat's check of repaired work, a `tester` run
+and a return to the seat that wrote the plan once building began included, and any review a classification finding, a
+delivery repair or a rebase sends the job back through: the resolved files' review in [Deliver](deliver.md#delivery),
+and a Herdr job's setback review after its final rebase and fresh review before a queue retry in
+[herdr-job.md](herdr-job.md). A carried review, a retry that needs no new review, an attempt of the external review
+add-on, which follows its own skill, and a settlement the session makes as **Repair** says are none. The job's worklog
+records each pass before it starts, the kinds of true findings the first review and each pass raised, and any named-pass
+yes, which the pass it buys spends; a job delivered from a cloud draft also keeps that record in the draft's Review
+findings block, updated before each pass starts, and carries the approved plan's `Threat boundary` there for any review
+that finishes locally. A resumed job reads that record first, and the session counts it before any pass starts, after a
+clean second pass too; a count it cannot read is spent.
 
 An owner yes renews nothing. Past the cap only a yes to one named pass buys it: a push approval, a marker release or a
 deferral approval buys none, and an owner's approval of optional machinery adds no acceptance criterion. Where the cap
 is spent and work still needs a pass, the job asks the owner for one named pass or recommends parking the card.
 
-A pass is non-converging when it raises a true finding of a kind neither the first review nor an earlier pass raised. When the second pass, or a named pass
-after it, still leaves true findings, no further pass runs: judge them. Where the job is non-converging, or most passes' true findings
-land on code, tests or a refusal the job added that the card's acceptance criteria do not name, stop repairing and
-recommend to the owner, never more repair, either parking the card or the smallest design without such additions that
-still meets every acceptance criterion and keeps every required test and constraint, saying what it gives up. The job
-builds the owner's pick, and findings it removes are settled by removal; where the removal is a repair **Repair** sends
-to a reviewer seat, it stays unsettled until a re-check the owner directs has run. Otherwise the session settles a
-remaining finding itself as **Repair** says, or simplifies its claim by cutting it and linking its owning rule, only
-where the result needs no pass. Every other remaining finding goes to the owner unsettled, as a choice with a
-recommendation, and so does one that needs an unsettled design, owner judgment or evidence that cannot be bounded, or
-that would change the card's outcome, product meaning or a trade-off it rests on.
+A pass is non-converging when it raises a true finding of a kind neither the first review nor an earlier pass raised.
+When the second pass, or a named pass after it, still leaves true findings, no further pass runs: judge them. Where the
+job is non-converging, or most passes' true findings land on code, tests or a refusal the job added that the card's
+acceptance criteria do not name, stop repairing and recommend to the owner, never more repair, either parking the card
+or the smallest design without such additions that still meets every acceptance criterion and keeps every required test
+and constraint, saying what it gives up. The job builds the owner's pick, and findings it removes are settled by
+removal; where the removal is a repair **Repair** sends to a reviewer seat, it stays unsettled until a re-check the
+owner directs has run. Otherwise the session settles a remaining finding itself as **Repair** says, or simplifies its
+claim by cutting it and linking its owning rule, only where the result needs no pass. Every other remaining finding goes
+to the owner unsettled, as a choice with a recommendation, and so does one that needs an unsettled design, owner
+judgment or evidence that cannot be bounded, or that would change the card's outcome, product meaning or a trade-off it
+rests on.
 
 The owner may defer a true finding **Repair** lets him set aside, except one on behaviour the card requires or one that
 a test does not discriminate a protected invariant: at any round, that finding is never deferred and never ships

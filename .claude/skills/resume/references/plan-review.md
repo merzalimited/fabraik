@@ -20,7 +20,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   misconfiguration and an agent's own plain tool calls are the adversaries. Input validation and security findings are
   judged within it, and no boundary narrows a harm the first standing security guarantee in `AGENTS.md` keeps strict.
 - **Destructive automation.** New destructive automation, code that removes files, branches, worktrees, processes or
-  records it selects itself, always needs a card of its own and is never added to another card's plan or build, since
-  it can remove what no review scoped it to. Its removal delegates to a native non-force primitive and keeps and
-  reports any target it is unsure of, as closeout's plain `git worktree remove <exact-path>` of a verified helper
-  does. A remedy that would need it names instead the smallest safe design that meets the card.
+  records, whether it selects them or a caller names them, beyond what it created in the same run, always needs a card
+  of its own and is never added to another card's plan or build, since it can remove what no review scoped it to. Its
+  removal delegates to a native non-force primitive and keeps and reports any target it is unsure of, as closeout's
+  plain `git worktree remove <exact-path>` of a verified helper does. A remedy that would need it names instead the
+  smallest safe design that meets the card.
