@@ -61,6 +61,9 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
 ## Where it comes from
 
 - **The board.** The board read that each repository's collector, `scripts/owner-queue.mjs`, already makes for the queue.
+  A project that a registered Home enrolls is read through that Home's `owner-queue.mjs`, never a script in its clone: the
+  Home's project list names the clone, and the Home reads its board and merge reports. A clone that is also registered on
+  its own is read once, through its Home.
 - **Card claims.** The newest comment on a card that begins with `Claim:`. It names the machine and runtime that took the
   card.
 
@@ -75,6 +78,10 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   named wait may still be waiting.
 - **Place in the column.** Only a GitHub board read that left no card out gives a card its place. Other trackers, and a
   read that recovered omitted cards, give no place, and the board says why.
+- **Enrolled projects.** The panel shows an enrolled project's cards and merge report. Its actions (answer, relay, undo,
+  move and Show me first) still run the clone's own scripts, so they are refused unless the clone is registered on its own
+  and carries them. When a Home's project list cannot be
+  read, the Home's problem line names the cause and the panel withholds each folder under that Home's `projects/`. The Home's board read recognises an enrolled board's epics by the Home's own card kinds.
 - **Repositories without a queue reader.** A repository with no queue reader has no entry, and its problem line says
   why.
 - **Logos.** Only a space on this machine shows its logo. A space on another machine keeps Herdr's letter tile, as does

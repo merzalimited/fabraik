@@ -17,6 +17,7 @@ import { basename, join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import * as config from './board-config.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
+import { cardKindsProblem, enrollingHome } from './home-project.mjs';
 import { LONG_TOKEN, draftFault, fileOnce, filedIssue, placeInBacklog, redact, retroDraftsSection } from './owner-queue.mjs';
 import { kindTypesOf, trackerOf } from './tracker.mjs';
 
@@ -356,9 +357,33 @@ function interleaved(lists) {
   return all;
 }
 
-// What a card for `repository` may carry, read from the board settings in `folder`, or why none can be offered.
-async function targetOf(repository, folder, loadConfig) {
+// What a card for `repository` may carry, or why none can be offered. A folder some Home lists as an enrolled project takes
+// its card kinds from that Home's entry and its routing from that Home's board settings, never the product's, and gets no
+// card where that entry names a repository other than the folder's origin `repository`; every other folder is read from
+// its own board settings in `folder`.
+async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
+  /** @type {ReturnType<typeof enrollingHome>} */
+  let found = null;
+  if (repository.toLowerCase() !== OWN.toLowerCase()) {
+    try {
+      found = enrollingHome(folder, [...(homeRoot === undefined ? [] : [homeRoot]), ...folders]);
+    } catch (error) {
+      return { fault: /** @type {Error} */ (error).message };
+    }
+  }
   try {
+    if (found !== null) {
+      if (found.entry.repository.toLowerCase() !== repository.toLowerCase()) {
+        return { fault: `its Home enrolls that folder as ${found.entry.repository}, not ${repository}, so run check-enrollment` };
+      }
+      const { cardKinds } = found.entry;
+      if (cardKinds === undefined) return { fault: 'its Home records no card kinds for that project, so run check-enrollment' };
+      const problem = cardKindsProblem(cardKinds);
+      if (problem) return { fault: `its Home records a cardKinds for that project that ${problem}, so run check-enrollment` };
+      const board = /** @type {any} */ (found.home === homeRoot ? config : await loadConfig(found.home)); // any because the config is parsed JSON
+      const types = cardKinds.types;
+      return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? cardKinds.labels) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };
+    }
     const board = /** @type {any} */ (repository.toLowerCase() === OWN.toLowerCase() ? config : await loadConfig(folder)); // any because the config is parsed JSON that trackerOf reads
     if (trackerOf(board) !== 'github') return { fault: 'that project does not keep its cards as GitHub issues' };
     const types = kindTypesOf(board);
@@ -454,13 +479,14 @@ function bodyOf({ week, proposals, wrong, left }) {
 }
 
 // The week's write-up: the model's entries for `turns` that pass every check, numbered, with what was left out.
-async function writeUp({ turns, projects, unread, broken, week }, { run, loadConfig }) {
+async function writeUp({ turns, projects, unread, broken, week }, { run, loadConfig, homeRoot }) {
   const left = { noChats: turns.length === 0, unread, broken, malformed: 0, unregistered: 0, unquoted: 0, over: 0, unfit: 0 };
   const kept = { proposals: /** @type {any[]} */ ([]), wrong: /** @type {unknown[]} */ ([]) }; // any because proposals are parsed model JSON the loop checks
   if (turns.length > 0) {
     const targets = new Map();
+    const folders = projects.map((project) => project.folder);
     for (const { repository, folder } of projects) {
-      if (!targets.has(repository)) targets.set(repository, await targetOf(repository, folder, loadConfig));
+      if (!targets.has(repository)) targets.set(repository, await targetOf(repository, folder, { loadConfig, homeRoot, folders }));
     }
     const registered = new Map([...targets.keys()].map((repository) => [repository.toLowerCase(), repository]));
     const inputs = modelInputs(turns);
@@ -508,7 +534,7 @@ async function writeUp({ turns, projects, unread, broken, week }, { run, loadCon
 }
 
 // Files the week's retro unless it is filed, and returns the line to print.
-async function retro({ home, workstream }, { run, now, env, userHome, files, loadConfig }) {
+async function retro({ home, workstream }, { run, now, env, userHome, files, loadConfig, homeRoot }) {
   if (trackerOf(config) !== 'github') throw new Error('the weekly retro is filed as a GitHub issue, and this repository does not keep its cards as GitHub issues');
   const exec = (args) => run('gh', args);
   const login = exec(['api', 'user', '--jq', '.login']).trim();
@@ -546,7 +572,7 @@ async function retro({ home, workstream }, { run, now, env, userHome, files, loa
     ...await claudeTurns(env.CLAUDE_CONFIG_DIR ?? join(userHome, '.claude'), files, projectOf, window, broken),
     ...await codexTurns(env.CODEX_HOME ?? join(userHome, '.codex'), files, projectOf, projectAt, window, broken),
   ].sort((a, b) => a.repository.localeCompare(b.repository) || a.session.localeCompare(b.session) || a.at - b.at);
-  const body = await writeUp({ turns, projects, unread, broken: broken.lines, week: window.week }, { run, loadConfig });
+  const body = await writeUp({ turns, projects, unread, broken: broken.lines, week: window.week }, { run, loadConfig, homeRoot });
 
   const types = kindTypesOf(config);
   const kind = types ? ['--type', types.task] : ['--label', config.KIND_LABELS.task];
@@ -560,16 +586,17 @@ async function retro({ home, workstream }, { run, now, env, userHome, files, loa
  * `already filed: ` where the week's issue stood before this run; 2 with the usage line for any other argument shape,
  * before any read; 1 with one line where it could not. `run(program, args, { cwd, input })` runs `gh`, `git` and
  * `claude` and returns what they print, `files` reads the histories, and `loadConfig(folder)` resolves to the board
- * settings of another registered project.
+ * settings of another registered project or Home, and `homeRoot` is this repository's root, a Home candidate where unset
+ * means none.
  */
-export async function main(args, { run, now, env, userHome, files, loadConfig, output }) {
+export async function main(args, { run, now, env, userHome, files, loadConfig, homeRoot, output }) {
   const request = readArgs(args);
   if (request === null) {
     output.error(USAGE);
     return 2;
   }
   try {
-    output.log(await retro(request, { run, now, env, userHome, files, loadConfig }));
+    output.log(await retro(request, { run, now, env, userHome, files, loadConfig, homeRoot }));
     return 0;
   } catch (error) {
     output.error(`local-retro: ${/** @type {Error} */ (error).message.replace(/\s*[\r\n]+\s*/g, ' ')}`);

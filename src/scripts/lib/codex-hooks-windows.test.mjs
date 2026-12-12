@@ -122,7 +122,7 @@ function withStopRepo(fn) {
   const repo = mkdtempSync(join(realpathSync(tmpdir()), 'codex hooks windows-'));
   try {
     for (const file of ['.codex/hooks/verify-green.mjs', '.codex/hooks/verify-green.sh', 'scripts/lib/posix-shell.mjs', 'scripts/lib/run-folder.mjs', 'scripts/lib/run-receipt.mjs', 'scripts/run-log.mjs',
-      ...['home-project', 'merge-evidence', 'runtimes', 'factory-sync', 'seat-settings', 'check-agents', 'job-cards', 'gh-exec'].map((name) => `scripts/lib/${name}.mjs`)]) {
+      ...['home-project', 'tracker', 'merge-evidence', 'runtimes', 'factory-sync', 'seat-settings', 'check-agents', 'job-cards', 'gh-exec'].map((name) => `scripts/lib/${name}.mjs`)]) {
       mkdirSync(dirname(join(repo, file)), { recursive: true });
       copyFileSync(resolve(ROOT, file), join(repo, file));
     }

@@ -15,7 +15,8 @@ refuse an unknown name, an entry without `"coordinated": true` or a clone whose 
 Run `node scripts/coordinator.mjs check-enrollment --project <name>` from the home root for the listed project.
 Its "Repository ID" check compares the entry's `repositoryId` with the ID GitHub gives the clone's origin, and a failed
 one prints the ID to record. Record it as `repositoryId`, with the clone at `<home>/projects/<name>`, in the reviewed
-project-list change. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the
+project-list change. Its "Card kinds" check prints the `cardKinds` to record in the same entry: `labels`, plus `types` for an organisation
+project that uses native issue types. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the
 same change. Resolve any Coordinator or retained Codex job warnings before launching the project's jobs
 from Home.
 

@@ -18,7 +18,7 @@ export function trackerOf(config) {
   return tracker;
 }
 
-const KINDS = ['epic', 'feature', 'task', 'bug', 'docs'];
+export const KINDS = ['epic', 'feature', 'task', 'bug', 'docs'];
 
 // A configuration without KIND_TYPES keeps its kinds as labels and answers null. One that exports it
 // chooses GitHub native issue types, which only a GitHub organisation's repositories have, and is

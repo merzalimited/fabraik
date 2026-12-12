@@ -155,6 +155,8 @@ function world(t, { kit = routed, registered = ['own', 'other'] } = {}) {
     afterCreate: /** @type {(() => void) | null} */ (null),
     calls: /** @type {{ program: string, args: string[], cwd?: string, input?: string }[]} */ ([]),
     reads: /** @type {string[]} */ ([]),
+    loaded: /** @type {string[]} */ ([]),
+    homeRoot: /** @type {string | undefined} */ (undefined),
     created: /** @type {{ number: number, title: string, body: string, state: string, html_url: string, repo: string, args: string[] }[]} */ ([]),
     closed: /** @type {string[][]} */ ([]),
     writes: /** @type {string[]} */ ([]),
@@ -179,7 +181,9 @@ function world(t, { kit = routed, registered = ['own', 'other'] } = {}) {
           list: (path) => { w.reads.push(path); return diskFiles.list(path); },
           lines: (path) => { w.reads.push(path); return diskFiles.lines(path); },
         },
+        homeRoot: w.homeRoot,
         loadConfig: async (project) => {
+          w.loaded.push(project);
           if (!w.configs[project]) throw new Error(`no board configuration in ${project}`);
           return w.configs[project];
         },
@@ -851,6 +855,189 @@ test('the weekly retro offers no card for a project whose cards are not GitHub i
   assert.deepEqual(proposals.map((entry) => entry.split('\n', 1)[0]), offers.map(([repository], index) => `Proposal ${index + 1} for ${repository}`));
   assert.deepEqual(proposals.map((entry) => entry.includes('\nNo card offered: ')), [true, true, true, true, false, false, true, true]);
   assert.equal(part(body, 'Left out').trim(), '- Project not read because its origin is not a GitHub address: mirror');
+});
+
+// new behaviour: a registered folder that a Home lists as enrolled takes its card kinds from that Home's list entry and its
+// routing from that Home's own board settings, never from the product; an unlisted folder keeps its own settings. Every
+// value below is written by hand and differs per source, so the source of a draft shows in the draft.
+const HOME_LABELS = { epic: 'epic', feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
+const HOME_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
+const PRODUCT_LABELS = { epic: 'p-epic', feature: 'p-feature', task: 'product-task', bug: 'p-bug', docs: 'p-docs' };
+const PRODUCT_TYPES = { epic: 'PEpic', feature: 'PFeature', task: 'ProductTask', bug: 'PBug', docs: 'PDocs' };
+const TYPED = 'example-owner/typed-repo';
+const SOLO = 'example-owner/solo-repo';
+const HUB = 'example-owner/hub-repo';
+const listEntry = (path, name, repository, more = {}) => ({
+  name, path, repository, board: { tracker: 'github', owner: 'example-owner', project: 2 }, coordinated: true, ...more,
+});
+const writeList = (folder, text) => {
+  mkdirSync(join(folder, '.agents'), { recursive: true });
+  writeFileSync(join(folder, '.agents', 'home-projects.json'), typeof text === 'string' ? text : JSON.stringify(text));
+};
+const shown = (body) => drafts(body).proposals.map((draft) => [draft.title, draft.repository, draft.label, draft.type, draft.workstream]);
+// Why each proposal's project was offered no card, by repository, or null where it was offered one.
+const reasons = (body) => Object.fromEntries(entries(part(body, 'Proposals')).map((text) => [
+  /^Proposal \d+ for (\S+)/.exec(text)?.[1], /\nNo card offered: ([^\n]*)\./.exec(text)?.[1] ?? null,
+]));
+
+// A run whose own repository is the Home that `list(w)` writes, with two clones under its projects/ that each have a product
+// board configuration of other kinds and routing, `solo`, a registered folder no Home lists, and `more` registered folders.
+function homeWorld(t, list, more = []) {
+  const w = world(t, { registered: ['own', 'own/projects/other', 'own/projects/typed', 'solo', ...more] });
+  Object.assign(w.origins, {
+    [w.folder('own/projects/other')]: `git@github.com:${OTHER}.git`,
+    [w.folder('own/projects/typed')]: `https://github.com/${TYPED}`,
+    [w.folder('solo')]: `https://github.com/${SOLO}.git`,
+    [w.folder('hub')]: `https://github.com/${HUB}.git`,
+  });
+  Object.assign(w.configs, {
+    [w.folder('own/projects/other')]: { ...OTHER_CONFIG, KIND_LABELS: PRODUCT_LABELS, ROUTING_OPTIONS: ['Gamma'] },
+    [w.folder('own/projects/typed')]: {
+      BOARD_OWNER: 'example-owner', BOARD_OWNER_TYPE: 'organization', BOARD_REPOSITORY: 'typed-repo', KIND_LABELS: PRODUCT_LABELS,
+      KIND_TYPES: PRODUCT_TYPES, ROUTING_FIELD: 'Area', ROUTING_OPTIONS: ['Gamma'],
+    },
+    [w.folder('solo')]: { ...OTHER_CONFIG, BOARD_REPOSITORY: 'solo-repo', KIND_LABELS: { ...HOME_LABELS, task: 'solo-chore' }, ROUTING_OPTIONS: ['Alpha'] },
+    [w.folder('hub')]: { ...OTHER_CONFIG, BOARD_REPOSITORY: 'hub-repo', KIND_LABELS: { ...HOME_LABELS, task: 'hub-chore' }, ROUTING_OPTIONS: ['Hub'] },
+  });
+  w.homeRoot = w.folder('own');
+  writeList(w.homeRoot, list(w));
+  w.claude('own/a.jsonl', [said(w.folder('own'), 'Tidy every project board this week')]);
+  return w;
+}
+const proposing = (w, offers) => {
+  w.model = (input) => reply({
+    proposals: offers.map(([repository, draft], index) => ({ repository, summary: `Idea ${index + 1}`, evidence: [quoted(input, 'Tidy every project board this week')], card: draft })),
+  });
+};
+const bothEnrolled = (w) => ({ projects: [
+  listEntry(w.folder('own/projects/other'), 'other', OTHER, { cardKinds: { labels: HOME_LABELS } }),
+  listEntry(w.folder('own/projects/typed'), 'typed', TYPED, { cardKinds: { labels: HOME_LABELS, types: HOME_TYPES } }),
+] });
+
+test('local retro home data: an enrolled project drafts from its Home\'s card kinds and routing, an unlisted one from its own', async (t) => {
+  const w = homeWorld(t, bothEnrolled);
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Product' })],
+    [OTHER, card('Tidy the other board with its product routing', { workstream: 'Gamma' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+    [SOLO, card('Tidy the solo board', { workstream: 'Alpha' })],
+    [SOLO, card('Tidy the solo board with the Home routing', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  assert.deepEqual(shown(w.body()), [
+    ['Tidy the other board', OTHER, 'chore', undefined, 'Product'],
+    ['Tidy the typed board', TYPED, undefined, 'Task', 'Product'],
+    ['Tidy the solo board', SOLO, 'solo-chore', undefined, 'Alpha'],
+  ]);
+  assert.ok(w.loaded.includes(w.folder('solo')), 'an unlisted folder is still loaded from its own settings');
+  assert.deepEqual(w.loaded.filter((folder) => folder.startsWith(w.folder('own/projects'))), [], 'no enrolled product settings are loaded');
+});
+
+test('local retro home data: a Home that is another registered folder gives the routing of its enrolled project', async (t) => {
+  const w = homeWorld(t, () => ({ projects: [] }), ['hub']);
+  writeList(w.folder('hub'), { projects: [listEntry(w.folder('own/projects/other'), 'other', OTHER, { cardKinds: { labels: HOME_LABELS } })] });
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Hub' })],
+    [OTHER, card('Tidy the other board with the retro routing', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  assert.deepEqual(shown(w.body()), [['Tidy the other board', OTHER, 'chore', undefined, 'Hub']]);
+  assert.ok(w.loaded.includes(w.folder('hub')), 'the Home\'s own settings are loaded');
+  assert.ok(!w.loaded.includes(w.folder('own/projects/other')), 'the enrolled product\'s settings are not');
+});
+
+test('local retro home data: a project whose Home list cannot be read gets no card, and a folder outside its projects keeps its own', async (t) => {
+  const w = homeWorld(t, () => '{ not json');
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Product' })],
+    [SOLO, card('Tidy the solo board', { workstream: 'Alpha' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  const why = reasons(w.body());
+  assert.match(why[OTHER] ?? '', /list.*cannot be read|cannot be read.*list/i);
+  assert.ok(!(why[OTHER] ?? '').includes(w.root), 'the reason names no path');
+  assert.equal(why[SOLO], null);
+  assert.deepEqual(shown(w.body()), [['Tidy the solo board', SOLO, 'solo-chore', undefined, 'Alpha']]);
+});
+
+test('local retro home data: an enrolled project whose entry records no card kinds gets no card, with that reason', async (t) => {
+  const w = homeWorld(t, (world) => ({ projects: [
+    listEntry(world.folder('own/projects/other'), 'other', OTHER),
+    listEntry(world.folder('own/projects/typed'), 'typed', TYPED, { cardKinds: { labels: HOME_LABELS, types: HOME_TYPES } }),
+  ] }));
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Product' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  const why = reasons(w.body());
+  assert.match(why[OTHER] ?? '', /card kinds/i);
+  assert.ok(!(why[OTHER] ?? '').includes(w.root), 'the reason names no path');
+  assert.equal(why[TYPED], null);
+  assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
+});
+
+test('local retro home data: an enrolled project whose card kinds are malformed gets no card, naming cardKinds, and its valid sibling still drafts', async (t) => {
+  const w = homeWorld(t, (world) => ({ projects: [
+    listEntry(world.folder('own/projects/other'), 'other', OTHER, { cardKinds: { labels: { epic: 'epic' } } }),
+    listEntry(world.folder('own/projects/typed'), 'typed', TYPED, { cardKinds: { labels: HOME_LABELS, types: HOME_TYPES } }),
+  ] }));
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Product' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  const why = reasons(w.body());
+  assert.match(why[OTHER] ?? '', /cardKinds/);
+  assert.ok(!(why[OTHER] ?? '').includes(w.root), 'the reason names no path');
+  assert.equal(why[TYPED], null);
+  assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
+});
+
+test('local retro home data: a clone that two Homes list gets no card, with that reason', async (t) => {
+  const w = homeWorld(t, bothEnrolled, ['hub']);
+  writeList(w.folder('hub'), { projects: [listEntry(w.folder('own/projects/other'), 'other', OTHER, { cardKinds: { labels: HOME_LABELS } })] });
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Product' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  const why = reasons(w.body());
+  assert.match(why[OTHER] ?? '', /two/i);
+  assert.ok(!(why[OTHER] ?? '').includes(w.root), 'the reason names no path');
+  assert.equal(why[TYPED], null);
+  assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
+});
+
+// new behaviour: card #249, review repair E. Oracle: the repair plan's fault text, naming the entry's repository and then
+// the folder's origin, written by hand.
+test('local retro home data: an enrolled folder whose origin is not its Home entry\'s repository gets no card, naming both', async (t) => {
+  const MOVED = 'example-owner/moved-repo';
+  const w = homeWorld(t, bothEnrolled);
+  w.origins[w.folder('own/projects/other')] = `https://github.com/${MOVED}.git`;
+  proposing(w, [
+    [MOVED, card('Tidy the moved board', { workstream: 'Product' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  const why = reasons(w.body());
+  assert.equal(why[MOVED], `its Home enrolls that folder as ${OTHER}, not ${MOVED}, so run check-enrollment`);
+  assert.equal(why[TYPED], null);
+  assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
 });
 
 test('the weekly retro offers one card for each title in a project', async (t) => {

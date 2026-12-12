@@ -23,7 +23,7 @@ import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
 function copyOwnerQueueToolkit(config = GITHUB_TEST_CONFIG) {
   const copied = copyToolkit(config);
   for (const file of [
-    'pre-approved-run.mjs', 'closeout-cleanup.mjs', 'run-folder.mjs', 'coordinator.mjs', 'job-cards.mjs', 'home-project.mjs',
+    'pre-approved-run.mjs', 'closeout-cleanup.mjs', 'run-folder.mjs', 'coordinator.mjs', 'job-cards.mjs', 'home-project.mjs', 'tracker.mjs',
     'cap-lock.mjs', 'merge-watch.mjs', 'owner-menu.mjs', 'checkout-context.mjs', 'herdr-cleanup.mjs',
   ]) {
     copyFileSync(new URL(`./${file}`, import.meta.url), copied.script(`lib/${file}`));
@@ -40,7 +40,7 @@ const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
   LINEAR_AWAITING, boardReadExec, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, linearBoard, linearIssue, membership, walkedIssue,
 } = await toolkit.load('lib/board-fixtures.mjs');
-const { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } = await toolkit.load('lib/board-config.mjs');
+const { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } = await toolkit.load('lib/board-config.mjs');
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 
@@ -4268,4 +4268,301 @@ test('phone notifications classify only unanswered owner waits', async (t) => {
       assert.equal(JSON.stringify(document.notifications).includes('PRIVATE_SOURCE_ERROR_583'), false);
     });
   }
+});
+
+// The enrolled project a Home's owner queue answers for, each value distinct from the Home's own configured board
+// (BOARD_OWNER's project BOARD_PROJECT_NUMBER and repository BOARD_REPOSITORY), so a read from the wrong source shows.
+const ENROLLED_OWNER = 'enrolled-owner';
+const ENROLLED_PROJECT = 7;
+const ENROLLED_REPOSITORY = `${ENROLLED_OWNER}/enrolled`;
+const ENROLLED_TITLE = 'Enrolled card 27 read from its own board';
+const HOME_BOARD_TITLE = 'Home board card 27 the enrolled queue never shows';
+
+// The fake `gh` of a Home's owner queue: it records each call's arguments, answers the account read, each board owner's
+// type, each repository view, and the board walk, issue walk, card details, merge pull requests and card read of each
+// board or repository the replies file holds by its identity, and refuses any other call.
+const HOME_GH = String.raw`
+const { appendFileSync, readFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(process.env.HOME_QUEUE_CALLS, JSON.stringify(args) + '\n');
+const replies = JSON.parse(readFileSync(process.env.HOME_QUEUE_REPLIES, 'utf8'));
+const call = args.join(' ');
+const query = args.find((arg) => arg.startsWith('query=')) || '';
+const field = (name) => (args.find((arg) => arg.startsWith(name + '=')) || '').slice(name.length + 1);
+const board = /\b(user|organization)\(login:"([^"]+)"\) \{ login projectV2\(number:(\d+)\)/.exec(query);
+const repository = /repository\(owner:"([^"]+)",? name:"([^"]+)"\)/.exec(query);
+let reply;
+if (call === 'api user --jq .login') reply = 'owner\n';
+else if (/^api users\/[^ ]+ --jq \.type$/.test(call)) reply = replies.types[args[1].slice('users/'.length)];
+else if (call === 'repo view ' + args[2] + ' --json id,nameWithOwner') reply = replies.repositories[args[2]];
+else if (board && /\bitems\(first:/.test(query)) reply = replies.boards[board[1] + ':' + board[2] + '#' + board[3]];
+else if (repository && /\bissues\(/.test(query)) reply = replies.issues[repository[1] + '/' + repository[2]];
+else if (repository && query.includes('CardDetails')) reply = replies.details[repository[1] + '/' + repository[2]];
+else if (query.includes('associatedPullRequests')) reply = replies.pulls[field('owner') + '/' + field('name')];
+else if (query.includes('comments(first: 100')) reply = replies.cards[field('owner') + '/' + field('name') + '#' + field('number')];
+if (reply === undefined) {
+  process.stderr.write('fake gh: unexpected call ' + call);
+  process.exitCode = 1;
+} else process.stdout.write(typeof reply === 'string' ? reply : JSON.stringify(reply));
+`;
+
+// The enrolled board's page: leanBoardPage's project, answered by the organization ENROLLED_OWNER as project ENROLLED_PROJECT.
+const enrolledPage = (nodes) => {
+  const project = leanBoardPage(nodes).data[BOARD_OWNER_TYPE];
+  return { data: { organization: { ...project, login: ENROLLED_OWNER, projectV2: { ...project.projectV2, number: ENROLLED_PROJECT } } } };
+};
+
+// A Home at `root` (a fresh folder unless given) whose list enrolls `enrolled`, a clone at projects/enrolled with no
+// scripts folder whose origin is ENROLLED_REPOSITORY and whose job/27 worktree is at worktrees/enrolled/job-27, and lists
+// `listed-only`, a clone at projects/listed-only it does not coordinate. The fake `gh` answers both the enrolled board
+// and repository and the Home's own configured ones, each with its own card 27. `read(args)` runs the toolkit's reader
+// in this process from the Home, `wire(args)` runs `root`'s scripts/owner-queue.mjs as a command from the Home; each
+// gives the exit code, what it printed and refused with, and every `gh` call but the account read as `reads`.
+/** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment. */
+function enrolledHome(t, root, { waiting = true } = {}) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-enrolled-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const home = root ?? join(base, 'home');
+  realGit(base, 'init', '-q', '-b', 'main', home);
+  mkdirSync(join(home, '.agents'), { recursive: true });
+  const clone = join(home, 'projects', 'enrolled');
+  const listed = join(home, 'projects', 'listed-only');
+  for (const [path, slug] of [[clone, ENROLLED_REPOSITORY], [listed, 'listed-owner/listed']]) {
+    realGit(base, 'init', '-q', '-b', 'main', path);
+    realGit(path, 'remote', 'add', 'origin', `https://github.com/${slug}.git`);
+    realGit(path, 'commit', '-q', '--allow-empty', '-m', 'main');
+    realGit(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-27');
+  realGit(clone, 'worktree', 'add', '-q', '-b', 'job/27', worktree);
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [
+    { name: 'enrolled', path: clone, repository: ENROLLED_REPOSITORY, repositoryId: 'R_enrolled',
+      board: { tracker: 'github', owner: ENROLLED_OWNER, project: ENROLLED_PROJECT }, coordinated: true },
+    { name: 'listed-only', path: listed, repository: 'listed-owner/listed', board: { tracker: 'github', owner: 'listed-owner', project: 3 }, coordinated: false },
+  ] }));
+
+  const fake = installFakeGh('owner-queue-enrolled-', HOME_GH);
+  t.after(() => fake.cleanup());
+  const replies = join(base, 'replies.json');
+  const enrolledCard = leanNode({ id: 'PVTI_27', status: 'In progress', routing: 'Platform',
+    content: { __typename: 'Issue', number: 27, title: ENROLLED_TITLE, repository: { nameWithOwner: ENROLLED_REPOSITORY } } });
+  const merged = { ...pullNode({ body: pullBody({ decision: labelledCard('no visual change') }), closes: 27, closesTitle: ENROLLED_TITLE }),
+    url: `https://github.com/${ENROLLED_REPOSITORY}/pull/${PULL}` };
+  const enrolledPulls = pullsRead('R_enrolled', [merged]);
+  enrolledPulls.data.repository.nameWithOwner = ENROLLED_REPOSITORY;
+  writeFileSync(replies, JSON.stringify({
+    types: { [ENROLLED_OWNER]: 'Organization\n', [BOARD_OWNER]: 'User\n' },
+    repositories: {
+      [ENROLLED_REPOSITORY]: { id: 'R_enrolled', nameWithOwner: ENROLLED_REPOSITORY },
+      [BOARD_SLUG]: { id: 'R_home', nameWithOwner: BOARD_SLUG },
+    },
+    boards: {
+      [`organization:${ENROLLED_OWNER}#${ENROLLED_PROJECT}`]: [enrolledPage([enrolledCard])],
+      [`${BOARD_OWNER_TYPE}:${BOARD_OWNER}#${BOARD_PROJECT_NUMBER}`]: [leanBoardPage([card(27, HOME_BOARD_TITLE, 'In progress')])],
+    },
+    issues: { [ENROLLED_REPOSITORY]: [issuesPage([])], [BOARD_SLUG]: [issuesPage([])] },
+    details: {
+      [ENROLLED_REPOSITORY]: { data: { repository: { i27: detail(27, 'Scope of enrolled card 27.', []) } } },
+      [BOARD_SLUG]: { data: { repository: { i27: detail(27, 'Scope of the Home card 27.', []) } } },
+    },
+    pulls: { [ENROLLED_REPOSITORY]: enrolledPulls, [BOARD_SLUG]: pullsRead('R_home', [], false) },
+    cards: { [`${ENROLLED_REPOSITORY}#27`]: cardRead('R_enrolled', 27, ENROLLED_TITLE, [CLAIM, ...(waiting ? [{ body: 'Waiting for you: check', createdAt: '2026-11-14T10:00:00Z' }] : [])]) },
+  }));
+  const readsOf = (calls) => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
+    .filter((args) => args.join(' ') !== 'api user --jq .login');
+  const read = async (args) => {
+    const calls = fake.newCallsFile();
+    const trace = `${calls}-git-trace`;
+    const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls, GIT_TRACE: trace };
+    const saved = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+    const back = process.cwd();
+    const logged = [];
+    const errors = [];
+    Object.assign(process.env, set);
+    process.chdir(home);
+    try {
+      const code = await readerMain(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) });
+      return { code, stdout: logged.join('\n'), errors, reads: readsOf(calls), gitTrace: existsSync(trace) ? readFileSync(trace, 'utf8') : '' };
+    } finally {
+      process.chdir(back);
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  };
+  const wire = (args) => {
+    const calls = fake.newCallsFile();
+    const done = spawnSync(process.execPath, [join(home, 'scripts', 'owner-queue.mjs'), ...args],
+      { cwd: home, encoding: 'utf8', timeout: 30_000, env: fake.env({ HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls }) });
+    return { code: done.status, stdout: done.stdout, stderr: done.stderr, reads: readsOf(calls) };
+  };
+  return { home, clone, listed, worktree, read, wire };
+}
+
+// The boards and the repositories the recorded `gh` calls read, each once in the order first read: a board as
+// `<owner type>:<owner>#<project>`, a repository as `<owner>/<name>`.
+const readSources = (reads) => {
+  const boards = new Set();
+  const repositories = new Set();
+  for (const args of reads) {
+    const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+    const board = /\b(user|organization)\(login:"([^"]+)"\) \{ login projectV2\(number:(\d+)\)/.exec(query);
+    if (board) boards.add(`${board[1]}:${board[2]}#${board[3]}`);
+    const repository = /repository\(owner:"([^"]+)",? name:"([^"]+)"\)/.exec(query);
+    if (repository) repositories.add(`${repository[1]}/${repository[2]}`);
+    const owner = args.find((arg) => arg.startsWith('owner='));
+    const name = args.find((arg) => arg.startsWith('name='));
+    if (owner && name) repositories.add(`${owner.slice('owner='.length)}/${name.slice('name='.length)}`);
+    if (args[0] === 'repo' && args[1] === 'view') repositories.add(args[2]);
+  }
+  return { boards: [...boards], repositories: [...repositories] };
+};
+
+// new behaviour: card #249. Oracle: the plan's `--projects` shape, `{"format":1,"projects":[{name,path}]}` from the
+// Home's coordinated entries, so the uncoordinated entry is left out.
+test('home owner queue: --projects lists the Home\'s coordinated projects by name and clone path and no other', async (t) => {
+  const { clone, read } = enrolledHome(t);
+  const listed = await read(['--projects']);
+  assert.deepEqual(listed.errors, []);
+  assert.equal(listed.code, 0);
+  assert.deepEqual(JSON.parse(listed.stdout), { format: 1, projects: [{ name: 'enrolled', path: clone }] });
+});
+
+// new behaviour: card #249. Oracle: the enrolled entry's hand-written board (organization enrolled-owner, project 7) and
+// repository, distinct from the Home's own configured ones, and the clone's own job/27 worktree, which only git run in
+// the clone lists. new behaviour: card #249, review repair G. Oracle: the repair plan's unread text for the board's
+// coordinator choice.
+test('home owner queue: --project with --clone collects the enrolled project from its own board and repository, running git in its clone', async (t) => {
+  const { clone, worktree, read } = enrolledHome(t);
+  const collected = await read(['--project=enrolled', `--clone=${clone}`]);
+  assert.deepEqual(collected.errors, []);
+  assert.equal(collected.code, 0);
+  const document = JSON.parse(collected.stdout);
+  assert.equal(document.format, 1);
+  assert.deepEqual(document.sources.filter((source) => ['board', 'details', 'worktrees'].includes(source.name)),
+    [{ name: 'board', ok: true }, { name: 'details', ok: true }]);
+  const shownCard = document.board?.cards.find((entry) => entry.card === 27);
+  assert.equal(shownCard?.title, ENROLLED_TITLE, JSON.stringify(document.board));
+  assert.equal(shownCard.worktree, worktree, 'git listed the clone\'s worktrees, not the Home\'s');
+  assert.deepEqual(readSources(collected.reads), { boards: [`organization:${ENROLLED_OWNER}#${ENROLLED_PROJECT}`], repositories: [ENROLLED_REPOSITORY] });
+  assert.deepEqual(collected.reads.filter((args) => args.join(' ').includes(BOARD_OWNER)), [], 'no read names the Home\'s own board');
+  assert.deepEqual(document.board.coordinator, { unread: 'this project is enrolled in a Home, which runs its coordinator' });
+});
+
+// new behaviour: card #249. Oracle: the merge report the existing report command prints for a waited merge, here for the
+// enrolled repository's pull request closing card 27; the Home's own repository answers that no pull request merged.
+test('home owner queue: report with --project and --clone reads the merge report from the enrolled project\'s repository', async (t) => {
+  const { clone, read } = enrolledHome(t);
+  const reported = await read(['report', `--sha=${MERGE}`, '--project=enrolled', `--clone=${clone}`]);
+  assert.deepEqual(reported.errors, []);
+  assert.equal(reported.code, 0);
+  assert.deepEqual(JSON.parse(reported.stdout), {
+    format: 1,
+    sha: MERGE,
+    pull: { number: PULL, title: PULL_TITLE, url: `https://github.com/${ENROLLED_REPOSITORY}/pull/${PULL}` },
+    card: { number: 27, title: ENROLLED_TITLE },
+    changed: LABELLED_CHANGED,
+    checks: CHECK_LINES,
+    noScreen: true,
+    outcome: 'waited',
+    waiting: 'Waiting for you: check',
+    screenshots: [],
+  });
+  assert.deepEqual(readSources(reported.reads).repositories, [ENROLLED_REPOSITORY]);
+  assert.deepEqual(reported.reads.filter((args) => args.join(' ').includes(BOARD_OWNER)), [], 'no read names the Home\'s own repository');
+});
+
+// new behaviour: card #249 (repair C). Oracle: the repair plan's Repair C, and a Home's jobs being judged under the Home's
+// settings (herdr-home.md), which a report run in the enrolled clone cannot read; GIT_TRACE records every git command run.
+test('home owner queue: an enrolled merge with no waiting record reports unread, naming its Home, and never reads the product\'s settings', async (t) => {
+  const { clone, read } = enrolledHome(t, undefined, { waiting: false });
+  const reported = await read(['report', `--sha=${MERGE}`, '--project=enrolled', `--clone=${clone}`]);
+  assert.deepEqual(reported.errors, []);
+  assert.equal(reported.code, 0);
+  const document = JSON.parse(reported.stdout);
+  assert.equal(document.outcome, 'unread', JSON.stringify(document));
+  assert.equal(document.lasting, true);
+  assert.match(document.cause, /Home/);
+  assert.equal(document.cause.includes(clone), false, 'the cause names no local path');
+  assert.equal(reported.gitTrace.includes('factory-settings.json'), false, 'the product\'s settings are never read');
+  assert.equal(reported.gitTrace.includes(`${MERGE}^1`), false, 'the merge\'s first parent, where the settings would be read, is never looked up');
+});
+
+// new behaviour: card #249. Oracle: the plan's refusals, each exit 1 with one plain cause and no board read, for the
+// queue and the report alike; a swapped origin names both repositories.
+test('home owner queue: an unknown, uncoordinated, mismatched or swapped-origin project is refused with exit 1 and its cause before any board read', async (t) => {
+  const { clone, listed, read } = enrolledHome(t);
+  const rows = /** @type {[string, string, string, RegExp[], (() => void)?][]} */ ([
+    ['an unknown project', 'missing', clone, [/missing/]],
+    ['an uncoordinated entry', 'listed-only', listed, [/listed-only/, /coordinated/]],
+    ['a clone that is not the entry\'s folder', 'enrolled', listed, [new RegExp(listed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))]],
+    ['a swapped origin', 'enrolled', clone, [/listed-owner\/listed/, /enrolled-owner\/enrolled/],
+      () => realGit(clone, 'remote', 'set-url', 'origin', 'https://github.com/listed-owner/listed.git')],
+  ]);
+  const outcomes = [];
+  for (const [row, name, folder, causes, change] of rows) {
+    change?.();
+    for (const shape of [[], ['report', `--sha=${MERGE}`]]) {
+      const refused = await read([...shape, `--project=${name}`, `--clone=${folder}`]);
+      const [line = ''] = refused.errors;
+      outcomes.push({ row, shape: shape[0] ?? 'queue', code: refused.code, stdout: refused.stdout, lines: refused.errors.length,
+        refusal: line.startsWith('owner-queue: '), cause: causes.every((cause) => cause.test(line)), reads: refused.reads });
+    }
+  }
+  assert.deepEqual(outcomes, rows.flatMap(([row]) => ['queue', 'report'].map((shape) => ({
+    row, shape, code: 1, stdout: '', lines: 1, refusal: true, cause: true, reads: [],
+  }))));
+});
+
+// Guard, which holds at base: the write verbs keep their strict shapes, so `--project` never routes a write through a
+// Home. Oracle: the plan's refusal of write verbs given --project, exit 2 with the usage line before any read.
+test('home owner queue: a write verb given --project is refused with exit 2 before any read', async (t) => {
+  const { clone, read } = enrolledHome(t);
+  const hex = 'c'.repeat(64);
+  const project = ['--project=enrolled', `--clone=${clone}`];
+  const shapes = [
+    ['act', '--card=27', '--action=park', `--version=${hex}`, ...project],
+    ['relay', '--card=27', `--version=${hex}`, '--reply=yes', ...project],
+    ['undo', '--card=27', '--action=park', '--record={}', ...project],
+    ['move', '--card=27', '--move=ready', `--version=${hex}`, ...project],
+    ['show-first', '--card=27', '--state=on', ...project],
+    ['approve-deferral', '--card=27', `--head=${'d'.repeat(40)}`, `--review=${hex}`, ...project],
+  ];
+  const entered = [];
+  for (const args of shapes) {
+    const refused = await read(args);
+    entered.push({ args, code: refused.code, stdout: refused.stdout,
+      usage: refused.errors.length === 1 && refused.errors[0].startsWith('usage: node scripts/owner-queue.mjs'), reads: refused.reads });
+  }
+  assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, stdout: '', usage: true, reads: [] })));
+});
+
+// new behaviour: card #249, the positive wire. Oracle: the literal title of card 27 on the enrolled board, which only a
+// read of that board prints; the Home's own board holds a card 27 of another title.
+test('home owner queue: the real command run from a Home reads a script-free enrolled clone from its own board', (t) => {
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  const { clone, wire } = enrolledHome(t, copied.root);
+  assert.equal(existsSync(join(clone, 'scripts')), false, 'the enrolled clone holds no scripts');
+  const collected = wire(['--project=enrolled', `--clone=${clone}`]);
+  assert.equal(collected.code, 0, collected.stderr);
+  assert.ok(collected.stdout.includes(ENROLLED_TITLE), collected.stdout);
+  assert.equal(collected.stdout.includes(HOME_BOARD_TITLE), false, 'the Home\'s own board was read');
+  assert.deepEqual(readSources(collected.reads).boards, [`organization:${ENROLLED_OWNER}#${ENROLLED_PROJECT}`]);
+});
+
+// new behaviour: card #249, the negative wire. Oracle: the plan's refusal of a clone whose origin is not the entry's
+// repository, exit 1 with its cause before any board read.
+test('home owner queue: the real command refuses an enrolled clone whose origin names another repository, before any board read', (t) => {
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  const { clone, wire } = enrolledHome(t, copied.root);
+  realGit(clone, 'remote', 'set-url', 'origin', 'https://github.com/listed-owner/listed.git');
+  const refused = wire(['--project=enrolled', `--clone=${clone}`]);
+  assert.equal(refused.code, 1, refused.stderr);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /^owner-queue: .*listed-owner\/listed/);
+  assert.match(refused.stderr, /enrolled-owner\/enrolled/);
+  assert.deepEqual(refused.reads, []);
 });

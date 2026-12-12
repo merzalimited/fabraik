@@ -1771,6 +1771,312 @@ test("queue report keeps the reports of two repositories' same merge commit apar
   }
 });
 
+// --- Enrolled projects read through their Home ---
+//
+// A registered repository holding `.agents/home-projects.json` is a Home: the panel reads its roster, `--projects`, and
+// reads each enrolled clone through the Home's reader with `--project=<name> --clone=<clone>`, never through a script
+// inside the product. The doubles record `(repository, via)`; a call for the clone with no `via` is a product read. Each
+// source's titles are its own, so a product read shows in what the panel draws.
+
+const ENROLLED = 'enrolled';
+const ENROLLED_CARD = 27;
+const HOME_OWN_TITLE = "The Home's own card";
+const ENROLLED_TITLE = 'Enrolled card read through the Home';
+const PRODUCT_TITLE = "Card the product's own reader printed";
+const OTHER_TITLE = 'Card of a repository outside the Home';
+
+// A Home repository with its project list, the enrolled clone under its `projects/`, and the documents each source gives.
+function homeRoute(t) {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-home-route-'));
+  const homeRepository = join(base, 'home');
+  const clone = join(homeRepository, 'projects', ENROLLED);
+  const other = join(base, 'other');
+  for (const folder of [join(homeRepository, '.agents'), join(homeRepository, 'scripts'), clone, other]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(homeRepository, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: ENROLLED, path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const version = 'c'.repeat(64);
+  const card = (title) => ({ card: ENROLLED_CARD, title, category: 'merge', decisionCard: 'Ship it.', visual: 'none', version });
+  const documents = {
+    own: collectorDocument({ items: [{ card: 3, title: HOME_OWN_TITLE, category: 'question', question: 'Which one?' }] }),
+    enrolled: collectorDocument({ items: [card(ENROLLED_TITLE)] }),
+    product: collectorDocument({ items: [card(PRODUCT_TITLE)] }),
+    other: collectorDocument({ items: [{ card: 4, title: OTHER_TITLE, category: 'question', question: 'Which other?' }] }),
+  };
+  const roster = { format: 1, projects: [{ name: ENROLLED, path: clone }] };
+  const calls = [];
+  const rosters = [];
+  // `via` is optional so the double also takes the one-argument call a panel that never routes through the Home makes.
+  /** @type {(repository: string, via?: { home: string, name: string }) => unknown} */
+  const runCollector = (repository, via) => {
+    calls.push({ repository, via });
+    if (repository === homeRepository && via === undefined) return structuredClone(documents.own);
+    if (repository === other && via === undefined) return structuredClone(documents.other);
+    if (repository === clone && via === undefined) return structuredClone(documents.product);
+    if (repository === clone && via?.home === homeRepository && via?.name === ENROLLED) return structuredClone(documents.enrolled);
+    throw new Error(`no document for ${repository} ${JSON.stringify(via)}`);
+  };
+  const productReads = () => calls.filter(({ repository, via }) => repository === clone && via === undefined);
+  const titles = (cache) => cache.items.map((item) => item.title).filter(Boolean);
+  return { base, homeRepository, clone, other, version, documents, roster, calls, rosters, runCollector, productReads, titles };
+}
+
+// A stub reader that records each call's arguments and folder in `record` and prints `replies.own` with no argument, the
+// roster for `--projects`, `replies.report` for `report` and `replies.enrolled` for an enrolled read; any other call fails.
+function recordingReader(record, replies) {
+  return [
+    "import { appendFileSync } from 'node:fs';",
+    'const args = process.argv.slice(2);',
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');`,
+    `const replies = ${JSON.stringify(replies)};`,
+    "const reply = args.length === 0 ? replies.own : args[0] === '--projects' ? replies.projects"
+      + " : args[0] === 'report' ? replies.report : args.some((arg) => arg.startsWith('--project=')) ? replies.enrolled : undefined;",
+    "if (reply === undefined) { process.stderr.write('this stub takes no ' + args.join(' ')); process.exit(1); }",
+    'process.stdout.write(JSON.stringify(reply));',
+    '',
+  ].join('\n');
+}
+
+const recordedCalls = (record) => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean)
+  .map((line) => JSON.parse(line)).map(({ args, cwd }) => ({ args, cwd: realpathSync(cwd) })) : []);
+
+// The arguments past the first `lead` ones, sorted, so the order the panel passes options in is not pinned.
+const optionsAfter = (args, lead) => [...args.slice(0, lead), ...args.slice(lead).sort()];
+
+// new behaviour: the default runners read an enrolled clone and its merge report through the Home's own reader, run in
+// the Home, so a product with a reader of its own is never asked.
+test("an enrolled clone's title and merge report reach the panel through home, never through the product's reader", (t) => {
+  const route = homeRoute(t);
+  const homeCalls = join(route.base, 'home-calls.jsonl');
+  const productCalls = join(route.base, 'product-calls.jsonl');
+  const report = reportDocument({ card: { number: ENROLLED_CARD, title: 'Merge report read through the Home' } });
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(homeCalls,
+    { own: route.documents.own, projects: route.roster, enrolled: route.documents.enrolled, report }));
+  mkdirSync(join(route.clone, 'scripts'));
+  writeFileSync(join(route.clone, 'scripts', 'owner-queue.mjs'), recordingReader(productCalls,
+    { own: route.documents.product, report: reportDocument({ card: { number: ENROLLED_CARD, title: "The product's own report" } }) }));
+  const { home, cache } = releasedHome(t, [route.homeRepository]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+
+  const refreshed = queue('refresh');
+  assert.equal(refreshed.status, 0, refreshed.stderr);
+  const enrolled = cache().items.filter((item) => item.key === `${route.clone}#${ENROLLED_CARD}`);
+  assert.deepEqual(enrolled.map((item) => item.title), [ENROLLED_TITLE], "the clone's card is keyed by its clone and drawn from the Home's read");
+  assert.ok(route.titles(cache()).includes(HOME_OWN_TITLE), "the Home's own queue still shows");
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE), "the product's reader is never drawn");
+  assert.deepEqual(recordedCalls(homeCalls).filter(({ args }) => args.length > 0).map(({ args, cwd }) => ({ args: optionsAfter(args, 0), cwd })), [
+    { args: ['--projects'], cwd: route.homeRepository },
+    { args: [`--clone=${route.clone}`, `--project=${ENROLLED}`], cwd: route.homeRepository },
+  ]);
+
+  const key = `${route.clone}@${MERGE_SHA}`;
+  const shown = queue('report', key);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual(JSON.parse(shown.stdout), report, "the report is the Home's, passed through whole");
+  assert.deepEqual(recordedCalls(homeCalls).filter(({ args }) => args[0] === 'report').map(({ args, cwd }) => ({ args: optionsAfter(args, 1), cwd })), [
+    { args: ['report', `--clone=${route.clone}`, `--project=${ENROLLED}`, `--sha=${MERGE_SHA}`], cwd: route.homeRepository },
+  ]);
+  assert.deepEqual(recordedCalls(productCalls), [], "the product's reader is never run");
+});
+
+// new behaviour: a clone the machine record lists itself and the Home enrolls is one source, read through the Home.
+test('a clone registered directly and enrolled is read once, through home', async (t) => {
+  const route = homeRoute(t);
+  const { home, cache } = releasedHome(t, [route.homeRepository, route.clone]);
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return structuredClone(route.roster);
+  };
+  const options = { home, runCollector: route.runCollector, runRoster };
+  await refresh(options);
+
+  assert.deepEqual(route.rosters, [route.homeRepository], "the Home's roster is read once");
+  assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone),
+    [{ repository: route.clone, via: { home: route.homeRepository, name: ENROLLED } }], 'the clone is read once, through the Home');
+  assert.deepEqual(cache().items.filter((item) => item.key === `${route.clone}#${ENROLLED_CARD}`).map((item) => item.title), [ENROLLED_TITLE]);
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE));
+});
+
+// new behaviour: listed ahead of its Home, the clone is met before the Home's clones are, so only the clone match keeps
+// it from a direct read.
+test('a clone registered before its home is read once, through home', async (t) => {
+  const route = homeRoute(t);
+  const { home, cache } = releasedHome(t, [route.clone, route.homeRepository]);
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return structuredClone(route.roster);
+  };
+  const options = { home, runCollector: route.runCollector, runRoster };
+  await refresh(options);
+
+  assert.deepEqual(route.rosters, [route.homeRepository], "the Home's roster is read once");
+  assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone),
+    [{ repository: route.clone, via: { home: route.homeRepository, name: ENROLLED } }], 'the clone is read once, through the Home');
+  assert.deepEqual(cache().items.filter((item) => item.key === `${route.clone}#${ENROLLED_CARD}`).map((item) => item.title), [ENROLLED_TITLE]);
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE));
+});
+
+// new behaviour: a roster that cannot be read is said on the Home's own problem line, and every registered folder under
+// its `projects/` is withheld with that cause rather than read through the product; a folder outside it is still read.
+test("a roster that cannot be read through home names its cause and withholds the folders under the home's projects", async (t) => {
+  const cause = 'roster stub failure 5813';
+  for (const [name, runRoster, said] of /** @type {[string, () => unknown, string | undefined][]} */ ([
+    ['a failing roster', () => { throw new Error(cause); }, cause],
+    ['a corrupt roster', () => ({ format: 1, projects: 'not a list of projects' }), undefined],
+  ])) {
+    await t.test(name, async () => {
+      const route = homeRoute(t);
+      const { home, cache } = releasedHome(t, [route.homeRepository, route.clone, route.other]);
+      const options = { home, runCollector: route.runCollector, runRoster };
+      await refresh(options);
+
+      assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone), [], 'the clone is never read');
+      const lines = (folder) => cache().problems.filter((line) => line.startsWith(`${basename(folder)}: `));
+      const [homeLine] = lines(route.homeRepository);
+      const [cloneLine] = lines(route.clone);
+      assert.ok(homeLine, `the Home has a problem line: ${JSON.stringify(cache().problems)}`);
+      assert.ok(cloneLine, `the withheld clone has a problem line: ${JSON.stringify(cache().problems)}`);
+      if (said !== undefined) {
+        assert.ok(homeLine.includes(said), `the Home's line names the cause: ${homeLine}`);
+        assert.ok(cloneLine.includes(said), `the clone's line names the same cause: ${cloneLine}`);
+      }
+      assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE) && !route.titles(cache()).includes(ENROLLED_TITLE), 'nothing of the clone is drawn');
+      assert.ok(route.titles(cache()).includes(HOME_OWN_TITLE), "the Home's own queue still shows");
+      assert.ok(route.titles(cache()).includes(OTHER_TITLE), 'a folder outside the Home is still read');
+    });
+  }
+});
+
+// new behaviour (repair D2): a Home whose roster entry is a dangling link is still a Home whose roster cannot be read.
+test('a home whose roster is a dangling link is still a home: its folders under projects are withheld', async (t) => {
+  const route = homeRoute(t);
+  const roster = join(route.homeRepository, '.agents', 'home-projects.json');
+  rmSync(roster, { force: true });
+  try { symlinkSync(join(route.base, 'missing-roster.json'), roster, 'file'); } catch { return t.skip("the platform cannot create a symbolic link"); }
+  const { home, cache } = releasedHome(t, [route.homeRepository, route.clone, route.other]);
+  // reads the roster file as the real roster reader does, so a dangling link throws
+  const options = { home, runCollector: route.runCollector, runRoster: () => { readFileSync(roster, 'utf8'); return structuredClone(route.roster); } };
+  await refresh(options);
+
+  assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone), [], 'the clone is never read');
+  const lines = (folder) => cache().problems.filter((line) => line.startsWith(`${basename(folder)}: `));
+  assert.ok(lines(route.homeRepository)[0], `the Home has a problem line: ${JSON.stringify(cache().problems)}`);
+  assert.ok(lines(route.clone)[0], `the withheld clone has a problem line: ${JSON.stringify(cache().problems)}`);
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE) && !route.titles(cache()).includes(ENROLLED_TITLE), 'nothing of the clone is drawn');
+  assert.ok(route.titles(cache()).includes(HOME_OWN_TITLE), "the Home's own queue still shows");
+});
+
+// new behaviour: card #249, review repair H1. Oracle: the repair plan's H1, a path that cannot hold the roster being no
+// Home, and the folder-unreadable problem line a registered file gave before any Home check.
+test('a registered file or a folder whose .agents is a file is no home, and a healthy sibling is still read', async (t) => {
+  const route = homeRoute(t);
+  const file = join(route.base, 'plain-file');
+  writeFileSync(file, 'not a folder');
+  const dotted = join(route.base, 'dotted');
+  mkdirSync(dotted);
+  writeFileSync(join(dotted, '.agents'), 'not a folder');
+  const DOTTED_TITLE = 'Card of a folder whose .agents is a file';
+  const { home, cache } = releasedHome(t, [file, dotted, route.other]);
+  const runCollector = (repository, via) => (repository === dotted && via === undefined
+    ? collectorDocument({ items: [{ card: 5, title: DOTTED_TITLE, category: 'question', question: 'Which dotted?' }] })
+    : route.runCollector(repository, via));
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return structuredClone(route.roster);
+  };
+  await assert.doesNotReject(refresh({ home, runCollector, runRoster }));
+
+  assert.deepEqual(route.rosters, [], 'no roster is read');
+  assert.ok(route.titles(cache()).includes(OTHER_TITLE), 'the healthy sibling is still read');
+  assert.ok(route.titles(cache()).includes(DOTTED_TITLE), 'the folder whose .agents is a file is read as a plain repository');
+  const fileLines = cache().problems.filter((line) => line.startsWith('plain-file: '));
+  assert.equal(fileLines.length, 1, JSON.stringify(cache().problems));
+  assert.match(fileLines[0], new RegExp(`^plain-file: folder unreadable: ENOTDIR: not a directory, \\w+ '${literal(file)}'$`));
+});
+
+// new behaviour: card #249, review repair H2. Oracle: the repair plan's H2, the machine record's own spelling of the clone
+// being its card key, which `act` checks against that record.
+test('a clone registered through another spelling of its path keeps that spelling as its key while read through home', async (t) => {
+  const route = homeRoute(t);
+  const alias = join(route.base, 'alias');
+  try { symlinkSync(route.clone, alias, 'junction'); } catch { return t.skip("the platform cannot create a symbolic link"); }
+  const { home, cache } = releasedHome(t, [route.homeRepository, alias]);
+  const reads = [];
+  const runCollector = (repository, via) => {
+    reads.push({ repository, via });
+    return route.runCollector(repository === alias ? route.clone : repository, via);
+  };
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return structuredClone(route.roster);
+  };
+  await refresh({ home, runCollector, runRoster });
+
+  assert.deepEqual(route.rosters, [route.homeRepository], "the Home's roster is read once");
+  assert.deepEqual(reads.filter(({ repository }) => repository === alias || repository === route.clone),
+    [{ repository: alias, via: { home: route.homeRepository, name: ENROLLED } }], 'the clone is read once, through the Home, by its registered spelling');
+  const key = `${alias}#${ENROLLED_CARD}`;
+  assert.deepEqual(cache().items.filter((item) => item.title === ENROLLED_TITLE).map((item) => item.key), [key], 'the card is keyed by the registered spelling');
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE));
+
+  const acted = spawnSync(process.execPath, [QUEUE, 'act', key, 'park', route.version, '--home', home], { encoding: 'utf8' });
+  assert.doesNotMatch(acted.stderr, /no cached item|machine record does not list/, `act finds the item and its listed repository: ${acted.stderr}`);
+});
+
+// new behaviour: card #249, review repair H3. Oracle: the repair plan's H3 withheld cause, naming the two Homes in record
+// order, written by hand.
+test('a clone two homes enroll is read through neither and names both', async (t) => {
+  const route = homeRoute(t);
+  const hub = join(route.base, 'hub');
+  mkdirSync(join(hub, '.agents'), { recursive: true });
+  writeFileSync(join(hub, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  const HUB_TITLE = "The second Home's own card";
+  const { home, cache } = releasedHome(t, [route.homeRepository, hub, route.other]);
+  const runCollector = (repository, via) => (repository === hub && via === undefined
+    ? collectorDocument({ items: [{ card: 6, title: HUB_TITLE, category: 'question', question: 'Which hub?' }] })
+    : route.runCollector(repository, via));
+  const runRoster = (repository) => {
+    route.rosters.push(repository);
+    return repository === hub ? { format: 1, projects: [{ name: 'shared', path: route.clone }] } : structuredClone(route.roster);
+  };
+  await refresh({ home, runCollector, runRoster });
+
+  assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone), [], 'the clone is read through no Home');
+  assert.deepEqual(cache().problems.filter((line) => line.startsWith(`${ENROLLED}: `)),
+    [`${ENROLLED}: not read, as more than one Home enrolls it: ${route.homeRepository}, ${hub}`]);
+  assert.ok(!route.titles(cache()).includes(PRODUCT_TITLE) && !route.titles(cache()).includes(ENROLLED_TITLE), 'nothing of the clone is drawn');
+  for (const title of [HOME_OWN_TITLE, HUB_TITLE, OTHER_TITLE]) assert.ok(route.titles(cache()).includes(title), `${title} still shows`);
+});
+
+// new behaviour, beside a guard that holds at the base: a key read through the Home gives no write path. The Home's
+// reader and the unregistered clone's own reader both record any call.
+test('a write on a key read through home stays refused and reaches neither the home nor the product', async (t) => {
+  const route = homeRoute(t);
+  const homeCalls = join(route.base, 'home-calls.jsonl');
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(homeCalls, {}));
+  const cloneCalls = join(route.base, 'clone-calls.jsonl');
+  mkdirSync(join(route.clone, 'scripts'));
+  writeFileSync(join(route.clone, 'scripts', 'owner-queue.mjs'), recordingReader(cloneCalls, {}));
+  const { home, cache } = releasedHome(t, [route.homeRepository]);
+  const options = { home, runCollector: route.runCollector, runRoster: () => structuredClone(route.roster) };
+  await refresh(options);
+  const key = `${route.clone}#${ENROLLED_CARD}`;
+  assert.deepEqual(cache().items.filter((item) => item.key === key).map((item) => item.version), [route.version], 'the key is drawn');
+
+  for (const shape of [
+    ['act', key, 'park', route.version],
+    ['undo', key, 'park', '{}'],
+    ['move', key, 'ready', route.version],
+    ['show-first', key, 'on'],
+  ]) {
+    const refused = spawnSync(process.execPath, [QUEUE, ...shape, '--home', home], { encoding: 'utf8' });
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout }, { status: 1, stdout: '' }, `${shape[0]}: ${refused.stderr}`);
+    if (shape[0] === 'act') assert.match(refused.stderr, /machine record does not list/, `act names the machine record: ${refused.stderr}`);
+  }
+  assert.deepEqual(recordedCalls(homeCalls), [], "no write reaches the Home's reader");
+  // Revised contract (repair D1): the unregistered clone carries a recording reader, so a run of its script is seen.
+  assert.deepEqual(recordedCalls(cloneCalls), [], "no write runs a script in the clone, which the machine record does not list");
+});
+
 test('a refresh removes kept reports over a day old and keeps the screenshots the others name', async (t) => {
   const repository = temporaryFolder(t, 'herdr-queue-repo-');
   const { home, state } = releasedHome(t, [repository]);
@@ -10684,6 +10990,45 @@ test('phone notifications exclude private and foreign-account evidence', async (
     assert.ok(reserved.pending);
     clean([negative.stdout, negative.stderr, reserved]);
   });
+});
+
+// new behaviour: the notification tick counts an enrolled clone's waits from its read through the Home, and its sources
+// are the Home's roster as a refresh reads it, so the product's own reader never adds a count.
+test('phone notifications count the waits of an enrolled clone read through home', async (t) => {
+  const notificationModule = await import('../../.agents/herdr/fabraik-queue/queue.mjs');
+  if (process.platform !== 'linux') {
+    notificationPlatformRefusal();
+    await t.test('Linux notification evidence', {
+      skip: 'notification flock, private modes, directory sync and shell wire require Linux',
+    }, () => {});
+    return;
+  }
+  const fixture = notificationFixture(t, notificationModule.notificationTick);
+  const [homeRepository, second] = fixture.roots;
+  const clone = join(homeRepository, 'projects', ENROLLED);
+  mkdirSync(clone, { recursive: true });
+  mkdirSync(join(homeRepository, '.agents'));
+  writeFileSync(join(homeRepository, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: ENROLLED, path: clone,
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+  const waiting = (waits) => collectorDocument({ notifications: { login: 'owner', waits, unavailable: null } });
+  const calls = [];
+  /** @type {(repository: string, via?: { home: string, name: string }) => Promise<unknown>} */
+  const runCollector = async (repository, via) => {
+    calls.push({ repository, via });
+    if (repository === homeRepository && via === undefined) return waiting([{ card: 1, kind: 'question' }]);
+    if (repository === second && via === undefined) return waiting([]);
+    if (repository === clone && via?.home === homeRepository && via?.name === ENROLLED) {
+      return waiting([{ card: 5, kind: 'review' }, { card: 6, kind: 'review' }]);
+    }
+    if (repository === clone && via === undefined) return waiting([7, 8, 9, 10].map((card) => ({ card, kind: 'question' })));
+    throw new Error(`no document for ${repository} ${JSON.stringify(via)}`);
+  };
+  const box = fixture.make();
+  await box.tick({ runCollector, runRoster: async () => ({ format: 1, projects: [{ name: ENROLLED, path: clone }] }) });
+
+  notificationSentence(box, 'Waiting: 1 questions and 2 reviews. Check Herdr for full status.');
+  assert.deepEqual(calls.filter(({ repository }) => repository === clone),
+    [{ repository: clone, via: { home: homeRepository, name: ENROLLED } }], 'the clone is counted once, through the Home');
 });
 
 // --- Waiting menus: the delivery states the queue reports ---

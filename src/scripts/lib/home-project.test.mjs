@@ -279,3 +279,91 @@ test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, a
     repository: 'enrolled-owner/example-repo', repositoryId: 'R_kgDOExample' });
   assert.equal(launchable(spaced), false, 'a name a Claude Code startup refuses, under a home naming Claude Code');
 });
+
+// new behaviour: an entry may record its card kinds as `{ labels, types? }` mirroring KIND_LABELS and KIND_TYPES
+// (the issue-types install guide); a missing value stays valid and a malformed one refuses the list naming the field.
+const CARD_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
+const CARD_KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
+const withCardKinds = (cardKinds) => JSON.stringify({ projects: [entry({ cardKinds })] });
+const refuseCause = (cause) => new Error(cause);
+
+test('home project: a list accepts an entry recording card kinds as labels, labels and types, or nothing', () => {
+  for (const cardKinds of [{ labels: CARD_KIND_LABELS }, { labels: CARD_KIND_LABELS, types: CARD_KIND_TYPES }]) {
+    const [listed] = projectsFromListBytes(withCardKinds(cardKinds), refuseCause);
+    assert.deepEqual(/** @type {{ cardKinds?: unknown }} */ (listed).cardKinds, cardKinds);
+  }
+  const [bare] = projectsFromListBytes(JSON.stringify({ projects: [entry()] }), refuseCause);
+  assert.equal(/** @type {{ cardKinds?: unknown }} */ (bare).cardKinds, undefined, 'an entry without card kinds stays valid');
+});
+
+test('home project: a list whose entry records malformed card kinds still reads, and its valid sibling\'s guard reads are unchanged', () => {
+  const fourKinds = { feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
+  for (const [row, cardKinds] of /** @type {[string, unknown][]} */ ([
+    ['a string', 'epic'],
+    ['an array', []],
+    ['null', null],
+    ['no labels', {}],
+    ['labels missing a kind', { labels: fourKinds }],
+    ['labels with an extra kind', { labels: { ...CARD_KIND_LABELS, spike: 'spike' } }],
+    ['an empty label', { labels: { ...CARD_KIND_LABELS, bug: '' } }],
+    ['a non-string label', { labels: { ...CARD_KIND_LABELS, bug: 5 } }],
+    ['types that are not an object', { labels: CARD_KIND_LABELS, types: 'Epic' }],
+    ['types missing a kind', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, docs: undefined } }],
+    ['an empty type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: '' } }],
+    ['an untrimmed type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: ' Bug' } }],
+    ['two kinds sharing a type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: 'Task' } }],
+  ])) {
+    const root = join(base, `card-kinds-${(homes += 1)}`);
+    const sibling = clone('sibling', 'enrolled-owner/sibling-repo', root);
+    const malformed = clone('malformed', 'enrolled-owner/malformed-repo', root);
+    const listed = (extra) => [
+      entry({ name: 'sibling', path: sibling, repository: 'enrolled-owner/sibling-repo', repositoryId: 'R_kgDOSibling' }),
+      entry({ name: 'malformed', path: malformed, repository: 'enrolled-owner/malformed-repo', repositoryId: 'R_kgDOMalformed', ...extra }),
+    ];
+    const bytes = JSON.stringify({ projects: listed({ cardKinds }) });
+    assert.deepEqual(projectsFromListBytes(bytes, refuseCause), JSON.parse(bytes).projects, `${row}: the list reads, both entries intact`);
+    const withField = home({ projects: listed({ cardKinds }) }, { root });
+    const without = home({ projects: listed({}) }, { root: join(base, `card-kinds-${(homes += 1)}`) });
+    const siblingWithout = clone('sibling', 'enrolled-owner/sibling-repo', without);
+    clone('malformed', 'enrolled-owner/malformed-repo', without);
+    writeFileSync(join(without, '.agents', 'home-projects.json'), JSON.stringify({ projects: listed({}).map((each) => ({ ...each, path: join(without, 'projects', each.name) })) }));
+    assert.deepEqual(homeProjectModule.homeRepositories(withField), homeProjectModule.homeRepositories(without), `${row}: the repositories read as without the field`);
+    assert.equal(homeProjectModule.enrolledClone(sibling, () => ['claude']), true, `${row}: the valid sibling's clone is enrolled`);
+    assert.equal(homeProjectModule.enrolledClone(siblingWithout, () => ['claude']), true, 'as for the list without the field');
+  }
+});
+
+// new behaviour: `enrollingHome(folder, homes)` names the one home among the candidates whose list marks `folder` as an
+// enrolled (coordinated) project; two claims are an error, and a home whose list cannot be read is an error only for a
+// folder under its own projects/.
+const enrollingHome = (/** @type {string} */ folder, /** @type {string[]} */ homes) => {
+  const exported = /** @type {Record<string, unknown>} */ (homeProjectModule).enrollingHome;
+  assert.equal(typeof exported, 'function', 'home-project.mjs exports enrollingHome');
+  return /** @type {(folder: string, homes: string[]) => unknown} */ (exported)(folder, homes);
+};
+
+// A refusal the function made, not a failed check of the test or a crash of its own.
+const refusal = (error) => error instanceof Error && error.name === 'Error';
+
+test('home project home data: enrollingHome names the one home that lists the folder as enrolled, or null', () => {
+  const claiming = home({ projects: [entry(), idleEntry] });
+  const bystander = home({ projects: [idleEntry, entry({ name: 'uncoordinated', coordinated: false })] });
+  const found = enrollingHome(enrolledAlias, [bystander, claiming]);
+  assert.deepEqual(found, { home: claiming, entry: entry() });
+  assert.equal(enrollingHome(enrolledClone, [bystander, home({ projects: [] }, { agents: 'absent' })]), null, 'a folder no list marks coordinated');
+  assert.equal(enrollingHome(otherOriginClone, [claiming]), null, 'a folder the list does not hold');
+});
+
+test('home project home data: enrollingHome throws where two homes list the same clone', () => {
+  const first = home({ projects: [entry()] });
+  const second = home({ projects: [entry({ name: 'again' })] });
+  assert.throws(() => enrollingHome(enrolledClone, [first, second]), refusal);
+});
+
+test('home project home data: enrollingHome fails on an unreadable list only for a folder under that home\'s projects', () => {
+  const broken = home('{ not json');
+  const claiming = home({ projects: [entry()] });
+  const under = join(broken, 'projects', 'anything');
+  assert.throws(() => enrollingHome(under, [claiming, broken]), refusal);
+  assert.deepEqual(enrollingHome(enrolledClone, [broken, claiming]), { home: claiming, entry: entry() }, 'a folder elsewhere ignores the broken home');
+});
