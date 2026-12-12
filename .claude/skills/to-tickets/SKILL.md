@@ -168,9 +168,9 @@ owner with what was found.
    The card is the one exact title match whose `gh issue view <N> --repo <owner>/<repo> --json body,createdAt` shows
    the recorded body and a creation time at or after the mark; record its number. Without that match it is never
    created again.
-2. **Fold first.** A fold target that reads exactly as the approved combined title and body already has its content
-   edit and goes on to step 3. Any other fold target reruns the fold's eligibility and snapshot checks above before any
-   of its writes.
+2. **Fold first.** Rerun the fold's eligibility check above before any of a fold target's writes. A target that reads
+   exactly as the approved combined title and body already has its content edit and goes on to step 3; any other
+   target also reruns the fold's snapshot check.
 3. **Place it.** A card that is closed or past `Ready` has moved on. For a card the batch created, or an existing card
    the approval places on the board, run step b again with its recorded Workstream whenever
    `node scripts/verify-issue-publish.mjs <N>` fails or `node scripts/board.mjs --all --json` shows a Status or
@@ -178,7 +178,8 @@ owner with what was found.
    with `node scripts/board-move.mjs <N> <Status>`.
 4. **Block it,** only once its board item reads at its recorded Status: read its blockers with the step 8 blocker read,
    which names each blocker's repository and number, and add each recorded blocker that is missing with
-   `gh issue edit <N> --repo <owner>/<repo> --add-blocked-by <M>`. Never remove a link.
+   `gh issue edit <N> --repo <owner>/<repo> --add-blocked-by <M>`, giving `<M>` as the blocker's number in the same
+   repository and as its full issue URL in another. Never remove a link.
 
 Then run step 8, giving each epic its exact recorded child set and linking with step c only a recorded child it reports
 missing. Step 8 checks only that a Status is set, so compare each reconciled card's Status in a fresh
@@ -186,11 +187,12 @@ missing. Step 8 checks only that a Status is set, so compare each reconciled car
 blockers are those recorded before its first write plus the approved ones.
 
 On Linear, Jira and Azure Boards, record each identifier `create` reports created, on success or in a partial-failure
-message, and finish that card with its card document's `view --board`, `text`, `block` and `board-move.mjs` forms. An
-identifier a duplicate-title refusal names, and any title match, is held to step 1's rule, and Jira search can lag
-behind a write. On Markdown, record each card's file path before writing it: a marked card whose file is absent from
-the job branch was never written and is written now, and any other card's `Status:` and `Blocked by:` lines are read
-and edited as `docs/MARKDOWN-CARDS.md` says.
+message, and finish that card with its card document's `view --board`, `text`, `block` and `board-move.mjs` forms.
+Their reads show no creator or creation time, so a marked card with no recorded identifier goes to the owner, never to
+a title match or an identifier a duplicate-title refusal names. On Markdown, record each card's file path before
+writing it: a marked card whose file is absent from the job worktree, committed or not, was never written and is
+written now, and any other card's `Status:` and `Blocked by:` lines are read and edited as `docs/MARKDOWN-CARDS.md`
+says.
 
 **a. Create:**
 

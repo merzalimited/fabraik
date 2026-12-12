@@ -423,7 +423,7 @@
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
-      "sha256": "0f05a72aec5a92a53e3efa1757a014a61732d5b836ed573ff94c3857d6a5e64e"
+      "sha256": "e280215fb1dd20f5a0e545800b73eb8f50f16d7412736a245296133e82374f7d"
     },
     {
       "path": ".agents/skills/to-tickets/references/wide-refactors.md",
@@ -1087,7 +1087,7 @@
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
-      "sha256": "0f05a72aec5a92a53e3efa1757a014a61732d5b836ed573ff94c3857d6a5e64e"
+      "sha256": "e280215fb1dd20f5a0e545800b73eb8f50f16d7412736a245296133e82374f7d"
     },
     {
       "path": ".claude/skills/to-tickets/references/wide-refactors.md",
@@ -1359,7 +1359,7 @@
     },
     {
       "path": "docs/LINEAR-CARDS.md",
-      "sha256": "09ac387364fc232d03598d004eba5da2e900c2cb462585dcfde657c2d477522b"
+      "sha256": "3c76c057e6bc69809687157a3c40a56289cd2fa0e7d8fd5d3a686295a156744f"
     },
     {
       "path": "docs/MARKDOWN-CARDS.md",
