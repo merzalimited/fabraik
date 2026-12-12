@@ -12,7 +12,8 @@ The [Disposable job cleanup](../SKILL.md#disposable-job-cleanup) rule grants the
 A leftover is a file, folder, worktree or branch the workflow made that a session finds, in any session, job or
 not, and that the Disposable job cleanup paragraph does not settle: another job's or session's artifact,
 or one of its own job's that it cannot prove it created. What makes something a leftover is where it sits and what
-made it, never what its text mentions: a job worktree, a job or slice branch, or a file or folder in a place the
+made it, never what its text mentions: a job worktree, a helper worktree under `.claude/worktrees/agent-*`, a job,
+slice or `worktree-agent-*` helper branch, or a file or folder in a place the
 workflow writes job artifacts, which are a job worktree, a worklog folder and a session's scratch folder. A
 runtime's memory, settings or configuration is never a leftover, wherever it sits and whichever card it names.
 An owner file or a tracked deliverable is never a leftover.
@@ -70,6 +71,7 @@ An owner file or a tracked deliverable is never a leftover.
      job's own worktree, branch and scratch that still match that job go instead through closeout step 5's cleanup
      command, as [Settle inherited targets](deferred-cleanup.md#settle-inherited-targets) says: only that command
      applies the job branch exception a squash-merged `job/<issue>` branch needs.
+     A helper its own job's `isolated dispatch` worklog line records is retired instead as step 4 of [Parallel slices](../../resume/references/parallel-slices.md) says.
    - Unsettled: after relevant evidence is exhausted or unavailable, the investigation still cannot establish
      dead or live, including an unproven workflow origin or tie to a card, pull request or branch. Preserve it and
      ask the owner about that exact path, giving the attempted checks, the exact uncertainty and a recommendation.
