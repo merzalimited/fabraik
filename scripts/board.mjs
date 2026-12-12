@@ -28,9 +28,8 @@
 // be a worktree `git worktree list` registers for the project's clone; any other folder is refused, with exit 1,
 // before any GitHub call.
 //
-// Fail-loud: a provider error or malformed data exits non-zero. On GitHub a zero-item
-// read also exits non-zero — a broken board read never prints an empty "nothing to pick"
-// and returns success. A board read request GitHub answers with a 502, 503 or 504 is retried; one that still fails
+// Fail-loud: a provider error or malformed data exits non-zero, so a broken board read never prints an empty
+// "nothing to pick" and returns success. A board read whole that holds no items is an empty backlog. A board read request GitHub answers with a 502, 503 or 504 is retried; one that still fails
 // prints the plain cause, then the failed command on a `board: details:` line. Board-scan modes use scanOutcome's exit code, except --intake, so an
 // ordinary read exits 1 on drift too: the session-start bookend exists to surface exactly
 // that, and only --closeout spares the advisory rows (one merge's proof gate is not a
@@ -49,7 +48,7 @@
 // <folder>/<id>.txt, and writes nothing else. Stdout is the summary alone, one section per
 // card naming its file, and ends with a line counting itself. The scan, the details outcome and the line count go to stderr.
 // Exit 0: whole and clean. 1: a rejected argument, or a folder that cannot be created. 2: the
-// board read failed or returned no items. 3: drift. 4: a card's details, or the board,
+// board read failed. 3: drift. 4: a card's details, or the board,
 // were not fully read, or a card's text could not be written. 5: both 3 and 4. A card whose
 // details were not read is marked UNAVAILABLE in the summary, never shown empty.
 //

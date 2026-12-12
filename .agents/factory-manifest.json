@@ -1395,7 +1395,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "592846f2ec6a4e5db89a9c92d8e5cf37962bcb8f2703f7adbc0af63dc14c7c25",
+      "sha256": "9377386ee615197941078c8fbbe307326409308e9af5f643c43c0cbf5ec8796c",
       "executable": true
     },
     {
@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "50aa55cbf721b335cd21d758d2ac92200a72d7346e4b95398440a9cf0b73f145"
+      "sha256": "9e0ac1a40385eacc51ac2383affae9aff71c8e4f7eccaea0c47b86980727f500"
     },
     {
       "path": "scripts/lib/board.test.mjs",
