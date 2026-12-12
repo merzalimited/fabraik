@@ -517,6 +517,42 @@ test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab
 });
 
 // new behaviour
+test('307 reads a Codex job launch that carries its Codex home word', {
+  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
+}, async (t) => {
+  const home = 'CODEX_HOME=/home/fixture/.codex';
+  const beforeProgram = (argv, word) => argv.flatMap((arg) => (arg === '/fixture/codex' || arg === 'codex' ? [word, arg] : [arg]));
+
+  // Plain: a terminal that lost its labels is read from its launch alone. Only `hc` answers, so the roster is unverified.
+  const { root: dir, repo: root } = freshRepo(t);
+  const bin = join(dir, 'bin');
+  const state = join(dir, 'state');
+  for (const folder of [bin, state]) mkdirSync(folder);
+  const launch = ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1',
+    '/fixture/codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
+  const read = (argv) => {
+    const terminal = { address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 2147483647, argv,
+      labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7' } };
+    writeFileSync(join(bin, 'hc'), `#!/usr/bin/env node
+if (JSON.stringify(process.argv.slice(2)) !== ${JSON.stringify(JSON.stringify(['get', 't14g', '--json']))}) process.exit(1);
+console.log(${JSON.stringify(JSON.stringify(terminal))});
+`, { mode: 0o755 });
+    return adapters.readCodexHerdrTerminal({ operatingRoot: root,
+      env: { PATH: `${bin}${delimiter}${dirname(process.execPath)}`, HC_TERMINAL_ID: 't14g', XDG_STATE_HOME: state } });
+  };
+  const unverifiedRoster = { runUnavailable: 'a Codex Herdr job binding is unavailable: the native project or job roster could not be verified' };
+  assert.deepEqual(read(launch), unverifiedRoster, 'the launch without the word');
+  assert.deepEqual(read(beforeProgram(launch, home)), unverifiedRoster, 'the launch with an absolute Codex home word');
+  assert.equal(read(beforeProgram(launch, 'CODEX_HOME=relative/home')), null, 'a relative Codex home word is unreadable');
+
+  // Enrolled: the Home's bind admits the same launch with the word.
+  const { codexBindingPath } = await import('./coordinator.mjs');
+  const enrolled = await enrolledCodexBind(t, ({ terminal }) => { terminal.argv = beforeProgram(terminal.argv, home); });
+  assert.equal(enrolled.result, '', enrolled.result);
+  assert.equal(JSON.parse(readFileSync(codexBindingPath(enrolled.home, 't14g', enrolled.env), 'utf8')).threadId, enrolled.thread);
+});
+
+// new behaviour
 test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, repository, launch scope or second Coordinator, writing no record', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {

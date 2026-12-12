@@ -3849,7 +3849,7 @@ const resumedPrompt = `${CODEX_BIND_FIRST} Your session was resumed after a rest
 const codexJobRunArgs = (parent, runStart, thread, program = codexExecutable, choice) => ['run', '--bg', '--keep', '--parent', parent, '--outlive-parent',
   '--name', 'fabraik-job-5', '--cwd', ROOT, '--label', 'herdr.space=spproject1', '--label', 'herdr.tab=tbjob5',
   '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1', '--label', 'fabraik.card=5',
-  '--label', 'fabraik.runtime=codex', ...(choice ? ['--label', `fabraik.model=${choice.model}`, '--label', `fabraik.effort=${choice.effort}`] : []),
+  '--label', 'fabraik.runtime=codex', '--label', `fabraik.codexhome=${CODEX_PREFLIGHT_FIXTURE.codexHome}`, ...(choice ? ['--label', `fabraik.model=${choice.model}`, '--label', `fabraik.effort=${choice.effort}`] : []),
   '--label', `fabraik.runstart=${runStart}`, '--json', '--', '/usr/bin/env',
   `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`,
   program, '--no-daemon', '--enable', 'default_mode_request_user_input',
@@ -10465,15 +10465,8 @@ test('307 refuses a changed native Codex executable generation', async (t) => {
   assert.throws(swapped.verifyExecutable, changed(linked), 'a symbolic link to another native file');
 });
 
-// new behaviour; declared failure `packaged Codex verifier is unavailable`
-test('307 admits only a native codex the openai-codex package records and only root can write', async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const coordinator = await import('./coordinator.mjs');
-  const queryCodexPackage = Reflect.get(coordinator, 'queryCodexPackage');
-  const requirePackagedCodex = Reflect.get(coordinator, 'requirePackagedCodex');
-  assert.equal(typeof queryCodexPackage, 'function', 'packaged Codex verifier is unavailable');
-  assert.equal(typeof requirePackagedCodex, 'function', 'packaged Codex verifier is unavailable');
-
+// The installed openai-codex package as a fake `lstat` sees it, so no test reads the machine's own pacman or Codex.
+const codexPackageFixture = () => {
   const TYPE = { file: 0o100000, directory: 0o040000, link: 0o120000, fifo: 0o010000 };
   let inode = 0;
   const node = (kind, uid, permission) => ({ uid, mode: TYPE[kind] | permission, dev: 1, ino: ++inode,
@@ -10494,6 +10487,19 @@ test('307 admits only a native codex the openai-codex package records and only r
       return nodes[path];
     } };
   };
+  return { node, full, entry, library, world };
+};
+
+// new behaviour; declared failure `packaged Codex verifier is unavailable`
+test('307 admits only a native codex the openai-codex package records and only root can write', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const coordinator = await import('./coordinator.mjs');
+  const queryCodexPackage = Reflect.get(coordinator, 'queryCodexPackage');
+  const requirePackagedCodex = Reflect.get(coordinator, 'requirePackagedCodex');
+  assert.equal(typeof queryCodexPackage, 'function', 'packaged Codex verifier is unavailable');
+  assert.equal(typeof requirePackagedCodex, 'function', 'packaged Codex verifier is unavailable');
+
+  const { node, full, entry, library, world } = codexPackageFixture();
   const listed = ['/usr/', '/usr/bin/', '/usr/bin/codex', '/usr/lib/', '/usr/lib/openai-codex/', '/usr/lib/openai-codex/bin/', library];
   const nativeFiles = (...paths) => { const seen = []; return { seen, native: (path) => (seen.push(path), paths.includes(path)) }; };
   const isRefusal = (error) => error instanceof Error && error.constructor === Error && error.message !== '';
@@ -10501,12 +10507,12 @@ test('307 admits only a native codex the openai-codex package records and only r
   const calls = [];
   const queried = queryCodexPackage({ lstat: world().lstat, run: (file, args, options) => {
     calls.push({ file, args, options });
-    return args[4] === '-Qlq' ? `${listed.join('\n')}\n` : `openai-codex ${full}\n`;
+    return args.at(-2) === '-Qlq' ? `${listed.join('\n')}\n` : `openai-codex ${full}\n`;
   } });
   assert.deepEqual(queried, { files: listed, query: `openai-codex ${full}` });
-  const pacman = (action) => ({ file: '/usr/bin/pacman', args: ['--config', '/etc/pacman.conf', '--dbpath', '/var/lib/pacman/', action, 'openai-codex'],
+  const pacman = (action) => ({ file: '/usr/bin/pacman', args: ['--root', '/', '--config', '/etc/pacman.conf', '--dbpath', '/var/lib/pacman/', action, 'openai-codex'],
     options: { env: { LC_ALL: 'C', PATH: '/usr/bin' }, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 } });
-  assert.deepEqual(calls.sort((a, b) => a.args[4].localeCompare(b.args[4])), [pacman('-Q'), pacman('-Qlq')]);
+  assert.deepEqual(calls.sort((a, b) => a.args.at(-2).localeCompare(b.args.at(-2))), [pacman('-Q'), pacman('-Qlq')]);
 
   for (const [label, changes] of /** @type {[string, Record<string, object>][]} */ ([
     ['a program owned by another user', { '/usr/bin/pacman': node('file', 1000, 0o755) }],
@@ -10518,8 +10524,8 @@ test('307 admits only a native codex the openai-codex package records and only r
     assert.deepEqual(ran, [], `${label}: nothing runs`);
   }
   assert.throws(() => queryCodexPackage({ lstat: world({ [entry]: node('directory', 1000, 0o755) }).lstat,
-    run: (file, args) => (args[4] === '-Qlq' ? `${library}\n` : `openai-codex ${full}\n`) }), isRefusal, 'a package entry another user owns');
-  assert.throws(() => queryCodexPackage({ lstat: world().lstat, run: (file, args) => (args[4] === '-Qlq' ? `${library}\n` : 'openai-codex-other 1-1\n') }),
+    run: (file, args) => (args.at(-2) === '-Qlq' ? `${library}\n` : `openai-codex ${full}\n`) }), isRefusal, 'a package entry another user owns');
+  assert.throws(() => queryCodexPackage({ lstat: world().lstat, run: (file, args) => (args.at(-2) === '-Qlq' ? `${library}\n` : 'openai-codex-other 1-1\n') }),
     isRefusal, 'a query that is not the package');
 
   const admitted = nativeFiles(library);
@@ -10546,6 +10552,15 @@ test('307 admits only a native codex the openai-codex package records and only r
     isRefusal, 'only the launcher script is listed');
   assert.throws(() => requirePackagedCodex(listed, 'openai-codex 0.177.3alpha1-1', { lstat: world().lstat, native: nativeFiles(library).native }),
     isRefusal, 'a package version that is not a Codex release');
+});
+
+// new behaviour: `pacman -Qlq` lists a folder with a trailing `/`, so a folder named codex is no candidate executable.
+test('307 ignores a folder named codex in the openai-codex package list', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { full, library, world } = codexPackageFixture();
+  const listed = ['/usr/', '/usr/lib/', '/usr/lib/openai-codex/', '/usr/lib/openai-codex/bin/', library, '/usr/share/', '/usr/share/doc/', '/usr/share/doc/codex/'];
+  assert.deepEqual(coordinatorModule.requirePackagedCodex(listed, `openai-codex ${full}`, { lstat: world().lstat, native: (path) => path === library }),
+    { executable: library, release: '0.177.3' });
 });
 
 function codexHookWireFixture(t) {
@@ -10690,9 +10705,11 @@ test('307 runs the Codex app-server under the account folder its switcher picks'
     'the switcher is asked for the codex account');
 
   // Pure: the environment wins, then the switcher, then the default folder.
-  const home = join(parent, 'user');
+  const home = join(realpathSync(parent), 'user');
+  const environment = join(realpathSync(parent), 'env', 'home');
+  for (const folder of [join(home, '.codex'), environment]) mkdirSync(folder, { recursive: true });
   const spelled = `${account}/../${basename(account)}`;
-  assert.equal(chooseCodexHome({ CODEX_HOME: '/env/home' }, home, () => account), '/env/home', 'the environment wins');
+  assert.equal(chooseCodexHome({ CODEX_HOME: environment }, home, () => account), environment, 'the environment wins');
   assert.equal(chooseCodexHome({ CODEX_HOME: '' }, home, () => account), account, 'an empty environment value falls to the switcher');
   assert.equal(chooseCodexHome({}, home, () => account), account, 'the switcher folder');
   assert.equal(chooseCodexHome({}, home, () => ''), join(home, '.codex'), 'an empty output is the default folder');
@@ -10703,6 +10720,28 @@ test('307 runs the Codex app-server under the account folder its switcher picks'
   }
   assert.throws(() => chooseCodexHome({}, home, () => { throw new Error('switcher exploded'); }),
     { message: 'Codex home chooser failed: switcher exploded' });
+});
+
+// new behaviour
+test('307 runs a Codex job under the physical path of its Codex home', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { chooseCodexHome } = coordinatorModule;
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-codex-home-')));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const folder = join(parent, 'accounts', 'codex-a');
+  const link = join(parent, 'linked');
+  const home = join(parent, 'user');
+  for (const made of [folder, join(home, '.codex')]) mkdirSync(made, { recursive: true });
+  symlinkSync(folder, link);
+  const noSwitcher = () => null;
+
+  assert.equal(chooseCodexHome({ CODEX_HOME: link }, home, noSwitcher), folder, 'a linked environment folder');
+  assert.equal(chooseCodexHome({}, home, () => link), folder, 'a linked switcher folder');
+  assert.equal(chooseCodexHome({ CODEX_HOME: `${folder}/` }, home, noSwitcher), folder, 'a trailing slash');
+  assert.equal(chooseCodexHome({ CODEX_HOME: folder }, home, noSwitcher), folder, 'a physical folder');
+  assert.throws(() => chooseCodexHome({ CODEX_HOME: 'relative' }, home, noSwitcher), { message: 'CODEX_HOME relative is not an absolute path' });
+  const missing = join(parent, 'missing');
+  assert.throws(() => chooseCodexHome({ CODEX_HOME: missing }, home, noSwitcher), { message: `Codex home ${missing} is not an existing folder` });
 });
 
 // new behaviour
@@ -10763,6 +10802,29 @@ test('307 refuses a selected mise Codex that is not version-addressed before any
   assert.equal(held.status, 1, output);
   assert.match(output, /does not match a version-addressed mise Codex installation/);
   assert.deepEqual(made.calls().filter(({ tool }) => ['codex', 'codex-rpc', 'codex-decoy'].includes(tool)), [], 'no Codex process starts');
+});
+
+// new behaviour; declared failure `mise Codex reader is unavailable`
+test('307 reports a mise lookup that did not finish instead of reading it as no mise Codex', async () => {
+  const readMiseCodex = Reflect.get(await import('./coordinator.mjs'), 'readMiseCodex');
+  assert.equal(typeof readMiseCodex, 'function', 'mise Codex reader is unavailable');
+
+  const executable = '/fixture/mise/installs/codex/0.171.0/bin/codex';
+  const asked = [];
+  assert.equal(readMiseCodex((args) => (asked.push(args), ` ${executable}\n`)), executable, 'the output, trimmed');
+  assert.deepEqual(asked, [['which', 'codex']]);
+  assert.equal(readMiseCodex(() => '\n'), null, 'an empty output selects none');
+  // The error shapes execFileSync throws: a missing program, a nonzero exit, a signal, a timeout and an oversized reply.
+  const failing = (shape) => () => { throw Object.assign(new Error('Command failed: mise which codex'), shape); };
+  assert.equal(readMiseCodex(failing({ code: 'ENOENT' })), null, 'no mise selects none');
+  assert.equal(readMiseCodex(failing({ status: 1 })), null, 'a nonzero exit selects none');
+  for (const [shape, cause] of /** @type {[object, string][]} */ ([
+    [{ status: null, signal: 'SIGKILL' }, 'SIGKILL'],
+    [{ code: 'ETIMEDOUT', signal: 'SIGKILL' }, 'SIGKILL'],
+    [{ code: 'ENOBUFS' }, 'ENOBUFS'],
+  ])) {
+    assert.throws(() => readMiseCodex(failing(shape)), { message: `mise which codex failed: ${cause}` }, JSON.stringify(shape));
+  }
 });
 
 // new behaviour
@@ -11021,6 +11083,38 @@ test('1159 a labelled Codex job whose terminal Herdr restored as a shell resumes
   assert.equal(await resumed.start(), 0, resumed.job.lines.join('\n'));
   assert.deepEqual(resumed.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, codexExecutable, recorded)]);
   assert.ok(resumed.job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'), 'the stopped predecessor is removed');
+});
+
+// new behaviour
+test('307 refuses to resume a restored Codex shell under another Codex home', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const labelled = '/accounts/a';
+  const restored = async (codexHome) => {
+    const resumed = codexJobFixture(true);
+    resumed.job.details.t10.labels['fabraik.codexhome'] = labelled;
+    resumed.job.details.t10.argv = ['/bin/bash'];
+    resumed.launch('t14h', 't90', KEPT_RUN);
+    const code = await resumed.start({ checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, codexHome,
+      executable: codexExecutable, verifyExecutable: () => {} }) });
+    return { code, job: resumed.job, said: resumed.job.lines.join('\n') };
+  };
+
+  const other = await restored('/accounts/b');
+  assert.equal(other.code, 1, other.said);
+  assert.ok(other.said.includes('the Codex job at t10 ran under Codex home /accounts/a, not the selected /accounts/b'), other.said);
+  assert.deepEqual(other.job.runs(), [], 'no job is launched');
+  assert.ok(!other.job.calls.some(([kind, address]) => kind === 'rm' && address === 't10'), 'the predecessor is kept');
+
+  const same = await restored(labelled);
+  assert.equal(same.code, 0, same.said);
+  assert.deepEqual(same.job.runs(), [codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION)
+    .map((word) => word.replace(CODEX_PREFLIGHT_FIXTURE.codexHome, labelled))], 'the resumed job runs and is labelled under its own home');
+
+  const fresh = codexJobFixture();
+  fresh.launch('t14g', 't90', RUN_AT);
+  assert.equal(await fresh.start(), 0, fresh.job.lines.join('\n'));
+  const [run] = fresh.job.runs();
+  assert.equal(run[run.indexOf(`fabraik.codexhome=${CODEX_PREFLIGHT_FIXTURE.codexHome}`) - 1], '--label', run.join(' '));
 });
 
 // new behaviour

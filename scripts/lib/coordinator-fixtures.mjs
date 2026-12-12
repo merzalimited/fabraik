@@ -330,7 +330,9 @@ if (Array.isArray(reply)) {
 process.stdout.write(reply);`);
   const codexInstall = join(dirname(root), 'mise', 'installs', 'codex', '0.171.0');
   if (codexHooks) fake('mise', `process.stdout.write(args[0] === 'which' ? ${JSON.stringify(join(codexInstall, 'bin', 'codex'))} : args[0] === 'where' ? ${JSON.stringify(codexInstall)} : '');`, false);
-  // The account switcher prints the folder `accountHome` names, or nothing for the default Codex home.
+  // The account switcher prints the folder `accountHome` names, or nothing for the default Codex home, which exists
+  // because a Codex home must be an existing folder.
+  if (codexHooks) mkdirSync(join(dirname(root), '.codex'));
   if (codexHooks) fake('omarchy-agent-account-home', `process.stdout.write(${JSON.stringify(accountHome ? `${accountHome}\n` : '')});`);
   // A `codex` on PATH is never the one the preflight runs.
   if (codexHooks) fake('codex', 'process.exit(1);', true, { tool: 'codex-decoy' });
