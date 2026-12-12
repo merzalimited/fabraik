@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { ContainedReadError, containedEntry, readAppRunConnection, readContainedEntry } from './checkout-context.mjs';
@@ -38,7 +38,8 @@ function nativeTerminal(address, root, env, killSignal) {
 
 // The guard reads the private launcher prefix from Herdr, independently of the hook's inherited marks. The marks follow
 // jobLaunchMarks: a job a home launches for an enrolled project carries both the repository and the workflow root mark,
-// any other job neither; `repositoryId` and `workflowRoot` are undefined for the latter.
+// any other job neither; `repositoryId` and `workflowRoot` are undefined for the latter. An optional `CODEX_HOME` word
+// directly before the program must name an absolute, normalized path.
 function nativeCodexLaunch(argv) {
   if (!Array.isArray(argv)) return undefined;
   const [launcher, run, cardMark, ...rest] = argv;
@@ -47,12 +48,15 @@ function nativeCodexLaunch(argv) {
   const [coordinated] = rest.splice(0, 1);
   const workflowRoot = typeof rest[0] === 'string' ? /^FABRAIK_WORKFLOW_ROOT=(.+)$/.exec(rest[0])?.[1] : undefined;
   if (workflowRoot !== undefined) rest.shift();
+  const codexHome = typeof rest[0] === 'string' ? /^CODEX_HOME=(.*)$/s.exec(rest[0])?.[1] : undefined;
+  if (codexHome !== undefined) rest.shift();
   const [program, daemon, enable, mode] = rest;
   const runStart = typeof run === 'string' ? /^PRE_APPROVED_RUN_SESSION=(.+)$/.exec(run)?.[1] : undefined;
   const card = typeof cardMark === 'string' ? Number(/^PRE_APPROVED_RUN_CARD=([1-9]\d*)$/.exec(cardMark)?.[1]) : NaN;
   if (launcher === '/usr/bin/env' && runStart && UTC_SECOND.test(runStart) && Number.isSafeInteger(card)
       && coordinated === 'FABRAIK_COORDINATED_JOB=1'
       && (repositoryId === undefined) === (workflowRoot === undefined) && (workflowRoot === undefined || isAbsolute(workflowRoot))
+      && (codexHome === undefined || (isAbsolute(codexHome) && resolve(codexHome) === codexHome))
       && (program === 'codex' || (typeof program === 'string' && isAbsolute(program) && basename(program) === 'codex'))
       && daemon === '--no-daemon' && enable === '--enable' && mode === 'default_mode_request_user_input') {
     return { card, runStart, program, repositoryId, workflowRoot };

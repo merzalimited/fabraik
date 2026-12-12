@@ -1943,7 +1943,7 @@ export function queryCodexPackage({ lstat = lstatSync, run }) {
   trusted('/etc/pacman.conf', true);
   trusted('/var/lib/pacman/local', false);
   // The absolute program and the bare environment keep PATH, LD_PRELOAD and the like out of the query.
-  const pacman = (action) => run('/usr/bin/pacman', ['--config', '/etc/pacman.conf', '--dbpath', '/var/lib/pacman/', action, 'openai-codex'],
+  const pacman = (action) => run('/usr/bin/pacman', ['--root', '/', '--config', '/etc/pacman.conf', '--dbpath', '/var/lib/pacman/', action, 'openai-codex'],
     { env: { LC_ALL: 'C', PATH: '/usr/bin' }, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 });
   const files = pacman('-Qlq').split('\n').filter((line) => line !== '');
   const query = pacman('-Q').trim();
@@ -1961,7 +1961,7 @@ export function queryCodexPackage({ lstat = lstatSync, run }) {
  * @param {string} query
  * @returns {{ executable: string, release: string }} */
 export function requirePackagedCodex(files, query, { lstat = lstatSync, native = isNativeFile } = {}) {
-  const candidates = files.filter((path) => basename(path) === 'codex').map((path) => {
+  const candidates = files.filter((path) => basename(path) === 'codex' && !path.endsWith('/')).map((path) => {
     if (!isCodexExecutablePath(path)) throw new Error(`the openai-codex package lists ${path}, which is not a canonical path`);
     try {
       return { path, stat: rootOnlyStat(path, true, lstat) };
@@ -1988,9 +1988,10 @@ function canonicalCodexFile(executable, lstat, realpath) {
 }
 
 // Pins the selected file by device and inode before it runs; `verifyExecutable` then requires that same file, now
-// native. Known limits: a native file at the pinned path that re-executes a different file in the same process while
-// keeping its arguments and version passes; a replacement after the final check and before Herdr's process opens the
-// path is not observed; a same-user PATH can shadow `mise`, but cannot make an unlisted or non-root file pass.
+// native. Known limits: a mise-selected file runs once in the preflight, as its owner, before the native check
+// refuses it; a native file at the pinned path that re-executes a different file in the same process while keeping
+// its arguments and version passes; a replacement put back before the final check, or made after it and before
+// Herdr's process opens the path, is not observed; a same-user PATH can shadow `mise`.
 /** @param {string} executable
  * @param {string} release
  * @returns {{ executable: string, release: string, verifyExecutable: () => void }} */
@@ -2006,25 +2007,49 @@ export function pinCodexExecutable(executable, release, { lstat = lstatSync, rea
   return { executable, release, verifyExecutable };
 }
 
-// The Codex home a Codex job runs under: a set `CODEX_HOME`, else the account folder Omarchy's switcher prints, else
-// `~/.codex`. `accountHome` returns the switcher's output, or null where no switcher is installed.
+// The physical path of the Codex home a Codex job runs under: a set `CODEX_HOME`, else the account folder Omarchy's
+// switcher prints, else `~/.codex`. `accountHome` returns the switcher's output, or null where no switcher is installed.
 /** @param {NodeJS.ProcessEnv} env
  * @param {string} userHome
  * @param {() => string | null} accountHome
  * @returns {string} */
 export function chooseCodexHome(env, userHome, accountHome) {
-  if (env.CODEX_HOME) return env.CODEX_HOME;
-  let output;
+  let chosen = env.CODEX_HOME ?? '';
+  if (chosen && !isAbsolute(chosen)) throw new Error(`CODEX_HOME ${chosen} is not an absolute path`);
+  if (!chosen) {
+    let output;
+    try {
+      output = accountHome();
+    } catch (error) {
+      throw new Error(`Codex home chooser failed: ${/** @type {Error} */ (error).message}`);
+    }
+    if (output && (!isAbsolute(output) || resolve(output) !== output || !statSync(output, { throwIfNoEntry: false })?.isDirectory())) {
+      throw new Error(`Codex home chooser printed ${output}, not an existing absolute folder`);
+    }
+    chosen = output || join(userHome, '.codex');
+  }
+  let physical;
   try {
-    output = accountHome();
+    physical = realpathSync.native(chosen);
+  } catch {
+    physical = undefined;
+  }
+  if (physical === undefined || !statSync(physical).isDirectory()) throw new Error(`Codex home ${chosen} is not an existing folder`);
+  return physical;
+}
+
+// The executable `mise which codex` selects, or null where mise is absent or selects none. `run` runs mise with its
+// arguments and returns its output; a lookup that did not finish is refused, never read as no selection.
+/** @param {(args: string[]) => string} run
+ * @returns {string | null} */
+export function readMiseCodex(run) {
+  try {
+    return run(['which', 'codex']).trim() || null;
   } catch (error) {
-    throw new Error(`Codex home chooser failed: ${/** @type {Error} */ (error).message}`);
+    const { code, status, signal, message } = /** @type {NodeJS.ErrnoException & { status?: number | null, signal?: string | null }} */ (error);
+    if (code === 'ENOENT' || typeof status === 'number') return null;
+    throw new Error(`mise which codex failed: ${signal ?? code ?? message}`);
   }
-  if (!output) return join(userHome, '.codex');
-  if (!isAbsolute(output) || resolve(output) !== output || !statSync(output, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error(`Codex home chooser printed ${output}, not an existing absolute folder`);
-  }
-  return output;
 }
 
 // Refuses the app-server that answered unless its process is still the pinned file as started: no child processes,
@@ -2098,8 +2123,9 @@ function stoppedJobRuntime({ argv, foreground, labels, agent }, root, platform, 
 }
 
 /** @param {{ root: string, card: number, space: string, address: string, herdrApp: HerdrCommand, hc: HerdrCommand, codexHome: string, projectRoot?: string, repositoryId?: string, prior?: CodexBinding, parent?: string, argv?: string[], replacement?: boolean, running?: boolean, choice?: { model: string, effort: string } }} options
- * `codexHome` is the preflight's Codex home, which a launch recording one must name; a launch recorded before the word
- * existed carries none and is admitted as before, with no agreement claimed.
+ * `codexHome` is the preflight's Codex home, which a `fabraik.codexhome` label or launch word recording one must name,
+ * the label first since a restored shell keeps only its labels; a job recorded before either existed carries none and is
+ * admitted as before, with no agreement claimed.
  * `projectRoot` and `repositoryId` are a home's enrolled project and its verified repository, which the binding must name;
  * `running` proves a stopped job still live on its exact launch; `choice` is the predecessor's recorded model and effort,
  * which a replacement's labels must carry. A retained home job must also hold its bound placement. */
@@ -2137,6 +2163,10 @@ async function boundCodexJob(native, receipt, options) {
   const foreign = native.argv.slice(0, marks.length).find((word) => word.startsWith(WORKFLOW_ROOT_MARK) && word !== `${WORKFLOW_ROOT_MARK}${workflowRoot}`);
   if (workflowRoot !== undefined && foreign !== undefined) {
     throw new Error(`the Codex job at ${address} carries the workflow root mark ${foreign.slice(WORKFLOW_ROOT_MARK.length)}, not ${workflowRoot}`);
+  }
+  const labelledHome = labels['fabraik.codexhome'];
+  if (labelledHome !== undefined && labelledHome !== codexHome) {
+    throw new Error(`the Codex job at ${address} ran under Codex home ${labelledHome}, not the selected ${codexHome}`);
   }
   const recordedHome = native.argv[marks.length]?.startsWith(CODEX_HOME_WORD) ? native.argv[marks.length] : undefined;
   if (recordedHome !== undefined && recordedHome !== `${CODEX_HOME_WORD}${codexHome}`) {
@@ -4556,7 +4586,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         verifyExecutable();
         // A home's Codex job is the only one pinned, and carries its repository and workflow version as labels.
         const bound = pin ? [`fabraik.repository=${/** @type {{ id: string }} */ (verified).id}`, `fabraik.workflow=${pin.commit}`] : [];
-        const launched = await launch(['fabraik.runtime=codex', ...(choice ? [`fabraik.model=${choice.model}`, `fabraik.effort=${choice.effort}`] : []), ...bound], argv);
+        const launched = await launch(['fabraik.runtime=codex', `fabraik.codexhome=${codexHome}`, ...(choice ? [`fabraik.model=${choice.model}`, `fabraik.effort=${choice.effort}`] : []), ...bound], argv);
         if (launched.code !== 0) throw new Error(`hc run failed: ${failed(launched)}`);
         if (predecessor) {
           let address;

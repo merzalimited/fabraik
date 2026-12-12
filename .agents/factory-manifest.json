@@ -1420,7 +1420,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "0005d040e1a5e93e1a6709d3b4e2284c25267dda246d9743e096c45e70e02e61",
+      "sha256": "8166a758d58133fc30e87ffc3c24aa7867b7f93b831494e089fa0622a061430d",
       "executable": true
     },
     {
@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "56303422f47959d8454f7f7b4653aec61d51c3d24a598044a3290bbefa7357e5"
+      "sha256": "353351c685148b47682162eeb2b9a1e1bf356e0e0d37845d1cca2a4268b6b2e1"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1633,7 +1633,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "22bbe3a77cb03d1b96c1626f96042cdff8b6a14b2c0fc1b1553ea4c1b3c43c39"
+      "sha256": "db2a9a8b58c4f5469e0b8cf3cd9f6dc956cb3ce49b5a80358cf10661ea59b999"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",

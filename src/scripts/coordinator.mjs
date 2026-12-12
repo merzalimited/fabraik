@@ -78,7 +78,7 @@ import { checkableProjectName, coordinatedHomeProjects, localHomeProject, readEn
 import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
-import { checkEnrollment, chooseCodexHome, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { checkEnrollment, chooseCodexHome, codexBindingPath, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, readCodexBinding, readLiveCodexBinding, pinCodexExecutable, queryCodexPackage, readMiseCodex, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readCap } from './lib/settings-state.mjs';
 import { isCanonicalLeadFolder } from './lib/pre-approved-run.mjs';
@@ -201,13 +201,7 @@ async function checkCodexHooks({ root }) {
       cwd: root, env: { ...process.env, MISE_OFFLINE: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024,
     }).trim();
-    const which = () => {
-      try {
-        return mise(['which', 'codex']) || null;
-      } catch {
-        return null;
-      }
-    };
+    const which = () => readMiseCodex((args) => mise(args));
     const queryPackage = () => {
       const { files, query } = queryCodexPackage({ run: (file, args, options) => execFileSync(file, args, { ...options, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) });
       return requirePackagedCodex(files, query);
