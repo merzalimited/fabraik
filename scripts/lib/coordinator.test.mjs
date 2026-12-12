@@ -11654,17 +11654,25 @@ test('coordinator home: an enrolled Codex resume or continue refuses a moved Hom
     return pinGit(home, 'rev-parse', 'HEAD');
   };
   const retarget = (argv, name, value) => argv.map((word) => (word.startsWith(`${name}=`) ? `${name}=${value}` : word));
+  const liveOptions = { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] };
+  const foreignMark = ({ home, homeMain, job }) => {
+    const mark = join(home, 'elsewhere', STORE, homeMain);
+    job.details.t11.argv = retarget(job.details.t11.argv, 'FABRAIK_WORKFLOW_ROOT', mark);
+    return { causes: [mark] };
+  };
+  // A parentless commit that does not contain the pin, made the Home's reviewed origin/main.
+  const offReviewedMain = ({ home, homeMain }) => {
+    pinGit(home, 'update-ref', 'refs/remotes/origin/main',
+      pinGit(home, 'commit-tree', '-m', 'unrelated', pinGit(home, 'hash-object', '-t', 'tree', '/dev/null')));
+    return { causes: [homeMain, 'is not on the reviewed origin/main'] };
+  };
   /** @type {{ label: string, options?: Parameters<typeof enrolledCodexJob>[1], change?: (fixture: ReturnType<typeof enrolledCodexJob>) => { causes: string[], absent?: string } | undefined, causes?: string[] }[]} */
   const rows = [
     { label: 'a moved Home', change: ({ home, homeMain }) => {
       advance(home);
       return { causes: [home, homeMain] };
     } },
-    { label: 'a foreign pin mark', change: ({ home, homeMain, job }) => {
-      const mark = join(home, 'elsewhere', STORE, homeMain);
-      job.details.t11.argv = retarget(job.details.t11.argv, 'FABRAIK_WORKFLOW_ROOT', mark);
-      return { causes: [mark] };
-    } },
+    { label: 'a foreign pin mark', change: foreignMark },
     { label: 'a restored label naming another valid Home commit', options: { argv: ['/bin/bash'] }, change: ({ home, homeMain, job, store }) => {
       const second = advance(home);
       job.details.t11.labels['fabraik.workflow'] = second;
@@ -11673,6 +11681,9 @@ test('coordinator home: an enrolled Codex resume or continue refuses a moved Hom
     { label: 'a stopped live job whose tab moved', options: { live: true, tab: 'tbmoved', pages: [leanBoardPage([issue(5, { status: 'In progress' })])] },
       causes: ['tbprojjob5'] },
     { label: 'a finished job whose tab moved', options: { tab: 'tbmoved' }, causes: ['tbprojjob5'] },
+    { label: 'a stopped live job whose launch carries a foreign pin mark', options: liveOptions, change: foreignMark },
+    { label: 'a finished job whose pin is not on the reviewed origin/main', change: offReviewedMain },
+    { label: 'a stopped live job whose pin is not on the reviewed origin/main', options: liveOptions, change: offReviewedMain },
     { label: 'another project', change: ({ enrolled, receipts }) => {
       pinGit(dirname(enrolled), 'clone', '--quiet', enrolled, 'other');
       const other = join(dirname(enrolled), 'other');
@@ -11712,6 +11723,29 @@ test('coordinator home: an enrolled Codex resume or continue refuses a moved Hom
     assert.deepEqual(trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view')), [], `${label}: no tracker write`);
     assert.deepEqual(listing(), before, `${label}: the workflow store is unchanged`);
     if (absent) assert.ok(!existsSync(absent), `${label}: ${absent} stays absent`);
+    if (options?.live) assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', `${label}: the stop marker stays`);
+  });
+});
+// existing behaviour: a home's enrolled Codex resume or continue is held unless the Home's hooks report ready with a verifiable Codex
+// executable. Oracle: the Home's hooks status, here untrusted; the hold names the launch hold and nothing is changed.
+test("89 an enrolled Codex resume or continue is held when the Home's Codex hooks are not ready, before any change", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const liveOptions = { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] };
+  for (const { label, options } of [
+    { label: 'a finished job', options: undefined },
+    { label: 'a stopped live job', options: liveOptions },
+  ]) await t.test(label, async (row) => {
+    const { job, start, store } = enrolledCodexJob(row, options);
+    const listing = () => (existsSync(store) ? readdirSync(store).sort() : []);
+    const before = listing();
+    const status = await start({ checkCodexHooks: async () => ({ status: 'untrusted', executable: codexExecutable, verifyExecutable: () => {} }) });
+    const said = `${label}: ${job.lines.join('\n')}`;
+    assert.equal(status, 1, said);
+    assert.ok(job.lines.some((line) => line.includes('Codex child launch is held pending job binding and guard activation')), said);
+    assert.deepEqual(job.calls.filter(([verb]) => !['ls', 'get'].includes(verb)), [], `${label}: no tab, label, send, kill, rm or run`);
+    assert.deepEqual(job.app.filter(([verb]) => verb !== 'ls'), [], `${label}: no Herdr change`);
+    assert.deepEqual(trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view')), [], `${label}: no tracker write`);
+    assert.deepEqual(listing(), before, `${label}: the workflow store is unchanged`);
     if (options?.live) assert.equal(job.details.t11.labels['fabraik.stopped'], 'overload', `${label}: the stop marker stays`);
   });
 });
