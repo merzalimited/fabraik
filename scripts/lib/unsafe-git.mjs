@@ -103,10 +103,10 @@
 //                                unless every directory the walk resolves, after each `cd` and `-C`,
 //                                lies inside the job worktree its checkout proof bound; an unresolved
 //                                directory, --git-dir or --work-tree refuses. Before that worktree
-//                                exists, a plainly written board claim or home job startup naming
-//                                another card or project than its binding's is refused, as is a
+//                                exists or after, a plainly written board claim or home job startup
+//                                naming another card or project than its binding's is refused, as is a
 //                                repository-job startup; a read-only `--check` claim or
-//                                `--preflight-only` startup is admitted. Judged only
+//                                fifth-argument `--preflight-only` startup is admitted. Judged only
 //                                when the hook passes `homeCodex`
 //
 // The guard is an accident-catcher for an agent's own plainly written tool calls, not a security
@@ -180,10 +180,32 @@ const NEVER_CLEARS_MARKER = `a Herdr job never clears the ${SHOW_FIRST} marker: 
 const NEVER_APPROVES_DEFERRAL = 'a Herdr job never approves its own deferred findings: the owner does';
 const REASON_HOME_CODEX_UNPROVEN = "a home's Codex job runs nothing but its bind until its binding, launch marks and native roster placement are proven, so it never claims, starts or works as another job (AGENTS.md guarantee 1)";
 const REASON_HOME_CODEX_WORKTREE = "a home's Codex job commits and does other branch work only in the job worktree it is bound to, with every `cd` and `-C` landing inside it (AGENTS.md guarantee 1)";
-// The plainly written claim and home job startup a home's Codex job runs before its worktree exists.
-const HOME_CODEX_CLAIM = /^node\s+scripts\/board-claim\.mjs\s+(\S+)(.*)$/;
-const HOME_CODEX_STARTUP = /^node\s+scripts\/resume-start\.mjs\s+(?:--home-job\s+(\S+)\s+(\S+)|--repo-job(?:\s|$))/;
 const isMarker = (name) => name.trim().toLowerCase() === SHOW_FIRST;
+
+// The refusal for a home's Codex job's claim or startup naming another card or project than its binding's, or starting
+// a repository job, judged on the shell words each script receives, at the positions its own argument reader gives them
+// (`parseArgs` in resume-start.mjs, board-claim's reader), before and after its worktree exists. A read-only `--check`
+// claim or a fifth-argument `--preflight-only` startup names any card because it writes nothing. Words are compared as
+// written: an expansion or substitution, a redirection, a node option before the script, and any other launcher or path
+// spelling of either script are not read, and an unrecognised command is admitted, the known limit of this accident-catcher.
+function foreignStartReason(segments, homeCodex) {
+  const refusal = `a home's Codex job claims and starts only its bound card ${homeCodex.card ?? 'of no binding'} of project ${homeCodex.project || 'of no binding'} (AGENTS.md guarantee 1)`;
+  const own = (project, card) => Boolean(homeCodex.project) && project === homeCodex.project && card === String(homeCodex.card);
+  for (const words of segments) {
+    if (words[0] !== 'node') continue;
+    const args = words.slice(2);
+    if (words[1] === 'scripts/resume-start.mjs') {
+      if (args[0] === '--repo-job') return refusal;
+      if (args[0] === '--home-job' && !(args.length === 5 && args[4] === '--preflight-only') && !own(args[1], args[2])) return refusal;
+    } else if (words[1] === 'scripts/board-claim.mjs') {
+      if (args.length === 1 && args[0] === '--help') continue;
+      if (args.includes('--check') && !args.includes('--runtime')) continue;
+      const at = args.indexOf('--project');
+      if (at < 0 || args.indexOf('--project', at + 1) >= 0 || !own(args[at + 1], args[0])) return refusal;
+    }
+  }
+  return '';
+}
 
 // Whether `dir` is a checkout of a home's enrolled project: the clone at <home>/projects/<name> that launchableEntry
 // admits under the home's fetched main, or a job worktree homeJobOf finds for it. A list, settings or git read that
@@ -296,7 +318,7 @@ function apiClearsMarker(args) {
 // `homeJobs` returns the home job worktrees, read only for a home form, and `env` is the environment gh would inherit.
 // `homeCodex` marks a Codex job a home launched for an enrolled project: `refusal` is why its launch proof failed, which
 // refuses every command, and `worktree` is the job worktree its checkout proof bound, '' where that proof failed;
-// `card` and `project` are its binding's card and enrolled project name where only the checkout proof failed.
+// `card` and `project` are its binding's card and enrolled project name, set whether or not the checkout proof held.
 /** @typedef {Omit<import('./merge-evidence.mjs').PublicationOptions, 'pinnedPull' | 'pinnedSource' | 'cwd' | 'repository'> & { start?: string, tracker?: string }} PreApprovedRun */
 /** @typedef {{ path: string, head: string, branch: string, repository: string }} HomeJob */
 /** @typedef {{ preApproved?: PreApprovedRun | null, appRun?: boolean, runUnavailable?: string, runMarkUnreadable?: string, herdrTerminal?: boolean, homeJobs?: () => HomeJob[], env?: NodeJS.ProcessEnv, homeCodex?: { refusal: string, worktree: string, card?: number, project?: string } }} BlockOptions */
@@ -445,15 +467,21 @@ export function blockReason(cmd, checkout, {
   const unquoteWord = (word) => word.replace(new RegExp(WORD_PIECE, 'g'), (piece) => (piece.length === 1 ? piece : piece[0] === '\\' ? piece[1] : piece.slice(1, -1)));
   // A Herdr job's command is read as segments of such words, split at each unquoted separator, with the assignments
   // that lead a segment left out.
-  if (herdrJob || herdrTerminal) {
+  if (herdrJob || herdrTerminal || homeCodex) {
     /** @type {string[][]} */
     const segments = [[]];
     for (const [, word] of deheredoc.matchAll(new RegExp(String.raw`((?:${WORD_PIECE})+)|[;&|()\n]`, 'g'))) {
       if (word === undefined) segments.push([]);
       else if (/** @type {string[]} */ (segments.at(-1)).length || !/^\w+=/.test(word)) /** @type {string[]} */ (segments.at(-1)).push(unquoteWord(word));
     }
-    if (clearsMarker(segments)) return NEVER_CLEARS_MARKER;
-    if (approvesDeferral(segments)) return NEVER_APPROVES_DEFERRAL;
+    if (herdrJob || herdrTerminal) {
+      if (clearsMarker(segments)) return NEVER_CLEARS_MARKER;
+      if (approvesDeferral(segments)) return NEVER_APPROVES_DEFERRAL;
+    }
+    if (homeCodex) {
+      const foreign = foreignStartReason(segments, homeCodex);
+      if (foreign) return foreign;
+    }
   }
   const sanitized = deheredoc.replace(new RegExp(String.raw`${ESCAPED}|${QUOTED_SPAN}`, 'g'), (span, offset, whole) => {
     if (span[0] === '\\') return span;
@@ -732,20 +760,6 @@ export function blockReason(cmd, checkout, {
   // unresolved directory, --git-dir or --work-tree, or a job without that worktree refuses.
   // A symlinked directory is judged by its spelling, a known limit of this accident-catcher.
   const insideBound = (dir) => dir !== null && (dir === homeCodex?.worktree || dir.startsWith(`${homeCodex?.worktree}${sep}`));
-  // Before its worktree exists, a home's Codex job claims and starts only its bound card and project, so it never takes
-  // over another job's card or project, and never starts a repository job; a read-only `--check` claim (no `--runtime`)
-  // or `--preflight-only` startup writes nothing and is admitted. The plain segment is judged, so quoted words count.
-  const foreignStartReason = (s) => {
-    if (!homeCodex || homeCodex.worktree) return '';
-    const claim = HOME_CODEX_CLAIM.exec(s);
-    const startup = HOME_CODEX_STARTUP.exec(s);
-    if (claim ? /(?:^|\s)--check(?:\s|$)/.test(claim[2]) && !/(?:^|\s)--runtime(?:[\s=]|$)/.test(claim[2])
-      : startup && /(?:^|\s)--preflight-only(?:\s|$)/.test(s)) return '';
-    const named = claim ? { card: claim[1], project: /(?:^|\s)--project[\s=](\S+)/.exec(claim[2])?.[1] }
-      : startup ? { card: startup[2], project: startup[1] } : undefined;
-    if (!named || (homeCodex.project && named.project === homeCodex.project && named.card === String(homeCodex.card))) return '';
-    return `a home's Codex job claims and starts only its bound card ${homeCodex.card ?? 'of no binding'} of project ${homeCodex.project || 'of no binding'} (AGENTS.md guarantee 1)`;
-  };
   const rootCheckoutReason = (s) => {
     const invocation = checkout || homeCodex ? GIT_BRANCH_WORK.exec(s) : null;
     if (!invocation) return '';
@@ -775,7 +789,7 @@ export function blockReason(cmd, checkout, {
       const moved = dirs.map((dir) => relocate(dir, relocation[1]));
       dirs = [...new Set(after === '&&' ? moved : [...dirs, ...moved])];
     }
-    const hit = rootCheckoutReason(s) || foreignStartReason(plain) || ruleReason(s, raw, plain, plainRaw);
+    const hit = rootCheckoutReason(s) || ruleReason(s, raw, plain, plainRaw);
     if (hit) return hit;
   }
   return '';

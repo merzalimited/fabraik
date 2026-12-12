@@ -97,7 +97,7 @@ function parseArgs(args) {
     const [, project, card, runtime, flag] = args;
     if (args.length === 5 && flag !== '--preflight-only') return { refusal: 'expected the --preflight-only flag' };
     const preflightOnly = flag === '--preflight-only';
-    // Only a full Claude startup puts the project name in a job folder path.
+    // Only a full Claude startup requires a portable project name.
     if (runtime === 'claude' && !preflightOnly && !portableProjectName(project)) {
       return { refusal: 'expected a portable project name' };
     }

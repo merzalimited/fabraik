@@ -1175,7 +1175,7 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "e4447ed2361ce7a87a20f479da37b95b3522c27c56ae23421cf29543b4cdbe2d"
+      "sha256": "f208aadba2f30c12eb861a95b0c66764bc6b39a7188c4f4ba6a1f2e888dc857f"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
@@ -1605,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "5e980fcc93c01287ad30cfb60d59baf5d513a121ba5125f3328595c0c8dd95c2"
+      "sha256": "56303422f47959d8454f7f7b4653aec61d51c3d24a598044a3290bbefa7357e5"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "417840982b593563c565c24b3bb6653ac93b7afa23f6579919f99e5ba3e9550c"
+      "sha256": "6afeb54092c5e17af62057b10d8c6b22faef79192b706583e68319dd21303209"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "cd7516679dbbf2333d5a848a7ef489b868c56fe497c6d189152d16fc7ec7827f"
+      "sha256": "bfdcd3f138ac62eb73054dedce13647777e1cf4b7dfa91664174eeaa78bc2d7c"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "39a8c277053db26d272b215f1fcd29c0884032c32e7b83978595a584a4c682a5"
+      "sha256": "b2b22266c816657c25f44266ca3764de3b849898998f1d909b8472925430e7a0"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",

@@ -2009,11 +2009,13 @@ function verifiedClaim(read, { card, runStart }, login, board) {
   }
 }
 
-// An enrolled project's job claims from the home, so its claim command may also name that project, and only that one.
+// An enrolled project's job claims from the home, so its claim command must name that project, and only that one, as one
+// bare word where the name is shell-safe or in double quotes.
 function verifyClaimHistory(items, binding, { claim, position, comments }, login, project) {
   if (!Array.isArray(items) || !items.every((entry) => nonempty(entry?.item?.id) && nonempty(entry.item.type) && nonempty(entry.turnId))
     || new Set(items.map(({ item }) => item.id)).size !== items.length) throw new Error('Codex claim history contains malformed or duplicate items');
-  const scope = project === undefined ? '' : `(?: --project ${RegExp.escape(project)})?`;
+  const name = project === undefined ? '' : RegExp.escape(project);
+  const scope = project === undefined ? '' : ` --project (?:${/^[A-Za-z0-9_./:@%+,=-]+$/.test(project) ? `${name}|` : ''}"${name}")`;
   const command = new RegExp(`^/usr/bin/bash -lc 'node scripts/board-claim\\.mjs ${binding.card}${scope} --intake [A-Za-z0-9_./-]+ --runtime (?:Codex|"Codex")'$`);
   const matches = items.filter(({ item, completedAtMs }) => item.type === 'commandExecution' && typeof item.command === 'string'
     && command.exec(item.command)?.[0] === item.command

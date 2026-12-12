@@ -313,8 +313,9 @@ const herdrRead = (program, root, env, killSignal) => async (args) => {
 // checked binding; for a home-launched job also the version 2 binding's labels, launch marks and native roster placement.
 // The checkout proof adds the job worktree registered for the project's clone, which for a home-launched job is the
 // home's worktrees/<name>/job-<N>, and `validCwd`. A failure throws its check with `cause` naming the proof that failed;
-// a home-launched job's failed checkout proof also carries `bound`, its binding's card and enrolled project name, which
-// is '' where the bound project is not directly under the home's projects folder.
+// a home-launched job's failed checkout proof carries `bound`, its binding's card and enrolled project name, which
+// is '' where the bound project is not directly under the home's projects folder, and so does its successful proof, so
+// the bound holds before and after the worktree exists.
 async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProblem, { eventAllowed = true, killSignal = 'SIGTERM', observeCheckout = /** @type {((value: CheckoutObservation) => void) | undefined} */ (undefined) } = {}) {
   let check = 'the live Codex Herdr job identity or binding is missing';
   let proof = 'launch';
@@ -375,7 +376,7 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     verify();
     observeCheckout?.({ admin, git, verify });
     // The shared publication check compares the bound origin ID against the worktree's live origin.
-    return { ...binding, worktree };
+    return { ...binding, worktree, ...(bound && { bound }) };
   } catch {
     throw Object.assign(new Error(check, { cause: proof }), proof === 'checkout' ? { bound } : {});
   }

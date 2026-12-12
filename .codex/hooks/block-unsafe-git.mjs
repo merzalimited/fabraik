@@ -94,8 +94,8 @@ process.stdin.on("end", async () => {
       ({ bound } = /** @type {Error & { bound?: { card: number, project: string } }} */ (error));
     }
     // A home-launched job runs nothing but its bind without the launch proof, works only in its bound worktree, and
-    // before that worktree exists claims and starts only its bound card and project.
-    if (homeCodexLaunch(herdr.terminal)) homeCodex = { refusal: launchRefusal, worktree: codexHerdr?.worktree ?? "", ...bound };
+    // claims and starts only its bound card and project, before and after that worktree exists.
+    if (homeCodexLaunch(herdr.terminal)) homeCodex = { refusal: launchRefusal, worktree: codexHerdr?.worktree ?? "", ...(codexHerdr?.bound ?? bound) };
   }
   const reason = blockReason(cmd, checkout, {
     preApproved: (codexHerdr?.runStart ?? preApprovedStart) === undefined ? null : { appJob, boundCard, codexHerdr },
