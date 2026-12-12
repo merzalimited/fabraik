@@ -11540,7 +11540,7 @@ test('coordinator home: a Linux Codex job for an enrolled project launches at th
   assert.ok(run.at(-1).includes('Run the resume skill for card #5 of the Home project enrolled as a Herdr job, from the Home root.'), run.at(-1));
 });
 
-// Card 5's retained Codex job of an enrolled project `enrolled`, launched at the Home root by the Home Coordinator t0 into the
+// Card 5's retained Codex job of an enrolled project `enrolled`, launched at the Home root by the Home Coordinator t1 into the
 // project's tab job 5 and pinned to the Home's main: its finished record t11, whose retained argv is `argv`, its full enrolled
 // launch unless given, and its version 2 binding to the thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at the Home root. As the
 // real reader, a binding is found only at the root it was written for. A launch makes the replacement t20, live Codex in the
@@ -11557,10 +11557,14 @@ function enrolledCodexJob(t, { argv, branches = [5], pages } = {}) {
     'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`];
   const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches,
     ...(pages === undefined ? {} : { pages }) });
+  // A real bind record names its Coordinator by a local terminal address, which t0 is not, so the Home Coordinator here is t1.
+  job.coordinatorAddresses = ['t1'];
+  job.details.t1 = { ...job.details.t0, address: 't1' };
+  delete job.details.t0;
   const binding = (address, terminalCreatedMs) => ({ version: 2, root: home, projectRoot: enrolled, repositoryId: 'R_enrolled', card: 5,
-    runStart: KEPT_RUN, terminalAddress: address, terminalCreatedMs, parentAddress: 't0', threadId: '9cfca99b-cf2b-447c-a7c8-bfca98b32db7',
+    runStart: KEPT_RUN, terminalAddress: address, terminalCreatedMs, parentAddress: 't1', threadId: '9cfca99b-cf2b-447c-a7c8-bfca98b32db7',
     spaceId: 'spenrolled', tabId: 'tbprojjob5', workflow: homeMain });
-  const kept = { address: 't11', agent: 'codex', cwd: home, name: 'enrolled-job-5', parent: 't0', state: 'finished' };
+  const kept = { address: 't11', agent: 'codex', cwd: home, name: 'enrolled-job-5', parent: 't1', state: 'finished' };
   job.terminals.push(kept);
   job.details.t11 = { ...kept, keep: true, created_ms: 1795090122659, pid: codex.pid, status: null,
     argv: argv ?? [...marks, codexExecutable, '--no-daemon', '--enable', 'default_mode_request_user_input', '--', CODEX_JOB_PROMPT(5)],
@@ -11584,7 +11588,7 @@ function enrolledCodexJob(t, { argv, branches = [5], pages } = {}) {
   const hookRoots = [];
   const bindingRoots = [];
   /** @param {Record<string, unknown>} [options] */
-  const start = (options = {}) => job.start(5, { coordinatorRoot: home, repository, platform: 'linux', hc,
+  const start = (options = {}) => job.start(5, { coordinatorRoot: home, repository, platform: 'linux', parent: 't1', hc,
     git: gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root: enrolled, branches, origin: `https://github.com/${repository}.git` }),
     checkCodexHooks: async ({ root }) => {
       hookRoots.push(root);
