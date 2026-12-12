@@ -106,7 +106,7 @@ import {
 } from './lib/board.mjs';
 import { herdrCommand, observeClaims } from './lib/board-claim.mjs';
 import { linearTeamKey } from './lib/board-linear.mjs';
-import { isFailedEmptyRead, readBoard, readDetails } from './lib/board-read.mjs';
+import { readBoard, readDetails } from './lib/board-read.mjs';
 import { intakeCards, intakeOutcome, scanBoard, scanOutcome } from './lib/board-rules.mjs';
 
 const boardName = (tracker, board) => {
@@ -305,12 +305,6 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     reportFailure(err, `board: failed to read the ${source} — `);
     return readFailed;
   }
-  // Empty markdown, Linear, Jira and Azure boards are valid; on GitHub zero items means a failed read.
-  if (isFailedEmptyRead(tracker, items)) {
-    output.error('board: gh returned 0 items — auth/network/project problem, not an empty backlog.');
-    return readFailed;
-  }
-
   if (parsed.intake) {
     const writeFile = dependencies.writeFile ?? writeFileSync;
     const rungit = dependencies.rungit ?? ((gitArgs) => spawnSync(gitExecutable() ?? 'git.exe', gitArgs, { encoding: 'utf8' }));
