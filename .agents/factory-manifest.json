@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "3dbcd2825dcd8465494aa6792e7a72e9e6ac0425679b187a6debecf31c283671"
+      "sha256": "aacc04fb0955df446ae282e8edcecc38185e57553879f51ad5dc03cc5a9ff3ee"
     },
     {
       "path": "scripts/lib/board.test.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "005af6b06d6b920cc412a7403f79e4b3b2c5ab155b2a8c78bfeff74d07b8dead"
+      "sha256": "1f739dd07411d2c57130fb0887a8ecb9234404b587f563e80adda8f7faaac60a"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",

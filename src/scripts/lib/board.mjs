@@ -44,7 +44,7 @@ export const CONFIGURED_KINDS = Object.freeze(cardKindsOf(boardConfig));
 export const KIND_TYPES = CONFIGURED_KINDS.types ?? null;
 
 /** @typedef {{ owner: string, ownerType: string, project: number, repository: string }} BoardIdentity */
-/** @typedef {{ labels: Record<string, string>, types?: Record<string, string> }} CardKinds */
+/** @typedef {import('./home-project.mjs').CardKinds} CardKinds */
 
 // The board board-config.mjs configures. Every board read and move defaults to it; a home passes an enrolled
 // project's identity instead, and only that identity varies: the columns, routing field and parked lane stay

@@ -34,13 +34,13 @@ export function deliveryOriginSlug(origin) {
 // Job names and their wait timers share this project key.
 export const projectKey = (path) => basename(path).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 16);
 
-// A name a full Claude Code startup puts in a job folder path, so it stays a valid folder name on every platform.
 // A name `check-enrollment --project` accepts: not blank, not an option, and free of control and formatting characters.
 export const checkableProjectName = (name) => name.trim() !== '' && !name.startsWith('-') && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
 
 // A project name quoted on one line for a message, its control and formatting characters escaped.
 const shownName = (name) => JSON.stringify(name).replace(/[\p{Cf}\p{Zl}\p{Zp}\x7f-\x9f]/gu, (c) => `\\u{${/** @type {number} */ (c.codePointAt(0)).toString(16)}}`);
 
+// A name a full Claude Code startup puts in a job folder path, so it stays a valid folder name on every platform.
 export const portableProjectName = (name) => /^[A-Za-z0-9._-]+$/.test(name) && !name.endsWith('.')
   && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
 
@@ -124,6 +124,7 @@ export function cardKindsProblem(value) {
   const mapsKinds = (map) => map !== null && typeof map === 'object' && !Array.isArray(map)
     && Object.keys(map).length === KINDS.length && KINDS.every((kind) => typeof map[kind] === 'string' && map[kind] !== '');
   if (!mapsKinds(record.labels)) return `needs labels mapping exactly the kinds ${KINDS.join(', ')} to non-empty strings`;
+  if (new Set(Object.values(/** @type {Record<string, string>} */ (record.labels))).size !== KINDS.length) return `has labels that do not map the kinds ${KINDS.join(', ')} to unique labels`;
   if ('types' in record) {
     const { types } = record;
     if (!mapsKinds(types) || KINDS.some((kind) => types[kind] !== types[kind].trim()) || new Set(Object.values(types)).size !== KINDS.length) {
@@ -452,8 +453,8 @@ function entryCardKinds(entry, configured, identity, refuse) {
     return { kinds: recorded };
   }
   const tail = checkableProjectName(entry.name)
-    ? ', so its epics cannot be told; run check-enrollment for it and record the cardKinds it prints'
-    : ', so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and record the cardKinds it prints';
+    ? ', so its epics cannot be told; run check-enrollment for it and act on what it reports'
+    : ', so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports';
   const project = `project ${shownName(entry.name)}`;
   const cause = recorded === undefined ? `${project} records no cardKinds`
     : problem !== undefined ? `${project} records a cardKinds that ${problem}`
