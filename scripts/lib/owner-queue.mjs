@@ -450,7 +450,7 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
  *   azure?: import('./board-read.mjs').RequestExecutor, pause?: (ms: number) => void,
  *   run: (args: string[]) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
  *   fileTime: (path: string) => string, hostname: string, login?: string | null,
- *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string,
+ *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string, notifications?: boolean,
  * }} QueueReaders
  */
 
@@ -473,7 +473,7 @@ function readQueueBoard({ tracker, executor, linear, jira, azure, pause, board: 
 // each item was drawn from, including its title and whether it is open, from the board phase `boarded` and the
 // `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them.
 /** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails }} read */
-function finishQueue({ root, tracker, executor, linear, jira, azure, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName }, { sources, board, problem, cards, omission }, { login, started }) {
+function finishQueue({ root, tracker, executor, linear, jira, azure, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started }) {
   const details = board === undefined ? undefined
     : attempt(sources, 'details', () => readDetails(tracker, { executor, linear, jira, azure, markdown: board.markdown, started, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
@@ -556,8 +556,8 @@ function finishQueue({ root, tracker, executor, linear, jira, azure, run, readFi
     items: items.map((item) => ({ ...item, version: itemVersion(item, { ...facts.get(item.card), login }) })),
     board: board === undefined || problem !== null ? null : boardSection({ tracker, cards, details, unread, items, worktrees, sources, omission }),
     digest: merges?.digest ?? null,
-    notifications: notificationEvidence({ tracker, login, hostname, items, shown, executor,
-      repository: repositoryOf, sources }),
+    ...(notifications && { notifications: notificationEvidence({ tracker, login, hostname, items, shown, executor,
+      repository: repositoryOf, sources }) }),
   };
   return { document, shown, facts };
 }
@@ -589,6 +589,7 @@ async function startAtMost(start, requests, limit) {
  * `ghStart` starts one, or through `executor` where none is given: the login, where `login` is not given, together with
  * the board's Done-filtered listing and open issue walk, then the card detail batches, DETAIL_READS_IN_FLIGHT at a time.
  * The rest reads synchronously once they have settled, so no synchronous GitHub call runs while one is in flight.
+ * Where `readers.notifications` is false the document carries no `notifications` field and no ownership evidence is read.
  * @param {QueueReaders & { start?: (request: string[]) => Promise<() => string> }} readers
  */
 export async function collect(readers) {

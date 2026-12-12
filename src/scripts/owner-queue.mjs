@@ -41,7 +41,8 @@
 // Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
 // `act`, `relay`, `undo`, `move`, `show-first` or `approve-deferral` refused (the reason is one line on stderr). 2: any other argument shape, refused before any read with
 // the usage line, `report`'s own for a `report` shape and the reads' own for a shape that opens with an option. The queue panel the Herdr add-on installs runs this command in
-// each repository it lists.
+// each repository it lists. The environment variable FABRAIK_QUEUE_NOTIFICATIONS is unset to collect the document's `notifications` evidence or `omit` to
+// skip its reads and leave the field out, as the panel's refresh asks; any other value is refused with exit 2 and a usage line before any read.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -72,6 +73,7 @@ const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, rec
 // A refused `report` shape prints its own usage line, so USAGE keeps the form the panel's other verbs are refused with.
 const REPORT_USAGE = 'usage: node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]';
 const READ_USAGE = 'usage: node scripts/owner-queue.mjs [--projects | --project=<name> --clone=<path>]';
+const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collect notification evidence) or omit (skip it)';
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
 const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
@@ -251,6 +253,11 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     output.error(verb === 'report' ? REPORT_USAGE : verb?.startsWith('--') ? READ_USAGE : USAGE);
     return 2;
   }
+  const setting = process.env.FABRAIK_QUEUE_NOTIFICATIONS;
+  if (setting !== undefined && setting !== 'omit') {
+    output.error(NOTIFICATIONS_USAGE);
+    return 2;
+  }
   try {
     if ('projects' in request) {
       const projects = coordinatedHomeProjects(workingHome()).map(({ name, root: path }) => ({ name, path }));
@@ -290,6 +297,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       listFolder: readdirSync,
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
+      notifications: setting === undefined,
       ...(tracker !== 'github' ? { login: null } : !reading ? { login: readGitHubLogin() } : { start: ghStart }),
       ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };

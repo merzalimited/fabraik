@@ -850,9 +850,10 @@ const execFileAsync = promisify(execFile);
 class NoQueueReader extends Error {}
 
 // The document `<folder>/scripts/owner-queue.mjs <args>` prints, run in `folder`.
-async function readerDocument(folder, args) {
+async function readerDocument(folder, args, env = process.env) {
   const { stdout } = await execFileAsync(process.execPath, [join(folder, 'scripts', 'owner-queue.mjs'), ...args], {
     cwd: folder,
+    env,
     timeout: COLLECTOR_TIMEOUT_MS,
     maxBuffer: COLLECTOR_MAX_BUFFER,
     windowsHide: true,
@@ -860,11 +861,15 @@ async function readerDocument(folder, args) {
   return JSON.parse(stdout);
 }
 
-// The repository's collector document; with `via`, the enrolled clone's, read through its Home's reader.
-async function runCollectorProcess(repository, via) {
+// The repository's collector document; with `via`, the enrolled clone's, read through its Home's reader. A refresh asks
+// the collector to omit its notification evidence (`notifications: false`); a notification tick always asks for it,
+// whatever FABRAIK_QUEUE_NOTIFICATIONS the panel inherited.
+async function runCollectorProcess(repository, via, { notifications = true } = {}) {
   const folder = via?.home ?? repository;
   if (!existsSync(join(folder, 'scripts', 'owner-queue.mjs'))) throw new NoQueueReader(NO_READER);
-  return readerDocument(folder, via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`]);
+  const { FABRAIK_QUEUE_NOTIFICATIONS: _inherited, ...kept } = process.env;
+  return readerDocument(folder, via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`],
+    notifications ? kept : { ...kept, FABRAIK_QUEUE_NOTIFICATIONS: 'omit' });
 }
 
 // The roster of the Home at `home`, its coordinated projects.
@@ -1159,7 +1164,7 @@ async function readCollector(repository, via, runCollector, tag, failed) {
   }
   let document;
   try {
-    document = await runCollector(repository, via);
+    document = await runCollector(repository, via, { notifications: false });
   } catch (error) {
     if (error instanceof NoQueueReader) return { ...failed(error.message), board: null };
     const failure = /** @type {{ killed?: boolean, message: string }} */ (error);
@@ -1304,15 +1309,15 @@ function writeCache(paths, readStartedAt, problems, machineProblems, items, dige
 /**
  * Rebuilds `<home>/fabraik-queue/queue.json` from the collector of every source `selectSources` selects from the
  * repositories the machine record lists. `runRoster(home)` returns, or resolves to, a Home's roster; by default it runs
- * `node <home>/scripts/owner-queue.mjs --projects` there. `runCollector(repository, via)` returns, or resolves to, that
- * repository's collector document; by default it runs `node <repository>/scripts/owner-queue.mjs` there or, for a clone
+ * `node <home>/scripts/owner-queue.mjs --projects` there. `runCollector(repository, via, { notifications: false })` returns, or resolves to, that
+ * repository's collector document without its notification evidence; by default it runs `node <repository>/scripts/owner-queue.mjs` there or, for a clone
  * enrolled `via` `{ home, name }`, `node <home>/scripts/owner-queue.mjs --project=<name> --clone=<repository>` in the Home,
  * all sources at once once the rosters are read. It throws before writing anything where
  * `shots` or `reports` is not a real folder. `terminals` is the herdr-core terminal list text the panel read as the refresh began,
  * undefined where none was given, which it reads the waiting menus against once the collectors have finished; it holds
  * the write lock through its writes. The cache records when its read began,
  * so a reader can tell a read begun after it asked from one begun before.
- * @param {{ home: string, runCollector?: (repository: string, via?: { home: string, name: string }) => unknown,
+ * @param {{ home: string, runCollector?: (repository: string, via?: { home: string, name: string }, read?: { notifications?: boolean }) => unknown,
  *   runRoster?: (home: string) => unknown, terminals?: string }} options
  */
 export async function refresh({ home, runCollector = runCollectorProcess, runRoster = runRosterProcess, terminals }) {
