@@ -1798,6 +1798,34 @@ function ensureWorkflowSnapshot(root, commit, dir) {
   }
 }
 
+// A home's Codex hooks, ready to launch: the check functions exist and the hooks report ready with a verifiable Codex executable.
+async function readyCodexHooks({ checkCodexHooks, observeCodexBinding, root }) {
+  if (!checkCodexHooks || !observeCodexBinding) throw new Error(CODEX_LAUNCH_HELD);
+  const hooks = await checkCodexHooks({ root });
+  if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
+  return hooks;
+}
+
+// Why a home's Codex job record cannot carry on at its bound workflow version, or '' when it can: the record's version
+// (and, with `markRequired`, its workflow root mark at the store path) matches the binding, is on the reviewed main and is the home's checkout.
+function homeCodexPinCause({ owner, address, native, binding, markRequired }) {
+  const workflow = recordWorkflow({ address, native, labels: native.labels });
+  const dir = markRequired ? join(workflowStore(owner), /** @type {string} */ (binding.workflow)) : undefined;
+  if (!workflow?.commit) return workflow?.cause ?? `its record ${address} carries no workflow version`;
+  if (markRequired) {
+    if (workflow.commit !== binding.workflow || workflow.mark !== dir) {
+      return `its record ${address} carries the workflow version ${workflow.commit} at ${workflow.mark ?? 'no workflow root mark'}, not its bound ${binding.workflow} at ${dir}`;
+    }
+  } else if (workflow.commit !== binding.workflow) {
+    return `its record ${address} carries the workflow version ${workflow.commit}, not its bound ${binding.workflow}`;
+  }
+  if (!onReviewedMain({ cwd: owner, commit: binding.workflow })) return `its workflow version ${binding.workflow} is not on the reviewed origin/main`;
+  if (!checkoutAtVersion({ cwd: owner, commit: binding.workflow })) {
+    return `the home ${owner} is not checked out at its workflow version ${binding.workflow} with no tracked file changed`;
+  }
+  return '';
+}
+
 // The workflow version one Claude job record, or a home's Codex job record, claims: `{ commit, mark }` from the workflow root mark its retained launch argv
 // carries, through env or a Windows tab's launch-job command at either the pinned or the root's script, which its
 // `fabraik.workflow` label must match; `{ commit }` from the label alone where Herdr kept no launch argv, as on a restored
@@ -4119,25 +4147,15 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         if (entry && recordedRuntime === 'codex') {
           // A home's stopped Codex job carries on only where it was bound, live on its exact launch, with the home checked out
           // at its workflow version, before its stop label is cleared.
-          const owner = coordinatorRoot;
-          if (!checkCodexHooks || !observeCodexBinding) throw new Error(CODEX_LAUNCH_HELD);
-          const hooks = await checkCodexHooks({ root: owner });
-          if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
+          await readyCodexHooks({ checkCodexHooks, observeCodexBinding, root: coordinatorRoot });
+          const observe = /** @type {NonNullable<typeof observeCodexBinding>} */ (observeCodexBinding);
           const address = stopped.address;
           let cause;
           try {
             const native = await readRecord(hc, address, 'verify the stopped Codex job binding', (record) => record);
-            const receipt = await observeCodexBinding({ root: owner, address, wait: false });
-            const binding = await boundCodexJob(native, receipt, { root: owner, card, space: space.id, address, herdrApp, hc, ...homeProof, running: true });
-            const workflow = recordWorkflow({ address, native, labels: native.labels });
-            const dir = join(workflowStore(owner), /** @type {string} */ (binding.workflow));
-            if (!workflow?.commit) cause = workflow?.cause ?? `its record ${address} carries no workflow version`;
-            else if (workflow.commit !== binding.workflow || workflow.mark !== dir) {
-              cause = `its record ${address} carries the workflow version ${workflow.commit} at ${workflow.mark ?? 'no workflow root mark'}, not its bound ${binding.workflow} at ${dir}`;
-            } else if (!onReviewedMain({ cwd: owner, commit: binding.workflow })) cause = `its workflow version ${binding.workflow} is not on the reviewed origin/main`;
-            else if (!checkoutAtVersion({ cwd: owner, commit: binding.workflow })) {
-              cause = `the home ${owner} is not checked out at its workflow version ${binding.workflow} with no tracked file changed`;
-            }
+            const receipt = await observe({ root: coordinatorRoot, address, wait: false });
+            const binding = await boundCodexJob(native, receipt, { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, ...homeProof, running: true });
+            cause = homeCodexPinCause({ owner: coordinatorRoot, address, native, binding, markRequired: true });
           } catch (error) {
             cause = /** @type {Error} */ (error).message;
           }
@@ -4188,18 +4206,17 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       let pin;
       const owner = coordinatorRoot;
       if (jobRuntime === 'codex') {
-        if (!checkCodexHooks || !observeCodexBinding) throw new Error(CODEX_LAUNCH_HELD);
         // An enrolled project's Codex job runs at the home's root, so the hooks it loads and its binding are the home's.
-        const hooks = await checkCodexHooks({ root: owner });
-        if (hooks?.status !== 'ready' || !isCodexExecutablePath(hooks.executable) || typeof hooks.verifyExecutable !== 'function') throw new Error(CODEX_LAUNCH_HELD);
+        const hooks = await readyCodexHooks({ checkCodexHooks, observeCodexBinding, root: owner });
         codexPreflight = hooks;
+        const observe = /** @type {NonNullable<typeof observeCodexBinding>} */ (observeCodexBinding);
         if (records.length > 0) {
           if (records.length !== 1 || (!prebranchCodex && unfinished?.verdict !== 'continue')) {
             throw new Error('Codex recovery requires an eligible job and one stopped predecessor');
           }
           const [{ address, native, live }] = records;
           if (prebranchCodex && live !== (native.state === 'live')) throw new Error('the stopped Codex job record has conflicting native states');
-          const receipt = await observeCodexBinding({ root: owner, address, wait: false });
+          const receipt = await observe({ root: owner, address, wait: false });
           const proof = { root: owner, card, space: space.id, address, herdrApp, hc, ...homeProof };
           const unpinned = (reason) => {
             print(`Card ${card}'s Codex job could not be resumed: ${reason}; nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
@@ -4216,14 +4233,9 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           if (entry) {
             // A home's Codex job resumes on the workflow version its binding and record carry, after its binding and before
             // any repair or write: the home's checkout, whose hooks it runs, must be at that version before its store copy is made.
-            const workflow = recordWorkflow({ address, native, labels: native.labels });
-            if (!workflow?.commit) return unpinned(workflow?.cause ?? `its record ${address} carries no workflow version`);
-            const { commit } = workflow;
-            if (commit !== binding.workflow) return unpinned(`its record ${address} carries the workflow version ${commit}, not its bound ${binding.workflow}`);
-            if (!onReviewedMain({ cwd: owner, commit })) return unpinned(`its workflow version ${commit} is not on the reviewed origin/main`);
-            if (!checkoutAtVersion({ cwd: owner, commit })) {
-              return unpinned(`the home ${owner} is not checked out at its workflow version ${commit} with no tracked file changed`);
-            }
+            const cause = homeCodexPinCause({ owner, address, native, binding, markRequired: false });
+            if (cause) return unpinned(cause);
+            const commit = /** @type {string} */ (binding.workflow);
             pin = { commit, dir: join(workflowStore(owner), commit) };
             ensureWorkflowSnapshot(owner, commit, pin.dir);
           }
@@ -4241,7 +4253,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
               await verifyPrebranchStart('stale claim repair');
               const latest = await jobRecords({ hc, space: space.id, card });
               if (!isDeepStrictEqual(latest, records)) throw new Error('the job records changed before stale claim repair');
-              const confirmed = await observeCodexBinding({ root: owner, address, wait: false });
+              const confirmed = await observe({ root: owner, address, wait: false });
               if (!isDeepStrictEqual(confirmed, binding)) throw new Error('the Codex binding changed before stale claim repair');
               const current = readClaimState(gh, card, board);
               if (!isDeepStrictEqual(current, before)) throw new Error('the tracker card or claim changed before stale claim repair');
