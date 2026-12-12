@@ -891,6 +891,73 @@ test('collect reads card details at most four batches at a time and attributes e
   assert.deepEqual(document.board.cards.filter((entry) => entry.unread !== undefined).map((entry) => entry.card), failedCards);
 });
 
+// new behaviour: card #326, review repair R2. Oracle: card AC4 and the job base's attribution, where a batch whose
+// request cannot be built is that batch's failure. A malformed board reply gives card 11 its number as text: the cards of
+// 11's batch are unread, the next batch is still read, and the collection finishes.
+test('a card number that cannot build its detail request fails only its own batch', async () => {
+  const first = Array.from({ length: DETAIL_BATCH_SIZE }, (_, index) => index + 1);
+  const second = [DETAIL_BATCH_SIZE + 1, DETAIL_BATCH_SIZE + 2];
+  const { exec } = boardReadExec({
+    board: [leanBoardPage([...first, ...second].map((number) => card(number === 11 ? '11' : number, `Card ${number}`, 'Ready')))],
+    other: (/** @type {string[]} */ args) => {
+      const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+      const asked = [...query.matchAll(/\bi(\d+): issue\(number:/g)].map(([, number]) => Number(number));
+      return { data: { repository: Object.fromEntries(asked.map((number) => [`i${number}`, detail(number, '', [])])) } };
+    },
+  });
+
+  let document;
+  await assert.doesNotReject(async () => {
+    document = await collect({
+      root: ROOT, tracker: 'github', executor: exec, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    });
+  });
+
+  const details = document.sources.find((source) => source.name === 'details');
+  assert.equal(details?.ok, false, JSON.stringify(details));
+  assert.deepEqual(details.error.split('; ').map((entry) => /^card (\S+): ./.exec(entry)?.[1]), first.map(String));
+  assert.deepEqual(document.board.cards.filter((entry) => entry.unread !== undefined).map((entry) => String(entry.card)), first.map(String));
+  assert.deepEqual(document.board.cards.filter((entry) => entry.unread === undefined).map((entry) => entry.card), second);
+});
+
+// new behaviour: card #326, review repair R3. Oracle: retryTransient's admission rule, that a retry starts only if its
+// wait plus a repeat of the failed attempt's own length still ends within the 90 s budget. The listing fails with HTTP 503
+// 100 ms after it started while the open issue walk settles 50 s in: 50 s, the 1 s wait and 100 ms end well inside the
+// budget, so the listing is asked once more and the board is read whole. Time spent waiting on the sibling is not the
+// listing's attempt. The clock is Date's, which the read's retry budget keeps time by.
+test('an opening read that failed quickly keeps its own retry room while a sibling read is still running', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  /** @type {number[]} */
+  const pauses = [];
+  const unavailable = Object.assign(new Error('Command failed: gh api graphql --paginate --slurp -f query=...\ngh: HTTP 503\n'), { status: 1, stderr: 'gh: HTTP 503\n' });
+  const replies = { board: [leanBoardPage([card(10, 'A ready card', 'Ready')])], other: { data: { repository: { i10: detail(10, '', []) } } } };
+  const answers = boardReadExec(replies);
+  const { exec, calls } = boardReadExec(replies);
+  const reads = heldStart(answers.exec, (args) => ['board', 'issues'].includes(boardRequestKind(args)));
+  const heldRead = (/** @type {string} */ kind) => {
+    const entry = reads.held.find(({ request }) => boardRequestKind(request) === kind);
+    assert.ok(entry, `the ${kind} read is in flight`);
+    return entry;
+  };
+
+  const collecting = collect({
+    root: ROOT, tracker: 'github', executor: exec, start: reads.start, pause: (ms) => pauses.push(ms), run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+  });
+  await turn();
+  t.mock.timers.setTime(100);
+  heldRead('board').release(unavailable);
+  await turn();
+  t.mock.timers.setTime(50_000);
+  heldRead('issues').release();
+  const document = await collecting;
+
+  assert.deepEqual({
+    pauses,
+    retries: calls.filter((args) => boardRequestKind(args) === 'board').length,
+    board: document.sources.find((source) => source.name === 'board'),
+  }, { pauses: [1000], retries: 1, board: { name: 'board', ok: true } });
+});
+
 // A board read that is whole on GitHub keeps the board's own order, and every other read has none to keep: a card
 // GitHub's listing left out is read back after the listed ones, and the other trackers list their cards by id or key.
 // A GitHub board still moves and places cards and versions each one it read; another tracker's board does none of them.
@@ -2482,6 +2549,71 @@ test('a Move to Ready whose placement fails writes no Status and names the card 
     refused: 'card 31 was not moved to Ready: its place last in the build order could not be set: position write GraphQL response has no updateProjectV2ItemPosition object',
     written: false,
   });
+});
+
+// new behaviour: card #326, review repair R1. Oracle: card AC4 and both reviews' failure scenarios. A Done card is never
+// shown, so a closed Done card GitHub's listing leaves out, which the recently updated walk would recover, or a Done card
+// whose content does not resolve changes nothing the panel drew: an unchanged card's drawn version still holds when a
+// write reads the queue again, and the write reaches GitHub.
+test('a write route reads the same Done-filtered board the collection drew, so an omitted or unresolved Done card does not stale an unchanged card', async () => {
+  const finished = { id: 'PVTI_99', content: { __typename: 'Issue', number: 99, title: 'A finished card', state: 'CLOSED' }, status: 'Done' };
+  // Each scene's Done card: `recent` is the recently updated walk and `unresolved` a node only the listing without the
+  // Done filter carries; `items` is the model's item hydration.
+  const scenes = {
+    omitted: { recent: [issuesPage([walkedIssue(99, [membership('PVTI_99', { status: { name: 'Done' } })])])], items: [hydratedItem(finished)] },
+    unresolved: { unresolved: leanNode({ id: 'PVTI_98', content: null, status: 'Done' }) },
+  };
+  // The model's executor with the scene's Done card added, and the writes it records.
+  const sceneExec = (/** @type {Model} */ model, /** @type {{ recent?: unknown, unresolved?: unknown }} */ { recent, unresolved }) => {
+    const { exec, writes } = actExec(model);
+    const executor = (/** @type {string[]} */ args) => {
+      const kind = boardRequestKind(args);
+      if (kind === 'closedIssues' && recent !== undefined) return JSON.stringify(recent);
+      const reply = exec(args);
+      if (kind !== 'board' || unresolved === undefined || args.some((arg) => arg.includes('-status:Done'))) return reply;
+      const pages = JSON.parse(reply);
+      const { items } = pages[0].data[BOARD_OWNER_TYPE].projectV2;
+      items.nodes.push(unresolved);
+      items.totalCount += 1;
+      return JSON.stringify(pages);
+    };
+    return { executor, writes };
+  };
+  const observed = {};
+  for (const [scene, done] of Object.entries(scenes)) {
+    const entry = (title, status) => ({ title, status, body: `Scope: ${title}.`, comments: [] });
+    /** @type {Model} */
+    const model = { login: 'owner', heads: {}, dirty: [], files: {}, items: done.items, cards: {
+      31: entry('An unchanged ready card', 'Ready'),
+      38: entry('Proposed: A suggestion in Backlog', 'Backlog'),
+      99: { ...entry('A finished card', 'Done'), closed: true },
+    } };
+    const readers = (executor) => ({ ...modelReaders(model), tracker: 'github', executor, login: 'owner', hostname: HOST, output: QUIET });
+    const drawn = await collect(readers(sceneExec(model, done).executor));
+    const cardVersion = drawn.board?.cards.find((shownCard) => shownCard.card === 31)?.version;
+    const itemVersion = drawn.items.find((item) => item.card === 38)?.version;
+    assert.ok(cardVersion !== undefined && itemVersion !== undefined, `${scene}: the panel drew card 31 and item 38`);
+    const outcome = async (write) => {
+      const { executor, writes } = sceneExec(model, done);
+      try {
+        await write(readers(executor));
+        return { writes, refused: undefined };
+      } catch (error) {
+        if (error instanceof TypeError) throw error;
+        return { writes, refused: /** @type {Error} */ (error).message };
+      }
+    };
+    observed[scene] = {
+      moved: await outcome((written) => moveOnBoard({ ...written, card: 31, move: 'backlog', version: cardVersion })),
+      dropped: await outcome((written) => act({ ...written, card: 38, action: 'drop', version: itemVersion })),
+    };
+  }
+
+  const accepted = {
+    moved: { writes: [statusWrite(31, 'Backlog')], refused: undefined },
+    dropped: { writes: [{ args: ['issue', 'close', '38', '--repo', BOARD_SLUG, '--reason', 'not planned'] }, statusWrite(38, 'Done')], refused: undefined },
+  };
+  assert.deepEqual(observed, { omitted: accepted, unresolved: accepted });
 });
 
 test('the move command refuses any other argument shape with exit 2 before any read', () => {
@@ -4983,6 +5115,10 @@ test('home owner queue: the real command refuses an enrolled clone whose origin 
   assert.deepEqual(refused.reads, []);
 });
 
+// The ownership evidence reads among `gh` calls: the repository view and the card read that names the signed-in viewer.
+const ownershipReads = (/** @type {string[][]} */ requests) => requests.filter((args) => (args[0] === 'repo' && args[1] === 'view')
+  || (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && arg.includes('viewer'))));
+
 // new behaviour: card #326. The panel's refresh never shows notification evidence, so a collection asked to omit it
 // reads none. Oracle: the plan's S3 design; the default collection over the same board proves the fixture reads it.
 test('a collection asked to omit notifications reads no ownership evidence and carries no notifications field', async () => {
@@ -4998,8 +5134,6 @@ test('a collection asked to omit notifications reads no ownership evidence and c
     const document = await collect({ ...modelReaders(model), tracker: 'github', login: 'owner', hostname: HOST, executor, ...extra });
     return { document, requests };
   };
-  const ownershipReads = (requests) => requests.filter((args) => (args[0] === 'repo' && args[1] === 'view')
-    || (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && arg.includes('viewer'))));
 
   const kept = await collected({});
   assert.ok(kept.document.notifications, 'the default collection carries notifications');
@@ -5025,4 +5159,120 @@ process.stderr.write('fake gh: offline'); process.exitCode = 1;`);
   assert.ok(refused.stderr.includes('FABRAIK_QUEUE_NOTIFICATIONS'), refused.stderr);
   assert.equal(refused.stdout, '');
   assert.equal(existsSync(calls), false, 'no gh call was made');
+});
+
+// new behaviour: card #326, review repair R4. Oracle: the plan's S3 design, where the setting steers only queue document
+// collection: the Home's roster read and a merge report collect no queue document, so they run as with the setting unset.
+test("the collector's other commands ignore the notifications setting", async (t) => {
+  const { clone, read } = enrolledHome(t);
+  const saved = process.env.FABRAIK_QUEUE_NOTIFICATIONS;
+  process.env.FABRAIK_QUEUE_NOTIFICATIONS = 'bogus';
+  let listed;
+  let reported;
+  try {
+    listed = await read(['--projects']);
+    reported = await read(['report', `--sha=${MERGE}`, '--project=enrolled', `--clone=${clone}`]);
+  } finally {
+    if (saved === undefined) delete process.env.FABRAIK_QUEUE_NOTIFICATIONS;
+    else process.env.FABRAIK_QUEUE_NOTIFICATIONS = saved;
+  }
+
+  assert.deepEqual([listed, reported].map(({ code, errors }) => ({ code, errors })), [{ code: 0, errors: [] }, { code: 0, errors: [] }]);
+  assert.deepEqual(JSON.parse(listed.stdout), { format: 1, projects: [{ name: 'enrolled', path: clone }] });
+});
+
+// The fake `gh` of the collector command's opening reads. It records each call's arguments in OPENING_CALLS, answers the
+// account read, the project listing, both issue walks and the card details from OPENING_REPLIES, and fails every other
+// call as an offline `gh` does. Where OPENING_MARKERS names a folder, each opening read, the account read, the listing
+// and the open issue walk, leaves its marker there, waits until all three markers exist and records whether it saw them
+// all. One that has waited 10 s leaves `gave-up`, so the rest stop waiting too and a command that makes them one at a
+// time ends at the test's assertion instead of hanging.
+const OPENING_GH = String.raw`
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const args = process.argv.slice(2);
+const call = args.join(' ');
+const query = args.find((arg) => arg.startsWith('query=')) || '';
+appendFileSync(process.env.OPENING_CALLS, JSON.stringify(args) + '\n');
+const replies = JSON.parse(readFileSync(process.env.OPENING_REPLIES, 'utf8'));
+const listing = /\bprojectV2\(number:/.test(query) && /\bitems\(first:/.test(query);
+const walk = /\bissues\(/.test(query);
+const opening = call === 'api user --jq .login' ? 'identity' : listing ? 'listing' : walk && !/filterBy:/.test(query) ? 'openIssues' : null;
+const markers = process.env.OPENING_MARKERS;
+if (markers && opening) {
+  const all = () => ['identity', 'listing', 'openIssues'].every((name) => existsSync(join(markers, name)));
+  writeFileSync(join(markers, opening), '');
+  const tick = new Int32Array(new SharedArrayBuffer(4));
+  const ends = Date.now() + 10000;
+  while (!all() && !existsSync(join(markers, 'gave-up'))) {
+    if (Date.now() > ends) writeFileSync(join(markers, 'gave-up'), opening);
+    else Atomics.wait(tick, 0, 0, 10);
+  }
+  appendFileSync(join(markers, 'seen'), JSON.stringify({ opening, all: all() }) + '\n');
+}
+let reply;
+if (opening === 'identity') reply = 'owner\n';
+else if (listing) reply = JSON.stringify(replies.board);
+else if (walk) reply = JSON.stringify(replies.issues);
+else if (query.includes('CardDetails')) reply = JSON.stringify(replies.details);
+if (reply === undefined) {
+  process.stderr.write('fake gh: offline');
+  process.exitCode = 1;
+} else process.stdout.write(reply);
+`;
+
+// The toolkit copy's collector command run from its root against OPENING_GH, over a board whose one card, 61, holds a
+// question this machine's job asked. `run(extra, removed)` runs it with `extra` added to and `removed` taken from its
+// environment, and gives its exit status, what it printed and every `gh` call it made.
+function openingCommand(t) {
+  const fake = installFakeGh('owner-queue-opening-', OPENING_GH);
+  t.after(() => fake.cleanup());
+  const replies = join(dirname(fake.newCallsFile()), 'replies.json');
+  writeFileSync(replies, JSON.stringify({
+    board: [leanBoardPage([card(61, 'A held question', 'Backlog')])],
+    issues: [issuesPage([])],
+    details: { data: { repository: { i61: detail(61, 'Scope of card 61.', [`Claim: ${hostname()}, Claude Code, 2026-11-02T09:00Z`,
+      `Needs owner: Which colour? Job: job/61 on ${hostname()}.`]) } } },
+  }));
+  const run = (extra = {}, removed = []) => {
+    const calls = fake.newCallsFile();
+    const done = spawnSync(process.execPath, [toolkit.script('owner-queue.mjs')], {
+      cwd: toolkit.root, encoding: 'utf8', timeout: 30_000, env: fake.env({ OPENING_REPLIES: replies, OPENING_CALLS: calls, ...extra }, removed),
+    });
+    const made = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+    return { status: done.status, stdout: done.stdout, stderr: done.stderr, calls: made };
+  };
+  return { run };
+}
+
+// new behaviour: card #326, review repair R5. Oracle: card AC1, that the account identity, the project listing and the
+// open issue walk are read together. The real command's own `gh` calls are observed: each opening read waits until the
+// other two have started, so each sees all three only where the command has them in flight at once.
+test('the collector command starts its opening GitHub reads together', (t) => {
+  const markers = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-opening-markers-')));
+  t.after(() => rmSync(markers, { recursive: true, force: true }));
+
+  const done = openingCommand(t).run({ OPENING_MARKERS: markers }, ['FABRAIK_QUEUE_NOTIFICATIONS']);
+
+  assert.equal(done.status, 0, done.stderr);
+  const seen = readFileSync(join(markers, 'seen'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .sort((a, b) => a.opening.localeCompare(b.opening));
+  assert.deepEqual(seen, [{ opening: 'identity', all: true }, { opening: 'listing', all: true }, { opening: 'openIssues', all: true }]);
+});
+
+// new behaviour: card #326, review repair R6. Oracle: the plan's S3 design, the positive wire of the setting: `omit`
+// reaches the collection through the real command. The default run over the same board proves the fixture reads
+// ownership evidence and prints it.
+test('the collector command asked to omit notifications prints no notifications field and reads no ownership evidence', (t) => {
+  const command = openingCommand(t);
+
+  const kept = command.run({}, ['FABRAIK_QUEUE_NOTIFICATIONS']);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.ok('notifications' in JSON.parse(kept.stdout), 'the default collection prints notifications');
+  assert.ok(ownershipReads(kept.calls).length > 0, 'the fixture reads ownership evidence by default');
+
+  const omitted = command.run({ FABRAIK_QUEUE_NOTIFICATIONS: 'omit' });
+  assert.equal(omitted.status, 0, omitted.stderr);
+  assert.equal('notifications' in JSON.parse(omitted.stdout), false);
+  assert.deepEqual(ownershipReads(omitted.calls), []);
 });

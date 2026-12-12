@@ -1035,6 +1035,13 @@ test('ANTI-REGRESSION: a Done-filtered board read refuses a membership Status it
   }
 });
 
+// new behaviour: card #326, review repair R7. A collector that starts the open issue walk itself sends the opening
+// request, never fetchBoard's own query, so that request must ask for the Status the Done-filtered recovery judges.
+test("boardOpeningRequests asks the open issue walk for each card's Status only when Done cards are left out", () => {
+  assert.match(listingQueryOf(board.boardOpeningRequests(undefined, undefined, true).openIssues), /fieldValueByName\(name:"Status"\)/);
+  assert.doesNotMatch(listingQueryOf(board.boardOpeningRequests().openIssues), /fieldValueByName/);
+});
+
 test('an issue in both walks whose two observations disagree, or whose closed observation is malformed, fails the read naming the issue', () => {
   const open41 = walkedIssue(41, [membership('PVTI_open_41')]);
   const hydrated = [hydratedItem(omittedCard('PVTI_open_41', 41, 'OPEN', 'Backlog'))];
