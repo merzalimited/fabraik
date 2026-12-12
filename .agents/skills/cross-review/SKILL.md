@@ -69,7 +69,7 @@ For a non-GitHub tracker, capture its card and comments using that tracker's sub
 file with `--card`. A supplied snapshot is read once without a GitHub lookup. To retry one failed seat, use a
 new attempt name, the original attempt's `card.md`, `plan.md` and `settled.md`, the same pending text, context,
 writer, base and head, and `--seats primary` or `--seats supplemental`. Confirm the frozen refs still match before
-retrying. Retain valid peer evidence and keep peer findings private from the retry.
+retrying. Retain valid peer evidence and any running or finished `security-reviewer` attempt, which a seat retry never starts again, and keep peer findings private from the retry.
 
 If the runner refuses or fails, record the reason and diagnose it. A refusal before an attempt is reserved creates
 no snapshot and leaves no peer result to retain; establish a

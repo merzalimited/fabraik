@@ -161,7 +161,7 @@ Performance budgets stay advisory and labelled with the environment they were me
 ## 6. Which suites run where
 
 Locally, a slice's routine checks are the green-slice checks the `tdd` skill defines, which here are: before its
-commit, its focused tests, every test file `npm run test:scripts` runs that it edits or that imports or names a file it
+commit, its focused tests, every test file that it edits or that imports or names a file it
 changes, other than the two contract tests below where it changes a manifest-listed file or a skill file, and
 `npm run lint`; after its commit and before the next slice, `scripts/lib/repo-invariants.test.mjs` and
 `scripts/lib/workflow-contract.test.mjs` whenever it changes a manifest-listed file or a skill file. The applicable
