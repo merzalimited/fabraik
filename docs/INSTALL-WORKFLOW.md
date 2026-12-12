@@ -397,9 +397,9 @@ describe, with these differences and additions.
 1. In the answers file, set `"directDocs": false`, so every home change goes through a pull request. Where the board's
    owner is an organisation, create the board first, since init creates boards only for personal accounts.
 2. After the install merges, add the file `home-projects.json` to the home's `.agents` folder. It holds one entry per project: its clone path, its
-   GitHub repository, its board and its `repositoryId`. Clone each project to `projects/<name>` under the home, with
+   GitHub repository, its board, its `repositoryId` and its `cardKinds`. Clone each project to `projects/<name>` under the home, with
    `<name>` made only of letters, digits, `.`, `_` and `-`. Run `node scripts/coordinator.mjs check-enrollment --project
-   <name>`, which prints the `repositoryId` to record. [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md) gives the
+   <name>`, which prints the `repositoryId` to record and, on its `Card kinds` check, the `cardKinds` to record: `labels` for the five card kinds and, for an organisation project using native issue types, `types`. [The `shared-files` skill](../.agents/skills/shared-files/SKILL.md) gives the
    format in its paragraph beginning "A home, the repository whose operating root". An entry marked
    `"coordinated": true` has its jobs started and followed by the one coordinator that runs from the home. The project
    needs no coordinator of its own. Mark one project at a time, once the conditions in

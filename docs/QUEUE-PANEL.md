@@ -61,20 +61,31 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
 ## Where it comes from
 
 - **The board.** The board read that each repository's collector, `scripts/owner-queue.mjs`, already makes for the queue.
+  A project that a registered Home enrolls is read through that Home's `owner-queue.mjs`, never a script in its clone: the
+  Home's project list names the clone, and the Home reads its board and merge reports. A clone that is also registered on
+  its own is read once, through its Home.
 - **Card claims.** The newest comment on a card that begins with `Claim:`. It names the machine and runtime that took the
   card.
 
 ## Limits
 
 - **Unreadable is never left out or empty.** The panel records a repository's board as unreadable, with its cause, when the
-  board read fails. The same holds when a GitHub read lists no cards, or when a card's content does not resolve. No
-  partial list stands in for it.
+  board read fails. The same holds when a card's content does not resolve. No partial list stands in for it.
 - **Unread details.** A card whose details were not read keeps its column, place and blockers. It records its cause in
   place of its claim and what it waits on, so its claim is not known.
 - **Unnamed sources.** When a queue source such as worktrees fails, the board names that source. A card with no
   named wait may still be waiting.
 - **Place in the column.** Only a GitHub board read that left no card out gives a card its place. Other trackers, and a
   read that recovered omitted cards, give no place, and the board says why.
+- **Enrolled projects.** The panel shows an enrolled project's cards and merge report and gives it the controls any
+  project has: answer, put aside, undo, move, Show me first and relay. Each runs the Home's `owner-queue.mjs` with
+  `--project` and `--clone`, in the Home and never in the clone, and writes to the board and repository the Home lists
+  for that project; an answer to a waiting merge goes to the Home's Coordinator. Picking a weekly retro proposal is
+  refused for an enrolled project; pick it in chat. An action is refused with its cause, before any write, for a
+  folder the machine record neither lists nor reaches through a listed Home, a clone two Homes enroll, and a folder
+  under a Home whose project list cannot be read. When a Home's project list cannot be read, the Home's problem line
+  names the cause and the panel withholds each folder under that Home's `projects/`. The panel marks no card as an
+  epic, on any board.
 - **Repositories without a queue reader.** A repository with no queue reader has no entry, and its problem line says
   why.
 - **Logos.** Only a space on this machine shows its logo. A space on another machine keeps Herdr's letter tile, as does

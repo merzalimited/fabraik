@@ -15,7 +15,8 @@ refuse an unknown name, an entry without `"coordinated": true` or a clone whose 
 Run `node scripts/coordinator.mjs check-enrollment --project <name>` from the home root for the listed project.
 Its "Repository ID" check compares the entry's `repositoryId` with the ID GitHub gives the clone's origin, and a failed
 one prints the ID to record. Record it as `repositoryId`, with the clone at `<home>/projects/<name>`, in the reviewed
-project-list change. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the
+project-list change. Its "Card kinds" check prints the `cardKinds` to record in the same entry: `labels`, plus `types` for an organisation
+project that uses native issue types. Once the entry is coordinated, the home tells the project's epics by that `cardKinds` in the startable Ready list, which `cards --project` prints and `start --project` checks, and in `board.mjs --project` listings, `--closeout` scans and intakes. While a coordinated entry records no valid `cardKinds`, those commands refuse, naming `cardKinds`; resuming an unfinished job, `board.mjs --project --waits` and the Queue panel are unaffected, and a listed project that is not coordinated is still read with the home's own kinds. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the
 same change. Resolve any Coordinator or retained Codex job warnings before launching the project's jobs
 from Home.
 
@@ -30,6 +31,7 @@ stays in the home's space.
 | Job watch | home root | `node scripts/coordinator.mjs forward --project <name> [--retry]` | the entry's verified clone and full Herdr space |
 | Overlap read before each start | home root | `node scripts/board.mjs --all --project <name>` | the entry's board |
 | Ready ordering and the stale-claim move | home root | `node scripts/board-move.mjs --project <name> [--top] <N> <column>` | the entry's board |
+| Queue panel answer for an enrolled card | home root | **Batch review** step 1, as **A queue panel answer** in [herdr-lead.md](herdr-lead.md) runs it: the waiting jobs from the merge items `node scripts/owner-queue.mjs --project=<name> --clone=<clone>` prints, the card read with `gh issue view <N> --repo <repository>`, the job worktree `git -C <clone> worktree list --porcelain` registers, and the saved write-up under `<home>/.claude/worklog/<name>/` as that step says | the entry's board, repository and clone |
 | Stale-claim reads and assignee removal | home root | `gh issue view <N> --repo <repository>` and `gh issue edit <N> --repo <repository>`, with the board read of [claim-reads.md](claim-reads.md) taking the entry's board owner and repository | the entry's repository |
 | Root update | home root | `node scripts/coordinator.mjs follow-main --project <name> <local> <origin>` | the entry's clone |
 | Project sweep | home root | `node scripts/coordinator.mjs sweep --project <name>` | the enrolled clone after its six preflight reads and origin check |
@@ -43,7 +45,9 @@ own tracker is not GitHub. The board scripts serve any listed project, as [home-
 - **Which project.** A command, card number or answer belongs to the project its words name. Where the owner's words
   fit more than one waiting job, the home's own and any enrolled project's alike, such as `release #5` with a card 5
   waiting in the home and in a project, the coordinator changes no label, sends no answer, asks the owner one question
-  naming each candidate and leaves the command pending; it resolves the exact live job before any write.
+  naming each candidate and leaves the command pending; it resolves the exact live job before any write. A queue panel
+  answer for an enrolled project's card reads `Queue panel answer for card <ref> of <name>: job/<key> at <head> <identity>: <words>`
+  and belongs to project `<name>`; one naming no project belongs to the home.
 - **Bound to its project.** Each Claude job the coordinator starts for an enrolled project carries that project's GitHub
   repository id as well as its card, so the job publishes only from its registered job checkout, and publishes,
   delivers and waits on checks only where its origin is that repository. A start refuses an origin that is not the
@@ -83,9 +87,12 @@ own tracker is not GitHub. The board scripts serve any listed project, as [home-
   wake.
 - **A project's own Coordinator.** `start` refuses while the project's own space runs a Coordinator tab, and prints
   that space. Report it to the owner, who closes it; the home never closes it.
-- **A Codex job.** `start` refuses a Codex job for an enrolled project, whether a fresh choice or a retained stopped
-  job, before any label, send or run, since the job could not bind to the home's coordinator. Start it as a Claude
-  Code job.
+- **A Codex job.** On Linux, `start` launches an enrolled project's Codex job at the home root, pinned to the home's
+  workflow version. Its first command, `bind-job`, binds it to the home Coordinator, the project's space and tab, its
+  native thread, the project's GitHub repository and that version; until that bind succeeds the job's git guard
+  refuses every other command. A resume or continue keeps the same thread and refuses unless the home root is still
+  at the job's pinned version. On macOS and Windows `start` refuses a Codex job for an enrolled project, fresh or a
+  retained stopped job, before any label, send or run; start it as a Claude Code job there.
 ## Job watch scopes
 
 Apply [Job watch](herdr-lead.md#job-watch) to the home's own space and every coordinated entry, including empty

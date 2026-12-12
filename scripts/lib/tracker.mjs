@@ -18,7 +18,7 @@ export function trackerOf(config) {
   return tracker;
 }
 
-const KINDS = ['epic', 'feature', 'task', 'bug', 'docs'];
+export const KINDS = ['epic', 'feature', 'task', 'bug', 'docs'];
 
 // A configuration without KIND_TYPES keeps its kinds as labels and answers null. One that exports it
 // chooses GitHub native issue types, which only a GitHub organisation's repositories have, and is
@@ -43,6 +43,12 @@ export function kindTypesOf(config) {
     throw new Error(`scripts/lib/board-config.mjs: KIND_TYPES must map exactly the kinds ${KINDS.join(', ')} to unique non-empty type names`);
   }
   return types;
+}
+
+// A configuration's card kinds in the shape a home records them: its labels, and its types where it chooses them.
+export function cardKindsOf(config) {
+  const types = kindTypesOf(config);
+  return types ? { labels: config.KIND_LABELS, types } : { labels: config.KIND_LABELS };
 }
 
 export const LINEAR_IDENTIFIER = /^[A-Z][A-Z0-9]*-[1-9]\d*$/;

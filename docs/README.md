@@ -39,10 +39,10 @@ captures a decision or measurement.
 | [DOCS-ACCESS.md](DOCS-ACCESS.md) | instruction | How to protect every address that serves the private documentation site, add or remove a reader and collect live privacy evidence. |
 | [DOCS-SITE.md](DOCS-SITE.md) | explanation | Background to the documentation site: which file owns each part of it, how a build and a deployment work, hosting cost and evidence limits, why Docusaurus renders it and what its tests prove. |
 | [INSTALL.md](INSTALL.md) | instruction | Routing page: the page and section that hold each part of the install guide. |
-| [GETTING-STARTED.md](GETTING-STARTED.md) | instruction | Tutorial: install Fabraik into a new GitHub repository, then ship its first card. |
+| [GETTING-STARTED.md](GETTING-STARTED.md) | instruction | Tutorial: install Fabraik into a new GitHub repository, ship its setup card, then pick your first product card. |
 | [INSTALL-WORKFLOW.md](INSTALL-WORKFLOW.md) | instruction | Install the Fabraik workflow into a new GitHub repository on a branch, from a fixed release. |
 | [INSTALL-RUNTIME-TRUST.md](INSTALL-RUNTIME-TRUST.md) | instruction | Start each selected runtime with its supported permissions, and trust the installed project. |
-| [INSTALL-SETUP.md](INSTALL-SETUP.md) | instruction | Complete the starter documents through guided setup that waits for your confirmation. |
+| [INSTALL-SETUP.md](INSTALL-SETUP.md) | instruction | Confirm the safety floor through guided setup that waits for your confirmation, then complete the other starter documents through follow-up cards. |
 | [INSTALL-ISSUE-TYPES.md](INSTALL-ISSUE-TYPES.md) | instruction | Make each card's kind a native GitHub issue type instead of a label, after installation. |
 | [INSTALL-CHECK.md](INSTALL-CHECK.md) | instruction | Check an installed repository for blank starter pages, changed shared files, newer releases and manual size. |
 | [INSTALL-UPDATE.md](INSTALL-UPDATE.md) | instruction | Update an installed repository to a named release, so its shared files match that release's verified bytes. |

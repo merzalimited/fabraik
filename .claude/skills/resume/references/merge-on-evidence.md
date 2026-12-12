@@ -94,7 +94,8 @@ line must also match. A missing, stale, malformed or mismatched claim holds deli
 exception clears only the reviewer part of `check` on the pull request route. Direct squash delivery keeps the
 ordinary `check` hold, and all independent holds still apply.
 
-The historical merge report reads the settings at the merge commit's first parent. A recorded wait or an independently
+The historical merge report reads the settings at the merge commit's first parent, except for a Home's enrolled
+project, whose merge was judged under its Home's settings: there a merge with no recorded wait reads `unread`. A recorded wait or an independently
 established hold that applies on every route keeps its outcome. An otherwise eligible published sign-off fallback
 reads `unread` when the report cannot establish both matching saved proof and the reviewed pull request head at delivery.
 

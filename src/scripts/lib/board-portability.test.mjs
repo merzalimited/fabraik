@@ -196,11 +196,11 @@ const issue = (number) => ({ __typename: 'Issue', number, title: `Card ${number}
 
 // The drift rows the copied scan produces for `nodes`, read through the copied board read.
 async function scanRows(root, rootKey, nodes) {
-  const { fetchBoard } = await load(root, 'lib/board.mjs');
+  const { CONFIGURED_KINDS, fetchBoard } = await load(root, 'lib/board.mjs');
   const { scanBoard } = await load(root, 'lib/board-rules.mjs');
   const { leanBoardPage } = await load(root, 'lib/board-fixtures.mjs');
   const { exec } = recordingGh(rootKey, leanBoardPage(nodes));
-  return scanBoard(fetchBoard(exec)).drifted.map((row) => [row.number, row.reason]);
+  return scanBoard(fetchBoard(exec), CONFIGURED_KINDS).drifted.map((row) => [row.number, row.reason]);
 }
 
 test('with no routing field, a card with a Status is fielded and a card without one is missing Status only', async (t) => {
@@ -218,13 +218,13 @@ test('with no routing field, a card with a Status is fielded and a card without 
 
 test('with no routing field, a whole board of Status-only cards is clean, with no board-wide missing-field summary', async (t) => {
   const root = adoptToolkit(t, NO_ROUTING_CONFIG);
-  const { fetchBoard } = await load(root, 'lib/board.mjs');
+  const { CONFIGURED_KINDS, fetchBoard } = await load(root, 'lib/board.mjs');
   const { scanBoard } = await load(root, 'lib/board-rules.mjs');
   const { leanBoardPage, leanNode } = await load(root, 'lib/board-fixtures.mjs');
   const nodes = Array.from({ length: 30 }, (_, i) => leanNode({ id: `PVTI_${i + 1}`, content: issue(i + 1), status: 'Ready' }));
   const { exec } = recordingGh('organization', leanBoardPage(nodes));
 
-  const { drifted, unreadable } = scanBoard(fetchBoard(exec));
+  const { drifted, unreadable } = scanBoard(fetchBoard(exec), CONFIGURED_KINDS);
 
   assert.deepEqual(drifted, []);
   assert.deepEqual(unreadable, []);
@@ -318,10 +318,10 @@ test('with no routing field, board-add names a Status-only retry command when th
 
 test('with no routing field, an unreadable card with a Status is reported as unread and does not fail the scan', async (t) => {
   const root = adoptToolkit(t, NO_ROUTING_CONFIG);
-  const { fetchBoard } = await load(root, 'lib/board.mjs');
+  const { CONFIGURED_KINDS, fetchBoard } = await load(root, 'lib/board.mjs');
   const { scanBoard, scanOutcome } = await load(root, 'lib/board-rules.mjs');
   const { leanBoardPage, leanNode } = await load(root, 'lib/board-fixtures.mjs');
-  const outcome = (node) => scanOutcome({ ...scanBoard(fetchBoard(recordingGh('organization', leanBoardPage([node])).exec)), closeout: false });
+  const outcome = (node) => scanOutcome({ ...scanBoard(fetchBoard(recordingGh('organization', leanBoardPage([node])).exec), CONFIGURED_KINDS), closeout: false });
 
   assert.deepEqual(outcome(leanNode({ id: 'PVTI_11', content: null, status: 'Ready' })), {
     lines: [
@@ -504,7 +504,7 @@ test('a parked-lane board whose Lane field is missing or lacks the parked option
 
 test('a parked claim with no closing pull request is not reported as stalled; the identical unparked claim is', async (t) => {
   const root = adoptToolkit(t, PARKED_CONFIG);
-  const { fetchBoard, normalizeItem } = await load(root, 'lib/board.mjs');
+  const { CONFIGURED_KINDS, fetchBoard, normalizeItem } = await load(root, 'lib/board.mjs');
   const { scanBoard } = await load(root, 'lib/board-rules.mjs');
   const { leanBoardPage, leanNode } = await load(root, 'lib/board-fixtures.mjs');
   const claim = (number) => ({ ...issue(number), assignees: ['acme-dev'] });
@@ -516,7 +516,7 @@ test('a parked claim with no closing pull request is not reported as stalled; th
   const items = fetchBoard(recordingGh('organization', page).exec);
 
   assert.deepEqual(items.map((i) => [i.content.number, normalizeItem(i).parked]), [[11, true], [12, false]]);
-  assert.deepEqual(scanBoard(items).drifted.map((row) => [row.number, row.reason]), [
+  assert.deepEqual(scanBoard(items, CONFIGURED_KINDS).drifted.map((row) => [row.number, row.reason]), [
     [12, 'claimed in "In progress" but no closing pull request exists — if no session is actively building it, resume it or return it to Ready'],
   ]);
 });
@@ -1547,7 +1547,7 @@ const typedCard = (number, issueType, { labels = [], status = 'Ready', content =
 
 test('native types: the board read asks for the type and recognises an epic by it alone', async (t) => {
   const root = adoptToolkit(t, GITHUB_KIND_TYPES_TEST_CONFIG);
-  const { fetchBoard, normalizeItem } = await load(root, 'lib/board.mjs');
+  const { CONFIGURED_KINDS, fetchBoard, normalizeItem } = await load(root, 'lib/board.mjs');
   const { isEpic, scanBoard } = await load(root, 'lib/board-rules.mjs');
   const { leanBoardPage, leanNode } = await load(root, 'lib/board-fixtures.mjs');
   const finished = { content: { subIssuesSummary: { total: 2, completed: 2 } } };
@@ -1565,8 +1565,8 @@ test('native types: the board read asks for the type and recognises an epic by i
 
   assert.ok(sent[0].find((arg) => arg.startsWith('query=')).includes('issueType { name }'), sent[0].join(' '));
   assert.deepEqual(items.map((i) => [i.content.number, i.issueType]), [[11, 'Epic'], [12, 'Task'], [13, null], [14, 'Epic'], [15, 'Task']]);
-  assert.deepEqual(items.map((i) => [i.content.number, isEpic(normalizeItem(i))]), [[11, true], [12, false], [13, false], [14, true], [15, false]]);
-  assert.deepEqual(scanBoard(items).drifted.map((row) => [row.number, row.reason]), [
+  assert.deepEqual(items.map((i) => [i.content.number, isEpic(normalizeItem(i), CONFIGURED_KINDS)]), [[11, true], [12, false], [13, false], [14, true], [15, false]]);
+  assert.deepEqual(scanBoard(items, CONFIGURED_KINDS).drifted.map((row) => [row.number, row.reason]), [
     [11, 'epic open but all 2 child issues closed — close it and move to Done'],
     [14, 'claimed in "In progress" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to Ready'],
     [15, 'claimed in "In progress" but no closing pull request exists — if no session is actively building it, resume it or return it to Ready'],

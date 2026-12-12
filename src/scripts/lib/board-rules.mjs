@@ -8,7 +8,7 @@
 // about the card at all, including whether it drifted (#600), so it never carries a
 // repair instruction and never lets the scan claim it covered the board.
 
-import { INTAKE_EXIT, KIND_TYPES, isContentUnresolved, normalizeItem, pickable, sortForDisplay } from './board.mjs';
+import { INTAKE_EXIT, isContentUnresolved, normalizeItem, pickable, sortForDisplay } from './board.mjs';
 import { configuredTracker } from './board-markdown.mjs';
 import { cardRef, compareCardIds } from './tracker.mjs';
 import {
@@ -33,11 +33,12 @@ export function isInFlight(status) {
   return Boolean(status) && !PICKABLE_STATUSES.includes(status) && !TERMINAL_STATUSES.includes(status);
 }
 
-// Board labels arrive as bare names; an epic carries the configured epic kind label. Where the
-// configuration chooses native issue types an epic is the card of the epic type, and a kind label
-// is ignored.
-export function isEpic(card) {
-  return KIND_TYPES ? card.issueType === KIND_TYPES.epic : card.labels.includes(KIND_LABELS.epic);
+// Board labels arrive as bare names; an epic carries the epic kind label of its board's `kinds`. Where
+// those kinds choose native issue types an epic is the card of the epic type, and a kind label is
+// ignored.
+/** @param {import('./board.mjs').CardKinds} kinds */
+export function isEpic(card, kinds) {
+  return kinds.types ? card.issueType === kinds.types.epic : card.labels.includes(kinds.labels.epic);
 }
 
 // A card missing its Status still reaches the rules below that quote its column. The
@@ -162,9 +163,9 @@ function observationSuffix(observation) {
 // covers an epic claim instead); and a parked card waits on an answer from outside the
 // session, not on a session, so no closing pull request is the expected shape there too
 // (rules 3, 4 and 7 still judge it).
-export function stalledClaimDrift(card, observation) {
+export function stalledClaimDrift(card, observation, kinds) {
   if (card.state !== 'OPEN' || !isInFlight(card.status) || card.parked) return null;
-  if (WAIT_STATUSES.includes(card.status) || isEpic(card) || card.closingPullRequests.length > 0) return null;
+  if (WAIT_STATUSES.includes(card.status) || isEpic(card, kinds) || card.closingPullRequests.length > 0) return null;
   if (!observation) {
     return advisory(card, `claimed in "${card.status}" but no closing pull request exists — if no session is actively building it, resume it or return it to ${READY}`);
   }
@@ -177,8 +178,8 @@ export function stalledClaimDrift(card, observation) {
 // merged pull request references the wrapper. An epic with zero children is never
 // flagged (nothing to be "all closed"); "closed" is GitHub's own completed count, so a
 // child closed as not planned counts as done here.
-export function epicDoneDrift(card) {
-  if (!isEpic(card) || card.state !== 'OPEN' || TERMINAL_STATUSES.includes(card.status)) return null;
+export function epicDoneDrift(card, kinds) {
+  if (!isEpic(card, kinds) || card.state !== 'OPEN' || TERMINAL_STATUSES.includes(card.status)) return null;
   const { total, completed } = card.subIssues;
   if (total === 0 || completed !== total) return null;
   return row(card, `epic open but all ${total} child issues closed — close it and move to ${DONE}`);
@@ -190,8 +191,8 @@ export function epicDoneDrift(card) {
 // beneath the claim. Scoped to active work, so an undecomposed epic waiting in Backlog
 // or Ready (the normal pre-pick state) is silent: the claim, not the decomposition, is
 // what this reports.
-export function epicUnstartedDrift(card) {
-  if (!isEpic(card) || card.state !== 'OPEN' || !isInFlight(card.status)) return null;
+export function epicUnstartedDrift(card, kinds) {
+  if (!isEpic(card, kinds) || card.state !== 'OPEN' || !isInFlight(card.status)) return null;
   if (card.subIssues.total !== 0) return null;
   return advisory(card, `claimed in "${card.status}" but has no sub-issues — if no session is actively decomposing it, decompose it or return it to ${READY}`);
 }
@@ -337,15 +338,15 @@ export function unfieldedDrift(cards) {
 // The per-card rules, in report order. scanBoard calls every one of them on every
 // readable card: the rules are disjoint only where their conditions make them so (a
 // CLOSED card cannot also be open in Done), and a card genuinely breaking two rules
-// is told both things.
-const CARD_RULES = [
+// is told both things. The three epic rules judge a card's kind by the board's `kinds`.
+const cardRules = (kinds) => [
   closedNotDoneDrift,
   openInTerminalDrift,
   blockedClaimDrift,
   unassignedClaimDrift,
-  stalledClaimDrift,
-  epicDoneDrift,
-  epicUnstartedDrift,
+  (card, observation) => stalledClaimDrift(card, observation, kinds),
+  (card) => epicDoneDrift(card, kinds),
+  (card) => epicUnstartedDrift(card, kinds),
   kindLabelDrift,
 ];
 
@@ -355,13 +356,14 @@ const CARD_RULES = [
 // typename the draft/pull-request exemption needs) and then excluded from the rules:
 // blank fields on a card whose content did not resolve are not trustworthy repair
 // evidence, and every other rule would skip it anyway for want of an issue state.
-/** @param {Map<number, Observation>} [observations] */
-export function scanBoard(items, observations = new Map()) {
+/** @param {import('./board.mjs').CardKinds} kinds @param {Map<number, Observation>} [observations] */
+export function scanBoard(items, kinds, observations = new Map()) {
   const unreadable = unreadableCards(items);
   const cards = items.filter((item) => !isContentUnresolved(item)).map(normalizeItem);
+  const rules = cardRules(kinds);
   const drifted = [];
   for (const card of cards) {
-    for (const rule of CARD_RULES) {
+    for (const rule of rules) {
       const found = rule(card, observations.get(card.number));
       if (found) drifted.push(found);
     }

@@ -13,8 +13,10 @@ a rule or an instruction. A proposal becomes a card only when the owner picks it
 - the turns the owner typed to Codex, under `sessions/` in `CODEX_HOME` or `~/.codex`.
 
 Only chats in the projects `<Herdr home>/fabraik-queue/machine.json` registers are read. A helper's file, text a
-runtime wrote for the owner and a chat in any other folder are left unread. The job also imports each registered
-project's `scripts/lib/board-config.mjs` to learn what a card there may carry.
+runtime wrote for the owner and a chat in any other folder are left unread. A project a registered Home lists as enrolled takes its card kinds from that Home's list entry and its routing from that
+Home's board settings. The job imports any other registered project's `scripts/lib/board-config.mjs` to learn what a card
+there may carry. A clone that two Homes list, whose Home list cannot be read, or whose entry records no card kinds gets
+no card.
 
 ## What it sends, and where
 

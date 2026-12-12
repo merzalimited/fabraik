@@ -90,6 +90,19 @@ export function selectWorkflowVersion({ cwd }) {
 }
 
 /**
+ * Whether the checkout at `cwd` has `commit` checked out with no tracked file changed in its index or working tree;
+ * throws when git cannot read its status.
+ * @param {{ cwd: string, commit: string }} options
+ * @returns {boolean}
+ */
+export function checkoutAtVersion({ cwd, commit }) {
+  if (resolve(cwd, 'HEAD') !== commit) return false;
+  const status = git(cwd, ['status', '--porcelain', '-z', '--untracked-files=no']);
+  if (status.status !== 0) throw new Error(`${cwd}: cannot read the checkout's status (${status.error?.message ?? status.stderr.trim()})`);
+  return status.stdout === '';
+}
+
+/**
  * Returns whether `bytes` are valid UTF-8, so decoding them to a string loses nothing.
  * @param {Buffer} bytes
  * @returns {boolean}

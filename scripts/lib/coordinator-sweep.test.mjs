@@ -43,7 +43,9 @@ function wakeIdentity(path) {
 // projects/<enrolled>, records R_<enrolled> and keeps no settings or list of its own; each job terminal is launched at
 // the Home, carries that ID in its fabraik.repository label, and its witness names the Home as its launch folder.
 // `cloneFolder`, a path relative to the Home, moves that clone there before any job worktree is added, and the Home's list
-// entry names it there with its repositoryId and `coordinated: true` unchanged.
+// entry names it there with its repositoryId and `coordinated: true` unchanged. With `codexJob` and `homeLaunch` too, the
+// selected Codex job works at the Home's worktrees/<enrolled>/job-<card> and its version 2 binding, kept under the Home,
+// names the clone, its space, tab and the workflow label's commit.
 function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', foreground = 'claude', cascade = false,
   enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]),
   homeLaunch = false, cloneFolder = '' } = {}) {
@@ -81,7 +83,8 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
   const inRoot = (...args) => git(root, ...args);
   const selected = local[0];
   const isCodex = (card) => codexJob && card === selected;
-  const checkout = (card) => isCodex(card) ? join(dirname(root), 'jobs', String(card)) : join(root, '.claude', 'worktrees', `job-${card}`);
+  const checkout = (card) => !isCodex(card) ? join(root, '.claude', 'worktrees', `job-${card}`)
+    : homeLaunch ? join(launchRoot, 'worktrees', enrolled, `job-${card}`) : join(dirname(root), 'jobs', String(card));
   const branch = (card) => `job/${card}`;
   const reads = [[['api', 'user', '--jq', '.login'], 'octocat\n']];
   const pulls = new Map();
@@ -212,8 +215,9 @@ function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', 
       if (isCodex(card)) {
         const delivery = join(state, 'fabraik-lead', 'codex-delivery');
         mkdirSync(delivery, { mode: 0o700 });
-        const binding = { ...identity, repositoryId: 'R_1', threadId: SESSION };
-        const key = wakeHash(`${root}\0${address}`);
+        const binding = homeLaunch ? { ...identity, version: 2, root: launchFolder, repositoryId: `R_${enrolled}`, threadId: SESSION,
+          projectRoot: root, spaceId, tabId: tabOf(card), workflow: labels['fabraik.workflow'] } : { ...identity, repositoryId: 'R_1', threadId: SESSION };
+        const key = wakeHash(`${launchFolder}\0${address}`);
         writeFileSync(join(delivery, `bind-${key}.json`), `${JSON.stringify(binding)}\n`, { mode: 0o600 });
       }
       const witness = { ...identity, origin: repository, launchFolder, runtime: isCodex(card) ? 'codex' : 'claude',
@@ -1282,6 +1286,34 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
     }
   }
   assert.deepEqual(failed, []);
+});
+
+// new behaviour: card #89's cleanup of an enrolled Codex job launched at its Home. The Home's project sweep reads the job's
+// version 2 binding where the job was launched, at the Home, and retires the finished job on its witness of the product
+// clone. Oracle: the plan's C3b row and the retirement effects of a finished job in the Codex wake test above.
+// Recurring cost: one disposable Home fixture with real Git and native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: Home cleanup retires a finished enrolled Codex job on its Home-launched witness', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const card = 5;
+  const f = wakeSweepFixture(t, { local: [card], enrolled: 'selected', homeLaunch: true, codexJob: true, finished: true });
+  const address = f.addressOf(card);
+  const pane = f.paneOf(card);
+  const proof = f.coordinates.bytes(card);
+  const record = f.records[address];
+  assert.deepEqual([record.state, record.cwd, record.labels['fabraik.runtime']], ['finished', f.launchRoot, 'codex']);
+  assert.equal(f.checkout(card), join(f.launchRoot, 'worktrees', 'selected', 'job-5'));
+  const witness = JSON.parse(/** @type {string} */ (f.original.get(card)));
+  assert.deepEqual([witness.root, witness.launchFolder, witness.runtime], [join(f.launchRoot, 'projects', 'selected'), f.launchRoot, 'codex']);
+  const start = f.readNative();
+
+  const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected']));
+  assert.equal(observed.result.status, 0, observed.said);
+  assert.deepEqual(observed.writes, [wakeClose(pane), ['hc', 'rm', address]], observed.said);
+  assert.deepEqual(f.targets(card), wakeAbsent, observed.said);
+  assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
+  const { [address]: _retired, ...kept } = observed.after.records;
+  const { [address]: _listed, ...others } = start.records;
+  assert.deepEqual(kept, others, 'the sweep retires that generation only');
 });
 
 // new behaviour: card #250's review repair R13. A project sweep removes an enrolled job only on proof of its own terminal

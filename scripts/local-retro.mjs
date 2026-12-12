@@ -16,8 +16,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ghExec } from './lib/gh-exec.mjs';
 import { diskFiles, main } from './lib/local-retro.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
@@ -54,6 +54,7 @@ if (import.meta.main) {
     env: process.env,
     userHome: homedir(),
     files: diskFiles,
+    homeRoot: join(dirname(fileURLToPath(import.meta.url)), '..'),
     loadConfig: (folder) => import(pathToFileURL(join(folder, 'scripts', 'lib', 'board-config.mjs')).href),
     output: console,
   });

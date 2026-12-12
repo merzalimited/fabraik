@@ -6,12 +6,13 @@
 // A launch also requires launchableEntry; inventory and lookup still read an entry that records no repositoryId.
 
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRepository, readFetchedSettings, readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
+import { KINDS } from './tracker.mjs';
 
 /** @typedef {import('./board.mjs').BoardIdentity} BoardIdentity */
 
@@ -32,6 +33,12 @@ export function deliveryOriginSlug(origin) {
 
 // Job names and their wait timers share this project key.
 export const projectKey = (path) => basename(path).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 16);
+
+// A name `check-enrollment --project` accepts: not blank, not an option, and free of control and formatting characters.
+export const checkableProjectName = (name) => name.trim() !== '' && !name.startsWith('-') && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
+
+// A project name quoted on one line for a message, its control and formatting characters escaped.
+const shownName = (name) => JSON.stringify(name).replace(/[\p{Cf}\p{Zl}\p{Zp}\x7f-\x9f]/gu, (c) => `\\u{${/** @type {number} */ (c.codePointAt(0)).toString(16)}}`);
 
 // A name a full Claude Code startup puts in a job folder path, so it stays a valid folder name on every platform.
 export const portableProjectName = (name) => /^[A-Za-z0-9._-]+$/.test(name) && !name.endsWith('.')
@@ -63,7 +70,8 @@ function readList(home, listPath, refuse, parse = projectsFromListBytes) {
   return parse(readFileSync(listPath, 'utf8'), refuse);
 }
 
-/** @typedef {{ name: string, path: string, repository: string, repositoryId?: string, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
+/** @typedef {{ labels: Record<string, string>, types?: Record<string, string> }} CardKinds */
+/** @typedef {{ name: string, path: string, repository: string, repositoryId?: string, cardKinds?: CardKinds, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
 
 /**
  * The projects of a home list whose UTF-8 text is `bytes`, read from the file or from a commit. It must be an object whose
@@ -104,6 +112,27 @@ function listedEntriesFromBytes(bytes, refuse) {
   projects.forEach((entry, index) => checkEntry(entry, index, refuse));
   checkUnique(projects, refuse);
   return projects;
+}
+
+// Why `value` is not a `cardKinds` record, or undefined when it is one: `labels` maps the five kinds to non-empty strings and
+// `types`, where present, maps them to unique non-empty trimmed names, as board-config.mjs's KIND_LABELS and KIND_TYPES do.
+/** @param {unknown} value @returns {string | undefined} */
+export function cardKindsProblem(value) {
+  const record = /** @type {{ labels?: unknown, types: Record<string, string> }} */ (value);
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return 'is not an object';
+  /** @param {any} map any because the value is unvalidated JSON being checked here */
+  const mapsKinds = (map) => map !== null && typeof map === 'object' && !Array.isArray(map)
+    && Object.keys(map).length === KINDS.length && KINDS.every((kind) => typeof map[kind] === 'string' && map[kind] !== '');
+  if (!mapsKinds(record.labels)) return `needs labels mapping exactly the kinds ${KINDS.join(', ')} to non-empty strings`;
+  if (new Set(Object.values(/** @type {Record<string, string>} */ (record.labels))).size !== KINDS.length) return `has labels that do not map the kinds ${KINDS.join(', ')} to unique labels`;
+  if ('types' in record) {
+    const { types } = record;
+    if (!mapsKinds(types) || KINDS.some((kind) => types[kind] !== types[kind].trim()) || new Set(Object.values(types)).size !== KINDS.length) {
+      return `has types that do not map exactly the kinds ${KINDS.join(', ')} to unique, trimmed, non-empty names`;
+    }
+  }
+  if (Object.keys(record).some((key) => key !== 'labels' && key !== 'types')) return 'has a key other than labels and types';
+  return undefined;
 }
 
 // The home-job contract every entry keeps, whichever entry is asked for.
@@ -376,7 +405,7 @@ export function workingHomeProject(name, gh = ghExec) {
  * @returns {{ root: string, repository: string, key: string, board: BoardIdentity }}
  */
 export function homeProject({ home, name, git, gh = ghExec }) {
-  const { readBoard, ...project } = localHomeProject({ home, name, git, enrolledOnly: false });
+  const { readBoard, cardKinds, ...project } = localHomeProject({ home, name, git, enrolledOnly: false });
   return { ...project, board: readBoard(gh) };
 }
 
@@ -384,9 +413,13 @@ export function homeProject({ home, name, git, gh = ghExec }) {
  * The listed project `name` of the home at `home`, checked with no GitHub read; with `enrolledOnly`, as the coordinator
  * keeps it, the entry must also be marked `"coordinated": true`. `readBoard(gh)` makes the one GitHub read its board
  * identity needs, the board owner's type, and refuses an owner that is neither a User nor an Organization.
+ * `cardKinds(configured, identity)` gives, with no GitHub read, the kinds the project's epics are told by, `{ kinds }`, or
+ * `{ unread }`, the refusal naming `cardKinds` where a coordinated entry records none valid; given the board `identity`,
+ * recorded types on a board whose owner is not an organization are refused too.
  * @param {{ home: string, name: string, git?: (args: string[]) => string, enrolledOnly?: boolean,
  *   startupOrigin?: (folder: string, cloneRoots: string[]) => string }} options
- * @returns {{ root: string, repository: string, repositoryId?: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity }}
+ * @returns {{ root: string, repository: string, repositoryId?: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity,
+ *   cardKinds: (configured: CardKinds, identity?: BoardIdentity) => { kinds: CardKinds, unread?: undefined } | { unread: string, kinds?: undefined } }}
  */
 export function localHomeProject({ home, name, git, enrolledOnly = true, startupOrigin }) {
   const listPath = join(home, '.agents', 'home-projects.json');
@@ -404,7 +437,29 @@ export function localHomeProject({ home, name, git, enrolledOnly = true, startup
     ...(entry.repositoryId !== undefined && { repositoryId: entry.repositoryId }),
     key: projectKey(entry.path),
     readBoard: (gh) => readBoardIdentity(entry, repositoryName, gh, refuse),
+    cardKinds: (configured, identity) => entryCardKinds(entry, configured, identity, refuse),
   };
+}
+
+/** @param {HomeProjectEntry} entry @param {CardKinds} configured @param {BoardIdentity | undefined} identity
+ * @param {(cause: string) => Error} refuse */
+function entryCardKinds(entry, configured, identity, refuse) {
+  // A listed project the home does not coordinate is read with the Home's kinds, as the board tools always read it.
+  if (entry.coordinated !== true) return { kinds: configured };
+  const recorded = entry.cardKinds;
+  const problem = recorded === undefined ? undefined : cardKindsProblem(recorded);
+  if (recorded !== undefined && problem === undefined
+    && !(identity !== undefined && recorded.types !== undefined && identity.ownerType !== 'organization')) {
+    return { kinds: recorded };
+  }
+  const tail = checkableProjectName(entry.name)
+    ? ', so its epics cannot be told; run check-enrollment for it and act on what it reports'
+    : ', so its epics cannot be told; first give the entry a name check-enrollment accepts (no control or formatting characters, not blank, not starting with "-"), then run check-enrollment for it and act on what it reports';
+  const project = `project ${shownName(entry.name)}`;
+  const cause = recorded === undefined ? `${project} records no cardKinds`
+    : problem !== undefined ? `${project} records a cardKinds that ${problem}`
+      : `${project} records a cardKinds with types, which only an organization's board has, but its board owner ${entry.board.owner} is a User`;
+  return { unread: refuse(`${cause}${tail}`).message };
 }
 
 // In enrollment, the effective origin it verified.
@@ -503,6 +558,7 @@ export function readEnrollmentProject({ home, name, git }) {
     repository: entry.repository,
     key,
     board: entry.board,
+    cardKinds: entry.cardKinds,
     sharedKey: projects.some((other) => other !== entry && other.coordinated === true && projectKey(other.path) === key),
     // The verified effective origin, which checkRepositoryId looks up.
     checkClone() {
@@ -527,4 +583,36 @@ export function readEnrollmentProject({ home, name, git }) {
       return readBoardIdentity(entry, repository, gh, refuse, true);
     },
   };
+}
+
+// Whether `folder` sits under the home's projects/, where every launchable entry's clone is, as written or resolved.
+function underProjects(folder, home) {
+  const folders = [folder, realPath(folder)];
+  return [join(home, 'projects'), join(realPath(home), 'projects')].some((projects) => folders.some((path) => path.startsWith(projects + sep)));
+}
+
+/**
+ * The one of the `homes` whose project list marks `folder` as an enrolled (coordinated) project, with that entry, or null
+ * where none does. Two homes listing the clone throw, and so does a home whose list cannot be read where `folder` is under
+ * that home's projects/; any other folder ignores that home. The messages name no path, so a caller may report them.
+ * @param {string} folder
+ * @param {readonly string[]} homes
+ * @returns {{ home: string, entry: HomeProjectEntry } | null}
+ */
+export function enrollingHome(folder, homes) {
+  const claims = [];
+  const distinct = homes.filter((home, index) => homes.findIndex((other) => samePath(home, other)) === index);
+  for (const home of distinct) {
+    let projects;
+    try {
+      projects = listedProjects(home);
+    } catch {
+      if (underProjects(folder, home)) throw new Error('the project list of the Home that holds that project cannot be read');
+      continue;
+    }
+    const entry = projects?.find((candidate) => candidate.coordinated === true && samePath(candidate.path, folder));
+    if (entry) claims.push({ home, entry });
+  }
+  if (claims.length > 1) throw new Error('two Homes list that project as enrolled');
+  return claims[0] ?? null;
 }
