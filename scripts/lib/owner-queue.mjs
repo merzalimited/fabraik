@@ -72,7 +72,7 @@ import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
 import { isContentUnresolved, newestClaim, normalizeItem, whatToBuildSection } from './board.mjs';
-import { isFailedEmptyRead, readBoard, readDetails } from './board-read.mjs';
+import { readBoard, readDetails } from './board-read.mjs';
 import { detailUnread } from './board-rules.mjs';
 import { failureReport, isGitHubLogin } from './gh-exec.mjs';
 import { homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
@@ -89,7 +89,6 @@ const AWAITING_PUSH = 'Awaiting push';
 const PROPOSED = 'Proposed: ';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 const DECISION_CARD_OPEN = '<summary>Decision card</summary>';
-const EMPTY_BOARD = 'the board read returned no cards: an auth, network or project problem, not an empty board';
 const NO_WAITING_VERSION = 'its card names no waiting version matching its job\'s current version';
 const FINISH_OR_REOPEN = 'Finish any change request in chat, or reopen the job\'s session on this machine.';
 // The panel's actions; any other answer is the chat's.
@@ -299,10 +298,9 @@ function mergeDigest(run) {
     });
 }
 
-// Why the board read cannot be trusted, or null: GitHub listing nothing is a failed read, and a card whose content did
-// not resolve is one the queue could not classify.
-function boardProblem(tracker, items) {
-  if (isFailedEmptyRead(tracker, items)) return EMPTY_BOARD;
+// Why the board read cannot be trusted, or null: a card whose content did not resolve is one the queue could not classify.
+// An empty board is an empty board; a failed read throws in readBoard and is a failed source.
+function boardProblem(items) {
   const unresolved = items.filter(isContentUnresolved).length;
   return unresolved === 0 ? null : `${unresolved} card(s) could not be read on this scan: their content did not resolve`;
 }
@@ -462,7 +460,7 @@ function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, r
   const sources = [];
   let omission;
   const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, board: identity, onOmission: (text) => { omission = text; } }));
-  const problem = board === undefined ? null : boardProblem(tracker, board.items);
+  const problem = board === undefined ? null : boardProblem(board.items);
   if (board !== undefined) sources.push(problem === null ? { name: 'board', ok: true } : { name: 'board', ok: false, error: problem });
   const cards = (board?.items ?? []).map(normalizeItem).filter((card) => card.number != null && !TERMINAL_STATUSES.includes(card.status));
   const details = board === undefined ? undefined
