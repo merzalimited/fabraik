@@ -1628,9 +1628,42 @@ function ordinaryBranchOptions(git, job) {
   return observedLine(git(...options, 'rev-parse', '--symbolic-full-name', `${job}@{upstream}`)) === main ? options : null;
 }
 
+// Why `branch` is reserved, as Git's `branch -D` refuses it: checked out by a worktree, or named by a rebase or bisect
+// in progress in any worktree's administrative folder; else null. A listing or folder that cannot be read reserves it.
+function branchReservation(branch, git, seams) {
+  const ref = `refs/heads/${branch}`;
+  const listing = git('worktree', 'list', '--porcelain', '-z');
+  const records = completeCommand(listing) && parseWorktreeList(listing.stdout);
+  if (!records || records.some((record) => record.branch === ref)) return 'branch worktree occupancy is not clear';
+  const common = readCommonDir(seams);
+  if (common.unreadable !== undefined) return `this repository's common folder could not be read: ${common.unreadable}`;
+  const linked = join(/** @type {string} */ (common.path), 'worktrees');
+  const absent = (error) => /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
+  let folders;
+  try {
+    folders = [common.path, ...readdirSync(linked).map((name) => join(linked, name))];
+  } catch (error) {
+    if (!absent(error)) return `${linked} could not be read: ${errorReason(error)}`;
+    folders = [common.path];
+  }
+  for (const folder of folders) {
+    for (const file of ['rebase-merge/head-name', 'rebase-apply/head-name', 'BISECT_START']) {
+      let named;
+      try {
+        named = readFileSync(join(folder, file), 'utf8').trim();
+      } catch (error) {
+        if (absent(error)) continue;
+        return `${join(folder, file)} could not be read: ${errorReason(error)}`;
+      }
+      if (named === ref || named === branch) return `a rebase or bisect in progress names it in ${folder}`;
+    }
+  }
+  return null;
+}
+
 // Only this exact branch tip is disposable; squash ancestry cannot establish head identity. With `compare`, Git's
 // compare-and-delete removes the branch only while it still holds `expected`, so a branch that moved before it is kept.
-function removeExactBranch(job, expected, { label, expected: name, ordinary = false, compare = false }, { git, docker }, branchProofHold) {
+function removeExactBranch(job, expected, { label, expected: name, ordinary = false, compare = false }, { git, docker, seams }, branchProofHold) {
   const tip = () => observedLine(git('rev-parse', '--verify', `refs/heads/${job}`));
   if (tip() !== expected) return `${label}: branch tip does not match ${name}`;
   const listing = git('worktree', 'list', '--porcelain', '-z');
@@ -1644,7 +1677,11 @@ function removeExactBranch(job, expected, { label, expected: name, ordinary = fa
   const branchFailure = branchProofHold();
   if (branchFailure) return branchFailure;
   if (compare) {
-    const deletion = git('update-ref', '-d', `refs/heads/${job}`, expected);
+    // Known limit: a checkout that starts after this read loses no commit, since the tip is proven landed.
+    const reserved = branchReservation(job, git, seams);
+    if (reserved) return `${label}: ${reserved}`;
+    // --no-deref deletes the ref itself, never a branch it has turned into a symbolic link to.
+    const deletion = git('update-ref', '--no-deref', '-d', `refs/heads/${job}`, expected);
     if (!completeCommand(deletion)) return `${label}: moved before its deletion or could not be deleted: ${describe(deletion)}`;
   } else {
     const deletion = ordinary ? git(...options, 'branch', '-d', '--', job) : git('branch', '-D', '--', job);
@@ -2418,7 +2455,8 @@ function removeTemporaryWorktree(target, reach, delivered, context, report) {
 }
 
 // Claude Code's helper branches, each holding one isolated helper's work on its own worktree under the main checkout.
-const HELPER_REFS = 'refs/heads/worktree-agent-*';
+const HELPER_PREFIX = 'refs/heads/worktree-agent-';
+const HELPER_REFS = `${HELPER_PREFIX}*`;
 const HELPER_REF = /^refs\/heads\/worktree-agent-([A-Za-z0-9][A-Za-z0-9_-]*)$/;
 const HELPER_FOLDER = /^agent-[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // The subject of the commit a builder hands its helper's work over with, which names the card.
@@ -2432,10 +2470,10 @@ const ENROLLED_HELPERS = "an enrolled project's helpers are left to its Home";
 /** @typedef {{ id: string, branch: string, ref: string, tip: string }} Helper */
 
 // The helper branches in one read: { byCard, unattributed }, the helpers a transport commit at the tip ties to each
-// card and those it ties to none, or { unreadable } with why the listing could not be read.
+// card and those it ties to none, or { unreadable } with why the listing could not be read. A symbolic ref is no helper.
 /** @returns {{ byCard: Map<number, Helper[]>, unattributed: Helper[] } | { unreadable: string }} */
 function readHelpers(git) {
-  const read = git('for-each-ref', '--format=%(refname)%00%(objectname)%00%(contents:subject)', HELPER_REFS);
+  const read = git('for-each-ref', '--format=%(refname)%00%(symref)%00%(objectname)%00%(contents:subject)', HELPER_REFS);
   if (!completeCommand(read)) return { unreadable: describe(read) };
   const unreadable = { unreadable: 'git for-each-ref printed an unreadable record' };
   if (read.stdout !== '' && !read.stdout.endsWith('\n')) return unreadable;
@@ -2444,12 +2482,16 @@ function readHelpers(git) {
   const unattributed = [];
   for (const line of read.stdout.split('\n').slice(0, -1)) {
     const fields = line.split('\0');
-    if (fields.length !== 3 || !FULL_COMMIT.test(fields[1])) return unreadable;
-    // A branch the glob lists outside the helper pattern, such as worktree-agent-recovery.v2, is no helper: left untouched.
-    const id = HELPER_REF.exec(fields[0])?.[1];
-    if (!id) continue;
-    const helper = { id, branch: `worktree-agent-${id}`, ref: fields[0], tip: fields[1] };
-    const card = Number(TRANSPORT_SUBJECT.exec(fields[2])?.[1]);
+    if (fields.length !== 4) return unreadable;
+    const [ref, symref, tip, subject] = fields;
+    // The glob lists only refs under its prefix, so a record outside it is unreadable.
+    if (!FULL_COMMIT.test(tip) || !ref.startsWith(HELPER_PREFIX)) return unreadable;
+    // A symbolic ref, whose deletion would follow it, or a branch the glob lists outside the helper pattern, such as
+    // worktree-agent-recovery.v2, is no helper: left untouched.
+    const id = HELPER_REF.exec(ref)?.[1];
+    if (symref !== '' || !id) continue;
+    const helper = { id, branch: `worktree-agent-${id}`, ref, tip };
+    const card = Number(TRANSPORT_SUBJECT.exec(subject)?.[1]);
     if (card) byCard.set(card, [...(byCard.get(card) ?? []), helper]);
     else unattributed.push(helper);
   }
@@ -2470,14 +2512,22 @@ function retainHelperTargets(helpers, own, records, report, reason) {
   }
 }
 
-// Whether the symbolic link `link` reaches the job worktree's node_modules in one of `relations`, its text resolved
-// against its folder and both sides compared in their recorded and canonical forms: { reaches }, or { unresolved }.
+// Whether the symbolic link `link` reaches the job worktree's node_modules in one of `relations`, judged by its
+// filesystem destination, which resolves each `..` after the link before it, against that folder's canonical path:
+// { reaches }, or { unresolved } when either cannot be resolved.
 function linkReaches(link, jobPath, relations) {
-  const destination = pathForms(resolve(dirname(link), readlinkSync(link)));
-  if (destination.unresolved) return { unresolved: destination.unresolved };
-  const modules = pathForms(join(jobPath, 'node_modules'));
-  if (modules.unresolved) return { unresolved: modules.unresolved };
-  return { reaches: relates(destination.forms, modules.forms, relations) };
+  let resolved;
+  try {
+    // The native call, since Node's own realpathSync collapses a `..` in the link's text before following the links.
+    resolved = realpathSync.native(link);
+  } catch (error) {
+    return { unresolved: errorReason(error) };
+  }
+  const destination = canonicalPath(resolved);
+  if (destination.unresolved !== undefined) return { unresolved: destination.unresolved };
+  const modules = canonicalPath(join(jobPath, 'node_modules'));
+  if (modules.unresolved !== undefined) return { unresolved: modules.unresolved };
+  return { reaches: relates([/** @type {string} */ (destination.path)], [/** @type {string} */ (modules.path)], relations) };
 }
 
 // The reason the job checkout is kept for a helper worktree whose node_modules links into it, or null.

@@ -43,8 +43,8 @@ const PR_URL = 'https://github.com/example/workflow/pull/42';
 const NOT_MERGED = "error: the branch 'job/23' is not fully merged\nhint: If you are sure you want to delete it, run 'git branch -D job/23'\nhint: Disable this message with \"git config set advice.forceDeleteBranch false\"\n";
 const ordinaryBranchDeleteOptions = (job) => ['-c', `branch.${job}.remote=.`, '-c', `branch.${job}.merge=refs/remotes/origin/main`];
 const ordinaryBranchDeleteKey = (job) => [...ordinaryBranchDeleteOptions(job), 'branch', '-d', '--', job].join(' ');
-// The one read that lists Claude Code's helper branches: each ref, its tip and its tip's subject.
-const HELPER_LISTING_KEY = 'for-each-ref --format=%(refname)%00%(objectname)%00%(contents:subject) refs/heads/worktree-agent-*';
+// The one read that lists Claude Code's helper branches: each ref, the ref a symbolic one names, its tip and its tip's subject.
+const HELPER_LISTING_KEY = 'for-each-ref --format=%(refname)%00%(symref)%00%(objectname)%00%(contents:subject) refs/heads/worktree-agent-*';
 const mergedPr = () => ({ state: 'MERGED', mergedAt: '2026-10-18T10:00:00Z', mergeCommit: { oid: MERGE },
   headRefName: 'job/23', headRefOid: HEAD, isCrossRepository: false, baseRefName: 'main', url: PR_URL });
 const reply = (status, stdout = '', stderr = '') => ({ status, stdout, stderr });
@@ -257,7 +257,7 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     const given = state.answers[key];
     if (given) return typeof given === 'function' ? given(args) : given;
     if (key === HELPER_LISTING_KEY) {
-      return reply(0, state.helpers.filter(({ tip }) => tip).map(({ id, tip, subject, ref }) => `${ref ?? `refs/heads/worktree-agent-${id}`}\0${tip}\0${subject}\n`).join(''));
+      return reply(0, state.helpers.filter(({ tip }) => tip).map(({ id, tip, subject, ref }) => `${ref ?? `refs/heads/worktree-agent-${id}`}\0\0${tip}\0${subject}\n`).join(''));
     }
     const deleted = /^update-ref (?:--no-deref )?-d refs\/heads\/worktree-agent-(\S+?)(?: ([0-9a-f]{40}))?$/.exec(key) ?? /^branch -D (?:-- )?worktree-agent-(\S+)$/.exec(key);
     const removable = deleted && state.helpers.find(({ id }) => id === deleted[1]);
@@ -3360,7 +3360,7 @@ test("a finished job's landed helper worktree and its branch are removed without
   const removals = calls().filter((line) => / worktree remove /.test(` ${line}`) && line.endsWith(helper.path));
   assert.ok(removals.length > 0, calls().join('\n'));
   assert.deepEqual(removals.filter((line) => / (?:-f|--force)(?: |$)/.test(line)), []);
-  assert.ok(calls().some((line) => line.endsWith(`update-ref -d refs/heads/worktree-agent-a1 ${helper.tip}`)), calls().join('\n'));
+  assert.ok(calls().some((line) => line.endsWith(`update-ref --no-deref -d refs/heads/worktree-agent-a1 ${helper.tip}`)), calls().join('\n'));
   assert.deepEqual(calls().filter((line) => / branch -[dD] /.test(` ${line} `) && / worktree-agent-a1$/.test(line)), []);
 });
 
@@ -3592,7 +3592,7 @@ test('an unreadable helper branch listing removes no helper and is reported', { 
 
 // new behaviour
 test('a malformed helper listing record still stops helper retirement', { skip: SKIP_POSIX }, async (t) => {
-  for (const [name, record] of [['a missing field', `refs/heads/worktree-agent-a1\0${HELPER_TIP}\n`], ['a bad object id', 'refs/heads/worktree-agent-a1\0zzzz\0wip s1\n']]) {
+  for (const [name, record] of [['a missing field', `refs/heads/worktree-agent-a1\0\0${HELPER_TIP}\n`], ['a bad object id', 'refs/heads/worktree-agent-a1\0\0zzzz\0wip s1\n']]) {
     await t.test(name, async (t) => {
       const s = scenario(t);
       const path = scenarioHelper(s);
@@ -3686,7 +3686,7 @@ test("a helper left after its job's own targets are gone is found and retired on
       const result = await s.cleanup(name === 'sweep' ? ['--sweep'] : ['23']);
       const report = JSON.stringify(result);
 
-      const deletions = s.calls.filter((call) => call.join(' ').startsWith('git update-ref -d refs/heads/worktree-agent-a1 '));
+      const deletions = s.calls.filter((call) => call.join(' ').startsWith('git update-ref --no-deref -d refs/heads/worktree-agent-a1 '));
       if (name === 'occupied') {
         assert.ok(outLines(result).some((line) => line.includes(`its branch is checked out at ${elsewhere}`)), `missing its branch is checked out at ${elsewhere}\n${report}`);
         assert.deepEqual(deletions, []);
