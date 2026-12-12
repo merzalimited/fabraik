@@ -50,7 +50,7 @@ import { parseArgs } from 'node:util';
 import { azureExec } from './lib/azure-api.mjs';
 import { configuredTracker } from './lib/board-markdown.mjs';
 import { longRealpath } from './lib/factory-sync.mjs';
-import { ghExec, readGitHubLogin } from './lib/gh-exec.mjs';
+import { ghExec, ghStart, readGitHubLogin } from './lib/gh-exec.mjs';
 import { jiraExec } from './lib/jira-api.mjs';
 import { herdrCommand } from './lib/board-claim.mjs';
 import { relayToCoordinator } from './lib/coordinator.mjs';
@@ -276,6 +276,8 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec });
       return 0;
     }
+    // The read verb on GitHub reads the login with the board's opening reads, started together through `ghStart`.
+    const reading = args.length === 0 || verb.startsWith('--');
     const readers = {
       root: folder,
       tracker,
@@ -288,28 +290,31 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       listFolder: readdirSync,
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
-      login: tracker === 'github' ? readGitHubLogin() : null,
+      ...(tracker !== 'github' ? { login: null } : !reading ? { login: readGitHubLogin() } : { start: ghStart }),
       ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };
     if (verb === 'relay') {
       return relayAnswer({ ...readers, .../** @type {NonNullable<ReturnType<typeof readRelay>>} */ (fields), relay: relay ?? coordinatorRelay(root), output }).then(() => 0, refuse);
     }
-    if (args.length === 0 || verb.startsWith('--')) {
-      const document = collect(readers);
-      // An enrolled project's coordinator is its Home's, not one its clone's settings name, so its board names that
-      // instead of a saved default.
-      if (enrolled !== null && document.board !== null) {
-        document.board.coordinator = { unread: 'this project is enrolled in a Home, which runs its coordinator' };
-      } else if (tracker === 'github' && document.board !== null) {
-        try {
-          const coordinator = readCoordinator({ git: run, herdr: true, includeInstalled: true });
-          document.board.coordinator = { runtime: coordinator.runtime, installed: coordinatorRuntimesOf(coordinator, coordinator.installed) };
-        } catch (error) {
-          document.board.coordinator = { unread: /** @type {Error} */ (error).message };
+    if (reading) {
+      return collect(readers).then((document) => {
+        // An enrolled project's coordinator is its Home's, not one its clone's settings name, so its board names that
+        // instead of a saved default.
+        if (enrolled !== null && document.board !== null) {
+          document.board.coordinator = { unread: 'this project is enrolled in a Home, which runs its coordinator' };
+        } else if (tracker === 'github' && document.board !== null) {
+          try {
+            const coordinator = readCoordinator({ git: run, herdr: true, includeInstalled: true });
+            document.board.coordinator = { runtime: coordinator.runtime, installed: coordinatorRuntimesOf(coordinator, coordinator.installed) };
+          } catch (error) {
+            document.board.coordinator = { unread: /** @type {Error} */ (error).message };
+          }
         }
-      }
-      output.log(JSON.stringify(document, null, 2));
-    } else if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (fields), output });
+        output.log(JSON.stringify(document, null, 2));
+        return 0;
+      }, refuse);
+    }
+    if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (fields), output });
     else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (fields), output });
     else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (fields), output });
     else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (fields), output });

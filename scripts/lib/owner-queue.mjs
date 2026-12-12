@@ -7,7 +7,8 @@
 // wait unless given) before each retry, `run(args)` runs git with
 // the repository root as its working folder, `readFile`, `listFolder` and `fileTime` (a file's modified time as an ISO
 // string) read the files a job saved, `hostname` is what `hostname` prints on this machine, and `login` is the GitHub
-// account `gh api user --jq .login` names (null where it cannot be read or the tracker is not GitHub). `collect` reads
+// account `gh api user --jq .login` names (null where it cannot be read or the tracker is not GitHub; on GitHub `collect`
+// reads it itself where it is not given, and `start` starts its reads ahead as `ghStart` does). `collect` reads
 // the configured board and repository unless given `board`, a Home's enrolled project's board identity, and
 // `repositoryName`, its `<owner>/<name>`, which it reads in their place; the write routes write to them too, and take
 // `project`, the enrolled project's name, which the relay line names. Imports are Node
@@ -71,10 +72,10 @@ import { assessReviewBody, authorizedClaudeReviewFallback, balancedDeferred, COM
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
-import { isContentUnresolved, newestClaim, normalizeItem, whatToBuildSection } from './board.mjs';
+import { boardOpeningRequests, cardDetailRequests, isContentUnresolved, newestClaim, normalizeItem, whatToBuildSection } from './board.mjs';
 import { readBoard, readDetails } from './board-read.mjs';
 import { detailUnread } from './board-rules.mjs';
-import { failureReport, isGitHubLogin } from './gh-exec.mjs';
+import { failureReport, isGitHubLogin, readGitHubLogin, retryBudget, settledRead } from './gh-exec.mjs';
 import { homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { bodyRevisions, configuredRepository, lastStateLine, readWholeCard, withLine, writeStateLine } from './pre-approved-run.mjs';
 import { readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
@@ -115,6 +116,8 @@ const DIGEST = /^[0-9a-f]{64}$/;
 const MERGE_ANSWER = 'a merge answer goes to the coordinator: refresh the panel';
 const CREDENTIAL_REPLY = 'it looks like it holds a credential: answer in chat and describe it instead';
 const NO_ORDER = 'this tracker\'s board carries no owner-set order';
+// The card detail batches a collection keeps in flight at once.
+const DETAIL_READS_IN_FLIGHT = 4;
 
 // What `read(path)` returns, or null where the file does not exist; any other failure is the caller's.
 /** @template T @param {(path: string) => T} read @param {string} path */
@@ -446,25 +449,33 @@ function notificationEvidence({ tracker, login, hostname, items, shown, executor
  *   linear?: import('./board-read.mjs').LinearExecutor, jira?: import('./board-read.mjs').RequestExecutor,
  *   azure?: import('./board-read.mjs').RequestExecutor, pause?: (ms: number) => void,
  *   run: (args: string[]) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
- *   fileTime: (path: string) => string, hostname: string, login: string | null,
+ *   fileTime: (path: string) => string, hostname: string, login?: string | null,
  *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string,
  * }} QueueReaders
  */
 
 /** @typedef {{ log: (line: string) => void, error: (line: string) => void }} QueueOutput where board-move and the action report */
 
-// The queue document, each complete merge item's worktree head and saved-file identities, and the card facts
-// each item was drawn from, including its title and whether it is open.
-/** @param {QueueReaders} readers */
-function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, readFile, listFolder, fileTime, hostname, login, board: identity, repositoryName }) {
+// The board phase of a queue read: the board, whether it can be trusted, its open cards and any omission advisory, with
+// the sources it listed. `opening`, `budget` and `withoutDone` reach fetchBoard as `collect` started its opening reads.
+/** @param {QueueReaders} readers @param {{ opening?: import('./board-read.mjs').FetchOptions['opening'], budget?: import('./board-read.mjs').FetchOptions['budget'], withoutDone?: boolean }} [started] */
+function readQueueBoard({ tracker, executor, linear, jira, azure, pause, board: identity }, { opening, budget, withoutDone } = {}) {
   const sources = [];
   let omission;
-  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, board: identity, onOmission: (text) => { omission = text; } }));
+  const board = attempt(sources, 'board', () => readBoard(tracker, { executor, linear, jira, azure, pause, opening, budget, withoutDone, board: identity, onOmission: (text) => { omission = text; } }));
   const problem = board === undefined ? null : boardProblem(board.items);
   if (board !== undefined) sources.push(problem === null ? { name: 'board', ok: true } : { name: 'board', ok: false, error: problem });
   const cards = (board?.items ?? []).map(normalizeItem).filter((card) => card.number != null && !TERMINAL_STATUSES.includes(card.status));
+  return { sources, board, problem, cards, omission };
+}
+
+// The queue document, each complete merge item's worktree head and saved-file identities, and the card facts
+// each item was drawn from, including its title and whether it is open, from the board phase `boarded` and the
+// `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them.
+/** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails }} read */
+function finishQueue({ root, tracker, executor, linear, jira, azure, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName }, { sources, board, problem, cards, omission }, { login, started }) {
   const details = board === undefined ? undefined
-    : attempt(sources, 'details', () => readDetails(tracker, { executor, linear, jira, azure, markdown: board.markdown, board: identity }, cards.map((card) => card.number)));
+    : attempt(sources, 'details', () => readDetails(tracker, { executor, linear, jira, azure, markdown: board.markdown, started, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
   if (details !== undefined) {
     const error = unread.map(({ number }) => `card ${number}: ${unreadCause(details.get(number))}`).join('; ');
@@ -551,7 +562,51 @@ function readQueue({ root, tracker, executor, linear, jira, azure, pause, run, r
   return { document, shown, facts };
 }
 
-export const collect = (readers) => readQueue(readers).document;
+// The queue as the write routes read it again, with no read started ahead: synchronous, so its live version checks
+// read as the panel's answer is written.
+/** @param {QueueReaders} readers */
+const readQueue = (readers) => finishQueue(readers, readQueueBoard(readers), { login: /** @type {string | null} */ (readers.login) });
+
+// Starts `requests` through `start`, never more than `limit` in flight, the next as soon as one settles; resolves to
+// their outcomes in request order.
+/** @template T @param {(request: string[]) => Promise<T>} start @param {string[][]} requests @param {number} limit */
+async function startAtMost(start, requests, limit) {
+  /** @type {T[]} */
+  const outcomes = [];
+  let next = 0;
+  const lane = async () => {
+    while (next < requests.length) {
+      const index = next++;
+      outcomes[index] = await start(requests[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, requests.length) }, lane));
+  return outcomes;
+}
+
+/**
+ * The queue document. On GitHub the reads that need no reply of one another are started ahead through `start`, as
+ * `ghStart` starts one, or through `executor` where none is given: the login, where `login` is not given, together with
+ * the board's Done-filtered listing and open issue walk, then the card detail batches, DETAIL_READS_IN_FLIGHT at a time.
+ * The rest reads synchronously once they have settled, so no synchronous GitHub call runs while one is in flight.
+ * @param {QueueReaders & { start?: (request: string[]) => Promise<() => string> }} readers
+ */
+export async function collect(readers) {
+  if (readers.tracker !== 'github') return readQueue(readers).document;
+  const { executor, start = (request) => settledRead(() => executor(request)), board: identity } = readers;
+  const budget = retryBudget();
+  const requests = boardOpeningRequests(identity, undefined, true);
+  const [listing, openIssues, identityRead] = await Promise.all([
+    start(requests.listing),
+    start(requests.openIssues),
+    ...(readers.login === undefined ? [start(['api', 'user', '--jq', '.login'])] : []),
+  ]);
+  const login = identityRead === undefined ? /** @type {string | null} */ (readers.login) : readGitHubLogin(() => identityRead());
+  const boarded = readQueueBoard(readers, { opening: { listing, openIssues }, budget, withoutDone: true });
+  const started = boarded.board === undefined ? []
+    : await startAtMost(start, cardDetailRequests(boarded.cards.map((card) => card.number), identity), DETAIL_READS_IN_FLIGHT);
+  return finishQueue(readers, boarded, { login, started }).document;
+}
 
 // The `{ id, nameWithOwner }` a queue, report or write route reads or writes in: the configured board repository, or the repository
 // `repositoryName` a Home lists for an enrolled project. configuredRepository is not reused for the latter because
