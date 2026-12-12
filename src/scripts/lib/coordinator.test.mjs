@@ -11816,14 +11816,63 @@ test("89 checks an enrolled Codex pre-branch start against its own project's rep
     'every pull request list names the enrolled repository');
 });
 
+// Starts a stopped enrolled Codex job with no job branch on card 5, in progress, assigned to owner and claimed by the job's
+// thread from the Home with the claim command `args`. 929's tracker answers through its own fixture's closures; this one
+// answers the same claim card reads and repair writes.
+/** @param {import('node:test').TestContext} t @param {{ args: string, labels?: string[], cardKinds?: Function }} options */
+async function enrolledStaleClaimStart(t, { args, labels, cardKinds }) {
+  const { earlierClaim, claim, claimReceipt } = codexClaimFixture();
+  let status = 'In progress';
+  let assignees = ['owner'];
+  const pages = () => [leanBoardPage([leanNode({ id: 'PVTI_5', title: 'Card 5', status,
+    content: { __typename: 'Issue', number: 5, ...(labels ? { labels } : {}), assignees } })])];
+  const { home, job, start } = enrolledCodexJob(t, { branches: [], pages });
+  const items = [claimReceipt(claim, [earlierClaim], { cwd: home,
+    command: `/usr/bin/bash -lc 'node scripts/board-claim.mjs ${args}'` })];
+  const rawGh = (ghArgs) => {
+    const repoFlag = ghArgs.indexOf('--repo');
+    const invocation = repoFlag === -1 ? ghArgs : ghArgs.filter((_, i) => i !== repoFlag && i !== repoFlag + 1);
+    const query = ghArgs.find((arg) => arg.startsWith('query=')) ?? '';
+    if (ghArgs[0] === 'issue' && ghArgs[1] === 'view') {
+      job.tracker.log.calls.push(ghArgs);
+      const fields = invocation[invocation.indexOf('--json') + 1].split(',');
+      const reply = { state: 'OPEN', assignees: assignees.map((login) => ({ login })), comments: [earlierClaim, claim] };
+      return JSON.stringify(Object.fromEntries(fields.map((field) => [field, reply[field]])));
+    }
+    if (query.includes('field(name:"Status")')) {
+      return JSON.stringify({ data: { [BOARD_OWNER_TYPE]: { projectV2: { id: 'PVT_fixture', field: {
+        id: 'PVTSSF_status', options: [{ id: 'opt-ready', name: 'Ready' }, { id: 'opt-progress', name: 'In progress' }],
+      } } } } });
+    }
+    if (query.includes('projectItems(first:20)') && query.includes('issue(number:5)')) {
+      return JSON.stringify(issueItemReply([{ ...membership('PVTI_5'), value: { name: status } }]));
+    }
+    if (ghArgs[0] === 'issue' && ghArgs[1] === 'edit' || ghArgs[0] === 'project' && ghArgs[1] === 'item-edit') {
+      job.tracker.log.calls.push(invocation);
+      if (ghArgs[0] === 'issue') assignees = [];
+      else status = 'Ready';
+      return '{}';
+    }
+    return job.tracker.options.rawGh(ghArgs);
+  };
+  const code = await start({ rawGh, cardKinds,
+    readCodexClaimHistory: ({ root, threadId }) => (root === home && threadId === '9cfca99b-cf2b-447c-a7c8-bfca98b32db7' ? structuredClone(items) : []) });
+  // The origin lookup is a read, which trackerWrites would count as a write.
+  const writes = trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view'));
+  return { job, outcome: { repaired: job.lines.includes("Card 5's stale Codex claim was repaired and verified Ready and unassigned."), writes, code,
+    tracker: { status, assignees } } };
+}
+
+const STALE_CLAIM_REPAIRED = { repaired: true, code: 0, tracker: { status: 'Ready', assignees: [] }, writes: [
+  ['issue', 'edit', '5', '--remove-assignee', 'owner'],
+  ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture', '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-ready'],
+] };
+const STALE_CLAIM_REFUSED = { repaired: false, writes: [], code: 1, tracker: { status: 'In progress', assignees: ['owner'] } };
+
 // new behaviour: a Home Codex job claims its card from the Home with the claim command naming its project, so its stale claim
 // is repaired on that form only where the form carries `--project` and the name is its own project's, bare or double-quoted.
 test('89 repairs an enrolled Codex stale claim only for a Home claim command naming its own project', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const { earlierClaim, claim, claimReceipt } = codexClaimFixture();
-  const removeAssignee = ['issue', 'edit', '5', '--remove-assignee', 'owner'];
-  const moveReady = ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture',
-    '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-ready'];
   const outcomes = {};
   for (const { form, args } of [
     { form: '--project enrolled', args: '5 --project enrolled --intake intake.txt --runtime Codex' },
@@ -11831,113 +11880,31 @@ test('89 repairs an enrolled Codex stale claim only for a Home claim command nam
     { form: '--project other', args: '5 --project other --intake intake.txt --runtime Codex' },
     { form: 'no --project', args: '5 --intake intake.txt --runtime Codex' },
   ]) {
-    // Card 5 is in progress, assigned to owner and claimed by the job's thread, with no job branch yet.
-    let status = 'In progress';
-    let assignees = ['owner'];
-    const pages = () => [leanBoardPage([leanNode({ id: 'PVTI_5', title: 'Card 5', status, content: { __typename: 'Issue', number: 5, assignees } })])];
-    const { home, job, start } = enrolledCodexJob(t, { branches: [], pages });
-    const items = [claimReceipt(claim, [earlierClaim], { cwd: home,
-      command: `/usr/bin/bash -lc 'node scripts/board-claim.mjs ${args}'` })];
-    // 929's tracker answers through its own fixture's closures; this one answers the same claim card reads and repair writes.
-    const rawGh = (args) => {
-      const repoFlag = args.indexOf('--repo');
-      const invocation = repoFlag === -1 ? args : args.filter((_, i) => i !== repoFlag && i !== repoFlag + 1);
-      const query = args.find((arg) => arg.startsWith('query=')) ?? '';
-      if (args[0] === 'issue' && args[1] === 'view') {
-        job.tracker.log.calls.push(args);
-        const fields = invocation[invocation.indexOf('--json') + 1].split(',');
-        const reply = { state: 'OPEN', assignees: assignees.map((login) => ({ login })), comments: [earlierClaim, claim] };
-        return JSON.stringify(Object.fromEntries(fields.map((field) => [field, reply[field]])));
-      }
-      if (query.includes('field(name:"Status")')) {
-        return JSON.stringify({ data: { [BOARD_OWNER_TYPE]: { projectV2: { id: 'PVT_fixture', field: {
-          id: 'PVTSSF_status', options: [{ id: 'opt-ready', name: 'Ready' }, { id: 'opt-progress', name: 'In progress' }],
-        } } } } });
-      }
-      if (query.includes('projectItems(first:20)') && query.includes('issue(number:5)')) {
-        return JSON.stringify(issueItemReply([{ ...membership('PVTI_5'), value: { name: status } }]));
-      }
-      if (args[0] === 'issue' && args[1] === 'edit' || args[0] === 'project' && args[1] === 'item-edit') {
-        job.tracker.log.calls.push(invocation);
-        if (args[0] === 'issue') assignees = [];
-        else status = 'Ready';
-        return '{}';
-      }
-      return job.tracker.options.rawGh(args);
-    };
-    const code = await start({ rawGh,
-      readCodexClaimHistory: ({ root, threadId }) => (root === home && threadId === '9cfca99b-cf2b-447c-a7c8-bfca98b32db7' ? structuredClone(items) : []) });
-    // The origin lookup is a read, which trackerWrites would count as a write.
-    const writes = trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view'));
-    outcomes[form] = { repaired: job.lines.includes("Card 5's stale Codex claim was repaired and verified Ready and unassigned."), writes, code,
-      tracker: { status, assignees } };
+    outcomes[form] = (await enrolledStaleClaimStart(t, { args })).outcome;
   }
-  const repaired = { repaired: true, writes: [removeAssignee, moveReady], code: 0, tracker: { status: 'Ready', assignees: [] } };
-  const refused = { repaired: false, writes: [], code: 1, tracker: { status: 'In progress', assignees: ['owner'] } };
-  assert.deepEqual(outcomes, { '--project enrolled': repaired, '--project "enrolled"': repaired, '--project other': refused, 'no --project': refused });
+  assert.deepEqual(outcomes, { '--project enrolled': STALE_CLAIM_REPAIRED, '--project "enrolled"': STALE_CLAIM_REPAIRED,
+    '--project other': STALE_CLAIM_REFUSED, 'no --project': STALE_CLAIM_REFUSED });
 });
 
 // new behaviour: a stopped enrolled Codex job's pre-branch claim repair judges epics by its project's recorded card kinds, as a
 // fresh start does, and refuses before any write when they cannot be read.
 test('89 an enrolled Codex pre-branch claim repair judges the card by its project\'s recorded card kinds and refuses before any write when they cannot be read', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const { earlierClaim, claim, claimReceipt } = codexClaimFixture();
-  const removeAssignee = ['issue', 'edit', '5', '--remove-assignee', 'owner'];
-  const moveReady = ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture',
-    '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-ready'];
   const outcomes = {};
   for (const { row, cardKinds, labels } of [
     { row: 'Home epic label, project kinds TYPE_EPIC_LABELS', cardKinds: () => ({ kinds: { labels: TYPE_EPIC_LABELS } }), labels: ['epic'] },
     { row: 'project epic label', cardKinds: () => ({ kinds: { labels: TYPE_EPIC_LABELS } }), labels: ['type: epic'] },
     { row: 'unreadable card kinds', cardKinds: () => ({ unread: 'the coordinated entry records no cardKinds' }), labels: [] },
   ]) {
-    // Card 5 is in progress, assigned to owner and claimed by the job's thread, with no job branch yet.
-    let status = 'In progress';
-    let assignees = ['owner'];
-    const pages = () => [leanBoardPage([leanNode({ id: 'PVTI_5', title: 'Card 5', status, content: { __typename: 'Issue', number: 5, labels, assignees } })])];
-    const { home, job, start } = enrolledCodexJob(t, { branches: [], pages });
-    const items = [claimReceipt(claim, [earlierClaim], { cwd: home,
-      command: "/usr/bin/bash -lc 'node scripts/board-claim.mjs 5 --project enrolled --intake intake.txt --runtime Codex'" })];
-    const rawGh = (args) => {
-      const repoFlag = args.indexOf('--repo');
-      const invocation = repoFlag === -1 ? args : args.filter((_, i) => i !== repoFlag && i !== repoFlag + 1);
-      const query = args.find((arg) => arg.startsWith('query=')) ?? '';
-      if (args[0] === 'issue' && args[1] === 'view') {
-        job.tracker.log.calls.push(args);
-        const fields = invocation[invocation.indexOf('--json') + 1].split(',');
-        const reply = { state: 'OPEN', assignees: assignees.map((login) => ({ login })), comments: [earlierClaim, claim] };
-        return JSON.stringify(Object.fromEntries(fields.map((field) => [field, reply[field]])));
-      }
-      if (query.includes('field(name:"Status")')) {
-        return JSON.stringify({ data: { [BOARD_OWNER_TYPE]: { projectV2: { id: 'PVT_fixture', field: {
-          id: 'PVTSSF_status', options: [{ id: 'opt-ready', name: 'Ready' }, { id: 'opt-progress', name: 'In progress' }],
-        } } } } });
-      }
-      if (query.includes('projectItems(first:20)') && query.includes('issue(number:5)')) {
-        return JSON.stringify(issueItemReply([{ ...membership('PVTI_5'), value: { name: status } }]));
-      }
-      if (args[0] === 'issue' && args[1] === 'edit' || args[0] === 'project' && args[1] === 'item-edit') {
-        job.tracker.log.calls.push(invocation);
-        if (args[0] === 'issue') assignees = [];
-        else status = 'Ready';
-        return '{}';
-      }
-      return job.tracker.options.rawGh(args);
-    };
-    const code = await start({ rawGh, cardKinds,
-      readCodexClaimHistory: ({ root, threadId }) => (root === home && threadId === '9cfca99b-cf2b-447c-a7c8-bfca98b32db7' ? structuredClone(items) : []) });
-    // The origin lookup is a read, which trackerWrites would count as a write.
-    const writes = trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view'));
-    outcomes[row] = { repaired: job.lines.includes("Card 5's stale Codex claim was repaired and verified Ready and unassigned."), writes, code,
-      tracker: { status, assignees } };
+    const { job, outcome } = await enrolledStaleClaimStart(t, { args: '5 --project enrolled --intake intake.txt --runtime Codex', labels, cardKinds });
+    outcomes[row] = outcome;
     if (row === 'unreadable card kinds') {
       assert.equal(job.lines.at(-1), 'Card 5 not started: the coordinated entry records no cardKinds', job.lines.join('\n'));
       assert.deepEqual(job.calls.filter(([kind]) => ['run', 'kill'].includes(kind)), [], 'nothing is launched or killed');
     }
   }
-  const repaired = { repaired: true, writes: [removeAssignee, moveReady], code: 0, tracker: { status: 'Ready', assignees: [] } };
-  const refused = { repaired: false, writes: [], code: 1, tracker: { status: 'In progress', assignees: ['owner'] } };
-  assert.deepEqual(outcomes, { 'Home epic label, project kinds TYPE_EPIC_LABELS': repaired, 'project epic label': refused, 'unreadable card kinds': refused });
+  assert.deepEqual(outcomes, { 'Home epic label, project kinds TYPE_EPIC_LABELS': STALE_CLAIM_REPAIRED, 'project epic label': STALE_CLAIM_REFUSED,
+    'unreadable card kinds': STALE_CLAIM_REFUSED });
 });
 
 // new behaviour: the project's own-space Coordinator check runs under the shared lock, so a product Coordinator opened while
