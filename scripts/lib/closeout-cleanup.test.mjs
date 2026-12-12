@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync,
+  appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -43,6 +43,8 @@ const PR_URL = 'https://github.com/example/workflow/pull/42';
 const NOT_MERGED = "error: the branch 'job/23' is not fully merged\nhint: If you are sure you want to delete it, run 'git branch -D job/23'\nhint: Disable this message with \"git config set advice.forceDeleteBranch false\"\n";
 const ordinaryBranchDeleteOptions = (job) => ['-c', `branch.${job}.remote=.`, '-c', `branch.${job}.merge=refs/remotes/origin/main`];
 const ordinaryBranchDeleteKey = (job) => [...ordinaryBranchDeleteOptions(job), 'branch', '-d', '--', job].join(' ');
+// The one read that lists Claude Code's helper branches: each ref, its tip and its tip's subject.
+const HELPER_LISTING_KEY = 'for-each-ref --format=%(refname)%00%(objectname)%00%(contents:subject) refs/heads/worktree-agent-*';
 const mergedPr = () => ({ state: 'MERGED', mergedAt: '2026-10-18T10:00:00Z', mergeCommit: { oid: MERGE },
   headRefName: 'job/23', headRefOid: HEAD, isCrossRepository: false, baseRefName: 'main', url: PR_URL });
 const reply = (status, stdout = '', stderr = '') => ({ status, stdout, stderr });
@@ -198,6 +200,11 @@ function withoutDockerSelection(invoke) {
 // runs before each read with the read's count; `hooks` are the repository's hook list pages (one empty page unless set),
 // which `gh api` lists and a DELETE removes from, answering `hookList` or `hookDelete` instead when set. `watchStateDir` is a private
 // merge watch state directory holding no record.
+// `answers`, read before any other answer to a repository git call, maps a call's joined arguments to its reply or to a
+// function returning one. `helpers` are Claude Code's helper branches `worktree-agent-<id>`, each `{ id, tip, subject }`
+// (none unless set): the helper listing prints them, their tip reads answer `tip` until a forced delete, which
+// answers `Deleted branch ... (was <tip abbreviated>).` and resolves that abbreviation back to the tip. A record's own
+// `locked` is its lock reason.
 /** @typedef {ReturnType<typeof scenario>} Scenario */
 function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   const capturedPath = { ...process.env }.PATH;
@@ -209,8 +216,10 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   mkdirSync(mainDir);
   mkdirSync(worktree, { recursive: true });
   const state = {
-    records: /** @type {Array<{ path: string, branch?: string, prunable?: boolean, head?: string, status?: string }>} */ (
+    records: /** @type {Array<{ path: string, branch?: string, prunable?: boolean, head?: string, status?: string, locked?: string }>} */ (
       [{ path: mainDir, branch: 'refs/heads/main' }, { path: worktree, branch: 'refs/heads/job/23' }]),
+    answers: /** @type {Record<string, Reply | ((args: string[]) => Reply)>} */ ({}),
+    helpers: /** @type {Array<{ id: string, tip: string | null, subject: string, was?: string }>} */ ([]),
     branch: true,
     status: '',
     index: /** @type {Reply} */ (reply(0, 'H kept.txt\0')),
@@ -243,6 +252,25 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   // any registered worktree besides the main checkout and job/23's; undefined leaves the call to job/23's answers.
   const otherJob = (args) => {
     const key = args.join(' ');
+    const given = state.answers[key];
+    if (given) return typeof given === 'function' ? given(args) : given;
+    if (key === HELPER_LISTING_KEY) {
+      return reply(0, state.helpers.filter(({ tip }) => tip).map(({ id, tip, subject }) => `refs/heads/worktree-agent-${id}\0${tip}\0${subject}\n`).join(''));
+    }
+    const helperRead = /^(rev-parse --verify (?:--quiet )?refs\/heads\/|branch -D -- )worktree-agent-(.+)$/.exec(key);
+    const helper = helperRead && state.helpers.find(({ id }) => id === helperRead[2]);
+    if (helper && helperRead[1] === 'branch -D -- ' && helper.tip) {
+      helper.was = helper.tip;
+      helper.tip = null;
+      return reply(0, `Deleted branch worktree-agent-${helper.id} (was ${helper.was.slice(0, 7)}).\n`);
+    }
+    if (helper && helperRead[1] !== 'branch -D -- ') {
+      if (helper.tip) return reply(0, `${helper.tip}\n`);
+      return helperRead[1].includes('--quiet') ? reply(1) : reply(128, '', 'fatal: Needed a single revision\n');
+    }
+    const abbreviated = /^rev-parse --verify --quiet ([0-9a-f]{7})\^\{commit\}$/.exec(key)?.[1];
+    const was = abbreviated && state.helpers.find((entry) => entry.was?.startsWith(abbreviated))?.was;
+    if (was) return reply(0, `${was}\n`);
     if (key === 'for-each-ref --format=%(refname) refs/heads/job/') {
       const cards = [...(state.branch ? ['23'] : []), ...Object.entries(state.jobs ?? {}).filter(([, job]) => job.tip).map(([card]) => card)];
       return state.branchList ?? reply(0, cards.map((card) => `refs/heads/job/${card}\n`).join(''));
@@ -329,6 +357,7 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     if (key === `merge-base --is-ancestor ${AFTER} ${MAIN}`) return reply(1);
     if (rest[0] === 'merge-base' && rest[1] === '--is-ancestor' && rest[3] === MAIN && state.commits?.[rest[2]]) return state.commits[rest[2]].inMain;
     if (key.startsWith('log -1 --format=%B ') && state.commits?.[rest.at(-1)]) return state.commits[rest.at(-1)].message ?? reply(0, 'job changes\n');
+    if (key === HELPER_LISTING_KEY) return reply(0, '');
     return defaultCleanupSettings(key);
   };
   // The card read and merged pull request list of a card other than job/23's, in the repository or a home's clone.
@@ -348,8 +377,10 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
   const answer = (name, args, options) => {
     const key = args.join(' ');
     if (name === 'git') {
-      // A merged pull request's branch is deleted in the C locale.
-      if (/^(?:-C \S+ )?branch -d job\/[1-9]\d*$/.test(key)) assert.deepEqual(options.env, { ...GIT.env, LC_ALL: 'C' });
+      // A merged pull request's branch, and a helper branch whose deleted commit is read back, are deleted in the C locale.
+      if (/^(?:-C \S+ )?branch -d job\/[1-9]\d*$/.test(key) || key.startsWith('branch -D -- worktree-agent-')) {
+        assert.deepEqual(options.env, { ...GIT.env, LC_ALL: 'C' });
+      }
       else assert.equal(options.env, GIT.env, `git ran without the seam's environment: ${key}`);
       if (/^(?:-C .* )?config --null --get-all branch\.job\/[1-9]\d*\.merge$/.test(key)) return reply(1);
       if (args[0] === '-C' && state.clones) {
@@ -579,8 +610,9 @@ function lsofTarget(args) {
 }
 
 function worktreeListing(records, head = HEAD) {
-  return records.map(({ path, branch, prunable, head: own }) => [
+  return records.map(({ path, branch, prunable, head: own, locked }) => [
     `worktree ${path}`, `HEAD ${own ?? head}`, branch ? `branch ${branch}` : 'detached',
+    ...(locked === undefined ? [] : [`locked ${locked}`]),
     ...(prunable ? ['prunable gitdir file points to non-existent location'] : []), '',
   ].join('\0') + '\0').join('');
 }
@@ -3225,6 +3257,391 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
       assert.equal(result.stderr, '');
     });
   }
+});
+
+// Recurring cost: eight real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and thirteen in-process scenario cases, no network.
+
+// The subject of a helper commit that ties it to card 23.
+const TRANSPORT = 'transport: job/23 s1';
+
+// A git call in a cliFixture repository that must succeed: its output, trimmed.
+function fixtureGit(f, ...args) {
+  const result = f.git(['-C', f.repository, ...args]);
+  assert.equal(result.status, 0, `git ${args.join(' ')} failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+// A Claude Code helper worktree as the runtime makes one: agent-<id> under the repository's .claude/worktrees/ on its
+// own branch worktree-agent-<id>, cut from the main checkout's HEAD, committing `files` with `subject`. `mode` makes the
+// files executable in the index, `lock` locks it as Claude Code does, and `link` points its node_modules at the job
+// worktree's. The exclude lines reproduce .gitignore's node_modules pattern and keep the helper folder out of the main
+// checkout's status.
+function addHelper(f, id, { subject, files, lock = false, mode = false, link = false }) {
+  const path = join(f.repository, '.claude', 'worktrees', `agent-${id}`);
+  mkdirSync(join(f.repository, '.git', 'info'), { recursive: true });
+  appendFileSync(join(f.repository, '.git', 'info', 'exclude'), 'node_modules\n.claude/worktrees/\n');
+  fixtureGit(f, 'worktree', 'add', '-q', '-b', `worktree-agent-${id}`, path);
+  const names = Object.keys(files);
+  for (const name of names) writeFileSync(join(path, name), files[name], { mode: mode ? 0o755 : 0o644 });
+  fixtureGit(f, '-C', path, 'add', '--', ...names);
+  if (mode) fixtureGit(f, '-C', path, 'update-index', '--chmod=+x', '--', ...names);
+  fixtureGit(f, '-C', path, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', subject);
+  if (lock) fixtureGit(f, 'worktree', 'lock', '--reason', 'claude', path);
+  if (link) symlinkSync(join(f.worktree, 'node_modules'), join(path, 'node_modules'));
+  return { path, tip: fixtureGit(f, 'rev-parse', `refs/heads/worktree-agent-${id}`) };
+}
+
+// Delivers `files` to fetched main: a commit on the main checkout, which refs/remotes/origin/main then names.
+function deliverToMain(f, files) {
+  const names = Object.keys(files);
+  for (const name of names) writeFileSync(join(f.repository, name), files[name]);
+  fixtureGit(f, 'add', '--', ...names);
+  fixtureGit(f, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'delivery');
+  fixtureGit(f, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+}
+
+// Puts a git first on the command's PATH that logs each call's arguments, runs `body`, then runs the real git; returns
+// a reader of the logged calls.
+function gitWrapper(f, body = '') {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  assert.ok(real, 'git must be installed');
+  const log = join(dirname(f.bin), 'git.log');
+  writeFileSync(join(f.bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n${body}\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  return () => (existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []);
+}
+
+const helperRegistered = (f, path) => f.git(['-C', f.repository, 'worktree', 'list', '--porcelain', '-z']).stdout.split('\0').includes(`worktree ${path}`);
+const helperTip = (f, id) => f.git(['-C', f.repository, 'rev-parse', '--verify', '--quiet', `refs/heads/worktree-agent-${id}`]);
+// A report's lines without the sweep's indentation.
+const reportLines = (text) => text.split('\n').map((line) => line.trim());
+
+// Asserts that each expected line, a whole line or a test of one, is present, and that they come in this order.
+function assertInOrder(lines, expected, report) {
+  const indexes = expected.map((line) => {
+    const index = lines.findIndex(typeof line === 'string' ? (each) => each === line : line);
+    assert.ok(index >= 0, `missing ${line}\n${report}`);
+    return index;
+  });
+  assert.deepEqual([...indexes].sort((a, b) => a - b), indexes, report);
+}
+
+// new behaviour
+test("a finished job's landed helper worktree and its branch are removed without force", { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  fixtureGit(f, 'branch', '-M', 'main');
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' }, link: true });
+  writeFileSync(join(f.worktree, 'slice.txt'), 'slice\n');
+  fixtureGit(f, '-C', f.worktree, 'add', '--', 'slice.txt');
+  fixtureGit(f, '-C', f.worktree, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'job changes');
+  const head = fixtureGit(f, 'rev-parse', 'refs/heads/job/23');
+  fixtureGit(f, 'merge', '--squash', 'job/23');
+  fixtureGit(f, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'squash delivery');
+  const merged = fixtureGit(f, 'rev-parse', 'main');
+  fixtureGit(f, 'update-ref', 'refs/remotes/origin/main', merged);
+  f.pulls([listedPr({ headRefOid: head, mergeCommit: { oid: merged } })]);
+  const calls = gitWrapper(f);
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assertInOrder(reportLines(run.stdout), [
+    (line) => line.startsWith('removed helper link '), `removed helper worktree ${helper.path}`, 'removed helper branch worktree-agent-a1',
+    `removed worktree ${f.worktree}`, 'removed branch job/23',
+  ], report);
+  assert.equal(run.status, 0, report);
+  assert.equal(helperRegistered(f, helper.path), false);
+  assert.equal(existsSync(helper.path), false);
+  assert.equal(helperTip(f, 'a1').status, 1);
+  const removals = calls().filter((line) => / worktree remove /.test(` ${line}`) && line.endsWith(helper.path));
+  assert.ok(removals.length > 0, calls().join('\n'));
+  assert.deepEqual(removals.filter((line) => / (?:-f|--force)(?: |$)/.test(line)), []);
+  assert.ok(calls().some((line) => line.endsWith('branch -D -- worktree-agent-a1')), calls().join('\n'));
+});
+
+// new behaviour
+test('a helper whose work is not in the delivered history with its mode is retained with its branch', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, async (t) => {
+  for (const [name, bytes, mode] of /** @type {Array<[string, string, boolean]>} */ ([['content', 'y', false], ['mode', 'x', true]])) {
+    await t.test(name, (t) => {
+      const f = cliFixture(t, DOCKER_EMPTY);
+      const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.sh': bytes }, mode });
+      deliverToMain(f, { 'slice.sh': 'x' });
+
+      const run = f.cleanup();
+      const report = run.stdout + run.stderr;
+
+      assert.ok(run.stdout.includes('its work is not proven landed'), `missing its work is not proven landed\n${report}`);
+      assert.equal(run.status, 4, report);
+      assert.equal(helperRegistered(f, helper.path), true);
+      assert.equal(helperTip(f, 'a1').stdout.trim(), helper.tip);
+    });
+  }
+});
+
+// new behaviour
+test('a locked helper is unlocked only after its read-only checks pass and is removed', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' }, lock: true });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+
+  const run = f.cleanup();
+
+  assertInOrder(reportLines(run.stdout), [`unlocked helper worktree ${helper.path}`, `removed helper worktree ${helper.path}`], run.stdout + run.stderr);
+});
+
+// new behaviour
+test('a helper holding an ignored entry it did not commit is retained with it', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  const settings = placeFile(join(helper.path, 'node_modules', 'local-settings.json'));
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assert.ok(run.stdout.includes('its ignored entry "node_modules/" is not proven disposable'), `missing its ignored entry "node_modules/" is not proven disposable\n${report}`);
+  assert.equal(run.status, 4, report);
+  assert.equal(existsSync(settings), true);
+  assert.equal(helperRegistered(f, helper.path), true);
+});
+
+const HELPER_TIP = 'a'.repeat(40);
+const HELPER_BASE = 'b'.repeat(40);
+// A commit after the helper's base in the target history, and the commit a moved helper branch was deleted at.
+const LANDED = 'c'.repeat(40);
+const MOVED = 'd'.repeat(40);
+const SLICE_BLOB = 'e'.repeat(40);
+const TREE_FORMAT = '%(objectmode) %(objecttype) %(objectname)%x09%(path)';
+const treeKey = (commit, ...paths) => ['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', `--format=${TREE_FORMAT}`, commit, '--', ...paths].join(' ');
+
+// The landed check's reads for a helper whose one change, slice.txt, is in `target`'s history: its base with `target`,
+// and one later commit whose slice.txt has the helper's mode and blob.
+const landedAnswers = (target) => ({
+  [`merge-base ${HELPER_TIP} ${target}`]: reply(0, `${HELPER_BASE}\n`),
+  [`diff --name-only -z --no-renames ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'slice.txt\0'),
+  [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${target} -- slice.txt`]: reply(0, `${LANDED}\n`),
+  [treeKey(HELPER_TIP, 'slice.txt')]: reply(0, `100644 blob ${SLICE_BLOB}\tslice.txt\0`),
+  [treeKey(LANDED, 'slice.txt')]: reply(0, `100644 blob ${SLICE_BLOB}\tslice.txt\0`),
+});
+
+// The helper agent-a1 in a scenario: its branch worktree-agent-a1 at HELPER_TIP, listed with `subject`, and unless it is
+// a `remnant` its worktree registered at the main checkout's .claude/worktrees/agent-a1 with `record`'s fields, holding
+// a node_modules link to the job worktree's when `link` is set. Returns the helper's path.
+function scenarioHelper(s, { subject = TRANSPORT, remnant = false, link = false, record = {} } = {}) {
+  const path = join(s.mainDir, '.claude', 'worktrees', 'agent-a1');
+  s.state.helpers.push({ id: 'a1', tip: HELPER_TIP, subject });
+  if (remnant) return path;
+  mkdirSync(path, { recursive: true });
+  if (link) {
+    mkdirSync(join(s.worktree, 'node_modules'));
+    symlinkSync(join(s.worktree, 'node_modules'), join(path, 'node_modules'));
+  }
+  s.state.records.push({ path, branch: 'refs/heads/worktree-agent-a1', head: HELPER_TIP, ...(link ? { status: '!! node_modules\0' } : {}), ...record });
+  return path;
+}
+
+// The calls that would change a helper: an unlock or lock, the removal of the worktree at `path`, a forced branch
+// deletion and a ref update.
+const helperChanges = (s, path) => s.calls.filter(([name, ...args]) => name === 'git' && (
+  (args[0] === 'worktree' && (['unlock', 'lock'].includes(args[1]) || (args[1] === 'remove' && args.at(-1) === path))) ||
+  args[0] === 'update-ref' || (args[0] === 'branch' && args[1] === '-D')));
+const outLines = (result) => result.out.map((line) => line.trim());
+
+// new behaviour
+test('a helper no transport commit ties to a card is left in place and reported', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  const path = scenarioHelper(s, { subject: 'wip s1' });
+
+  const result = await s.cleanup(['23']);
+
+  assert.ok(outLines(result).includes(`unattributed helper branch worktree-agent-a1 at ${HELPER_TIP}: no transport commit names a card; left in place`), `missing the unattributed note\n${JSON.stringify(result)}`);
+  assert.deepEqual(helperChanges(s, path), []);
+});
+
+// new behaviour
+test('an unreadable helper branch listing removes no helper and is reported', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  const path = scenarioHelper(s);
+  s.state.answers[HELPER_LISTING_KEY] = reply(0, 'garbage');
+
+  const result = await s.cleanup(['23']);
+
+  assert.ok(outLines(result).some((line) => line.startsWith('retained helper branches refs/heads/worktree-agent-*: ')), `missing retained helper branches refs/heads/worktree-agent-*\n${JSON.stringify(result)}`);
+  assert.equal(result.exitCode, 4, JSON.stringify(result));
+  assert.deepEqual(helperChanges(s, path), []);
+});
+
+// new behaviour
+test("a helper left after its job's own targets are gone is found and retired on a later run", { skip: SKIP_POSIX }, async (t) => {
+  for (const name of ['one card', 'sweep', 'occupied']) {
+    await t.test(name, async (t) => {
+      const s = emptyScenario(t);
+      s.state.prs = [listedPr()];
+      Object.assign(s.state.answers, landedAnswers(HEAD));
+      scenarioHelper(s, { remnant: true });
+      const elsewhere = join(s.root, 'elsewhere');
+      if (name === 'occupied') {
+        mkdirSync(elsewhere);
+        s.state.records.push({ path: elsewhere, branch: 'refs/heads/worktree-agent-a1', head: HELPER_TIP });
+      }
+
+      const result = await s.cleanup(name === 'sweep' ? ['--sweep'] : ['23']);
+      const report = JSON.stringify(result);
+
+      const deletions = s.calls.filter((call) => call.join(' ') === 'git branch -D -- worktree-agent-a1');
+      if (name === 'occupied') {
+        assert.ok(outLines(result).some((line) => line.includes(`its branch is checked out at ${elsewhere}`)), `missing its branch is checked out at ${elsewhere}\n${report}`);
+        assert.deepEqual(deletions, []);
+      } else {
+        assert.ok(outLines(result).includes('removed helper branch worktree-agent-a1'), `missing removed helper branch worktree-agent-a1\n${report}`);
+        assert.equal(deletions.length, 1, report);
+      }
+    });
+  }
+});
+
+// new behaviour
+test('a helper in use is retained untouched with no unlock, stop or removal', { skip: SKIP_POSIX }, async (t) => {
+  for (const name of ['process', 'run folder']) {
+    await t.test(name, async (t) => {
+      const s = scenario(t);
+      Object.assign(s.state.answers, landedAnswers(MAIN));
+      const path = scenarioHelper(s, { link: name === 'process', record: { locked: 'claude' } });
+      const runFolder = join(s.root, 'fixture-tmp', `${runFolderPrefix(path)}x`);
+      if (name === 'process') present(s.state.lsof).open.push({ pid: 4100, command: 'node', name: path });
+      else mkdirSync(runFolder);
+      const signals = [];
+
+      const result = await s.cleanup(['23'], { kill: (pid, signal) => { signals.push([pid, signal]); } });
+      const report = JSON.stringify(result);
+
+      const hold = outLines(result).find((line) => line.startsWith(`retained helper worktree ${path}: `));
+      assert.ok(hold, `missing retained helper worktree ${path}\n${report}`);
+      if (name === 'process') assert.ok(hold.endsWith('pid 4100 (node) uses it'), report);
+      assert.equal(result.exitCode, 4, report);
+      assert.deepEqual(helperChanges(s, path), []);
+      assert.deepEqual(s.calls.filter(([command, ...args]) => command === 'docker' && ['stop', 'rm'].includes(args[2])), []);
+      assert.deepEqual(signals, []);
+      if (name === 'run folder') {
+        assert.equal(existsSync(runFolder), true);
+      } else {
+        assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+        assert.equal(existsSync(s.worktree), true);
+        assert.equal(lstatSync(join(path, 'node_modules')).isSymbolicLink(), true);
+        assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), []);
+      }
+    });
+  }
+});
+
+// new behaviour
+test('a holder that appears after the inventory refresh retains and relocks the helper', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  const path = scenarioHelper(s, { link: true, record: { locked: 'claude' } });
+  const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
+  const container = 'c0ffee'.repeat(10) + 'c0ff';
+  let unlocked = false;
+  Object.assign(s.state.answers, {
+    [`worktree unlock ${path}`]: () => {
+      unlocked = true;
+      delete record.locked;
+      return reply(0);
+    },
+    [`worktree lock --reason claude ${path}`]: () => {
+      record.locked = 'claude';
+      return reply(0);
+    },
+  });
+  const docker = present(s.state.docker);
+  // The first listener read after the unlock is the effect-boundary hold's; a container starts binding the helper then.
+  Object.defineProperty(present(s.state.lsof), 'l1', {
+    get: () => {
+      if (unlocked && !docker.containers.length) docker.containers.push(containerRecord(container, { running: true, mounts: [bindMount(path)] }));
+      return undefined;
+    },
+  });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assertInOrder(outLines(result), [
+    `unlocked helper worktree ${path}`,
+    (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes(container.slice(0, 12)),
+    `relocked helper worktree ${path}`,
+  ], report);
+  assert.ok(s.calls.some((call) => call.join(' ') === `git worktree lock --reason claude ${path}`), report);
+  assert.deepEqual(worktreeRemovals(s), []);
+  assert.equal(lstatSync(join(path, 'node_modules')).isSymbolicLink(), true);
+});
+
+// new behaviour
+test('a helper whose changed entries never coexist in the target history is retained', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  const path = scenarioHelper(s);
+  // C1 holds the helper's a.txt with the old b.txt, and C2 the helper's b.txt with a newer a.txt.
+  const [first, second] = ['5', '6'].map((digit) => digit.repeat(40));
+  const entries = (a, b) => reply(0, `100644 blob ${a}\ta.txt\x00100644 blob ${b}\tb.txt\0`);
+  const [helperA, helperB, oldB, newerA] = ['71', '72', '73', '74'].map((digits) => digits.repeat(20));
+  Object.assign(s.state.answers, {
+    [`merge-base ${HELPER_TIP} ${MAIN}`]: reply(0, `${HELPER_BASE}\n`),
+    [`diff --name-only -z --no-renames ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'a.txt\0b.txt\0'),
+    [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- a.txt b.txt`]: reply(0, `${second}\n${first}\n`),
+    [treeKey(HELPER_TIP, 'a.txt', 'b.txt')]: entries(helperA, helperB),
+    [treeKey(first, 'a.txt', 'b.txt')]: entries(helperA, oldB),
+    [treeKey(second, 'a.txt', 'b.txt')]: entries(newerA, helperB),
+  });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).some((line) => line.includes('its work is not proven landed')), `missing its work is not proven landed\n${report}`);
+  assert.equal(result.exitCode, 4, report);
+  assert.deepEqual(helperChanges(s, path), []);
+});
+
+// new behaviour
+test('a changed path that is not valid UTF-8 retains the helper', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  const path = scenarioHelper(s);
+  Object.assign(s.state.answers, {
+    [`merge-base ${HELPER_TIP} ${MAIN}`]: reply(0, `${HELPER_BASE}\n`),
+    [`diff --name-only -z --no-renames ${HELPER_BASE} ${HELPER_TIP}`]: reply(0, 'slice�.txt\0'),
+  });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).some((line) => line.includes('a changed path is not valid UTF-8')), `missing a changed path is not valid UTF-8\n${report}`);
+  assert.equal(result.exitCode, 4, report);
+  assert.deepEqual(s.calls.filter((call) => call.includes('ls-tree') && call.includes(HELPER_TIP)), []);
+  assert.deepEqual(helperChanges(s, path), []);
+});
+
+// new behaviour
+test('a helper branch that moves at its deletion is recreated at the commit git deleted', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  scenarioHelper(s, { remnant: true });
+  const [helper] = s.state.helpers;
+  const recreation = ['git', 'update-ref', 'refs/heads/worktree-agent-a1', MOVED, ''];
+  Object.assign(s.state.answers, {
+    'branch -D -- worktree-agent-a1': () => {
+      helper.tip = null;
+      return reply(0, `Deleted branch worktree-agent-a1 (was ${MOVED.slice(0, 7)}).\n`);
+    },
+    [`rev-parse --verify --quiet ${MOVED.slice(0, 7)}^{commit}`]: reply(0, `${MOVED}\n`),
+    [recreation.slice(1).join(' ')]: () => {
+      helper.tip = MOVED;
+      return reply(0);
+    },
+  });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).some((line) => line.includes(`helper branch: moved to ${MOVED} before its deletion; recreated at ${MOVED}`)), `missing the recreation retention\n${report}`);
+  assert.ok(s.calls.some((call) => JSON.stringify(call) === JSON.stringify(recreation)), report);
+  assert.equal(result.exitCode, 4, report);
 });
 
 test("ANTI-REGRESSION: a merged job's ignored and untracked files are removed with its worktree across the CLI boundary", { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => { // new behaviour

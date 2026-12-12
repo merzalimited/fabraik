@@ -1589,7 +1589,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "6e352ff2922d506c38f7fef4e13ede003303aba0ce3bfb074a8a52037d582ecb"
+      "sha256": "d6e806782165eebb3569b43a2ee3ccfee99d6f0a554ade670a39b2a37be827ad"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
