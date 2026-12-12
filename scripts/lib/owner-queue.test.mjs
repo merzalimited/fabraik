@@ -4318,8 +4318,8 @@ const enrolledPage = (nodes) => {
 // and repository and the Home's own configured ones, each with its own card 27. `read(args)` runs the toolkit's reader
 // in this process from the Home, `wire(args)` runs `root`'s scripts/owner-queue.mjs as a command from the Home; each
 // gives the exit code, what it printed and refused with, and every `gh` call but the account read as `reads`.
-/** @param {import('node:test').TestContext} t @param {string} [root] */
-function enrolledHome(t, root) {
+/** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment. */
+function enrolledHome(t, root, { waiting = true } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-enrolled-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const home = root ?? join(base, 'home');
@@ -4366,13 +4366,14 @@ function enrolledHome(t, root) {
       [BOARD_SLUG]: { data: { repository: { i27: detail(27, 'Scope of the Home card 27.', []) } } },
     },
     pulls: { [ENROLLED_REPOSITORY]: enrolledPulls, [BOARD_SLUG]: pullsRead('R_home', [], false) },
-    cards: { [`${ENROLLED_REPOSITORY}#27`]: cardRead('R_enrolled', 27, ENROLLED_TITLE, [CLAIM, { body: 'Waiting for you: check', createdAt: '2026-11-14T10:00:00Z' }]) },
+    cards: { [`${ENROLLED_REPOSITORY}#27`]: cardRead('R_enrolled', 27, ENROLLED_TITLE, [CLAIM, ...(waiting ? [{ body: 'Waiting for you: check', createdAt: '2026-11-14T10:00:00Z' }] : [])]) },
   }));
   const readsOf = (calls) => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
     .filter((args) => args.join(' ') !== 'api user --jq .login');
   const read = async (args) => {
     const calls = fake.newCallsFile();
-    const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls };
+    const trace = `${calls}-git-trace`;
+    const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls, GIT_TRACE: trace };
     const saved = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
     const back = process.cwd();
     const logged = [];
@@ -4381,7 +4382,7 @@ function enrolledHome(t, root) {
     process.chdir(home);
     try {
       const code = await readerMain(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) });
-      return { code, stdout: logged.join('\n'), errors, reads: readsOf(calls) };
+      return { code, stdout: logged.join('\n'), errors, reads: readsOf(calls), gitTrace: existsSync(trace) ? readFileSync(trace, 'utf8') : '' };
     } finally {
       process.chdir(back);
       for (const [key, value] of Object.entries(saved)) {
@@ -4468,6 +4469,22 @@ test('home owner queue: report with --project and --clone reads the merge report
   });
   assert.deepEqual(readSources(reported.reads).repositories, [ENROLLED_REPOSITORY]);
   assert.deepEqual(reported.reads.filter((args) => args.join(' ').includes(BOARD_OWNER)), [], 'no read names the Home\'s own repository');
+});
+
+// new behaviour: card #249 (repair C). Oracle: the repair plan's Repair C, and a Home's jobs being judged under the Home's
+// settings (herdr-home.md), which a report run in the enrolled clone cannot read; GIT_TRACE records every git command run.
+test('home owner queue: an enrolled merge with no waiting record reports unread, naming its Home, and never reads the product\'s settings', async (t) => {
+  const { clone, read } = enrolledHome(t, undefined, { waiting: false });
+  const reported = await read(['report', `--sha=${MERGE}`, '--project=enrolled', `--clone=${clone}`]);
+  assert.deepEqual(reported.errors, []);
+  assert.equal(reported.code, 0);
+  const document = JSON.parse(reported.stdout);
+  assert.equal(document.outcome, 'unread', JSON.stringify(document));
+  assert.equal(document.lasting, true);
+  assert.match(document.cause, /Home/);
+  assert.equal(document.cause.includes(clone), false, 'the cause names no local path');
+  assert.equal(reported.gitTrace.includes('factory-settings.json'), false, 'the product\'s settings are never read');
+  assert.equal(reported.gitTrace.includes(`${MERGE}^1`), false, 'the merge\'s first parent, where the settings would be read, is never looked up');
 });
 
 // new behaviour: card #249. Oracle: the plan's refusals, each exit 1 with one plain cause and no board read, for the
