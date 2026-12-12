@@ -320,7 +320,7 @@ export async function retireJobHelpers(request, seams) {
     const inventory = scope ? inspectJob(request, operating) : initial;
     if ('failure' in inventory) return failure(inventory.failure);
     if ('held' in inventory) return display(inventory.held);
-    const { helpers, records, refusal, worktree } = inventory;
+    const { helpers, records, refusal } = inventory;
     const issue = Number(request.issue);
     const own = 'byCard' in helpers ? helpers.byCard.get(issue) ?? [] : [];
     const report = createReport();
@@ -337,7 +337,7 @@ export async function retireJobHelpers(request, seams) {
     }
     const recheck = () => (tip() === commit ? null : `${job} moved during the check`);
     const docker = own.length ? dockerSnapshot(operating) : null;
-    retireHelpers(issue, helpers, { commit, recheck, jobPath: worktree?.path },
+    retireHelpers(issue, helpers, { commit, recheck },
       { seams: operating, git, records, docker, note: report.line, proof: recheck }, report, { notes: true });
     return report.finish();
   }, display);
@@ -575,23 +575,16 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
         if (forms && relates(forms, places, ['equal', 'below'])) retainWorktree(`holds retained scratch ${path}`);
       }
     }
-    // The helpers go before the job checkout, which a helper's node_modules link may point into.
+    // The helpers go before the job checkout, which is kept while one of its own helpers is.
     if (classed || 'unreadable' in helpers) {
       const delivered = classed?.cls === 'merged-pr' ? facts?.pulls?.[0]?.headRefOid : undefined;
       const kept = retireHelpers(Number(request.issue), helpers, {
-        commit: ownHelpers.length ? (delivered ?? fetchedMain(git)) : null, recheck: () => null, jobPath: worktree?.path,
+        commit: ownHelpers.length ? (delivered ?? fetchedMain(git)) : null, recheck: () => null,
       }, { ...context, proof: branchPresent ? branchProofHold : () => proofHold() }, report, {
         notes: !request.temporary,
         hold: classed?.unrecorded ? NO_RECEIPTS : request.enrolled ? ENROLLED_HELPERS : undefined,
       });
-      if (worktree) {
-        const folder = helperFolder(records);
-        const ownAt = ({ path, branch }) => ownHelpers.some(({ id, ref }) => branch === ref && path === join(folder, `agent-${id}`));
-        for (const path of unique([...kept, ...helperRecords(records).filter((entry) => !ownAt(entry)).map(({ path }) => path)])) {
-          const linked = helperLinkHold(path, worktree.path);
-          if (linked) retainWorktree(linked);
-        }
-      }
+      if (worktree && kept.length) retainWorktree(`its helper worktree ${kept[0]} is retained`);
     }
 
     // A merged job's own files keep nothing on Linux, where the mount table is read, outside the temporary folder;
@@ -2520,54 +2513,15 @@ function retainHelperTargets(helpers, own, records, report, reason) {
   }
 }
 
-// Whether the symbolic link `link` reaches `target` in one of `relations`, judged by the real location of each, which
-// resolves each `..` after the link before it: { reaches }, or { unresolved } when either cannot be resolved.
-function linkReaches(link, target, relations) {
-  const destination = realPath(link);
-  if (destination.unresolved !== undefined) return { unresolved: destination.unresolved };
-  const place = realPath(target);
-  if (place.unresolved !== undefined) return { unresolved: place.unresolved };
-  return { reaches: relates([/** @type {string} */ (destination.path)], [/** @type {string} */ (place.path)], relations) };
-}
-
-// A path's real location, canonical: { path }, or { unresolved } with why. The native call, since Node's own
-// realpathSync collapses a `..` in a link's text before following the links.
-function realPath(path) {
-  try {
-    return canonicalPath(realpathSync.native(path));
-  } catch (error) {
-    return { unresolved: errorReason(error) };
-  }
-}
-
-// The reason the job checkout is kept for a helper worktree whose node_modules link really ends anywhere in it or in
-// its node_modules, wherever that really lies, or null.
-function helperLinkHold(path, jobPath) {
-  const link = join(path, 'node_modules');
-  try {
-    if (lstatSync(link).isSymbolicLink()) {
-      for (const target of [jobPath, join(jobPath, 'node_modules')]) {
-        const reach = linkReaches(link, target, ['equal', 'below']);
-        if (reach.unresolved !== undefined) return `helper worktree ${path} could not be checked for a link into it: ${reach.unresolved}`;
-        if (reach.reaches) return `helper worktree ${path} links into it`;
-      }
-    }
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') return `helper worktree ${path} could not be checked for a link into it: ${errorReason(error)}`;
-  }
-  return null;
-}
-
 // Retires the card `issue`'s helpers whose work `target.commit` holds, each only once every check passes, and notes, with
 // `options.notes`, each helper no transport commit ties to a card. `target.recheck()` is the caller's reason to stop
-// before each effect, or null; `target.jobPath` the job worktree a helper's node_modules may link to. `context`
-// carries the git runner, the seams, the worktree records, the Docker inventory the branch deletion verifies, the note
+// before each effect, or null. `context` carries the git runner, the seams, the worktree records, the Docker inventory the branch deletion verifies, the note
 // sink and `proof`, the branch proof callback. `options.hold` retains every helper with its reason. Returns the paths of
 // the registered helpers it kept.
 /**
  * @param {number} issue
  * @param {ReturnType<typeof readHelpers>} helpers
- * @param {{ commit: string | null, recheck: () => string | null, jobPath: string | undefined }} target
+ * @param {{ commit: string | null, recheck: () => string | null }} target
  * @param {{ notes: boolean, hold?: string }} options
  * @returns {string[]}
  */
@@ -2597,7 +2551,7 @@ function unattributedHelperLines(helpers, records) {
 }
 
 // One helper, in order: the run's hold, its landed check, its registration, its read-only holds, its unlock, its
-// link, worktree and branch removals. Returns whether its registered worktree at `path` is kept.
+// worktree and branch removals. Returns whether its registered worktree at `path` is kept.
 /** @param {Helper} helper @param {string} path */
 function retireHelper(helper, path, target, context, report, hold) {
   const record = context.records.find(({ branch }) => branch === helper.ref);
@@ -2656,13 +2610,12 @@ function helperLanded(git, tip, target) {
 
 // The first reason a helper worktree is held, mutating nothing: the command running inside it, a listener serving it,
 // a run folder of it, a process using it, contents not proven disposable, then, as the last read, a container in a
-// fresh Docker inventory. Else { before, docker }: its proven node_modules link's lstat, when it has one, and that
-// inventory.
+// fresh Docker inventory. Else { docker }, that inventory.
 /**
  * @param {{ path: string, canonical: string, forms: string[] }} helper
- * @returns {{ reason: string } | { before?: import('node:fs').Stats, docker: ReturnType<typeof dockerSnapshot> }}
+ * @returns {{ reason: string } | { docker: ReturnType<typeof dockerSnapshot> }}
  */
-function helperHold(helper, jobPath, context) {
+function helperHold(helper, context) {
   const { seams, note } = context;
   const cwd = canonicalPath(seams.cwd);
   if (cwd.unresolved !== undefined) return { reason: `the working directory could not be resolved: ${cwd.unresolved}` };
@@ -2678,8 +2631,8 @@ function helperHold(helper, jobPath, context) {
   if (runFolders.length) return { reason: `its run folder ${runFolders[0]} exists` };
   const use = inspectTargetUse({ path: helper.path, forms: helper.forms, directory: true, run: seams.run, pid: seams.pid, note });
   if (use) return { reason: use.reason };
-  const contents = helperContents(helper, jobPath, context);
-  if ('reason' in contents) return contents;
+  const contents = helperContents(helper, context);
+  if (contents) return { reason: contents };
   const docker = dockerSnapshot(seams);
   /** @type {Map<string, string>} */
   const stopped = new Map();
@@ -2687,52 +2640,36 @@ function helperHold(helper, jobPath, context) {
   if (container) return { reason: container.reason };
   const [passedOver] = stopped.values();
   if (passedOver) return { reason: passedOver };
-  return { before: contents.before, docker };
+  return { docker };
 }
 
-// A helper's contents: { reason } unless git status lists nothing but a node_modules link to the job worktree's, its
-// index flags hide nothing, no other registered worktree, no mount and no nested checkout lies at or below it; else
-// { before }, the link's lstat when there is one.
-/** @returns {{ reason: string } | { before?: import('node:fs').Stats }} */
-function helperContents(helper, jobPath, { git, records, seams }) {
+// Why a helper's contents are not proven disposable, or null when git status lists nothing, its index flags hide
+// nothing, and no other registered worktree, no mount and no nested checkout lies at or below it.
+/** @returns {string | null} */
+function helperContents(helper, { git, records, seams }) {
   const status = git('-C', helper.path, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
-  if (status.status !== 0) return { reason: `git status failed: ${describe(status)}` };
+  if (status.status !== 0) return `git status failed: ${describe(status)}`;
   const entries = parseStatusEntries(status.stdout);
-  if (!entries) return { reason: 'git status printed an unreadable entry' };
-  let before;
-  for (const { code, path } of entries) {
-    if (code === '!!' && path === 'node_modules' && jobPath !== undefined) {
-      const link = join(helper.path, path);
-      try {
-        const stat = lstatSync(link);
-        if (stat.isSymbolicLink() && linkReaches(link, join(jobPath, 'node_modules'), ['equal']).reaches) {
-          before = stat;
-          continue;
-        }
-      } catch {
-        // An unreadable link is not proven disposable.
-      }
-    }
-    return { reason: code === '!!' ? `its ignored entry "${path}" is not proven disposable` : `git status lists "${code} ${path}"` };
-  }
+  if (!entries) return 'git status printed an unreadable entry';
+  const [first] = entries;
+  if (first) return first.code === '!!' ? `its ignored entry "${first.path}" is not proven disposable` : `git status lists "${first.code} ${first.path}"`;
   // removeWorktree reads the same flags; its copy stays inside the removal it guards.
   const index = git('-C', helper.path, 'ls-files', '-v', '-z');
-  if (index.status !== 0) return { reason: `could not read git index flags: ${describe(index)}` };
+  if (index.status !== 0) return `could not read git index flags: ${describe(index)}`;
   if (index.stderr !== '' || index.stdout !== '' && (!index.stdout.endsWith('\0') ||
     !index.stdout.slice(0, -1).split('\0').every((entry) => entry.startsWith('H ') && entry.length > 2))) {
-    return { reason: 'git index flags are hidden or unreadable' };
+    return 'git index flags are hidden or unreadable';
   }
   for (const { path } of records.filter((other) => other.path !== helper.path)) {
     const resolved = pathForms(path);
-    if (resolved.unresolved) return { reason: `could not be compared with the registered worktree ${path}: ${resolved.unresolved}` };
-    if (relates(resolved.forms, helper.forms, ['equal', 'below'])) return { reason: `holds the registered worktree ${path}` };
+    if (resolved.unresolved) return `could not be compared with the registered worktree ${path}: ${resolved.unresolved}`;
+    if (relates(resolved.forms, helper.forms, ['equal', 'below'])) return `holds the registered worktree ${path}`;
   }
-  const inside = worktreeContents(helper, seams, true);
-  return inside ? { reason: inside } : { before };
+  return worktreeContents(helper, seams, true);
 }
 
-// A registered helper worktree's removal once its read-only holds pass: its unlock, then each effect directly after a
-// full helperHold and the caller's recheck, its proven link and then the worktree, never forced. `retain` reports a
+// A registered helper worktree's removal once its read-only holds pass: its unlock, then the caller's recheck and the
+// worktree's removal, never forced, whose final check runs a full helperHold and the recheck again. `retain` reports a
 // failure; a worktree it unlocked is then locked again. Returns whether the worktree is kept.
 /** @param {Helper} helper @param {WorktreeRecord} record */
 function retireHelperWorktree(helper, record, target, context, report, retain) {
@@ -2741,10 +2678,9 @@ function retireHelperWorktree(helper, record, target, context, report, retain) {
   const canonical = canonicalPath(path);
   if (canonical.unresolved !== undefined) return retain(`could not be resolved: ${canonical.unresolved}`);
   const helperPath = { path, canonical: /** @type {string} */ (canonical.path), forms: unique([path, /** @type {string} */ (canonical.path)]) };
-  const hold = () => helperHold(helperPath, target.jobPath, context);
-  let held = hold();
+  const hold = () => helperHold(helperPath, context);
+  const held = hold();
   if ('reason' in held) return retain(held.reason);
-  const { before } = held;
   const registry = () => {
     const listing = git('worktree', 'list', '--porcelain', '-z');
     return completeCommand(listing) ? parseWorktreeList(listing.stdout, seams.platform) : null;
@@ -2766,16 +2702,6 @@ function retireHelperWorktree(helper, record, target, context, report, retain) {
   }
   const stop = target.recheck();
   if (stop) return kept(stop);
-  if (before) {
-    held = hold();
-    if ('reason' in held) return kept(held.reason);
-    const moved = target.recheck();
-    if (moved) return kept(moved);
-    const link = join(path, 'node_modules');
-    const unlinked = removal(link, before);
-    if (unlinked) return kept(`its node_modules link: ${unlinked}`);
-    report.removed('helper link', link);
-  }
   /** @type {string | null} */
   let retained = null;
   const own = { git, worktree: { ...helperPath, retained: null }, records: context.records, seams, docker: held.docker };
