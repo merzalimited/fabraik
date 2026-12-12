@@ -1602,7 +1602,13 @@ function checkoutCommonDir(checkout) {
 
 // This repository's common folder, canonical: { path }, or { unreadable } with why.
 function readCommonDir(seams) {
-  const read = seams.run(seams.git.command, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { env: seams.git.env });
+  return commonDirOf(seams.run(seams.git.command, COMMON_DIR, { env: seams.git.env }));
+}
+
+const COMMON_DIR = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
+
+// The canonical common folder a `rev-parse` of COMMON_DIR printed: { path }, or { unreadable } with why.
+function commonDirOf(read) {
   const path = completeCommand(read) ? completeLine(read.stdout) : null;
   if (!path) return { unreadable: describe(read) };
   const canonical = canonicalPath(path);
@@ -1629,13 +1635,14 @@ function ordinaryBranchOptions(git, job) {
 }
 
 // Why `branch` is reserved, as Git's `branch -D` refuses it: checked out by a worktree, or named by a rebase or bisect
-// in progress in any worktree's administrative folder; else null. A listing or folder that cannot be read reserves it.
-function branchReservation(branch, git, seams) {
+// in progress in any worktree's administrative folder, a rebase's update-refs list included; else null. The folders
+// are those of the repository `git` runs in. A listing or folder that cannot be read reserves it.
+function branchReservation(branch, git) {
   const ref = `refs/heads/${branch}`;
   const listing = git('worktree', 'list', '--porcelain', '-z');
   const records = completeCommand(listing) && parseWorktreeList(listing.stdout);
   if (!records || records.some((record) => record.branch === ref)) return 'branch worktree occupancy is not clear';
-  const common = readCommonDir(seams);
+  const common = commonDirOf(git(...COMMON_DIR));
   if (common.unreadable !== undefined) return `this repository's common folder could not be read: ${common.unreadable}`;
   const linked = join(/** @type {string} */ (common.path), 'worktrees');
   const absent = (error) => /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
@@ -1647,15 +1654,16 @@ function branchReservation(branch, git, seams) {
     folders = [common.path];
   }
   for (const folder of folders) {
-    for (const file of ['rebase-merge/head-name', 'rebase-apply/head-name', 'BISECT_START']) {
-      let named;
+    for (const file of ['rebase-merge/head-name', 'rebase-apply/head-name', 'BISECT_START', 'rebase-merge/update-refs']) {
+      let text;
       try {
-        named = readFileSync(join(folder, file), 'utf8').trim();
+        text = readFileSync(join(folder, file), 'utf8');
       } catch (error) {
         if (absent(error)) continue;
         return `${join(folder, file)} could not be read: ${errorReason(error)}`;
       }
-      if (named === ref || named === branch) return `a rebase or bisect in progress names it in ${folder}`;
+      const named = file.endsWith('update-refs') ? text.split('\n').includes(ref) : [ref, branch].includes(text.trim());
+      if (named) return `a rebase or bisect in progress names it in ${folder}`;
     }
   }
   return null;
@@ -1663,7 +1671,7 @@ function branchReservation(branch, git, seams) {
 
 // Only this exact branch tip is disposable; squash ancestry cannot establish head identity. With `compare`, Git's
 // compare-and-delete removes the branch only while it still holds `expected`, so a branch that moved before it is kept.
-function removeExactBranch(job, expected, { label, expected: name, ordinary = false, compare = false }, { git, docker, seams }, branchProofHold) {
+function removeExactBranch(job, expected, { label, expected: name, ordinary = false, compare = false }, { git, docker }, branchProofHold) {
   const tip = () => observedLine(git('rev-parse', '--verify', `refs/heads/${job}`));
   if (tip() !== expected) return `${label}: branch tip does not match ${name}`;
   const listing = git('worktree', 'list', '--porcelain', '-z');
@@ -1678,7 +1686,7 @@ function removeExactBranch(job, expected, { label, expected: name, ordinary = fa
   if (branchFailure) return branchFailure;
   if (compare) {
     // Known limit: a checkout that starts after this read loses no commit, since the tip is proven landed.
-    const reserved = branchReservation(job, git, seams);
+    const reserved = branchReservation(job, git);
     if (reserved) return `${label}: ${reserved}`;
     // --no-deref deletes the ref itself, never a branch it has turned into a symbolic link to.
     const deletion = git('update-ref', '--no-deref', '-d', `refs/heads/${job}`, expected);
@@ -2512,32 +2520,37 @@ function retainHelperTargets(helpers, own, records, report, reason) {
   }
 }
 
-// Whether the symbolic link `link` reaches the job worktree's node_modules in one of `relations`, judged by its
-// filesystem destination, which resolves each `..` after the link before it, against that folder's canonical path:
-// { reaches }, or { unresolved } when either cannot be resolved.
-function linkReaches(link, jobPath, relations) {
-  let resolved;
+// Whether the symbolic link `link` reaches `target` in one of `relations`, judged by the real location of each, which
+// resolves each `..` after the link before it: { reaches }, or { unresolved } when either cannot be resolved.
+function linkReaches(link, target, relations) {
+  const destination = realPath(link);
+  if (destination.unresolved !== undefined) return { unresolved: destination.unresolved };
+  const place = realPath(target);
+  if (place.unresolved !== undefined) return { unresolved: place.unresolved };
+  return { reaches: relates([/** @type {string} */ (destination.path)], [/** @type {string} */ (place.path)], relations) };
+}
+
+// A path's real location, canonical: { path }, or { unresolved } with why. The native call, since Node's own
+// realpathSync collapses a `..` in a link's text before following the links.
+function realPath(path) {
   try {
-    // The native call, since Node's own realpathSync collapses a `..` in the link's text before following the links.
-    resolved = realpathSync.native(link);
+    return canonicalPath(realpathSync.native(path));
   } catch (error) {
     return { unresolved: errorReason(error) };
   }
-  const destination = canonicalPath(resolved);
-  if (destination.unresolved !== undefined) return { unresolved: destination.unresolved };
-  const modules = canonicalPath(join(jobPath, 'node_modules'));
-  if (modules.unresolved !== undefined) return { unresolved: modules.unresolved };
-  return { reaches: relates([/** @type {string} */ (destination.path)], [/** @type {string} */ (modules.path)], relations) };
 }
 
-// The reason the job checkout is kept for a helper worktree whose node_modules links into it, or null.
+// The reason the job checkout is kept for a helper worktree whose node_modules link really ends anywhere in it or in
+// its node_modules, wherever that really lies, or null.
 function helperLinkHold(path, jobPath) {
   const link = join(path, 'node_modules');
   try {
     if (lstatSync(link).isSymbolicLink()) {
-      const reach = linkReaches(link, jobPath, ['equal', 'below']);
-      if (reach.unresolved !== undefined) return `helper worktree ${path} could not be checked for a link into it: ${reach.unresolved}`;
-      if (reach.reaches) return `helper worktree ${path} links into its node_modules`;
+      for (const target of [jobPath, join(jobPath, 'node_modules')]) {
+        const reach = linkReaches(link, target, ['equal', 'below']);
+        if (reach.unresolved !== undefined) return `helper worktree ${path} could not be checked for a link into it: ${reach.unresolved}`;
+        if (reach.reaches) return `helper worktree ${path} links into it`;
+      }
     }
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') return `helper worktree ${path} could not be checked for a link into it: ${errorReason(error)}`;
@@ -2692,7 +2705,7 @@ function helperContents(helper, jobPath, { git, records, seams }) {
       const link = join(helper.path, path);
       try {
         const stat = lstatSync(link);
-        if (stat.isSymbolicLink() && linkReaches(link, jobPath, ['equal']).reaches) {
+        if (stat.isSymbolicLink() && linkReaches(link, join(jobPath, 'node_modules'), ['equal']).reaches) {
           before = stat;
           continue;
         }

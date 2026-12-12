@@ -3744,7 +3744,7 @@ test('a helper in use is retained untouched with no unlock, stop or removal', { 
       if (name === 'run folder') {
         assert.equal(existsSync(runFolder), true);
       } else {
-        assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+        assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
         assert.equal(existsSync(s.worktree), true);
         assert.equal(lstatSync(join(path, 'node_modules')).isSymbolicLink(), true);
         assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), []);
@@ -3865,7 +3865,7 @@ test('a kept helper whose node_modules link reaches the job worktree by another 
       const report = JSON.stringify(result);
 
       assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-      assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+      assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
       assert.equal(existsSync(s.worktree), true);
       assert.equal(existsSync(target), true);
       assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), []);
@@ -3895,7 +3895,7 @@ test('a node_modules link through a directory alias and .. is judged by its real
     const report = JSON.stringify(result);
 
     assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
     assert.equal(existsSync(join(s.worktree, 'node_modules')), true);
     assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
   });
@@ -3942,7 +3942,7 @@ test("a kept helper whose node_modules link points below the job worktree's node
   const report = JSON.stringify(result);
 
   assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-  assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+  assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
   assert.equal(existsSync(target), true, report);
   assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
 });
@@ -3965,7 +3965,7 @@ test('a kept helper whose node_modules link really ends in the job checkout keep
   const assertKept = (s, path, result) => {
     const report = JSON.stringify(result);
     assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
-    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into it`), `missing the job worktree's retention for the link\n${report}`);
     assert.equal(existsSync(s.worktree), true, report);
     assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
   };

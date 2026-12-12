@@ -51,7 +51,7 @@
     },
     {
       "path": ".agents/skills/closeout/SKILL.md",
-      "sha256": "bb4f28d389b3f3fb4232ba2d1303988a84f4970d85dff536b18b73b60493ec37"
+      "sha256": "8848f90a70656b97d7c23f4ff6f5131e3cc8dfe2fe61656ae0a42bfe50483018"
     },
     {
       "path": ".agents/skills/closeout/references/deferred-cleanup.md",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
-      "sha256": "9a557b571f29a034c3e94763defe50a00bfb074cb9ed15bdb4c4e7bf3937c0b8"
+      "sha256": "9a9b7a8e63ea5066a4a1a8e3e2c61c2b947bd964c0514d6345d26177853b9eac"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -719,7 +719,7 @@
     },
     {
       "path": ".claude/skills/closeout/SKILL.md",
-      "sha256": "bb4f28d389b3f3fb4232ba2d1303988a84f4970d85dff536b18b73b60493ec37"
+      "sha256": "8848f90a70656b97d7c23f4ff6f5131e3cc8dfe2fe61656ae0a42bfe50483018"
     },
     {
       "path": ".claude/skills/closeout/references/deferred-cleanup.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
-      "sha256": "9a557b571f29a034c3e94763defe50a00bfb074cb9ed15bdb4c4e7bf3937c0b8"
+      "sha256": "9a9b7a8e63ea5066a4a1a8e3e2c61c2b947bd964c0514d6345d26177853b9eac"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",
@@ -1593,11 +1593,11 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "846b6c175f30ab2f9a4585871efaaf2cc8688a91931de583b9d849a88e140789"
+      "sha256": "e3e876403b061f689dfb63a897ed08298f2247198cdc8e2c8fffc25f13b92554"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "8a7ff9b629a4e03d6995c09c4302fc1859cdb7d01297bfc4b069fcc52698444d"
+      "sha256": "02a117d249fc7eb9e4b41627f09534181785ffa6d3d039e100dac963ce76da73"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",

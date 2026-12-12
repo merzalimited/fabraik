@@ -60,13 +60,13 @@ a half-built slice.
    anything, that nothing uses the helper and that it holds nothing beyond its committed files and the
    `node_modules` link. Only then does it unlock a locked helper, check everything again before removing that link and
    again before removing the helper with plain `git worktree remove`, relocking it if a check fails. It deletes the
-   helper's branch with `git update-ref -d` only while the branch still holds the commit it proved landed on the local
-   `job/<issue>` branch, and keeps the branch otherwise. It never touches the job worktree or branch, and it keeps and
-   reports every other helper. Never remove a helper with `--force` or `rm -rf`, which leaves git's record of the
-   worktree behind so `scripts/pre-approved-run.mjs` fails with `ENOENT`. Mark the slice's worklog line `retired` only
-   as step 5 settles a dispatch line, once a fresh listing shows neither its exact recorded worktree path nor its exact
-   recorded branch. While the command retains a helper of the job, dispatch no further isolated builder: the remaining
-   slices build serially in the job worktree.
+   helper's branch with `git update-ref --no-deref -d` only while the branch still holds the commit it proved landed on
+   the local `job/<issue>` branch, and keeps the branch otherwise. It never touches the job worktree or branch, and it
+   keeps and reports every other helper. Never remove a helper with `--force` or `rm -rf`, which leaves git's record of
+   the worktree behind so `scripts/pre-approved-run.mjs` fails with `ENOENT`. Mark the slice's worklog line `retired`
+   only as step 5 settles a dispatch line, once a fresh listing shows neither its exact recorded worktree path nor its
+   exact recorded branch. While the command retains a helper of the job, dispatch no further isolated builder: the
+   remaining slices build serially in the job worktree.
 5. **Before review.** Before "6. Verify and review", run that command once more, then `git worktree list --porcelain`
    and `git branch --list 'worktree-agent-*'`. A dispatch line settles, and is marked `retired`, once that fresh
    listing shows neither its exact recorded worktree path nor its exact recorded branch. A dispatch line with no

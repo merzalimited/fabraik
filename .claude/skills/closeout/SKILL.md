@@ -241,8 +241,8 @@ another job's. It also removes each of the job's inactive helper worktrees, `.cl
 `git worktree remove`, once the helper's `transport: job/<issue>` commit ties it to the job, every file that commit
 changed apart from `.agents/factory-manifest.json` is proven landed with its mode, and nothing uses the helper or holds
 anything in it beyond its committed files and a `node_modules` link to the job worktree's own; it then deletes the
-helper's `worktree-agent-*` branch with `git update-ref -d` only while the branch still holds that commit, and keeps it
-otherwise. It keeps and reports any other helper, which the leftover rule settles, keeps the job worktree
+helper's `worktree-agent-*` branch with `git update-ref --no-deref -d` only while the branch still holds that commit,
+and keeps it otherwise. It keeps and reports any other helper, which the leftover rule settles, keeps the job worktree
 while a kept helper links into it, and nothing removes a helper with `--force` or `rm -rf`.
 The `--sweep` run, at a home, also removes the system temporary folder's entries named `<repository>-<issue>` for a
 finished job, and the job's worktrees registered there, under the job's class; it holds any name more than one job
