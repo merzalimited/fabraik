@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
-      "sha256": "a2d8b05de240eba7ce150532f1140470a6c5098a3cf242950c3ad71fd35fa285"
+      "sha256": "c23f1487b83a96019ad0f6acbff245b3634cd800e6be2e17a96e57d628f603b3"
     },
     {
       "path": ".agents/skills/resume/references/pick-table.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",
-      "sha256": "a2d8b05de240eba7ce150532f1140470a6c5098a3cf242950c3ad71fd35fa285"
+      "sha256": "c23f1487b83a96019ad0f6acbff245b3634cd800e6be2e17a96e57d628f603b3"
     },
     {
       "path": ".claude/skills/resume/references/pick-table.md",

@@ -16,9 +16,9 @@ still owes those after-commit checks.
 
 ## Claude Code: isolated builders
 
-This route applies only on Linux or macOS, outside the clone of an enrolled project, where the session entered its job
-worktree with `EnterWorktree` under the repository's `.claude/worktrees/`, the job worktree holds an installed
-`node_modules`, and no helper of the job is retained or pending; anywhere else slices build serially. Before the first
+This route applies only on Linux or macOS, for a card whose id is a positive whole number, the only id `--helpers`
+takes, outside the clone of an enrolled project, where the session entered its job worktree with `EnterWorktree` under
+the repository's `.claude/worktrees/`, the job worktree holds an installed `node_modules`, and no helper of the job is retained or pending; anywhere else slices build serially. Before the first
 isolated dispatch, select a verifier checkout as step 5 of
 [Update local main](../../closeout/references/update-local-main.md) says, and confirm that
 `grep -F -- '<issue> --helpers' "<verifier>/scripts/closeout-cleanup.mjs"` finds its usage line; where no verifier can
