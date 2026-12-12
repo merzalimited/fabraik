@@ -42,10 +42,9 @@ is a named seat above, dispatched by its seat name, never a generic, default or 
 ## Codex model routing
 
 For this project, `.codex/agents/*.toml` owns model and reasoning settings and supersedes machine-wide model routing
-defaults. Read the selected role's settings and pass them explicitly when dispatching. `explorer` locates code;
-interpretation belongs to the planning or review roles. The `oracle` is the escalation seat and defaults to its
-configured effort; override to `max` only for a specifically justified escalation, stating the unresolved reasoning
-problem in the dispatch. Every other seat, on either runtime, is dispatched at its configured model and effort
+defaults. Read the selected role's settings and pass them explicitly when dispatching. The `oracle` is the escalation
+seat and defaults to its configured effort; override to `max` only for a specifically justified escalation, stating
+the unresolved reasoning problem in the dispatch. Every other seat, on either runtime, is dispatched at its configured model and effort
 by default. Keep task-specific routing choices out of the tracker.
 
 ## Sources of truth
@@ -58,17 +57,18 @@ where it changes what the reader does.
 
 Every owner question opens with one plain sentence naming the card and what the agent was doing, then says plainly what
 happened, what to decide and the options, before any workflow vocabulary. It names each card or pull request by
-number and plain title, repeats any options it refers to rather than pointing back to them, gives a recommendation,
-and stays within a few lines, with detail given when asked. The owner reads decision cards and
-screenshots, not diffs; write for that reader.
+number and plain title, repeats the options it refers to, recommends one and stays within a few lines, giving detail
+when asked. Past the Repair stop, or to widen the work, it gives each round's true findings, whether new kinds keep
+appearing and the smallest design meeting the card with its trade-off, never recommending more repair because each
+finding is true. The owner reads decision cards and screenshots, not diffs; write for that reader.
 Present Markdown deliverables in chat, using verified GitHub permalinks once published; open a local Markdown file
 for presentation only when the owner explicitly asks. The closeout skill owns lasting links before worktree cleanup.
 In owner-facing progress, approval and completion messages, summarize evidence concisely as Passed, Failed and
 Untested: group related passes, state failure causes or say when unknown, report the latest valid outcome of repeated
 runs while retaining unresolved or unexplained earlier failures, and name relevant unrun checks and any skipped step
-with their reasons and consequences. Say when there are no failures. Include the log path or link; keep full receipts,
-timestamps, hashes and repeated runs in the log and existing published evidence. Show requested raw evidence, or a short diagnostic excerpt when needed to explain
-a failure. Name guesses, never invent numbers, and call work done only once verified; a value that cannot be computed
+with their reasons and consequences. Say when there are no failures. Include the log path or link; keep full receipts
+and repeated runs in the log and published evidence. Show requested raw evidence, or a short diagnostic excerpt when
+needed to explain a failure. Name guesses, never invent numbers, and call work done only once verified; a value that cannot be computed
 fails loudly with its cause, never as a blank or zero that reads as real.
 
 Every rule this file does not hold in full has one home:
@@ -82,7 +82,7 @@ Every rule this file does not hold in full has one home:
 | Builder seat choice; the machinery admissions, the friction route and how machinery leaves; what a plan for an interface change carries, and who decides where the `frontend-design` skill and the design system disagree; plan approval's steps | [`resume`](.agents/skills/resume/SKILL.md), "4. Plan" |
 | Each runtime's form for waiting on a helper or a long command | [`resume`](.agents/skills/resume/SKILL.md), "5. Build" |
 | The wait reasons and merging on evidence; the decision card and saved write-up; batch review of a run's waiting jobs and how an owner answer reaches a job from the coordinator's chat | [`resume`](.agents/skills/resume/SKILL.md), "7. Push authorisation" |
-| Review tiers, their two questions and the guard rule; the setting-only seat change; the cross-family route, its authorization and its single-family, cloud-build and unreachable-seat forms; when `security-reviewer` and the external review add-on run; driving visual work, its views and its accessibility audit | [`resume`](.agents/skills/resume/SKILL.md), "6. Verify and review" |
+| Review tiers, their two questions and the guard rule; the Finding bar and Repair stop; the setting-only seat change; the cross-family route, its authorization and its single-family, cloud-build and unreachable-seat forms; when `security-reviewer` and the external review add-on run; driving visual work, its views and its accessibility audit | [`resume`](.agents/skills/resume/SKILL.md), "6. Verify and review" |
 | Every other external review rule where that add-on is on: its metering and allowance, settling threads, rebases and provider unavailability | The add-on's own skill, which [`resume`](.agents/skills/resume/SKILL.md) names under "6. Verify and review" |
 | Routine board updates: the coordinating session's standing authorisation for the board bookkeeping, comments and card filings the workflow prescribes | [`closeout`](.agents/skills/closeout/SKILL.md), "Routine board updates" |
 | Disposable job cleanup: removing without further approval what a session made for its own job, and any file, folder, worktree or branch the workflow made that a session, in a job or not, finds: read before reporting, deleting or leaving one | [`closeout`](.agents/skills/closeout/SKILL.md), "Disposable job cleanup" |

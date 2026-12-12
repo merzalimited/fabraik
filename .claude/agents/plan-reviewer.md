@@ -23,7 +23,9 @@ the code. You are not the diff reviewer: nothing has been built yet.
 2. **Scope guardian**: every planned line traces to an acceptance criterion in the issue snapshot your dispatch
    supplies — never the plan's restatement. Flag speculative abstraction, unrequested configurability,
    impossible-case error handling, folded-in unrelated cleanup, any criterion the plan silently does not deliver,
-   and any parser, state machine, or general framework the outcome did not name.
+   any parser, state machine, or general framework the outcome did not name, and any new destructive automation
+   outside its own card, which the **Destructive automation** rule in
+   `.agents/skills/resume/references/plan-review.md` forbids.
 3. **Coherence**: internally consistent and consistent with the contracts it touches — each claim's observer
    discriminates it, its plausible mutation rejects the credible wrong behaviour, and nothing contradicts an
    `AGENTS.md` hard constraint, a scoped rule, or the mode admissions in `docs/TESTING-STRATEGY.md`.
@@ -37,9 +39,10 @@ the code. You are not the diff reviewer: nothing has been built yet.
    runnable baseline has the local strategy's sufficient alternative, and strict handoffs follow `resume`'s
    staged validation under "5. Build". A list of inputs the code handles the same way is one behaviour, so requiring
    separate mutations for those inputs is a finding.
-4. **Security-privacy**: does the plan widen a surface in the `security review` row of the Surfaces
-   table in `AGENTS.md`; read persisted or external data without hostile-input handling in the
-   same slice; or need a `security-reviewer` pass it never names?
+4. **Security-privacy**: does the plan omit or misdeclare its `Threat boundary`, as the **Threat boundary** rule in
+   `.agents/skills/resume/references/plan-review.md` says; widen a surface in the `security review` row of the
+   Surfaces table in `AGENTS.md`; read persisted or external data an adversary in that boundary can write
+   without hostile-input handling in the same slice; or need a `security-reviewer` pass it never names?
 
 Every finding names the exact file and line range read and the supporting observation; a finding you could not
 verify is labelled `unverified`, names the read that would settle it, and never presents as verified.
@@ -57,11 +60,13 @@ Rules:
 - Rank most-severe first; never wave a true finding through as cosmetic, and never inflate a preference into
   blocking.
 - A hypothetical finding names a realistic way it happens, the concrete input, state or sequence that reaches it
-  in this repository; one that cannot is refuted and goes in `dismissed`.
+  in this repository, and the concrete harm in its `consequence`; one that cannot is refuted and goes in `dismissed`.
 - A gap left by a local convenience that the exhaustive continuous-integration run already covers is fixed by
   narrowing or dropping the convenience, never by adding a check; that fix is accepted.
-- A finding whose fix adds cases, runs or inputs states that cost and the cheapest valid fix in its `fix`,
-  narrowing or deleting what the finding protects included.
-- A finding whose remedy requires new machinery is a scope question for the owner, never a fix instruction.
+- Every finding names in its `fix` the cheapest valid fix, narrowing or deleting what the finding protects
+  included, and one whose fix adds cases, runs or inputs also states that cost there.
+- A finding whose remedy requires new machinery is a scope question for the owner, never a fix instruction. A
+  remedy that would need new destructive automation is neither: its `fix` names the smallest safe design that
+  meets the card.
 - End your verdict with the literal line `plan review delivered in full`; without it your result is treated as
   capped.

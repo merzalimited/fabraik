@@ -140,13 +140,17 @@ Rules:
 - Report each candidate that meets the **Finding bar** in `resume`'s review reference,
   `.agents/skills/resume/references/review-and-push.md`, and put every other in `dismissed` with its reason. Chasing
   every finding leads to over-engineering: a finding whose remedy needs new machinery (a new subsystem,
-  lifecycle, protocol, or guard layer) is a scope question for the owner, never a fix instruction.
+  lifecycle, protocol, or guard layer) is a scope question for the owner, never a fix instruction. A remedy that
+  would need new destructive automation is neither: the finding names the smallest safe design that meets the
+  card, as the **Destructive automation** rule in
+  `.agents/skills/resume/references/plan-review.md` says, and a diff that adds such
+  automation outside its own card is a finding.
 - A hypothetical finding names a realistic way it happens, the concrete input, state or sequence that reaches it
-  in this repository; one that cannot is refuted and goes in `dismissed`.
+  in this repository, and the concrete harm it causes; one that cannot is refuted and goes in `dismissed`.
 - A gap left by a local convenience that the exhaustive continuous-integration run already covers is fixed by
   narrowing or dropping the convenience, never by adding a check; that fix is accepted.
-- A finding whose fix adds cases, runs or inputs states that cost and the cheapest valid fix in its `summary`,
-  narrowing or deleting what the finding protects included.
+- Every finding names in its `summary` the cheapest valid fix, narrowing or deleting what the finding protects
+  included, and one whose fix adds cases, runs or inputs also states that cost there.
 - If the diff touches a surface in the Surfaces table's `owner-directed` row, flag that any check the row names
   must run.
 - In an adopting repository's release update, a change inside the released shared files is no claim to derive and no

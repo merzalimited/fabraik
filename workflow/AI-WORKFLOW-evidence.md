@@ -185,7 +185,7 @@ hosted runners test GitHub's synthetic merge-group commit and `sweep-scope` repo
 The selected tier's required reviews read the final tree and its evidence before the pull request opens.
 [The review route](../.agents/skills/cross-review/SKILL.md) owns how those passes run independently and how exceptions are recorded.
 Each reviewer challenges both the change and its evidence. Each derives claims from the card and final diff before reading the selected evidence.
-So a downgraded mode appears as a finding. A builder repairs a true finding, and the session verifies it again.
+So a mode below the subject floor, a missing claim or evidence short of its mode appears as a finding. A builder repairs a true finding, and the session verifies it again.
 [The review line](AI-WORKFLOW.md#the-review-line) records the review that ran. A correctly formatted line shows the
 format is right, never that a review took place.
 

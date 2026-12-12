@@ -278,7 +278,8 @@ startable cards build meanwhile.
 - For a mockup-led card, complete [mockup planning](references/visual.md#plan-from-a-mockup) before any required plan review.
 - The plan review is dispatched only after reading [references/plan-review.md](references/plan-review.md) whole.
 - Every plan follows `docs/CODING-STANDARDS.md`, the session's own short plan for a card without an architect
-  included. Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
+  included, and the [threat boundary and destructive automation rules](references/plan-review.md#threat-boundary-and-destructive-automation),
+  read whole first. Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
 - Where the project has a user interface, a plan with a user-facing change, the session's own short plan included, reads
   `docs/DESIGN-SYSTEM.md` first: it owns the tokens and component patterns the plan builds to.
 - **Visual direction.** For a mockup-led card or any change to how the interface looks, read

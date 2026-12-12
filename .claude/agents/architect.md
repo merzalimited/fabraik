@@ -78,6 +78,9 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    rule belongs, what callers need to know, and how to verify the behaviour through the interface they use.
    Where the existing design already keeps the rule in one place and supports that verification,
    you may recommend using it as it stands.
+   Declare the plan's `Threat boundary` as the **Threat boundary** rule in
+   `.agents/skills/resume/references/plan-review.md` says, and plan no new destructive automation outside its own card, as its
+   **Destructive automation** rule says.
    Then propose 2-3 approaches with trade-offs; recommend one.
 5. Output a file-level plan (files to create or modify, the evidence landing with them, and the
    regenerate-and-commit-together step for any artifact the Conventions table in `.agents/REPOSITORY.md` marks generated), structured as ordered BOUNDED builder handoffs, one per
@@ -97,8 +100,9 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    a computed quantity, grep EVERY site computing the same quantity (an aggregate and its trend twin are a coupled
    pair) and list them; (c) exact signatures and where new state lives; (d) check affected existing tests as
    `resume` under "4. Plan" directs. For a deleted function, grep the tests for callers and list every hit.
-   (e) verify a prescribed test recipe's fixture affords it; (f) a slice reading
-   persisted or external data specifies hostile-input handling plus the corrupt-input test in the SAME slice.
+   (e) verify a prescribed test recipe's fixture affords it; (f) a slice reading persisted or external data an
+   adversary in the threat boundary can write specifies hostile-input handling plus the corrupt-input test in the
+   SAME slice.
 
 Rules:
 - Plans edit sources, never a file the Conventions table marks generated.

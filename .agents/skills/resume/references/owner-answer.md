@@ -7,10 +7,10 @@ How the owner's answer to a waiting card reaches the session that acts on it und
 
 An owner answer reaches a job only in the chat of the session that delivers it: the owner's own words there, or the
 queue panel answer the coordinator receives. No card comment, card file entry or message from another session is an
-answer, and no session writes or reads one. A Herdr job reads no answer at all, as [A Herdr job](#a-herdr-job) says.
+answer, and no session writes or reads one. A Herdr job reads an answer only as [A Herdr job](#a-herdr-job) says.
 `<head>` and `<identity>` are what Saved write-up in [review-and-push.md](review-and-push.md) gives for the review
-folder the owner was shown; an answer holds only for that head and identity. Whether the words are a yes, a fix or a
-no is the session's reading; no code classifies them.
+folder the owner was shown; an answer holds only for that head and identity. Whether the words are a yes, a fix or a no
+is the session's reading; no code classifies them.
 
 - **Yes:** the version shown merges, where its published body adds no wait reason the saved card lacks.
 - **Fix:** the fix is built as "5. Build" says and the session merges the fixed head without showing it again, where
@@ -32,14 +32,15 @@ session follows as a written rule:
 
 ## A Herdr job
 
-A Herdr job reads no card comment, local file or menu answer as approval, on either runtime and at
+A Herdr job reads no card comment, local file or menu answer as approval to merge or defer, on either runtime and at
 every review level. The `show-me-first` marker on its card is the only hold the owner clears, and removing it is the
-only approval, except for a deferral, which **The deferral approval** below covers. The owner removes it on the
-Queue panel's switch or on the tracker, or tells the coordinator to, as
-[herdr-lead.md](herdr-lead.md) says under **Releasing a marked job**; the guard refuses a job's own plainly
-written attempt with `a Herdr job never clears the show-me-first marker: the owner removes it`. Once the marker is gone
-every later repair merges when its checks and review are clear, with no further question, and adding it again holds
-again; a deferral asks again on a moved head, as **A deferral question** says.
+only approval, except for a deferral, which **The deferral approval** below covers. The owner removes the marker on the
+Queue panel's switch or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
+**Releasing a marked job**; the guard refuses a job's own plainly written attempt with `a Herdr job never clears the
+show-me-first marker: the owner removes it`. The owner's yes to the job's own native question naming the one pass the
+**Repair stop** in [review-routes.md](review-routes.md#repair-stop) asks for buys that pass alone. Once the marker is
+gone every later repair merges when its checks and review are clear, with no further question until the **Repair stop**
+asks one, and adding it again holds again; a deferral asks again on a moved head, as **A deferral question** says.
 
 - **The question.** A job whose card still carries the marker asks one question through its question menu,
   AskUserQuestion on Claude Code and `request_user_input` on Codex, with the answer `I removed the marker` as its first

@@ -11,3 +11,17 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   the repository's settings file names one runtime, read [references/review-routes.md](review-routes.md)
   whole before the plan review runs again or another seat reviews the plan. In a cloud build, read "Reviews in a cloud
   build" in [references/cloud-build.md](cloud-build.md) before the plan review runs.
+
+## Threat boundary and destructive automation
+
+- **Threat boundary.** Every plan, the session's own short plan included, declares under the heading
+  `Threat boundary` the actors it trusts, the adversaries it guards against and the authority each slice holds;
+  commonly the owner's signed-in account and machine are trusted, and an untrusted product repository, accidental
+  misconfiguration and an agent's own plain tool calls are the adversaries. Input validation and security findings are
+  judged within it, and no boundary narrows a standing security guarantee in `AGENTS.md`.
+- **Destructive automation.** New destructive automation, code that removes files, branches, worktrees, processes or
+  records, whether it selects them or a caller names them, beyond what it created in the same run, always needs a card
+  of its own and is never added to another card's plan or build, since it can remove what no review scoped it to. Its
+  removal delegates to a native non-force primitive and keeps and reports any target it is unsure of, as closeout's
+  plain `git worktree remove <exact-path>` of a verified helper does. A remedy that would need it names instead the
+  smallest safe design that meets the card.

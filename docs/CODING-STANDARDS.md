@@ -15,10 +15,13 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
   and their tests for one that already does the same work and reuses it; a second copy the change leaves in place
   carries a one-line comment giving its reason.
 - **Explicit important boundaries.** An important boundary makes its accepted inputs, outputs, unavailable and no-op
-  states, failures, and side effects explicit in the smallest reliable form; validate untrusted input and test the
-  observable contract. This mandates no docblock, wrapper, or documentation for every private helper. Whether a
-  finding about a record shape the changed code never writes is beyond the card is the **Finding bar** in `resume`'s
-  review reference.
+  states, failures, and side effects explicit in the smallest reliable form; validate input an adversary in the plan's
+  **Threat boundary** can reach, and test the observable contract. This mandates no docblock, wrapper, or
+  documentation for every private helper. Whether a finding about a record shape the changed code never writes is
+  beyond the card is the **Finding bar** in `resume`'s review reference.
+- **Threat boundary and destructive automation.** Every plan declares its `Threat boundary` and adds no new
+  destructive automation outside its own card, as the rules of those names in `resume`'s plan review reference,
+  `.agents/skills/resume/references/plan-review.md`, say.
 - **A restriction names its harm.** A new or widened refusal, whether a hook, a deny-list entry, a check or a "never" or
   "only when the owner says" sentence in a skill or charter, names in one clause the specific harm it prevents. It is
   added only where that harm is hard to undo, is one the owner gates keep for the owner, or has actually happened. It
@@ -61,7 +64,10 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
   valid zero, incomplete, and failure through authoritative exit status, and keeps default output bounded;
   mutations are restartable or idempotent where their semantics allow.
 - **Design quality.** Choose the more robust, maintainable design for the work asked, never a weaker one because it
-  is quicker to build; this governs product design, and Test economics bounds test tooling.
+  is quicker to build; this governs product design, and Test economics bounds test tooling. Robust means the fewest
+  failure modes for the outcome asked: delegating to a native non-force primitive, or cutting optional machinery under
+  the **Repair stop** in `resume`'s review routes reference, is never the weaker design. New destructive
+  automation follows the rule of that name in `resume`'s plan review reference.
 - **Test economics.** Reuse expensive fixtures through cloning where isolation and semantic equivalence are
   proven; construction-asserting and origin-sensitive tests keep fresh fixtures. Prefer injected execution seams
   for doubling external commands; where a real subprocess is the thing under test, keep the smallest

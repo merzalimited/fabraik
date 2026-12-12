@@ -143,8 +143,9 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
   acting further.
 - **1 means refusal or a stopped outcome.** Read the reason. For an evicted, failed or closed entry, confirm the
   outcome against GitHub's queue and pull request timeline. For a replacement, hold and report the mismatch.
-  Retry only after resolving the old entry and its cause and settling fresh review and checks. Queue commands
-  do not resubmit. A refused submit ends the attempt: hold and report.
+  Retry only after resolving the old entry and its cause and settling fresh review, a pass under the **Repair stop**
+  in [review-routes.md](review-routes.md#repair-stop), and checks. Queue commands do not resubmit. A refused submit
+  ends the attempt: hold and report.
 - **Withdraw before a planned hold.** To add `show-me-first` to a queued card, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
   exit 0 confirming the exact withdrawal and an open, unqueued pull request. If a late marker or moved head is
@@ -160,8 +161,9 @@ A Herdr job's card came from `Ready`, so on either runtime the job merges with n
 carries the `show-me-first` marker. Only a failed or missing required check, a missing screenshot and that marker hold
 it. A declared check also holds under [Run before merge](merge-on-evidence.md#run-before-merge). No review
 tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-on-evidence.md) holds it, and
-a repair after a first head starts no question. `node scripts/board.mjs --waits <card> --herdr` prints the
-ordinary verdict.
+a repair after a first head starts no question until the **Repair stop** in
+[review-routes.md](review-routes.md#repair-stop) asks one. `node scripts/board.mjs --waits <card> --herdr` prints
+the ordinary verdict.
 
 1. **Review, then reserve.** Rebase onto fetched `main` before dispatching the review. Reserve as [Deliver](deliver-reserve.md) says, a pull request only on a `reserved` [verdict](#choose-the-delivery-route),
    only once the review is settled with every finding closed, the write-up is saved
@@ -179,7 +181,7 @@ ordinary verdict.
    unchanged, the review folder and any `Review carried from:` line stay as they are. Any other final rebase is a
    setback: the job releases as [Deliver](deliver-reserve.md) says under **Release while waiting**, at a conflict stop
    before settling it, then, without the reservation, settles the rebase and its convergence checks,
-   reviews the rebased head and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
+   reviews the rebased head, a pass under the **Repair stop** in [review-routes.md](review-routes.md#repair-stop), and reserves again. Where the add-on needs an attempt on an unsettled head, after this setback or a repair after any other, the job gets it before it reserves: a job
    that has not armed since it last held pushes the head, updates
    its draft's body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says and takes step 2 there,
    all outside the reservation; a Claude Code job that armed since it last held takes the **Push-only turn** in [deliver-reserve.md](deliver-reserve.md)
@@ -204,8 +206,8 @@ ordinary verdict.
 
 **An owner-deferred finding.** On the pull request route, where the review is settled and the verdict, the
 [Ready verdict](merge-on-evidence.md#before-ready) where a check is declared, prints `waits <card>: check` only
-because a true finding is deferred to a follow-up card, the job asks the owner before it
-reserves:
+because a true finding the **Repair stop** in [review-routes.md](review-routes.md#repair-stop) lets the owner
+defer is deferred to a follow-up card, the job asks the owner before it reserves:
 
 1. With no reservation held, fetch and rebase onto `main` while draft, push the head and replace the draft's body and
    screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says, where this deferral's `check` is the one hold its verdict recheck lets pass.
@@ -221,7 +223,7 @@ The job holds no reservation while it waits for the owner. The queue route follo
 its final fetch and rebase going on to Ready where the head is unchanged and otherwise asking again. The direct route
 covers no deferral, since the approval is a status on a pushed commit.
 
-A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question, except that a job holding an owner-deferred finding reruns the verdict and returns to step 1 of the deferral steps above where the owner's approval no longer covers it. A job never clears
+A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 on the repaired head with no question until the **Repair stop** asks one, its review there a pass under it, except that a job holding an owner-deferred finding reruns the verdict and returns to step 1 of the deferral steps above where the owner's approval no longer covers it. A job never clears
 the marker itself; where the card carries it, the job moves the card to `Awaiting push`, releases the reservation the
 same way where it holds it and asks once through its
 question menu for the answer `I removed the marker`, as [A Herdr job](owner-answer.md#a-herdr-job) gives. That answer carries through every later repair, a deferral's only while its approval still covers the head and review.
