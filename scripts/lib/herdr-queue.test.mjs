@@ -2198,15 +2198,19 @@ test("a write on a clone listed only through its home is refused with the home's
 });
 
 // new behaviour (card #296 review repair Q1): a write on a clone listed under an unreadable Home's projects folder is refused
-// with that Home's cause where a readable Home enrolls that Home or the listed path resolves elsewhere. Oracle: card #296
-// acceptance criterion 3 and the R2 cause text, every write shape exit 1 with the cause and no call but `--projects` anywhere.
+// with that Home's cause where a readable Home enrolls that Home or the listed path resolves elsewhere, and where the machine
+// record lists the clone under its resolved path while a readable Home lists it through a link under the unreadable Home.
+// Oracle: card #296 acceptance criterion 3 and the R2 cause text, every write shape exit 1 with the cause and no call but
+// `--projects` anywhere.
 test("a write on a clone under an unreadable home's projects folder is refused with that home's cause where a readable home enrolls that home or the listed path resolves elsewhere", async (t) => {
-  for (const name of ['the unreadable home is itself enrolled by a readable outer home', "the clone's listed path lies under the unreadable home but resolves elsewhere"]) {
+  for (const name of ['the unreadable home is itself enrolled by a readable outer home', "the clone's listed path lies under the unreadable home but resolves elsewhere",
+    'the machine record lists the clone under its resolved path while a readable home lists it through a link under the unreadable home']) {
     await t.test(name, async (t) => {
       const route = homeRoute(t);
       const outer = join(route.base, 'outer');
       const second = join(route.base, 'second');
       const nested = name.startsWith('the unreadable');
+      const resolved = name.startsWith('the machine record');
       const unreadable = nested ? join(outer, 'projects', 'inner') : join(route.base, 'unreadable');
       const listed = join(unreadable, 'projects', 'p');
       const real = join(route.base, 'real-clone');
@@ -2229,13 +2233,13 @@ test("a write on a clone under an unreadable home's projects folder is refused w
         writeFileSync(join(outer, 'scripts', 'owner-queue.mjs'), recordingReader(calls.outer,
           { projects: { format: 1, projects: [{ name: 'inner', path: unreadable }] }, enrolled: {} }));
       }
-      const { home, cache } = releasedHome(t, nested ? [outer, unreadable, second] : [unreadable, second]);
+      const { home, cache } = releasedHome(t, nested ? [outer, unreadable, second] : resolved ? [unreadable, second, real] : [unreadable, second]);
       // The refresh reads every roster as healthy and the second Home's as listing the clone so the cache holds the key; the commands below read them as they really are.
       const runCollector = (repository, via) => (via?.home === second ? route.documents.enrolled : collectorDocument());
       const runRoster = (repository) => (repository === second ? { format: 1, projects: [{ name: 'shared', path: listed }] }
         : repository === outer ? { format: 1, projects: [{ name: 'inner', path: unreadable }] } : { format: 1, projects: [] });
       await refresh({ home, runCollector, runRoster });
-      const key = `${listed}#${ENROLLED_CARD}`;
+      const key = `${resolved ? real : listed}#${ENROLLED_CARD}`;
       assert.deepEqual(cache().items.filter((item) => item.key === key).map((item) => item.version), [route.version], 'the key is drawn');
 
       for (const { shape } of enrolledWriteShapes(route, key)) {
