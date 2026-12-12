@@ -314,12 +314,14 @@ function scenario(t, worktreeParts = ['wt'], mainDirectory = 'main') {
     if (key === `ls-tree --full-tree --format=%(objectmode) ${MAIN} -- .agents/factory-settings.json`) return reply(0);
     return undefined;
   };
-  // A home's coordinated clone, `state.clones`, at `at` (the clone or one of its registered worktrees): the six preflight
-  // reads, absent unless `preflightAt[at]`, else `preflight`, names a read's last argument, then the clone's own
-  // inventory and fetched main.
+  // A home's coordinated clone, `state.clones`, at `at` (the clone or one of its registered worktrees): a call in the
+  // clone itself that its `answers` maps, as `state.answers` does, then the six preflight reads, absent unless
+  // `preflightAt[at]`, else `preflight`, names a read's last argument, then the clone's own inventory and fetched main.
   const cloneAnswer = (clone, at, rest) => {
     if (rest[0] === '-C') return cloneAnswer(clone, rest[1], rest.slice(2));
     const key = rest.join(' ');
+    const given = at === clone.root && clone.answers?.[key];
+    if (given) return typeof given === 'function' ? given(rest) : given;
     if (rest[0] === 'config' && rest.includes('--show-origin')) return clone.preflightAt?.[at]?.[rest.at(-1)] ?? clone.preflight?.[rest.at(-1)] ?? reply(1);
     if (key === 'rev-parse --path-format=absolute --git-path hooks' || key === 'rev-parse --path-format=absolute --git-path modules') {
       return reply(0, `${join(at, '.git', rest.at(-1))}\n`);
@@ -3263,7 +3265,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: thirteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and thirty-six in-process scenario cases, no network.
+// Recurring cost: thirteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and thirty-nine in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -3524,7 +3526,7 @@ test('a helper branch reserved by a rebase in progress in another worktree is ke
   assert.ok(f.git(['-C', f.repository, 'worktree', 'list', '--porcelain', '-z']).stdout.split('\0').includes(`worktree ${recovery}`), report);
 });
 
-// existing behaviour
+// new behaviour
 test('a helper ref that turns symbolic after the listing is not followed and the branch it names survives', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
   const f = cliFixture(t, DOCKER_EMPTY);
   const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
@@ -3921,7 +3923,7 @@ test('a node_modules link through a directory alias and .. is judged by its real
   });
 });
 
-// existing behaviour
+// new behaviour
 test("a kept helper whose node_modules link points below the job worktree's node_modules keeps the job worktree", { skip: SKIP_POSIX }, async (t) => {
   const s = scenario(t);
   const path = scenarioHelper(s, { link: true });
@@ -3945,7 +3947,55 @@ test("a kept helper whose node_modules link points below the job worktree's node
   assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
 });
 
-// existing behaviour
+// new behaviour
+test('a kept helper whose node_modules link really ends in the job checkout keeps the job worktree', { skip: SKIP_POSIX }, async (t) => {
+  // A kept helper, its work not landed: no commit in the delivered history holds its slice.txt. Its node_modules link
+  // is replaced by one to `destination`.
+  const keptHelper = (s, destination) => {
+    const path = scenarioHelper(s, { link: true });
+    Object.assign(s.state.answers, {
+      ...landedAnswers(MAIN),
+      [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
+    });
+    const link = join(path, 'node_modules');
+    rmSync(link);
+    symlinkSync(destination, link);
+    return path;
+  };
+  const assertKept = (s, path, result) => {
+    const report = JSON.stringify(result);
+    assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
+    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+    assert.equal(existsSync(s.worktree), true, report);
+    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
+  };
+  await t.test('through a job package link', async (t) => {
+    const s = scenario(t);
+    // <job worktree>/node_modules/widget is a workspace link to <job worktree>/packages/widget.
+    mkdirSync(join(s.worktree, 'packages', 'widget'), { recursive: true });
+    const path = keptHelper(s, join(s.worktree, 'node_modules', 'widget'));
+    symlinkSync(join(s.worktree, 'packages', 'widget'), join(s.worktree, 'node_modules', 'widget'));
+
+    assertKept(s, path, await s.cleanup(['23']));
+  });
+  await t.test('to a job node_modules that is itself an alias', async (t) => {
+    const s = scenario(t);
+    const path = keptHelper(s, join(s.worktree, 'node_modules'));
+    // <root>/shared/alias is <root>/cache/child, so the job's node_modules, <root>/shared/alias/../node_modules, is
+    // <root>/cache/node_modules, where Node's JavaScript resolver, collapsing the `..` first, reads
+    // <root>/shared/node_modules.
+    for (const folder of ['shared/node_modules', 'cache/node_modules', 'cache/child']) mkdirSync(join(s.root, folder), { recursive: true });
+    symlinkSync(join(s.root, 'cache', 'child'), join(s.root, 'shared', 'alias'));
+    rmSync(join(s.worktree, 'node_modules'), { recursive: true });
+    symlinkSync(`${join(s.root, 'shared', 'alias')}/../node_modules`, join(s.worktree, 'node_modules'));
+    assert.equal(realpathSync.native(join(s.worktree, 'node_modules')), join(s.root, 'cache', 'node_modules'));
+    assert.equal(realpathSync(join(s.worktree, 'node_modules')), join(s.root, 'shared', 'node_modules'));
+
+    assertKept(s, path, await s.cleanup(['23']));
+  });
+});
+
+// new behaviour
 test('a helper whose node_modules link cannot be resolved is not proven disposable', { skip: SKIP_POSIX }, async (t) => {
   // Each helper's node_modules link names a folder that does not exist.
   const dangle = (s, path) => {
@@ -4084,7 +4134,7 @@ test('a helper branch checked out elsewhere after the first worktree listing is 
   assert.equal(s.state.helpers[0].tip, HELPER_TIP, report);
 });
 
-// existing behaviour
+// new behaviour
 test('a helper branch reserved by an apply rebase or a bisect in another worktree is kept', { skip: SKIP_POSIX }, async (t) => {
   // What Git writes in a linked worktree's administrative folder: an apply rebase names the full ref, a bisect the
   // short branch name it started on.
@@ -4108,7 +4158,28 @@ test('a helper branch reserved by an apply rebase or a bisect in another worktre
   }
 });
 
-// existing behaviour
+// new behaviour
+test('a helper branch that a rebase with --update-refs in another worktree lists is kept', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  scenarioHelper(s, { remnant: true });
+  // A rebase of another branch with --update-refs: Git's sequencer lists each ref it will move as three lines, the
+  // ref, its old object id and its new one, and its branch check counts each listed branch in use.
+  const folder = join(s.mainDir, '.git', 'worktrees', 'recovery');
+  mkdirSync(join(folder, 'rebase-merge'), { recursive: true });
+  writeFileSync(join(folder, 'rebase-merge', 'head-name'), 'refs/heads/feature\n');
+  writeFileSync(join(folder, 'rebase-merge', 'update-refs'), `refs/heads/worktree-agent-a1\n${HELPER_TIP}\n${'0'.repeat(40)}\n`);
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.equal(s.state.helpers[0].tip, HELPER_TIP, `the reserved helper branch was deleted\n${report}`);
+  assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ') && line.includes(folder)), `missing the reserved branch's retention\n${report}`);
+  assert.equal(result.exitCode, 4, report);
+  assert.deepEqual(s.calls.filter((call) => call[0] === 'git' && call.includes('update-ref') && call.includes('-d')), [], report);
+});
+
+// new behaviour
 test('a helper branch is kept when the administrative worktrees folder cannot be read', { skip: SKIP_POSIX }, async (t) => {
   const s = scenario(t);
   Object.assign(s.state.answers, landedAnswers(MAIN));
@@ -7311,6 +7382,46 @@ test("sweep: a home sweep cleans one project's finished job 5 and keeps the sibl
   assert.ok(inClone(alpha).some((command) => command.startsWith('worktree remove ')), report);
   assert.deepEqual(inClone(beta).filter((command) => /^(?:worktree remove|branch -[dD])/.test(command)), [], report);
   assert.ok(result.out.some((line) => line.startsWith('sweep #5 open: untouched')), report);
+  assert.deepEqual(s.unexpected, []);
+});
+
+// new behaviour
+test("sweep: a home sweep keeps a project clone's landed helper branch that a rebase in the clone's recovery worktree reserves", { skip: SKIP_POSIX }, async (t) => {
+  const s = emptyScenario(t);
+  // A legacy coordinated entry, recording no repositoryId.
+  const [alpha] = homeClones(s, ['alpha']);
+  const job = join(s.mainDir, 'worktrees', alpha.name, 'job-5');
+  mkdirSync(job, { recursive: true });
+  alpha.records.push({ path: job, branch: 'refs/heads/job/5', head: OWN_TIP });
+  alpha.tips = { 5: OWN_TIP };
+  alpha.jobs = { 5: { prs: [listedPr({ headRefName: 'job/5', headRefOid: OWN_TIP, url: 'https://github.com/example/alpha/pull/42' })] } };
+  s.state.commits = { [OWN_TIP]: { inMain: reply(1) }, [MERGE]: { inMain: reply(0) } };
+  // The clone's helper branch worktree-agent-a1 for card 5, its work landed in the delivered head; a deletion with
+  // Git's compare-and-delete clears it.
+  let tip = /** @type {string | null} */ (HELPER_TIP);
+  const ref = 'refs/heads/worktree-agent-a1';
+  alpha.answers = {
+    ...landedAnswers(OWN_TIP),
+    [HELPER_LISTING_KEY]: () => reply(0, tip ? `${ref}\0\0${tip}\0transport: job/5 s1\n` : ''),
+    [`rev-parse --verify ${ref}`]: () => (tip ? reply(0, `${tip}\n`) : reply(128, '', 'fatal: Needed a single revision\n')),
+    [`rev-parse --verify --quiet ${ref}`]: () => (tip ? reply(0, `${tip}\n`) : reply(1)),
+    [`update-ref --no-deref -d ${ref} ${HELPER_TIP}`]: () => {
+      tip = null;
+      return reply(0);
+    },
+  };
+  // The clone's detached recovery worktree is rebasing the helper branch, in the clone's administrative folder; the
+  // home's own has no worktrees folder.
+  const folder = join(alpha.root, '.git', 'worktrees', 'recovery');
+  mkdirSync(join(folder, 'rebase-merge'), { recursive: true });
+  writeFileSync(join(folder, 'rebase-merge', 'head-name'), `${ref}\n`);
+
+  // The command's working repository is the home: a git call without -C reads the home's common folder.
+  const result = await s.cleanup(['--sweep']);
+  const report = JSON.stringify(result);
+
+  assert.equal(tip, HELPER_TIP, `the reserved helper branch was deleted\n${report}`);
+  assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ') && line.endsWith(`a rebase or bisect in progress names it in ${folder}`)), `missing the reserved branch's retention\n${report}`);
   assert.deepEqual(s.unexpected, []);
 });
 
