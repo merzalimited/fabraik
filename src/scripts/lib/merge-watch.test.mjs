@@ -3379,6 +3379,13 @@ test("ANTI-REGRESSION: an enrolled Codex job's delivery gate holds on its Home b
     }
   });
 
+  await t.test('the route form on the valid pin routes', async () => {
+    const job = codexJob(5, worktree, 't62');
+    const status = await job.run(['--delivery-route']);
+    assert.deepEqual({ status, verdict: job.job.output.at(-1), lane: existsSync(lane) },
+      { status: 0, verdict: 'reserved', lane: false }, said(job.job));
+  });
+
   await t.test('the route form with a drifted pin holds', async () => {
     const job = codexJob(5, worktree, 't60');
     const contract = readFileSync(join(home, SHARED_PIN));
