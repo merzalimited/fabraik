@@ -2090,7 +2090,7 @@ test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as 
 });
 
 // What the entry prints for any argument shape it refuses.
-const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] | relay --card=<key> --version=<v> --reply=<text> | undo --card=<n> --action=<park|keep|drop> --record=<json> | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] | show-first --card=<n> --state=<on|off> | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
+const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex>]';
 
 test('ANTI-REGRESSION: Undo refuses a record the panel did not write and any other request shape, before any read', async () => {
   const hex = (digit) => digit.repeat(64);
@@ -4715,6 +4715,30 @@ test("home owner queue: each write verb given --project with --clone writes only
       assert.deepEqual(done.reads.filter((call) => call.join(' ').includes(BOARD_OWNER)), [], 'no call names the Home\'s own board or repository');
     });
   }
+});
+
+// new behaviour: card #296 review repair R3. Oracle: the repair plan's R3, a Home whose own tracker is not GitHub (its
+// toolkit copy configured for Linear) writing to an enrolled GitHub board: Park's Backlog move and Move to Backlog both
+// exit 0 and every Status item-edit names the enrolled board's project id and Status field, none another board.
+test('home owner queue: an enrolled park and status move land on the board the write validated whatever the home\'s own tracker', (t) => {
+  const copied = copyOwnerQueueToolkit(LINEAR_TEST_CONFIG);
+  t.after(() => copied.cleanup());
+  const { clone, wire } = enrolledHome(t, copied.root);
+  const project = ['--project=enrolled', `--clone=${clone}`];
+  const queue = wire(project);
+  assert.equal(queue.code, 0, queue.stderr);
+  const document = JSON.parse(queue.stdout);
+  const parked = document.items.find((entry) => entry.card === 31);
+  const moved = document.board.cards.find((entry) => entry.card === 28);
+
+  const writes = [
+    wire(['act', '--card=31', '--action=park', `--version=${parked.version}`, ...project]),
+    wire(['move', '--card=28', '--move=backlog', `--version=${moved.version}`, ...project]),
+  ];
+  assert.deepEqual(writes.map(({ code, stderr }) => ({ code, stderr })), [{ code: 0, stderr: '' }, { code: 0, stderr: '' }]);
+  const statusWrite = (number, column) => ['project', 'item-edit', '--id', enrolledItem(number), '--project-id', ENROLLED_BOARD_ID,
+    '--field-id', ENROLLED_STATUS_FIELD, '--single-select-option-id', enrolledOption(column)];
+  assert.deepEqual(writes.map(({ reads }) => writesOf(reads).filter((call) => call[1] === 'item-edit')), [[statusWrite(31, 'Backlog')], [statusWrite(28, 'Backlog')]]);
 });
 
 // new behaviour: card #296. Oracle: the plan's relay line for a project a Home enrolls, `Queue panel answer for card

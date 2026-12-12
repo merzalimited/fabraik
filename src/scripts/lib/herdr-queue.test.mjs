@@ -2130,6 +2130,73 @@ test('a write on a clone two homes enroll, or under a home whose roster cannot b
   }
 });
 
+// new behaviour (card #296 review repair R1): a write on a clone a home enrolls never runs the clone's own reader, not even
+// to read its project roster, so a clone that is itself a home with a reader of its own is asked nothing. Oracle: the repair
+// plan's R1, the Home's calls as the show-first shape of the route above and the clone's recorded calls `[]`.
+test("a write on a clone a home enrolls never runs the clone's own reader, even for its roster, where the clone also holds a project roster", async (t) => {
+  const route = homeRoute(t);
+  const homeCalls = join(route.base, 'home-calls.jsonl');
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(homeCalls, { projects: route.roster, enrolled: {} }));
+  const cloneCalls = join(route.base, 'clone-calls.jsonl');
+  mkdirSync(join(route.clone, 'scripts'));
+  mkdirSync(join(route.clone, '.agents'));
+  writeFileSync(join(route.clone, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  writeFileSync(join(route.clone, 'scripts', 'owner-queue.mjs'), recordingReader(cloneCalls, { projects: { format: 1, projects: [] }, enrolled: {} }));
+  const { home, cache } = releasedHome(t, [route.homeRepository, route.clone]);
+  const runRoster = (repository) => (repository === route.clone ? { format: 1, projects: [] } : structuredClone(route.roster));
+  await refresh({ home, runCollector: route.runCollector, runRoster });
+  const key = `${route.clone}#${ENROLLED_CARD}`;
+  assert.deepEqual(cache().items.filter((item) => item.key === key).map((item) => item.version), [route.version], 'the key is drawn');
+
+  const { shape, own } = /** @type {{ shape: string[], own: string[] }} */ (enrolledWriteShapes(route, key).find(({ shape: [verb] }) => verb === 'show-first'));
+  const done = spawnSync(process.execPath, [QUEUE, ...shape, '--home', home], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+  const writes = recordedCalls(homeCalls).filter(({ args }) => args[0] !== '--projects');
+  assert.deepEqual(writes.map(({ args, cwd }) => ({ args: optionsAfter(args, 1), cwd })),
+    [{ args: optionsAfter([...own, `--project=${ENROLLED}`, `--clone=${route.clone}`], 1), cwd: route.homeRepository }]);
+  assert.deepEqual(recordedCalls(cloneCalls), [], "no call, not even for the roster, runs a script in the clone");
+});
+
+// new behaviour (card #296 review repair R2): a write on a clone the machine record does not list, under a home whose
+// roster cannot be read, is refused with that Home's cause whether or not a second registered Home lists it. Oracle: the
+// repair plan's R2, exit 1 with the cause and no call but `--projects` recorded anywhere.
+test("a write on a clone listed only through its home is refused with the home's unreadable roster cause before any reader runs", async (t) => {
+  for (const [name, secondHomeLists] of /** @type {[string, boolean][]} */ ([
+    ['no other home lists the clone', false],
+    ['a second registered home whose roster is readable lists the clone', true],
+  ])) {
+    await t.test(name, async (t) => {
+      const route = homeRoute(t);
+      const hub = join(route.base, 'hub');
+      mkdirSync(join(hub, 'scripts'), { recursive: true });
+      mkdirSync(join(hub, '.agents'), { recursive: true });
+      writeFileSync(join(hub, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+      const calls = { home: join(route.base, 'home-calls.jsonl'), hub: join(route.base, 'hub-calls.jsonl'), clone: join(route.base, 'clone-calls.jsonl') };
+      writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(calls.home, {}));
+      writeFileSync(join(hub, 'scripts', 'owner-queue.mjs'), recordingReader(calls.hub,
+        { projects: { format: 1, projects: secondHomeLists ? [{ name: 'shared', path: route.clone }] : [] }, enrolled: {} }));
+      mkdirSync(join(route.clone, 'scripts'));
+      writeFileSync(join(route.clone, 'scripts', 'owner-queue.mjs'), recordingReader(calls.clone, {}));
+      const { home, cache } = releasedHome(t, [route.homeRepository, hub]);
+      // The refresh reads the roster as healthy so the cache holds the key; the commands below read it as it really is.
+      const runCollector = (repository, via) => (repository === hub && via === undefined ? collectorDocument() : route.runCollector(repository, via));
+      const runRoster = (repository) => (repository === hub ? { format: 1, projects: [] } : structuredClone(route.roster));
+      await refresh({ home, runCollector, runRoster });
+      const key = `${route.clone}#${ENROLLED_CARD}`;
+      assert.deepEqual(cache().items.filter((item) => item.key === key).map((item) => item.version), [route.version], 'the key is drawn');
+
+      for (const { shape } of enrolledWriteShapes(route, key)) {
+        const refused = spawnSync(process.execPath, [QUEUE, ...shape, '--home', home], { encoding: 'utf8' });
+        assert.deepEqual({ status: refused.status, stdout: refused.stdout }, { status: 1, stdout: '' }, `${shape[0]}: ${refused.stderr}`);
+        assert.ok(refused.stderr.includes("not read, as its Home's project roster could not be read"), `${shape[0]} names the withheld cause: ${refused.stderr}`);
+      }
+      for (const [source, record] of Object.entries(calls)) {
+        assert.deepEqual(recordedCalls(record).filter(({ args }) => args[0] !== '--projects'), [], `${source}: no reader runs a write`);
+      }
+    });
+  }
+});
+
 // existing behaviour: a write on a clone the machine record does not list and no registered home enrolls is refused naming
 // the clone before any reader runs. Oracle: card #296 acceptance criterion 3 (refused with its cause, before any write).
 test('a write on a clone the machine record neither lists nor reaches through a home is refused before any reader runs', async (t) => {
