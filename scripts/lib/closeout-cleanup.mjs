@@ -580,13 +580,13 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     // The helpers go before the job checkout, which is kept while one of its own helpers is.
     if (classed || 'unreadable' in helpers) {
       const delivered = classed?.cls === 'merged-pr' ? facts?.pulls?.[0]?.headRefOid : undefined;
-      const kept = retireHelpers(Number(request.issue), helpers, {
+      const holds = retireHelpers(Number(request.issue), helpers, {
         commit: ownHelpers.length ? (delivered ?? fetchedMain(git)) : null, recheck: () => null,
       }, { ...context, proof: branchPresent ? branchProofHold : () => proofHold() }, report, {
         notes: !request.temporary,
         hold: classed?.unrecorded ? NO_RECEIPTS : request.enrolled ? ENROLLED_HELPERS : undefined,
       });
-      if (worktree && kept.length) retainWorktree(`its helper worktree ${kept[0]} is retained`);
+      if (worktree && holds.length) retainWorktree(holds[0]);
     }
 
     // A merged job's own files keep nothing on Linux, where the mount table is read, outside the temporary folder;
@@ -1666,7 +1666,8 @@ function branchReservation(branch, git) {
 
 // Only this exact branch tip is disposable; squash ancestry cannot establish head identity. With `compare`, Git's
 // compare-and-delete removes the branch only while it still holds `expected`, so a branch that moved before it is kept.
-function removeExactBranch(job, expected, { label, expected: name, ordinary = false, compare = false }, { git, docker }, branchProofHold) {
+// With `onReserved`, a rebase, bisect or checkout reservation that keeps the branch is passed to it.
+function removeExactBranch(job, expected, { label, expected: name, ordinary = false, compare = false, onReserved = /** @type {((reason: string) => void) | undefined} */ (undefined) }, { git, docker }, branchProofHold) {
   const tip = () => observedLine(git('rev-parse', '--verify', `refs/heads/${job}`));
   if (tip() !== expected) return `${label}: branch tip does not match ${name}`;
   const listing = git('worktree', 'list', '--porcelain', '-z');
@@ -1682,7 +1683,10 @@ function removeExactBranch(job, expected, { label, expected: name, ordinary = fa
   if (compare) {
     // Known limit: a checkout that starts after this read loses no commit, since the tip is proven landed.
     const reserved = branchReservation(job, git);
-    if (reserved) return `${label}: ${reserved}`;
+    if (reserved) {
+      onReserved?.(reserved);
+      return `${label}: ${reserved}`;
+    }
     // --no-deref deletes the ref itself, never a branch it has turned into a symbolic link to.
     const deletion = git('update-ref', '--no-deref', '-d', `refs/heads/${job}`, expected);
     if (!completeCommand(deletion)) return `${label}: moved before its deletion or could not be deleted: ${describe(deletion)}`;
@@ -2521,8 +2525,8 @@ function retainHelperTargets(helpers, own, records, report, reason) {
 // Retires the card `issue`'s helpers whose work `target.commit` holds, each only once every check passes, and notes, with
 // `options.notes`, each helper no transport commit ties to a card. `target.recheck()` is the caller's reason to stop
 // before each effect, or null. `context` carries the git runner, the seams, the worktree records, the Docker inventory the branch deletion verifies, the note
-// sink and `proof`, the branch proof callback. `options.hold` retains every helper with its reason. Returns the paths of
-// the registered helpers it kept.
+// sink and `proof`, the branch proof callback. `options.hold` retains every helper with its reason. Returns why the job's own
+// worktree is kept, one reason per kept helper or an unreadable listing.
 /**
  * @param {number} issue
  * @param {ReturnType<typeof readHelpers>} helpers
@@ -2534,53 +2538,68 @@ function retireHelpers(issue, helpers, target, context, report, options) {
   const { records } = context;
   if ('unreadable' in helpers) {
     report.retained('helper branches', HELPER_REFS, helpers.unreadable);
-    return [];
+    return ['its helper branches could not be read'];
   }
   if (options.notes) for (const line of unattributedHelperLines(helpers, records)) report.line(line);
-  const kept = [];
+  const holds = [];
   for (const helper of helpers.byCard.get(issue) ?? []) {
     const path = join(helperFolder(records), `agent-${helper.id}`);
     const held = retireHelper(helper, path, target, context, report, options.hold);
-    if (held) kept.push(held);
+    if (held) holds.push(held);
   }
-  return kept;
+  return holds;
 }
 
 // A note for each helper branch no transport commit ties to a card and each helper worktree no helper branch lists.
 /** @param {{ byCard: Map<number, Helper[]>, unattributed: Helper[] }} helpers */
 function unattributedHelperLines(helpers, records) {
   const listed = new Set([...[...helpers.byCard.values()].flat(), ...helpers.unattributed].map(({ ref }) => ref));
+  const own = new Set([...helpers.byCard.values()].flat().map(({ id }) => join(helperFolder(records), `agent-${id}`)));
   return [
     ...helpers.unattributed.map(({ branch, tip }) => `unattributed helper branch ${branch} at ${tip}: no transport commit names a card; left in place`),
-    ...helperRecords(records).filter(({ branch }) => !listed.has(branch)).map(({ path }) => `unattributed helper worktree ${path}: no helper branch names a card; left in place`),
+    ...helperRecords(records).filter(({ path, branch }) => !listed.has(branch) && !(branch === undefined && own.has(path))).map(({ path }) => `unattributed helper worktree ${path}: no helper branch names a card; left in place`),
   ];
 }
 
 // One helper, in order: the run's hold, its landed check, its registration, its read-only holds, its unlock, its
-// worktree and branch removals. Returns the path of its registered worktree, wherever its branch is checked out, when
-// that worktree is kept, else null.
+// worktree and branch removals. Returns why the job's own worktree is kept: its registered worktree is kept, wherever
+// its branch is checked out or detached at its own path, or its branch is reserved by a rebase, bisect or checkout;
+// else null.
 /** @param {Helper} helper @param {string} path */
 function retireHelper(helper, path, target, context, report, hold) {
   const record = context.records.find(({ branch }) => branch === helper.ref);
-  const registered = record?.path === path;
+  // With no worktree on its branch, a detached registration at the helper's own path, as a rebase, bisect or checkout
+  // in it leaves it, is still that helper's: it and its branch are kept while it remains.
+  const own = record ?? context.records.find((entry) => entry.path === path && entry.branch === undefined);
+  const registered = own?.path === path;
+  // A rebase or bisect naming the branch may run in the helper moved off its path, so it keeps the job's worktree.
+  // Known limit: a helper moved off its path and detached with nothing naming its branch is not seen; no commit or
+  // file is lost, only its link.
+  const held = (reserved) => (own ? `its helper worktree ${own.path} is retained` : reserved && `its helper branch ${helper.branch} is kept: ${reserved}`);
   const retain = (reason) => {
     if (registered) report.retained('helper worktree', path, reason);
     report.retained('helper branch', helper.branch, registered ? 'its worktree is retained' : reason);
-    return record?.path ?? null;
+    return held(own ? null : branchReservation(helper.branch, context.git));
   };
   if (hold) return retain(hold);
   const unlanded = helperLanded(context.git, helper.tip, target.commit);
   if (unlanded) return retain(unlanded);
-  if (record && !registered) return retain(`its branch is checked out at ${record.path}`);
+  if (own && !registered) return retain(`its branch is checked out at ${own.path}`);
+  if (own !== record) return retain(`its HEAD is not on ${helper.branch}`);
   if (record) {
     if (record.HEAD !== helper.tip) return retain('its HEAD does not match its branch tip');
     if (record.prunable !== undefined) return retain('run `git worktree prune`, then this command again');
-    if (retireHelperWorktree(helper, record, target, context, report, retain)) return path;
+    if (retireHelperWorktree(helper, record, target, context, report, retain)) return held(null);
   }
-  const reason = removeExactBranch(helper.branch, helper.tip, HELPER_BRANCH, context, context.proof);
-  if (reason) report.retained('helper branch', helper.branch, reason);
-  else report.removed('helper branch', helper.branch);
-  return null;
+  /** @type {string | null} */
+  let reserved = null;
+  const reason = removeExactBranch(helper.branch, helper.tip, { ...HELPER_BRANCH, onReserved: (why) => { reserved = why; } }, context, context.proof);
+  if (!reason) {
+    report.removed('helper branch', helper.branch);
+    return null;
+  }
+  report.retained('helper branch', helper.branch, reason);
+  return held(reserved);
 }
 
 // Null when one commit in `target`'s history since its common point with `tip` holds every entry the helper changed,
@@ -2616,7 +2635,7 @@ function helperLanded(git, tip, target) {
 }
 
 // The first reason a helper worktree is held, mutating nothing: the command running inside it, a listener serving it,
-// a run folder of it, a process using it, a failed preflight, a rebase or bisect in progress in it, contents not proven disposable, then, as the last read, a container in a
+// a run folder of it, a process using it, a failed preflight, a rebase, bisect or merge in progress in it, contents not proven disposable, then, as the last read, a container in a
 // fresh Docker inventory. Else { docker }, that inventory.
 /**
  * @param {{ path: string, canonical: string, forms: string[] }} helper
@@ -2654,16 +2673,16 @@ function helperHold(helper, context) {
   return { docker };
 }
 
-// Why removing the helper would erase a rebase, apply or bisect in progress in it: a marker in its own Git folder,
+// Why removing the helper would erase a rebase, apply, bisect or autostashed merge in progress in it: a marker in its own Git folder,
 // read by its metadata alone, or a folder or marker that cannot be read; else null.
 function helperOperation(helper, git) {
   const read = git('-C', helper.path, 'rev-parse', '--absolute-git-dir');
   const folder = completeCommand(read) ? completeLine(read.stdout) : null;
   if (!folder || !isAbsolute(folder)) return `its Git folder could not be read: ${describe(read)}`;
-  for (const marker of ['rebase-merge', 'rebase-apply', 'BISECT_START']) {
+  for (const marker of ['rebase-merge', 'rebase-apply', 'BISECT_START', 'MERGE_AUTOSTASH']) {
     const path = join(folder, marker);
     try {
-      if (lstatSync(path, { throwIfNoEntry: false })) return `a rebase or bisect is in progress in it: ${path} exists`;
+      if (lstatSync(path, { throwIfNoEntry: false })) return `a rebase, bisect or merge is in progress in it: ${path} exists`;
     } catch (error) {
       return `${path} could not be read: ${errorReason(error)}`;
     }
