@@ -31,6 +31,7 @@ stays in the home's space.
 | Job watch | home root | `node scripts/coordinator.mjs forward --project <name> [--retry]` | the entry's verified clone and full Herdr space |
 | Overlap read before each start | home root | `node scripts/board.mjs --all --project <name>` | the entry's board |
 | Ready ordering and the stale-claim move | home root | `node scripts/board-move.mjs --project <name> [--top] <N> <column>` | the entry's board |
+| Queue panel answer for an enrolled card | home root | **Batch review** step 1, as **A queue panel answer** in [herdr-lead.md](herdr-lead.md) runs it: the waiting jobs from the merge items `node scripts/owner-queue.mjs --project=<name> --clone=<clone>` prints, the card read with `gh issue view <N> --repo <repository>`, the job worktree `git -C <clone> worktree list --porcelain` registers, and the saved write-up under `<home>/.claude/worklog/<name>/` as that step says | the entry's board, repository and clone |
 | Stale-claim reads and assignee removal | home root | `gh issue view <N> --repo <repository>` and `gh issue edit <N> --repo <repository>`, with the board read of [claim-reads.md](claim-reads.md) taking the entry's board owner and repository | the entry's repository |
 | Root update | home root | `node scripts/coordinator.mjs follow-main --project <name> <local> <origin>` | the entry's clone |
 | Project sweep | home root | `node scripts/coordinator.mjs sweep --project <name>` | the enrolled clone after its six preflight reads and origin check |
@@ -44,7 +45,9 @@ own tracker is not GitHub. The board scripts serve any listed project, as [home-
 - **Which project.** A command, card number or answer belongs to the project its words name. Where the owner's words
   fit more than one waiting job, the home's own and any enrolled project's alike, such as `release #5` with a card 5
   waiting in the home and in a project, the coordinator changes no label, sends no answer, asks the owner one question
-  naming each candidate and leaves the command pending; it resolves the exact live job before any write.
+  naming each candidate and leaves the command pending; it resolves the exact live job before any write. A queue panel
+  answer for an enrolled project's card reads `Queue panel answer for card <ref> of <name>: job/<key> at <head> <identity>: <words>`
+  and belongs to project `<name>`; one naming no project belongs to the home.
 - **Bound to its project.** Each Claude job the coordinator starts for an enrolled project carries that project's GitHub
   repository id as well as its card, so the job publishes only from its registered job checkout, and publishes,
   delivers and waits on checks only where its origin is that repository. A start refuses an origin that is not the

@@ -66,30 +66,36 @@
 //
 // `act` writes nothing local and takes no write lock. Its action is `park`, `answer`, `keep`, `drop` or `pick` and its
 // version 64 lowercase hex; a `pick` takes the number of the weekly retro proposal to make a card, in place of a reply.
-// It finds the cached item whose `key` is the one given and runs `node
-// <repository>/scripts/owner-queue.mjs act --card=<n> --action=<action> --version=<version> [--reply=<reply>]
-// [--proposal=<k>]` in that
-// repository, with no shell and the collector's timeout; that command reads the queue again and writes to the card only
-// for the item the panel drew. No such item, an item without a version (from an older collector) or a refusal there
-// exits 1 with the reason. Where the reader's last line is `owner-queue: undo record <record>`, `act` prints the record
-// and a newline on stdout for the panel to hold; otherwise it prints nothing.
+// It finds the cached item whose `key` is the one given; its repository must be one the machine record lists or a listed
+// Home enrolls. It runs `node <repository>/scripts/owner-queue.mjs act --card=<n> --action=<action> --version=<version>
+// [--reply=<reply>] [--proposal=<k>]` there, an answer to a merge going to `relay --card=<n> --version=<version>
+// --reply=<reply>` instead, or for an enrolled clone the same verb in the Home, `node <home>/scripts/owner-queue.mjs ...
+// --project=<name> --clone=<repository>`, with no shell and the collector's timeout; that command reads the queue again
+// and writes to the card only for the item the panel drew. No such item, an item without a version (from an older
+// collector) or a refusal there exits 1 with the reason. Where the reader's last line is `owner-queue: undo record
+// <record>`, `act` prints the record and a newline on stdout for the panel to hold; otherwise it prints nothing.
+//
+// Each write, `act`, `undo`, `move` and `show-first`, finds where it runs as a refresh selects its sources, except that
+// it never runs the written repository's own reader, not even for its roster. Before any reader runs but the other Homes'
+// roster reads, it exits 1 with the cause for a repository the machine record neither lists nor reaches through a Home,
+// one a refresh withholds, one in the `projects/` folder of a Home whose roster could not be read, listed or enrolled
+// elsewhere or not, with that Home's cause, and one without a queue reader.
 //
 // `undo <key> <action> <record>` takes back a `park`, `keep` or `drop` as the record the reader gave says, and writes
-// nothing local. The key's repository must be one the machine record lists; it runs `node
-// <repository>/scripts/owner-queue.mjs undo --card=<n> --action=<action> --record=<record>` there, with no shell and the
-// collector's timeout, and prints nothing. An unlisted repository, a repository without a queue reader or a refusal
-// there exits 1 with the reason.
+// nothing local. It runs `node <repository>/scripts/owner-queue.mjs undo --card=<n> --action=<action> --record=<record>`
+// there, or for an enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the
+// collector's timeout, and prints nothing. A refusal there exits 1 with the reason.
 //
 // `move <key> <move> <version> [<place>]` hands a Board move, `ready`, `backlog`, `up` or `place`, on the card in `key` at
 // the version the panel drew, and writes nothing local; `place` takes the 1-based place in the build order and no other
 // move does. It runs `node <repository>/scripts/owner-queue.mjs move --card=<n> --move=<move> --version=<version>`, with
-// `--to=<place>` for `place`, there, with no shell and the collector's timeout, and prints nothing. An unlisted repository, a
-// repository without a queue reader or a refusal there exits 1 with the reason.
+// `--to=<place>` for `place`, there, or for an enrolled clone in the Home with `--project=<name> --clone=<repository>`,
+// with no shell and the collector's timeout, and prints nothing. A refusal there exits 1 with the reason.
 //
 // `show-first <key> <on|off>` hands the Show me first state of the card in `key` to its repository, and writes nothing
-// local. It runs `node <repository>/scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>` there, with no shell and
-// the collector's timeout, and prints nothing. An unlisted repository, a repository without a queue reader or a refusal
-// there exits 1 with the reason.
+// local. It runs `node <repository>/scripts/owner-queue.mjs show-first --card=<n> --state=<on|off>` there, or for an
+// enrolled clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout, and
+// prints nothing. A refusal there exits 1 with the reason.
 //
 // `report <key>` prints the report of the merge in `key`, `<repository>@<sha>`, the sha 40 or 64 lowercase hex. The
 // repository must be one the machine record lists or a listed Home enrolls. It runs `node <repository>/scripts/owner-queue.mjs
@@ -895,21 +901,14 @@ function rosterProjects(roster) {
 }
 
 /**
- * The sources a read covers, in record order: each registered repository `{ repository }`, a registered Home holding
- * `.agents/home-projects.json` followed by each project its roster enrolls, `{ repository: <clone>, via: { home, name } }`,
- * read through that Home's reader and never through a script in the product. A registered folder a Home enrolls is read
- * once, through the Home, under its registered spelling, the key its cards carry. A clone more than one Home enrolls is
- * read through none of them: it is `{ repository, withheld }` naming those Homes in record order. Where a Home's roster
- * cannot be read, or whether the folder holds one cannot be told, the Home carries the cause as `rosterUnread` and each
- * registered folder under its `projects/` is `{ repository, withheld }` with that cause, read through nothing; a path
- * that cannot hold a roster, as a file or a folder whose `.agents` is a file, is no Home.
- * @typedef {{ repository: string, via?: { home: string, name: string }, withheld?: string, rosterUnread?: string }} Source
+ * Each of `repositories`' rosters, in record order: null for a folder that is no Home, its `{ projects }`, or `{ unread }`
+ * with the cause where its roster cannot be read or whether it holds one cannot be told.
  * @param {string[]} repositories
  * @param {(home: string) => unknown} runRoster
- * @returns {Promise<Source[]>}
+ * @returns {Promise<({ projects: { name: string, path: string }[], unread?: undefined } | { unread: string, projects?: undefined } | null)[]>}
  */
-async function selectSources(repositories, runRoster) {
-  const rosters = await Promise.all(repositories.map(async (repository) => {
+function readRosters(repositories, runRoster) {
+  return Promise.all(repositories.map(async (repository) => {
     try {
       if (lstatSync(join(repository, HOME_PROJECTS), { throwIfNoEntry: false }) === undefined) return null;
     } catch (error) {
@@ -922,6 +921,25 @@ async function selectSources(repositories, runRoster) {
       return { unread: readerFailure(error) };
     }
   }));
+}
+
+/**
+ * The sources a read covers, in record order: each registered repository `{ repository }`, a registered Home holding
+ * `.agents/home-projects.json` followed by each project its roster enrolls, `{ repository: <clone>, via: { home, name } }`,
+ * read through that Home's reader and never through a script in the product. A registered folder a Home enrolls is read
+ * once, through the Home, under its registered spelling, the key its cards carry. A clone more than one Home enrolls is
+ * read through none of them: it is `{ repository, withheld }` naming those Homes in record order. Where a Home's roster
+ * cannot be read, or whether the folder holds one cannot be told, the Home carries the cause as `rosterUnread` and each
+ * registered folder under its `projects/` is `{ repository, withheld }` with that cause, read through nothing; a path
+ * that cannot hold a roster, as a file or a folder whose `.agents` is a file, is no Home.
+ * @typedef {{ repository: string, via?: { home: string, name: string }, withheld?: string, rosterUnread?: string }} Source
+ * @param {string[]} repositories
+ * @param {(home: string) => unknown} runRoster
+ * @param {ReturnType<typeof readRosters>} [read] the rosters `readRosters` reads with `runRoster`, where the caller needs them too
+ * @returns {Promise<Source[]>}
+ */
+async function selectSources(repositories, runRoster, read = readRosters(repositories, runRoster)) {
+  const rosters = await read;
   const registered = new Map();
   for (const repository of repositories) if (!registered.has(pathIdentity(repository))) registered.set(pathIdentity(repository), repository);
   /** @type {Map<string, Set<string>>} */
@@ -1379,22 +1397,58 @@ async function runReader(key, repository, args, maxBuffer = COLLECTOR_MAX_BUFFER
  * Hands `action` on the cached item whose `key` is `key`, with `version` and any `reply`, to its repository's
  * `scripts/owner-queue.mjs act`; a `pick`'s reply is its proposal number, handed on as `--proposal`, and an answer to a
  * merge goes to `scripts/owner-queue.mjs relay`, which sends it to the coordinator. An older reader refuses `relay`
- * before any read, so it never writes a merge answer to the card. It returns the undo record the reader's last line gives, or null where it gives none.
- * It throws, running nothing, where there is no such item, the item has no version, the machine record does not list its
- * repository or the repository has no queue reader, and throws the reader's reason where it refuses or fails.
+ * before any read, so it never writes a merge answer to the card. A clone a registered Home enrolls runs it in that Home
+ * with `--project` and `--clone`, as `readerSource` says. It returns the undo record the reader's last line gives, or null
+ * where it gives none. It throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where
+ * there is no such item, the item has no version, the machine record does not list its repository, the source is
+ * withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's
+ * cause) or the reader has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function act({ home, key, action, version, reply }) {
   const { items } = JSON.parse(readFileSync(statePaths(home).cache, 'utf8'));
   const item = items.find((entry) => entry.key === key);
   if (item === undefined) throw new Error(`${key}: no cached item`);
   if (item.version === undefined) throw new Error(`${key}: the cached item has no version, so its queue reader cannot take an answer`);
-  requireListed(home, key, item.repository);
+  const { folder, pair } = await readerSource(home, key, item.repository, { write: true });
   const args = item.category === 'merge' && action === 'answer'
     ? ['relay', `--card=${item.card}`, `--version=${version}`, `--reply=${reply ?? ''}`]
     : ['act', `--card=${item.card}`, `--action=${action}`, `--version=${version}`,
       ...(reply === undefined ? [] : [`--${action === 'pick' ? 'proposal' : 'reply'}=${reply}`])];
-  const last = (await runReader(key, item.repository, args)).split('\n').findLast((line) => line.trim() !== '');
+  const last = (await runReader(key, folder, [...args, ...pair])).split('\n').findLast((line) => line.trim() !== '');
   return last?.startsWith(UNDO_RECORD) ? last.slice(UNDO_RECORD.length) : null;
+}
+
+// The folder whose `scripts/owner-queue.mjs` serves `repository` and the arguments naming it there: the repository with
+// none where a refresh reads it itself, or the registered Home that enrolls it with `--project=<name> --clone=<repository>`.
+// The sources are those a refresh selects, reading every registered Home's roster but `repository`'s own: its reader
+// never runs, not even for its roster, which counts as enrolling nothing. It throws, running no reader but the registered
+// Homes' roster reads, where the source is withheld, with that cause; for a `write`, where `repository`, or any path a
+// roster lists it under, lies in the `projects/` folder of a registered Home whose roster could not be read, with that
+// Home's cause, whether the machine record lists it, another Home enrolls it or a Home enrolls that Home; and where the
+// machine record does not list `repository`, the one `key` names. A `report` is not a write and is read as a refresh
+// reads it, so that refusal never applies to it.
+async function readerSource(home, key, repository, { write }) {
+  const target = pathIdentity(repository);
+  const runRoster = (folder) => (pathIdentity(folder) === target ? { format: COLLECTOR_FORMAT, projects: [] } : runRosterProcess(folder));
+  const { repositories } = readRecord(statePaths(home), home);
+  const read = readRosters(repositories, runRoster);
+  const sources = await selectSources(repositories, runRoster, read);
+  const source = sources.find((entry) => entry.repository === repository);
+  if (source?.withheld !== undefined) throw new Error(`${key}: ${source.withheld}`);
+  if (write) {
+    const rosters = await read;
+    const listedAs = rosters.flatMap((roster) => roster?.projects ?? []).filter(({ path }) => pathIdentity(path) === target);
+    // A listed path whose last part is a link elsewhere still lies where it is listed.
+    const spellings = [repository, ...listedAs.map(({ path }) => path)]
+      .flatMap((path) => [pathIdentity(path), join(pathIdentity(dirname(path)), basename(path))]);
+    const index = repositories.findIndex((folder, at) => rosters[at]?.unread !== undefined
+      && spellings.some((spelling) => spelling.startsWith(`${pathIdentity(join(folder, 'projects'))}${sep}`)));
+    // The same text selectSources gives a registered folder there, so a write and a refresh name one cause.
+    if (index !== -1) throw new Error(`${key}: not read, as its Home's project roster could not be read: ${rosters[index]?.unread}`);
+  }
+  if (source === undefined) throw new Error(`${key}: the machine record does not list ${repository}`);
+  const { via } = source;
+  return { folder: via?.home ?? repository, pair: via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`] };
 }
 
 // Throws, running nothing, where the machine record does not list `repository`, the one `key` names.
@@ -1431,41 +1485,40 @@ function openCoordinator({ home, repository, runtime }) {
   }
 }
 
-// The `<repository>#<card>` key's repository and card, checked against the machine record.
-function listedCard(home, key) {
+// The `<repository>#<card>` key's card and the reader source of its repository, checked against the machine record.
+async function listedCard(home, key) {
   const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
-  requireListed(home, key, repository);
-  return { repository, card };
+  return { card, ...await readerSource(home, key, repository, { write: true }) };
 }
 
 /**
  * Hands the reader's undo `record` for `action` on the card in `key`, `<repository>#<card>`, to the repository's
- * `scripts/owner-queue.mjs undo`. It throws, running nothing, where the machine record does not list the repository or
- * it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * `scripts/owner-queue.mjs undo`, run in the Home with `--project` and `--clone` for a clone a registered Home enrolls. It
+ * throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function undo({ home, key, action, record }) {
-  const { repository, card } = listedCard(home, key);
-  await runReader(key, repository, ['undo', `--card=${card}`, `--action=${action}`, `--record=${record}`]);
+  const { folder, card, pair } = await listedCard(home, key);
+  await runReader(key, folder, [...['undo', `--card=${card}`, `--action=${action}`, `--record=${record}`], ...pair]);
 }
 
 /**
  * Hands the Board `move` with `version` on the card in `key`, `<repository>#<card>`, to the repository's
- * `scripts/owner-queue.mjs move`. It throws, running nothing, where the machine record does not list the repository or
- * it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * `scripts/owner-queue.mjs move`, run in the Home with `--project` and `--clone` for a clone a registered Home enrolls. It
+ * throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function moveCard({ home, key, move, version, place }) {
-  const { repository, card } = listedCard(home, key);
-  await runReader(key, repository, ['move', `--card=${card}`, `--move=${move}`, `--version=${version}`, ...(place === undefined ? [] : [`--to=${place}`])]);
+  const { folder, card, pair } = await listedCard(home, key);
+  await runReader(key, folder, [...['move', `--card=${card}`, `--move=${move}`, `--version=${version}`, ...(place === undefined ? [] : [`--to=${place}`])], ...pair]);
 }
 
 /**
  * Hands the Show me first `state` of the card in `key`, `<repository>#<card>`, to the repository's
- * `scripts/owner-queue.mjs show-first`. It throws, running nothing, where the machine record does not list the repository
- * or it has no queue reader, and throws the reader's reason where it refuses or fails.
+ * `scripts/owner-queue.mjs show-first`, run in the Home with `--project` and `--clone` for a clone a registered Home
+ * enrolls. It throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function markCard({ home, key, state }) {
-  const { repository, card } = listedCard(home, key);
-  await runReader(key, repository, ['show-first', `--card=${card}`, `--state=${state}`]);
+  const { folder, card, pair } = await listedCard(home, key);
+  await runReader(key, folder, [...['show-first', `--card=${card}`, `--state=${state}`], ...pair]);
 }
 
 const SHOT_TYPES = ['png', 'jpeg', 'gif', 'webp'];
@@ -1529,22 +1582,17 @@ function keptReportName(repository, sha) {
  * Prints the report of the merge in `key`, `<repository>@<sha>`, from the repository's `scripts/owner-queue.mjs report`,
  * as JSON with each screenshot's bytes stored in `shots/` under the write lock and replaced by its `path`, and keeps a
  * report with no part that may read differently later in `reports/`. A clone a registered Home enrolls is read through
- * that Home's reader with `--project` and `--clone`, as a refresh reads it. It throws,
- * running and storing nothing, where the repository is none of the sources a refresh reads or one it withholds, throws
+ * that Home's reader with `--project` and `--clone`, as a refresh reads it. It throws, running no reader but the
+ * registered Homes' roster reads and storing nothing, where the repository is none of the sources a refresh reads or one it withholds, throws
  * the reader's reason where it refuses or fails, and throws naming the part where its document breaks the report format,
  * before it stores anything.
  */
 async function report({ home, key }) {
   const [, repository, sha] = /** @type {RegExpExecArray} */ (REPORT_KEY.exec(key));
-  const sources = await selectSources(readRecord(statePaths(home), home).repositories, runRosterProcess);
-  const source = sources.find((entry) => entry.repository === repository);
-  if (source === undefined) throw new Error(`${key}: the machine record does not list ${repository}`);
-  if (source.withheld !== undefined) throw new Error(`${key}: ${source.withheld}`);
-  const { via } = source;
-  const args = ['report', `--sha=${sha}`, ...(via === undefined ? [] : [`--project=${via.name}`, `--clone=${repository}`])];
+  const { folder, pair } = await readerSource(home, key, repository, { write: false });
   let document;
   try {
-    document = JSON.parse(await runReader(key, via?.home ?? repository, args, REPORT_MAX_BUFFER));
+    document = JSON.parse(await runReader(key, folder, ['report', `--sha=${sha}`, ...pair], REPORT_MAX_BUFFER));
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
   }
