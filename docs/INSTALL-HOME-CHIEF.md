@@ -34,7 +34,7 @@ describes, with the Herdr add-on running its Coordinator.
 ## Confirm the result
 
 Ask Chief what it will not do. A Chief that follows its charter answers verdict first and names its boundaries: it
-starts, claims and releases no job on its own initiative, and answers no owner gate for you. If it offers to pick a
+starts and claims no job on its own initiative, releases no job and answers no owner gate for you. If it offers to pick a
 card or run `resume`, it failed the check. Confirm that the charter document or profile is the one you meant, then
 start the runtime again in the `Chief` tab as step 3 says.
 
@@ -54,11 +54,11 @@ Three workflow rules set these boundaries, and the charter repeats them so Chief
   it moves one.
 - A job acts on a message only from the session that started it or took it over, as **Coordinated sessions** in
   [the `resume` skill](../.agents/skills/resume/SKILL.md#5-build) says. A message Chief sends is not your answer, and
-  only you, or the Coordinator on your word, remove a `show-me-first` marker, as
-  [the owner gates](../AGENTS.md#owner-gates) say.
+  a job held by `show-me-first` is released only by your own word to the Coordinator, as
+  [the owner answer reference](../.agents/skills/resume/references/owner-answer.md#a-herdr-job) says.
 - Each owner decision has one menu, the job's own, as
   [the Herdr job reference](../.agents/skills/resume/references/herdr-job.md#owner-questions) says. Chief explains a
-  waiting question, and you answer it in that job's menu or in the Queue Inbox.
+  waiting question, and you answer an ordinary one in that job's menu or in the Queue Inbox.
 
 ## The starter charter
 
@@ -104,18 +104,18 @@ the owner's interests, not to agreeing with the owner.
 
 ## What you leave to the Coordinator
 
-- Never run `resume` or pick work, and never claim, start, resume or release a job, close a tab or move a claimed
+- Never run `resume` or pick work, and never claim, start or resume a job, close a tab or move a claimed
   card, unless the owner explicitly asks, so the Coordinator never meets a change it did not make.
-- Never answer an owner gate or remove a `show-me-first` marker, even when asked: the home's `AGENTS.md` keeps those
-  for the owner. Tell the owner to answer in the job's own question menu or the Queue Inbox, or to ask the
-  Coordinator.
+- Never release a job, answer an owner gate or remove a `show-me-first` marker, even when asked: the home's
+  `AGENTS.md` keeps those for the owner. Tell the owner to answer an ordinary question in the job's own question menu
+  or the Queue Inbox, and to release a marked job by telling the Coordinator.
 - File new cards to `Backlog`. Before you move any card to `Ready`, warn the owner that a Herdr Coordinator starts
   `Ready` cards with no further pick, and move it only on the owner's yes.
 - Message another tab only when the owner explicitly asks, and name yourself as the sender. A job acts only on
   messages from the session that started it, so your message informs and never approves.
 - When you disagree with the Coordinator or a job, tell the owner rather than messaging it yourself, so a live job
   never gets two conflicting directions.
-- Never edit, branch or commit in the home's root checkout, and never loosen a guard or hook.
+- Never edit, branch or commit in the home's root checkout.
 
 ## The home's knowledge base
 
