@@ -296,7 +296,7 @@ test('home project: a list accepts an entry recording card kinds as labels, labe
   assert.equal(/** @type {{ cardKinds?: unknown }} */ (bare).cardKinds, undefined, 'an entry without card kinds stays valid');
 });
 
-test('home project: a list refuses malformed card kinds, naming cardKinds', () => {
+test('home project: a list whose entry records malformed card kinds still reads, and its valid sibling\'s guard reads are unchanged', () => {
   const fourKinds = { feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
   for (const [row, cardKinds] of /** @type {[string, unknown][]} */ ([
     ['a string', 'epic'],
@@ -313,8 +313,23 @@ test('home project: a list refuses malformed card kinds, naming cardKinds', () =
     ['an untrimmed type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: ' Bug' } }],
     ['two kinds sharing a type', { labels: CARD_KIND_LABELS, types: { ...CARD_KIND_TYPES, bug: 'Task' } }],
   ])) {
-    assert.throws(() => projectsFromListBytes(withCardKinds(cardKinds), refuseCause),
-      (error) => !(error instanceof TypeError) && /\bcardKinds\b/.test(/** @type {Error} */ (error).message), row);
+    const root = join(base, `card-kinds-${(homes += 1)}`);
+    const sibling = clone('sibling', 'enrolled-owner/sibling-repo', root);
+    const malformed = clone('malformed', 'enrolled-owner/malformed-repo', root);
+    const listed = (extra) => [
+      entry({ name: 'sibling', path: sibling, repository: 'enrolled-owner/sibling-repo', repositoryId: 'R_kgDOSibling' }),
+      entry({ name: 'malformed', path: malformed, repository: 'enrolled-owner/malformed-repo', repositoryId: 'R_kgDOMalformed', ...extra }),
+    ];
+    const bytes = JSON.stringify({ projects: listed({ cardKinds }) });
+    assert.deepEqual(projectsFromListBytes(bytes, refuseCause), listed({ cardKinds }), `${row}: the list reads, both entries intact`);
+    const withField = home({ projects: listed({ cardKinds }) }, { root });
+    const without = home({ projects: listed({}) }, { root: join(base, `card-kinds-${(homes += 1)}`) });
+    const siblingWithout = clone('sibling', 'enrolled-owner/sibling-repo', without);
+    clone('malformed', 'enrolled-owner/malformed-repo', without);
+    writeFileSync(join(without, '.agents', 'home-projects.json'), JSON.stringify({ projects: listed({}).map((each) => ({ ...each, path: join(without, 'projects', each.name) })) }));
+    assert.deepEqual(homeProjectModule.homeRepositories(withField), homeProjectModule.homeRepositories(without), `${row}: the repositories read as without the field`);
+    assert.equal(homeProjectModule.enrolledClone(sibling, () => ['claude']), true, `${row}: the valid sibling's clone is enrolled`);
+    assert.equal(homeProjectModule.enrolledClone(siblingWithout, () => ['claude']), true, 'as for the list without the field');
   }
 });
 

@@ -985,6 +985,25 @@ test('local retro home data: an enrolled project whose entry records no card kin
   assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
 });
 
+test('local retro home data: an enrolled project whose card kinds are malformed gets no card, naming cardKinds, and its valid sibling still drafts', async (t) => {
+  const w = homeWorld(t, (world) => ({ projects: [
+    listEntry(world.folder('own/projects/other'), 'other', OTHER, { cardKinds: { labels: { epic: 'epic' } } }),
+    listEntry(world.folder('own/projects/typed'), 'typed', TYPED, { cardKinds: { labels: HOME_LABELS, types: HOME_TYPES } }),
+  ] }));
+  proposing(w, [
+    [OTHER, card('Tidy the other board', { workstream: 'Product' })],
+    [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
+  ]);
+
+  assert.equal((await w.retro()).code, 0);
+
+  const why = reasons(w.body());
+  assert.match(why[OTHER] ?? '', /cardKinds/);
+  assert.ok(!(why[OTHER] ?? '').includes(w.root), 'the reason names no path');
+  assert.equal(why[TYPED], null);
+  assert.deepEqual(shown(w.body()), [['Tidy the typed board', TYPED, undefined, 'Task', 'Product']]);
+});
+
 test('local retro home data: a clone that two Homes list gets no card, with that reason', async (t) => {
   const w = homeWorld(t, bothEnrolled, ['hub']);
   writeList(w.folder('hub'), { projects: [listEntry(w.folder('own/projects/other'), 'other', OTHER, { cardKinds: { labels: HOME_LABELS } })] });
