@@ -1151,7 +1151,7 @@
     },
     {
       "path": ".codex/agents/oracle.toml",
-      "sha256": "b7d10ca21bf66e34196b12d93ea5f4c47c00f5e4dffb2028a1a78073a9abcd75"
+      "sha256": "8b2170dd0078c75762c615985e4fdc20cdfe386c0188d2312485489f61539310"
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/check-agents.test.mjs",
-      "sha256": "f01038bdd4c07c93a22fadd11ea1ab47a1f64523d82e83cf0244ca1c5ab762a5"
+      "sha256": "655295f7ac2034b8e168bbc413bb868284f62686521a125e3ad498a1b72da213"
     },
     {
       "path": "scripts/lib/checkout-context.mjs",
@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "12049856a50d0093e538708f076b4f217a035f1234059bf12ce3c148bf420642"
+      "sha256": "4d076628d054d8b6651ae7d3dc7ee4d10c7a26779288097fc19b66b78681d05c"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1865,11 +1865,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "81bc2b5c86645fe98873fefc6edd2e12ee690fe16ac1ae5fbf95c7224d7c0731"
+      "sha256": "8631f23700b89e2c8025e606b368ef303668de6ce7407fe9a649292220eb481e"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "d7ec872400b48bb77841cb462fa8d4037d3b78ddfdd295a5bdc9efa8aa55b1f4"
+      "sha256": "e49340c67413ab00ec7f3071cb963744d2b7387f53ad5221856b99a3f0ce84a2"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -1893,7 +1893,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "a597e6fecd9a526ddfa21e995c975053684dca57d3183a83e736f1c5bc377df1"
+      "sha256": "fd93dd95152dc9ffcbd0f6923cc3d7b9cc3f4f1c4b0f615f83a591de249f66f4"
     },
     {
       "path": "scripts/lib/settings.test.mjs",

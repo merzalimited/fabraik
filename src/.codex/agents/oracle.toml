@@ -1,6 +1,6 @@
 name = "oracle"
 description = "Escalation-tier deep reasoning — novel-arc design, epic decomposition, independent math derivation, stalled-bug diagnosis, design tiebreaks. Read-only; produces briefs/verdicts that feed the architect → builder → reviewer pipeline, never code. Spawn on an explicit escalation trigger, security-adjacent work included, or when the owner asks for its opinion on any subject; its brief never replaces the security review of a change, which stays with `security-reviewer`. NEVER as a routine plan/build/review rung."
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 developer_instructions = """

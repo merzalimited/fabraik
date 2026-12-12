@@ -150,7 +150,7 @@ test('settings state: the schema names each runtime\'s models, efforts and setti
         turnCaps: { oracle: 90, 'security-reviewer': 150 },
       },
       codex: {
-        models: ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra'],
+        models: ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra'],
         settings: ['model', 'model_reasoning_effort'],
       },
     },

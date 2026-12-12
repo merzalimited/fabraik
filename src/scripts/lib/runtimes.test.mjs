@@ -578,11 +578,11 @@ test('ANTI-REGRESSION: externalReviewUnavailable admits true or a real calendar 
 
 // new behaviour
 test('1159 readJobChoice names the runtime of a Claude Code or Codex model and refuses others', () => {
-  const known = 'opus, sonnet, haiku, fable, gpt-6-astra, gpt-6-sol, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna, gpt-6.2-sol, gpt-6.2-astra';
+  const known = 'opus, sonnet, haiku, fable, gpt-6-astra, gpt-6-sol, gpt-6.1-sol, gpt-6.1-terra, gpt-6-luna, gpt-6.2-sol, gpt-6.2-astra, gpt-6.3-astra';
   for (const model of ['opus', 'sonnet', 'haiku', 'fable']) {
     assert.deepEqual(readJobChoice(model, 'high'), { model, effort: 'high', runtime: 'claude' });
   }
-  for (const model of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
+  for (const model of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra']) {
     assert.deepEqual(readJobChoice(model, 'high'), { model, effort: 'high', runtime: 'codex' });
   }
   for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
