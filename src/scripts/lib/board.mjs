@@ -653,6 +653,9 @@ function fetchListedBoard(readListing, board) {
         isLast ? 'the last page still reports hasNextPage' : `page ${index + 1} of ${pages.length} reports no next page`,
       ));
     }
+    if (page.hasNextPage && page.totalCount === 0) {
+      throw new Error(boardItemsReadError('a page reports 0 items yet claims a next page'));
+    }
     if (page.hasNextPage) {
       if (usedCursors.has(page.endCursor)) {
         throw new Error(`board pagination received repeated endCursor: ${page.endCursor}`);

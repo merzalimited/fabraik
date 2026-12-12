@@ -1395,7 +1395,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "de5cf2ccb736bed8787183e2507a1b2950e515a7344df1db00119a6413460e0e",
+      "sha256": "9377386ee615197941078c8fbbe307326409308e9af5f643c43c0cbf5ec8796c",
       "executable": true
     },
     {
@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "b675493411622dc1f0f13adcff9ab8139afa93f1b3a6b41e2714891d6b466a55"
+      "sha256": "f90846c5be6a7253f0f0ab92d326866bb42920d23687e38b067952ccfd111360"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
@@ -1553,11 +1553,11 @@
     },
     {
       "path": "scripts/lib/board.mjs",
-      "sha256": "50aa55cbf721b335cd21d758d2ac92200a72d7346e4b95398440a9cf0b73f145"
+      "sha256": "9e0ac1a40385eacc51ac2383affae9aff71c8e4f7eccaea0c47b86980727f500"
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "510fb42ba47430aad6e1d9ef6640ab108fe89ea1b02a5e02348dc78eada19da3"
+      "sha256": "ddb0417f6d6010d3e74b8e7f39d3235e667a1983ff7bf4fc02bcb3cac894e281"
     },
     {
       "path": "scripts/lib/check-agents.mjs",

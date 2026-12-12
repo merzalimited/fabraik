@@ -479,6 +479,18 @@ test('fetchBoard rejects a short read and accepts an exact one', () => {
   );
 });
 
+// A page that counts no items cannot honestly point to another page.
+test('new behaviour: fetchBoard refuses a listing that reports no items yet claims another page', () => {
+  const emptyPage = (hasNextPage, endCursor) => leanBoardPage([], { totalCount: 0, pageInfo: { hasNextPage, endCursor } });
+  const fetchPages = (...pages) => fetchBoard(boardReadExec({ board: pages }).exec);
+
+  assert.deepEqual(fetchPages(emptyPage(false, null)), []);
+  assert.throws(
+    () => fetchPages(emptyPage(true, 'empty-page-cursor'), emptyPage(false, null)),
+    /incomplete board items read.*reports 0 items.*next page.*rerun/i,
+  );
+});
+
 // Guard 6: the walk must be one project's, read against one field schema. A page
 // answered for a different project, or read after the Status/routing options changed
 // mid-walk, is two half-boards spliced together — every rule downstream would judge
