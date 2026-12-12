@@ -3260,7 +3260,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: ten real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and nineteen in-process scenario cases, no network.
+// Recurring cost: ten real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and twenty-five in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -3537,6 +3537,68 @@ test('an unreadable helper branch listing removes no helper and is reported', { 
   assert.ok(outLines(result).some((line) => line.startsWith('retained helper branches refs/heads/worktree-agent-*: ')), `missing retained helper branches refs/heads/worktree-agent-*\n${JSON.stringify(result)}`);
   assert.equal(result.exitCode, 4, JSON.stringify(result));
   assert.deepEqual(helperChanges(s, path), []);
+});
+
+// new behaviour
+test('a malformed helper listing record still stops helper retirement', { skip: SKIP_POSIX }, async (t) => {
+  for (const [name, record] of [['a missing field', `refs/heads/worktree-agent-a1\0${HELPER_TIP}\n`], ['a bad object id', 'refs/heads/worktree-agent-a1\0zzzz\0wip s1\n']]) {
+    await t.test(name, async (t) => {
+      const s = scenario(t);
+      const path = scenarioHelper(s);
+      s.state.answers[HELPER_LISTING_KEY] = reply(0, record);
+
+      const result = await s.cleanup(['23']);
+      const report = JSON.stringify(result);
+
+      assert.ok(outLines(result).some((line) => line.startsWith('retained helper branches refs/heads/worktree-agent-*: ')), `missing retained helper branches refs/heads/worktree-agent-*\n${report}`);
+      assert.equal(result.exitCode, 4, report);
+      assert.deepEqual(helperChanges(s, path), []);
+    });
+  }
+});
+
+// new behaviour
+test('a helper listing with a branch outside the helper pattern skips that branch', { skip: SKIP_POSIX }, async (t) => {
+  const s = emptyScenario(t);
+  s.state.prs = [listedPr()];
+  Object.assign(s.state.answers, landedAnswers(HEAD));
+  scenarioHelper(s, { remnant: true });
+  // A valid Git branch name the listing's glob matches but the helper pattern does not.
+  s.state.helpers.push({ id: 'recovery.v2', tip: MOVED, subject: TRANSPORT });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assert.ok(outLines(result).includes('removed helper branch worktree-agent-a1'), `missing removed helper branch worktree-agent-a1\n${report}`);
+  assert.deepEqual(outLines(result).filter((line) => line.includes('recovery.v2') || line.startsWith('retained helper branches ')), [], report);
+  assert.deepEqual(s.calls.filter((call) => call.some((arg) => arg.includes('recovery.v2'))), [], report);
+  assert.equal(s.state.helpers[1].tip, MOVED);
+});
+
+// new behaviour
+test('a sweep reports each unattributed helper once', { skip: SKIP_POSIX }, async (t) => {
+  for (const name of ['no card', 'one card', 'two cards']) {
+    await t.test(name, async (t) => {
+      const s = name === 'no card' ? emptyScenario(t) : scenario(t);
+      if (name === 'two cards') {
+        const own = '7'.repeat(40);
+        s.state.jobs = { 24: { tip: own, prs: [] } };
+        s.state.commits = { [own]: { inMain: reply(0) } };
+      }
+      // An unattributed helper branch with its worktree, and a helper worktree on a branch no listing names.
+      scenarioHelper(s, { subject: 'wip s1' });
+      const other = join(s.mainDir, '.claude', 'worktrees', 'agent-b2');
+      mkdirSync(other, { recursive: true });
+      s.state.records.push({ path: other, branch: 'refs/heads/scratch', head: HELPER_TIP });
+
+      const result = await s.cleanup(['--sweep']);
+      const report = JSON.stringify(result);
+
+      const count = (line) => outLines(result).filter((each) => each === line).length;
+      assert.equal(count(`unattributed helper branch worktree-agent-a1 at ${HELPER_TIP}: no transport commit names a card; left in place`), 1, report);
+      assert.equal(count(`unattributed helper worktree ${other}: no helper branch names a card; left in place`), 1, report);
+    });
+  }
 });
 
 // new behaviour
@@ -7548,6 +7610,56 @@ test("--helpers in an enrolled clone holds every helper for the Home's project s
   assert.deepEqual(f.effects().map(({ command, args }) => [command, args]), [], result.report);
   assert.equal(helperRegistered(f, helper.path), true);
   assert.equal(helperTip(f, 'a1').stdout.trim(), helper.tip);
+});
+
+// new behaviour
+test('closeout under Herdr with the job branch absent retires a landed helper without a branch proof failure', CLEANUP_GATE_LINUX, async (t) => {
+  const f = cleanupGateFixture(t);
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  // A first closeout keeps the helper for a file it holds and removes the job's worktree and branch under its saved proof.
+  const settings = placeFile(join(helper.path, 'node_modules', 'local-settings.json'));
+  const first = await f.start(['23']).result;
+  assert.ok(reportLines(first.stdout).includes('removed branch job/23'), first.report);
+  assert.ok(readPresent(f.checkpoint), first.report);
+  rmSync(dirname(settings), { recursive: true });
+
+  const result = await f.start(['23']).result;
+
+  const lines = reportLines(result.stdout);
+  assert.deepEqual(lines.filter((line) => line.startsWith('retained helper ')), [], result.report);
+  assert.ok(lines.includes('removed helper branch worktree-agent-a1'), `missing removed helper branch worktree-agent-a1\n${result.report}`);
+  assert.equal(helperRegistered(f, helper.path), false);
+  assert.equal(helperTip(f, 'a1').status, 1);
+});
+
+// new behaviour
+test('helper retirement under a Herdr cleanup scope acts on the inventory read under the lock', CLEANUP_GATE_LINUX, async (t) => {
+  const f = cleanupGateFixture(t);
+  // job/23 takes fetched main and then the helper's one change, so the helper's work has landed on it.
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  fixtureGit(f, '-C', f.worktree, 'merge', '-q', '--ff-only', 'main');
+  writeFileSync(join(f.worktree, 'slice.txt'), 'slice\n');
+  fixtureGit(f, '-C', f.worktree, 'add', '--', 'slice.txt');
+  fixtureGit(f, '-C', f.worktree, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'job changes');
+  const release = await cleanupLockHolder(f.lock, f.options);
+  const running = f.start(['23', '--helpers'], { barrier: true });
+  let waited;
+  try {
+    waited = await running.waited;
+    // While the run waits for the lock, the helper's worktree is removed and only its branch is left.
+    if (waited) fixtureGit(f, 'worktree', 'remove', helper.path);
+  } finally {
+    await release();
+  }
+  const result = await running.result;
+  const lines = reportLines(result.stdout);
+
+  assert.equal(waited, true, `cleanup did not reach real cleanup.lock contention\n${result.report}`);
+  assert.deepEqual(lines.filter((line) => line.startsWith(`retained helper worktree ${helper.path}`)), [], result.report);
+  assert.ok(lines.includes('removed helper branch worktree-agent-a1'), `missing removed helper branch worktree-agent-a1\n${result.report}`);
+  assert.equal(result.status, 0, result.report);
+  assert.equal(helperTip(f, 'a1').status, 1);
 });
 
 // new behaviour: card #250's review repair. A Home whose list or fetched main cannot be read, or whose entry records a
