@@ -418,6 +418,13 @@ describe, with these differences and additions.
 
 A project job under a home starts as [the home job reference](../.agents/skills/resume/references/home-job.md) says.
 
+### Optional: add a Home Chief
+
+A home can run an optional Chief: an advisor in its own Herdr tab at the home's root that explains waiting decisions
+and pushes back, while the Coordinator keeps running jobs. It adds no script, setting, seat or `AGENTS.md` line, and a
+home without it is unaffected. [Add a Home Chief advisor](INSTALL-HOME-CHIEF.md) gives the steps and a starter
+charter.
+
 ## Next steps
 
 - [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md) starts each runtime with the settings the hooks need.

@@ -13,6 +13,7 @@ section that hold it.
 | [Ship your first Fabraik card](GETTING-STARTED.md) | Tutorial | Install Fabraik in a new repository and ship its first card |
 | [Install the workflow](INSTALL-WORKFLOW.md) | How-to | Install the workflow into a new GitHub repository on a branch |
 | [Install a home repository](INSTALL-WORKFLOW.md#install-a-home-repository) | How-to | Install the one private repository you run Fabraik from |
+| [Add a Home Chief advisor](INSTALL-HOME-CHIEF.md) | How-to | Add an optional advisor tab to a home, with a starter charter |
 | [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md) | How-to | Start each runtime with its supported permissions and trust the project |
 | [Complete the project documents](INSTALL-SETUP.md) | How-to | Fill the starter documents through guided setup |
 | [Record kind as an issue type](INSTALL-ISSUE-TYPES.md) | How-to | Move each card's kind from a label to a GitHub issue type |
