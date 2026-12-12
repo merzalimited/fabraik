@@ -235,7 +235,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "8d17e4e5b4ca39ffa8b69657c33edf4ef60c95d4e9e98eaf0533eeb825dc8a88"
+      "sha256": "411caf6251c7a1d4dc6c2517f818bd1793bcb2614ac9cea6b902360f9fa59204"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -903,7 +903,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "8d17e4e5b4ca39ffa8b69657c33edf4ef60c95d4e9e98eaf0533eeb825dc8a88"
+      "sha256": "411caf6251c7a1d4dc6c2517f818bd1793bcb2614ac9cea6b902360f9fa59204"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
