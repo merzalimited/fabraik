@@ -1316,7 +1316,7 @@ test('ANTI-REGRESSION: automated Codex Herdr startup witnesses the registered ch
 // needs the live binding and roster placement; branch work and publishing also need the bound job worktree, wherever a
 // `-C` aims them. Oracle: the plan's C3a rows, with literal Home layout paths and commands, and card #250's witness layout
 // (root the product clone, launchFolder the Home). Recurring cost: one disposable Home fixture (a Home, its clone and two
-// linked job worktrees) and sixteen installed hook starts, no network.
+// linked job worktrees), one plain fixture for the outside-a-Home row, and twenty-nine installed hook starts, no network.
 test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home job worktree and placement and witnesses product root with Home launch folder", {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
 }, async (t) => {
@@ -1376,6 +1376,20 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(git('-C', job, 'rev-parse', 'HEAD'), head);
   });
+  await t.test('at a Home whose marker lookup fails, an unreadable terminal identity is still refused by the guard, not by a crash', () => {
+    // The hook's operating root is the Home folder; a self-linking `.agents` makes resolving the marker path throw ELOOP.
+    const [agents, aside] = [join(home, '.agents'), join(home, '.agents-aside')];
+    const calls = ghCalls().length;
+    renameSync(agents, aside);
+    symlinkSync('.agents', agents);
+    try {
+      assert.equal(decide('git commit -m wip', job, { jobRecord: null }), 'refused');
+    } finally {
+      rmSync(agents);
+      renameSync(aside, agents);
+    }
+    assert.deepEqual(ghCalls().slice(calls), []);
+  });
   await t.test('outside a Home, an unreadable terminal identity still refuses only publication', (row) => {
     const plain = witnessHookFixture(row, 'codex');
     const { status, stderr } = plain.hook({ judge: true, workdir: plain.record.worktree.path,
@@ -1399,6 +1413,22 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
       startupOtherProject: decide('node scripts/resume-start.mjs --home-job other 7 codex', home),
       startupOtherCard: decide('node scripts/resume-start.mjs --home-job fixture 8 codex', home),
     }, { otherCard: 'refused', otherProject: 'refused', startupOtherProject: 'refused', startupOtherCard: 'refused' });
+    assert.deepEqual(ghCalls().slice(calls), []);
+    assert.equal(worktrees(), listed);
+  });
+  await t.test('after a valid bind and before its worktree exists, a quoted bound project, a claim check and a startup preflight are admitted, and a claim check that also claims another card or a repository-job startup is refused', () => {
+    const [calls, listed] = [ghCalls().length, worktrees()];
+    assert.deepEqual({
+      quotedClaim: decide('node scripts/board-claim.mjs 7 --project "fixture" --intake intake.md --runtime Codex', home),
+      quotedStartup: decide('node scripts/resume-start.mjs --home-job "fixture" 7 codex', home),
+      checkOtherCard: decide('node scripts/board-claim.mjs 8 --project fixture --intake intake.md --check', home),
+      preflightOtherCard: decide('node scripts/resume-start.mjs --home-job fixture 8 codex --preflight-only', home),
+      checkAndClaimOtherCard: decide('node scripts/board-claim.mjs 8 --project fixture --intake intake.md --check --runtime Codex', home),
+      repoJobStartup: decide('node scripts/resume-start.mjs --repo-job 7 codex 0123456789abcdef0123456789abcdef01234567', home),
+    }, {
+      quotedClaim: 'admitted', quotedStartup: 'admitted', checkOtherCard: 'admitted', preflightOtherCard: 'admitted',
+      checkAndClaimOtherCard: 'refused', repoJobStartup: 'refused',
+    });
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(worktrees(), listed);
   });
