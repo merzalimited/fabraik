@@ -157,9 +157,9 @@ const isCleanRelative = (path) =>
   !isAbsolute(path) && path === normalize(path) && path !== '.' && path !== '..' && !path.startsWith('../') &&
   !CONTROL.test(path);
 
-// { issue, scratch } for a job, { sweep } for every job, or { check } for a read-only check
-// of paths, duplicates dropped in order, or { error } for anything else.
-/** @returns {{ error?: string, sweep?: true, check?: string[], issue?: string, scratch?: string[] }} */
+// { issue, scratch } for a job, { issue, helpers } for a job's helpers, { sweep } for every job, or { check } for a
+// read-only check of paths, duplicates dropped in order, or { error } for anything else.
+/** @returns {{ error?: string, sweep?: true, check?: string[], issue?: string, scratch?: string[], helpers?: true }} */
 export function parseCleanupArgs(args) {
   let parsed;
   try {
@@ -171,12 +171,19 @@ export function parseCleanupArgs(args) {
         scratch: { type: 'string', multiple: true },
         check: { type: 'string', multiple: true },
         sweep: { type: 'boolean' },
+        helpers: { type: 'boolean' },
       },
     });
   } catch (error) {
     return { error: /** @type {Error} */ (error).message };
   }
   const { positionals, values } = parsed;
+  if (values.helpers) {
+    if (args.length !== 2 || positionals.length !== 1 || !POSITIVE_INTEGER.test(positionals[0])) {
+      return { error: '--helpers takes one issue number and no other flag' };
+    }
+    return { issue: positionals[0], helpers: true };
+  }
   if (values.sweep) {
     if (args.length !== 1) return { error: '--sweep takes no issue number and no other flag' };
     return { sweep: true };
@@ -297,6 +304,38 @@ export async function sweepJob(request, seams) {
     const job = prepareJob(request, operating, scope ? undefined : initial);
     const admitted = scope && job.local ? await admitLocalJob(scope, job, operating, outerProtection()) : job;
     return admitted.result ?? admitted.finish();
+  }, display);
+}
+
+// A mid-job run retires the card's helpers whose work its own job branch holds, in the same repository transaction, and
+// never reads the card or removes the job's worktree or branch. A job branch that moves before an effect retains it.
+export async function retireJobHelpers(request, seams) {
+  const job = `job/${request.issue}`;
+  const display = (reason) => heldSingle(request, reason, `helpers of ${job}`);
+  const inventory = inspectJob(request, seams);
+  if ('failure' in inventory) return failure(inventory.failure);
+  if ('held' in inventory) return display(inventory.held);
+  return repositoryCleanup(seams, inventory.records[0].path, async (operating) => {
+    const { helpers, records, refusal, worktree } = inventory;
+    const issue = Number(request.issue);
+    const own = 'byCard' in helpers ? helpers.byCard.get(issue) ?? [] : [];
+    const report = createReport();
+    if (refusal) {
+      retainHelperTargets(helpers, own, records, report, refusal);
+      return report.finish();
+    }
+    const git = gitCommand(operating);
+    const tip = () => observedLine(git('rev-parse', '--verify', '--quiet', `refs/heads/${job}`));
+    const commit = tip();
+    if (!commit || !FULL_COMMIT.test(commit)) {
+      retainHelperTargets(helpers, own, records, report, `${job} could not be read`);
+      return report.finish();
+    }
+    const recheck = () => (tip() === commit ? null : `${job} moved during the check`);
+    const docker = own.length ? dockerSnapshot(operating) : null;
+    retireHelpers(issue, helpers, { commit, recheck, jobPath: worktree?.path },
+      { seams: operating, git, records, docker, note: report.line, proof: recheck }, report, { notes: true });
+    return report.finish();
   }, display);
 }
 

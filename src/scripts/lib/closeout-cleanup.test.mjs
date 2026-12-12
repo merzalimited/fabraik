@@ -3259,7 +3259,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: eight real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and thirteen in-process scenario cases, no network.
+// Recurring cost: seven real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and fourteen in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
