@@ -522,13 +522,23 @@ function expectedCardKinds(project, gh, config) {
   return expected;
 }
 
-function checkEnrollmentCardKinds(project, gh, config) {
+// `toRecord` receives the value to record before a failure that has one is thrown, for the line printed after the check line.
+function checkEnrollmentCardKinds(project, gh, config, toRecord) {
   const expected = expectedCardKinds(project, gh, config);
-  const record = `Record "cardKinds": ${JSON.stringify(expected)}.`;
-  // The value to record leads, because the check line is cut at 300 characters.
-  if (project.cardKinds === undefined) throw new Error(`${record} The entry records no cardKinds.`);
-  if (!isDeepStrictEqual(project.cardKinds, expected)) {
-    throw new Error(`${record} The entry records cardKinds ${JSON.stringify(project.cardKinds)}, not the product's.`);
+  const fail = (detail) => {
+    toRecord(expected);
+    throw new Error(detail);
+  };
+  const recorded = project.cardKinds;
+  if (recorded === undefined) fail('The entry records no cardKinds.');
+  const problem = cardKindsProblem(recorded);
+  if (problem) fail(`The entry's cardKinds ${problem}.`);
+  if (config === undefined) {
+    if (recorded.types !== undefined && project.readBoard(gh).ownerType !== 'organization') {
+      fail("The entry's cardKinds declares types, which only an organization's board has.");
+    }
+  } else if (!isDeepStrictEqual(recorded, expected)) {
+    fail(`The entry records cardKinds ${JSON.stringify(recorded)}, not the product's.`);
   }
 }
 
@@ -610,20 +620,26 @@ export async function checkEnrollment({ readProject, gh, herdrApp, hc, print }) 
   });
   check('Main Herdr setting', () => checkMainHerdrSetting(listed()));
   check('Board schema', () => checkEnrollmentBoard(listed(), gh));
-  // The product's configuration is imported before the checks because an import is asynchronous and `check` is not.
-  /** @type {{ config?: object, error?: unknown }} */
+  // The product's configuration is imported before the checks because an import is asynchronous and `check` is not. Only a
+  // clone whose origin verified is asked for its code.
+  /** @type {{ config?: object, failed?: boolean, error?: unknown }} */
   const product = {};
-  if (project && existsSync(join(project.root, 'scripts', 'lib', 'board-config.mjs'))) {
+  if (project && origin !== undefined && existsSync(join(project.root, 'scripts', 'lib', 'board-config.mjs'))) {
     try {
       product.config = await import(pathToFileURL(join(project.root, 'scripts', 'lib', 'board-config.mjs')).href);
     } catch (error) {
+      product.failed = true;
       product.error = error;
     }
   }
+  let toRecord;
   check('Card kinds', () => {
-    if (product.error !== undefined) throw new Error(`The product's scripts/lib/board-config.mjs cannot be imported: ${reasonOf(product.error)}`);
-    checkEnrollmentCardKinds(listed(), gh, product.config);
+    if (origin === undefined) throw new Error('Unavailable without a verified clone origin.');
+    if (product.failed) throw new Error(`The product's scripts/lib/board-config.mjs cannot be imported: ${reasonOf(product.error)}`);
+    checkEnrollmentCardKinds(listed(), gh, product.config, (value) => { toRecord = value; });
   });
+  // The check line is cut at 300 characters, so the whole value to record follows it on a line of its own.
+  if (toRecord !== undefined) print(`Record "cardKinds": ${JSON.stringify(toRecord)}`);
   check('Folder key', () => {
     const { key, sharedKey, placement } = listed();
     if (placement) throw new Error(placement);
