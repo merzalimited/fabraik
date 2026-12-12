@@ -234,14 +234,15 @@ snapshot with the command of `cross-review` section 1 once, to `.claude/worklog/
 attempt folder, and pass that file to the review runner with `--card`, to a manual or single-seat route as its
 `<out>/card.md`, and to `security-reviewer`. Every `security-reviewer` route, a scoped repair pass included, also gets
 the approved plan at `.claude/worklog/<branch>-plan.md`, where the session first saves its own short plan; a cloud draft
-finished locally has none, so its review stops and goes to the owner. Once `node scripts/job-evidence.mjs --pre-review`
-exits 0 with the `--evidence` and `--pending` text the runner will get, `--pending` naming `security-reviewer`, start
-`security-reviewer` on base `git merge-base origin/main HEAD` and head `git rev-parse HEAD`, then invoke the runner or
-launch the primary under a fresh attempt name, with no fetch or commit in between, so both freeze the same base and
-head. The pair's barrier does not wait for it, but no repair, edit or commit starts in the job worktree while its
-attempt runs, so its findings are settled with the pair's. Its envelope is validated and saved on its own as this
-section says, its findings are settled as **Repair** in [review-and-push.md](review-and-push.md) says, its repair passes
-counting under the [Repair stop](#repair-stop), and delivery still waits for its validated verdict.
+finished locally has none, so its review stops and goes to the owner, since a verdict without the plan's threat boundary
+judges against an assumed one. Once `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and
+`--pending` text the runner will get, `--pending` naming `security-reviewer`, start `security-reviewer` on base `git
+merge-base origin/main HEAD` and head `git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh
+attempt name, with no fetch or commit in between, so both freeze the same base and head. The pair's barrier does not
+wait for it, but no repair, edit or commit starts in the job worktree while its attempt runs, so its findings are
+settled with the pair's. Its envelope is validated and saved on its own as this section says, its findings are settled
+as **Repair** in [review-and-push.md](review-and-push.md) says, its repair passes counting under the [Repair
+stop](#repair-stop), and delivery still waits for its validated verdict.
 
 Where a Codex-built job's Claude Code dispatch hit a quota, login or service failure, try the [Antigravity Claude
 fallback](#antigravity-claude-fallback) first if eligible. When authorization is declined, an outage leaves no other
