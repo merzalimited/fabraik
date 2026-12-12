@@ -2007,11 +2007,11 @@
     },
     {
       "path": ".agents/skills/fabraik-setup/SKILL.md",
-      "sha256": "74cb443d55f2d130ddb03c34f8ec880b32f8acaa6d1f8cdc34190f016f750cb9"
+      "sha256": "d22d0dfb4be31ff765b3e7195fcf9f821bdc52c559a599c9baf59f5007a4c5af"
     },
     {
       "path": ".claude/skills/fabraik-setup/SKILL.md",
-      "sha256": "74cb443d55f2d130ddb03c34f8ec880b32f8acaa6d1f8cdc34190f016f750cb9"
+      "sha256": "d22d0dfb4be31ff765b3e7195fcf9f821bdc52c559a599c9baf59f5007a4c5af"
     },
     {
       "path": ".agents/skills/create-verification-skill/SKILL.md",
