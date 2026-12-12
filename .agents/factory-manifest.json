@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "b369f6e371519899740cc279628acb3cdfdf97175c1cb7cf5fabdd75542ea3b3"
+      "sha256": "6dcb55ec26994812889b5d85afbd3b2b30a0945b227e8feca792e6df6eb98991"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -287,7 +287,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "365dc9657db83b44ac06f31bb0b48c6b4ae69ce09030031d242470b9c8d40299"
+      "sha256": "ddd3c4c20dfdcf33cc1cb46b7f019e736b579a83bfd3b903d90702934498d1e4"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "365dc9657db83b44ac06f31bb0b48c6b4ae69ce09030031d242470b9c8d40299"
+      "sha256": "ddd3c4c20dfdcf33cc1cb46b7f019e736b579a83bfd3b903d90702934498d1e4"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
