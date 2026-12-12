@@ -466,11 +466,18 @@ export function blockReason(cmd, checkout, {
   // A word as the shell hands it on: each escaped character, quoted span and bare character of it, unquoted and joined.
   const unquoteWord = (word) => word.replace(new RegExp(WORD_PIECE, 'g'), (piece) => (piece.length === 1 ? piece : piece[0] === '\\' ? piece[1] : piece.slice(1, -1)));
   // A Herdr job's command is read as segments of such words, split at each unquoted separator, with the assignments
-  // that lead a segment left out.
+  // that lead a segment left out. The words are read as Bash reads them: line continuations outside single quotes are
+  // removed and a word-initial `#` comment is dropped.
   if (herdrJob || herdrTerminal || homeCodex) {
     /** @type {string[][]} */
     const segments = [[]];
-    for (const [, word] of deheredoc.matchAll(new RegExp(String.raw`((?:${WORD_PIECE})+)|[;&|()\n]`, 'g'))) {
+    const bashText = deheredoc.replace(new RegExp(`${QUOTED_SPAN}|${ESCAPED}`, 'g'), (span) => {
+      if (span[0] === "'") return span;
+      if (span[0] === '"') return span.replace(/\\[\s\S]/g, (pair) => (pair === '\\\n' ? '' : pair));
+      return span === '\\\n' ? '' : span;
+    });
+    for (const [, comment, word] of bashText.matchAll(new RegExp(String.raw`(#[^\n]*)|((?:${WORD_PIECE})+)|[;&|()\n]`, 'g'))) {
+      if (comment !== undefined) continue;
       if (word === undefined) segments.push([]);
       else if (/** @type {string[]} */ (segments.at(-1)).length || !/^\w+=/.test(word)) /** @type {string[]} */ (segments.at(-1)).push(unquoteWord(word));
     }

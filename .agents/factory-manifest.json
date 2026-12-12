@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "b2b22266c816657c25f44266ca3764de3b849898998f1d909b8472925430e7a0"
+      "sha256": "f5705419db5f012f291e6783d5499e531da6365fc8f4e0ea3410363df532bc90"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
