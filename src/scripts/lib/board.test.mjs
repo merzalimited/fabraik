@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { installFakeGh } from './fake-gh.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GITHUB_KIND_TYPES_TEST_CONFIG, GITHUB_TEST_CONFIG, MARKDOWN_TEST_CONFIG, NEEDS_PARSER, copyToolkit, flagLiterals, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
@@ -3010,7 +3010,7 @@ const intakeFolder = () => {
   intakeFolders.push(folder);
   return folder;
 };
-const listPathOf = (home) => join(home.root, '.agents', 'home-projects.json');
+const listPathOf = (home) => join(realpathSync.native(home.root), '.agents', 'home-projects.json');
 // An organization project's recorded card kinds, whose epic is the native type Initiative.
 const INITIATIVE_KINDS = { labels: ENROLLED_KINDS.labels, types: { epic: 'Initiative', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' } };
 const noKindsHome = enrolledHome(GITHUB_TEST_CONFIG, { kinds: false });
