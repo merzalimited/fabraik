@@ -10525,6 +10525,8 @@ test('307 admits only a native codex the openai-codex package records and only r
   }
   assert.throws(() => queryCodexPackage({ lstat: world({ [entry]: node('directory', 1000, 0o755) }).lstat,
     run: (file, args) => (args.at(-2) === '-Qlq' ? `${library}\n` : `openai-codex ${full}\n`) }), isRefusal, 'a package entry another user owns');
+  assert.throws(() => queryCodexPackage({ lstat: world({ [`${entry}/files`]: node('file', 1000, 0o644) }).lstat,
+    run: (file, args) => (args.at(-2) === '-Qlq' ? `${library}\n` : `openai-codex ${full}\n`) }), isRefusal, 'a files record another user owns');
   assert.throws(() => queryCodexPackage({ lstat: world().lstat, run: (file, args) => (args.at(-2) === '-Qlq' ? `${library}\n` : 'openai-codex-other 1-1\n') }),
     isRefusal, 'a query that is not the package');
 
