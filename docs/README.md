@@ -41,6 +41,7 @@ captures a decision or measurement.
 | [INSTALL.md](INSTALL.md) | instruction | Routing page: the page and section that hold each part of the install guide. |
 | [GETTING-STARTED.md](GETTING-STARTED.md) | instruction | Tutorial: install Fabraik into a new GitHub repository, ship its setup card, then pick your first product card. |
 | [INSTALL-WORKFLOW.md](INSTALL-WORKFLOW.md) | instruction | Install the Fabraik workflow into a new GitHub repository on a branch, from a fixed release. |
+| [INSTALL-HOME-CHIEF.md](INSTALL-HOME-CHIEF.md) | instruction | Add an optional Chief advisor tab to a home, beside its Coordinator, with a portable starter charter. |
 | [INSTALL-RUNTIME-TRUST.md](INSTALL-RUNTIME-TRUST.md) | instruction | Start each selected runtime with its supported permissions, and trust the installed project. |
 | [INSTALL-SETUP.md](INSTALL-SETUP.md) | instruction | Confirm the safety floor through guided setup that waits for your confirmation, then complete the other starter documents through follow-up cards. |
 | [INSTALL-ISSUE-TYPES.md](INSTALL-ISSUE-TYPES.md) | instruction | Make each card's kind a native GitHub issue type instead of a label, after installation. |
