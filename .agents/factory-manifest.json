@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "0d1196a6edab7fea20f9e6349ab71706e82b4467728db4af10fcd74ae0d9f3e8"
+      "sha256": "fdfad038bb850d0a3d7a1e781355885891188122659dc756f9826fe57f1e8878"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",

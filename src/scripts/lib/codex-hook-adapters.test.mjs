@@ -21,7 +21,6 @@ import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindCodexHerdrJob, checkedDeliveryCwd, codexCommandForGuard, codexCwdForGuard, codexHandoffHook } from './codex-hook-adapters.mjs';
 import * as adapters from './codex-hook-adapters.mjs';
-import { codexBindingPath, readCodexBinding } from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { SETTINGS_PATH, treeSettings } from './runtimes.mjs';
@@ -507,6 +506,7 @@ console.log(reply);
 test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab, repository and pin', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {
+  const { codexBindingPath } = await import('./coordinator.mjs');
   const { result, home, clone, workflow, thread, env } = await enrolledCodexBind(t);
   assert.equal(result, '', result);
   assert.deepEqual(JSON.parse(readFileSync(codexBindingPath(home, 't14g', env), 'utf8')), {
@@ -520,6 +520,7 @@ test('89 binds an enrolled Codex job to the Home Coordinator, product space, tab
 test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, repository, launch scope or second Coordinator, writing no record', {
   skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
 }, async (t) => {
+  const { codexBindingPath } = await import('./coordinator.mjs');
   const productSpace = (inventory) => inventory.spaces.find(({ id }) => id === 'spP');
   const withoutMark = (terminal, mark) => {
     terminal.argv = terminal.argv.filter((word) => !word.startsWith(`${mark}=`));
@@ -593,8 +594,9 @@ test('89 refuses an enrolled Codex bind on a mismatched parent, tab, project, re
 
 // new behaviour
 test('89 refuses a version 2 record whose projectRoot is relative, not canonical or the Home', {
-  skip: process.platform !== 'linux',
-}, (t) => {
+  skip: process.platform !== 'linux' || !treeSettings(ROOT).herdr,
+}, async (t) => {
+  const { codexBindingPath, readCodexBinding } = await import('./coordinator.mjs');
   const { root: dir, repo: home } = freshRepo(t);
   const clone = join(home, 'projects', 'product');
   mkdirSync(clone, { recursive: true });
