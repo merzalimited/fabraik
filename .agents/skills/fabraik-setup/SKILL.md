@@ -79,8 +79,9 @@ has it.
 **File the follow-ups with blockers.** First look in the setup job's worklog for to-tickets' publication record. With
 one, resume that batch as to-tickets says under "Resume an interrupted publication", taking the owner's yes again where
 `AGENTS.md` requires it; a card that already carries the setup blocker still goes through it, because the blocker alone
-does not show the card reached `Backlog`. With none, ask the owner whether any follow-up card was already filed, and if
-one was, write nothing until the owner names those cards. Otherwise, after the floor commit, propose through
+does not show the card reached `Backlog`. With none on a rerun whose branch already held the floor commit, ask the
+owner whether any follow-up card was already filed, since one filed before the record existed would be filed twice, and
+if one was, write nothing until the owner names those cards. Otherwise, after the floor commit, propose through
 to-tickets, each with the setup card as its open blocker in the tracker's native form (GitHub, Markdown
 `Blocked by:`, Jira, Azure DevOps and Linear each have one). Every card that carries the blocker waits in `Backlog`,
 never `Ready`, until the closeout report: a newly filed card, a card the observer is folded into, and an existing
