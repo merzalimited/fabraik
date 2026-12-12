@@ -1513,7 +1513,7 @@
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
-      "sha256": "bc77a63324672d76c8309dbeca166aef7204721bada4274f6b1b75365dd90703"
+      "sha256": "ba32e2d672f6784eeb6a6405655847f71b2f6ec4103d0f7f6a8b92c503d53359"
     },
     {
       "path": "scripts/lib/board-linear.mjs",
@@ -1565,7 +1565,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "7e0ee6d2e6d3c11f36d5bb73f7a00400b1954d1efde3b507129402143137865b"
+      "sha256": "8a5d39b09f783fa598e7be02474c3324da01767bf95c5c1d7f5173f5668a1c88"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
