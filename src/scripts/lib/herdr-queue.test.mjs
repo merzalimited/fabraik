@@ -2197,6 +2197,88 @@ test("a write on a clone listed only through its home is refused with the home's
   }
 });
 
+// new behaviour (card #296 review repair Q1): a write on a clone listed under an unreadable Home's projects folder is refused
+// with that Home's cause where a readable Home enrolls that Home or the listed path resolves elsewhere. Oracle: card #296
+// acceptance criterion 3 and the R2 cause text, every write shape exit 1 with the cause and no call but `--projects` anywhere.
+test("a write on a clone under an unreadable home's projects folder is refused with that home's cause where a readable home enrolls that home or the listed path resolves elsewhere", async (t) => {
+  for (const name of ['the unreadable home is itself enrolled by a readable outer home', "the clone's listed path lies under the unreadable home but resolves elsewhere"]) {
+    await t.test(name, async (t) => {
+      const route = homeRoute(t);
+      const outer = join(route.base, 'outer');
+      const second = join(route.base, 'second');
+      const nested = name.startsWith('the unreadable');
+      const unreadable = nested ? join(outer, 'projects', 'inner') : join(route.base, 'unreadable');
+      const listed = join(unreadable, 'projects', 'p');
+      const real = join(route.base, 'real-clone');
+      const clone = nested ? listed : real;
+      for (const folder of [unreadable, second, clone, ...(nested ? [outer] : [])]) mkdirSync(folder, { recursive: true });
+      for (const folder of [unreadable, second, ...(nested ? [outer] : [])]) {
+        mkdirSync(join(folder, 'scripts'), { recursive: true });
+        mkdirSync(join(folder, '.agents'), { recursive: true });
+        writeFileSync(join(folder, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+      }
+      mkdirSync(join(unreadable, 'projects'), { recursive: true });
+      if (!nested) symlinkSync(real, listed, 'junction');
+      mkdirSync(join(clone, 'scripts'), { recursive: true });
+      const calls = { unreadable: join(route.base, 'unreadable-calls.jsonl'), second: join(route.base, 'second-calls.jsonl'), outer: join(route.base, 'outer-calls.jsonl'), clone: join(route.base, 'clone-calls.jsonl') };
+      writeFileSync(join(unreadable, 'scripts', 'owner-queue.mjs'), recordingReader(calls.unreadable, {}));
+      writeFileSync(join(second, 'scripts', 'owner-queue.mjs'), recordingReader(calls.second,
+        { projects: { format: 1, projects: [{ name: 'shared', path: listed }] }, enrolled: {} }));
+      writeFileSync(join(clone, 'scripts', 'owner-queue.mjs'), recordingReader(calls.clone, {}));
+      if (nested) {
+        writeFileSync(join(outer, 'scripts', 'owner-queue.mjs'), recordingReader(calls.outer,
+          { projects: { format: 1, projects: [{ name: 'inner', path: unreadable }] }, enrolled: {} }));
+      }
+      const { home, cache } = releasedHome(t, nested ? [outer, unreadable, second] : [unreadable, second]);
+      // The refresh reads every roster as healthy and the second Home's as listing the clone so the cache holds the key; the commands below read them as they really are.
+      const runCollector = (repository, via) => (via?.home === second ? route.documents.enrolled : collectorDocument());
+      const runRoster = (repository) => (repository === second ? { format: 1, projects: [{ name: 'shared', path: listed }] }
+        : repository === outer ? { format: 1, projects: [{ name: 'inner', path: unreadable }] } : { format: 1, projects: [] });
+      await refresh({ home, runCollector, runRoster });
+      const key = `${listed}#${ENROLLED_CARD}`;
+      assert.deepEqual(cache().items.filter((item) => item.key === key).map((item) => item.version), [route.version], 'the key is drawn');
+
+      for (const { shape } of enrolledWriteShapes(route, key)) {
+        const refused = spawnSync(process.execPath, [QUEUE, ...shape, '--home', home], { encoding: 'utf8' });
+        assert.deepEqual({ status: refused.status, stdout: refused.stdout }, { status: 1, stdout: '' }, `${shape[0]}: ${refused.stderr}`);
+        assert.ok(refused.stderr.includes("not read, as its Home's project roster could not be read"), `${shape[0]} names the unreadable roster cause: ${refused.stderr}`);
+      }
+      for (const [source, record] of Object.entries(calls)) {
+        assert.deepEqual(recordedCalls(record).filter(({ args }) => args[0] !== '--projects'), [], `${source}: no reader runs a write`);
+      }
+    });
+  }
+});
+
+// new behaviour (card #296 review repair Q2): a merge report on a clone a readable Home enrolls inside an unreadable Home's
+// projects folder is read through the readable Home, as a refresh reads it. Oracle: `report`'s header ("as a refresh reads
+// it") and `selectSources`, which routes that clone through the readable Home: exit 0 and the readable Home's `report` call.
+test("a merge report on a clone a readable home enrolls inside an unreadable home's projects folder is read through that home, as a refresh reads it", (t) => {
+  const route = homeRoute(t);
+  const unreadable = join(route.base, 'unreadable');
+  const second = join(route.base, 'second');
+  const clone = join(unreadable, 'projects', 'p');
+  for (const folder of [unreadable, second]) {
+    mkdirSync(join(folder, 'scripts'), { recursive: true });
+    mkdirSync(join(folder, '.agents'), { recursive: true });
+    writeFileSync(join(folder, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  }
+  mkdirSync(clone, { recursive: true });
+  const calls = { unreadable: join(route.base, 'unreadable-calls.jsonl'), second: join(route.base, 'second-calls.jsonl') };
+  const report = reportDocument({ card: { number: ENROLLED_CARD, title: 'Merge report read through the readable Home' } });
+  writeFileSync(join(unreadable, 'scripts', 'owner-queue.mjs'), recordingReader(calls.unreadable, {}));
+  writeFileSync(join(second, 'scripts', 'owner-queue.mjs'), recordingReader(calls.second,
+    { projects: { format: 1, projects: [{ name: 'shared', path: clone }] }, enrolled: {}, report }));
+  const { home } = releasedHome(t, [unreadable, second]);
+
+  const shown = spawnSync(process.execPath, [QUEUE, 'report', `${clone}@${MERGE_SHA}`, '--home', home], { encoding: 'utf8' });
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual(JSON.parse(shown.stdout), report, "the report is the readable Home's, passed through whole");
+  assert.deepEqual(recordedCalls(calls.second).filter(({ args }) => args[0] === 'report').map(({ args, cwd }) => ({ args: optionsAfter(args, 1), cwd })),
+    [{ args: ['report', `--clone=${clone}`, '--project=shared', `--sha=${MERGE_SHA}`], cwd: second }]);
+  assert.deepEqual(recordedCalls(calls.unreadable).filter(({ args }) => args[0] !== '--projects'), [], 'the unreadable Home runs no report');
+});
+
 // existing behaviour: a write on a clone the machine record does not list and no registered home enrolls is refused naming
 // the clone before any reader runs. Oracle: card #296 acceptance criterion 3 (refused with its cause, before any write).
 test('a write on a clone the machine record neither lists nor reaches through a home is refused before any reader runs', async (t) => {
