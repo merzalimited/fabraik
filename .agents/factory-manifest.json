@@ -635,7 +635,7 @@
     },
     {
       "path": ".claude/agents/architect.md",
-      "sha256": "b2f9e46e590c57d3f29f6b59f2bcaa27736d67342ae312a541e0bcbd4fd1d97c"
+      "sha256": "87a1c3c268e4fd0409147674a02bb30b70b7062929a71d27ecd9c8b0e15db699"
     },
     {
       "path": ".claude/agents/builder-lite.md",
@@ -659,7 +659,7 @@
     },
     {
       "path": ".claude/agents/plan-reviewer.md",
-      "sha256": "072fc06543575131369ad97e6aa47fb76f55f79d1689511a06eb9d0e906e95e1"
+      "sha256": "957ffb8ad325bf4cf53c224e64c7cfadbd5aadad4c5015f9a81636164f669b45"
     },
     {
       "path": ".claude/agents/reviewer-supplemental.md",
@@ -667,11 +667,11 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "e8a13e0920a84064aa1b2633baa05eae2eea65bc59fad6a193a934becd240c01"
+      "sha256": "a0226fa3b3457738f5304fcadb2d68d7665d73bc418f139d4fbde2ab7f86279a"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
-      "sha256": "68ae49925e18182a193f5f7602b65a41c4b7f45aaf9a12c9fe34bc148c33287e"
+      "sha256": "9b63a78de93f130a2fb1b00963a2f6d5039059ca6ea2fa4b537b019ceb6ffef9"
     },
     {
       "path": ".claude/agents/tester.md",
@@ -1131,7 +1131,7 @@
     },
     {
       "path": ".codex/agents/architect.toml",
-      "sha256": "2aec0738f1ebdbebe44a9ae0226f2d7fbafdb350946fc5088c2b0eb8af40a0f6"
+      "sha256": "de9a7b4e4a0310d136fb95bd8cc549760fedc01817827019967bd365e4603955"
     },
     {
       "path": ".codex/agents/builder-lite.toml",
@@ -1155,7 +1155,7 @@
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
-      "sha256": "631bb915c2a42b683d464c558f0da9bce31a41983fa5904e622dd46a213d9c76"
+      "sha256": "26516e4e2488334b43524f22dd202b0357c2b152eec693dd4dc698b4375ce95b"
     },
     {
       "path": ".codex/agents/reviewer-supplemental.toml",
@@ -1163,11 +1163,11 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "4786d9cc6b7260f2cd6c58c51325e49a01674796a431573727241439aa898a56"
+      "sha256": "b2e2c527fdc9282a207355ec5d361127f4e09f9077607c276709efbe6c264b78"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
-      "sha256": "8a212a76b58c2d78216de6fce17f183c1b51d6032a2756810a6919a43a0d9b49"
+      "sha256": "c47db80807b1b958cf3c6a3b554263e1c1d78476e4000fad11f70f7f3ac4428d"
     },
     {
       "path": ".codex/agents/tester.toml",

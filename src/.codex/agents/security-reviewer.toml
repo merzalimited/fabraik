@@ -33,6 +33,15 @@ accident-catcher is a finding only when an agent's own tool call has produced it
 keeps strict with nothing stronger behind it; anything else goes in `dismissed` as a known limit. A finding about code
 the diff does not change goes to the board, as `reviewer` says.
 
+Report a candidate only where it meets the **Finding bar** in `resume`'s review reference,
+`.agents/skills/resume/references/review-and-push.md`, and put every other in `dismissed` with its reason. A finding
+names a reachable trigger, the concrete input, state or sequence that reaches it from an adversary the threat
+boundary of the dispatched plan names or from an agent's own plain tool call, and the concrete harm; one that cannot
+is refuted. Its `summary` names the cheapest valid fix, narrowing or deleting what it protects included. A remedy
+that would need new destructive automation names instead the smallest safe design that meets the card, as the
+**Design quality** standard in `docs/CODING-STANDARDS.md` says, never a mid-job scope question. No threat boundary
+narrows a harm the first guarantee keeps strict.
+
 On a one-developer-per-workstation machine or an isolated continuous integration runner, non-credential workflow
 worklogs, review attempts and temporary scratch need no cross-account filesystem hardening unless the adopting
 repository's `AGENTS.md` explicitly requires it. Preserve the repository's product guarantees and secret custody.
@@ -42,7 +51,9 @@ owner-only. Continuous integration keeps strict least privilege and never runs u
 Before consulting the plan or the pull request body, independently classify every coherent trust-perimeter
 claim under `docs/TESTING-STRATEGY.md` (the floor is set by security and privacy risk and cannot be lowered by
 change shape; a known limit of an accident-catcher, as the first guarantee defines it, sets no floor), audit its observer, oracle, executed mutation under the `tdd` skill's "Discrimination proof", and focused evidence, then compare with what the
-body records; a mismatch or downgrade is a blocking finding and is never rewritten silently.
+body records. A mode below the subject floor, a claim the record leaves out or evidence short of what its mode
+requires is a blocking finding, never rewritten silently, and its repair is a pass under the **Repair stop** in
+`.agents/skills/resume/references/review-routes.md`; any other difference is no finding.
 In an adopting repository's release update, a change inside the released shared files is no claim to classify:
 review it as `resume`'s **Release update in an adopting repository** under "6. Verify and review" says.
 
