@@ -11767,10 +11767,6 @@ test('Home enrollment expects the label product\'s own card kinds', { skip: NO_E
 test('Home enrollment expects the Home\'s labels as card kinds for a script-free clone', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   const matching = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } } })(0);
   assert.match(matching, /^PASS Card kinds\b/m, matching);
-
-  const other = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: { ...HOME_KIND_LABELS, task: 'chore' } } } })(1);
-  assert.deepEqual(cardKindsFailures(other), ['FAIL Card kinds'], other);
-  assert.ok(other.includes(`"cardKinds": ${JSON.stringify({ labels: HOME_KIND_LABELS })}`), `the Home's labels are printed; ${other}`);
 });
 
 // new behaviour: a product configuration enrollment cannot trust fails the check with a one-line cause
@@ -11783,6 +11779,67 @@ test('Home enrollment fails the card kinds check for a product configuration tha
   const typed = enrollmentFixture(t, false, { productConfig: productKinds(HOME_KIND_LABELS, ORG_KIND_TYPES),
     home: { ...recorded, cardKinds: { labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES } } })(1);
   assert.deepEqual(cardKindsFailures(typed), ['FAIL Card kinds'], typed);
+});
+
+// new behaviour: a clone whose origin did not verify is never asked for its code
+test('Home enrollment never imports the product configuration of a clone whose origin did not verify', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const marker = join(realpathSync(mkdtempSync(join(tmpdir(), 'enrollment-marker-'))), 'evaluated');
+  t.after(() => rmSync(dirname(marker), { recursive: true, force: true }));
+  const productConfig = `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(marker)}, 'evaluated');
+${productKinds(HOME_KIND_LABELS)}`;
+  const said = enrollmentFixture(t, false, { rewriteOrigin: true, productConfig, home: ENROLLED_HOME })(1);
+  assert.match(said, /^FAIL Clone origin\b/m, said);
+  assert.match(said, /^FAIL Card kinds\b.*Unavailable without a verified clone origin\./m, said);
+  assert.equal(existsSync(marker), false, 'the product configuration was evaluated');
+});
+
+// new behaviour: a failed import fails the check whatever it rejects with
+test('Home enrollment fails card kinds when the product configuration rejects with no value', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, false, { productConfig: 'throw undefined;', home: { ...ENROLLED_HOME, cardKinds: { labels: HOME_KIND_LABELS } } })(1);
+  assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
+  assert.match(said, /^FAIL Card kinds\b.*scripts\/lib\/board-config\.mjs.*\bimport/m, said);
+});
+
+// new behaviour: the check line is cut at 300 characters, so the whole value follows it on a line of its own
+test('Home enrollment prints the whole card-kind value to record after a failed check', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const labels = Object.fromEntries(Object.keys(HOME_KIND_LABELS).map((kind) => [kind, `${kind}-${'long'.repeat(20)}`]));
+  const expected = { labels };
+  assert.ok(JSON.stringify(expected).length > 300, 'the record outgrows the check line');
+  const said = enrollmentFixture(t, false, { productConfig: productKinds(labels), home: { ...ENROLLED_HOME, cardKinds: undefined } })(1);
+  const lines = said.split('\n');
+  const at = lines.findIndex((line) => line.startsWith('FAIL Card kinds'));
+  assert.notEqual(at, -1, said);
+  assert.equal(lines.filter((line) => line.startsWith('Record "cardKinds": ')).length, 1, said);
+  assert.ok(lines[at + 1].startsWith('Record "cardKinds": '), `the Record line follows the FAIL line; ${said}`);
+  assert.deepEqual(JSON.parse(lines[at + 1].slice('Record "cardKinds": '.length)), expected);
+});
+
+// new behaviour: a script-free clone's entry may declare its own labels, and types only where the board is an organization's
+test("Home enrollment accepts a script-free clone's declared card kinds, types only on an organization board", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const custom = { ...HOME_KIND_LABELS, task: 'chore' };
+  const labelsOnly = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: { labels: custom } } })(0);
+  assert.match(labelsOnly, /^PASS Card kinds\b/m, labelsOnly);
+
+  const typed = { labels: HOME_KIND_LABELS, types: ORG_KIND_TYPES };
+  const organization = enrollmentFixture(t, false, { ownerType: 'Organization', home: { ...ENROLLED_HOME, cardKinds: typed } })(0);
+  assert.match(organization, /^PASS Card kinds\b/m, organization);
+
+  const user = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: typed } })(1);
+  assert.deepEqual(cardKindsFailures(user), ['FAIL Card kinds'], user);
+  assert.match(user, /^FAIL Card kinds\b(?=.*\btypes\b)(?=.*\borganization\b)/im, user);
+
+  const none = enrollmentFixture(t, false, { home: { ...ENROLLED_HOME, cardKinds: undefined } })(1);
+  assert.deepEqual(cardKindsFailures(none), ['FAIL Card kinds'], none);
+  assert.ok(none.includes(`Record "cardKinds": ${JSON.stringify({ labels: HOME_KIND_LABELS })}`), `the Home's labels are recorded; ${none}`);
+});
+
+// new behaviour: a recorded value that is not a card-kind declaration is named, with its problem
+test('Home enrollment fails card kinds that are malformed, naming cardKinds', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const said = enrollmentFixture(t, false, { productConfig: productKinds(HOME_KIND_LABELS), home: { ...ENROLLED_HOME, cardKinds: { labels: { epic: 'epic' } } } })(1);
+  assert.match(said, /^PASS Home list entry\b/m, said);
+  assert.deepEqual(cardKindsFailures(said), ['FAIL Card kinds'], said);
+  assert.match(said, /^FAIL Card kinds\b(?=.*\bcardKinds\b)(?=.*needs labels mapping exactly the kinds)/m, said);
 });
 
 // new behaviour
