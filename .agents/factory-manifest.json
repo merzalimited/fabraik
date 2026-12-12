@@ -1769,7 +1769,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "2280d37f3f0b96c1db89bb90d2536ce8c130ebf10d252b10f7785c7ac3941c5a"
+      "sha256": "842856a860fac6aad30cdc325cd1ca35841ab09a4e18944d2fa64286a40ce69e"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",

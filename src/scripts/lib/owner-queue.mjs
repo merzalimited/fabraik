@@ -1074,12 +1074,13 @@ function labelsAtMerge(number, names, merged, { executor, repository }) {
 // Why the merge did or did not wait, from its records: the newest `Waiting for you:` first line its card got from the
 // window's opening to the merge, else the deliver step's judgement run again under the merge's first-parent settings,
 // `nothing` where it holds nothing and `disagrees` where it finds a hold on every route. A fallback without verifiable
-// delivery evidence is unread. The window opens
+// delivery evidence is unread. For an enrolled project, whose merge was judged under its Home's settings, which this
+// report cannot read, no waiting record is unread and the product's settings are never read. The window opens
 // at the card's newest `Claim:` comment made no later than the merge, since a card's work starts at its claim, which can
 // come before the pull request opens, and its earlier pull requests' records come before that claim; where there is no
 // such comment it opens with the pull request. The judgement reads the card's labels as they stood at the merge, as the
 // deliver step did.
-function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository }) {
+function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository, enrolled }) {
   if (read.issue === undefined) return { outcome: 'unread', cause: read.cause, ...(read.lasting && { lasting: true }) };
   const merged = Date.parse(pull.mergedAt);
   const records = read.issue.comments.nodes
@@ -1089,6 +1090,7 @@ function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, reposito
     .map(({ body, at }) => ({ line: body.split(/\r?\n/, 1)[0], at }))
     .findLast(({ line, at }) => line.startsWith(WAITING) && at >= opened && at <= merged)?.line;
   if (waiting !== undefined) return { outcome: 'waited', waiting };
+  if (enrolled) return { outcome: 'unread', lasting: true, cause: 'this merge was judged under its Home\'s settings, which this report cannot read' };
   try {
     const settings = settingsAtFirstParent(run, sha);
     const { waitForOwner: level, greptile } = settings;
@@ -1237,7 +1239,7 @@ export async function report({ sha, executor, run, fetch, tracker, repositoryNam
     changed: decision === null ? noCard : changedOf(decision, pull.number),
     checks: decision === null ? noCard : checksOf(decision, pull.number),
     noScreen,
-    ...mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository }),
+    ...mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository, enrolled: repositoryName !== undefined }),
     screenshots: await Promise.all(alts.map((alt) => screenshotOf(alt, sources.get(alt), fetch))),
   };
 }
