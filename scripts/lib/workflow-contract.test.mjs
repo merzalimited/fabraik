@@ -344,6 +344,16 @@ test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both sp
   }
 });
 
+// The independent oracle is the card's setting and Claude Code's documented worktree.baseRef value "head", which cuts
+// each helper worktree from the job worktree's commit rather than the remote default branch.
+// Recurring cost: two small file reads.
+// new behaviour
+test("Claude Code branches isolated helper worktrees from the job worktree's HEAD", { skip: !PRESENT.includes('claude') && 'the settings file names no claude runtime' }, () => {
+  for (const path of ['.claude/settings.json', ...(CANONICAL_ROOT ? ['src/.claude/settings.json'] : [])]) {
+    assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).worktree, { baseRef: 'head' }, `${path} branches helpers from HEAD`);
+  }
+});
+
 // The independent oracle is the plan's hook contract, the payload the card's probe recorded (an overrun hook fails the call
 // with no native menu, so the wait ends at least 60 s inside the timeout) and herdr-lead.md's answer contract.
 // Each case runs the shipped hooks.json command as Antigravity does, through a shell in the plugin folder with the payload
