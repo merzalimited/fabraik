@@ -907,7 +907,7 @@ function rosterProjects(roster) {
  */
 async function selectSources(repositories, runRoster) {
   const rosters = await Promise.all(repositories.map(async (repository) => {
-    if (!existsSync(join(repository, HOME_PROJECTS))) return null;
+    if (lstatSync(join(repository, HOME_PROJECTS), { throwIfNoEntry: false }) === undefined) return null;
     try {
       const projects = rosterProjects(await runRoster(repository));
       return projects === null ? { unread: NOT_A_ROSTER } : { projects };
@@ -1357,14 +1357,15 @@ async function runReader(key, repository, args, maxBuffer = COLLECTOR_MAX_BUFFER
  * `scripts/owner-queue.mjs act`; a `pick`'s reply is its proposal number, handed on as `--proposal`, and an answer to a
  * merge goes to `scripts/owner-queue.mjs relay`, which sends it to the coordinator. An older reader refuses `relay`
  * before any read, so it never writes a merge answer to the card. It returns the undo record the reader's last line gives, or null where it gives none.
- * It throws, running nothing, where there is no such item, the item has no version or the repository has no queue
- * reader, and throws the reader's reason where it refuses or fails.
+ * It throws, running nothing, where there is no such item, the item has no version, the machine record does not list its
+ * repository or the repository has no queue reader, and throws the reader's reason where it refuses or fails.
  */
 async function act({ home, key, action, version, reply }) {
   const { items } = JSON.parse(readFileSync(statePaths(home).cache, 'utf8'));
   const item = items.find((entry) => entry.key === key);
   if (item === undefined) throw new Error(`${key}: no cached item`);
   if (item.version === undefined) throw new Error(`${key}: the cached item has no version, so its queue reader cannot take an answer`);
+  requireListed(home, key, item.repository);
   const args = item.category === 'merge' && action === 'answer'
     ? ['relay', `--card=${item.card}`, `--version=${version}`, `--reply=${reply ?? ''}`]
     : ['act', `--card=${item.card}`, `--action=${action}`, `--version=${version}`,

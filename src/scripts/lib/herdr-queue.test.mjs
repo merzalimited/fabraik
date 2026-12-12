@@ -1953,7 +1953,8 @@ test('a home whose roster is a dangling link is still a home: its folders under 
   rmSync(roster, { force: true });
   try { symlinkSync(join(route.base, 'missing-roster.json'), roster, 'file'); } catch { return t.skip("the platform cannot create a symbolic link"); }
   const { home, cache } = releasedHome(t, [route.homeRepository, route.clone, route.other]);
-  const options = { home, runCollector: route.runCollector, runRoster: () => structuredClone(route.roster) };
+  // reads the roster file as the real roster reader does, so a dangling link throws
+  const options = { home, runCollector: route.runCollector, runRoster: () => { readFileSync(roster, 'utf8'); return structuredClone(route.roster); } };
   await refresh(options);
 
   assert.deepEqual(route.calls.filter(({ repository }) => repository === route.clone), [], 'the clone is never read');
