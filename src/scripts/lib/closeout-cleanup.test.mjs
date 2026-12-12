@@ -3269,7 +3269,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: fourteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and forty-two in-process scenario cases, no network.
+// Recurring cost: fifteen real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture, two Herdr cleanup fixtures with real Git and native command doubles, and fifty in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -3429,6 +3429,28 @@ test('a helper whose executable bit changed under core.fileMode=false is retaine
 
   assert.ok(reportLines(run.stdout).includes(`retained helper worktree ${helper.path}: git status lists " M slice.txt"`), `missing the helper's retention\n${report}`);
   assert.ok(statSync(file).mode & 0o100, report);
+  assert.equal(run.status, 4, report);
+});
+
+// new behaviour
+test('a helper whose paused autostashed merge holds its only copy of an edit is retained with it', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  writeFileSync(join(helper.path, 'slice.txt'), 'edited\n');
+  // A merge paused with --no-commit after --autostash: the edit is only in the stash MERGE_AUTOSTASH names.
+  const side = fixtureGit(f, '-c', 'commit.gpgsign=false', 'commit-tree', `${helper.tip}^{tree}`, '-p', helper.tip, '-m', 'side');
+  fixtureGit(f, '-C', helper.path, '-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-commit', '--autostash', side);
+  assert.equal(fixtureGit(f, '-C', helper.path, 'status', '--porcelain'), '');
+  const file = join(f.repository, '.git', 'worktrees', 'agent-a1', 'MERGE_AUTOSTASH');
+  assert.equal(existsSync(file), true);
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assert.equal(helperRegistered(f, helper.path), true, `the helper was removed\n${report}`);
+  assert.ok(reportLines(run.stdout).includes(`retained helper worktree ${helper.path}: a rebase, bisect or merge is in progress in it: ${file} exists`), `missing the helper's retention\n${report}`);
+  assert.equal(fixtureGit(f, '-C', helper.path, 'show', 'MERGE_AUTOSTASH:slice.txt'), 'edited');
   assert.equal(run.status, 4, report);
 });
 
@@ -3615,14 +3637,16 @@ test('a helper no transport commit ties to a card is left in place and reported'
 });
 
 // new behaviour
-test('an unreadable helper branch listing removes no helper and is reported', { skip: SKIP_POSIX }, async (t) => {
+test('an unreadable helper branch listing removes no helper, keeps the job worktree and is reported', { skip: SKIP_POSIX }, async (t) => {
   const s = scenario(t);
   const path = scenarioHelper(s);
   s.state.answers[HELPER_LISTING_KEY] = reply(0, 'garbage');
 
   const result = await s.cleanup(['23']);
 
+  assert.equal(existsSync(s.worktree), true, `the job worktree was removed\n${JSON.stringify(result)}`);
   assert.ok(outLines(result).some((line) => line.startsWith('retained helper branches refs/heads/worktree-agent-*: ')), `missing retained helper branches refs/heads/worktree-agent-*\n${JSON.stringify(result)}`);
+  assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper branches could not be read`), `missing the job worktree's retention\n${JSON.stringify(result)}`);
   assert.equal(result.exitCode, 4, JSON.stringify(result));
   assert.deepEqual(helperChanges(s, path), []);
 });
@@ -3788,6 +3812,115 @@ test("a finished job's worktree is kept while one of its own helpers is register
   assert.equal(existsSync(s.worktree), true, report);
   assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), [], report);
   assert.deepEqual(helperChanges(s, moved), [], report);
+});
+
+// new behaviour
+test("a finished job's worktree is held by its own helper off its branch, at its own path or reserved elsewhere, and by no other", { skip: SKIP_POSIX }, async (t) => {
+  // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
+  const unlanded = {
+    ...landedAnswers(MAIN),
+    [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
+  };
+  const jobRemovals = (s) => worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree);
+  // The helper's branch is free and its registration, left at its own path, is detached, as a rebase, bisect or
+  // checkout in it leaves it.
+  const detached = (s) => scenarioHelper(s, { record: { branch: undefined } });
+  // The helper's branch is free and its registration was moved off its path and detached; a bisect started on its
+  // branch in that moved worktree's administrative folder names the branch.
+  const movedAndBisected = (s) => {
+    scenarioHelper(s, { remnant: true });
+    const moved = join(s.mainDir, '.claude', 'worktrees', 'agent-recovered');
+    mkdirSync(moved, { recursive: true });
+    s.state.records.push({ path: moved, head: HELPER_TIP });
+    const folder = join(s.mainDir, '.git', 'worktrees', 'agent-recovered');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'BISECT_START'), 'worktree-agent-a1\n');
+    return folder;
+  };
+
+  await t.test('detached at its own path, its work not proven landed', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, unlanded);
+    const path = detached(s);
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.deepEqual(jobRemovals(s), [], `the job worktree was removed\n${report}`);
+    assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper worktree ${path} is retained`), `missing the job worktree's retention\n${report}`);
+  });
+  await t.test('detached at its own path, nothing reserves its branch', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    const path = detached(s);
+
+    for (const run of ['first', 'second']) {
+      const result = await s.cleanup(['23']);
+      const report = `${run} run\n${JSON.stringify(result)}`;
+
+      assert.equal(s.state.helpers[0].tip, HELPER_TIP, `the helper branch was deleted\n${report}`);
+      assert.ok(outLines(result).includes(`retained helper worktree ${path}: its HEAD is not on worktree-agent-a1`), `missing the helper's retention\n${report}`);
+      assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper worktree ${path} is retained`), `missing the job worktree's retention\n${report}`);
+      assert.ok(!outLines(result).includes(`unattributed helper worktree ${path}: no helper branch names a card; left in place`), report);
+      assert.deepEqual(helperChanges(s, path), [], report);
+      assert.equal(result.exitCode, 4, report);
+    }
+  });
+  await t.test('--helpers keeps it detached at its own path, with its branch', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(HEAD));
+    const path = detached(s);
+
+    const result = await s.cleanup(['23', '--helpers']);
+    const report = JSON.stringify(result);
+
+    assert.equal(s.state.helpers[0].tip, HELPER_TIP, `the helper branch was deleted\n${report}`);
+    assert.equal(result.exitCode, 4, report);
+    assert.ok(outLines(result).includes(`retained helper worktree ${path}: its HEAD is not on worktree-agent-a1`), `missing the helper's retention\n${report}`);
+    assert.ok(outLines(result).includes('retained helper branch worktree-agent-a1: its worktree is retained'), `missing the helper branch's retention\n${report}`);
+    assert.deepEqual(s.calls.filter((call) => call[0] === 'git' && call.includes('update-ref') && call.includes('-d')), [], report);
+  });
+  for (const [name, answers] of [['its work landed', landedAnswers(MAIN)], ['its work not landed', unlanded]]) {
+    await t.test(`moved off its path and detached, a bisect names its branch, ${name}`, async (t) => {
+      const s = scenario(t);
+      Object.assign(s.state.answers, answers);
+      const folder = movedAndBisected(s);
+
+      const result = await s.cleanup(['23']);
+      const report = JSON.stringify(result);
+
+      assert.deepEqual(jobRemovals(s), [], `the job worktree was removed\n${report}`);
+      assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper branch worktree-agent-a1 is kept: a rebase or bisect in progress names it in ${folder}`), `missing the job worktree's retention\n${report}`);
+      if (answers !== unlanded) assert.equal(s.state.helpers[0].tip, HELPER_TIP, report);
+    });
+  }
+  await t.test("another card's attached helper reusing its vacated path", async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    const path = scenarioHelper(s, { remnant: true });
+    mkdirSync(path, { recursive: true });
+    s.state.records.push({ path, branch: 'refs/heads/worktree-agent-b2', head: HELPER_TIP });
+    s.state.helpers.push({ id: 'b2', tip: HELPER_TIP, subject: 'transport: job/24 s1' });
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).includes(`removed worktree ${s.worktree}`), `missing removed worktree ${s.worktree}\n${report}`);
+    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), [], report);
+  });
+  await t.test('an attached checkout of another branch reusing its vacated path', async (t) => {
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    const path = scenarioHelper(s, { remnant: true });
+    mkdirSync(path, { recursive: true });
+    s.state.records.push({ path, branch: 'refs/heads/scratch', head: HELPER_TIP });
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).includes(`removed worktree ${s.worktree}`), `missing removed worktree ${s.worktree}\n${report}`);
+    assert.ok(outLines(result).includes(`unattributed helper worktree ${path}: no helper branch names a card; left in place`), `missing the unattributed note\n${report}`);
+  });
 });
 
 // new behaviour
@@ -4037,11 +4170,26 @@ test('a helper whose own rebase or bisect state is present or unreadable is reta
     const result = await s.cleanup(['23']);
     const report = JSON.stringify(result);
 
-    assert.ok(outLines(result).includes(`retained helper worktree ${path}: a rebase or bisect is in progress in it: ${file} exists`), `missing the helper's retention\n${report}`);
+    assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: `) && line.endsWith(`${file} exists`)), `missing the helper's retention\n${report}`);
     assert.deepEqual(helperChanges(s, path), [], report);
     assert.equal(existsSync(file), true, report);
     assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: its helper worktree ${path} is retained`), `missing the job worktree's retention\n${report}`);
     assert.equal(result.exitCode, 4, report);
+  });
+  await t.test('its apply rebase is in progress', async (t) => { // new behaviour
+    const s = scenario(t);
+    Object.assign(s.state.answers, landedAnswers(MAIN));
+    const path = scenarioHelper(s);
+    // An apply rebase started in the helper, in its own administrative folder.
+    const folder = join(s.mainDir, '.git', 'worktrees', 'agent-a1', 'rebase-apply');
+    mkdirSync(folder, { recursive: true });
+
+    const result = await s.cleanup(['23']);
+    const report = JSON.stringify(result);
+
+    assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: `) && line.endsWith(`${folder} exists`)), `missing the helper's retention\n${report}`);
+    assert.deepEqual(helperChanges(s, path), [], report);
+    assert.equal(existsSync(folder), true, report);
   });
   await t.test('its Git folder cannot be read', async (t) => {
     const s = scenario(t);
