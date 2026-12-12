@@ -1929,7 +1929,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "4c6098ed5258e019af0cffd90c46c6b349a61f5113c475eb1db4e37308504d4a"
+      "sha256": "be1e58a95a9f9237414ffbd9d9bdbb651dc9ba873e290c2eaff45420dcf22350"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
