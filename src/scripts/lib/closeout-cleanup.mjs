@@ -388,7 +388,9 @@ function inspectJob(request, seams) {
 // given, retaining its worktree. `item` is the classed job, whose `unchanged` rereads whether its worktree and branch
 // are still those it was classed with. `request.temporary` carries the sweep's attributable temporary targets.
 // Without it a job worktree in the temporary folder retains every target. The card's helpers count among its targets,
-// and `request.enrolled` marks a job bound to its Home, whose helpers are left to it.
+// and `request.enrolled` marks a job bound to its Home, whose helpers are left to it. `request.preflight(path)`, given in
+// a Home sweep, is why a worktree's Git settings forbid a read in it, or null; it runs before each Git read entering a
+// helper and each place check's git ls-files.
 function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
   const job = `job/${request.issue}`;
   const gitArgs = (args) => (seams.root ? ['-C', seams.root, ...args] : args);
@@ -549,7 +551,7 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       containers = worktreeChecks(/** @type {JobWorktree & { canonical: string }} */ (worktree), record, docker, seams, report, retainWorktree);
     }
 
-    const context = { seams, git, records, worktree, docker, containers, note: report.line };
+    const context = { seams, git, records, worktree, docker, containers, note: report.line, preflight: request.preflight };
     if (worktree?.canonical && !held) {
       // A retained run folder keeps the worktree, so a later closeout can still compute the folder's prefix from it.
       const runFolderRetained = removeRunFolders(worktree.canonical, context, report, proof?.paths.filter(({ kind }) => kind === 'run folder').map(({ path }) => path));
@@ -1158,8 +1160,8 @@ async function reportLegacyWake(scope, card, run, hold) {
 }
 
 // Classify and admit each card before background cleanup, then run local removals and any proved native retirement.
-/** @param {CleanupScope} [scope] */
-async function sweepCards(inventory, seams, tally, temporary, scope, outer = outerProtection()) {
+/** @param {CleanupScope} [scope] @param {(path: string) => string | null} [helperPreflight] */
+async function sweepCards(inventory, seams, tally, temporary, scope, outer = outerProtection(), helperPreflight) {
   const { main, records, worktrees, helpers } = inventory;
   for (const line of temporary.held) holdTemporary(tally, line);
   // Once per repository: a card's own run in a sweep prints no helper notes.
@@ -1177,7 +1179,7 @@ async function sweepCards(inventory, seams, tally, temporary, scope, outer = out
   const jobs = [];
   for (const card of [...new Set([...cards, ...pending])].sort((a, b) => a - b)) {
     const path = worktrees.get(card)?.path;
-    const job = prepareJob({ issue: String(card), scratch: [], path, enrolled: Boolean(scope?.enrolled), temporary: {
+    const job = prepareJob({ issue: String(card), scratch: [], path, enrolled: Boolean(scope?.enrolled), preflight: helperPreflight, temporary: {
       root: temporary.root, entries: targets(temporary.byCard, card), worktrees: targets(temporary.worktrees, card), conflicts: targets(temporary.conflicts, card),
     } }, seams);
     const hasLocal = cards.has(card);
@@ -1413,9 +1415,10 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
 }
 
 // A coordinated clone of the home at `home`: the preflight in the clone, its entry's checks, its inventory with the
-// home's job folder for it, its targets in the temporary `folder`, the preflight again in each job worktree and each
-// worktree registered in the temporary folder, the latter only while it is the folder read, then its jobs with every git
-// command run in the clone. A hold, failed read or throw prints its cause naming the clone and counts the project not swept.
+// home's job folder for it, its targets in the temporary `folder`, the preflight again in each job worktree, each
+// registered helper but a prunable one that is gone, and each worktree registered in the temporary folder, the latter
+// only while it is the folder read, then its jobs with every git command run in the clone and the preflight again before
+// each Git read entering a helper or a place check's worktree. A hold, failed read or throw prints its cause naming the clone and counts the project not swept.
 // Only the scoped project sweep, the one given `wake`, binds a clone whose entry records a repositoryId to its Home; the
 // unscoped sweep counts such a project not swept, wherever its clone lives, before any read in the clone's job worktrees,
 // so only `sweep --project` removes its jobs.
@@ -1439,14 +1442,18 @@ async function sweepProject(name, clone, home, seams, tally, folder, outer, wake
       if (wake && inventory.main !== operating.root) return notSwept('the enrolled checkout is not its integration root');
       const freshFolder = scope || !folder ? readTemporaryFolder(seams, home, tally) : folder;
       const temporary = readTemporary(freshFolder, repository, inventory, seams.uid);
-      for (const path of unique([...[...inventory.worktrees.values()].map((worktree) => worktree.path), ...temporary.identities.keys()])) {
-        const where = temporary.identities.has(path) ? 'temporary' : 'job';
+      const helpers = helperRecords(inventory.records)
+        // A confirmed-absent prunable helper has nothing to enter; its retirement retains it for pruning.
+        .filter(({ path, prunable }) => prunable === undefined || lstatSync(path, { throwIfNoEntry: false }))
+        .map(({ path }) => path);
+      for (const path of unique([...[...inventory.worktrees.values()].map((worktree) => worktree.path), ...temporary.identities.keys(), ...helpers])) {
+        const where = temporary.identities.has(path) ? 'temporary' : helpers.includes(path) ? 'helper' : 'job';
         // Known limit: a temporary worktree replaced between this check and its preflight's own git reads is not seen.
         if (where === 'temporary' && identityAt(path) !== temporary.identities.get(path)) return notSwept(`in its temporary worktree ${path}: ${REPLACED}`);
         const worktreeHeld = preflight(path, seams);
         if (worktreeHeld) return notSwept(`in its ${where} worktree ${path}: ${worktreeHeld}`);
       }
-      await sweepCards(inventory, operating, tally, temporary, scope, outer);
+      await sweepCards(inventory, operating, tally, temporary, scope, outer, (path) => preflight(path, seams));
       scope?.verifyRoot();
     }, notSwept, wake, repositoryId !== undefined ? { home, repositoryId } : undefined);
   } catch (error) {
@@ -2070,8 +2077,11 @@ function readIgnoredLink(relative, worktree, records) {
 // worktree holds a removal of ignored entries too. Forced removal still refuses a locked worktree. `head` is the HEAD the sweep
 // read; the worktree must still be at it just before the removal. `stopped` holds the stopped containers the in-use
 // check passed over, each read again just before the removal. `contents`, a temporary worktree's, is its final check,
-// the last before the removal command: the reason to retain it, or null.
-function removeWorktree({ git, worktree, records, seams, docker }, retainWorktree, verify, { forced, head, contents }, stopped) {
+// the last before the removal command: the reason to retain it, or null. `preflight`, a Home sweep helper's, is the
+// first check, before any Git read enters the worktree.
+function removeWorktree({ git, worktree, records, seams, docker }, retainWorktree, verify, { forced, head, contents, preflight = /** @type {(() => string | null) | undefined} */ (undefined) }, stopped) {
+  const refused = preflight?.();
+  if (refused) return retainWorktree(`its preflight: ${refused}`);
   const status = git('-C', worktree.path, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
   if (status.status !== 0) return retainWorktree(`git status failed: ${describe(status)}`);
   const entries = parseStatusEntries(status.stdout);
@@ -2609,7 +2619,7 @@ function helperLanded(git, tip, target) {
 }
 
 // The first reason a helper worktree is held, mutating nothing: the command running inside it, a listener serving it,
-// a run folder of it, a process using it, contents not proven disposable, then, as the last read, a container in a
+// a run folder of it, a process using it, a failed preflight, contents not proven disposable, then, as the last read, a container in a
 // fresh Docker inventory. Else { docker }, that inventory.
 /**
  * @param {{ path: string, canonical: string, forms: string[] }} helper
@@ -2631,6 +2641,8 @@ function helperHold(helper, context) {
   if (runFolders.length) return { reason: `its run folder ${runFolders[0]} exists` };
   const use = inspectTargetUse({ path: helper.path, forms: helper.forms, directory: true, run: seams.run, pid: seams.pid, note });
   if (use) return { reason: use.reason };
+  const refused = context.preflight?.(helper.path);
+  if (refused) return { reason: `its preflight: ${refused}` };
   const contents = helperContents(helper, context);
   if (contents) return { reason: contents };
   const docker = dockerSnapshot(seams);
@@ -2678,6 +2690,7 @@ function retireHelperWorktree(helper, record, target, context, report, retain) {
   const canonical = canonicalPath(path);
   if (canonical.unresolved !== undefined) return retain(`could not be resolved: ${canonical.unresolved}`);
   const helperPath = { path, canonical: /** @type {string} */ (canonical.path), forms: unique([path, /** @type {string} */ (canonical.path)]) };
+  // Known limit: a helper replaced between a preflight and the git read after it is not seen.
   const hold = () => helperHold(helperPath, context);
   const held = hold();
   if ('reason' in held) return retain(held.reason);
@@ -2707,7 +2720,7 @@ function retireHelperWorktree(helper, record, target, context, report, retain) {
   const own = { git, worktree: { ...helperPath, retained: null }, records: context.records, seams, docker: held.docker };
   removeWorktree(own, (reason) => {
     retained ??= reason;
-  }, () => null, { forced: false, head: helper.tip, contents: () => {
+  }, () => null, { forced: false, head: helper.tip, preflight: context.preflight && (() => context.preflight(path)), contents: () => {
     const last = hold();
     return 'reason' in last ? last.reason : target.recheck();
   } }, new Map());
@@ -2765,8 +2778,8 @@ function pathForms(path) {
 }
 
 // The reason the target's place forbids its removal, or null: it holds the home or the working directory or a
-// registered worktree, or git tracks something at or below it in a worktree it lies in.
-function placeRetention(forms, { seams, git, records }) {
+// registered worktree, or a worktree it lies in fails the preflight or git tracks something at or below it there.
+function placeRetention(forms, { seams, git, records, preflight }) {
   for (const [place, reason] of [[seams.home, 'holds the home directory'], [seams.cwd, 'holds the working directory']]) {
     const resolved = pathForms(place);
     if (resolved.unresolved) return `could not be compared with ${place}: ${resolved.unresolved}`;
@@ -2782,6 +2795,8 @@ function placeRetention(forms, { seams, git, records }) {
   for (const { path, places } of worktrees) {
     const within = places.flatMap((place) => forms.filter((form) => pathRelation(form, place) === 'below').map((form) => relative(place, form)));
     for (const target of unique(within)) {
+      const held = preflight?.(path);
+      if (held) return `its worktree ${path}: ${held}`;
       const listed = git('--literal-pathspecs', '-C', path, 'ls-files', '-z', '--', target);
       if (listed.status !== 0) return `git ls-files failed: ${describe(listed)}`;
       if (listed.stdout !== '') return 'holds tracked files';
