@@ -59,7 +59,7 @@ test('review pair: each seat\'s prompt carries the frozen base, head, card, plan
 
 test('review pair: named launcher args keep the primary reviewer settings and disable approval', () => {
   const primary = seatSettings('name = "reviewer"\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"\n', 'reviewer.toml');
-  const astra = seatSettings('model = "gpt-6.2-astra"\nmodel_reasoning_effort = "xhigh"\n', 'oracle.toml');
+  const astra = seatSettings('model = "gpt-6.3-astra"\nmodel_reasoning_effort = "xhigh"\n', 'oracle.toml');
   const terra = seatSettings('model = "gpt-6.1-terra"\nmodel_reasoning_effort = "medium"\n', 'reviewer-supplemental.toml');
   assert.deepEqual(primary, { model: 'gpt-6.2-sol', effort: 'high' });
   assert.deepEqual(launcherSettings(astra, primary), { model: 'gpt-6.2-sol', effort: 'high' });
@@ -1185,7 +1185,7 @@ test('review pair command: freezes the merge base, reads the card once and write
 
 test('review pair command: an Astra supplemental seat launches on the primary reviewer\'s model and effort', () => {
   const fixture = makeFixture('astra-supplemental', {
-    supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6.2-astra"\nmodel_reasoning_effort = "xhigh"\n' });
+    supplemental: 'name = "reviewer-supplemental"\nmodel = "gpt-6.3-astra"\nmodel_reasoning_effort = "xhigh"\n' });
   const result = runCommand(fixture, pairArgs(fixture));
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(calls(fixture, 'supplemental').args,

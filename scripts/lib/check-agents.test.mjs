@@ -79,11 +79,12 @@ test('Codex Terra high is accepted and unknown models remain rejected', () => {
   assert.deepEqual(checkCodexAgentSource('reviewer.toml', terra), []);
 });
 
-test('Codex Sol 6.2 and Astra 6.2 are accepted and unknown models remain rejected', () => {
+test('Codex Sol 6.2 and Astra 6.3 are accepted and the retired Astra 6.2 and unknown models are rejected', () => {
   const sol = GOOD_TOML.replace('model = "gpt-6.1-sol"', 'model = "gpt-6.2-sol"');
-  const astra = GOOD_TOML.replace('name = "reviewer"', 'name = "oracle"').replace('model = "gpt-6.1-sol"', 'model = "gpt-6.2-astra"');
+  const astra = GOOD_TOML.replace('name = "reviewer"', 'name = "oracle"').replace('model = "gpt-6.1-sol"', 'model = "gpt-6.3-astra"');
   assert.deepEqual(checkCodexAgentSource('reviewer.toml', sol), []);
   assert.deepEqual(checkCodexAgentSource('oracle.toml', astra), []);
+  assert.match(checkCodexAgentSource('oracle.toml', astra.replace('gpt-6.3-astra', 'gpt-6.2-astra')).join('\n'), /unknown model `gpt-6\.2-astra`/);
   assert.match(checkCodexAgentSource('reviewer.toml', sol.replace('gpt-6.2-sol', 'gpt-6.3-sol')).join('\n'), /unknown model `gpt-6.3-sol`/);
 });
 

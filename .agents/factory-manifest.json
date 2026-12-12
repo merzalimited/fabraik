@@ -1151,7 +1151,7 @@
     },
     {
       "path": ".codex/agents/oracle.toml",
-      "sha256": "b7d10ca21bf66e34196b12d93ea5f4c47c00f5e4dffb2028a1a78073a9abcd75"
+      "sha256": "8b2170dd0078c75762c615985e4fdc20cdfe386c0188d2312485489f61539310"
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
@@ -1445,7 +1445,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "772e5159c12d4dd07eec7c1ba26107d554144875682b0056b3e156f10aaa355a"
+      "sha256": "9353219ce1d6c27d0e8cf8b0bfd10076147ed6f596fbca53a3d03f8a4f11dbc9"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1573,7 +1573,7 @@
     },
     {
       "path": "scripts/lib/check-agents.test.mjs",
-      "sha256": "f01038bdd4c07c93a22fadd11ea1ab47a1f64523d82e83cf0244ca1c5ab762a5"
+      "sha256": "a503810e0c4c2a7b73358ca5c1a0de37f24281a42c350f4611ef062da56d0035"
     },
     {
       "path": "scripts/lib/checkout-context.mjs",
@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "12049856a50d0093e538708f076b4f217a035f1234059bf12ce3c148bf420642"
+      "sha256": "d1b7dc514f4cccd0c4c770cc4b598460e07d065b029912fab6adc72b7ab2cd4b"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1865,11 +1865,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "81bc2b5c86645fe98873fefc6edd2e12ee690fe16ac1ae5fbf95c7224d7c0731"
+      "sha256": "4bffbafccdc28be03ba7a974748f2459c9c2eb0372c5e04a9011766a4580f6b8"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "d7ec872400b48bb77841cb462fa8d4037d3b78ddfdd295a5bdc9efa8aa55b1f4"
+      "sha256": "f9b6c5f694bdfb34d383e47d7341e052adf5c493057104db05c9c3846380d357"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -1877,7 +1877,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "9bafd78df1c4006bf1e4fed165be4deb839a419d5bcc0c83839e632a5fbf24d0"
+      "sha256": "cb9430eceb9e95662af1f1a91f3d74746800447f2d771be3ce36774aba6594a5"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
@@ -1893,7 +1893,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "a597e6fecd9a526ddfa21e995c975053684dca57d3183a83e736f1c5bc377df1"
+      "sha256": "c7456117349ee26d963d6cd133336a382d8079ca449bad85b7f16c8396c72665"
     },
     {
       "path": "scripts/lib/settings.test.mjs",

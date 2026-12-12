@@ -223,7 +223,7 @@ export const CLAUDE_MODELS = Object.freeze(['opus', 'sonnet', 'haiku', 'fable'])
 export const CLAUDE_FALLBACK_MODELS = Object.freeze(['claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high']);
 
 // The Codex models a seat's model or a job's named choice may use.
-export const CODEX_MODELS = Object.freeze(['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra']);
+export const CODEX_MODELS = Object.freeze(['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra']);
 
 /** The model and effort the owner names for a fresh job, and the runtime its model runs on. Throws naming the unknown model or effort. */
 export function readJobChoice(model, effort) {
