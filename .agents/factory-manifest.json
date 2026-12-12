@@ -707,7 +707,7 @@
     },
     {
       "path": ".claude/settings.json",
-      "sha256": "02b7ce82fd556e09d5ac79b3dfd97dec7c201a9edd1fa5138384eac26e03cc00"
+      "sha256": "aeadd29114182bc2b8897dd19d7ea9a98a1b007a64d2abfa4a47d3e42e7cddd5"
     },
     {
       "path": ".claude/skills/accessibility-review/SKILL.md",
@@ -1941,7 +1941,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "e3d1ed89033f3b3bab13c47b763054fcb9b13eec7444f4fa85ecf690262d8824"
+      "sha256": "dc530f052df2931f0dcdae179cb44605c4f64a9da6670ce5b897e3c9a425dc38"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

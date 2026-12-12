@@ -349,8 +349,9 @@ test('ANTI-REGRESSION both runtimes carry the settings-save ask rule for both sp
 // Recurring cost: two small file reads.
 // new behaviour
 test("Claude Code branches isolated helper worktrees from the job worktree's HEAD", { skip: !PRESENT.includes('claude') && 'the settings file names no claude runtime' }, () => {
-  for (const path of ['.claude/settings.json', ...(CANONICAL_ROOT ? ['src/.claude/settings.json'] : [])]) {
-    assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')).worktree, { baseRef: 'head' }, `${path} branches helpers from HEAD`);
+  const path = '.claude/settings.json';
+  for (const file of [path, ...(CANONICAL_ROOT ? [`src/${path}`] : [])]) {
+    assert.deepEqual(JSON.parse(readFileSync(resolve(ROOT, file), 'utf8')).worktree, { baseRef: 'head' }, `${file} branches helpers from HEAD`);
   }
 });
 

@@ -15,6 +15,9 @@
       "Bash(node ./scripts/settings.mjs main *)"
     ]
   },
+  "worktree": {
+    "baseRef": "head"
+  },
   "hooks": {
     "PreToolUse": [
       {
