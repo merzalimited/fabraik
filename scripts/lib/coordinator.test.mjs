@@ -11783,21 +11783,27 @@ test("89 checks an enrolled Codex pre-branch start against its own project's rep
 });
 
 // new behaviour: a Home Codex job claims its card from the Home with the claim command naming its project, so its stale claim
-// is repaired on that form only where the name is its own project's.
+// is repaired on that form only where the form carries `--project` and the name is its own project's, bare or double-quoted.
 test('89 repairs an enrolled Codex stale claim only for a Home claim command naming its own project', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { earlierClaim, claim, claimReceipt } = codexClaimFixture();
   const removeAssignee = ['issue', 'edit', '5', '--remove-assignee', 'owner'];
   const moveReady = ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture',
     '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-ready'];
-  for (const { project, repaired } of [{ project: 'enrolled', repaired: true }, { project: 'other', repaired: false }]) {
+  const outcomes = {};
+  for (const { form, args } of [
+    { form: '--project enrolled', args: '5 --project enrolled --intake intake.txt --runtime Codex' },
+    { form: '--project "enrolled"', args: '5 --project "enrolled" --intake intake.txt --runtime Codex' },
+    { form: '--project other', args: '5 --project other --intake intake.txt --runtime Codex' },
+    { form: 'no --project', args: '5 --intake intake.txt --runtime Codex' },
+  ]) {
     // Card 5 is in progress, assigned to owner and claimed by the job's thread, with no job branch yet.
     let status = 'In progress';
     let assignees = ['owner'];
     const pages = () => [leanBoardPage([leanNode({ id: 'PVTI_5', title: 'Card 5', status, content: { __typename: 'Issue', number: 5, assignees } })])];
     const { home, job, start } = enrolledCodexJob(t, { branches: [], pages });
     const items = [claimReceipt(claim, [earlierClaim], { cwd: home,
-      command: `/usr/bin/bash -lc 'node scripts/board-claim.mjs 5 --project ${project} --intake intake.txt --runtime Codex'` })];
+      command: `/usr/bin/bash -lc 'node scripts/board-claim.mjs ${args}'` })];
     // 929's tracker answers through its own fixture's closures; this one answers the same claim card reads and repair writes.
     const rawGh = (args) => {
       const repoFlag = args.indexOf('--repo');
@@ -11827,19 +11833,14 @@ test('89 repairs an enrolled Codex stale claim only for a Home claim command nam
     };
     const code = await start({ rawGh,
       readCodexClaimHistory: ({ root, threadId }) => (root === home && threadId === '9cfca99b-cf2b-447c-a7c8-bfca98b32db7' ? structuredClone(items) : []) });
-    const said = `--project ${project}: ${job.lines.join('\n')}`;
     // The origin lookup is a read, which trackerWrites would count as a write.
     const writes = trackerWrites(job).filter(([tool, verb]) => !(['issue', 'repo'].includes(tool) && verb === 'view'));
-    if (repaired) {
-      assert.deepEqual(writes, [removeAssignee, moveReady], said);
-      assert.ok(job.lines.includes("Card 5's stale Codex claim was repaired and verified Ready and unassigned."), said);
-    } else {
-      assert.equal(code, 1, said);
-      assert.equal(job.lines.at(-1), 'Card 5 not started: no unique completed native Codex claim command proves this run', said);
-      assert.deepEqual(writes, [], said);
-      assert.deepEqual({ status, assignees }, { status: 'In progress', assignees: ['owner'] }, `${said}: the tracker is unchanged`);
-    }
+    outcomes[form] = { repaired: job.lines.includes("Card 5's stale Codex claim was repaired and verified Ready and unassigned."), writes, code,
+      tracker: { status, assignees } };
   }
+  const repaired = { repaired: true, writes: [removeAssignee, moveReady], code: 0, tracker: { status: 'Ready', assignees: [] } };
+  const refused = { repaired: false, writes: [], code: 1, tracker: { status: 'In progress', assignees: ['owner'] } };
+  assert.deepEqual(outcomes, { '--project enrolled': repaired, '--project "enrolled"': repaired, '--project other': refused, 'no --project': refused });
 });
 
 // new behaviour: the project's own-space Coordinator check runs under the shared lock, so a product Coordinator opened while

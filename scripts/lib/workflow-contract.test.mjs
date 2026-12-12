@@ -1316,7 +1316,7 @@ test('ANTI-REGRESSION: automated Codex Herdr startup witnesses the registered ch
 // needs the live binding and roster placement; branch work and publishing also need the bound job worktree, wherever a
 // `-C` aims them. Oracle: the plan's C3a rows, with literal Home layout paths and commands, and card #250's witness layout
 // (root the product clone, launchFolder the Home). Recurring cost: one disposable Home fixture (a Home, its clone and two
-// linked job worktrees), one plain fixture for the outside-a-Home row, and twenty-nine installed hook starts, no network.
+// linked job worktrees), one plain fixture for the outside-a-Home row, and thirty-three installed hook starts, no network.
 test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home job worktree and placement and witnesses product root with Home launch folder", {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
 }, async (t) => {
@@ -1359,6 +1359,16 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
   });
   await t.test('a commit from the job worktree directed by git -C at the second worktree is refused', () => {
     assert.equal(decide(`git -C ${second} commit -qm wip`), 'refused');
+  });
+  await t.test('in its Home job worktree, a claim or startup naming another card is refused and its own claim admitted', () => {
+    const other = 'node scripts/board-claim.mjs 8 --project fixture --intake intake.md --runtime Codex';
+    const [calls, listed] = [ghCalls().length, worktrees()];
+    assert.deepEqual({
+      ownClaim: decide(claim), otherCard: decide(other), otherCardAtHome: decide(other, home),
+      startupOtherCard: decide('node scripts/resume-start.mjs --home-job fixture 8 codex', home),
+    }, { ownClaim: 'admitted', otherCard: 'refused', otherCardAtHome: 'refused', startupOtherCard: 'refused' });
+    assert.deepEqual(ghCalls().slice(calls), []);
+    assert.equal(worktrees(), listed);
   });
   await t.test('after the roster moves the job to another tab with its labels unchanged, every guarded command is refused', () => {
     const moved = { jobTab: 'tbmoved' };

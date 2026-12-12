@@ -2822,3 +2822,49 @@ test('the guard judges a command holding the former record prefix, or naming the
   // A command the guard gates meets its own rule, whatever record text it carries.
   assert.equal(blockReason(`git commit --no-verify -m "${line}"`, inJob), REASON_COMMIT_NO_VERIFY);
 });
+
+test("ANTI-REGRESSION: a bound Home Codex job's claim and startup are judged on the words each script receives, before and after its worktree exists", () => {
+  const REFUSED = 'claims and starts only its bound card';
+  const judge = (command, project, worktree = '') => blockReason(command, undefined,
+    { herdrTerminal: true, homeCodex: { refusal: '', worktree, card: 89, project } });
+  const claim = 'node scripts/board-claim.mjs';
+  const start = 'node scripts/resume-start.mjs';
+  const own = '/home/h/worktrees/demo/job-89';
+  const rows = [
+    ['admit', `${claim} 89 --project demo --intake f --runtime Codex`, 'demo'],
+    ['admit', `${claim} 89 --project "demo" --intake f --runtime Codex`, 'demo'],
+    ['admit', `${claim} 89 --project 'demo' --intake f --runtime Codex`, 'demo'],
+    ['admit', `${claim} 89 --intake f --project demo --runtime Codex`, 'demo'],
+    ['admit', `${claim} 90 --project other --intake f --check`, 'demo'],
+    ['admit', `${claim} --help`, 'demo'],
+    ['admit', `${start} --home-job demo 89 codex`, 'demo'],
+    ['admit', `${start} --home-job other 90 codex --preflight-only`, 'demo'],
+    ['admit', `echo "${start} --home-job other 90 codex"`, 'demo'],
+    ['refuse', `${claim} 90 --project demo --intake f --runtime Codex`, 'demo'],
+    ['refuse', `${claim} 89 --project other --intake f --runtime Codex`, 'demo'],
+    ['refuse', `${claim} 89 --intake f --runtime Codex`, 'demo'],
+    ['refuse', `${claim} 89 --project demo --project other --intake f --runtime Codex`, 'demo'],
+    ['refuse', `${claim} 90 --project other --intake f --check --runtime Codex`, 'demo'],
+    ['refuse', `${start} --home-job other 89 codex`, 'demo'],
+    ['refuse', `${start} --home-job demo 90 codex`, 'demo'],
+    ['refuse', `${start} --home-job --preflight-only 90 codex`, 'demo'],
+    ['refuse', `${start} --repo-job 89 codex 0123456789abcdef0123456789abcdef01234567`, 'demo'],
+    ['refuse', `X=1 ${start} --home-job other 90 codex`, 'demo'],
+    ['refuse', `true && ${start} --home-job other 90 codex`, 'demo'],
+    ['admit', `${start} --home-job "Example Project" 89 codex`, 'Example Project'],
+    ['admit', `${start} --home-job 'Example Project' 89 codex`, 'Example Project'],
+    ['admit', `${start} --home-job Example\\ Project 89 codex`, 'Example Project'],
+    ['admit', `${claim} 89 --project "Example Project" --intake f --runtime Codex`, 'Example Project'],
+    ['refuse', `${start} --home-job "Other Project" 89 codex`, 'Example Project'],
+    ['refuse', `${start} --home-job Example Project 89 codex`, 'Example Project'],
+    ['refuse', `${claim} 89 --project demo --intake f --runtime Codex`, ''],
+    ['admit', `${claim} 89 --project demo --intake f --runtime Codex`, 'demo', own],
+    ['refuse', `${claim} 90 --project demo --intake f --runtime Codex`, 'demo', own],
+    ['refuse', `${start} --home-job demo 90 codex`, 'demo', own],
+  ];
+  const outcomes = rows.map(([expected, command, project, worktree]) => {
+    const reason = judge(command, project, worktree);
+    return { command, project, worktree, expected, actual: reason === '' ? 'admit' : reason.includes(REFUSED) ? 'refuse' : reason };
+  });
+  for (const row of outcomes) assert.equal(row.actual, row.expected, `${row.command} (project ${JSON.stringify(row.project)}, worktree ${JSON.stringify(row.worktree ?? '')})`);
+});
