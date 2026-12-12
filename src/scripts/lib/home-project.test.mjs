@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { coordinatedHomeProjects, homeProject, localHomeProject, projectsFromListBytes } from './home-project.mjs';
+import { cardKindsProblem, coordinatedHomeProjects, homeProject, localHomeProject, projectsFromListBytes } from './home-project.mjs';
 // The launch rule's exports are read through the module, so a build without them fails inside its test, not at load.
 import * as homeProjectModule from './home-project.mjs';
 
@@ -286,6 +286,14 @@ const CARD_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'chore', 
 const CARD_KIND_TYPES = { epic: 'Epic', feature: 'Feature', task: 'Task', bug: 'Bug', docs: 'Documentation' };
 const withCardKinds = (cardKinds) => JSON.stringify({ projects: [entry({ cardKinds })] });
 const refuseCause = (cause) => new Error(cause);
+
+// new behaviour: a labels map giving two kinds the same label cannot tell the kinds apart, so it is refused.
+test('ANTI-REGRESSION: cardKindsProblem refuses a labels map that gives two kinds the same label', () => {
+  const problem = 'has labels that do not map the kinds epic, feature, task, bug, docs to unique labels';
+  assert.equal(cardKindsProblem({ labels: { epic: 'task', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' } }), problem);
+  assert.equal(cardKindsProblem({ labels: { epic: 'task', feature: 'enhancement', task: 'task', bug: 'bug', docs: 'documentation' }, types: CARD_KIND_TYPES }), problem);
+  assert.equal(cardKindsProblem({ labels: CARD_KIND_LABELS }), undefined);
+});
 
 test('home project: a list accepts an entry recording card kinds as labels, labels and types, or nothing', () => {
   for (const cardKinds of [{ labels: CARD_KIND_LABELS }, { labels: CARD_KIND_LABELS, types: CARD_KIND_TYPES }]) {

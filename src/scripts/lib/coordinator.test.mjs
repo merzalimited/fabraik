@@ -12091,7 +12091,7 @@ test('coordinator home: cards for an enrolled organization project reads issue t
 });
 
 // The refusal's cause, shown after the home list's path, for the enrolled entry.
-const KINDS_TAIL = ', so its epics cannot be told; run check-enrollment for it and record the cardKinds it prints';
+const KINDS_TAIL = ', so its epics cannot be told; run check-enrollment for it and act on what it reports';
 
 // new behaviour
 test('ANTI-REGRESSION: coordinator home: cards --project refuses, naming cardKinds, a coordinated project whose card kinds are malformed, before any GitHub read of it', (t) => {

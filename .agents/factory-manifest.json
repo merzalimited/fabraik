@@ -1557,7 +1557,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "e647da38fbaf08480367fb2225c5d99d85a67d62c07191818d153f1fcc82314f"
+      "sha256": "7b01784435b30d688f53701fe854e0025e3734b14924419dad52c3c043243a25"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1629,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "eb63465164d9f545e818868f97e2b86b83b40602a03593fa39e1972c294ed98e"
+      "sha256": "3b5d68bd63606a4f377f7100ecd9753b8b181063b02a4766ab7a993c5eb0a44b"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1697,7 +1697,7 @@
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "95094154516ac9bc3b9a8a9b37a374233922744abb4544de717299bdc9c0aea5"
+      "sha256": "b8334dca94a5f290656a1b11dc61ed41a228d6d5579f0b1cc0ec6f61e682ced7"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
