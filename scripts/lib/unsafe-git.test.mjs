@@ -2868,6 +2868,8 @@ test("ANTI-REGRESSION: a bound Home Codex job's claim and startup are judged on 
     ['refuse', `${start} --home-job "Other Project" 89 codex`, 'Example Project'],
     ['refuse', `${start} --home-job Example Project 89 codex`, 'Example Project'],
     ['refuse', `${claim} 89 --project demo --intake f --runtime Codex`, ''],
+    ['refuse', `${claim} 89 --project "" --intake f --runtime Codex`, ''],
+    ['refuse', `${start} --home-job "" 89 codex`, ''],
     ['admit', `${claim} 89 --project demo --intake f --runtime Codex`, 'demo', own],
     ['refuse', `${claim} 90 --project demo --intake f --runtime Codex`, 'demo', own],
     ['refuse', `${start} --home-job demo 90 codex`, 'demo', own],
