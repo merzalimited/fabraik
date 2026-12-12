@@ -16,7 +16,7 @@ Run `node scripts/coordinator.mjs check-enrollment --project <name>` from the ho
 Its "Repository ID" check compares the entry's `repositoryId` with the ID GitHub gives the clone's origin, and a failed
 one prints the ID to record. Record it as `repositoryId`, with the clone at `<home>/projects/<name>`, in the reviewed
 project-list change. Its "Card kinds" check prints the `cardKinds` to record in the same entry: `labels`, plus `types` for an organisation
-project that uses native issue types. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the
+project that uses native issue types. Once the entry is coordinated, the home tells the project's epics by that `cardKinds` in the startable Ready list, which `cards --project` prints and `start --project` checks, and in `board.mjs --project` listings, `--closeout` scans and intakes. While a coordinated entry records no valid `cardKinds`, those commands refuse, naming `cardKinds`; resuming an unfinished job, `board.mjs --project --waits` and the Queue panel are unaffected, and a listed project that is not coordinated is still read with the home's own kinds. Resolve each failed prerequisite before marking that one project `"coordinated": true` in the
 same change. Resolve any Coordinator or retained Codex job warnings before launching the project's jobs
 from Home.
 

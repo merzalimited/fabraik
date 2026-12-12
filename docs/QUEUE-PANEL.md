@@ -81,7 +81,7 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
 - **Enrolled projects.** The panel shows an enrolled project's cards and merge report. Its actions (answer, relay, undo,
   move and Show me first) still run the clone's own scripts, so they are refused unless the clone is registered on its own
   and carries them. When a Home's project list cannot be
-  read, the Home's problem line names the cause and the panel withholds each folder under that Home's `projects/`. The Home's board read recognises an enrolled board's epics by the Home's own card kinds.
+  read, the Home's problem line names the cause and the panel withholds each folder under that Home's `projects/`. The panel marks no card as an epic, on any board.
 - **Repositories without a queue reader.** A repository with no queue reader has no entry, and its problem line says
   why.
 - **Logos.** Only a space on this machine shows its logo. A space on another machine keeps Herdr's letter tile, as does
