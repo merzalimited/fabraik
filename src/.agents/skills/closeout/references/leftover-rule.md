@@ -12,7 +12,8 @@ The [Disposable job cleanup](../SKILL.md#disposable-job-cleanup) rule grants the
 A leftover is a file, folder, worktree or branch the workflow made that a session finds, in any session, job or
 not, and that the Disposable job cleanup paragraph does not settle: another job's or session's artifact,
 or one of its own job's that it cannot prove it created. What makes something a leftover is where it sits and what
-made it, never what its text mentions: a job worktree, a job or slice branch, or a file or folder in a place the
+made it, never what its text mentions: a job worktree, a helper worktree under `.claude/worktrees/agent-*`, a job,
+slice or `worktree-agent-*` helper branch, or a file or folder in a place the
 workflow writes job artifacts, which are a job worktree, a worklog folder and a session's scratch folder. A
 runtime's memory, settings or configuration is never a leftover, wherever it sits and whichever card it names.
 An owner file or a tracked deliverable is never a leftover.
@@ -67,7 +68,7 @@ An owner file or a tracked deliverable is never a leftover.
      `git worktree remove <path>` for a worktree, then `git worktree list --porcelain` to confirm, and ordinary
      `git branch -d <branch>` for a branch. Outside step 5's Branch exceptions, never force any of them; a refusal
      keeps the target while its cause is diagnosed under step 4 and is reported with the evidence. A delivered
-     job's own worktree, branch and scratch that still match that job go instead through closeout step 5's cleanup
+     job's own worktree, branch, scratch and helper worktrees and branches that still match that job go instead through closeout step 5's cleanup
      command, as [Settle inherited targets](deferred-cleanup.md#settle-inherited-targets) says: only that command
      applies the job branch exception a squash-merged `job/<issue>` branch needs.
    - Unsettled: after relevant evidence is exhausted or unavailable, the investigation still cannot establish

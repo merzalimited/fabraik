@@ -237,7 +237,13 @@ needed for unfinished work or handoff. Another job's artifacts are leftovers. Ve
 closeout's cleanup steps; existing worktree, branch, server and container
 safeguards remain. The cleanup command also stops any process still running from one of the job's own run folders,
 the private temporary folders `scripts/run-log.mjs` gives each run, and removes those folders; it never touches
-another job's.
+another job's. It also removes each of the job's inactive helper worktrees, `.claude/worktrees/agent-*`, through plain
+`git worktree remove`, once the helper's `transport: job/<issue>` commit ties it to the job, every file that commit
+changed apart from `.agents/factory-manifest.json` is proven landed with its mode, and nothing uses the helper or holds
+anything in it beyond its committed files and a `node_modules` link to the job worktree's own; it then deletes the
+helper's `worktree-agent-*` branch with `git branch -D` only at that commit, and puts the branch back at any other
+commit git reports. It keeps and reports any other helper, which the leftover rule settles, keeps the job worktree
+while a kept helper links into it, and nothing removes a helper with `--force` or `rm -rf`.
 The `--sweep` run, at a home, also removes the system temporary folder's entries named `<repository>-<issue>` for a
 finished job, and the job's worktrees registered there, under the job's class; it holds any name more than one job
 could claim, and every such name where no home lists the repositories.

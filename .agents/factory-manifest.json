@@ -51,7 +51,7 @@
     },
     {
       "path": ".agents/skills/closeout/SKILL.md",
-      "sha256": "00c4a613bc9fa9446ecc46b9f0b96b8c4d4840b9f4be040a348bd0e346360b50"
+      "sha256": "042b26831aaae25ece1b756875f3438f83201d88bc60fbf01ad76e4919040027"
     },
     {
       "path": ".agents/skills/closeout/references/deferred-cleanup.md",
@@ -67,7 +67,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/leftover-rule.md",
-      "sha256": "d48aec09742cef8a646cdb99d1866cffb49b4361976e1abcc1e06c1e36723efe"
+      "sha256": "169e64f8a41a137a49dfa80d9f2440f2cdff449d600cc22ab3974149a308b3a8"
     },
     {
       "path": ".agents/skills/closeout/references/pre-squash-backup.md",
@@ -463,7 +463,7 @@
     },
     {
       "path": ".agents/templates/builder-handoff.md",
-      "sha256": "dd6bd4f38b390dea482b0e5ee904f7cc86b5ca083d46e8665f73a9dd7e4f4b33"
+      "sha256": "34dbccaddbadb6f677482c0ae046f84756e890e02347b5acbb9401b29256eac9"
     },
     {
       "path": ".agents/templates/planner-handoff.md",
@@ -719,7 +719,7 @@
     },
     {
       "path": ".claude/skills/closeout/SKILL.md",
-      "sha256": "00c4a613bc9fa9446ecc46b9f0b96b8c4d4840b9f4be040a348bd0e346360b50"
+      "sha256": "042b26831aaae25ece1b756875f3438f83201d88bc60fbf01ad76e4919040027"
     },
     {
       "path": ".claude/skills/closeout/references/deferred-cleanup.md",
@@ -735,7 +735,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/leftover-rule.md",
-      "sha256": "d48aec09742cef8a646cdb99d1866cffb49b4361976e1abcc1e06c1e36723efe"
+      "sha256": "169e64f8a41a137a49dfa80d9f2440f2cdff449d600cc22ab3974149a308b3a8"
     },
     {
       "path": ".claude/skills/closeout/references/pre-squash-backup.md",
@@ -1251,7 +1251,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "260ca75f85fb060b6fe069b79a2fafafb4a9428a596ac467633477cd7f92b263"
+      "sha256": "45f960f3426f4960ac4464626866468a92975e8aabaf56049a8fa8b2048482bd"
     },
     {
       "path": "CLAUDE.md",

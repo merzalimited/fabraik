@@ -74,6 +74,11 @@ Standing contract:
 - Work only in the working directory above. Run the focused verification command; outside a test-only stage, it
   and lint are this slice's checks before its commit. The orchestrator runs the full suite once, on the clean committed review
   head.
+- Where `Working directory:` reads `isolated worktree from <commit>`, your working directory is the worktree the
+  runtime created for this dispatch: before any edit, confirm that `pwd` prints a path under
+  `.claude/worktrees/agent-` and that `git rev-parse HEAD` prints that commit; otherwise edit nothing and stop,
+  reporting both. Then run `ln -s <path> node_modules` with the job worktree's `node_modules` path the handoff names,
+  never `npm ci` or `npm install`, and leave no other file git ignores apart from your run log.
 - Log each focused check through `node scripts/run-log.mjs`. Verify and report each intended test's result,
   including every affected existing test, and the executed count under `docs/TESTING-STRATEGY.md`'s selection
   and executed-evidence rule. Cite the approved requirement for any intentional change to an expected result

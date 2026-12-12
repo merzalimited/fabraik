@@ -20,7 +20,10 @@ before a browser run where the repository supplies `.codex/rules/playwright.rule
 `.codex/agents/` carry the same charters. The root checkout is the integration checkout: it stays on `main`, and nothing
 is edited, branched, or committed there; the git guard refuses the branching and committing half. Each job gets one
 worktree, never inside another job worktree, and all of the job's work happens there; the `resume` skill says where it
-lives and how the session enters it on each runtime.
+lives and how the session enters it on each runtime. On Claude Code, an isolated builder edits in a helper worktree,
+`.claude/worktrees/agent-*` on a `worktree-agent-*` branch, which the cleanup command retires once it is inactive and
+its work has landed, with plain `git worktree remove`, never `--force` or `rm -rf`: its `--helpers` run after each
+slice lands, and its closeout run after delivery.
 
 The session that talks to the owner coordinates: it plans the cards that need no architect, hands every edit to a
 builder seat, settles reviews, and delivers; it never builds, except two changes it makes itself. One is wording-only: a
