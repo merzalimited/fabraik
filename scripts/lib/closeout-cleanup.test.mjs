@@ -3259,7 +3259,7 @@ test('ANTI-REGRESSION: merged PR cleanup crosses the CLI boundary', { skip: proc
   }
 });
 
-// Recurring cost: eight real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and fourteen in-process scenario cases, no network.
+// Recurring cost: ten real-Git cliFixture runs of about 0.25 s each, one enrolled Home fixture and nineteen in-process scenario cases, no network.
 
 // The subject of a helper commit that ties it to card 23.
 const TRANSPORT = 'transport: job/23 s1';
@@ -3273,10 +3273,10 @@ function fixtureGit(f, ...args) {
 
 // A Claude Code helper worktree as the runtime makes one: agent-<id> under the repository's .claude/worktrees/ on its
 // own branch worktree-agent-<id>, cut from the main checkout's HEAD, committing `files` with `subject`. `mode` makes the
-// files executable in the index, `lock` locks it as Claude Code does, and `link` points its node_modules at the job
-// worktree's. The exclude lines reproduce .gitignore's node_modules pattern and keep the helper folder out of the main
-// checkout's status.
-function addHelper(f, id, { subject, files, lock = false, mode = false, link = false }) {
+// files executable in the index, `gitlink` ({ path, commit }) commits a submodule pointer with them, `lock` locks it as
+// Claude Code does, and `link` points its node_modules at the job worktree's. The exclude lines reproduce .gitignore's
+// node_modules pattern and keep the helper folder out of the main checkout's status.
+function addHelper(f, id, { subject, files, lock = false, mode = false, link = false, gitlink = /** @type {{ path: string, commit: string } | undefined} */ (undefined) }) {
   const path = join(f.repository, '.claude', 'worktrees', `agent-${id}`);
   mkdirSync(join(f.repository, '.git', 'info'), { recursive: true });
   appendFileSync(join(f.repository, '.git', 'info', 'exclude'), 'node_modules\n.claude/worktrees/\n');
@@ -3285,6 +3285,7 @@ function addHelper(f, id, { subject, files, lock = false, mode = false, link = f
   for (const name of names) writeFileSync(join(path, name), files[name], { mode: mode ? 0o755 : 0o644 });
   fixtureGit(f, '-C', path, 'add', '--', ...names);
   if (mode) fixtureGit(f, '-C', path, 'update-index', '--chmod=+x', '--', ...names);
+  if (gitlink) fixtureGit(f, '-C', path, 'update-index', '--add', '--cacheinfo', `160000,${gitlink.commit},${gitlink.path}`);
   fixtureGit(f, '-C', path, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', subject);
   if (lock) fixtureGit(f, 'worktree', 'lock', '--reason', 'claude', path);
   if (link) symlinkSync(join(f.worktree, 'node_modules'), join(path, 'node_modules'));
@@ -3423,7 +3424,54 @@ test("a helper whose node_modules links anywhere but the job worktree's is retai
   assert.equal(helperRegistered(f, helper.path), true);
 });
 
-const HELPER_TIP = 'a'.repeat(40);
+// new behaviour
+test('a helper holding an independent repository inside a tracked folder is retained with it', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  mkdirSync(join(f.repository, 'pkg'));
+  deliverToMain(f, { 'pkg/base.txt': 'base\n' });
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  // An independent repository in pkg/, whose files the helper tracks: git status never descends into its .git, so it
+  // lists nothing there.
+  const nested = join(helper.path, 'pkg');
+  fixtureGit(f, 'init', '-q', nested);
+  fixtureGit(f, '-C', nested, '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'inner');
+  const commit = fixtureGit(f, '-C', nested, 'rev-parse', 'HEAD');
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assert.ok(reportLines(run.stdout).some((line) => line.startsWith(`retained helper worktree ${helper.path}: `) && line.includes('it holds a git repository or checkout')), `missing the nested repository's retention\n${report}`);
+  assert.equal(run.status, 4, report);
+  assert.equal(fixtureGit(f, '-C', nested, 'rev-parse', 'HEAD'), commit);
+  assert.equal(helperRegistered(f, helper.path), true);
+  assert.equal(helperTip(f, 'a1').stdout.trim(), helper.tip);
+});
+
+// new behaviour
+test('a helper whose submodule change git is configured to hide is retained with its branch', { skip: process.platform !== 'linux' && 'real Git fixture uses native Linux command fakes' }, (t) => {
+  const f = cliFixture(t, DOCKER_EMPTY);
+  // Main records a submodule at sub; the helper moves its pointer, and the delivered history takes only slice.txt.
+  const first = fixtureGit(f, 'rev-parse', 'HEAD');
+  mkdirSync(join(f.repository, 'sub'));
+  fixtureGit(f, 'update-index', '--add', '--cacheinfo', `160000,${first},sub`);
+  fixtureGit(f, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'submodule');
+  fixtureGit(f, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const second = fixtureGit(f, 'rev-parse', 'HEAD');
+  const helper = addHelper(f, 'a1', { subject: TRANSPORT, files: { 'slice.txt': 'slice\n' }, gitlink: { path: 'sub', commit: second } });
+  deliverToMain(f, { 'slice.txt': 'slice\n' });
+  fixtureGit(f, 'config', 'diff.ignoreSubmodules', 'all');
+
+  const run = f.cleanup();
+  const report = run.stdout + run.stderr;
+
+  assert.ok(reportLines(run.stdout).some((line) => line.startsWith(`retained helper worktree ${helper.path}: its work is not proven landed`)), `missing its work is not proven landed\n${report}`);
+  assert.equal(run.status, 4, report);
+  assert.equal(helperRegistered(f, helper.path), true);
+  assert.equal(helperTip(f, 'a1').stdout.trim(), helper.tip);
+});
+
+const HELPER_TIP ='a'.repeat(40);
 const HELPER_BASE = 'b'.repeat(40);
 // A commit after the helper's base in the target history, and the commit a moved helper branch was deleted at.
 const LANDED = 'c'.repeat(40);
@@ -3594,7 +3642,86 @@ test('a holder that appears after the inventory refresh retains and relocks the 
 });
 
 // new behaviour
-test('a helper whose changed entries never coexist in the target history is retained', { skip: SKIP_POSIX }, async (t) => {
+test('a holder that appears only at the final check before removal retains the helper', { skip: SKIP_POSIX }, async (t) => {
+  const s = scenario(t);
+  Object.assign(s.state.answers, landedAnswers(MAIN));
+  const path = scenarioHelper(s, { link: true, record: { locked: 'claude' } });
+  const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
+  const link = join(path, 'node_modules');
+  // git status lists the link only while it exists.
+  Object.defineProperty(record, 'status', { get: () => (lstatSync(link, { throwIfNoEntry: false }) ? '!! node_modules\0' : '') });
+  const container = 'c0ffee'.repeat(10) + 'c0ff';
+  Object.assign(s.state.answers, {
+    [`worktree unlock ${path}`]: () => {
+      delete record.locked;
+      return reply(0);
+    },
+    [`worktree lock --reason claude ${path}`]: () => {
+      record.locked = 'claude';
+      return reply(0);
+    },
+  });
+  const docker = present(s.state.docker);
+  // Once the link is gone, only the final hold before the worktree removal is left to read; a container starts
+  // binding the helper at its listener read.
+  Object.defineProperty(present(s.state.lsof), 'l1', {
+    get: () => {
+      if (!lstatSync(link, { throwIfNoEntry: false }) && !docker.containers.length) {
+        docker.containers.push(containerRecord(container, { running: true, mounts: [bindMount(path)] }));
+      }
+      return undefined;
+    },
+  });
+
+  const result = await s.cleanup(['23']);
+  const report = JSON.stringify(result);
+
+  assertInOrder(outLines(result), [
+    `unlocked helper worktree ${path}`,
+    (line) => line.startsWith('removed helper link '),
+    (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes(container.slice(0, 12)),
+    `relocked helper worktree ${path}`,
+  ], report);
+  assert.ok(s.calls.some((call) => call.join(' ') === `git worktree lock --reason claude ${path}`), report);
+  assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), []);
+});
+
+// new behaviour
+test('a kept helper whose node_modules link reaches the job worktree by another path form keeps the job worktree', { skip: SKIP_POSIX }, async (t) => {
+  for (const name of ['a relative link', 'an absolute link through a linked folder']) {
+    await t.test(name, async (t) => {
+      const s = scenario(t);
+      const path = scenarioHelper(s, { link: true });
+      // The helper's work is not landed: no commit in the delivered history holds its slice.txt.
+      Object.assign(s.state.answers, {
+        ...landedAnswers(MAIN),
+        [`--literal-pathspecs rev-list --full-history ${HELPER_BASE}..${MAIN} -- slice.txt`]: reply(0, ''),
+      });
+      const target = join(s.worktree, 'node_modules');
+      const link = join(path, 'node_modules');
+      rmSync(link);
+      if (name === 'a relative link') {
+        symlinkSync(relative(path, target), link);
+      } else {
+        const alias = join(s.root, 'alias');
+        symlinkSync(s.root, alias);
+        symlinkSync(join(alias, relative(s.root, target)), link);
+      }
+
+      const result = await s.cleanup(['23']);
+      const report = JSON.stringify(result);
+
+      assert.ok(outLines(result).some((line) => line.startsWith(`retained helper worktree ${path}: its work is not proven landed`)), `missing the helper's retention\n${report}`);
+      assert.ok(outLines(result).includes(`retained worktree ${s.worktree}: helper worktree ${path} links into its node_modules`), `missing the job worktree's retention for the link\n${report}`);
+      assert.equal(existsSync(s.worktree), true);
+      assert.equal(existsSync(target), true);
+      assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === s.worktree), []);
+    });
+  }
+});
+
+// new behaviour
+test('a helper whose changed entries never coexist in the target history is retained',{ skip: SKIP_POSIX }, async (t) => {
   const s = scenario(t);
   const path = scenarioHelper(s);
   // C1 holds the helper's a.txt with the old b.txt, and C2 the helper's b.txt with a newer a.txt.
@@ -3637,30 +3764,27 @@ test('a changed path that is not valid UTF-8 retains the helper', { skip: SKIP_P
 });
 
 // new behaviour
-test('a helper branch that moves at its deletion is recreated at the commit git deleted', { skip: SKIP_POSIX }, async (t) => {
+test('a helper branch that moves before its deletion is kept at its new tip', { skip: SKIP_POSIX }, async (t) => {
   const s = scenario(t);
   Object.assign(s.state.answers, landedAnswers(MAIN));
   scenarioHelper(s, { remnant: true });
   const [helper] = s.state.helpers;
-  const recreation = ['git', 'update-ref', 'refs/heads/worktree-agent-a1', MOVED, ''];
-  Object.assign(s.state.answers, {
-    'branch -D -- worktree-agent-a1': () => {
-      helper.tip = null;
-      return reply(0, `Deleted branch worktree-agent-a1 (was ${MOVED.slice(0, 7)}).\n`);
-    },
-    [`rev-parse --verify --quiet ${MOVED.slice(0, 7)}^{commit}`]: reply(0, `${MOVED}\n`),
-    [recreation.slice(1).join(' ')]: () => {
-      helper.tip = MOVED;
-      return reply(0);
-    },
-  });
+  const deletion = ['git', 'update-ref', '-d', 'refs/heads/worktree-agent-a1', HELPER_TIP];
+  // The branch moves after its last tip read, so Git's compare-and-delete refuses and leaves the ref at its new tip.
+  s.state.answers[deletion.slice(1).join(' ')] = () => {
+    helper.tip = MOVED;
+    return reply(1, '', `error: cannot lock ref 'refs/heads/worktree-agent-a1': is at ${MOVED} but expected ${HELPER_TIP}\n`);
+  };
 
   const result = await s.cleanup(['23']);
   const report = JSON.stringify(result);
 
-  assert.ok(outLines(result).some((line) => line.includes(`helper branch: moved to ${MOVED} before its deletion; recreated at ${MOVED}`)), `missing the recreation retention\n${report}`);
-  assert.ok(s.calls.some((call) => JSON.stringify(call) === JSON.stringify(recreation)), report);
+  assert.ok(outLines(result).some((line) => line.startsWith('retained helper branch worktree-agent-a1: ') && line.includes('moved')), `missing the moved branch's retention\n${report}`);
   assert.equal(result.exitCode, 4, report);
+  const named = (call) => call[0] === 'git' && call.includes('worktree-agent-a1');
+  assert.deepEqual(s.calls.filter((call) => named(call) && call.includes('branch') && (call.includes('-D') || call.includes('-d'))), [], report);
+  const deletions = s.calls.filter((call) => (named(call) && call.includes('branch')) || (call.includes('update-ref') && call.includes('-d')));
+  assert.deepEqual(deletions, [deletion], report);
 });
 
 // new behaviour
@@ -3744,7 +3868,56 @@ test('--helpers keeps a helper when the job branch moves during the check', { sk
 });
 
 // new behaviour
-test('--helpers takes one issue number and no other option', async (t) => {
+test('--helpers keeps a helper when the job branch moves during the final holder checks', { skip: SKIP_POSIX }, async (t) => {
+  for (const name of ['before the link removal', 'before the worktree removal']) {
+    await t.test(name, async (t) => {
+      const s = scenario(t);
+      Object.assign(s.state.answers, landedAnswers(HEAD));
+      const path = scenarioHelper(s, { link: true, record: { locked: 'claude' } });
+      const record = present(s.state.records.find((entry) => entry.path === path) ?? null);
+      const link = join(path, 'node_modules');
+      // git status lists the link only while it exists.
+      Object.defineProperty(record, 'status', { get: () => (lstatSync(link, { throwIfNoEntry: false }) ? '!! node_modules\0' : '') });
+      let unlocked = false;
+      let moved = false;
+      Object.assign(s.state.answers, {
+        [`worktree unlock ${path}`]: () => {
+          unlocked = true;
+          delete record.locked;
+          return reply(0);
+        },
+        [`worktree lock --reason claude ${path}`]: () => {
+          record.locked = 'claude';
+          return reply(0);
+        },
+        'rev-parse --verify --quiet refs/heads/job/23': () => reply(0, `${moved ? AFTER : HEAD}\n`),
+      });
+      // job/23 reads HEAD through the recheck after the unlock, then moves at the listener read of a later hold: the
+      // one before the link removal, or, once the link is gone, the final one before the worktree removal.
+      Object.defineProperty(present(s.state.lsof), 'l1', {
+        get: () => {
+          if (unlocked && (name === 'before the link removal' || !lstatSync(link, { throwIfNoEntry: false }))) moved = true;
+          return undefined;
+        },
+      });
+
+      const result = await s.cleanup(['23', '--helpers']);
+      const report = JSON.stringify(result);
+
+      assertInOrder(outLines(result), [
+        `unlocked helper worktree ${path}`,
+        (line) => line.startsWith(`retained helper worktree ${path}: `) && line.includes('job/23 moved'),
+        `relocked helper worktree ${path}`,
+      ], report);
+      assert.equal(result.exitCode, 4, report);
+      assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === path), [], report);
+      if (name === 'before the link removal') assert.equal(lstatSync(link).isSymbolicLink(), true);
+    });
+  }
+});
+
+// new behaviour
+test('--helpers takes one issue number and no other option',async (t) => {
   const s = scenario(t);
   const invalid = [
     ['--helpers'], ['--helpers', 'eng-1'], ['23', '24', '--helpers'], ['23', '--helpers', '--scratch', '/fixture/x'],
