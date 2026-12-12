@@ -2575,7 +2575,8 @@ function retireHelper(helper, path, target, context, report, hold) {
   // A rebase or bisect naming the branch may run in the helper moved off its path, so it keeps the job's worktree.
   // Known limit: a helper moved off its path and detached with nothing naming its branch is not seen; no commit or
   // file is lost, only its link.
-  const held = (reserved) => (own ? `its helper worktree ${own.path} is retained` : reserved && `its helper branch ${helper.branch} is kept: ${reserved}`);
+  const kept = (reserved) => reserved && `its helper branch ${helper.branch} is kept: ${reserved}`;
+  const held = (reserved) => (own ? `its helper worktree ${own.path} is retained` : kept(reserved));
   const retain = (reason) => {
     if (registered) report.retained('helper worktree', path, reason);
     report.retained('helper branch', helper.branch, registered ? 'its worktree is retained' : reason);
@@ -2599,7 +2600,7 @@ function retireHelper(helper, path, target, context, report, hold) {
     return null;
   }
   report.retained('helper branch', helper.branch, reason);
-  return held(reserved);
+  return kept(reserved);
 }
 
 // Null when one commit in `target`'s history since its common point with `tip` holds every entry the helper changed,
