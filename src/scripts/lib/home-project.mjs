@@ -147,10 +147,6 @@ function checkEntry(entry, index, refuse) {
   if ('repositoryId' in entry && (typeof entry.repositoryId !== 'string' || entry.repositoryId === '')) {
     throw refuse(`${named} has a repositoryId that is not a non-empty string`);
   }
-  if ('cardKinds' in entry) {
-    const problem = cardKindsProblem(entry.cardKinds);
-    if (problem) throw refuse(`${named} has a cardKinds that ${problem}`);
-  }
 }
 
 // A list names each project, each real path and each recorded repository ID once.

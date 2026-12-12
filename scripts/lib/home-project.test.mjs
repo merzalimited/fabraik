@@ -321,7 +321,7 @@ test('home project: a list whose entry records malformed card kinds still reads,
       entry({ name: 'malformed', path: malformed, repository: 'enrolled-owner/malformed-repo', repositoryId: 'R_kgDOMalformed', ...extra }),
     ];
     const bytes = JSON.stringify({ projects: listed({ cardKinds }) });
-    assert.deepEqual(projectsFromListBytes(bytes, refuseCause), listed({ cardKinds }), `${row}: the list reads, both entries intact`);
+    assert.deepEqual(projectsFromListBytes(bytes, refuseCause), JSON.parse(bytes).projects, `${row}: the list reads, both entries intact`);
     const withField = home({ projects: listed({ cardKinds }) }, { root });
     const without = home({ projects: listed({}) }, { root: join(base, `card-kinds-${(homes += 1)}`) });
     const siblingWithout = clone('sibling', 'enrolled-owner/sibling-repo', without);

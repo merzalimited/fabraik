@@ -17,7 +17,7 @@ import { basename, join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import * as config from './board-config.mjs';
 import { isGitHubLogin } from './gh-exec.mjs';
-import { enrollingHome } from './home-project.mjs';
+import { cardKindsProblem, enrollingHome } from './home-project.mjs';
 import { LONG_TOKEN, draftFault, fileOnce, filedIssue, placeInBacklog, redact, retroDraftsSection } from './owner-queue.mjs';
 import { kindTypesOf, trackerOf } from './tracker.mjs';
 
@@ -374,6 +374,8 @@ async function targetOf(repository, folder, { loadConfig, homeRoot, folders }) {
     if (found !== null) {
       const { cardKinds } = found.entry;
       if (cardKinds === undefined) return { fault: 'its Home records no card kinds for that project, so run check-enrollment' };
+      const problem = cardKindsProblem(cardKinds);
+      if (problem) return { fault: `its Home records a cardKinds for that project that ${problem}, so run check-enrollment` };
       const board = /** @type {any} */ (found.home === homeRoot ? config : await loadConfig(found.home)); // any because the config is parsed JSON
       const types = cardKinds.types;
       return { fault: null, key: types ? 'type' : 'label', names: { ...(types ?? cardKinds.labels) }, options: board.ROUTING_FIELD ? [...board.ROUTING_OPTIONS] : null };

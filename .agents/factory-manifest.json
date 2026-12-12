@@ -1693,11 +1693,11 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "e31499b444b4119bdbc57f79a9629d3d5a4f10e7228148814f630d4e52cf387a"
+      "sha256": "2584b83c5e90164c129b446ea316f6861a19abcad313756feca737404fdea846"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "d9738721c41ac4c57f78ab5f90bd0a2b0a3bc35e7927fff7422dbcbf0c47b7ff"
+      "sha256": "95094154516ac9bc3b9a8a9b37a374233922744abb4544de717299bdc9c0aea5"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -1745,7 +1745,7 @@
     },
     {
       "path": "scripts/lib/local-retro.mjs",
-      "sha256": "5ee8ad127bc1caec28d5d134aee1778c6d0dea2213283d378f5411e3b4631da2"
+      "sha256": "381edf4774cd94abe4e658e80e041c7cf96f7f44e019e7d3f55078a8506a9fe8"
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
