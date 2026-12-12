@@ -3844,14 +3844,14 @@ test('929 routes fresh jobs from their verified current coordinator', async (t) 
 
 const codexExecutable = '/fixture/codex/0.173.0-alpha.4/codex';
 // The preflight result every Codex job stub carries beside its executable: the release the preflight's source reported.
-const CODEX_PREFLIGHT_FIXTURE = { release: '0.171.0' };
+const CODEX_PREFLIGHT_FIXTURE = { release: '0.171.0', codexHome: '/home/fixture/.codex' };
 const resumedPrompt = `${CODEX_BIND_FIRST} Your session was resumed after a restart. Carry on with card #5. ${CODEX_DELIVERY_GUIDANCE}`;
 const codexJobRunArgs = (parent, runStart, thread, program = codexExecutable, choice) => ['run', '--bg', '--keep', '--parent', parent, '--outlive-parent',
   '--name', 'fabraik-job-5', '--cwd', ROOT, '--label', 'herdr.space=spproject1', '--label', 'herdr.tab=tbjob5',
   '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1', '--label', 'fabraik.card=5',
   '--label', 'fabraik.runtime=codex', ...(choice ? ['--label', `fabraik.model=${choice.model}`, '--label', `fabraik.effort=${choice.effort}`] : []),
   '--label', `fabraik.runstart=${runStart}`, '--json', '--', '/usr/bin/env',
-  `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1',
+  `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`,
   program, '--no-daemon', '--enable', 'default_mode_request_user_input',
   ...(thread ? ['resume', thread] : []), ...(choice ? ['-m', choice.model, '-c', `model_reasoning_effort=${choice.effort}`] : []),
   '--', thread ? resumedPrompt : CODEX_JOB_PROMPT(5)];
@@ -10564,10 +10564,10 @@ function codexHookWireFixture(t) {
       pluginId: null, environmentId: null, displayOrder, enabled: true, isManaged: false, trustStatus: 'trusted' }));
   };
   // With `home`, the fixture's root is a Home coordinating the enrolled project at its projects/enrolled, whose card 5 is Ready.
-  /** @param {(root: string) => unknown} [result] */
-  const fixture = (result = (root) => ({ data: [{ cwd: root, hooks: rows(root), errors: [] }] }), { parent = 'codex', openJobTab = true, home = false } = {}) => {
+  /** @param {(root: string) => unknown} [result] @param {{ parent?: string, openJobTab?: boolean, home?: boolean, accountHome?: string, reportedCodexHome?: string }} [options] */
+  const fixture = (result = (root) => ({ data: [{ cwd: root, hooks: rows(root), errors: [] }] }), { parent = 'codex', openJobTab = true, home = false, accountHome, reportedCodexHome } = {}) => {
     const hc = { ls: JSON.stringify({ hidden_finished: 0, machines: [], terminals: [] }), run: JSON.stringify({ address: 't10' }) };
-    const made = wireFixture(t, { hc, codexHooks: result, text: settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude' } }),
+    const made = wireFixture(t, { hc, codexHooks: result, accountHome, reportedCodexHome, text: settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude' } }),
       tracker: { nodes: [issue(5)], comments: {}, drafts: [], ...(home ? { boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } : {}) },
       ...(home ? { projects: ['enrolled'], enrolled: true } : {}),
       listing: (name, root, enrolled) => {
@@ -10606,9 +10606,10 @@ function codexHookWireFixture(t) {
     || (tool === 'hc' && !['ls', 'get'].includes(args[0]))
     || (tool === 'gh' && !isGitHubRead(args));
   const callsOfInterest = (made) => made.calls().filter((call) => ['codex', 'codex-rpc'].includes(call.tool) || isMutation(call));
-  const assertRead = (made, calls, label) => {
+  // The app-server starts under `codexHome`, the folder the run's HOME names unless the switcher or the environment picks another.
+  const assertRead = (made, calls, label, codexHome = join(dirname(made.root), '.codex')) => {
     const [launch, initialize, initialized, list] = calls;
-    assert.deepEqual(launch, { tool: 'codex', args: ['app-server', '--listen', 'stdio://'], cwd: made.root }, label);
+    assert.deepEqual(launch, { tool: 'codex', args: ['app-server', '--listen', 'stdio://'], cwd: made.root, codexHome }, label);
     assert.ok(!launch.args.some((arg) => /request_user_input|fabraik-codex-delivery|hooks\.(?:Pre|Post)ToolUse/.test(arg)), `${label}: no delivery hook flag`);
     assert.deepEqual([initialize, initialized, list].map((call) => call?.message?.method), ['initialize', 'initialized', 'hooks/list'], label);
     assert.match(initialize.message.params.clientInfo.name, /^fabraik\b/i, label);
@@ -10665,6 +10666,56 @@ test('967 holds real Codex child launch until the Bash guard is verified', (t) =
     assertRead(refused, calls, label);
     assert.deepEqual(calls.slice(4), [], `${label} holds before any Herdr or GitHub mutation`);
   }
+});
+
+// new behaviour; declared failure `Codex home chooser is unavailable`
+test('307 runs the Codex app-server under the account folder its switcher picks', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const chooseCodexHome = Reflect.get(await import('./coordinator.mjs'), 'chooseCodexHome');
+  assert.equal(typeof chooseCodexHome, 'function', 'Codex home chooser is unavailable');
+
+  // Wire: the switcher prints an existing account folder, which the app-server runs under and reports back.
+  const { fixture, start, callsOfInterest, assertRead } = codexHookWireFixture(t);
+  const parent = mkdtempSync(join(tmpdir(), 'coordinator-account-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const account = join(realpathSync(parent), 'accounts', 'codex-b');
+  mkdirSync(account, { recursive: true });
+  const made = fixture(undefined, { accountHome: account });
+  const held = start(made);
+  const calls = callsOfInterest(made);
+  assertRead(made, calls, 'the switcher folder reaches the app-server', account);
+  assert.equal(held.status, 1, held.stdout + held.stderr);
+  assert.match(held.stdout + held.stderr, nativeCodexIdentityRefusal);
+  assert.deepEqual(made.calls().filter(({ tool }) => tool === 'omarchy-agent-account-home').map(({ args }) => args), [['codex']],
+    'the switcher is asked for the codex account');
+
+  // Pure: the environment wins, then the switcher, then the default folder.
+  const home = join(parent, 'user');
+  const spelled = `${account}/../${basename(account)}`;
+  assert.equal(chooseCodexHome({ CODEX_HOME: '/env/home' }, home, () => account), '/env/home', 'the environment wins');
+  assert.equal(chooseCodexHome({ CODEX_HOME: '' }, home, () => account), account, 'an empty environment value falls to the switcher');
+  assert.equal(chooseCodexHome({}, home, () => account), account, 'the switcher folder');
+  assert.equal(chooseCodexHome({}, home, () => ''), join(home, '.codex'), 'an empty output is the default folder');
+  assert.equal(chooseCodexHome({}, home, () => null), join(home, '.codex'), 'no switcher is the default folder');
+  for (const output of ['accounts/codex-b', join(parent, 'accounts', 'missing'), spelled]) {
+    assert.throws(() => chooseCodexHome({}, home, () => output),
+      { message: `Codex home chooser printed ${output}, not an existing absolute folder` }, output);
+  }
+  assert.throws(() => chooseCodexHome({}, home, () => { throw new Error('switcher exploded'); }),
+    { message: 'Codex home chooser failed: switcher exploded' });
+});
+
+// new behaviour
+test('307 refuses a Codex app-server that reports another Codex home', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { fixture, start, callsOfInterest } = codexHookWireFixture(t);
+  const made = fixture(undefined, { reportedCodexHome: '/elsewhere/.codex' });
+  const held = start(made);
+  const output = held.stdout + held.stderr;
+  assert.equal(held.status, 1, output);
+  assert.match(output, /app-server used Codex home \/elsewhere\/\.codex, not /);
+  const methods = callsOfInterest(made).filter(({ tool }) => tool === 'codex-rpc').map(({ message }) => message.method);
+  assert.ok(!methods.includes('hooks/list'), `no hook inventory is requested from it: ${methods.join(' ')}`);
 });
 
 // new behaviour
@@ -11771,7 +11822,7 @@ test('coordinator home: a Linux Codex job for an enrolled project launches at th
   const homeCommonDir = pinGit(home, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const launched = run.slice(run.indexOf('--json') + 2);
   assert.deepEqual(launched.slice(0, launched.indexOf(codexExecutable)), ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_AT}`,
-    'PRE_APPROVED_RUN_CARD=5', 'PRE_APPROVED_RUN_REPO=R_enrolled', 'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`], run.join(' '));
+    'PRE_APPROVED_RUN_CARD=5', 'PRE_APPROVED_RUN_REPO=R_enrolled', 'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`, `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`], run.join(' '));
   const labels = runLabels(run);
   for (const label of ['herdr.space=spenrolled', 'herdr.tab=tbprojjob5', 'fabraik.runtime=codex', 'fabraik.repository=R_enrolled', `fabraik.workflow=${homeMain}`]) {
     assert.ok(labels.includes(label), `${label} in ${labels.join(' ')}`);
@@ -11795,7 +11846,7 @@ function enrolledCodexJob(t, { argv, live = false, tab = 'tbprojjob5', branches 
   const homeMain = pinGit(home, 'rev-parse', 'refs/heads/main');
   const homeCommonDir = pinGit(home, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const marks = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${KEPT_RUN}`, 'PRE_APPROVED_RUN_CARD=5', 'PRE_APPROVED_RUN_REPO=R_enrolled',
-    'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`];
+    'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`, `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`];
   const tabs = /** @type {[string, string][]} */ ([['tbprojjob5', 'job 5'], ...(tab === 'tbprojjob5' ? [] : [[tab, 'scratch']])]);
   const project = space('spenrolled', 'enrolled', tabs, null, enrolled);
   project.tabs = project.tabs.map((entry) => (entry.id === tab ? { ...entry, terminals: [{ terminal: 't11', pane: 'p-t11' }] } : entry));
@@ -11846,6 +11897,37 @@ function enrolledCodexJob(t, { argv, live = false, tab = 'tbprojjob5', branches 
     ...options });
   return { home, enrolled, homeMain, marks, store: join(homeCommonDir, STORE), job, receipts, start, hookRoots, bindingRoots };
 }
+
+// new behaviour: the launch carries the preflight's Codex home before the executable, a recorded launch under another account is
+// refused, and a launch recorded before the word existed is still recognized.
+test("307 launches a Codex job under the preflight's Codex home and still recognizes an older launch", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const home = `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`;
+
+  const fresh = codexJobFixture();
+  fresh.launch('t14g', 't90', RUN_AT);
+  assert.equal(await fresh.start(), 0, fresh.job.lines.join('\n'));
+  const launched = nativeArgv(fresh.job.runs()[0]);
+  assert.equal(launched[launched.indexOf(codexExecutable) - 1], home, launched.join(' '));
+
+  const live = { live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] };
+  const another = enrolledCodexJob(t, live);
+  const recorded = another.job.details.t11.argv.map((word) => (word.startsWith('CODEX_HOME=') ? 'CODEX_HOME=/accounts/a' : word));
+  another.job.details.t11.argv = recorded;
+  another.job.details.t11.foreground.argv = recorded;
+  const refused = await another.start({ checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, codexHome: '/accounts/b',
+    executable: codexExecutable, verifyExecutable: () => {} }) });
+  assert.equal(refused, 1, another.job.lines.join('\n'));
+  assert.match(another.job.lines.join('\n'), /ran under Codex home \/accounts\/a, not the selected \/accounts\/b/);
+  assert.deepEqual(another.job.calls.filter(([verb]) => !['ls', 'get'].includes(verb)), [], 'nothing is labelled, sent, killed, removed or run');
+
+  const older = enrolledCodexJob(t);
+  older.job.details.t11.argv = older.job.details.t11.argv.filter((word) => !word.startsWith('CODEX_HOME='));
+  const resumed = await older.start();
+  assert.equal(resumed, 0, older.job.lines.join('\n'));
+  assert.equal(older.job.runs().length, 1, 'the older launch is recognized and resumed');
+  assert.ok(nativeArgv(older.job.runs()[0]).includes(home), 'the replacement launch carries the preflight\'s Codex home');
+});
 
 // new behaviour: a retained enrolled Codex job resumes from the Home, whose trusted hooks it loads, on its bound thread and Home
 // pin, whether Herdr kept its launch or restored its terminal as a shell.

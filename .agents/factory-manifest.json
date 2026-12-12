@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "002881fd6dcc8a05695eeb05b34410a8ec6dfb115caced8007e11470af84becc"
+      "sha256": "beb8e9a6a5cbf1042012563c9594be916dc9ef9d7d8004d91c605d840bc169ac"
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "84b711265c052185ef53e45736872e5749a3eaa703fa6af12d44ebeaf1069c16"
+      "sha256": "68370ef8b5d6c37f99b200ff3f5df5e63c70b39fbf6ec744fe4fde57451bf341"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

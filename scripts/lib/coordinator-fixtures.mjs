@@ -249,9 +249,9 @@ export function externalLockProbe(path) {
 // and the `rate_limit` probe answers that the REST allowance is spent until RESET_SECONDS. Each of `linked` is a linked
 // worktree of the project folder beside it, under that name, whose top-level and common-directory reads pass to the real git.
 // `listing` is given the project folder's name, its path and `enrolled`.
-/** @param {import('node:test').TestContext} t @param {{ listing: (name: string, root: string, enrolled: boolean) => unknown, enrolled?: boolean, hc?: Record<string, string | string[]> | ((main: string) => Record<string, string | string[]>), text?: string, login?: string | null, codexHooks?: (root: string) => unknown, repository?: { branches: number[], worktrees: number[] }, projects?: string[], linked?: string[], ownerQuota?: boolean, useRealGit?: boolean, recordGitCwd?: boolean, privateCommands?: boolean, ownerType?: 'User' | 'Organization', tracker?: { nodes: any[], comments: Record<number, string[]>, drafts: { number: number, headRefName: string }[], boards?: Record<string, any>, issues?: Record<number, string>, emptyMergedHead?: string } }}options any because typed tracker nodes fail tsc where `content` is null or an untyped record and the fake reads `content.number` */
+/** @param {import('node:test').TestContext} t @param {{ listing: (name: string, root: string, enrolled: boolean) => unknown, enrolled?: boolean, hc?: Record<string, string | string[]> | ((main: string) => Record<string, string | string[]>), text?: string, login?: string | null, codexHooks?: (root: string) => unknown, accountHome?: string, reportedCodexHome?: string, repository?: { branches: number[], worktrees: number[] }, projects?: string[], linked?: string[], ownerQuota?: boolean, useRealGit?: boolean, recordGitCwd?: boolean, privateCommands?: boolean, ownerType?: 'User' | 'Organization', tracker?: { nodes: any[], comments: Record<number, string[]>, drafts: { number: number, headRefName: string }[], boards?: Record<string, any>, issues?: Record<number, string>, emptyMergedHead?: string } }}options any because typed tracker nodes fail tsc where `content` is null or an untyped record and the fake reads `content.number` */
 export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }),
-  login = 'octocat\n', codexHooks, repository = { branches: [], worktrees: [] }, projects = [], enrolled = false, linked = [], ownerQuota = false,
+  login = 'octocat\n', codexHooks, accountHome = '', reportedCodexHome, repository = { branches: [], worktrees: [] }, projects = [], enrolled = false, linked = [], ownerQuota = false,
   useRealGit = false, recordGitCwd = false, privateCommands = false, ownerType = 'User', tracker = { nodes: [], comments: {}, drafts: [] } }) {
   // eslint-disable-next-line no-restricted-syntax -- plain realpath: uncompared, test project folder only joined and written under, and echoed by its own fakes
   const root = join(realpathSync(mkdtempSync(join(tmpdir(), 'coordinator-wire-'))), 'Wire Project');
@@ -282,9 +282,10 @@ export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordin
   // `name` is the file, `dir` its folder and `tool` the name its calls are recorded under.
   const fake = (name, answer, recordCall = true, { dir = bin, tool = name } = {}) => {
     const recordCwd = tool === 'codex' || (tool === 'git' && recordGitCwd);
+    const recordHome = tool === 'codex';
     const source = [`#!${process.execPath}`, `const args = process.argv.slice(2);`,
       `const record = (entry) => require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');`,
-      recordCall ? `record({ tool: ${JSON.stringify(tool)}, args${recordCwd ? ', cwd: process.cwd()' : ''} });` : '', answer].join('\n');
+      recordCall ? `record({ tool: ${JSON.stringify(tool)}, args${recordCwd ? ', cwd: process.cwd()' : ''}${recordHome ? ', codexHome: process.env.CODEX_HOME' : ''} });` : '', answer].join('\n');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, name), `${source}\n`);
     chmodSync(join(dir, name), 0o755);
@@ -329,6 +330,8 @@ if (Array.isArray(reply)) {
 process.stdout.write(reply);`);
   const codexInstall = join(dirname(root), 'mise', 'installs', 'codex', '0.171.0');
   if (codexHooks) fake('mise', `process.stdout.write(args[0] === 'which' ? ${JSON.stringify(join(codexInstall, 'bin', 'codex'))} : args[0] === 'where' ? ${JSON.stringify(codexInstall)} : '');`, false);
+  // The account switcher prints the folder `accountHome` names, or nothing for the default Codex home.
+  if (codexHooks) fake('omarchy-agent-account-home', `process.stdout.write(${JSON.stringify(accountHome ? `${accountHome}\n` : '')});`);
   // A `codex` on PATH is never the one the preflight runs.
   if (codexHooks) fake('codex', 'process.exit(1);', true, { tool: 'codex-decoy' });
   if (codexHooks) fake('codex', `const hooks = ${JSON.stringify(codexHooks(root))};
@@ -338,7 +341,7 @@ lines.on('line', (line) => {
   record({ tool: 'codex-rpc', message });
   const reply = (result) => process.stdout.write(JSON.stringify({ id: message.id, result }) + '\\n');
   if (message.method === 'initialize') {
-    reply({ userAgent: \`\${message.params.clientInfo.name}/0.171.0 (fixture)\`, codexHome: process.env.HOME, platformFamily: 'unix', platformOs: 'linux' });
+    reply({ userAgent: \`\${message.params.clientInfo.name}/0.171.0 (fixture)\`, codexHome: ${reportedCodexHome === undefined ? 'process.env.CODEX_HOME' : JSON.stringify(reportedCodexHome)}, platformFamily: 'unix', platformOs: 'linux' });
   } else if (message.method === 'hooks/list') {
     if (hooks === null) process.exit(1);
     reply(hooks);
