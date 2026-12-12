@@ -9,7 +9,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -4657,14 +4657,20 @@ test('home owner queue: approve-deferral given --project, and a write verb given
 // Backlog; Move up from rank 2 places the card first; Show me first adds the label. Each is addressed to the enrolled
 // project's repository ENROLLED_REPOSITORY and board, whose project, Status field, option and item ids only the enrolled
 // board's fakes give, and no call names BOARD_OWNER, whose configured board and repository the Home's own commands use.
-// An undo record holds the sha256 hex of the card's body and of the JSON of its comment texts.
+// An undo record holds the sha256 hex of the card's body and of the JSON of its comment texts. Review repair Q3 (oracle:
+// the repair-r1 plan's R3, an enrolled Ready move wakes the coordinator after the move, as board-move's Ready move does):
+// the fake Herdr shows the Home's coordinator, the `move ready` row sends exactly one wake to it and every other row none.
 test("home owner queue: each write verb given --project with --clone writes only to the enrolled project's repository and board", async (t) => {
   const { home, clone, read } = enrolledHome(t);
-  // A move to Ready wakes the coordinator: a fake Herdr that lists no space for the Home leaves it none to reach.
+  // A move to Ready wakes the coordinator: the fake Herdr lists the Home's project space with its idle coordinator terminal.
   const herdr = fakeHerdr(t, home);
   const savedPath = process.env.PATH;
   process.env.PATH = herdr.env.PATH;
   t.after(() => { process.env.PATH = savedPath; });
+  // The toolkit copy carries no coordinator entry, so board-move's wake would run nothing: link the real one in for this test.
+  const entry = toolkit.script('coordinator.mjs');
+  symlinkSync(fileURLToPath(new URL('../coordinator.mjs', import.meta.url)), entry);
+  t.after(() => rmSync(entry));
   const project = ['--project=enrolled', `--clone=${clone}`];
   const queue = await read(project);
   assert.equal(queue.code, 0, queue.errors.join('\n'));
@@ -4742,8 +4748,10 @@ test("home owner queue: each write verb given --project with --clone writes only
       writes: [['issue', 'edit', '27', '--repo', ENROLLED_REPOSITORY, '--add-label', 'show-me-first']], bodies: [],
     }],
   ];
+  const woken = [];
   for (const [row, args, expected] of /** @type {[string, string[], object][]} */ (rows)) {
     await t.test(row, async () => {
+      const sent = herdr.sends().length;
       const done = await read([...args, ...project]);
       const lines = ownerLines(done.stdout);
       const record = recordOf(lines);
@@ -4752,9 +4760,11 @@ test("home owner queue: each write verb given --project with --clone writes only
         record: record === undefined ? undefined : JSON.parse(record), writes: writesOf(done.reads), bodies: done.bodies,
       }, { code: 0, errors: [], ...expected });
       assert.deepEqual(done.reads.filter((call) => call.join(' ').includes(BOARD_OWNER)), [], 'no call names the Home\'s own board or repository');
+      woken.push([row, herdr.sends().length - sent]);
     });
   }
-  assert.deepEqual(herdr.sends(), [], 'no wake reached a coordinator terminal');
+  assert.deepEqual(woken, rows.map(([row]) => [row, row === 'move ready' ? 1 : 0]), 'only the Ready move woke the Home\'s coordinator, once');
+  assert.deepEqual(herdr.sends().map(([address]) => address), ['t9'], 'the one wake reached the coordinator terminal');
 });
 
 // new behaviour: card #296 review repair R3. Oracle: the repair plan's R3, a Home whose own tracker is not GitHub (its
