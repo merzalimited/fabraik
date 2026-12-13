@@ -157,8 +157,9 @@ quotation marks inside the step 3 command through to Node.js.
    ```
 
    An error naming `EEXIST` means something already stands where the command meant to create the packs folder or the
-   page: stop and find out what put it there rather than remove it. On any other error, fix the cause it names and
-   run the command again.
+   page: stop and find out what put it there rather than remove it. On any other error, fix the cause it names. Where
+   `docs/packs/{{PACK}}.md` now exists, this run created it and the error cut it short, so delete it before you run
+   the command again.
 4. Add the pack's row to the table in `docs/README.md`, in the form
    [What it keeps](INSTALL-INIT-REFERENCE.md#what-it-keeps) gives for that pack.
 5. Keep the page off the direct documentation route. Where you kept the default gate, compare your
