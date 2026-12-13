@@ -71,26 +71,33 @@ function groupsOf(root, revision, wanted) {
   return groupedBySize(wanted, sizes);
 }
 
-// The bullets of the one decision section, which ends at the next heading line or the end of the notes: blank lines
-// are skipped, `- ` opens a bullet and a line indented two spaces continues the open bullet; any other line refuses.
-/** @param {string} notes @param {(cause: string) => Error} refuse */
-function decisionsOf(notes, refuse) {
+// The bullets of the one section under heading, which ends at the next heading line or the end of the notes: blank lines
+// are skipped, `- ` opens a bullet and a line indented two spaces continues the open bullet; where accepted, one `none`
+// line stands for no bullet and must be the section's only line; any other line refuses.
+/** @param {string} notes @param {string} heading @param {string} name @param {(cause: string) => Error} refuse @param {boolean} [acceptsNone] */
+function bulletsOf(notes, heading, name, refuse, acceptsNone = false) {
   const lines = notes.split('\n');
-  const sections = lines.flatMap((line, index) => (line === DECISIONS_HEADING ? [index] : []));
-  if (sections.length === 0) throw refuse(`no ${DECISIONS_HEADING} section`);
-  if (sections.length > 1) throw refuse(`more than one ${DECISIONS_HEADING} section`);
+  const sections = lines.flatMap((line, index) => (line === heading ? [index] : []));
+  if (sections.length === 0) throw refuse(`no ${heading} section`);
+  if (sections.length > 1) throw refuse(`more than one ${heading} section`);
   /** @type {string[]} */
-  const decisions = [];
+  const bullets = [];
+  let nones = 0;
   for (const line of lines.slice(sections[0] + 1)) {
     if (HEADING.test(line)) break;
     if (line.trim() === '') continue;
-    if (line.startsWith('- ')) decisions.push(line.slice(2));
-    else if (line.startsWith('  ') && decisions.length > 0) decisions.push(`${decisions.pop()} ${line.trimStart()}`);
-    else throw refuse(`line ${JSON.stringify(line)} in the decision section is neither a bullet nor its continuation`);
-    if (decisions.at(-1)?.trim() === '') throw refuse('a decision bullet is blank');
+    if (acceptsNone && line === 'none') {
+      nones += 1;
+      continue;
+    }
+    if (line.startsWith('- ')) bullets.push(line.slice(2));
+    else if (line.startsWith('  ') && bullets.length > 0) bullets.push(`${bullets.pop()} ${line.trimStart()}`);
+    else throw refuse(`line ${JSON.stringify(line)} in the ${name} section is neither a bullet nor its continuation`);
+    if (bullets.at(-1)?.trim() === '') throw refuse(`a ${name} bullet is blank`);
   }
-  if (decisions.length === 0) throw refuse('the decision section has no bullet');
-  return decisions;
+  if (nones > 1 || (nones === 1 && bullets.length > 0)) throw refuse(`none must be the ${name} section's only line`);
+  if (nones === 0 && bullets.length === 0) throw refuse(`the ${name} section has no bullet`);
+  return bullets;
 }
 
 // The one `Required settings:` line, which must precede the first `## ` heading: `none`, or distinct requirable names
@@ -117,7 +124,7 @@ function requiredSettingsOf(notes, path) {
 /**
  * The release asset for tag built from revision's objects in the repository at root.
  * @param {{ root: string, tag: string, revision: string }} options
- * @returns {{ bytes: Buffer, commit: string, digest: string, decisions: string[], requiredSettings: string[] }}
+ * @returns {{ bytes: Buffer, commit: string, digest: string, decisions: string[], requiredSettings: string[], adoptable: string[] }}
  */
 export function buildReleaseAsset({ root, tag, revision }) {
   if (!validReleaseTag(tag)) throw new Error(`invalid release tag ${JSON.stringify(tag)}`);
@@ -165,10 +172,11 @@ export function buildReleaseAsset({ root, tag, revision }) {
   } catch (error) {
     throw malformed(/** @type {Error} */ (error).message);
   }
-  const decisions = decisionsOf(notes, malformed);
+  const decisions = bulletsOf(notes, DECISIONS_HEADING, 'decision', malformed);
   const requiredSettings = requiredSettingsOf(notes, notesPath);
+  const adoptable = bulletsOf(notes, '## You can adopt', 'You can adopt', malformed, true);
 
-  const bytes = Buffer.from(`${JSON.stringify({ format: 1, tag, renderer: 1, decisions, requiredSettings, manifest: { canonical, entries }, files }, null, 2)}\n`);
+  const bytes = Buffer.from(`${JSON.stringify({ format: 2, tag, renderer: 1, decisions, requiredSettings, adoptable, manifest: { canonical, entries }, files }, null, 2)}\n`);
   parseReleaseAsset(bytes, tag, canonical);
-  return { bytes, commit: revision, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, decisions, requiredSettings };
+  return { bytes, commit: revision, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, decisions, requiredSettings, adoptable };
 }
